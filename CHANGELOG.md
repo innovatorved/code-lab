@@ -4,6 +4,11 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-11-29
+
+### Fixed
+- **Warm Paper Light Theme Parity Test (`tests/browser/vscode-deep-parity.spec.ts`)**: Aligned Playwright light-theme token assertions with the updated Warm Paper v1.2 palette (`--cl-bg: #f7f7f5`, `--cl-bg-elevated: #f1f1ee`, `--cl-bg-panel: #ffffff`).
+
 ## [0.7.3] - 2026-11-29
 
 ### Changed

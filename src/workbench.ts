@@ -72,7 +72,7 @@
 
   // The bundler rewrites this literal from package.json at build time. Keeping
   // the fallback in sync lets tests require src/workbench.ts directly.
-  const CODELAB_VERSION = '0.7.3';
+  const CODELAB_VERSION = '0.7.4';
 
   const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
   const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;

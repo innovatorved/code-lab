@@ -447,19 +447,21 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openSettings());
     await expect(page.locator('#cl-settings-host .cl-settings-editor')).toBeVisible();
 
-    // Switch to Warm Paper light theme and verify tokens
+    // Switch to Warm Paper light theme and verify v1.2 tokens
     await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.setTheme('light'));
     const lightTokens = await page.evaluate(() => {
       const root = document.querySelector('.codelab')!;
       const cs = getComputedStyle(root);
       return {
         bgRoot: cs.getPropertyValue('--cl-bg').trim().toLowerCase(),
-        bgPanel: cs.getPropertyValue('--cl-bg-elevated').trim().toLowerCase(),
+        bgElevated: cs.getPropertyValue('--cl-bg-elevated').trim().toLowerCase(),
+        bgPanel: cs.getPropertyValue('--cl-bg-panel').trim().toLowerCase(),
         btnPrimary: cs.getPropertyValue('--cl-btn-primary-bg').trim().toLowerCase()
       };
     });
-    expect(lightTokens.bgRoot).toBe('#ffffff');
-    expect(lightTokens.bgPanel).toBe('#f7f7f5');
+    expect(lightTokens.bgRoot).toBe('#f7f7f5');
+    expect(lightTokens.bgElevated).toBe('#f1f1ee');
+    expect(lightTokens.bgPanel).toBe('#ffffff');
     expect(lightTokens.btnPrimary).toBe('#18181b');
   });
 });

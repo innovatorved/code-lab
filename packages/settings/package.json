@@ -1,6 +1,6 @@
 {
   "name": "@code-lab/settings",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "private": true,
   "description": "Layered configuration service (defaults -> user -> .codelab/settings.json -> URL/embed), JSONC parser, and CSP-safe JSON Schema validator.",
   "type": "module",
