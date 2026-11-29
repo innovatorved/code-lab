@@ -6,7 +6,27 @@
     <title>code-lab browser tests</title>
     <link rel="stylesheet" href="/dist/code-lab.css" />
     <style>
-      html, body { margin: 0; height: 100%; }
+      @font-face {
+        font-family: "Geist";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/fonts/geist-latin.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Geist Mono";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+      }
+      html, body {
+        margin: 0;
+        height: 100%;
+        font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
       #app { height: 100%; }
     </style>
   </head>

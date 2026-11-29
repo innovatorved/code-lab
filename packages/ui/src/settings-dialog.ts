@@ -35,7 +35,7 @@ const ALL_CATEGORIES: ReadonlyArray<'All' | SettingCategory> = [
 
 const SETTINGS_STYLE_ID = 'codelab-ui-settings-styles';
 
-export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenized Settings & Control Components */
+export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenized Settings & Control Components (Design System v1.2) */
 .cl-settings-dialog,
 .cl-settings-editor {
   --cl-ui-sans: var(--cl-font-sans, var(--ds-font-sans, var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)));
@@ -43,9 +43,28 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   --cl-ui-text-2xs: var(--cl-text-2xs, var(--ds-text-2xs, 0.6875rem));
   --cl-ui-text-xs: var(--cl-text-xs, var(--ds-text-xs, 0.75rem));
   --cl-ui-text-sm: var(--cl-text-sm, var(--ds-text-sm, 0.8125rem));
-  --cl-ui-text-base: var(--cl-text-base, var(--ds-text-base, 0.875rem));
+  --cl-ui-text-base: var(--cl-text-base, var(--ds-text-base, 0.9375rem));
+  --cl-ui-dur-fast: var(--dur-fast, 120ms);
+  --cl-ui-ease: var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
   font-family: var(--cl-ui-sans);
+  font-feature-settings: "calt", "kern", "liga";
+  -webkit-font-smoothing: antialiased;
   color: var(--cl-fg, #f4f4f5);
+}
+
+.cl-settings-dialog {
+  padding: 0;
+  border: 1px solid var(--cl-border, #27272a);
+  border-radius: var(--cl-radius-xl, 12px);
+  background: var(--cl-bg, #0f0f10);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.cl-theme-light .cl-settings-dialog,
+[data-theme="light"] .cl-settings-dialog,
+[data-cl-theme="light"] .cl-settings-dialog {
+  box-shadow: 0 12px 32px -4px rgba(24, 24, 27, 0.12);
 }
 
 .cl-settings-editor.cl-settings-inline {
@@ -53,7 +72,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--cl-editor-bg, var(--cl-bg, #0f0f10));
+  background: var(--cl-bg, #0f0f10);
 }
 
 .cl-settings-header {
@@ -71,7 +90,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   margin: 0;
   font-size: var(--cl-ui-text-base);
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--cl-fg-active, var(--cl-fg, #f4f4f5));
 }
 
@@ -102,15 +121,24 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-sm);
   outline: none;
-  transition: border-color 120ms ease;
+  transition: border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
 .cl-settings-search::placeholder {
   color: var(--cl-fg-faint, var(--cl-fg-muted, #8e8e97));
 }
 
+.cl-settings-search:hover {
+  border-color: var(--cl-border-strong, #3a3a3e);
+}
+
 .cl-settings-search:focus {
   border-color: var(--cl-focus-border, #a1a1aa);
+}
+
+.cl-settings-search:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: 2px;
 }
 
 .cl-settings-scopes {
@@ -131,7 +159,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   font-size: var(--cl-ui-text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
+  transition: color var(--cl-ui-dur-fast) var(--cl-ui-ease), border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
 .cl-settings-scope-tab:hover {
@@ -142,6 +170,12 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   color: var(--cl-fg-active, var(--cl-fg, #f4f4f5));
   font-weight: 600;
   border-bottom-color: var(--cl-accent, #f4f4f5);
+}
+
+.cl-settings-scope-tab:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: -2px;
+  border-radius: var(--cl-radius-sm, 4px);
 }
 
 .cl-settings-body {
@@ -168,6 +202,8 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cl-border-strong, #3a3a3e) transparent;
 }
 
 .cl-settings-cat-btn {
@@ -182,7 +218,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   font-weight: 500;
   line-height: 1.35;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background var(--cl-ui-dur-fast) var(--cl-ui-ease), color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
 .cl-settings-cat-btn:hover {
@@ -196,12 +232,36 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   font-weight: 600;
 }
 
+.cl-settings-cat-btn:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: 1px;
+}
+
 .cl-settings-list {
   padding: 14px 24px 28px 20px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cl-border-strong, #3a3a3e) transparent;
+}
+
+.cl-settings-categories::-webkit-scrollbar,
+.cl-settings-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cl-settings-categories::-webkit-scrollbar-track,
+.cl-settings-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cl-settings-categories::-webkit-scrollbar-thumb,
+.cl-settings-list::-webkit-scrollbar-thumb {
+  background: var(--cl-border-strong, #3a3a3e);
+  border-radius: 999px;
 }
 
 .cl-settings-empty {
@@ -215,12 +275,14 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   border: 1px solid var(--cl-border, #27272a);
   border-radius: var(--cl-radius-lg, 8px);
   background: var(--cl-widget-bg, var(--cl-bg-panel, #18181a));
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: border-color 120ms ease;
+  transition: border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
+.cl-setting-item:hover,
 .cl-setting-item--modified {
   border-color: var(--cl-border-strong, #3a3a3e);
 }
@@ -250,13 +312,15 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 .cl-setting-item__title {
   font-size: var(--cl-ui-text-sm);
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--cl-fg-active, var(--cl-fg, #f4f4f5));
 }
 
 .cl-setting-item__key {
   font-family: var(--cl-ui-mono);
   font-size: var(--cl-ui-text-2xs);
-  padding: 1px 5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
   border-radius: var(--cl-radius-sm, 4px);
   border: 1px solid var(--cl-border, #27272a);
   background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
@@ -264,11 +328,15 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-setting-badge {
-  font-family: var(--cl-ui-mono);
+  font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-2xs);
   font-weight: 600;
-  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
   border-radius: 999px;
+  border: 1px solid var(--cl-accent-border, rgba(244, 244, 245, 0.24));
   background: var(--cl-btn-primary-bg, var(--cl-accent, #f4f4f5));
   color: var(--cl-btn-primary-fg, var(--cl-accent-fg, #0f0f10));
 }
@@ -295,19 +363,37 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   padding: 0 10px;
   border-radius: var(--cl-radius-md, 6px);
   border: 1px solid var(--cl-input-border, var(--cl-border, #27272a));
-  background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
+  background: var(--cl-widget-bg, var(--cl-input-bg, #18181a));
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-xs);
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  box-shadow: none;
+  transition: background var(--cl-ui-dur-fast) var(--cl-ui-ease), border-color var(--cl-ui-dur-fast) var(--cl-ui-ease), color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
 .cl-ui-btn:hover {
   background: var(--cl-list-hover, var(--cl-bg-hover, #1f1f22));
   border-color: var(--cl-border-strong, #3a3a3e);
+}
+
+.cl-ui-btn--primary {
+  background: var(--cl-btn-primary-bg, var(--cl-accent, #f4f4f5));
+  border-color: var(--cl-btn-primary-bg, var(--cl-accent, #f4f4f5));
+  color: var(--cl-btn-primary-fg, var(--cl-accent-fg, #0f0f10));
+  font-weight: 600;
+}
+
+.cl-ui-btn--primary:hover {
+  background: var(--cl-btn-primary-hover, var(--cl-accent-hover, #ffffff));
+  border-color: var(--cl-btn-primary-hover, var(--cl-accent-hover, #ffffff));
+}
+
+.cl-ui-btn:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: 2px;
 }
 
 .cl-ui-control {
@@ -320,11 +406,20 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-sm);
   outline: none;
-  transition: border-color 120ms ease;
+  transition: border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
+}
+
+.cl-ui-control:hover {
+  border-color: var(--cl-border-strong, #3a3a3e);
 }
 
 .cl-ui-control:focus {
   border-color: var(--cl-focus-border, #a1a1aa);
+}
+
+.cl-ui-control:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: 2px;
 }
 
 .cl-ui-control--num {
@@ -337,6 +432,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   width: min(280px, 100%);
   font-family: var(--cl-ui-mono);
   font-size: var(--cl-ui-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .cl-ui-control--text {
@@ -350,6 +446,11 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   cursor: pointer;
 }
 
+.cl-ui-checkbox:focus-visible {
+  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
   .cl-settings-body {
     grid-template-columns: minmax(0, 1fr);
@@ -359,6 +460,16 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
     border-right: none;
     border-bottom: 1px solid var(--cl-border, #27272a);
     overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cl-settings-dialog,
+  .cl-settings-dialog *,
+  .cl-settings-editor,
+  .cl-settings-editor * {
+    transition: none !important;
+    animation: none !important;
   }
 }
 `;

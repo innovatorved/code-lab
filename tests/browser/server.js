@@ -63,6 +63,20 @@ const WORKBENCH_HTML = `<!doctype html>
     <link rel="stylesheet" href="/dist/code-lab.css" />
     <link rel="stylesheet" href="/dist/code-lab-sql.css" />
     <style>
+      @font-face {
+        font-family: "Geist";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/fonts/geist-latin.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Geist Mono";
+        font-style: normal;
+        font-weight: 100 900;
+        font-display: swap;
+        src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+      }
       *, *::before, *::after { box-sizing: border-box; }
       html, body {
         margin: 0;
@@ -70,7 +84,10 @@ const WORKBENCH_HTML = `<!doctype html>
         width: 100vw;
         height: 100vh;
         overflow: hidden;
-        background: #000000;
+        background: #0f0f10;
+        font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
       #app {
         width: 100vw;

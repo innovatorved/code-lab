@@ -4,6 +4,12 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-11-29
+
+### Changed
+- **Monochrome Design System & Geist Typography Alignment (`src/code-lab.css`, `packages/ui/src/themes.ts`, `packages/ui/src/settings-dialog.ts`, `packages/sql/src/styles.ts`, `src/workbench/intellisense.ts`, `src/workbench/xterm-adapter.ts`)**: Aligned dark (Charcoal Ink) and light (Warm Paper) surfaces, borders, semantic status tokens, and Monaco/xterm themes with the shared In-Depth Engineering design system, restoring crisp `Geist` sans UI chrome and `Geist Mono` code/terminal/keycap hierarchy.
+- **Workbench & Cloud IDE Visual Polish (`src/code-lab.css`, `examples/cloud-ide/src/pages/index.astro`, `examples/index.html`, `src/sample.html`)**: Added `2px` rounded left active pill indicators on Activity Bar and Explorer rows, unified bordered `<kbd>` keycaps, upgraded dialogs and command palette with `12px` radius, frosted scrims, elevated header bands, and reduced-motion-safe entrance animations, and polished the Cloud IDE home screen with a `40×40` subtle grid backdrop, bordered brand tile, and live status badge.
+
 ## [0.7.2] - 2026-11-29
 
 ### Fixed

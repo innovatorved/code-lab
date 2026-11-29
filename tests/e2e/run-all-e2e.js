@@ -3,7 +3,7 @@
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * Master E2E Test Runner: code-lab v0.7.2
+ * Master E2E Test Runner: code-lab v0.7.3
  * Executes 4-tier requirement-driven opaque-box verification suite:
  *   - Tier 1: Feature Coverage (>= 50 tests, F1 to F10)
  *   - Tier 2: Boundary & Corner Cases (>= 50 tests, F1 to F10)
@@ -47,7 +47,7 @@ async function main() {
   }
 
   console.log(`\n╔═══════════════════════════════════════════════════════════════════════╗`);
-  console.log(`║               code-lab v0.7.2 E2E Automated Test Suite                ║`);
+  console.log(`║               code-lab v0.7.3 E2E Automated Test Suite                ║`);
   console.log(`╚═══════════════════════════════════════════════════════════════════════╝`);
   console.log(`Selected Tiers: ${targets.map(t => 'Tier ' + t.tier).join(', ')}`);
   console.log(`Start Time: ${new Date().toISOString()}\n`);
