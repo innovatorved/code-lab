@@ -20,25 +20,44 @@ export type CodeLabErrorCode =
   | 'ERR_RUNTIME_TIMEOUT'
   | 'ERR_RUNTIME_CRASH'
   | 'ERR_PLUGIN_INVALID'
-  | 'ERR_SECURITY_POLICY';
+  | 'ERR_SECURITY_POLICY'
+  | 'E_SAVE'
+  | 'E_PERSISTENCE'
+  | 'E_INSTALL'
+  | 'E_PREVIEW'
+  | 'E_RUNTIME'
+  | 'E_SHELL'
+  | 'E_CLONE'
+  | 'E_CONFIG';
 
 export interface CodeLabErrorOptions {
   readonly cause?: unknown;
   readonly context?: Readonly<Record<string, unknown>>;
+  readonly details?: Readonly<Record<string, unknown>>;
   readonly recoverable?: boolean;
 }
 
 export class CodeLabError extends Error {
   public readonly code: CodeLabErrorCode;
+  public readonly options: CodeLabErrorOptions;
+  public override readonly cause?: unknown;
   public readonly context: Readonly<Record<string, unknown>>;
+  public readonly details?: Readonly<Record<string, unknown>>;
   public readonly recoverable: boolean;
 
   public constructor(code: CodeLabErrorCode, message: string, options: CodeLabErrorOptions = {}) {
     super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = 'CodeLabError';
     this.code = code;
-    this.context = Object.freeze({ ...(options.context ?? {}) });
-    this.recoverable = options.recoverable ?? true;
+    this.options = options;
+    this.cause = options.cause;
+    this.recoverable = options.recoverable !== false;
+    const meta = options.details ?? options.context;
+    this.context = Object.freeze({ ...(meta ?? {}) });
+    if (meta !== undefined) {
+      this.details = this.context;
+    }
+    Object.setPrototypeOf(this, new.target.prototype);
   }
 }
 

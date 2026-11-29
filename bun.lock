@@ -20,53 +20,42 @@
         "typescript": "6.0.3",
       },
     },
-    "apps/web": {
-      "name": "@code-lab/web",
-      "version": "0.7.0",
-      "dependencies": {
-        "@code-lab/commands": "workspace:*",
-        "@code-lab/core": "workspace:*",
-        "@code-lab/fs": "workspace:*",
-        "@code-lab/settings": "workspace:*",
-        "@code-lab/sql": "workspace:*",
-        "@code-lab/ui": "workspace:*",
-      },
-    },
     "packages/commands": {
       "name": "@code-lab/commands",
-      "version": "0.7.0",
+      "version": "0.7.2",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/core": {
       "name": "@code-lab/core",
-      "version": "0.7.0",
+      "version": "0.7.2",
     },
     "packages/fs": {
       "name": "@code-lab/fs",
-      "version": "0.7.0",
+      "version": "0.7.2",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/settings": {
       "name": "@code-lab/settings",
-      "version": "0.7.0",
+      "version": "0.7.2",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/sql": {
       "name": "@code-lab/sql",
-      "version": "0.7.0",
+      "version": "0.7.2",
     },
     "packages/ui": {
       "name": "@code-lab/ui",
-      "version": "0.7.0",
+      "version": "0.7.2",
       "dependencies": {
         "@code-lab/commands": "workspace:*",
         "@code-lab/core": "workspace:*",
+        "@code-lab/fs": "workspace:*",
         "@code-lab/settings": "workspace:*",
       },
     },
@@ -83,8 +72,6 @@
     "@code-lab/sql": ["@code-lab/sql@workspace:packages/sql"],
 
     "@code-lab/ui": ["@code-lab/ui@workspace:packages/ui"],
-
-    "@code-lab/web": ["@code-lab/web@workspace:apps/web"],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.28.2", "", { "os": "aix", "cpu": "ppc64" }, "sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ=="],
 

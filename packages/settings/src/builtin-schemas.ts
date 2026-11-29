@@ -109,6 +109,7 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
       type: 'string',
       enum: [
         'terminal',
+        'output',
         'problems',
         'tests',
         'stdin',
@@ -128,7 +129,7 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     title: 'Auto Save',
     description: 'Controls automatic persistence of dirty files.',
     defaultValue: 'afterDelay',
-    schema: { type: 'string', enum: ['afterDelay', 'off'], default: 'afterDelay' }
+    schema: { type: 'string', enum: ['afterDelay', 'onFocusChange', 'off'], default: 'afterDelay' }
   },
   {
     key: 'files.autoSaveDelay',

@@ -12,6 +12,7 @@ import {
   openSearchSidebar,
   openTopMenu,
   runTerminalCommand,
+  selectDrawerTab,
   withAutoAcceptDialog,
   workbenchLocators,
   type ZeroErrorTracker
@@ -385,7 +386,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     await workbenchLocators.drawerTab(page, 'terminal').click();
     await expect(workbenchLocators.terminalSurface(page)).toBeVisible();
 
-    await workbenchLocators.drawerTab(page, 'ports').click();
+    await selectDrawerTab(page, 'ports');
     await expectDrawerTabActive(workbenchLocators.drawerTab(page, 'ports'));
 
     const outputOrObs = page

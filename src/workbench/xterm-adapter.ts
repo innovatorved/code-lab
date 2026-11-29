@@ -797,7 +797,11 @@ export class XtermTerminalEngine {
         // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
         if ((isMetaOnly && (ev.key === 'c' || ev.key === 'C')) || (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))) {
           if (term.hasSelection() && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+            navigator.clipboard.writeText(term.getSelection()).catch((err) => {
+              if (typeof console !== 'undefined' && console.debug) {
+                console.debug('[xterm] clipboard write failed:', err);
+              }
+            });
           }
           return false;
         }
@@ -1464,7 +1468,11 @@ export class XtermTerminalEngine {
 
     if (cmdRes && typeof (cmdRes as Promise<unknown>).then === 'function') {
       Promise.resolve(cmdRes)
-        .catch(() => {})
+        .catch((err) => {
+          if (typeof console !== 'undefined' && console.debug) {
+            console.debug('[xterm] command execution rejected:', err);
+          }
+        })
         .finally(() => {
           if (this._disposed) return;
           if (this.xterm && this._pendingMirrorLine.length > 0) {
@@ -1561,11 +1569,4 @@ export class XtermTerminalEngine {
     this.fitAddon = null;
     this._promptVisibleInXterm = false;
   }
-}
-
-export function createXtermTerminalEngine(
-  container: HTMLElement | null,
-  options: XtermAdapterOptions = {}
-): XtermTerminalEngine {
-  return new XtermTerminalEngine(container, options);
 }

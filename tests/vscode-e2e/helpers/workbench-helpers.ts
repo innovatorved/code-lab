@@ -463,6 +463,24 @@ export async function openTerminalPanel(page: Page): Promise<Locator> {
 }
 
 /**
+ * Switches to a bottom drawer tab (`tabId`). If the tab is hidden behind the `⋯`
+ * overflow menu (`#cl-drawer-overflow-btn`), opens the overflow menu and selects it.
+ */
+export async function selectDrawerTab(page: Page, tabId: string): Promise<void> {
+  const tab = workbenchLocators.drawerTab(page, tabId);
+  if (await tab.isVisible()) {
+    await tab.click();
+    return;
+  }
+  const overflowBtn = page.locator('#cl-drawer-overflow-btn');
+  await expect(overflowBtn).toBeVisible();
+  await overflowBtn.click();
+  const overflowItem = page.locator(`#cl-drawer-overflow-menu [data-cl-overflow-drawertab="${tabId}"]`).first();
+  await expect(overflowItem).toBeVisible();
+  await overflowItem.click();
+}
+
+/**
  * Asserts that a Bottom Panel (`#cl-drawer`) tab locator is active, accepting either
  * `aria-selected="true"` or active CSS class (`active` / `is-active`).
  */

@@ -1,4 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function selectDrawerTab(page: Page, tabId: string): Promise<void> {
+  const tab = page.locator(`#cl-drawer [data-cl-drawertab="${tabId}"]`).first();
+  if (await tab.isVisible()) {
+    await tab.click();
+    return;
+  }
+  await page.locator('#cl-drawer-overflow-btn').click();
+  await page.locator(`#cl-drawer-overflow-menu [data-cl-overflow-drawertab="${tabId}"]`).click();
+}
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -121,7 +131,7 @@ test.describe('Modular IDE Workbench in Chromium', () => {
     });
     await expect(page.locator('#e2e-plugin-rendered')).toHaveText('Plugin Drawer Ready');
 
-    await page.click('[data-cl-drawertab="observability"]');
+    await selectDrawerTab(page, 'observability');
     await expect(page.locator('.cl-observability-panel')).toContainText('e2e.metrics-plugin');
 
     // 4. Reload persistence check

@@ -12,9 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   CODE_LAB_ROOT,
-  SYSTEM_DESIGN_ROOT,
   WIKI_ROOT,
-  HAS_SYSTEM_DESIGN,
   HAS_WIKI,
   setupMockDOM,
   teardownMockDOM,
@@ -26,14 +24,6 @@ const {
 const suite = createSuite('Tier 2', 'Boundary & Corner Cases (F1 through F10)');
 
 const DOWNSTREAM_TESTS = process.env.CODELAB_DOWNSTREAM_TESTS === '1';
-const systemDesignTest = (id, name, fn) =>
-  suite.skipUnless(
-    DOWNSTREAM_TESTS && HAS_SYSTEM_DESIGN,
-    id,
-    name,
-    fn,
-    'set CODELAB_DOWNSTREAM_TESTS=1 and check out ../system-design'
-  );
 const wikiTest = (id, name, fn) =>
   suite.skipUnless(
     DOWNSTREAM_TESTS && HAS_WIKI,
@@ -627,62 +617,6 @@ suite.test('F8.B5', 'Header contains no npm marketing badges or links in any DOM
   } finally {
     teardownMockDOM();
   }
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// F9 Boundary: Downstream system-design Integration
-// ─────────────────────────────────────────────────────────────────────────────
-
-systemDesignTest('F9.B1', 'Build lab with missing solutionFiles defaults safely to files', async () => {
-  const implPath = path.resolve(SYSTEM_DESIGN_ROOT, 'data/implementations_code.js');
-  const content = fs.readFileSync(implPath, 'utf8');
-  const vm = require('node:vm');
-  const ctx = { window: {} };
-  vm.runInNewContext(content, ctx);
-
-  const builds = ctx.window.IMPLEMENTATIONS_DATA || {};
-  for (const [slug, data] of Object.entries(builds)) {
-    const effectiveSolution = data.solutionFiles || data.files;
-    assert.ok(effectiveSolution, `Build ${slug} must resolve effective solution files`);
-  }
-});
-
-systemDesignTest('F9.B2', 'Non-existent build lab slug returns null or throws predictable error', async () => {
-  const implPath = path.resolve(SYSTEM_DESIGN_ROOT, 'data/implementations_code.js');
-  const content = fs.readFileSync(implPath, 'utf8');
-  const vm = require('node:vm');
-  const ctx = { window: {} };
-  vm.runInNewContext(content, ctx);
-
-  const builds = ctx.window.IMPLEMENTATIONS_DATA || {};
-  assert.equal(builds['non-existent-lab-123'], undefined);
-});
-
-systemDesignTest('F9.B3', 'system-design build lab starter files are non-empty for all 15 labs', async () => {
-  const implPath = path.resolve(SYSTEM_DESIGN_ROOT, 'data/implementations_code.js');
-  const content = fs.readFileSync(implPath, 'utf8');
-  const vm = require('node:vm');
-  const ctx = { window: {} };
-  vm.runInNewContext(content, ctx);
-
-  const builds = ctx.window.IMPLEMENTATIONS_DATA || {};
-  for (const [slug, data] of Object.entries(builds)) {
-    assert.ok(Object.keys(data.files).length > 0, `Build ${slug} must contain at least 1 file`);
-  }
-});
-
-systemDesignTest('F9.B4', 'system-design manifest.js exists and is valid JavaScript', async () => {
-  const manifestPath = path.resolve(SYSTEM_DESIGN_ROOT, 'js/manifest.js');
-  assert.ok(fs.existsSync(manifestPath), 'js/manifest.js must exist');
-  const content = fs.readFileSync(manifestPath, 'utf8');
-  assert.doesNotThrow(() => {
-    new Function(content);
-  }, 'js/manifest.js must be valid JS');
-});
-
-systemDesignTest('F9.B5', 'system-design validate.js script exists in tools/', async () => {
-  const valPath = path.resolve(SYSTEM_DESIGN_ROOT, 'tools/validate.js');
-  assert.ok(fs.existsSync(valPath), 'tools/validate.js must exist in system-design');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

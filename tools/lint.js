@@ -19,8 +19,7 @@ const { checkBoundaries } = require('./check-boundaries');
 const ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = [
   path.join(ROOT, 'src'),
-  path.join(ROOT, 'packages'),
-  path.join(ROOT, 'apps')
+  path.join(ROOT, 'packages')
 ];
 
 const TS_NOCHECK_ALLOWLIST = new Set([
@@ -97,8 +96,7 @@ for (const absPath of files) {
 
   const isStrictModule =
     strictExplicit.has(rel) ||
-    rel.startsWith('packages/') ||
-    rel.startsWith('apps/');
+    rel.startsWith('packages/');
   if (isStrictModule) strictCheckedCount++;
 
   function visit(node) {

@@ -1,4 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function selectDrawerTab(page: Page, tabId: string): Promise<void> {
+  const tab = page.locator(`#cl-drawer [data-cl-drawertab="${tabId}"]`).first();
+  if (await tab.isVisible()) {
+    await tab.click();
+    return;
+  }
+  await page.locator('#cl-drawer-overflow-btn').click();
+  await page.locator(`#cl-drawer-overflow-menu [data-cl-overflow-drawertab="${tabId}"]`).click();
+}
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -35,17 +45,17 @@ test('drawer tab navigation switches active panels', async ({ page }) => {
   await expect(page.locator('[data-cl-drawertab="terminal"]')).toHaveClass(/active/);
   await expect(page.locator('#cl-terminal-surface')).toBeVisible();
 
-  // 2. Switch to Ports tab
-  await page.click('[data-cl-drawertab="ports"]');
+  // 2. Switch to Ports tab (secondary tab behind overflow menu)
+  await selectDrawerTab(page, 'ports');
   await expect(page.locator('[data-cl-drawertab="ports"]')).toHaveClass(/active/);
 
-  // 3. Switch to Web Preview tab
-  await page.click('[data-cl-drawertab="preview"]');
+  // 3. Switch to Web Preview tab (secondary tab behind overflow menu)
+  await selectDrawerTab(page, 'preview');
   await expect(page.locator('[data-cl-drawertab="preview"]')).toHaveClass(/active/);
   await expect(page.locator('.codelab-preview')).toBeVisible();
 
-  // 4. Switch back to Test Suite tab
-  await page.click('[data-cl-drawertab="tests"]');
+  // 4. Switch back to Test Suite tab (secondary when no test files exist)
+  await selectDrawerTab(page, 'tests');
   await expect(page.locator('[data-cl-drawertab="tests"]')).toHaveClass(/active/);
 });
 
@@ -530,7 +540,7 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   // 4. C5: Contextual Clear button visible on terminal tab and hidden on non-terminal tabs
   await page.click('[data-cl-drawertab="problems"]');
   await expect(page.locator('#cl-drawer [data-cl-action="clear-terminal"]')).toBeHidden();
-  await page.click('[data-cl-drawertab="ports"]');
+  await selectDrawerTab(page, 'ports');
   await expect(page.locator('#cl-drawer [data-cl-action="clear-terminal"]')).toBeHidden();
   await page.click('[data-cl-drawertab="terminal"]');
   await expect(page.locator('#cl-drawer [data-cl-action="clear-terminal"]')).toBeVisible();

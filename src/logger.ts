@@ -3,7 +3,18 @@
  * ============================================================================
  * Bundled as `CodeLabLogger` into the runtime, shell, terminal, and workbench
  * bundles so no subsystem needs empty `catch` blocks or ad-hoc console calls.
+ * Re-exports the single unified `CodeLabError` and `isCodeLabError` from
+ * `@code-lab/core`.
  */
+
+import {
+  CodeLabError,
+  isCodeLabError,
+  type CodeLabErrorCode,
+  type CodeLabErrorOptions
+} from '../packages/core/src/errors';
+
+export { CodeLabError, isCodeLabError, type CodeLabErrorCode, type CodeLabErrorOptions };
 
 export const LOG_PREFIX = '[code-lab]';
 
@@ -27,60 +38,6 @@ export interface CodeLabLogger {
   info: (...args: unknown[]) => void;
   warn: (...args: unknown[]) => void;
   error: (...args: unknown[]) => void;
-}
-
-export type CodeLabErrorCode =
-  | 'E_SAVE'
-  | 'E_PERSISTENCE'
-  | 'E_INSTALL'
-  | 'E_PREVIEW'
-  | 'E_RUNTIME'
-  | 'E_SHELL'
-  | 'E_CLONE'
-  | 'E_CONFIG';
-
-export interface CodeLabErrorOptions {
-  cause?: unknown;
-  recoverable?: boolean;
-  details?: Record<string, unknown>;
-  context?: Record<string, unknown>;
-}
-
-/**
- * Structured error surfaced through `wb.on('error', ...)` and `wb.on('save-state', ...)`.
- */
-export class CodeLabError extends Error {
-  readonly code: CodeLabErrorCode;
-  readonly options: CodeLabErrorOptions;
-  override readonly cause?: unknown;
-  readonly recoverable: boolean;
-  readonly details?: Record<string, unknown>;
-  readonly context?: Record<string, unknown>;
-
-  constructor(code: CodeLabErrorCode, message: string, options: CodeLabErrorOptions = {}) {
-    super(message);
-    this.name = 'CodeLabError';
-    this.code = code;
-    this.options = options;
-    this.cause = options.cause;
-    this.recoverable = options.recoverable !== false;
-    const meta = options.details ?? options.context;
-    if (meta !== undefined) {
-      this.details = meta;
-      this.context = meta;
-    }
-    Object.setPrototypeOf(this, new.target.prototype);
-  }
-}
-
-export function isCodeLabError(value: unknown): value is CodeLabError {
-  return Boolean(
-    value &&
-    typeof value === 'object' &&
-    (value instanceof CodeLabError ||
-      ((value as { name?: unknown }).name === 'CodeLabError' &&
-        typeof (value as { code?: unknown }).code === 'string'))
-  );
 }
 
 /**

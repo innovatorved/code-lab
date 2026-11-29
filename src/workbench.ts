@@ -14,22 +14,11 @@
     ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
     : () => {};
 
-  let terminalModule = (root && root.CodeLabTerminal) || null;
-  let shellModule = (root && root.CodeLabShell) || null;
-  let runtimeModule = (root && root.CodeLabRuntime) || null;
-  if (typeof require === 'function') {
-    if (!terminalModule) {
-      try { terminalModule = require('./terminal.js'); } catch (err) { _bootDebug('optional terminal.js require failed', err); }
-    }
-    if (!shellModule) {
-      try { shellModule = require('./shell.js'); } catch (err) { _bootDebug('optional shell.js require failed', err); }
-    }
-    if (!runtimeModule) {
-      try { runtimeModule = require('./runtime.js'); } catch (err) { _bootDebug('optional runtime.js require failed', err); }
-    }
-  }
-  const CodeLabTerminal = (root && root.CodeLabTerminal) || terminalModule || {};
-  const CodeLabShell = (root && root.CodeLabShell) || shellModule || {};
+  const terminalModule = (root && root.CodeLabTerminal) || null;
+  const shellModule = (root && root.CodeLabShell) || null;
+  const runtimeModule = (root && root.CodeLabRuntime) || null;
+  const CodeLabTerminal = terminalModule || {};
+  const CodeLabShell = shellModule || {};
   let _cachedModularModule = null;
   const getModular = () => {
     if (typeof CodeLabModular !== 'undefined' && CodeLabModular) return CodeLabModular;
@@ -82,39 +71,11 @@
   const STORAGE_PREFIX = 'sd-codelab-v1:';
 
   // The bundler rewrites this literal from package.json at build time. Keeping
-  // the fallback in sync lets tests require src/workbench.js directly.
-  const CODELAB_VERSION = '0.7.1';
+  // the fallback in sync lets tests require src/workbench.ts directly.
+  const CODELAB_VERSION = '0.7.2';
 
-  // Ambient TypeScript declarations for Node.js built-ins inside Monaco
-
-  const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) ||
-    (root && root.CodeLabHtml) ||
-    null;
-
-  function escapeHtml(str) {
-    if (_sharedHtmlMod && typeof _sharedHtmlMod.escapeHtml === 'function') {
-      return _sharedHtmlMod.escapeHtml(str);
-    }
-    if (str == null) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  const isSafeHtml = (_sharedHtmlMod && _sharedHtmlMod.isSafeHtml) || ((v) => Boolean(v && typeof v === 'object' && typeof v.__html === 'string'));
-  const raw = (_sharedHtmlMod && _sharedHtmlMod.raw) || ((trusted) => ({ __html: String(trusted), toString() { return this.__html; } }));
-  const html = (_sharedHtmlMod && _sharedHtmlMod.html) || ((strings, ...values) => {
-    let out = strings[0] || '';
-    for (let i = 0; i < values.length; i++) {
-      const val = values[i];
-      out += (val == null || val === false) ? '' : (isSafeHtml(val) ? val.__html : escapeHtml(val));
-      out += strings[i + 1] || '';
-    }
-    return raw(out);
-  });
+  const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
+  const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;
 
   // Schemes that may appear in a rendered href. Everything else
   // (javascript:, data:, vbscript:, blob:, file:, ...) becomes a dead link.
@@ -964,60 +925,7 @@ int main() {
     (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
     {};
 
-  const CL_ICONS = Object.assign({
-    arrowLeft: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
-    target: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>',
-    code: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
-    play: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
-    stop: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>',
-    check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
-    lightbulb: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
-    list: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
-    book: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
-    file: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
-    terminal: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
-    database: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>',
-    globe: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
-    package: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16.5 9.4-9-5.19"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>',
-    chevronsUpDown: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>',
-    chevronDown: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
-    chevronRight: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>',
-    folder: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
-    plus: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
-    edit: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
-    trash: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
-    box: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>',
-    search: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
-    diff: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="3" x2="12" y2="21"/><path d="M8 8H4v8h4"/><path d="M16 8h4v8h-4"/></svg>',
-    command: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg>',
-    download: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
-    refresh: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
-    send: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
-    activity: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
-    radio: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>',
-    arrowRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
-    monitor: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
-    tablet: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
-    smartphone: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>',
-    externalLink: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
-    x: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-    warning: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
-    clock: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
-    memory: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19v2"/><path d="M10 19v2"/><path d="M14 19v2"/><path d="M18 19v2"/><path d="M6 3v2"/><path d="M10 3v2"/><path d="M14 3v2"/><path d="M18 3v2"/><rect x="2" y="5" width="20" height="14" rx="2"/></svg>',
-    keyboard: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M6 12h.01"/><path d="M10 12h.01"/><path d="M14 12h.01"/><path d="M18 12h.01"/><path d="M7 16h10"/></svg>',
-    share: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
-    layout: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>',
-    maximize: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
-    settings: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
-    files: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H9a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7Z"/><path d="M14 2v5h6"/><path d="M5 8H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1"/></svg>',
-    gitBranch: '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
-    sidebarLeft: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>',
-    panelBottom: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="15" x2="21" y2="15"/></svg>',
-    chevronUp: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
-    collapseAll: '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="12" x2="16" y2="12"/></svg>',
-    close: '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-    splitHorizontal: '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M14 1H3L2 2v11l1 1h11l1-1V2l-1-1zM8 13H3V2h5v11zm6 0H9V2h5v11z"/></svg>'
-  }, (_wbComponents && _wbComponents.CL_ICONS) || {});
+  const CL_ICONS = Object.assign({}, (_wbComponents && _wbComponents.CL_ICONS) || {});
 
   let _workbenchInstanceCounter = 0;
   const _fallbackStorage = new Map();
@@ -1052,51 +960,8 @@ int main() {
     }
   }
 
-  const LOG_PREFIX = (_sharedLoggerMod && _sharedLoggerMod.LOG_PREFIX) || '[code-lab]';
-  const CodeLabError = (_sharedLoggerMod && _sharedLoggerMod.CodeLabError) || class CodeLabError extends Error {
-    constructor(code, message, options = {}) {
-      super(message);
-      this.name = 'CodeLabError';
-      this.code = code || 'E_CODELAB';
-      this.module = options.module || 'workbench';
-      this.context = options.context || {};
-      if (options.cause !== undefined) this.cause = options.cause;
-    }
-  };
-  const isCodeLabError = (_sharedLoggerMod && _sharedLoggerMod.isCodeLabError) || ((value) => Boolean(value && typeof value === 'object' && value.name === 'CodeLabError' && typeof value.code === 'string'));
-
-  // Small leveled logger. Hosts can pass `options.logger` to route diagnostics
-  // into their own telemetry; `options.debug` enables verbose output. Errors
-  // are never silently discarded.
-  function createLogger(options = {}) {
-    if (_sharedLoggerMod && typeof _sharedLoggerMod.createLogger === 'function') {
-      return _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
-    }
-    const sink = options.logger;
-    const debugEnabled = options.debug === true;
-
-    const write = (level, args) => {
-      if (level === 'debug' && !debugEnabled) return;
-      if (sink && typeof sink[level] === 'function') {
-        try {
-          sink[level](...args);
-          return;
-        } catch (sinkErr) {
-          const fallbackWarn = typeof console !== 'undefined' && typeof console.warn === 'function' ? console.warn : null;
-          if (fallbackWarn) fallbackWarn(LOG_PREFIX, 'Host logger sink threw; falling back to console.', sinkErr);
-        }
-      }
-      const fn = typeof console !== 'undefined' ? console[level] : null;
-      if (typeof fn === 'function') fn(LOG_PREFIX, ...args);
-    };
-
-    return {
-      debug: (...args) => write('debug', args),
-      info: (...args) => write('info', args),
-      warn: (...args) => write('warn', args),
-      error: (...args) => write('error', args)
-    };
-  }
+  const { LOG_PREFIX, CodeLabError, isCodeLabError } = _sharedLoggerMod;
+  const createLogger = (options = {}) => _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
 
   const DEFAULT_LOGGER = createLogger();
 
@@ -1375,9 +1240,10 @@ int main() {
       this.activeSidebarView = (typeof this.savedState?.activeSidebarView === 'string' && this.savedState.activeSidebarView)
         ? this.savedState.activeSidebarView
         : 'explorer';
+      const isInitiallyGuided = Boolean(this.hasGuidedLab && this.mode === 'guided' && this.steps.length > 0);
       this.sidebarVisible = typeof options.sidebarVisible === 'boolean'
         ? options.sidebarVisible
-        : (typeof this.savedState?.sidebarVisible === 'boolean' ? this.savedState.sidebarVisible : true);
+        : (typeof this.savedState?.sidebarVisible === 'boolean' ? this.savedState.sidebarVisible : !isInitiallyGuided);
       this.panelVisible = typeof options.panelVisible === 'boolean'
         ? options.panelVisible
         : (typeof options.drawerCollapsed === 'boolean'
@@ -1668,8 +1534,7 @@ int main() {
       try {
         this.kernel = mod.createCodeLabKernel({
           instanceId: this.instanceId,
-          initialFiles: this.files,
-          runtimeDelegate: (opts) => this._executeRuntime(opts)
+          initialFiles: this.files
         });
         if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function' && this.folders) {
           try {
@@ -1701,45 +1566,6 @@ int main() {
         }
 
         if (this.configuration && typeof this.configuration.registerSetting === 'function') {
-          this.configuration.registerSetting({
-            key: 'files.autoSave',
-            category: 'Files',
-            title: 'Auto Save',
-            description: 'Controls auto save of dirty editors (off, afterDelay, or onFocusChange).',
-            defaultValue: 'afterDelay',
-            schema: {
-              type: 'string',
-              enum: ['afterDelay', 'onFocusChange', 'off'],
-              default: 'afterDelay',
-              description: 'Controls auto save of dirty editors.'
-            }
-          });
-          this.configuration.registerSetting({
-            key: 'workbench.panel.defaultTab',
-            category: 'Workbench',
-            title: 'Default Bottom Panel Tab',
-            description: 'Default bottom drawer tab opened on startup.',
-            defaultValue: 'terminal',
-            schema: {
-              type: 'string',
-              enum: [
-                'terminal',
-                'output',
-                'problems',
-                'tests',
-                'stdin',
-                'ports',
-                'preview',
-                'network',
-                'inspector',
-                'observability',
-                'sql-results'
-              ],
-              default: 'terminal',
-              description: 'Default bottom drawer tab opened on startup.'
-            }
-          });
-
           const coerceExcludeMap = (val) => {
             if (!val || typeof val !== 'object' || Array.isArray(val)) return val;
             const entries = Object.entries(val);
@@ -2669,7 +2495,12 @@ int main() {
         }
       }
       if (typeof this.options.sidebarVisible !== 'boolean' && typeof this.savedState?.sidebarVisible !== 'boolean') {
-        this.sidebarVisible = this.configuration.get('workbench.sideBar.visible', true) !== false;
+        const sbInsp = typeof this.configuration.inspect === 'function'
+          ? this.configuration.inspect('workbench.sideBar.visible')
+          : null;
+        if (sbInsp && sbInsp.effectiveSource !== 'default') {
+          this.sidebarVisible = sbInsp.effectiveValue !== false;
+        }
       }
       if (!this._explicitDrawerTabOption && !this.savedState?.drawerTab) {
         const defTabInsp = typeof this.configuration.inspect === 'function'
@@ -3790,11 +3621,6 @@ int main() {
       );
     }
 
-    _isUserCreatedFile(filename) {
-      const base = this._getBaseFilesForModeAndLang(this.mode, this.lang);
-      return !Object.prototype.hasOwnProperty.call(base, filename);
-    }
-
     _computeInitialFiles() {
       const key = `${this.mode}:${this.lang}`;
       const saved = this.savedState.customFiles?.[key];
@@ -4224,16 +4050,184 @@ int main() {
       for (const noisyId of noisyTabs) {
         const el = drawerTabs.querySelector(`[data-cl-drawertab="${noisyId}"]`);
         if (el && el.style) {
-          el.style.display = isSingleSql ? 'none' : '';
+          el.style.display = this._shouldShowDrawerTabInStrip(noisyId) ? '' : 'none';
         }
       }
-      const testsEl = drawerTabs.querySelector('[data-cl-drawertab="tests"]');
-      if (testsEl && testsEl.style && isSingleSql && !this._findEntryFile('test')) {
-        testsEl.style.display = 'none';
-      } else if (testsEl && testsEl.style && !isSingleSql) {
-        testsEl.style.display = '';
+      const obsEl = drawerTabs.querySelector('[data-cl-drawertab="observability"]');
+      if (obsEl && obsEl.style) {
+        obsEl.style.display = this._shouldShowDrawerTabInStrip('observability') ? '' : 'none';
       }
+      const testsEl = drawerTabs.querySelector('[data-cl-drawertab="tests"]');
+      if (testsEl && testsEl.style) {
+        testsEl.style.display = this._shouldShowDrawerTabInStrip('tests') ? '' : 'none';
+      }
+      this._syncDrawerOverflowMenu();
       this._updateStatusBar();
+    }
+
+    _hasDrawerTests() {
+      return Boolean(
+        this._findEntryFile('test') ||
+        this.testResults ||
+        (this.hasGuidedLab && Array.isArray(this.steps) && this.steps.length > 0)
+      );
+    }
+
+    _shouldShowDrawerTabInStrip(tabId) {
+      const isSingleSql = this._isSingleFileSqlMode();
+      if (tabId === 'sql-results') {
+        return Boolean(this.lang === 'sql' || this.lastSqlResult || this.drawerTab === 'sql-results');
+      }
+      if (tabId === 'problems') return true;
+      if (tabId === 'output' || tabId === 'terminal') {
+        return !isSingleSql || this.drawerTab === tabId;
+      }
+      if (tabId === 'tests') {
+        return this._hasDrawerTests() || this.drawerTab === 'tests';
+      }
+      if (tabId === 'observability') {
+        return Boolean(this.kernel) && this.drawerTab === 'observability';
+      }
+      if (
+        tabId === 'ports' ||
+        tabId === 'stdin' ||
+        tabId === 'preview' ||
+        tabId === 'network' ||
+        tabId === 'inspector'
+      ) {
+        return !isSingleSql && this.drawerTab === tabId;
+      }
+      return true;
+    }
+
+    _closeDrawerOverflowMenu() {
+      if (!this.container) return;
+      const menu = this.container.querySelector('#cl-drawer-overflow-menu');
+      const btn = this.container.querySelector('#cl-drawer-overflow-btn');
+      if (menu) {
+        menu.hidden = true;
+        menu.classList.remove('open');
+      }
+      if (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    _toggleDrawerOverflowMenu() {
+      if (!this.container) return;
+      const menu = this.container.querySelector('#cl-drawer-overflow-menu');
+      const btn = this.container.querySelector('#cl-drawer-overflow-btn');
+      if (!menu || !btn) return;
+      const opening = menu.hidden || !menu.classList.contains('open');
+      if (opening) {
+        this._syncDrawerOverflowMenu();
+        menu.hidden = false;
+        menu.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+      } else {
+        this._closeDrawerOverflowMenu();
+      }
+    }
+
+    _syncDrawerOverflowMenu() {
+      if (!this.container) return;
+      const drawerTabs = this.container.querySelector('.codelab-drawer__tabs');
+      const isSingleSql = this._isSingleFileSqlMode();
+      const builtInTabs = [
+        'sql-results',
+        'problems',
+        'output',
+        'terminal',
+        'tests',
+        'ports',
+        'stdin',
+        'preview',
+        'network',
+        'inspector',
+        'observability'
+      ];
+      if (drawerTabs) {
+        let hasZeroTabIndex = false;
+        let firstVisibleTab = null;
+        for (const tabId of builtInTabs) {
+          const el = drawerTabs.querySelector(`[data-cl-drawertab="${tabId}"]`);
+          if (!el) continue;
+          const visible = this._shouldShowDrawerTabInStrip(tabId);
+          if (el.style) {
+            el.style.display = visible ? (tabId === 'sql-results' ? 'inline-flex' : '') : 'none';
+          }
+          if (visible && !firstVisibleTab) firstVisibleTab = el;
+          const isActive = this.drawerTab === tabId;
+          if (typeof el.setAttribute === 'function') {
+            el.setAttribute('tabindex', visible && isActive ? '0' : '-1');
+          }
+          if (visible && isActive) hasZeroTabIndex = true;
+        }
+        if (typeof drawerTabs.querySelectorAll === 'function') {
+          drawerTabs.querySelectorAll('[data-cl-plugin-tab="true"]').forEach((el) => {
+            const isActive = typeof el.getAttribute === 'function' && el.getAttribute('data-cl-drawertab') === this.drawerTab;
+            if (!firstVisibleTab) firstVisibleTab = el;
+            if (typeof el.setAttribute === 'function') {
+              el.setAttribute('tabindex', isActive ? '0' : '-1');
+            }
+            if (isActive) hasZeroTabIndex = true;
+          });
+        }
+        if (!hasZeroTabIndex && firstVisibleTab && typeof firstVisibleTab.setAttribute === 'function') {
+          firstVisibleTab.setAttribute('tabindex', '0');
+        }
+      }
+
+      const overflowHost = this.container.querySelector('#cl-drawer-overflow');
+      const overflowBtn = this.container.querySelector('#cl-drawer-overflow-btn');
+      const overflowMenu = this.container.querySelector('#cl-drawer-overflow-menu');
+      if (!overflowHost || !overflowBtn || !overflowMenu) return;
+
+      const openPortsCount = this.portTable && typeof this.portTable.listServers === 'function'
+        ? this.portTable.listServers().length
+        : 0;
+      const networkReqCount = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+
+      const items = [];
+      if (!this._hasDrawerTests() && !isSingleSql) {
+        items.push({ id: 'tests', label: 'Tests', icon: CL_ICONS.check || '', badge: '' });
+      }
+      if (!isSingleSql) {
+        items.push(
+          { id: 'ports', label: 'Ports', icon: CL_ICONS.radio || '', badge: openPortsCount > 0 ? `${openPortsCount}` : '' },
+          { id: 'stdin', label: 'Stdin', icon: CL_ICONS.keyboard || '', badge: '' },
+          { id: 'preview', label: 'Preview', icon: CL_ICONS.globe || '', badge: '' },
+          { id: 'network', label: 'Network', icon: CL_ICONS.activity || '', badge: networkReqCount > 0 ? `${networkReqCount}` : '' },
+          { id: 'inspector', label: 'Inspector', icon: CL_ICONS.database || '', badge: '' }
+        );
+      }
+      if (this.kernel) {
+        items.push({ id: 'observability', label: 'Observability', icon: CL_ICONS.activity || '', badge: '' });
+      }
+
+      if (overflowHost.style) {
+        overflowHost.style.display = items.length > 0 ? 'inline-flex' : 'none';
+      }
+
+      const hasActiveOverflow = items.some((it) => it.id === this.drawerTab);
+      overflowBtn.classList.toggle('has-active', hasActiveOverflow);
+
+      overflowMenu.innerHTML = items.map((it) => {
+        const isActive = this.drawerTab === it.id;
+        return `
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked="${isActive ? 'true' : 'false'}"
+            class="codelab-drawer__overflow-item ${isActive ? 'active' : ''}"
+            data-cl-overflow-drawertab="${it.id}"
+          >
+            <span class="codelab-drawer__overflow-icon">${it.icon}</span>
+            <span class="codelab-drawer__overflow-label">${escapeHtml(it.label)}</span>
+            ${it.badge ? `<span class="codelab-drawer__overflow-badge">${escapeHtml(it.badge)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
     }
 
     // ── Render Workbench DOM (Canonical VS Code 5-Region Shell) ────────────
@@ -4604,7 +4598,7 @@ int main() {
               <section class="codelab-drawer codelab-bottom ${this.panelVisible === false ? 'is-minimized' : ''}" id="cl-drawer" aria-label="Bottom Panel">
                 <div class="codelab-drawer__bar">
                   <div class="codelab-drawer__tabs" role="tablist" aria-label="Execution Output Panels">
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'sql-results' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'sql-results'}" class="codelab-drawer__tab ${this.drawerTab === 'sql-results' ? 'active' : ''}" data-cl-drawertab="sql-results" title="SQL Query Results &amp; EXPLAIN Plan" style="display:${showSqlTab ? 'inline-flex' : 'none'}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'sql-results' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'sql-results'}" class="codelab-drawer__tab ${this.drawerTab === 'sql-results' ? 'active' : ''}" data-cl-drawertab="sql-results" title="SQL Query Results &amp; EXPLAIN Plan" style="display:${this._shouldShowDrawerTabInStrip('sql-results') ? 'inline-flex' : 'none'}">
                       ${CL_ICONS.database}
                       <span>Query Results</span>
                     </button>
@@ -4613,49 +4607,53 @@ int main() {
                       <span>Problems</span>
                       <span class="codelab-badge" id="cl-problems-count" style="display:${(this._diagnosticsStore && this._diagnosticsStore.getAll().length > 0) ? 'inline-flex' : 'none'}">${this._diagnosticsStore ? this._diagnosticsStore.getAll().length : 0}</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'output' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'output'}" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'output' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'output'}" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${this._shouldShowDrawerTabInStrip('output') ? '' : 'display:none'}">
                       ${CL_ICONS.code}
                       <span>Output</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'terminal' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'terminal'}" class="codelab-drawer__tab ${this.drawerTab === 'terminal' ? 'active' : ''}" data-cl-drawertab="terminal" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'terminal' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'terminal'}" class="codelab-drawer__tab ${this.drawerTab === 'terminal' ? 'active' : ''}" data-cl-drawertab="terminal" style="${this._shouldShowDrawerTabInStrip('terminal') ? '' : 'display:none'}">
                       ${CL_ICONS.terminal}
                       <span>Terminal</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'ports' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'ports'}" class="codelab-drawer__tab ${this.drawerTab === 'ports' ? 'active' : ''}" data-cl-drawertab="ports" style="${isSingleSql ? 'display:none' : ''}">
-                      ${CL_ICONS.radio}
-                      <span>Ports</span>
-                      <span class="codelab-drawer__pill" id="cl-ports-pill" style="display:${(this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0) ? 'inline-flex' : 'none'}">${this.portTable && typeof this.portTable.listServers === 'function' ? this.portTable.listServers().length : 0} open</span>
-                    </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${(isSingleSql && !this._findEntryFile('test')) ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${this._shouldShowDrawerTabInStrip('tests') ? '' : 'display:none'}">
                       ${CL_ICONS.check}
                       <span>Tests</span>
                       <span class="codelab-drawer__pill" id="cl-test-pill" style="display:none">Ready</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'stdin' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'stdin'}" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" title="Standard Input" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'ports' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'ports'}" class="codelab-drawer__tab ${this.drawerTab === 'ports' ? 'active' : ''}" data-cl-drawertab="ports" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('ports') ? '' : 'display:none'}">
+                      ${CL_ICONS.radio}
+                      <span>Ports</span>
+                      <span class="codelab-drawer__pill" id="cl-ports-pill" style="display:${(this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0) ? 'inline-flex' : 'none'}">${this.portTable && typeof this.portTable.listServers === 'function' ? this.portTable.listServers().length : 0} open</span>
+                    </button>
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'stdin' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'stdin'}" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" data-cl-overflow-tab="true" title="Standard Input" style="${this._shouldShowDrawerTabInStrip('stdin') ? '' : 'display:none'}">
                       ${CL_ICONS.keyboard}
                       <span>Stdin</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'preview' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'preview'}" class="codelab-drawer__tab ${this.drawerTab === 'preview' ? 'active' : ''}" data-cl-drawertab="preview" title="In-browser Web Preview" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'preview' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'preview'}" class="codelab-drawer__tab ${this.drawerTab === 'preview' ? 'active' : ''}" data-cl-drawertab="preview" data-cl-overflow-tab="true" title="In-browser Web Preview" style="${this._shouldShowDrawerTabInStrip('preview') ? '' : 'display:none'}">
                       ${CL_ICONS.globe}
                       <span>Preview</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'network' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'network'}" class="codelab-drawer__tab ${this.drawerTab === 'network' ? 'active' : ''}" data-cl-drawertab="network" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'network' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'network'}" class="codelab-drawer__tab ${this.drawerTab === 'network' ? 'active' : ''}" data-cl-drawertab="network" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('network') ? '' : 'display:none'}">
                       ${CL_ICONS.activity}
                       <span>Network</span>
                       <span class="codelab-drawer__pill" id="cl-network-pill" style="display:${(this.lastHttpTrace || []).length > 0 ? 'inline-flex' : 'none'}">${(this.lastHttpTrace || []).length} reqs</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'inspector' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'inspector'}" class="codelab-drawer__tab ${this.drawerTab === 'inspector' ? 'active' : ''}" data-cl-drawertab="inspector" title="Virtual Disk &amp; HTTP Inspector" style="${isSingleSql ? 'display:none' : ''}">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'inspector' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'inspector'}" class="codelab-drawer__tab ${this.drawerTab === 'inspector' ? 'active' : ''}" data-cl-drawertab="inspector" data-cl-overflow-tab="true" title="Virtual Disk &amp; HTTP Inspector" style="${this._shouldShowDrawerTabInStrip('inspector') ? '' : 'display:none'}">
                       ${CL_ICONS.database}
                       <span>Inspector</span>
                       <span class="codelab-drawer__pill" id="cl-vfs-pill" style="display:none">0 files</span>
                     </button>
                     ${this.kernel ? `
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'observability' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'observability'}" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" title="Services, Settings &amp; Event Telemetry">
+                    <button type="button" role="tab" tabindex="${this.drawerTab === 'observability' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'observability'}" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" data-cl-overflow-tab="true" title="Services, Settings &amp; Event Telemetry" style="${this._shouldShowDrawerTabInStrip('observability') ? '' : 'display:none'}">
                       ${CL_ICONS.activity}
                       <span>Observability</span>
                     </button>
                     ` : ''}
                     ${pluginBottomPanelsHtml}
+                  </div>
+                  <div class="codelab-drawer__overflow" id="cl-drawer-overflow">
+                    <button type="button" class="codelab-drawer__overflow-btn" id="cl-drawer-overflow-btn" data-cl-action="toggle-drawer-overflow" aria-haspopup="menu" aria-expanded="false" aria-label="More Panel Views" title="More Panel Views">⋯</button>
+                    <div class="codelab-drawer__overflow-menu" id="cl-drawer-overflow-menu" role="menu" hidden></div>
                   </div>
                   <div class="codelab-hud-pill" id="cl-telemetry-hud" style="display:none;" title="Last Execution Telemetry"></div>
                   <div class="codelab-drawer__actions">
@@ -4851,8 +4849,9 @@ int main() {
       const folderOptions = this._listWorkspaceFolders();
       const scope = this.explorerFolder || '';
       const scopeLabel = scope ? scope.split('/').pop() : 'workspace';
+      const showFolderSwitcher = folderOptions.length > 0 || Boolean(scope) || Boolean(this.folderSwitcherOpen);
 
-      const switcherHtml = `
+      const switcherHtml = showFolderSwitcher ? `
         <div class="codelab-folder-switcher ${this.folderSwitcherOpen ? 'is-open' : ''}">
           <button type="button" class="codelab-folder-switcher__toggle ${scope ? 'is-scoped' : ''}" data-cl-action="toggle-folder-switcher" aria-haspopup="true" aria-expanded="${this.folderSwitcherOpen ? 'true' : 'false'}" title="Switch workspace folder">
             ${CL_ICONS.folder}
@@ -4882,7 +4881,7 @@ int main() {
             </div>
           ` : ''}
         </div>
-      `;
+      ` : '';
 
       let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
 
@@ -5813,15 +5812,19 @@ int main() {
            </form>`
         : `<button type="button" class="codelab-tab-add" data-cl-action="new-file" title="Create New File in Workspace" aria-label="Create New File">+</button>`;
 
-      const { npmPackages, builtinModules } = this._detectPackages();
-      const pkgBadge = npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
-      const pkgBtnHtml = `
-        <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins">
-          ${CL_ICONS.package}
-          <span>Packages</span>
-          <span class="codelab-drawer__pill">${pkgBadge}</span>
-        </button>
-      `;
+      const hasJsTsFiles = Object.keys(this.files || {}).some((f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f));
+      let pkgBtnHtml = '';
+      if (hasJsTsFiles) {
+        const { npmPackages, builtinModules } = this._detectPackages();
+        const pkgBadge = npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
+        pkgBtnHtml = `
+          <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins">
+            ${CL_ICONS.package}
+            <span>Packages</span>
+            <span class="codelab-drawer__pill">${pkgBadge}</span>
+          </button>
+        `;
+      }
 
       const mdToggleHtml = (this.activeFile && /\.md$/i.test(this.activeFile) && effectiveActiveTab !== '__settings__' && effectiveActiveTab !== '__welcome__')
         ? `<button type="button" class="codelab-pkg-btn ${this._mdPreviewOpen ? 'active' : ''}" data-cl-action="toggle-md-preview" aria-pressed="${Boolean(this._mdPreviewOpen)}" title="${this._mdPreviewOpen ? 'Edit Markdown Source' : 'Open Markdown Preview'}">
@@ -6667,6 +6670,7 @@ int main() {
         btn.setAttribute('aria-selected', String(isActive));
         btn.setAttribute('tabindex', isActive ? '0' : '-1');
       });
+      this._syncDrawerOverflowMenu();
 
       // Update pills
       const problemsCountEl = this.container.querySelector('#cl-problems-count');
@@ -7370,13 +7374,6 @@ int main() {
         }
       }
       this._trimTerminalLogs();
-    }
-
-    _log(type = 'stdout', text = '') {
-      this._pushTerminalLog({ type, text: String(text ?? '') });
-      if (this.drawerTab === 'terminal' || this.drawerTab === 'output') {
-        this._renderDrawerBody();
-      }
     }
 
     _flushTerminalStream() {
@@ -8901,6 +8898,8 @@ int main() {
         this.setPanelVisible(true, { skipRender: true });
       }
       if (this.container) {
+        this._closeDrawerOverflowMenu();
+        this._syncDrawerOverflowMenu();
         this.container.querySelectorAll('[data-cl-drawertab]').forEach(b => {
           const active = b.dataset.clDrawertab === this.drawerTab;
           b.classList.toggle('active', active);
@@ -9152,12 +9151,13 @@ int main() {
         const pathname = (typeof location !== 'undefined' && location && typeof location.pathname === 'string')
           ? location.pathname
           : '/';
-        if (!explicitSwUrl && !(this.options && this.options.useServiceWorkerForIframe === true) && /^\/(apps|tests)\//.test(pathname)) {
+        if (!explicitSwUrl && !(this.options && this.options.useServiceWorkerForIframe === true) && /^\/(apps|tests|examples)\//.test(pathname)) {
           this._previewSwReady = false;
           return;
         }
-        const url = explicitSwUrl || '/preview-sw.js';
-        const scope = (this.options && this.options.previewSwScope) || (explicitSwUrl ? './' : '/');
+        const isDistPath = !explicitSwUrl && /^\/dist\//.test(pathname);
+        const url = explicitSwUrl || (isDistPath ? './preview-sw.js' : '/preview-sw.js');
+        const scope = (this.options && this.options.previewSwScope) || ((explicitSwUrl || isDistPath) ? './' : '/');
         navigator.serviceWorker.register(url, { scope })
           .then((reg) => {
             this._previewSwRegistration = reg;
@@ -12298,6 +12298,14 @@ int main() {
             }
           }
         }
+        if (e.key === 'Escape') {
+          const drawerOverflowMenu = this.container && this.container.querySelector('#cl-drawer-overflow-menu');
+          if (drawerOverflowMenu && !drawerOverflowMenu.hidden) {
+            e.preventDefault();
+            this._closeDrawerOverflowMenu();
+            return;
+          }
+        }
         if (e.key === 'Escape' && this.folderSwitcherOpen) {
           this.folderSwitcherOpen = false;
           this._renderBreadcrumbs();
@@ -12866,6 +12874,26 @@ int main() {
           splitMenu.classList.remove('open');
         }
 
+        const drawerOverflowToggle = e.target.closest('[data-cl-action="toggle-drawer-overflow"]');
+        if (drawerOverflowToggle) {
+          e.stopPropagation();
+          this._toggleDrawerOverflowMenu();
+          return;
+        }
+
+        const drawerOverflowItem = e.target.closest('[data-cl-overflow-drawertab]');
+        if (drawerOverflowItem) {
+          e.stopPropagation();
+          const targetTab = drawerOverflowItem.dataset.clOverflowDrawertab;
+          this._closeDrawerOverflowMenu();
+          if (targetTab) this.switchDrawerTab(targetTab);
+          return;
+        }
+
+        if (!e.target.closest('#cl-drawer-overflow')) {
+          this._closeDrawerOverflowMenu();
+        }
+
         const problemItem = e.target.closest('[data-cl-problem-file], [data-problem-file]');
         if (problemItem) {
           e.stopPropagation();
@@ -12967,7 +12995,7 @@ int main() {
           else if (action === 'toggle-fullscreen') this.toggleFullscreen();
           else if (action === 'close-lab') {
             if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
-              document.exitFullscreen().catch(() => {});
+              document.exitFullscreen().catch((err) => this.logger.debug('exitFullscreen failed on close-lab', err));
             }
             if (typeof this.onClose === 'function') this.onClose();
             else if (this.isFullscreen) this.toggleFullscreen();
@@ -14550,7 +14578,7 @@ int main() {
         this.contextKeys.setContext('editorLangId', this.lang);
       }
       if (this.plugins && typeof this.plugins.fireActivationEvent === 'function') {
-        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch(() => {});
+        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
       }
       const computed = this._computeInitialFiles();
       const merged = { ...computed };
@@ -14699,9 +14727,9 @@ int main() {
       if (typeof document !== 'undefined') {
         const target = this.container.closest('.build-lab-overlay') || shell;
         if (this.isFullscreen && !document.fullscreenElement && target && typeof target.requestFullscreen === 'function') {
-          target.requestFullscreen().catch(() => {});
+          target.requestFullscreen().catch((err) => this.logger.debug('requestFullscreen failed', err));
         } else if (!this.isFullscreen && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-          document.exitFullscreen().catch(() => {});
+          document.exitFullscreen().catch((err) => this.logger.debug('exitFullscreen failed', err));
         }
       }
       if (this.editor) setTimeout(() => this.editor.layout(), 50);
@@ -17383,13 +17411,6 @@ int main() {
       return '/' + stack.join('/');
     }
 
-    _toWorkspaceRelPath(absOrRel) {
-      const abs = this._resolveShellPath(absOrRel);
-      if (abs === '/workspace') return '';
-      if (abs.startsWith('/workspace/')) return abs.slice('/workspace/'.length);
-      return abs.replace(/^\/+/, '');
-    }
-
     async _handleReplCommand(cmd, opts = null) {
       if (this.isRunning) return;
       const trimmed = (cmd || '').trim();
@@ -19920,7 +19941,7 @@ int main() {
         this.contextKeys.setContext('isGuidedLab', this.hasGuidedLab);
       }
       if (this.plugins && typeof this.plugins.fireActivationEvent === 'function') {
-        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch(() => {});
+        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
       }
 
       const slotKey = `${this.mode}:${this.lang}`;
@@ -20048,10 +20069,6 @@ int main() {
     }
 
     openCloneDialog(opts) {
-      return this.showCloneRepoModal(opts);
-    }
-
-    openCloneWorkspaceDialog(opts) {
       return this.showCloneRepoModal(opts);
     }
 
@@ -21530,7 +21547,11 @@ int main() {
         } else if (name === 'title' && newVal) {
           this._instance.title = newVal;
         } else if (name === 'repo' && newVal) {
-          this._instance.cloneRepo(newVal, { intoRoot: true }).catch(() => {});
+          this._instance.cloneRepo(newVal, { intoRoot: true }).catch((err) => {
+            if (this._instance && this._instance.logger) {
+              this._instance.logger.warn('Attribute-triggered cloneRepo failed', err);
+            }
+          });
         }
       }
 

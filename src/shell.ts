@@ -1976,7 +1976,7 @@
   }
 
   // =========================================================================
-  // 6. DIFF & LCS UTILITIES (For `diff -u` and `git diff`)
+  // 6. DIFF UTILITIES (For `diff -u` and `git diff`, backed by CodeLabScm)
   // =========================================================================
   function computeUnifiedDiff(file1Name, file2Name, text1, text2) {
     const scm = getScmModule();
@@ -1984,53 +1984,7 @@
       const hunkDiff = scm.computeUnifiedHunkDiff(file1Name, file2Name, text1, text2, 3);
       return hunkDiff ? (hunkDiff.endsWith('\n') ? hunkDiff : hunkDiff + '\n') : '';
     }
-    const lines1 = text1.length > 0 ? text1.split('\n') : [];
-    const lines2 = text2.length > 0 ? text2.split('\n') : [];
-
-    // LCS table
-    const m = lines1.length;
-    const n = lines2.length;
-    const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-
-    for (let i = 1; i <= m; i++) {
-      for (let j = 1; j <= n; j++) {
-        if (lines1[i - 1] === lines2[j - 1]) {
-          dp[i][j] = dp[i - 1][j - 1] + 1;
-        } else {
-          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
-        }
-      }
-    }
-
-    // Backtrack to build diff ops
-    const edits = [];
-    let i = m, j = n;
-    while (i > 0 || j > 0) {
-      if (i > 0 && j > 0 && lines1[i - 1] === lines2[j - 1]) {
-        edits.push({ type: 'common', line: lines1[i - 1] });
-        i--;
-        j--;
-      } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
-        edits.push({ type: 'added', line: lines2[j - 1] });
-        j--;
-      } else if (i > 0 && (j === 0 || dp[i][j - 1] < dp[i - 1][j])) {
-        edits.push({ type: 'removed', line: lines1[i - 1] });
-        i--;
-      }
-    }
-    edits.reverse();
-
-    if (!edits.some(e => e.type !== 'common')) {
-      return ''; // identical
-    }
-
-    let diffOutput = `--- ${file1Name}\n+++ ${file2Name}\n@@ -1,${m} +1,${n} @@\n`;
-    for (const e of edits) {
-      if (e.type === 'common') diffOutput += ` ${e.line}\n`;
-      else if (e.type === 'added') diffOutput += `+${e.line}\n`;
-      else if (e.type === 'removed') diffOutput += `-${e.line}\n`;
-    }
-    return diffOutput;
+    return '';
   }
 
   // =========================================================================
@@ -3791,10 +3745,6 @@
     };
     walk(rootDir, 0);
     return files;
-  }
-
-  function collectPreviewScripts(vfs, rootDir, maxFiles = 200) {
-    return collectPreviewScriptFiles(vfs, rootDir, maxFiles).map((f) => f.content);
   }
 
   function injectPreviewExtras(html, importMap) {

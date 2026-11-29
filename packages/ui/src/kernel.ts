@@ -21,9 +21,7 @@ import {
 import {
   FileSystemService,
   IFileSystemServiceId,
-  IndexedDbBackend,
   MemoryBackend,
-  OpfsBackend,
   type IFsBackend,
   type IFileSystemService
 } from '@code-lab/fs';
@@ -34,16 +32,18 @@ import {
 } from '@code-lab/settings';
 import {
   IPluginRegistryId,
-  IThemeServiceId,
   PluginRegistry,
+  type IPluginRegistry
+} from './plugin-registry';
+import {
+  IThemeServiceId,
   ThemeService,
-  type IPluginRegistry,
   type IThemeService
-} from '@code-lab/ui';
+} from './themes';
 
 export interface CodeLabKernelOptions {
   readonly instanceId?: string;
-  readonly fsBackend?: 'memory' | 'indexeddb' | 'opfs' | IFsBackend;
+  readonly fsBackend?: 'memory' | IFsBackend;
   readonly initialFiles?: Readonly<Record<string, string>>;
   readonly logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'silent';
 }
@@ -78,16 +78,10 @@ export function createCodeLabKernel(options: CodeLabKernelOptions = {}): CodeLab
     })
   );
 
-  let backend: IFsBackend;
-  if (typeof options.fsBackend === 'object' && options.fsBackend !== null) {
-    backend = options.fsBackend;
-  } else if (options.fsBackend === 'indexeddb') {
-    backend = new IndexedDbBackend(instanceId);
-  } else if (options.fsBackend === 'opfs') {
-    backend = new OpfsBackend(instanceId);
-  } else {
-    backend = new MemoryBackend();
-  }
+  const backend: IFsBackend =
+    typeof options.fsBackend === 'object' && options.fsBackend !== null
+      ? options.fsBackend
+      : new MemoryBackend();
 
   container.registerSingleton(IFileSystemServiceId, () => {
     const svc = new FileSystemService(backend);

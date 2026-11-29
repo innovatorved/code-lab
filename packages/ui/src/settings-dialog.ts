@@ -1,13 +1,6 @@
 import { DisposableStore, type IDisposable } from '@code-lab/core';
 import type { IConfigurationService, SettingCategory, SettingDescriptor } from '@code-lab/settings';
-
-function escapeAttr(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+import { escapeHtml } from './html';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -26,7 +19,6 @@ export interface SettingsDialogOptions {
   readonly onOpenSettingsJson?: () => void;
   readonly onOpenJson?: () => void;
   readonly onExportSettings?: (json: string) => void;
-  readonly onImportSettings?: () => void;
   readonly onWorkspaceSettingsMutated?: (nextWorkspaceSettings: Record<string, unknown>) => void;
 }
 
@@ -449,7 +441,7 @@ export class SettingsDialogController implements IDisposable {
       `</div>` +
       `</div>` +
       `<div class="cl-settings-toolbar">` +
-      `<input type="search" class="cl-settings-search" data-role="settings-search" aria-label="Search settings" value="${escapeAttr(this.searchQuery)}" placeholder="Search settings…" />` +
+      `<input type="search" class="cl-settings-search" data-role="settings-search" aria-label="Search settings" value="${escapeHtml(this.searchQuery)}" placeholder="Search settings…" />` +
       `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes"></div>` +
       `</div>` +
       `<div class="cl-settings-body ${bodyModeClass}">` +
@@ -815,7 +807,7 @@ export class SettingsDialogController implements IDisposable {
         const selected = this.activeScope === tab.id;
         return (
           `<button type="button" role="tab" class="cl-settings-scope-tab" data-settings-scope="${tab.id}" aria-selected="${selected ? 'true' : 'false'}">` +
-          `${escapeAttr(tab.label)}` +
+          `${escapeHtml(tab.label)}` +
           `</button>`
         );
       })
@@ -829,38 +821,38 @@ export class SettingsDialogController implements IDisposable {
       const selected = cat === this.activeCategory;
       return (
         `<button type="button" class="cl-settings-cat-btn" data-settings-cat="${cat}" aria-current="${selected ? 'true' : 'false'}">` +
-        `${escapeAttr(cat)}` +
+        `${escapeHtml(cat)}` +
         `</button>`
       );
     }).join('');
   }
 
   private renderControl(desc: SettingDescriptor, currentVal: unknown): string {
-    const keyAttr = escapeAttr(desc.key);
+    const keyAttr = escapeHtml(desc.key);
     if (desc.schema.enum && desc.schema.enum.length > 0) {
       const opts = desc.schema.enum
         .map((opt) => {
           const str = String(opt);
           const sel = String(currentVal) === str ? ' selected' : '';
-          return `<option value="${escapeAttr(str)}"${sel}>${escapeAttr(str)}</option>`;
+          return `<option value="${escapeHtml(str)}"${sel}>${escapeHtml(str)}</option>`;
         })
         .join('');
-      return `<select class="cl-ui-control" data-setting-key="${keyAttr}" aria-label="${escapeAttr(desc.title)}">${opts}</select>`;
+      return `<select class="cl-ui-control" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}">${opts}</select>`;
     }
     if (desc.schema.type === 'boolean') {
       const checked = Boolean(currentVal) ? ' checked' : '';
-      return `<input type="checkbox" class="cl-ui-checkbox" data-setting-key="${keyAttr}" aria-label="${escapeAttr(desc.title)}"${checked} />`;
+      return `<input type="checkbox" class="cl-ui-checkbox" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}"${checked} />`;
     }
     if (desc.schema.type === 'integer' || desc.schema.type === 'number') {
       const min = desc.schema.minimum !== undefined ? ` min="${desc.schema.minimum}"` : '';
       const max = desc.schema.maximum !== undefined ? ` max="${desc.schema.maximum}"` : '';
-      return `<input type="number" class="cl-ui-control cl-ui-control--num" data-setting-key="${keyAttr}" aria-label="${escapeAttr(desc.title)}" value="${escapeAttr(String(currentVal ?? ''))}"${min}${max} />`;
+      return `<input type="number" class="cl-ui-control cl-ui-control--num" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(String(currentVal ?? ''))}"${min}${max} />`;
     }
     if (desc.schema.type === 'array') {
       const joined = Array.isArray(currentVal) ? currentVal.join(', ') : '';
-      return `<input type="text" class="cl-ui-control cl-ui-control--array" data-setting-key="${keyAttr}" aria-label="${escapeAttr(desc.title)}" value="${escapeAttr(joined)}" />`;
+      return `<input type="text" class="cl-ui-control cl-ui-control--array" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(joined)}" />`;
     }
-    return `<input type="text" class="cl-ui-control cl-ui-control--text" data-setting-key="${keyAttr}" aria-label="${escapeAttr(desc.title)}" value="${escapeAttr(String(currentVal ?? ''))}" />`;
+    return `<input type="text" class="cl-ui-control cl-ui-control--text" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(String(currentVal ?? ''))}" />`;
   }
 
   private renderItems(root: HTMLElement): void {
@@ -900,24 +892,24 @@ export class SettingsDialogController implements IDisposable {
         const modClass = canReset ? ' cl-setting-item--modified' : '';
 
         return (
-          `<div class="cl-setting-item${modClass}" data-setting-row="${escapeAttr(desc.key)}">` +
+          `<div class="cl-setting-item${modClass}" data-setting-row="${escapeHtml(desc.key)}">` +
           `<div class="cl-setting-item__top">` +
           `<div class="cl-setting-item__heading">` +
-          `<span class="cl-setting-item__cat">${escapeAttr(desc.category)}:</span>` +
-          `<strong class="cl-setting-item__title">${escapeAttr(desc.title)}</strong>` +
-          `<code class="cl-setting-item__key">${escapeAttr(desc.key)}</code>` +
+          `<span class="cl-setting-item__cat">${escapeHtml(desc.category)}:</span>` +
+          `<strong class="cl-setting-item__title">${escapeHtml(desc.title)}</strong>` +
+          `<code class="cl-setting-item__key">${escapeHtml(desc.key)}</code>` +
           (badgeLabel
-            ? `<span class="cl-setting-badge" data-role="setting-badge">${escapeAttr(badgeLabel)}</span>`
+            ? `<span class="cl-setting-badge" data-role="setting-badge">${escapeHtml(badgeLabel)}</span>`
             : '') +
           (hasWorkspaceOverrideNotice
             ? `<span class="cl-setting-badge" data-role="setting-workspace-override" title="Overridden in .codelab/settings.json">Modified in Workspace</span>`
             : '') +
           `</div>` +
           (canReset
-            ? `<button type="button" class="codelab-btn cl-ui-btn" data-reset-key="${escapeAttr(desc.key)}" title="Reset to Default (${escapeAttr(JSON.stringify(desc.defaultValue))})">Reset</button>`
+            ? `<button type="button" class="codelab-btn cl-ui-btn" data-reset-key="${escapeHtml(desc.key)}" title="Reset to Default (${escapeHtml(JSON.stringify(desc.defaultValue))})">Reset</button>`
             : '') +
           `</div>` +
-          `<div class="cl-setting-item__desc">${escapeAttr(desc.description)}</div>` +
+          `<div class="cl-setting-item__desc">${escapeHtml(desc.description)}</div>` +
           `<div class="cl-setting-item__control">` +
           this.renderControl(desc, displayedVal) +
           `</div>` +

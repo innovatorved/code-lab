@@ -95,6 +95,7 @@ async function main() {
     assert.equal(defaultTab.schema.type, 'string');
     assert.deepEqual(defaultTab.schema.enum, [
       'terminal',
+      'output',
       'problems',
       'tests',
       'stdin',

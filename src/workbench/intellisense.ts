@@ -1019,7 +1019,7 @@ async function fetchPackageDtsFromCdn(pkgName: string): Promise<string | null> {
   };
 
   // Strategy 1: esm.sh X-TypeScript-Types header
-  const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'GET');
+  const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'HEAD');
   if (esmHead) {
     const typesUrl = esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
     if (typesUrl) {
@@ -1280,7 +1280,7 @@ function expandSimpleEmmet(abbr: string): string | null {
       } else if (idx < parsed.length - 1) {
         lines.push(`${indent}<${node.tag}${attrs}>\n${renderNode(idx + 1, indent + '  ', tabStopRef)}\n${indent}</${node.tag}>`);
       } else {
-        const stop = tabStopRef.n === 0 ? '$0' : `\${${tabStopRef.n}}`;
+        const stop = `\${${tabStopRef.n}}`;
         tabStopRef.n++;
         lines.push(`${indent}<${node.tag}${attrs}>${stop}</${node.tag}>`);
       }
@@ -1859,16 +1859,6 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
   }
 
   return symbols;
-}
-
-export function extractWorkspaceSymbols(files: Record<string, string>): CodeLabSymbolItem[] {
-  const all: CodeLabSymbolItem[] = [];
-  for (const [filePath, content] of Object.entries(files || {})) {
-    if (!filePath || filePath === '__welcome__' || filePath.startsWith('.git/')) continue;
-    const docSymbols = extractDocumentSymbols(filePath, content);
-    for (const sym of docSymbols) all.push(sym);
-  }
-  return all;
 }
 
 export function findEnclosingSymbolAtLine(symbols: CodeLabSymbolItem[], lineNumber: number): CodeLabSymbolItem | null {

@@ -2,7 +2,7 @@
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * E2E Test Infra Harness: code-lab v2.0.0
+ * E2E Test Infra Harness: code-lab v0.7.2
  * Zero-dependency virtual DOM, Monaco stub, schema loader, command runner,
  * and test assertion/reporting suite runner.
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -16,15 +16,13 @@ const child_process = require('node:child_process');
 // ── Root Paths ───────────────────────────────────────────────────────────────
 
 const CODE_LAB_ROOT = path.resolve(__dirname, '../..');
-const SYSTEM_DESIGN_ROOT = path.resolve(CODE_LAB_ROOT, '../system-design');
 const WIKI_ROOT = fs.existsSync('/tmp/code-lab-wiki-survey')
   ? '/tmp/code-lab-wiki-survey'
   : path.resolve(CODE_LAB_ROOT, '../code-lab.wiki');
 
-// Tests that depend on the author's sibling repositories are skipped unless
-// those repositories are actually present. The suite must be hermetic on a
+// Tests that depend on the optional wiki checkout are skipped unless
+// that repository is actually present. The suite must be hermetic on a
 // clean clone: no test may fail because an unrelated checkout is missing.
-const HAS_SYSTEM_DESIGN = fs.existsSync(SYSTEM_DESIGN_ROOT);
 const HAS_WIKI = fs.existsSync(WIKI_ROOT);
 
 // ── Virtual DOM Implementation ──────────────────────────────────────────────
@@ -763,9 +761,7 @@ function loadGuidedLab() {
 
 module.exports = {
   CODE_LAB_ROOT,
-  SYSTEM_DESIGN_ROOT,
   WIKI_ROOT,
-  HAS_SYSTEM_DESIGN,
   HAS_WIKI,
   DOMDocument,
   DOMElement,

@@ -11,6 +11,7 @@ import {
   openTerminalPanel,
   runTerminalCommand,
   seedPersistedWorkspace,
+  selectDrawerTab,
   setActiveEditorText,
   withAutoAcceptDialog,
   workbenchLocators,
@@ -670,7 +671,7 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
     await expect(workbenchLocators.newTerminalBtn(page)).toBeHidden();
     await expect(page.locator('#cl-drawer #cl-terminal-sessions')).toBeHidden();
 
-    await workbenchLocators.drawerTab(page, 'ports').click();
+    await selectDrawerTab(page, 'ports');
     await expect(workbenchLocators.newTerminalBtn(page)).toBeHidden();
 
     await workbenchLocators.drawerTab(page, 'terminal').click();

@@ -2,6 +2,8 @@
  * @innovatorved/code-lab — VS Code Quick Open & Fuzzy Command Palette (Cmd+P / Cmd+Shift+P / F1)
  */
 
+import { escapeHtml } from '../html';
+
 export interface CommandPaletteItem {
   id: string;
   label: string;
@@ -14,15 +16,6 @@ export interface CommandPaletteItem {
 export interface FuzzyMatchResult {
   score: number;
   indices: number[];
-}
-
-function escapeHtml(str: unknown): string {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 /**

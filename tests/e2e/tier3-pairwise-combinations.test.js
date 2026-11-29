@@ -12,9 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   CODE_LAB_ROOT,
-  SYSTEM_DESIGN_ROOT,
   WIKI_ROOT,
-  HAS_SYSTEM_DESIGN,
   setupMockDOM,
   teardownMockDOM,
   loadSchemas,

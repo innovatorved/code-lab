@@ -141,6 +141,27 @@ _SUITE_NAME = "Default Test Suite"
 _PASSED_COUNT = 0
 _FAILED_COUNT = 0
 _TOTAL_COUNT = 0
+_TEST_FILTER = None
+
+def _set_test_filter(flt) -> None:
+    global _TEST_FILTER
+    if flt is None:
+        _TEST_FILTER = None
+    elif isinstance(flt, str):
+        tokens = [flt.strip().lower()] if flt.strip() else []
+        _TEST_FILTER = tokens or None
+    elif isinstance(flt, (list, tuple, set)):
+        tokens = [str(x).strip().lower() for x in flt if str(x).strip()]
+        _TEST_FILTER = tokens or None
+    else:
+        _TEST_FILTER = None
+
+def _matches_test_filter(name: str) -> bool:
+    if not _TEST_FILTER:
+        return True
+    candidate = f"{_SUITE_NAME} > {name}".lower() if _SUITE_NAME else str(name).lower()
+    low_name = str(name).lower()
+    return any(tok in low_name or tok in candidate for tok in _TEST_FILTER)
 
 def DESCRIBE(name: str):
     global _SUITE_NAME
@@ -148,6 +169,8 @@ def DESCRIBE(name: str):
 
 def TEST(name: str, fn: Callable[[], Any]):
     global _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT
+    if not _matches_test_filter(name):
+        return
     _TOTAL_COUNT += 1
     start = time.perf_counter()
     err_obj = None
@@ -195,11 +218,12 @@ def CODELAB_TEST_EXIT_CODE() -> int:
     return 0 if _FAILED_COUNT == 0 else 1
 
 def _reset_codelab_test() -> None:
-    global _SUITE_NAME, _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT
+    global _SUITE_NAME, _PASSED_COUNT, _FAILED_COUNT, _TOTAL_COUNT, _TEST_FILTER
     _SUITE_NAME = "Default Test Suite"
     _PASSED_COUNT = 0
     _FAILED_COUNT = 0
     _TOTAL_COUNT = 0
+    _TEST_FILTER = None
 
 from contextlib import contextmanager
 
@@ -1014,10 +1038,8 @@ export function formatPythonSource(code: string): string {
     }
 
     // Dedent before checking line if it starts with dedent keywords
-    if (/^(?:elif\b|else:|except\b|finally:|return\b|pass\b|raise\b)/.test(trimmed)) {
-      if (/^(?:elif\b|else:|except\b|finally:)/.test(trimmed) && indentLevel > 0) {
-        indentLevel--;
-      }
+    if (/^(?:elif\b|else:|except\b|finally:)/.test(trimmed) && indentLevel > 0) {
+      indentLevel--;
     }
 
     formatted.push('    '.repeat(indentLevel) + trimmed);
@@ -1257,9 +1279,27 @@ export class PythonToolchainManager {
     const start = performance.now();
     let stdoutAcc = '';
     let stderrAcc = '';
+    const normalizedFilters = (
+      Array.isArray(req.testFilter)
+        ? req.testFilter
+        : typeof req.testFilter === 'string'
+          ? [req.testFilter]
+          : []
+    )
+      .map((f) => String(f || '').trim().toLowerCase())
+      .filter(Boolean);
+
+    const matchesTestFilter = (name: string): boolean => {
+      if (normalizedFilters.length === 0) return true;
+      const lower = String(name || '').toLowerCase();
+      return normalizedFilters.some((tok) => lower.includes(tok));
+    };
+
     const testResults: TestResultItem[] = [];
     const testParser = new CodeLabTestParser((item) => {
-      testResults.push(item);
+      if (matchesTestFilter(item.name)) {
+        testResults.push(item);
+      }
     });
 
     const handleOut = (msg: string) => {
@@ -1416,14 +1456,21 @@ export class PythonToolchainManager {
 
         const fileLabel = JSON.stringify(req.entry || '<exec>');
         const encodedCode = JSON.stringify(codeToRun);
+        const encodedFilter = JSON.stringify(normalizedFilters.length > 0 ? normalizedFilters : null);
         const runnerWrapper = `
 import sys, builtins, tracemalloc
 if '/usr/lib/python' not in sys.path:
     sys.path.insert(0, '/usr/lib/python')
 if '/workspace' not in sys.path:
     sys.path.insert(0, '/workspace')
-if 'codelab_test' in sys.modules and hasattr(sys.modules['codelab_test'], '_reset_codelab_test'):
-    sys.modules['codelab_test']._reset_codelab_test()
+try:
+    import codelab_test as _cl_test_mod
+    if hasattr(_cl_test_mod, '_reset_codelab_test'):
+        _cl_test_mod._reset_codelab_test()
+    if hasattr(_cl_test_mod, '_set_test_filter'):
+        _cl_test_mod._set_test_filter(${encodedFilter})
+except Exception:
+    pass
 
 _cl_orig_input = builtins.input
 ${prePromptedInteractive ? `builtins.input = lambda _prompt='': sys.stdin.readline().rstrip('\\r\\n')` : ''}
@@ -1705,7 +1752,7 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
     if (typeof workbench._renderFileLists === 'function') workbench._renderFileLists();
   }
 
-  return toolchain;
+  return workbench;
 }
 
 /**

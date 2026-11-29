@@ -8,23 +8,25 @@
     <style>
       body { font-family: system-ui, sans-serif; margin: 24px auto; max-width: 860px; padding: 0 16px; }
       #sql-editor { min-height: 240px; }
-      pre { background: #141414; color: #e5e5e5; padding: 12px; border-radius: 6px; overflow: auto; }
+      .sql-result-pre { margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
     </style>
   </head>
   <body>
-    <h2>Standalone SQL Editor (~17 KB gzipped)</h2>
+    <h2>Standalone SQL Editor (~16.5 KB gzipped)</h2>
     <div id="sql-editor"></div>
-    <pre id="sql-output">Press Cmd/Ctrl+Enter or click Run to execute SQL.</pre>
 
     <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab-sql.umd.js"></script>
     <script>
-      const out = document.getElementById('sql-output');
-      window.CodeLabSql.createSqlEditor(document.getElementById('sql-editor'), {
+      const editor = window.CodeLabSql.createSqlEditor(document.getElementById('sql-editor'), {
         mode: 'playground',
         dialect: 'postgres',
         value: 'SELECT id, email, plan\nFROM users\nWHERE active = true\nORDER BY id DESC\nLIMIT 10;\n',
         async onRun({ effectiveSql, dialect }) {
-          out.textContent = `[${dialect}] Executed:\n${effectiveSql}`;
+          if (!editor.slots.results) return;
+          const pre = document.createElement('pre');
+          pre.className = 'sql-result-pre';
+          pre.textContent = `[${dialect}] Executed:\n${effectiveSql}`;
+          editor.slots.results.replaceChildren(pre);
         }
       });
     </script>

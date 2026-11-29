@@ -8,9 +8,7 @@ export {
 } from './types';
 
 export {
-  MemoryBackend,
-  IndexedDbBackend,
-  OpfsBackend
+  MemoryBackend
 } from './backends';
 
 export {

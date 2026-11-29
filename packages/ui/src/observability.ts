@@ -1,14 +1,13 @@
-import type { EventTraceRecord, ILogger, IServiceContainer, LogEntry } from '@code-lab/core';
+import {
+  matchesGlob,
+  type EventTraceRecord,
+  type ILogger,
+  type IServiceContainer,
+  type LogEntry
+} from '@code-lab/core';
 import type { IConfigurationService } from '@code-lab/settings';
+import { escapeHtml } from './html';
 import type { IPluginRegistry } from './plugin-registry';
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export function scoreFuzzyFileMatch(candidatePath: string, query: string): number {
   if (!query) return 1;
@@ -42,8 +41,8 @@ export function rankWorkspaceFiles(
 ): string[] {
   const filtered = filePaths.filter((p) => {
     for (const ex of excludePatterns) {
-      const token = ex.replace(/\*\*/g, '').replace(/\*/g, '').replace(/^\/+|\/+$/g, '');
-      if (token && p.includes(token)) return false;
+      const pattern = ex.trim();
+      if (pattern && matchesGlob(p, pattern)) return false;
     }
     return true;
   });

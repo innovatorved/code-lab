@@ -10556,10 +10556,13 @@ export const preloadNpmPackages: (
 export const createVirtualPortTable: () => any = _runtimeApi.createVirtualPortTable;
 export const createVirtualWasi: (options?: any) => any = _runtimeApi.createVirtualWasi;
 export const executeWasiModule: (wasmBytesOrModule: Uint8Array | ArrayBuffer | WebAssembly.Module, options?: any) => Promise<{ exitCode: number; stdout: string; stderr: string }> = _runtimeApi.executeWasiModule;
+export const WasiExitSignal: any = _runtimeApi.WasiExitSignal;
 export const executeInVirtualRuntime: (options?: any) => Promise<any> = _runtimeApi.executeInVirtualRuntime;
 const createWorkerRuntimeSourceExport: () => string = _runtimeApi.createWorkerRuntimeSource;
 export { createWorkerRuntimeSourceExport as createWorkerRuntimeSource };
 export const cancelWorkerExecution: (reason?: string, instanceId?: string) => boolean = _runtimeApi.cancelWorkerExecution;
+export const destroyWorkerPool: () => void = _runtimeApi.destroyWorkerPool;
+export const clearReplSession: (sessionId?: string) => void = _runtimeApi.clearReplSession;
 export const executeInWorker: (options?: any) => Promise<any> = _runtimeApi.executeInWorker;
 
 export default _runtimeApi;

@@ -834,9 +834,9 @@ export class CppToolchainManager {
     this._loadingPromise = (async () => {
       try {
         const base = (this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang').replace(/\/+$/, '');
-        const clangUrl = this.options.clangUrl || `${base}/clang.wasm`;
-        const lldUrl = this.options.lldUrl || `${base}/lld.wasm`;
-        const sysrootUrl = this.options.sysrootUrl || `${base}/sysroot.tar`;
+        const clangUrl = this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
+        const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
+        const sysrootUrl = this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
 
         if (!this.sysrootTar) {
           this.sysrootTar = await this._fetchAssetWithProgress(
@@ -943,7 +943,7 @@ export class CppToolchainManager {
     await this.ensureLoaded();
 
     if (this.nativeToolchainUnavailable || !this.clangWasm || !this.lldWasm) {
-      return this._compileVirtualFallback(req, sourceFiles, outputPath, std, optLevel);
+      return this._compileVirtualFallback(req, sourceFiles, outputPath);
     }
 
     this.prepareVfs(vfs);
@@ -1111,9 +1111,7 @@ export class CppToolchainManager {
   private async _compileVirtualFallback(
     req: CppCompileRequest,
     sourceFiles: string[],
-    outputPath: string,
-    std: string,
-    optLevel: string
+    outputPath: string
   ): Promise<CppCompileResult> {
     const vfs = req.vfs;
     let stdoutAcc = '';
@@ -1913,7 +1911,6 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
     const lineNum = l + 1;
     let inString = false;
     let inChar = false;
-    let stringQuote = '';
 
     for (let c = 0; c < line.length; c++) {
       const ch = line[c];
@@ -1943,7 +1940,6 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
         if (ch === 'R') c++; // Raw string literal prefix
         if (c === 0 || line[c - 1] !== '\\') {
           inString = !inString;
-          stringQuote = inString ? '"' : '';
         }
         continue;
       }

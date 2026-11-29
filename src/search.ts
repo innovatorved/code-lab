@@ -106,7 +106,7 @@ export function matchesGlob(filePath: string, pattern: string): boolean {
 
   // Plain substring match if no wildcards present
   if (!normPattern.includes('*') && !normPattern.includes('?')) {
-    return normPath.includes(normPattern) || normPath.endsWith(normPattern);
+    return normPath.includes(normPattern);
   }
 
   // Convert glob pattern to regular expression
@@ -173,6 +173,7 @@ function createSearchResult(
   totalMatches: number,
   fileCount: number,
   query: string,
+  durationMs: number,
   error?: string
 ): SearchResult {
   const arr = [...groups];
@@ -182,7 +183,7 @@ function createSearchResult(
     fileCount,
     filesCount: fileCount,
     query,
-    durationMs: 0,
+    durationMs,
     error
   });
   return result as SearchResult;
@@ -196,6 +197,7 @@ export function searchInFiles(
   queryOrOptions: string | SearchOptions,
   optionsOrUndefined?: SearchOptions
 ): SearchResult {
+  const startTime = Date.now();
   let query = '';
   let opts: SearchOptions = {};
 
@@ -208,7 +210,7 @@ export function searchInFiles(
   }
 
   if (!query) {
-    return createSearchResult([], 0, 0, query);
+    return createSearchResult([], 0, 0, query, Date.now() - startTime);
   }
 
   const isCaseSensitive = Boolean(opts.caseSensitive);
@@ -234,7 +236,7 @@ export function searchInFiles(
       typeof _err === 'object' && _err && 'message' in _err
         ? String((_err as { message: unknown }).message)
         : 'Invalid regular expression';
-    return createSearchResult([], 0, 0, query, msg);
+    return createSearchResult([], 0, 0, query, Date.now() - startTime, msg);
   }
 
   const matchedGroups: SearchMatchGroup[] = [];
@@ -300,7 +302,7 @@ export function searchInFiles(
     }
   }
 
-  return createSearchResult(matchedGroups, totalMatches, matchedGroups.length, query);
+  return createSearchResult(matchedGroups, totalMatches, matchedGroups.length, query, Date.now() - startTime);
 }
 
 /**

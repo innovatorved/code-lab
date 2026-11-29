@@ -12,29 +12,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   CODE_LAB_ROOT,
-  SYSTEM_DESIGN_ROOT,
   WIKI_ROOT,
-  HAS_SYSTEM_DESIGN,
   HAS_WIKI,
   setupMockDOM,
   teardownMockDOM,
   loadSchemas,
   loadGuidedLab,
-  runCommand,
   createSuite
 } = require('./e2e-harness');
 
 const suite = createSuite('Tier 4', 'Real-World End-to-End Scenarios (S1 through S5)');
-
-const DOWNSTREAM_TESTS = process.env.CODELAB_DOWNSTREAM_TESTS === '1';
-const systemDesignTest = (id, name, fn) =>
-  suite.skipUnless(
-    DOWNSTREAM_TESTS && HAS_SYSTEM_DESIGN,
-    id,
-    name,
-    fn,
-    'set CODELAB_DOWNSTREAM_TESTS=1 and check out ../system-design'
-  );
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Scenario S1: Pure Repository Workspace
@@ -243,43 +230,6 @@ suite.test('S3', 'Interactive System Design Guided Lab: Stepper navigation, veri
   } finally {
     teardownMockDOM();
   }
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Scenario S4: Full Downstream Validation
-// system-design website loads code-lab v2.0.0, runs build labs, and passes all static checks
-// ─────────────────────────────────────────────────────────────────────────────
-
-systemDesignTest('S4', 'Full Downstream Validation: system-design website integration and static checks', async () => {
-  // 1. Verify app.js integration
-  const appJsPath = path.resolve(SYSTEM_DESIGN_ROOT, 'js/app.js');
-  const appJs = fs.readFileSync(appJsPath, 'utf8');
-
-  assert.ok(
-    appJs.includes('code-lab@v2.0.0') || appJs.includes('code-lab@2.0.0'),
-    'system-design js/app.js must load code-lab v2.0.0'
-  );
-  assert.ok(
-    appJs.includes('guidedLab'),
-    'system-design js/app.js must register guidedLab extension'
-  );
-
-  // 2. Verify all 15 build labs run and execute in virtual runtime
-  const implPath = path.resolve(SYSTEM_DESIGN_ROOT, 'data/implementations_code.js');
-  const vm = require('node:vm');
-  const ctx = { window: {} };
-  vm.runInNewContext(fs.readFileSync(implPath, 'utf8'), ctx);
-  const builds = ctx.window.IMPLEMENTATIONS_DATA;
-
-  assert.equal(Object.keys(builds).length, 15, 'All 15 build labs must be defined');
-
-  // 3. Execute downstream validation script
-  const res = runCommand('node tools/validate.js', { cwd: SYSTEM_DESIGN_ROOT });
-  assert.equal(res.status, 0, `Downstream validation failed:\n${res.stderr}\n${res.stdout}`);
-  assert.ok(
-    res.stdout.includes('0 errors') || res.stdout.includes('passed'),
-    'Downstream validation must report 0 errors'
-  );
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

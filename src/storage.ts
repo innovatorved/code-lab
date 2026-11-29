@@ -595,8 +595,12 @@ export class WorkspaceStorage {
         }
       } catch (err) {
         // Corrupted JSON entry in localStorage: remove corrupt key and check memory
-        const _ignored = err;
-        void _ignored;
+        try {
+          globalThis.localStorage.removeItem(`${this.storagePrefix}${id}`);
+        } catch (removeErr) {
+          void removeErr;
+        }
+        void err;
       }
     }
 

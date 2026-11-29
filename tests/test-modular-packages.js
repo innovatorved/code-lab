@@ -8,7 +8,7 @@
  * Exercises all shipped `@code-lab/*` packages via `dist/code-lab.js`:
  *   - @code-lab/core: ServiceContainer (singleton/transient/child/cycle/dispose),
  *     DisposableStore, Emitter + setGlobalEventMonitor, CodeLabError, Logger, PosixPath
- *   - @code-lab/fs: FileSystemService (MemoryBackend, IndexedDbBackend, OpfsBackend),
+ *   - @code-lab/fs: FileSystemService (MemoryBackend),
  *     binary Uint8Array round-trip, watchers, recursive delete, rename
  *   - @code-lab/settings: parseJsonc (comments, trailing commas, line/col errors),
  *     validateJsonSchema, 4-layer ConfigurationService (default < user < workspace < override,
@@ -19,8 +19,8 @@
  *   - @code-lab/ui: ThemeService (dark/light/high-contrast + custom JSON theme),
  *     PluginRegistry (declarative contributions, lazy activationEvents, full dispose),
  *     SettingsDialogController (`<dialog closedby="any">`, search, category filter),
- *     WorkbenchErrorBoundary (`role="alert"`), rankWorkspaceFiles fuzzy scorer
- *   - @code-lab/web: createCodeLabKernel full lifecycle & observability event log
+ *     WorkbenchErrorBoundary (`role="alert"`), rankWorkspaceFiles fuzzy scorer,
+ *     createCodeLabKernel full lifecycle & observability event log
  *   - tools/check-boundaries.js: negative tests proving cross-layer, DOM-in-core,
  *     deep-import, and circular-dependency violations are caught
  * ═══════════════════════════════════════════════════════════════════════════════
@@ -137,8 +137,8 @@ async function main() {
     assert.equal(cleaned, 11, 'all registered disposables cleaned up');
   });
 
-  await runTest('[M3] FileSystemService supports text, binary Uint8Array, watchers, rename, and pluggable backends', async () => {
-    const { FileSystemService, MemoryBackend, IndexedDbBackend, OpfsBackend } = Modular;
+  await runTest('[M3] FileSystemService supports text, binary Uint8Array, watchers, rename, and MemoryBackend', async () => {
+    const { FileSystemService, MemoryBackend } = Modular;
     const mem = new MemoryBackend({ '/workspace/readme.md': '# Hello' });
     const vfs = new FileSystemService(mem);
     await vfs.hydrate();
@@ -161,17 +161,6 @@ async function main() {
     vfs.deleteFile('/workspace/bin', { recursive: true });
     assert.equal(vfs.exists('bin/app.wasm'), false);
     assert.ok(events.includes('created:/workspace/bin/mod.wasm'));
-
-    // IndexedDbBackend and OpfsBackend gracefully degrade when browser storage APIs are absent in Node
-    const idb = new IndexedDbBackend('test-ns');
-    await idb.writeEntry('/workspace/a.txt', new Uint8Array([65]));
-    const idbLoaded = await idb.loadAll();
-    assert.ok(idbLoaded instanceof Map);
-
-    const opfs = new OpfsBackend('test-ns');
-    await opfs.writeEntry('/workspace/b.txt', new Uint8Array([66]));
-    const opfsLoaded = await opfs.loadAll();
-    assert.ok(opfsLoaded instanceof Map);
 
     sub.dispose();
     vfs.dispose();
@@ -420,7 +409,7 @@ async function main() {
   await runTest('[M7] Architecture boundary enforcer verifies live repo and rejects cross-layer, DOM-in-core, deep-import, and cycle violations', () => {
     const liveCheck = checkBoundaries(loader.ROOT);
     assert.equal(liveCheck.ok, true, `Live repo boundary violations: ${liveCheck.violations.join('; ')}`);
-    assert.equal(liveCheck.packageCount, 7);
+    assert.equal(liveCheck.packageCount, 6);
 
     // Build a synthetic mini-workspace in tmpdir with deliberate violations
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cl-boundary-test-'));

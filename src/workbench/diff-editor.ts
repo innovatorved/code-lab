@@ -2,17 +2,9 @@
  * @innovatorved/code-lab — Inline Monaco Side-by-Side Diff Editor & Fallback Unified Diff
  */
 
+import { escapeHtml } from '../html';
 import { CL_ICONS } from './icons';
 import { getMonacoLanguageForFile, getMonacoThemeName } from './intellisense';
-
-function escapeHtml(str: unknown): string {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 export interface DiffComputeResult {
   hunks: Array<{ type: 'context' | 'add' | 'del'; text: string; oldLine: number | null; newLine: number | null }>;
@@ -307,10 +299,6 @@ export class CodeLabDiffEditorManager {
     const monaco = typeof window !== 'undefined' ? (window as any).monaco : null;
     this.activeFile = file;
     this.currentTarget = target;
-
-    const editorHost = this.workbench.container?.querySelector('#cl-editor-host') || this.workbench.container?.querySelector('#cl-monaco-host');
-    const fallbackTextarea = this.workbench.container?.querySelector('#cl-fallback-editor');
-    if (!editorHost) return false;
 
     const isStarter = target === 'starter';
     const baseFiles = this.workbench._getBaseFilesForModeAndLang

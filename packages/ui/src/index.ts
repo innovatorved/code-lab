@@ -38,3 +38,9 @@ export {
   renderObservabilityPanelHtml,
   WorkbenchErrorBoundary
 } from './observability';
+
+export {
+  type CodeLabKernelOptions,
+  type CodeLabKernel,
+  createCodeLabKernel
+} from './kernel';

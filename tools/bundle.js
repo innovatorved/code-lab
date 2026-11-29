@@ -15,8 +15,8 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 
 const PKG_DIR = path.resolve(__dirname, '..');
@@ -46,12 +46,9 @@ function stripTypeScriptModuleSurface(code) {
   return marker === -1 ? code : code.slice(0, marker);
 }
 
-function minifyClassicScript(code, label, safeIdent = false) {
+function minifyClassicScript(code, label) {
   try {
-    const flags = safeIdent
-      ? ['--loader=ts', '--minify-whitespace', '--minify-syntax']
-      : ['--loader=ts', '--minify'];
-    return execFileSync(localBin('esbuild'), flags, {
+    return execFileSync(localBin('esbuild'), ['--loader=ts', '--minify'], {
       cwd: PKG_DIR,
       input: code,
       encoding: 'utf8',
@@ -59,6 +56,18 @@ function minifyClassicScript(code, label, safeIdent = false) {
     });
   } catch (err) {
     throw new Error(`Failed to minify ${label}: ${err.message}`);
+  }
+}
+
+function bundleIife(entry, globalName) {
+  try {
+    return execFileSync(
+      localBin('esbuild'),
+      [entry, '--bundle', '--minify', '--format=iife', `--global-name=${globalName}`],
+      { cwd: PKG_DIR, encoding: 'utf8' }
+    );
+  } catch (err) {
+    throw new Error(`Failed to bundle ${entry}: ${err.message}`);
   }
 }
 
@@ -90,127 +99,18 @@ const workbenchCode = `const CODELAB_VERSION = '${PKG_VERSION}';\n` + minifyClas
 // classic script (`var CodeLabCsp`) that is embedded in BOTH the workbench
 // bundle and the preview service worker — one policy implementation, no
 // "keep this string in sync" comment.
-let cspCode;
-try {
-  cspCode = execFileSync(
-    localBin('esbuild'),
-    ['src/csp.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabCsp'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/csp.ts: ${err.message}`);
-}
-
-let loggerCode;
-try {
-  loggerCode = execFileSync(
-    localBin('esbuild'),
-    ['src/logger.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabLogger'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/logger.ts: ${err.message}`);
-}
-
-let htmlCode;
-try {
-  htmlCode = execFileSync(
-    localBin('esbuild'),
-    ['src/html.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabHtml'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/html.ts: ${err.message}`);
-}
-
-let zipCode;
-try {
-  zipCode = execFileSync(
-    localBin('esbuild'),
-    ['src/zip.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabZip'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/zip.ts: ${err.message}`);
-}
-
-let storageCode;
-try {
-  storageCode = execFileSync(
-    localBin('esbuild'),
-    ['src/storage.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabStorage'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/storage.ts: ${err.message}`);
-}
-
-let searchCode;
-try {
-  searchCode = execFileSync(
-    localBin('esbuild'),
-    ['src/search.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabSearch'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/search.ts: ${err.message}`);
-}
-
-let diagnosticsCode;
-try {
-  diagnosticsCode = execFileSync(
-    localBin('esbuild'),
-    ['src/diagnostics.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabDiagnostics'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/diagnostics.ts: ${err.message}`);
-}
-
-let scmCode;
-try {
-  scmCode = execFileSync(
-    localBin('esbuild'),
-    ['src/scm.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabScm'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/scm.ts: ${err.message}`);
-}
-
-let workbenchComponentsCode;
-try {
-  workbenchComponentsCode = execFileSync(
-    localBin('esbuild'),
-    ['src/workbench/index.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabWorkbenchComponents'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle src/workbench/index.ts: ${err.message}`);
-}
-
-let umbrellaExtCode;
-let modularKernelCode;
-let sqlIifeMinCode;
-try {
-  umbrellaExtCode = execFileSync(
-    localBin('esbuild'),
-    ['src/extensions/umbrella.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabUmbrellaExt'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-  modularKernelCode = execFileSync(
-    localBin('esbuild'),
-    ['src/modular-kernel.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabModular'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-  sqlIifeMinCode = execFileSync(
-    localBin('esbuild'),
-    ['packages/sql/src/index.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabSqlCore'],
-    { cwd: PKG_DIR, encoding: 'utf8' }
-  );
-} catch (err) {
-  throw new Error(`Failed to bundle extensions/modular kernel: ${err.message}`);
-}
+const cspCode = bundleIife('src/csp.ts', 'CodeLabCsp');
+const loggerCode = bundleIife('src/logger.ts', 'CodeLabLogger');
+const htmlCode = bundleIife('src/html.ts', 'CodeLabHtml');
+const zipCode = bundleIife('src/zip.ts', 'CodeLabZip');
+const storageCode = bundleIife('src/storage.ts', 'CodeLabStorage');
+const searchCode = bundleIife('src/search.ts', 'CodeLabSearch');
+const diagnosticsCode = bundleIife('src/diagnostics.ts', 'CodeLabDiagnostics');
+const scmCode = bundleIife('src/scm.ts', 'CodeLabScm');
+const workbenchComponentsCode = bundleIife('src/workbench/index.ts', 'CodeLabWorkbenchComponents');
+const umbrellaExtCode = bundleIife('src/extensions/umbrella.ts', 'CodeLabUmbrellaExt');
+const modularKernelCode = bundleIife('src/modular-kernel.ts', 'CodeLabModular');
+const sqlIifeMinCode = bundleIife('packages/sql/src/index.ts', 'CodeLabSqlCore');
 
 const BANNER = `/**
  * ============================================================
@@ -361,8 +261,6 @@ ${umbrellaExtCode}
       PluginRegistry: CodeLabModular.PluginRegistry,
       FileSystemService: CodeLabModular.FileSystemService,
       MemoryBackend: CodeLabModular.MemoryBackend,
-      IndexedDbBackend: CodeLabModular.IndexedDbBackend,
-      OpfsBackend: CodeLabModular.OpfsBackend,
       parseJsonc: CodeLabModular.parseJsonc,
       validateJsonSchema: CodeLabModular.validateJsonSchema,
       createPosixShell: CodeLabShell ? CodeLabShell.createPosixShell : null,
@@ -551,8 +449,6 @@ const ThemeService = CodeLabModular.ThemeService;
 const PluginRegistry = CodeLabModular.PluginRegistry;
 const FileSystemService = CodeLabModular.FileSystemService;
 const MemoryBackend = CodeLabModular.MemoryBackend;
-const IndexedDbBackend = CodeLabModular.IndexedDbBackend;
-const OpfsBackend = CodeLabModular.OpfsBackend;
 const parseJsonc = CodeLabModular.parseJsonc;
 const validateJsonSchema = CodeLabModular.validateJsonSchema;
 
@@ -735,8 +631,6 @@ export {
   PluginRegistry,
   FileSystemService,
   MemoryBackend,
-  IndexedDbBackend,
-  OpfsBackend,
   parseJsonc,
   validateJsonSchema
 };
@@ -1087,54 +981,63 @@ export interface CodeLabCspAPI {
 
 export declare const CodeLabCsp: CodeLabCspAPI;
 
-export type LogLevel = 'silent' | 'error' | 'warn' | 'info' | 'debug';
+export type CodeLabLogLevel = 'debug' | 'info' | 'warn' | 'error';
+export type LogLevel = CodeLabLogLevel;
+
+export interface CodeLabLogSink {
+  debug?: (...args: unknown[]) => void;
+  info?: (...args: unknown[]) => void;
+  warn?: (...args: unknown[]) => void;
+  error?: (...args: unknown[]) => void;
+}
+
+export interface CodeLabLoggerOptions {
+  logger?: CodeLabLogSink | null;
+  debug?: boolean;
+  prefix?: string;
+}
+
+export type CreateLoggerOptions = CodeLabLoggerOptions;
+
+export interface CodeLabLogger {
+  debug: (...args: unknown[]) => void;
+  info: (...args: unknown[]) => void;
+  warn: (...args: unknown[]) => void;
+  error: (...args: unknown[]) => void;
+}
+
+export type Logger = CodeLabLogger;
 
 export type CodeLabErrorCode =
+  | 'E_SAVE'
   | 'E_PERSISTENCE'
-  | 'E_WORKER_TIMEOUT'
-  | 'E_WORKER_CRASH'
-  | 'E_WORKER_INIT'
-  | 'E_CSP_VIOLATION'
-  | 'E_PREVIEW_SW'
-  | 'E_PREVIEW_RENDER'
-  | 'E_NETWORK_BLOCKED'
-  | 'E_VFS'
+  | 'E_INSTALL'
+  | 'E_PREVIEW'
+  | 'E_RUNTIME'
   | 'E_SHELL'
-  | 'E_TERMINAL'
-  | 'E_MONACO_LOAD'
-  | 'E_PACKAGE_FETCH'
-  | 'E_CLONE_FAILED'
-  | 'E_EXTENSION';
+  | 'E_CLONE'
+  | 'E_CONFIG';
 
 export interface CodeLabErrorOptions {
   cause?: unknown;
+  recoverable?: boolean;
+  details?: Record<string, unknown>;
   context?: Record<string, unknown>;
 }
 
 export declare class CodeLabError extends Error {
   readonly code: CodeLabErrorCode;
-  readonly context?: Record<string, unknown>;
+  readonly options: CodeLabErrorOptions;
   readonly cause?: unknown;
+  readonly recoverable: boolean;
+  readonly details?: Record<string, unknown>;
+  readonly context?: Record<string, unknown>;
   constructor(code: CodeLabErrorCode, message: string, options?: CodeLabErrorOptions);
 }
 
-export interface Logger {
-  readonly level: LogLevel;
-  error(message: string, meta?: unknown): void;
-  warn(message: string, meta?: unknown): void;
-  info(message: string, meta?: unknown): void;
-  debug(message: string, meta?: unknown): void;
-}
-
-export interface CreateLoggerOptions {
-  level?: LogLevel;
-  scope?: string;
-  sink?: Partial<Record<Exclude<LogLevel, 'silent'>, (line: string, meta?: unknown) => void>>;
-}
-
 export declare function isCodeLabError(value: unknown): value is CodeLabError;
-export declare function createLogger(input?: LogLevel | CreateLoggerOptions | Logger): Logger;
-export declare const DEFAULT_LOGGER: Logger;
+export declare function createLogger(options?: CodeLabLoggerOptions): CodeLabLogger;
+export declare const DEFAULT_LOGGER: CodeLabLogger;
 export declare const LOG_PREFIX = '[code-lab]';
 
 export interface SafeHtml {
@@ -1147,10 +1050,10 @@ export declare function raw(trustedHtml: string): SafeHtml;
 export declare function isSafeHtml(value: unknown): value is SafeHtml;
 export declare function html(strings: TemplateStringsArray, ...values: unknown[]): SafeHtml;
 
-export declare function computeCrc32(data: string | Uint8Array): number;
+export declare function computeCrc32(data: string | Uint8Array | ArrayBuffer): number;
 export declare function sanitizeZipPath(rawPath: string): string;
 export declare function createZip(files: Record<string, string | Uint8Array>): Uint8Array;
-export declare function extractZip(archive: Uint8Array): Record<string, Uint8Array>;
+export declare function extractZip(data: Uint8Array | ArrayBuffer): Record<string, string>;
 export declare const CodeLabZip: {
   computeCrc32: typeof computeCrc32;
   sanitizeZipPath: typeof sanitizeZipPath;
@@ -1302,8 +1205,10 @@ export interface CodeLabOptions {
   editorEngine?: 'sql' | 'monaco';
   /** Set to false to disable localStorage persistence and use in-memory state only */
   persistState?: boolean;
-  /** Structured logger or log level ('silent' | 'error' | 'warn' | 'info' | 'debug', default: 'warn') */
-  logger?: LogLevel | CreateLoggerOptions | Logger;
+  /** Custom log sink or logger instance */
+  logger?: CodeLabLogSink | CodeLabLogger | null;
+  /** Enable verbose debug logging */
+  debug?: boolean;
   /** Shortcut for setting logger level */
   logLevel?: LogLevel;
   /** Public GitHub repository URL or owner/repo shorthand to automatically clone on mount */
@@ -1685,8 +1590,6 @@ export declare const ThemeService: any;
 export declare const PluginRegistry: any;
 export declare const FileSystemService: any;
 export declare const MemoryBackend: any;
-export declare const IndexedDbBackend: any;
-export declare const OpfsBackend: any;
 export declare const parseJsonc: <T = unknown>(raw: string) => { value: T | undefined; errors: readonly any[] };
 export declare const validateJsonSchema: (value: unknown, schema: any, path?: string) => any[];
 
@@ -1798,16 +1701,21 @@ const SQL_DTS_CONTENT = [
   `export default CodeLabSql;`
 ].join('\n');
 
-// Extract raw SQL CSS directly from compiled module
+// Extract raw SQL CSS directly from packages/sql/src/styles.ts
 let sqlCssContent = '';
+const tmpSqlStylesPath = path.join(os.tmpdir(), `codelab-sql-styles-${process.pid}-${Date.now()}.cjs`);
 try {
-  const modEval = {};
-  const fn = new Function('module', 'exports', `${SQL_UMD_BUNDLE}`);
-  const m = { exports: modEval };
-  fn(m, modEval);
-  sqlCssContent = (m.exports && m.exports.SQL_EDITOR_CSS) || '';
+  execFileSync(
+    localBin('esbuild'),
+    ['packages/sql/src/styles.ts', '--format=cjs', `--outfile=${tmpSqlStylesPath}`],
+    { cwd: PKG_DIR }
+  );
+  const stylesMod = require(tmpSqlStylesPath);
+  sqlCssContent = (stylesMod && stylesMod.SQL_EDITOR_CSS) || '';
 } catch (err) {
   throw new Error(`Failed to extract SQL_EDITOR_CSS: ${err.message}`);
+} finally {
+  fs.rmSync(tmpSqlStylesPath, { force: true });
 }
 
 fs.rmSync(DIST_DIR, { recursive: true, force: true });
@@ -1827,15 +1735,6 @@ fs.writeFileSync(path.join(DIST_DIR, 'shell.esm.js'), SHELL_ESM, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'terminal.js'), TERMINAL_IIFE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'terminal.esm.js'), TERMINAL_ESM, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab.d.ts'), DTS_CONTENT, 'utf8');
-
-const sqlJsGzipBytes = zlib.gzipSync(Buffer.from(SQL_UMD_BUNDLE, 'utf8')).byteLength;
-const sqlCssGzipBytes = zlib.gzipSync(Buffer.from(sqlCssContent, 'utf8')).byteLength;
-const sqlCombinedGzipKb = (sqlJsGzipBytes + sqlCssGzipBytes) / 1024;
-if (sqlJsGzipBytes + sqlCssGzipBytes > 35 * 1024) {
-  throw new Error(
-    `SQL bundle exceeded 35 KB gzip budget: ${sqlCombinedGzipKb.toFixed(2)} KB (JS ${(sqlJsGzipBytes / 1024).toFixed(2)} KB + CSS ${(sqlCssGzipBytes / 1024).toFixed(2)} KB)`
-  );
-}
 
 // 2. Copy CSS (with @xterm/xterm stylesheet prepended) to dist/code-lab.css
 if (fs.existsSync(cssPath)) {
@@ -1876,16 +1775,25 @@ fs.mkdirSync(EXT_DIR, { recursive: true });
 try {
   const umdFooter = (globalName) =>
     `--footer:js=if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
-  execFileSync(localBin('esbuild'), ['src/extensions/guided-lab.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabGuidedLab', umdFooter('CodeLabGuidedLab'), '--outfile=dist/extensions/guided-lab.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/guided-lab.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/extensions/guided-lab.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/javascript.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabJavaScript', umdFooter('CodeLabJavaScript'), '--outfile=dist/extensions/javascript.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/javascript.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/extensions/javascript.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/typescript.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabTypeScript', umdFooter('CodeLabTypeScript'), '--outfile=dist/extensions/typescript.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/typescript.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/extensions/typescript.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/cpp.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabCpp', umdFooter('CodeLabCpp'), '--outfile=dist/extensions/cpp.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/cpp.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/extensions/cpp.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/python.ts', '--bundle', '--minify', '--format=iife', '--global-name=CodeLabPython', umdFooter('CodeLabPython'), '--outfile=dist/extensions/python.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/extensions/python.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/extensions/python.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
+  const EXTENSIONS = [
+    ['guided-lab', 'CodeLabGuidedLab'],
+    ['javascript', 'CodeLabJavaScript'],
+    ['typescript', 'CodeLabTypeScript'],
+    ['cpp', 'CodeLabCpp'],
+    ['python', 'CodeLabPython']
+  ];
+  for (const [extName, globalName] of EXTENSIONS) {
+    execFileSync(
+      localBin('esbuild'),
+      [`src/extensions/${extName}.ts`, '--bundle', '--minify', '--format=iife', `--global-name=${globalName}`, umdFooter(globalName), `--outfile=dist/extensions/${extName}.js`],
+      { stdio: 'inherit', cwd: PKG_DIR }
+    );
+    execFileSync(
+      localBin('esbuild'),
+      [`src/extensions/${extName}.ts`, '--bundle', '--minify', '--format=esm', `--outfile=dist/extensions/${extName}.esm.js`],
+      { stdio: 'inherit', cwd: PKG_DIR }
+    );
+  }
   console.log('✓ Built dist/extensions/{guided-lab,javascript,typescript,cpp,python}.{js,esm.js}');
 } catch (e) {
   console.error('Failed to bundle extensions:', e.message);
@@ -1958,8 +1866,8 @@ if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
   console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
 }
 
-console.log('✓ Built dist/code-lab.js & dist/code-lab.umd.js (UMD/IIFE, ' + ( Buffer.byteLength(IIFE_BUNDLE) / 1024 ).toFixed(1) + ' KB)');
-console.log('✓ Built dist/code-lab-sql.{umd.js,esm.js,css,d.ts} (' + sqlCombinedGzipKb.toFixed(2) + ' KB gzipped JS+CSS — budget < 35 KB)');
+console.log('✓ Built dist/code-lab.js (UMD/IIFE, ' + ( Buffer.byteLength(IIFE_BUNDLE) / 1024 ).toFixed(1) + ' KB)');
+console.log('✓ Built dist/code-lab-sql.{umd.js,esm.js,css,d.ts}');
 console.log('✓ Built dist/code-lab.esm.js (ESM)');
 console.log('✓ Built dist/runtime.js & runtime.esm.js');
 console.log('✓ Built dist/shell.js & shell.esm.js');

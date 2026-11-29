@@ -54,10 +54,10 @@ export interface CodeLabPluginManifest {
 
 ## 3. Complete Working Example: Query Cost & Explain Advisor Plugin
 
-```ts
-import type { CodeLabPluginManifest } from '@innovatorved/code-lab';
+> **Note on types:** `CodeLabPluginManifest` is defined internally in `packages/ui/src/plugin-registry.ts` (`@code-lab/ui`). When consuming the published `@innovatorved/code-lab` package, pass a plain object matching the manifest shape in Section 2 to `CodeLab.use(...)`, `CodeLab.mount(..., { plugins })`, or `workbench.registerPlugin(...)`.
 
-export const queryAdvisorPlugin: CodeLabPluginManifest = {
+```ts
+export const queryAdvisorPlugin = {
   id: 'acme.query-advisor',
   name: 'SQL Query Cost Advisor',
   version: '1.0.0',
@@ -71,6 +71,7 @@ export const queryAdvisorPlugin: CodeLabPluginManifest = {
         title: 'Default Row Limit Warning Threshold',
         description: 'Warn when a SELECT query omits LIMIT above this threshold.',
         category: 'SQL',
+        defaultValue: 500,
         schema: { type: 'number', default: 500, minimum: 10, maximum: 10000 }
       }
     ],
@@ -162,8 +163,8 @@ CodeLab.use(queryAdvisorPlugin);
 Include `.codelab/extensions.json` in your `files` map to auto-activate registered workspace plugins:
 ```jsonc
 {
-  // Automatically activated when this workspace loads
   "recommendations": ["acme.query-advisor"],
-  "unwantedRecommendations": []
+  // Automatically activated when this workspace loads
+  "autoActivate": ["acme.query-advisor"]
 }
 ```

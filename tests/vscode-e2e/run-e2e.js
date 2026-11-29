@@ -17,7 +17,7 @@ const { spawnSync } = require('node:child_process');
 
 const E2E_DIR = __dirname;
 const ROOT_DIR = path.resolve(E2E_DIR, '../..');
-const CONFIG_PATH = path.join(E2E_DIR, 'playwright.vscode.config.ts');
+const CONFIG_PATH = path.join(ROOT_DIR, 'playwright.config.ts');
 
 const TIER_SPEC_MAP = {
   '1': [
@@ -116,8 +116,8 @@ function main() {
 
   const cmd = fs.existsSync(localPlaywrightBin) ? localPlaywrightBin : 'npx';
   const cmdArgs = fs.existsSync(localPlaywrightBin)
-    ? ['test', '-c', CONFIG_PATH, ...specFiles, ...passthroughArgs]
-    : ['playwright', 'test', '-c', CONFIG_PATH, ...specFiles, ...passthroughArgs];
+    ? ['test', '-c', CONFIG_PATH, '--project=vscode-e2e', ...specFiles, ...passthroughArgs]
+    : ['playwright', 'test', '-c', CONFIG_PATH, '--project=vscode-e2e', ...specFiles, ...passthroughArgs];
 
   const res = spawnSync(cmd, cmdArgs, {
     cwd: ROOT_DIR,

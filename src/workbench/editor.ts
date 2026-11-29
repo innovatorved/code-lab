@@ -2,11 +2,6 @@
  * @innovatorved/code-lab — Monaco Editor Host, Model Lifecycle & Formatting
  */
 
-export interface EditorPosition {
-  lineNumber: number;
-  column: number;
-}
-
 /**
  * Normalizes C++ source indentation and braces.
  */

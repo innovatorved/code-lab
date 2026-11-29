@@ -2,15 +2,12 @@
 /**
  * Architectural Boundary & Dependency Graph Enforcer (`tools/check-boundaries.js`)
  *
- * Enforces Phase 2's modular 4-layer architecture across `packages/*` and `apps/*`:
+ * Enforces Phase 2's modular 4-layer architecture across `packages/*`:
  *   1. Strict One-Way Layer DAG:
  *        Layer 0 (`core`)      : @code-lab/core
  *        Layer 1 (`platform`)  : @code-lab/fs, @code-lab/settings, @code-lab/commands
- *        Layer 2 (`services`)  : @code-lab/sql (2.0), @code-lab/runtime (2.1),
- *                                @code-lab/terminal (2.1), @code-lab/preview (2.1),
- *                                @code-lab/editor (2.2)
+ *        Layer 2 (`services`)  : @code-lab/sql
  *        Layer 3 (`workbench`) : @code-lab/ui
- *        Layer 4 (`apps`)      : @code-lab/web (`apps/web`)
  *   2. Public API Encapsulation:
  *        Cross-package imports MUST use bare `@code-lab/<pkg>` (`src/index.ts`),
  *        never deep subpaths (`@code-lab/fs/src/...`) or relative cross-package paths (`../../fs/...`).
@@ -35,8 +32,7 @@ const PACKAGE_LAYERS = {
   '@code-lab/settings': { dir: 'packages/settings', rank: 1, label: 'platform' },
   '@code-lab/commands': { dir: 'packages/commands', rank: 1, label: 'platform' },
   '@code-lab/sql': { dir: 'packages/sql', rank: 2.0, label: 'services' },
-  '@code-lab/ui': { dir: 'packages/ui', rank: 3, label: 'workbench' },
-  '@code-lab/web': { dir: 'apps/web', rank: 4, label: 'apps' }
+  '@code-lab/ui': { dir: 'packages/ui', rank: 3, label: 'workbench' }
 };
 
 const FORBIDDEN_CORE_DOM_GLOBALS = new Set([

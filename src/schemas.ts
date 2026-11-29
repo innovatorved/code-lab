@@ -1,7 +1,7 @@
 import * as z from 'zod';
 
 /**
- * Zod Schemas and Inferred TypeScript Types for code-lab v0.7.0
+ * Zod Schemas and Inferred TypeScript Types for code-lab v0.7.2
  */
 
 // ── 1. Guided Step ──────────────────────────────────────────────────────────

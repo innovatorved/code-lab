@@ -4,6 +4,16 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-11-29
+
+### Fixed
+- **UI Density & Bottom Drawer Overflow (`src/code-lab.css`, `src/workbench.ts`, `src/workbench/*`)**: Resolved bottom drawer tab overflow/clipping and tightened workbench visual density and alignment across viewports.
+- **Python Extension `testFilter` & Runtime Hardening (`src/extensions/python.ts`, `src/runtime.ts`, `src/shell.ts`, `src/scm.ts`, `src/storage.ts`, `src/search.ts`)**: Added `testFilter` support in the Python 3.12 extension and resolved audit findings across runtime, shell, storage, search, and SCM layers.
+
+### Changed & Removed
+- **Monorepo Simplification (`apps/web`, `packages/*`, `tools/check-boundaries.js`)**: Folded `apps/web` kernel bootstrap into `@code-lab/ui` (`packages/ui/src/kernel.ts`), removed redundant per-package `tsconfig.json` files, and cleaned up dead VFS/UI code.
+- **Playwright Test Consolidation (`playwright.config.ts`, `tests/browser/*`, `tests/vscode-e2e/*`)**: Consolidated duplicate Playwright configs and test servers into a single unified browser test harness.
+
 ## [0.7.1] - 2026-11-24
 
 ### Fixed

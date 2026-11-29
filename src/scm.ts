@@ -1956,7 +1956,7 @@ export function mergeBranch(
       fastForward: true,
       conflicts: [],
       commitHash: gs.headCommit,
-      message: `Updating ${prevHead ? '' : ''}${srcTip.headCommit}\nFast-forward`
+      message: `Updating ${srcTip.headCommit}\nFast-forward`
     };
   }
 

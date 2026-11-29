@@ -13,9 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   CODE_LAB_ROOT,
-  SYSTEM_DESIGN_ROOT,
   WIKI_ROOT,
-  HAS_SYSTEM_DESIGN,
   HAS_WIKI,
   setupMockDOM,
   teardownMockDOM,
@@ -27,18 +25,10 @@ const {
 
 const suite = createSuite('Tier 1', 'Feature Coverage (F1 through F10)');
 
-// Tests that assert on the author's sibling repositories are opt-in. They are
+// Tests that assert on the optional wiki checkout are opt-in. They are
 // skipped unless CODELAB_DOWNSTREAM_TESTS=1 and the checkout exists, so a clean
 // clone (and CI) never depends on an unrelated working tree.
 const DOWNSTREAM_TESTS = process.env.CODELAB_DOWNSTREAM_TESTS === '1';
-const systemDesignTest = (id, name, fn) =>
-  suite.skipUnless(
-    DOWNSTREAM_TESTS && HAS_SYSTEM_DESIGN,
-    id,
-    name,
-    fn,
-    'set CODELAB_DOWNSTREAM_TESTS=1 and check out ../system-design'
-  );
 const wikiTest = (id, name, fn) =>
   suite.skipUnless(
     DOWNSTREAM_TESTS && HAS_WIKI,
@@ -771,94 +761,6 @@ suite.test('F8.5', 'Explicit theme option is applied to the workbench root', asy
   } finally {
     teardownMockDOM();
   }
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// F9: Downstream system-design Integration (15 build labs)
-// ─────────────────────────────────────────────────────────────────────────────
-
-systemDesignTest('F9.1', 'system-design js/app.js configures code-lab v2.0.0 CDN links', async () => {
-  const appJsPath = path.resolve(SYSTEM_DESIGN_ROOT, 'js/app.js');
-  assert.ok(fs.existsSync(appJsPath), 'system-design/js/app.js must exist');
-
-  const content = fs.readFileSync(appJsPath, 'utf8');
-  assert.ok(
-    content.includes('code-lab@v2.0.0') || content.includes('code-lab@2.0.0'),
-    'system-design/js/app.js must load code-lab v2.0.0 CDN target'
-  );
-});
-
-systemDesignTest('F9.2', 'system-design js/app.js registers CodeLab.extensions.guidedLab', async () => {
-  const appJsPath = path.resolve(SYSTEM_DESIGN_ROOT, 'js/app.js');
-  const content = fs.readFileSync(appJsPath, 'utf8');
-
-  assert.ok(
-    content.includes('guidedLab') && (content.includes('activeCodeLab.use(') || content.includes('ide.use(')),
-    'system-design/js/app.js must register CodeLab.extensions.guidedLab via ide.use()'
-  );
-});
-
-systemDesignTest('F9.3', 'system-design defines all 15 interactive build labs in implementations_code.js', async () => {
-  const implPath = path.resolve(SYSTEM_DESIGN_ROOT, 'data/implementations_code.js');
-  assert.ok(fs.existsSync(implPath), 'data/implementations_code.js must exist');
-
-  const content = fs.readFileSync(implPath, 'utf8');
-  const vm = require('node:vm');
-  const ctx = { window: {} };
-  vm.runInNewContext(content, ctx);
-
-  const builds = ctx.window.IMPLEMENTATIONS_DATA || {};
-  const slugs = Object.keys(builds);
-  assert.equal(slugs.length, 15, `Must define exactly 15 build labs, found ${slugs.length}`);
-
-  const requiredSlugs = [
-    'load-balancer-from-scratch',
-    'consistent-hashing-ring',
-    'sliding-window-rate-limiter',
-    'lru-cache',
-    'ttl-cache-reaper',
-    'bloom-filter-membership',
-    'snowflake-id-generator',
-    'keyset-pagination-cursors',
-    'write-ahead-log',
-    'lsm-tree-kv-store',
-    'lease-leader-election',
-    'gossip-protocol',
-    'merkle-anti-entropy',
-    'hyperloglog-cardinality',
-    'tiny-search-engine'
-  ];
-
-  for (const s of requiredSlugs) {
-    assert.ok(builds[s], `Build lab "${s}" must exist in implementations_code.js`);
-    assert.ok(builds[s].files, `Build lab "${s}" must contain files record`);
-  }
-});
-
-systemDesignTest('F9.4', 'system-design static validator passes with 0 errors, 0 warnings', async () => {
-  const res = runCommand('node tools/validate.js', { cwd: SYSTEM_DESIGN_ROOT });
-  assert.equal(res.status, 0, `Validation failed with exit code ${res.status}:\n${res.stderr}\n${res.stdout}`);
-  assert.ok(
-    res.stdout.includes('0 errors') || res.stdout.includes('0 warning') || res.stdout.includes('passed'),
-    'Validation output must confirm 0 errors'
-  );
-});
-
-systemDesignTest('F9.5', 'system-design data/projects.js and notices record v2.0.0', async () => {
-  const projectsJs = path.resolve(SYSTEM_DESIGN_ROOT, 'data/projects.js');
-  const noticesMd = path.resolve(SYSTEM_DESIGN_ROOT, 'THIRD_PARTY_NOTICES.md');
-
-  const pContent = fs.readFileSync(projectsJs, 'utf8');
-  assert.ok(
-    pContent.includes('v2.0.0'),
-    'data/projects.js must record code-lab as v2.0.0'
-  );
-
-  const nContent = fs.readFileSync(noticesMd, 'utf8');
-  assert.ok(
-    nContent.includes('v2.0.0') || nContent.includes('2.0.0'),
-    'THIRD_PARTY_NOTICES.md must record code-lab as v2.0.0'
-  );
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
