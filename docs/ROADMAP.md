@@ -1,6 +1,13 @@
 # `@innovatorved/code-lab` Roadmap
 
-This roadmap tracks post-`v0.7.0` architectural and product milestones across the `code-lab` monorepo.
+This roadmap tracks post-`v0.8.0` architectural and product milestones across the `code-lab` monorepo.
+
+---
+
+## Shipped in `v0.8.0`
+- **Real Linux Terminal (`@innovatorved/code-lab/extensions/linux`)**: Opt-in, lazily loaded [unkernel](https://github.com/pithings/unkernel) Linux kernel booting Alpine in the browser, with real ptys per terminal, `language: 'sh'` guided steps graded by `setup` / `check` scripts, and snapshot-based Reset machine (ADR-008).
+- **VS Code Compact Layout**: Removed the top navbar. Menus live behind an Activity Bar ☰ button with full vertical keyboard navigation, and run/mode/language actions sit beside the editor tabs, collapsing to icons in narrow containers.
+- **Cursor Light Default Theme**: Cool neutral light palette is now the default, shared motion tokens and themed scrollbars smooth interactions, and built-in themes no longer override host `--ds-*` design tokens.
 
 ---
 
@@ -26,6 +33,7 @@ This roadmap tracks post-`v0.7.0` architectural and product milestones across th
 ---
 
 ## Near-Term (`v0.8.x`)
+- **Linux Lab in the Cloud IDE**: A ready-made `sh` workspace on [code-lab.vedgupta.in](https://code-lab.vedgupta.in/) backed by a self-hosted Alpine image.
 - **Out-of-Process Plugin Host Worker**: Optional Web Worker sandbox for untrusted third-party plugins using structured RPC channels (`@code-lab/ui` + `@code-lab/core`).
 - **OPFS Native Sync Access Handle Pool**: High-throughput synchronous `FileSystemSyncAccessHandle` bridge inside dedicated Web Workers for large SQLite/DuckDB database files (`> 100 MB`).
 - **Visual `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` Flamegraph Widget**: Optional pluggable plan-tree renderer companion package (`@code-lab/sql-explain`).

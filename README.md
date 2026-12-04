@@ -12,7 +12,8 @@ Modular browser-native IDE workbench (`v0.8.0`), Web Worker runtime for Node.js,
 
 ## Highlights
 
-- **Layered Modular Core**: Four-layer workspace architecture with dependency injection, workspace settings and custom keybindings, a visual Settings dialog, Dark, Light, and High-Contrast themes, and lazy-loaded plugins.
+- **Layered Modular Core**: Four-layer workspace architecture with dependency injection, workspace settings and custom keybindings, a visual Settings dialog, Light (default), Dark, and High-Contrast themes, and lazy-loaded plugins.
+- **VS Code Compact Layout (new in 0.8)**: No top navbar. The File, Edit, View and Help menus open from the ☰ button at the top of the Activity Bar, and Run, Verify, Guided/Sandbox and the language switch sit beside the editor tabs. The Cursor Light theme uses cool neutral chrome around a white editor, and host pages that define `--ds-*` design tokens keep their own colors.
 - **SQL Editor & Playground (~16.5 KB gzipped)**: Standalone PostgreSQL 18 and SQLite 3 editor supporting inline lesson blocks, split-pane query studios, SQL formatting, schema-aware alias autocomplete, inline wavy diagnostics, and accessible keyboard navigation.
 - **Node.js, Bun & WebAssembly Toolchains**: Built-in JavaScript and JSX runtime with 50 built-in modules (50 Node.js built-ins) and native Bun APIs, plus opt-in TypeScript, Clang/LLVM C++20 WebAssembly, and Pyodide Python 3.12 extensions.
 - **POSIX Shell & 73 Coreutils**: Multi-session terminal with pipelines, stream redirection, background servers, public GitHub repository cloning, package installation, HTTP load testing, and 73 UNIX commands.
