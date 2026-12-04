@@ -1875,6 +1875,12 @@ if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
       fs.copyFileSync(srcAsset, path.join(CLOUD_IDE_PUBLIC_DIST, asset));
     }
   }
+  // The opt-in Linux extension is served from /dist/extensions/linux.js by the /linux-lab/ page.
+  const srcLinux = path.join(DIST_DIR, 'extensions', 'linux.js');
+  if (fs.existsSync(srcLinux)) {
+    fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
+    fs.copyFileSync(srcLinux, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', 'linux.js'));
+  }
   console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
 }
 

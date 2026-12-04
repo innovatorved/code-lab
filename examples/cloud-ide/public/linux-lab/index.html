@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Real Linux Terminal — code-lab</title>
+    <meta name="description" content="A real Linux kernel running in your browser through WebAssembly, with a guided shell lab graded by check scripts.">
+    <link rel="stylesheet" href="/dist/code-lab.css" />
+    <style>
+      html, body { margin: 0; height: 100%; }
+      #lab { height: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="lab"></div>
+    <script src="/dist/code-lab.js"></script>
+    <script src="/dist/extensions/linux.js"></script>
+    <script>
+      window.CodeLab.mount(document.getElementById('lab'), {
+        labId: 'real-linux-demo',
+        title: 'Real Linux Terminal',
+        persistState: false,
+        lang: 'sh',
+        mode: 'guided',
+        shStarterFiles: { 'run.sh': '#!/bin/sh\necho "hello from $(uname -sr)"\n' },
+        steps: [
+          {
+            id: 'chmod',
+            title: 'Make run.sh executable',
+            instructions: 'Run `chmod +x run.sh` in the terminal, then Verify.',
+            check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+          },
+          { id: 'done', title: 'Done', instructions: 'Run `./run.sh` to see the kernel version.', check: 'true' }
+        ],
+        extensions: [
+          window.CodeLabLinux.linuxExtension({ distroUrl: 'https://pub-5ab80e524c8e42f78a57452795dbcd84.r2.dev/alpine.erofs' })
+        ]
+      });
+    </script>
+  </body>
+</html>
