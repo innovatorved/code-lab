@@ -109,7 +109,7 @@
 - **Spike result (Chromium 158, `unkernel@0.3.0-261202-b033dc7`, `worker: true`)**:
   - SDK loaded **cross-origin from jsDelivr** works: unkernel starts its workers from inline blob URLs and resolves `unkernel.wasm` via `import.meta.url`, which jsDelivr serves with `Access-Control-Allow-Origin: *`. First boot ~1.9 s (download), real pty echo, `uname` → `Linux 7.3.4+`, `snapshot()` 18 ms.
   - SDK loaded **same-origin** (`tools/fetch-unkernel.js`) boots in ~0.1 s once cached.
-  - The distro image must be served by the host with **HTTP Range** support (GitHub release assets carry no CORS headers; Cloudflare Pages supports Range).
+  - The distro image must reach the SDK with **HTTP Range** support (GitHub release assets carry no CORS headers). Cloudflare Pages ignores `Range` and always returns `200`, so the Cloud IDE answers Range requests client-side with a service worker (`examples/cloud-ide/public/linux-lab/sw.js`). That keeps hosting on the free Pages plan with no R2 bucket or Pages Function.
   - No COOP/COEP needed for a single CPU (keeps ADR-006).
 - **Decision**:
   1. Ship `src/extensions/linux.ts` as a separate lazy bundle (`dist/extensions/linux.{js,esm.js}`), never included in the umbrella bundle.

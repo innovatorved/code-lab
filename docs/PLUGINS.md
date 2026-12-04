@@ -231,3 +231,5 @@ connect-src 'self' https://cdn.jsdelivr.net;
 ```
 
 unkernel starts its Web Workers from `blob:` URLs and compiles `unkernel.wasm` with `WebAssembly.compileStreaming`, hence `worker-src blob:` and `'wasm-unsafe-eval'`. When self-hosting the SDK, drop the jsDelivr origins. `distroUrl` is fetched with `Range` requests, so it must be same-origin or served with CORS (`Access-Control-Allow-Origin`, and `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length`). No COOP/COEP headers are required.
+
+If your static host ignores `Range` (Cloudflare Pages does, and always answers `200`), register a page-scoped service worker that answers Range requests from a cached copy of the image, and mount the workbench only after it controls the page. [`examples/cloud-ide/public/linux-lab/sw.js`](../examples/cloud-ide/public/linux-lab/sw.js) and its `index.html` are a complete, copyable setup. If the page also uses Web Preview, pass `previewSw: false` or give the preview worker a different scope so the two don't compete.

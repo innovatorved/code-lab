@@ -92,7 +92,7 @@ CodeLab.mount('#lab', {
 });
 ```
 
-Serve `alpine.erofs` yourself with HTTP Range support (Cloudflare Pages works): `npx -p @innovatorved/code-lab codelab-fetch-unkernel --out public/linux` (or `node tools/fetch-unkernel.js` in a checkout) downloads the pinned image and SDK with checksum verification. The real kernel needs WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+); other browsers keep the simulated shell. See [`docs/PLUGINS.md` §5](./docs/PLUGINS.md) for options and CSP, and [`ARCHITECTURE.md` §7](./ARCHITECTURE.md) for how it works. The Linux kernel is GPL-2.0 and is never bundled; see [`docs/licenses.md`](./docs/licenses.md).
+Serve `alpine.erofs` yourself with HTTP Range support. Static hosts that ignore Range, including the free Cloudflare Pages plan, work with the small service worker in [`examples/cloud-ide/public/linux-lab/sw.js`](./examples/cloud-ide/public/linux-lab/sw.js). `npx -p @innovatorved/code-lab codelab-fetch-unkernel --out public/linux` (or `node tools/fetch-unkernel.js` in a checkout) downloads the pinned image and SDK with checksum verification. The real kernel needs WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+); other browsers keep the simulated shell. See [`docs/PLUGINS.md` §5](./docs/PLUGINS.md) for options and CSP, and [`ARCHITECTURE.md` §7](./ARCHITECTURE.md) for how it works. The Linux kernel is GPL-2.0 and is never bundled; see [`docs/licenses.md`](./docs/licenses.md).
 
 ### Lightweight SQL Inline Editor & Playground
 
