@@ -19,12 +19,19 @@ const CODE_LAB_ROOT = path.resolve(__dirname, '..');
 // Load schemas via runtime transpileTS
 function loadSchemas() {
   const { transpileTS } = require('./helpers/load').runtime;
-  const tsCode = fs.readFileSync(path.resolve(CODE_LAB_ROOT, 'src/schemas.ts'), 'utf8');
-  const jsCode = transpileTS(tsCode);
-  const mod = { exports: {} };
-  const fn = new Function('require', 'module', 'exports', jsCode);
-  fn(require, mod, mod.exports);
-  return mod.exports;
+  const cache = new Map();
+  const loadSrc = (rel) => {
+    if (cache.has(rel)) return cache.get(rel).exports;
+    const tsCode = fs.readFileSync(path.resolve(CODE_LAB_ROOT, 'src', `${rel}.ts`), 'utf8');
+    const jsCode = transpileTS(tsCode);
+    const mod = { exports: {} };
+    cache.set(rel, mod);
+    const srcRequire = (id) => (id.startsWith('./') ? loadSrc(id.slice(2)) : require(id));
+    const fn = new Function('require', 'module', 'exports', jsCode);
+    fn(srcRequire, mod, mod.exports);
+    return mod.exports;
+  };
+  return loadSrc('schemas');
 }
 
 const schemas = loadSchemas();

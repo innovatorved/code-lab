@@ -10,6 +10,7 @@ import {
   installOfflineCdnStubs,
   openOrCreateCodeFile,
   openSearchSidebar,
+  openAppMenu,
   openTopMenu,
   runTerminalCommand,
   selectDrawerTab,
@@ -40,6 +41,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     await page.goto('/workbench?labId=t1-f1-01');
     await expect(workbenchLocators.root(page)).toBeVisible();
 
+    await openAppMenu(page);
     const menubar = workbenchLocators.menubar(page);
     await expect(menubar).toBeVisible();
 
@@ -154,9 +156,8 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
   }) => {
     await page.goto('/workbench?labId=t1-f1-05');
 
-    const cmdCenter = workbenchLocators.commandCenterTrigger(page);
-    await expect(cmdCenter).toBeVisible();
-    await cmdCenter.click();
+    await workbenchLocators.editorCol(page).click({ position: { x: 200, y: 200 } });
+    await page.keyboard.press('ControlOrMeta+P');
 
     const paletteInput = workbenchLocators.paletteInput(page);
     await expect(paletteInput).toBeVisible();
@@ -185,6 +186,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     }
 
     await expect(workbenchLocators.root(page)).toBeVisible();
+    await openAppMenu(page);
     await expect(workbenchLocators.menubar(page)).toBeVisible();
 
     // Legacy workspace-destroying utility buttons must be absent or hidden

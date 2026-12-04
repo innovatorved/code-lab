@@ -9,6 +9,8 @@ examples/cloud-ide/dist/
 dist/
 examples/cloud-ide/public/dist/
 examples/cloud-ide/public/preview-sw.js
+examples/cloud-ide/public/linux/
+tests/browser/fixtures/linux/
 test-results/
 playwright-report/
 blob-report/

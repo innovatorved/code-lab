@@ -835,6 +835,12 @@ export interface CodeLabStep {
   instructions: string | string[];
   hint?: string;
   testNames?: string[];
+  /** \`language: 'sh'\` + linux extension: shell script run as root in the guest when the step opens. */
+  setup?: string;
+  /** \`language: 'sh'\` + linux extension: shell script run as root on Verify; exit status 0 passes. */
+  check?: string;
+  /** Timeout for \`setup\` / \`check\` in milliseconds (default 15000, max 300000). */
+  timeoutMs?: number;
 }
 
 export interface CodeLabTestError {
@@ -1168,10 +1174,10 @@ export interface CodeLabOptions {
   /** Initial workbench mode ('guided' | 'sandbox') */
   mode?: 'guided' | 'sandbox';
   /** Initial workspace language ('js' | 'ts' | 'cpp' | 'py') */
-  language?: 'js' | 'ts' | 'cpp' | 'py' | 'sql';
-  lang?: 'js' | 'ts' | 'cpp' | 'py' | 'sql';
+  language?: 'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh';
+  lang?: 'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh';
   /** Enabled languages in the language switcher */
-  languages?: Array<'js' | 'ts' | 'cpp' | 'py' | 'sql'>;
+  languages?: Array<'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh'>;
   /** Explicit theme override ('dark' | 'light' | 'high-contrast' | 'auto') */
   theme?: 'dark' | 'light' | 'high-contrast' | 'auto';
   /** SQL dialect ('postgres' | 'sqlite') when running SQL queries or labs */
@@ -1237,6 +1243,11 @@ export interface CodeLabOptions {
   pySolutionFiles?: Record<string, string>;
   /** Explicit Python starter files map for guided mode */
   pyStarterFiles?: Record<string, string>;
+  /** Explicit shell-script files map for sandbox mode (\`language: 'sh'\`) */
+  shFiles?: Record<string, string>;
+  shSolutionFiles?: Record<string, string>;
+  /** Explicit shell-script starter files map for guided mode */
+  shStarterFiles?: Record<string, string>;
   /** Python toolchain configuration */
   python?: {
     preloadPackages?: string[];
@@ -1291,8 +1302,8 @@ export declare class CodeLabWorkbench {
   openTabs: string[];
   activeFile: string | null;
   mode: 'guided' | 'sandbox';
-  lang: 'js' | 'ts' | 'cpp' | 'py' | 'sql';
-  enabledLanguages: Set<'js' | 'ts' | 'cpp' | 'py' | 'sql'>;
+  lang: 'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh';
+  enabledLanguages: Set<'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh'>;
   sqlDialect: 'postgres' | 'sqlite';
   sqlSchema: Record<string, any> | null;
   lastSqlResult: Record<string, any> | null;
@@ -1346,11 +1357,11 @@ export declare class CodeLabWorkbench {
   deleteFile(filename: string): boolean;
   deleteFolder(folderPrefix: string): boolean;
   setMode(newMode: 'guided' | 'sandbox'): void;
-  setLanguage(newLang: 'js' | 'ts' | 'cpp' | 'py' | 'sql'): void;
+  setLanguage(newLang: 'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh'): void;
   setTheme(nextTheme: 'dark' | 'light' | 'high-contrast' | 'auto'): this;
   getTheme(): 'dark' | 'light' | 'high-contrast' | 'auto';
   switchDrawerTab(tabName: 'tests' | 'terminal' | 'problems' | 'stdin' | 'ports' | 'network' | 'inspector' | 'preview' | 'sql-results' | 'observability' | string): void;
-  configure(opts?: { mode?: 'guided' | 'sandbox'; lang?: 'js' | 'ts' | 'cpp' | 'py' | 'sql'; stepIndex?: number; onClose?: () => void }): void;
+  configure(opts?: { mode?: 'guided' | 'sandbox'; lang?: 'js' | 'ts' | 'cpp' | 'py' | 'sql' | 'sh'; stepIndex?: number; onClose?: () => void }): void;
   runCode(): Promise<any>;
   runProject(): Promise<any>;
   runEntry(): Promise<any>;
@@ -1780,7 +1791,8 @@ try {
     ['javascript', 'CodeLabJavaScript'],
     ['typescript', 'CodeLabTypeScript'],
     ['cpp', 'CodeLabCpp'],
-    ['python', 'CodeLabPython']
+    ['python', 'CodeLabPython'],
+    ['linux', 'CodeLabLinux']
   ];
   for (const [extName, globalName] of EXTENSIONS) {
     execFileSync(
@@ -1794,7 +1806,7 @@ try {
       { stdio: 'inherit', cwd: PKG_DIR }
     );
   }
-  console.log('✓ Built dist/extensions/{guided-lab,javascript,typescript,cpp,python}.{js,esm.js}');
+  console.log('✓ Built dist/extensions/{guided-lab,javascript,typescript,cpp,python,linux}.{js,esm.js}');
 } catch (e) {
   console.error('Failed to bundle extensions:', e.message);
   process.exit(1);

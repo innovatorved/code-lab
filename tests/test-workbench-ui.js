@@ -655,45 +655,45 @@ async function runTier1() {
   // ── F1: Decluttered Top Toolbar (R1) ─────────────────────────────────────────
   await registerTest('tier1', 'T1.F1.1', 'R1: Topbar contains ZERO .codelab-step-pill elements', () => {
     const { container } = createTestLab();
-    const pillsInTopbar = container.querySelectorAll('.codelab-topbar .codelab-step-pill');
-    assert.equal(pillsInTopbar.length, 0, 'Found step pills inside .codelab-topbar; R1 requires zero pills in topbar');
+    const pillsInTopbar = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
+    assert.equal(pillsInTopbar.length, 0, 'Found step pills inside editor actions; R1 requires zero pills there');
   });
 
   await registerTest('tier1', 'T1.F1.2', 'R1: Topbar displays Back button when onClose is provided', () => {
     let closed = false;
     const { container } = createTestLab({ onClose: () => { closed = true; } });
-    const backBtn = container.querySelector('.codelab-topbar .codelab-btn--back, .codelab-topbar [data-cl-action="close-lab"]');
-    assert.ok(backBtn, 'Expected Back button in topbar when onClose is configured');
+    const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
+    assert.ok(backBtn, 'Expected Exit Lab button in editor actions when onClose is configured');
     backBtn.click();
     assert.equal(closed, true, 'Clicking Back button must invoke onClose handler');
   });
 
   await registerTest('tier1', 'T1.F1.3', 'R1: Topbar contains Lab Title, Mode switcher, and Language selector', () => {
     const { container } = createTestLab();
-    const brand = container.querySelector('.codelab-topbar .codelab-brand');
-    const modeSwitch = container.querySelector('.codelab-topbar .codelab-mode-switch');
-    const langSwitch = container.querySelector('.codelab-topbar .codelab-lang-switch');
-    assert.ok(brand, 'Topbar must render lab title (.codelab-brand)');
-    assert.ok(modeSwitch, 'Topbar must render mode switcher');
-    assert.ok(langSwitch, 'Topbar must render language switcher');
+    const brand = container.querySelector('#cl-app-menu-btn');
+    const modeSwitch = container.querySelector('#cl-editor-actions .codelab-mode-switch');
+    const langSwitch = container.querySelector('#cl-editor-actions .codelab-lang-switch');
+    assert.ok(brand, 'App menu button must carry the lab title');
+    assert.ok(modeSwitch, 'Editor actions must render mode switcher');
+    assert.ok(langSwitch, 'Editor actions must render language switcher');
   });
 
   await registerTest('tier1', 'T1.F1.4', 'R1: Primary execution button reflects Verify Step in guided mode and Run Tests in sandbox', () => {
     const { container, workbench } = createTestLab({ mode: 'guided' });
-    const guidedBtn = container.querySelector('.codelab-topbar [data-cl-action="verify-step"]') ||
-                     container.querySelector('.codelab-topbar #cl-primary-exec-btn');
-    assert.ok(guidedBtn, 'Topbar must have primary Verify Step action in guided mode');
+    const guidedBtn = container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
+                     container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
+    assert.ok(guidedBtn, 'Editor actions must have primary Verify Step action in guided mode');
 
     workbench.setMode('sandbox');
-    const sandboxBtn = container.querySelector('.codelab-topbar [data-cl-action="run-tests"]') ||
-                      container.querySelector('.codelab-topbar #cl-primary-exec-btn');
-    assert.ok(sandboxBtn, 'Topbar must have primary Run Tests action in sandbox mode');
+    const sandboxBtn = container.querySelector('#cl-editor-actions [data-cl-action="run-tests"]') ||
+                      container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
+    assert.ok(sandboxBtn, 'Editor actions must have primary Run Tests action in sandbox mode');
   });
 
   await registerTest('tier1', 'T1.F1.5', 'R1: Secondary actions (Reset, Solution) are absent from primary topbar', () => {
     const { container } = createTestLab();
-    const resetInTopbar = container.querySelectorAll('.codelab-topbar [data-cl-action="reset-lab"]');
-    const solutionInTopbar = container.querySelectorAll('.codelab-topbar [data-cl-action="show-diff"]');
+    const resetInTopbar = container.querySelectorAll('#cl-editor-actions [data-cl-action="reset-lab"]');
+    const solutionInTopbar = container.querySelectorAll('#cl-editor-actions [data-cl-action="show-diff"]');
     assert.equal(resetInTopbar.length, 0, 'Reset button must not be rendered in primary topbar');
     assert.equal(solutionInTopbar.length, 0, 'Solution button must not be rendered in primary topbar');
   });
@@ -1010,21 +1010,21 @@ async function runTier1() {
     assert.match(css, /"Geist Mono"/, 'Mono font stack must prioritize Geist Mono');
   });
 
-  await registerTest('tier1', 'T1.F8.2', 'R4: Stylesheet css/code-lab.css defines Warm Paper light design system tokens', () => {
+  await registerTest('tier1', 'T1.F8.2', 'R4: Stylesheet css/code-lab.css defines Cursor Light design system tokens', () => {
     const cssPath = resolveCssPath();
     const css = fs.readFileSync(cssPath, 'utf8');
     assert.match(css, /#fff(?:fff)?\b/i, 'Light editor background must default to #ffffff');
-    assert.match(css, /#f7f7f5/i, 'Light chrome surface must default to #f7f7f5');
-    assert.match(css, /#e6e4df/i, 'Light border must default to #e6e4df');
-    assert.match(css, /#18181b/i, 'Light foreground must default to #18181b');
+    assert.match(css, /#f7f7f7/i, 'Light chrome surface must default to #f7f7f7');
+    assert.match(css, /#e5e5e5/i, 'Light border must default to #e5e5e5');
+    assert.match(css, /#171717/i, 'Light foreground must default to #171717');
   });
 
-  await registerTest('tier1', 'T1.F8.3', 'R4: Monochrome Ink & Warm Paper accent button tokens contain zero VS Code blue', () => {
+  await registerTest('tier1', 'T1.F8.3', 'R4: Monochrome Ink & Cursor Light accent button tokens contain zero VS Code blue', () => {
     const cssPath = resolveCssPath();
     const css = fs.readFileSync(cssPath, 'utf8');
     assert.match(css, /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#f4f4f5\)\)/i, 'Dark primary button must default to #f4f4f5');
     assert.match(css, /--cl-btn-primary-fg:\s*var\(--brand-accent-ink,\s*var\(--accent-fg,\s*#0f0f10\)\)/i, 'Dark primary button text must default to #0f0f10');
-    assert.match(css, /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#18181b\)\)/i, 'Light primary button must default to #18181b');
+    assert.match(css, /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#171717\)\)/i, 'Light primary button must default to #171717');
     assert.ok(!/#0078d4|#005fb8|#04395e/i.test(css), 'Stylesheet must not contain copied VS Code blue accents');
   });
 
@@ -1062,16 +1062,16 @@ async function runTier2() {
   // ── F1 Boundaries ────────────────────────────────────────────────────────────
   await registerTest('tier2', 'T2.F1.1', 'Boundary: Topbar without onClose suppresses Back button', () => {
     const { container } = createTestLab({ onClose: null });
-    const backBtn = container.querySelector('.codelab-topbar .codelab-btn--back, .codelab-topbar [data-cl-action="close-lab"]');
+    const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
     assert.equal(backBtn, null, 'Back button must not be rendered when onClose is null');
   });
 
   await registerTest('tier2', 'T2.F1.2', 'Boundary: Extremely long lab title truncates gracefully without overflowing', () => {
     const longTitle = 'Super Long Architecture Lab Title '.repeat(10);
     const { container } = createTestLab({ title: longTitle });
-    const brand = container.querySelector('.codelab-topbar .codelab-brand');
+    const brand = container.querySelector('#cl-app-menu-btn');
     assert.ok(brand, 'Brand element must exist');
-    assert.equal(brand.getAttribute('title'), longTitle, 'Title attribute must contain full lab title for tooltip');
+    assert.ok(brand.getAttribute('title').startsWith(longTitle), 'Title attribute must contain full lab title for tooltip');
   });
 
   await registerTest('tier2', 'T2.F1.3', 'Boundary: Sandbox mode with 0 steps hides stepper container and shows Run Tests', () => {
@@ -1080,7 +1080,7 @@ async function runTier2() {
     if (stepper) {
       assert.equal(stepper.children.length, 0, 'Stepper should be empty when steps array is empty');
     }
-    const runTestsBtn = container.querySelector('.codelab-topbar [data-cl-action="run-tests"]');
+    const runTestsBtn = container.querySelector('#cl-editor-actions [data-cl-action="run-tests"]');
     assert.ok(runTestsBtn, 'Primary button must be Run Tests in sandbox mode');
   });
 
@@ -1092,8 +1092,8 @@ async function runTier2() {
       workbench.setMode('guided');
       assert.equal(workbench.mode, 'guided');
     }
-    const primaryBtn = container.querySelector('.codelab-topbar [data-cl-action="verify-step"]') ||
-                       container.querySelector('.codelab-topbar #cl-primary-exec-btn');
+    const primaryBtn = container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
+                       container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
     assert.ok(primaryBtn, 'Primary button should be Verify Step after toggling back to guided');
   });
 
@@ -1253,7 +1253,7 @@ async function runTier2() {
     const { container, workbench } = createTestLab();
     while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
     assert.equal(container.querySelector('.codelab-empty-editor [data-cl-action="run-demo"]'), null, 'Watermark must not duplicate Run Demo');
-    assert.ok(container.querySelector('.codelab-topbar [data-cl-action="run-demo"]'), 'Top toolbar must still own Run Demo');
+    assert.ok(container.querySelector('#cl-editor-actions [data-cl-action="run-demo"]'), 'Editor actions must still own Run Demo');
   });
 
   await registerTest('tier2', 'T2.F4.4', 'Boundary: Watermark omits duplicate Run Tests (workbench chrome owns run actions)', () => {
@@ -1576,7 +1576,7 @@ async function runTier3() {
   await registerTest('tier3', 'T3.7', '[F1 + F2] Mode Switch + Stepper Visibility: Switching to sandbox hides stepper; guided restores it', () => {
     const { container, workbench } = createTestLab();
     workbench.setMode('sandbox');
-    const pillsSandbox = container.querySelectorAll('.codelab-topbar .codelab-step-pill');
+    const pillsSandbox = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
     assert.equal(pillsSandbox.length, 0);
     const stepperHost = container.querySelector('#cl-step-pills');
     if (stepperHost) assert.equal(stepperHost.children.length, 0);

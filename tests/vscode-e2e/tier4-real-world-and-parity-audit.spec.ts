@@ -20,6 +20,7 @@ import {
   openScmSidebar,
   openSearchSidebar,
   openSettingsTabViaGear,
+  openAppMenu,
   openTopMenu,
   runTerminalCommand,
   setActiveEditorText,
@@ -42,7 +43,7 @@ import {
  *   6. Working vertical & horizontal splitters + collapse/maximize/close toggles
  *   7. Status Bar branch + problems + cursor items
  *   8. Zero clipped primary controls (`rect` strictly within `[0..viewportWidth, 0..viewportHeight]`)
- *   9. Zero overlapping sibling regions (Topbar, ActivityBar, Sidebar, EditorCol, Drawer, StatusBar)
+ *   9. Zero overlapping sibling regions (ActivityBar, Sidebar, EditorCol, Drawer, StatusBar)
  *  10. Zero nested `<button>`s & zero dead/unlabeled visible buttons
  *  11. WCAG contrast pass across `dark`, `light`, and `high-contrast` themes
  */
@@ -50,6 +51,7 @@ async function executeElevenPointParityChecklistAudit(page: Page): Promise<void>
   const viewport = page.viewportSize() || { width: 1280, height: 800 };
 
   // ── Item 1: Canonical Title/Menu Bar (`File..Help`) & keyboard dismissal ──
+  await openAppMenu(page);
   await expect(workbenchLocators.menubar(page)).toBeVisible();
   for (const menuName of ['File', 'Edit', 'Selection', 'View', 'Go', 'Run', 'Terminal', 'Help']) {
     await expect(workbenchLocators.menuTrigger(page, menuName)).toBeVisible();
@@ -125,7 +127,7 @@ async function executeElevenPointParityChecklistAudit(page: Page): Promise<void>
 
   // ── Item 8: Zero clipped primary regions/controls within viewport ──
   for (const [label, loc] of [
-    ['Topbar', workbenchLocators.topbar(page)],
+    ['EditorActions', workbenchLocators.editorActions(page)],
     ['ActivityBar', workbenchLocators.activityBar(page)],
     ['PrimarySidebar', workbenchLocators.sidebar(page)],
     ['EditorCol', workbenchLocators.editorCol(page)],
@@ -142,16 +144,12 @@ async function executeElevenPointParityChecklistAudit(page: Page): Promise<void>
   }
 
   // ── Item 9: Zero overlapping sibling layout regions ──
-  const topRect = await getRect(workbenchLocators.topbar(page));
   const actRectNow = await getRect(workbenchLocators.activityBar(page));
   const sbRectNow = await getRect(workbenchLocators.sidebar(page));
   const edRectNow = await getRect(workbenchLocators.editorCol(page));
   const drRectNow = await getRect(workbenchLocators.drawer(page));
   const stRectNow = await getRect(workbenchLocators.statusBar(page));
 
-  assertNoOverlap(topRect, actRectNow, 'Topbar', 'ActivityBar');
-  assertNoOverlap(topRect, sbRectNow, 'Topbar', 'Sidebar');
-  assertNoOverlap(topRect, edRectNow, 'Topbar', 'EditorCol');
   assertNoOverlap(actRectNow, sbRectNow, 'ActivityBar', 'Sidebar');
   assertNoOverlap(sbRectNow, edRectNow, 'Sidebar', 'EditorCol');
   assertNoOverlap(sbRectNow, drRectNow, 'Sidebar', 'BottomDrawer');
@@ -186,6 +184,7 @@ async function executeElevenPointParityChecklistAudit(page: Page): Promise<void>
     await page.evaluate((t) => (window as any).__codelabIde.setTheme(t), theme);
     await expect(workbenchLocators.root(page)).toHaveAttribute('data-cl-theme', theme);
 
+    await openAppMenu(page);
     const menuContrast = await getEffectiveColors(workbenchLocators.menuTrigger(page, 'File'));
     expect(menuContrast.fg).not.toBe(menuContrast.bg);
     expect(menuContrast.ratio).toBeGreaterThanOrEqual(3.0);

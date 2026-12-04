@@ -8,6 +8,7 @@
  *   - `@innovatorved/code-lab/sql` (`dist/code-lab-sql.umd.js` + `dist/code-lab-sql.css`): < 35 KB gzipped
  *   - `dist/terminal.js`: < 45 KB gzipped
  *   - `dist/runtime.js`: < 250 KB gzipped
+ *   - `dist/extensions/linux.js` (unkernel SDK itself is loaded lazily, not bundled): < 30 KB gzipped
  *   - `dist/code-lab.js` (full umbrella IDE + Node/Bun + POSIX shell + SQL): < 650 KB gzipped
  */
 
@@ -51,6 +52,11 @@ const BUDGETS = [
     label: '@innovatorved/code-lab/runtime',
     files: ['runtime.js'],
     maxGzipKb: 250
+  },
+  {
+    label: '@innovatorved/code-lab/extensions/linux',
+    files: ['extensions/linux.js'],
+    maxGzipKb: 30
   },
   {
     label: '@innovatorved/code-lab (Full Umbrella IDE + CSS)',

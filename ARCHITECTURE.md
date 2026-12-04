@@ -1,6 +1,6 @@
-# `@innovatorved/code-lab` Architecture (v0.7.4)
+# `@innovatorved/code-lab` Architecture (v0.8.0)
 
-`@innovatorved/code-lab` is an embeddable, browser-native Node.js v22 + Bun v1.1 + WASI C++20 + Python 3.12 IDE, first-class SQL playground (`@innovatorved/code-lab/sql`), POSIX shell, PTY terminal, and virtual execution sandbox with self-contained browser bundles (zero runtime dependencies in `dist/*`; Zod schemas available under `@innovatorved/code-lab/schemas`; modular extensions under `@innovatorved/code-lab/extensions/{guided-lab,javascript,typescript,cpp,python}`).
+`@innovatorved/code-lab` is an embeddable, browser-native Node.js v22 + Bun v1.1 + WASI C++20 + Python 3.12 IDE, first-class SQL playground (`@innovatorved/code-lab/sql`), POSIX shell, PTY terminal, and virtual execution sandbox with self-contained browser bundles (zero runtime dependencies in `dist/*`; Zod schemas available under `@innovatorved/code-lab/schemas`; modular extensions under `@innovatorved/code-lab/extensions/{guided-lab,javascript,typescript,cpp,python,linux}`).
 
 > **Modular Workspace DAG**: `@code-lab/core` → `@code-lab/{fs,settings,commands}` → `@code-lab/sql` → `@code-lab/ui`. See [`docs/PLUGINS.md`](./docs/PLUGINS.md) for the declarative plugin system.
 
@@ -118,6 +118,7 @@ Running `bun run build` (`bun run tools/bundle.js`) produces:
 - `dist/extensions/typescript.js`, `dist/extensions/typescript.esm.js` & `dist/extensions/typescript.d.ts` (opt-in TypeScript language extension)
 - `dist/extensions/cpp.js`, `dist/extensions/cpp.esm.js` & `dist/extensions/cpp.d.ts` (opt-in Real C++20 in WebAssembly Clang/LLVM + LLD + WASI Preview 1 toolchain extension)
 - `dist/extensions/python.js`, `dist/extensions/python.esm.js` & `dist/extensions/python.d.ts` (opt-in Real Python 3.12 in WebAssembly CPython WASI / Pyodide extension)
+- `dist/extensions/linux.js`, `dist/extensions/linux.esm.js` & `dist/extensions/linux.d.ts` (opt-in Real Linux terminal powered by unkernel; ~5 KB gzipped, the kernel SDK is loaded lazily — see §7)
 - `dist/code-lab.css` (standalone dark/light CSS variables & workbench styles)
 - `dist/preview-sw.js` (Web Preview virtual-loopback Service Worker for pop-out tabs; also copied to `examples/cloud-ide/public/preview-sw.js` for root scope)
 - `dist/code-lab.d.ts` (TypeScript definitions for `CodeLab`, `CodeLabWorkbench`, `CodeLabElement`, `CodeLabRuntime`, `CodeLabShell`, `CodeLabTerminal`, and the strict leaf modules `zip`, `storage`, `search`, `diagnostics`, and `scm`)
@@ -137,6 +138,35 @@ Running `bun run build` (`bun run tools/bundle.js`) produces:
 | **Visual Source Control (SCM)** | Staging, unstaging, diffing, and commit history | `src/scm.ts` (`createGitState`, `computeGitStatus`, `stageFile`, `unstageFile`, `commitChanges`, `computeShortCommitHash`) — Pure TypeScript SCM state machine synced with the POSIX shell `git` command |
 | **Live Preview & Error Overlay** | Hot/debounced reload, console bridge, runtime error overlay | `src/csp.ts` (`buildPreviewShims`) + `src/workbench.ts` — 300ms debounced VFS-synced auto-reload, `codelab:preview-console` forwarding to terminal logs, and `codelab:preview-error` in-frame overlay |
 
-All 49 test suites (`bun run test:all` and `node tests/run-all.js`) and the Playwright Chromium E2E suite (`bun run test:browser`) verify these modules and end-to-end workbench flows against the built `dist/*` artifacts.
+All 50 test suites (`bun run test:all` and `node tests/run-all.js`) and the Playwright Chromium E2E suite (`bun run test:browser`) verify these modules and end-to-end workbench flows against the built `dist/*` artifacts.
+
+---
+
+## 7. Real Linux Terminal (`src/extensions/linux.ts`)
+
+The opt-in Linux extension runs a real Linux kernel compiled to WebAssembly ([unkernel](https://github.com/pithings/unkernel)) next to the workbench. The simulated POSIX shell (§2) stays the default and the fallback; the extension never enters `dist/code-lab.js` (ADR-008).
+
+```
+┌──────────────────────── CodeLabWorkbench (main thread) ───────────────────────┐
+│ Terminal tab 1 ── XtermTerminalEngine mode:'raw' ─┐                           │
+│ Terminal tab 2 ── XtermTerminalEngine mode:'raw' ─┤  onData / writeRaw        │
+│ verifyCurrentStep (lang 'sh') ── check() ─────────┤                           │
+│ Reset machine ── reset() ─────────────────────────┤                           │
+│                                   LinuxController (extensions/linux.js, 5 KB) │
+└──────────────────────────────────────────┬────────────────────────────────────┘
+                     import(sdkUrl) lazily  │  exec / spawn / snapshot
+┌───────────────────────────────────────────▼───────────────────────────────────┐
+│ unkernel SDK (web.mjs, pinned on jsDelivr or self-hosted) → Web Workers       │
+│ Linux 7.x kernel (unkernel.wasm, JSPI) ── Alpine root (alpine.erofs, Range)   │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Boot**: `checkSupport()` first. Without WebAssembly JSPI (Chrome/Edge < 137, Firefox < 153, Safari < 27) the status becomes `unsupported` and terminals stay on the simulated shell. Otherwise `createKernel({ distro, memoryMiB, worker: true })` boots Alpine, `/workspace` is created and owned by uid 1000, `lessonMounts` are written as root, and a base snapshot is taken.
+- **Terminals**: every terminal tab switches its `XtermTerminalEngine` to `mode: 'raw'` and gets its own `vm.spawn()` pty. Keystrokes go straight to the guest (so `vi`, `less`, `top`, tab completion and `Ctrl+C` are the guest's), and resize events become `pty.resize()`. Pty output is decoded as streaming UTF-8 into xterm.js and a 256 KB replay buffer used when the drawer remounts.
+- **Files**: editor files are pushed into `/workspace` before every Verify and Run with `cat > "$1"` (path as a positional argument, validated by `isSafeWorkspacePath`); unchanged files are skipped; `.git/`, `.codelab/` and `node_modules/` are never synced.
+- **Guided steps**: `language: 'sh'` steps carry `setup` (root, on step open, followed by a snapshot) and `check` (root, on Verify, exit 0 = pass, `timeoutMs` enforced with an `AbortController`). The result is rendered in the Test Suite tab and drives `completedSteps`, `onStepComplete` and auto-advance exactly like JS/TS test results.
+- **Reset**: `reset()` recreates the kernel from the step snapshot (or the fresh-boot snapshot) with `createKernel({ distro, restore })`, then reopens every pty. All guest-mutating operations go through one queue, so a reset never interleaves with a check.
+- **Teardown**: `workbench.destroy()` → `dispose()` closes ptys, runs `poweroff` and stops the workers.
+- **Hosting**: the distro image must be served with HTTP Range support (Cloudflare Pages does). `node tools/fetch-unkernel.js --out public/linux` downloads the pinned SDK and image with sha512/sha256 verification for fully self-hosted, same-origin deployments.
 
 

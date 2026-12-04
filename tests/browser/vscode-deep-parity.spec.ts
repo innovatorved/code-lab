@@ -165,7 +165,7 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
       });
     });
 
-    await expect(page.locator('.codelab-topbar .codelab-lang-switch')).toHaveCount(0);
+    await expect(page.locator('#cl-editor-actions .codelab-lang-switch')).toHaveCount(0);
     await expect(page.locator('#cl-status-lang')).toHaveText('JavaScript');
 
     await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openFile('utils.ts'));
@@ -187,7 +187,7 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
         steps: [{ id: 's1', title: 'Step 1', instructions: 'Implement solve()' }]
       });
     });
-    await expect(page.locator('.codelab-topbar .codelab-lang-switch')).toBeVisible();
+    await expect(page.locator('#cl-editor-actions .codelab-lang-switch')).toBeVisible();
   });
 
   test('real @xterm/xterm PTY, Worker Ctrl+C infinite loop termination, interactive read stdin, and split terminal panes', async ({
@@ -421,7 +421,7 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await expect(page.locator('#cl-palette-list')).toContainText('multiply');
   });
 
-  test('Charcoal Ink & Warm Paper design system tokens, Geist typography, and Settings UI alignment', async ({
+  test('Charcoal Ink & Cursor Light design system tokens, Geist typography, and Settings UI alignment', async ({
     page
   }) => {
     await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
@@ -447,7 +447,7 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openSettings());
     await expect(page.locator('#cl-settings-host .cl-settings-editor')).toBeVisible();
 
-    // Switch to Warm Paper light theme and verify v1.2 tokens
+    // Switch to the Cursor-like light theme and verify its tokens
     await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.setTheme('light'));
     const lightTokens = await page.evaluate(() => {
       const root = document.querySelector('.codelab')!;
@@ -459,9 +459,31 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
         btnPrimary: cs.getPropertyValue('--cl-btn-primary-bg').trim().toLowerCase()
       };
     });
-    expect(lightTokens.bgRoot).toBe('#f7f7f5');
-    expect(lightTokens.bgElevated).toBe('#f1f1ee');
+    expect(lightTokens.bgRoot).toBe('#ffffff');
+    expect(lightTokens.bgElevated).toBe('#f7f7f7');
     expect(lightTokens.bgPanel).toBe('#ffffff');
-    expect(lightTokens.btnPrimary).toBe('#18181b');
+    expect(lightTokens.btnPrimary).toBe('#171717');
+  });
+
+  test('host design tokens (--ds-*) win over the built-in theme palette', async ({ page }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+    await page.goto('/tests/browser/fixtures/');
+    const tokens = await page.evaluate(() => {
+      const win = window as unknown as TestWindow;
+      document.documentElement.style.setProperty('--ds-surface', '#fffdf8');
+      document.documentElement.style.setProperty('--ds-border', '#e6e4df');
+      win.__codelabTest.unmount();
+      win.__codelabTest.mount({ persistState: false, theme: 'light' });
+      const root = document.querySelector('.codelab') as HTMLElement;
+      const cs = getComputedStyle(root);
+      return {
+        inlineBg: root.style.getPropertyValue('--cl-bg'),
+        bg: cs.getPropertyValue('--cl-bg').trim().toLowerCase(),
+        border: cs.getPropertyValue('--cl-border').trim().toLowerCase()
+      };
+    });
+    expect(tokens.inlineBg).toBe('');
+    expect(tokens.bg).toBe('#fffdf8');
+    expect(tokens.border).toBe('#e6e4df');
   });
 });

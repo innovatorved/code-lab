@@ -72,8 +72,8 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     category: 'Workbench',
     title: 'Color Theme',
     description: 'Specifies the color theme used in the workbench (`dark`, `light`, or `high-contrast`).',
-    defaultValue: 'dark',
-    schema: { type: 'string', enum: ['dark', 'light', 'high-contrast'], default: 'dark' }
+    defaultValue: 'light',
+    schema: { type: 'string', enum: ['dark', 'light', 'high-contrast'], default: 'light' }
   },
   {
     key: 'workbench.sideBar.visible',

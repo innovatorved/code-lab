@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 
+async function openAppMenu(page: Page): Promise<void> {
+  const isOpen = await page.locator('#cl-menubar').evaluate((el) => el.classList.contains('is-open'));
+  if (!isOpen) await page.click('#cl-app-menu-btn');
+}
+
 async function selectDrawerTab(page: Page, tabId: string): Promise<void> {
   const tab = page.locator(`#cl-drawer [data-cl-drawertab="${tabId}"]`).first();
   if (await tab.isVisible()) {
@@ -33,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 
 test('workbench renders primary layout containers', async ({ page }) => {
   await expect(page.locator('.codelab-workbench')).toBeVisible();
-  await expect(page.locator('.codelab-topbar')).toBeVisible();
+  await expect(page.locator('#cl-app-menu-btn')).toBeVisible();
   await expect(page.locator('.codelab-explorer')).toBeVisible();
   await expect(page.locator('.codelab-editor-col')).toBeVisible();
   await expect(page.locator('#cl-drawer')).toBeVisible();
@@ -303,7 +308,7 @@ test('VS Code 5-region shell geometry, WAI-ARIA non-nested tabs, contextual term
   await expect(page.locator('#cl-breadcrumbs')).toBeHidden();
 });
 
-test('topbar WAI-ARIA menubar supports click, hover-switch, keyboard navigation, Escape focus return, and viewport clamping', async ({
+test('compact app menu WAI-ARIA menubar supports click, hover-switch, keyboard navigation, Escape focus return, and viewport clamping', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -311,6 +316,8 @@ test('topbar WAI-ARIA menubar supports click, hover-switch, keyboard navigation,
   const fileTrigger = page.locator('#cl-menubar [data-cl-menu="file"]');
   const editTrigger = page.locator('#cl-menubar [data-cl-menu="edit"]');
   const viewTrigger = page.locator('#cl-menubar [data-cl-menu="view"]');
+
+  await openAppMenu(page);
 
   await fileTrigger.click();
   await expect(fileTrigger).toHaveAttribute('aria-expanded', 'true');
@@ -328,9 +335,9 @@ test('topbar WAI-ARIA menubar supports click, hover-switch, keyboard navigation,
   await expect(page.locator('#cl-topbar-menu-slot .codelab-topbar-menu')).toHaveCount(0);
   await expect(viewTrigger).toBeFocused();
 
-  // ArrowLeft from View trigger focuses Go/Selection -> verify roving ArrowRight from File moves to Edit
+  // The compact menubar is vertical: ArrowDown from File moves to Edit
   await fileTrigger.focus();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
   await expect(editTrigger).toBeFocused();
 
   // Context menu near bottom-right corner clamps within 1280x800 viewport
@@ -470,12 +477,15 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
   // 1. C1: Clicking File then clicking Edit keeps Edit menu open (no hover-vs-click close race)
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(1);
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="edit"]');
   await expect(page.locator('#cl-topbar-menu-slot [data-menu-id="edit"]')).toBeVisible();
 
   // 2. C3 & C4: Submenu hidden until hovered, positioned beside trigger without negative left, and one-level Escape
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(1);
   const prefsBtn = page.locator('#cl-topbar-menu-slot [data-cl-submenu]').filter({ hasText: /Preferences/i });
@@ -506,9 +516,11 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
 
   // Click-outside on non-focusable statusbar dismisses menu and restores focus inside .codelab (not BODY)
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="view"]');
   await expect(page.locator('#cl-topbar-menu-slot [data-menu-id="view"]')).toBeVisible();
-  await page.mouse.click(400, 5);
+  const statusBox = (await page.locator('.codelab-statusbar').boundingBox())!;
+  await page.mouse.click(statusBox.x + statusBox.width / 2, statusBox.y + statusBox.height / 2);
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(0);
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
 
@@ -626,13 +638,19 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
     await expect(page.locator('#cl-tabs [data-cl-file="NOTES.md"][data-dirty="true"]')).toBeVisible();
     await expect(page.locator('#cl-explorer-list [data-cl-file="NOTES.md"] .codelab-file-dirty')).toBeVisible();
 
+    await openAppMenu(page);
+
     await page.click('#cl-menubar [data-cl-menu="edit"]');
     await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
     expect(await fb.inputValue()).toBe('# Heading\nLine two\nLine three\n');
 
+    await openAppMenu(page);
+
     await page.click('#cl-menubar [data-cl-menu="edit"]');
     await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:redo"]').click();
     expect(await fb.inputValue()).toBe('# Updated Heading\nLine two\nLine three\n');
+
+    await openAppMenu(page);
 
     await page.click('#cl-menubar [data-cl-menu="go"]');
     await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="go:line"]').click();
@@ -815,6 +833,7 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   });
 
   // 1. Trigger File -> New Blank Workspace... -> Cancel keeps current workspace intact
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="file:new-blank-workspace"]').click();
   await expect(page.locator('#workspace-confirm-modal[data-cl-modal="workspace-confirm"]')).toBeVisible();
@@ -823,6 +842,7 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   expect(await page.evaluate(() => (window as any).__codelabTest.ide.files['custom-keep.js'])).toBe('export const keep = 42;\n');
 
   // 2. Trigger New Blank Workspace -> New Isolated Workspace creates empty workspace & preserves prior workspace
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="file:new-blank-workspace"]').click();
   await page.locator('#workspace-confirm-modal [data-cl-confirm="isolated"]').click();
@@ -841,6 +861,7 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   expect(blankState.vfsEntries).toEqual([]);
 
   // 3. Switch back via File -> Open Recent Workspace... submenu restores custom-keep.js 100%
+  await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   const recentTrigger = page.locator('#cl-topbar-menu-slot .codelab-topbar-menu__has-sub:has-text("Open Recent Workspace") > [data-cl-submenu]');
   await recentTrigger.click();

@@ -72,7 +72,7 @@
 
   // The bundler rewrites this literal from package.json at build time. Keeping
   // the fallback in sync lets tests require src/workbench.ts directly.
-  const CODELAB_VERSION = '0.7.4';
+  const CODELAB_VERSION = '0.8.0';
 
   const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
   const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;
@@ -694,7 +694,7 @@
           base: 'vs',
           inherit: true,
           rules: [
-            { token: 'comment', foreground: '6e6a64', fontStyle: 'italic' },
+            { token: 'comment', foreground: '6b6b6b', fontStyle: 'italic' },
             { token: 'keyword', foreground: 'c2410c' },
             { token: 'string', foreground: '067647' },
             { token: 'number', foreground: 'b54708' },
@@ -703,21 +703,21 @@
           ],
           colors: {
             'editor.background': '#ffffff',
-            'editor.foreground': '#18181b',
+            'editor.foreground': '#171717',
             'editorGutter.background': '#ffffff',
-            'editorLineNumber.foreground': '#8a8680',
-            'editorLineNumber.activeForeground': '#18181b',
-            'editor.lineHighlightBackground': '#f7f7f5',
+            'editorLineNumber.foreground': '#8c8c8c',
+            'editorLineNumber.activeForeground': '#171717',
+            'editor.lineHighlightBackground': '#f7f7f7',
             'editor.lineHighlightBorder': '#00000000',
-            'editor.selectionBackground': '#e6e4df',
-            'editor.inactiveSelectionBackground': '#f1f1ee',
-            'editorCursor.foreground': '#18181b',
-            'editorIndentGuide.background1': '#e6e4df',
-            'editorIndentGuide.activeBackground1': '#d3d0c9',
-            'editorWidget.background': '#f7f7f5',
-            'editorWidget.border': '#e6e4df',
-            'editorHoverWidget.background': '#f7f7f5',
-            'editorHoverWidget.border': '#e6e4df'
+            'editor.selectionBackground': '#dde3ea',
+            'editor.inactiveSelectionBackground': '#f0f0f0',
+            'editorCursor.foreground': '#171717',
+            'editorIndentGuide.background1': '#e5e5e5',
+            'editorIndentGuide.activeBackground1': '#d4d4d4',
+            'editorWidget.background': '#ffffff',
+            'editorWidget.border': '#e5e5e5',
+            'editorHoverWidget.background': '#ffffff',
+            'editorHoverWidget.border': '#e5e5e5'
           }
         });
 
@@ -826,7 +826,7 @@ int main() {
   };
 
   // Helper to convert JS file set to TS, C++, Python, or SQL file set if explicit language files aren't provided
-  function mapFilesToLanguage(filesObj, lang, explicitTsFiles, explicitCppFiles, explicitPyFiles, explicitSqlFiles) {
+  function mapFilesToLanguage(filesObj, lang, explicitTsFiles, explicitCppFiles, explicitPyFiles, explicitSqlFiles, explicitShFiles) {
     const preserveConfigFiles = (target) => {
       for (const [name, content] of Object.entries(filesObj || {})) {
         if (name.startsWith('.codelab/')) {
@@ -835,6 +835,27 @@ int main() {
       }
       return target;
     };
+    if (lang === 'sh') {
+      if (explicitShFiles && Object.keys(explicitShFiles).length > 0) {
+        return preserveConfigFiles({ ...explicitShFiles });
+      }
+      const existingSh = {};
+      for (const [name, content] of Object.entries(filesObj || {})) {
+        if (/\.(sh|bash|md|txt|conf|csv|log)$/i.test(name) || !/\.[A-Za-z0-9]+$/.test(name) || name.startsWith('.codelab/')) {
+          existingSh[name] = content;
+        }
+      }
+      if (Object.keys(existingSh).some(f => /\.(sh|bash)$/i.test(f))) {
+        return existingSh;
+      }
+      const outSh = {
+        'hello.sh': '#!/bin/sh\n# Run me in the terminal: sh hello.sh\necho "Hello from $(uname -s) $(uname -r)"\n'
+      };
+      if (filesObj && filesObj['README.md']) {
+        outSh['README.md'] = filesObj['README.md'];
+      }
+      return preserveConfigFiles(outSh);
+    }
     if (lang === 'sql') {
       if (explicitSqlFiles && Object.keys(explicitSqlFiles).length > 0) {
         return preserveConfigFiles({ ...explicitSqlFiles });
@@ -1118,7 +1139,9 @@ int main() {
         ...(options.pyStarterFiles ? { pyStarterFiles: options.pyStarterFiles } : {}),
         ...((options.pySolutionFiles || options.pyFiles || options.filesPy) ? { pySolutionFiles: options.pySolutionFiles || options.pyFiles || options.filesPy } : {}),
         ...(options.sqlStarterFiles ? { sqlStarterFiles: options.sqlStarterFiles } : {}),
-        ...((options.sqlSolutionFiles || options.sqlFiles || options.filesSql) ? { sqlSolutionFiles: options.sqlSolutionFiles || options.sqlFiles || options.filesSql } : {})
+        ...((options.sqlSolutionFiles || options.sqlFiles || options.filesSql) ? { sqlSolutionFiles: options.sqlSolutionFiles || options.sqlFiles || options.filesSql } : {}),
+        ...(options.shStarterFiles ? { shStarterFiles: options.shStarterFiles } : {}),
+        ...((options.shSolutionFiles || options.shFiles) ? { shSolutionFiles: options.shSolutionFiles || options.shFiles } : {})
       };
       this.steps = options.steps || this.guidedConfig?.steps || [];
       this.hasGuidedLab = Boolean(
@@ -1138,11 +1161,24 @@ int main() {
         !this.guidedConfig.pyStarterFiles &&
         !this.guidedConfig.pySolutionFiles
       );
-      this.enabledLanguages = new Set(isPureSqlInit ? ['sql'] : ['js']);
+      const isPureShInit = Boolean(
+        (options.lang === 'sh' || options.language === 'sh') &&
+        !options.languages &&
+        !options.hasMultipleLanguages &&
+        !this.guidedConfig.tsStarterFiles &&
+        !this.guidedConfig.tsSolutionFiles &&
+        !this.guidedConfig.cppStarterFiles &&
+        !this.guidedConfig.cppSolutionFiles &&
+        !this.guidedConfig.pyStarterFiles &&
+        !this.guidedConfig.pySolutionFiles &&
+        !this.guidedConfig.sqlStarterFiles &&
+        !this.guidedConfig.sqlSolutionFiles
+      );
+      this.enabledLanguages = new Set(isPureSqlInit ? ['sql'] : isPureShInit ? ['sh'] : ['js']);
       if (Array.isArray(options.languages)) {
         this.enabledLanguages = new Set();
         for (const l of options.languages) {
-          if (l === 'js' || l === 'ts' || l === 'cpp' || l === 'py' || l === 'sql') this.enabledLanguages.add(l);
+          if (l === 'js' || l === 'ts' || l === 'cpp' || l === 'py' || l === 'sql' || l === 'sh') this.enabledLanguages.add(l);
         }
         if (this.enabledLanguages.size === 0) this.enabledLanguages.add('js');
       }
@@ -1184,6 +1220,15 @@ int main() {
       ) {
         this.enabledLanguages.add('sql');
       }
+      if (
+        this.guidedConfig.shStarterFiles ||
+        this.guidedConfig.shSolutionFiles ||
+        options.lang === 'sh' ||
+        options.language === 'sh'
+      ) {
+        this.enabledLanguages.add('sh');
+      }
+      this.linux = null;
       this.hasMultipleLanguages = Boolean(
         options.hasMultipleLanguages ||
         (Array.isArray(options.languages) && options.languages.length > 1) ||
@@ -1197,7 +1242,7 @@ int main() {
         this.guidedConfig.pyStarterFiles ||
         this.guidedConfig.pySolutionFiles ||
         this.guidedConfig.pyFiles ||
-        (!isPureSqlInit && this.hasGuidedLab && (options.lang || options.language))
+        (!isPureSqlInit && !isPureShInit && this.hasGuidedLab && (options.lang || options.language))
       );
       this.showWebPreviewOption = Boolean(options.showWebPreview);
       this._diffManager = null;
@@ -2444,12 +2489,24 @@ int main() {
       }
       if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
         try {
-          if (window.matchMedia('(prefers-color-scheme: light)').matches) return 'light';
+          if (window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
         } catch (err) {
           _bootDebug('matchMedia color-scheme check failed', err);
         }
       }
-      return 'dark';
+      return 'light';
+    }
+
+    // Built-in themes write inline --cl-* colors, which would mask a host design system's --ds-* tokens.
+    _hostProvidesDesignTokens() {
+      if (!this.container || typeof getComputedStyle !== 'function') return false;
+      try {
+        const cs = getComputedStyle(this.container);
+        return Boolean(cs.getPropertyValue('--ds-canvas').trim() || cs.getPropertyValue('--ds-surface').trim());
+      } catch (_err) {
+        void _err;
+        return false;
+      }
     }
 
     _normalizeDrawerTabId(rawTab) {
@@ -2615,7 +2672,7 @@ int main() {
           }
           if (this.themes && typeof this.themes.applyToElement === 'function' && shellEl.style && typeof shellEl.style.setProperty === 'function') {
             try {
-              this.themes.applyToElement(shellEl);
+              if (!this._hostProvidesDesignTokens()) this.themes.applyToElement(shellEl);
             } catch (err) {
               this.logger.debug('themes.applyToElement failed.', err);
             }
@@ -2670,7 +2727,7 @@ int main() {
         this.configuration &&
         typeof this.configuration.setUserSetting === 'function'
       ) {
-        const curCfg = this.configuration.get('workbench.colorTheme', 'dark');
+        const curCfg = this.configuration.get('workbench.colorTheme', 'light');
         if (curCfg !== normalized) {
           this._applyingConfigTheme = true;
           try {
@@ -3565,6 +3622,8 @@ int main() {
           langEl.textContent = 'Welcome';
         } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
           langEl.textContent = this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18';
+        } else if (this.lang === 'sh') {
+          langEl.textContent = 'Shell Script';
         } else if (!this.hasGuidedLab && this.activeFile && _wbComponents && typeof _wbComponents.getLanguageDisplayLabel === 'function') {
           langEl.textContent = _wbComponents.getLanguageDisplayLabel(this.activeFile, this.lang);
         } else {
@@ -3580,7 +3639,98 @@ int main() {
       if (typeof this._updateScmActivityBadge === 'function') {
         this._updateScmActivityBadge();
       }
+      this._updateLinuxStatusItem();
       this._updateTelemetryHud();
+    }
+
+    _updateLinuxStatusItem() {
+      if (!this.container) return;
+      const el = this.container.querySelector('#cl-status-linux');
+      if (!el) return;
+      const linux = this.linux;
+      if (!linux) {
+        el.style.display = 'none';
+        return;
+      }
+      el.style.display = 'inline-flex';
+      el.textContent = linux.label;
+      el.setAttribute('aria-label', `${linux.label}. Reset Linux machine`);
+      el.setAttribute('data-linux-status', linux.status);
+      el.setAttribute(
+        'title',
+        linux.status === 'unsupported'
+          ? `Real Linux needs WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+). ${(linux.problems || []).join('; ')}`
+          : linux.status === 'error'
+            ? `Linux failed to boot: ${linux.lastError || 'unknown error'}`
+            : 'Real Linux kernel running in your browser (unkernel). Click to reset the machine.'
+      );
+    }
+
+    _isLinuxTerminalActive() {
+      const linux = this.linux;
+      return Boolean(linux && linux.status !== 'unsupported' && linux.status !== 'error' && linux.status !== 'disposed');
+    }
+
+    _onLinuxStatus(status) {
+      if (status === 'unsupported' || status === 'error' || status === 'disposed') {
+        this._detachLinuxTerminals(status !== 'disposed');
+      } else if (status === 'ready' && this.lang === 'sh' && this.linux) {
+        const sync = this._linuxSyncWorkspace();
+        if (!this._linuxInitialSetupDone) {
+          this._linuxInitialSetupDone = true;
+          const step = this.steps[this.activeStepIndex];
+          this._linuxSetupDoneFor = step ? step.id : null;
+          sync.then(() => this._runLinuxStepSetup(step)).catch((err) => this.logger.debug('linux initial setup failed', err));
+        } else {
+          sync.catch((err) => this.logger.debug('linux workspace sync failed', err));
+        }
+      }
+      if (this.lang === 'sh' && status === 'ready') {
+        this._setRuntimeStatus('ready', `Ready · ${this.linux ? this.linux.options.distroName : 'Linux'}`);
+      }
+      this._updateLinuxStatusItem();
+    }
+
+    _detachLinuxTerminals(showFallbackNotice) {
+      if (!(this._xtermEngines instanceof Map)) return;
+      for (const eng of this._xtermEngines.values()) {
+        if (!eng || !eng._linuxPtyId) continue;
+        const id = eng._linuxPtyId;
+        eng._linuxPtyId = null;
+        if (this.linux) this.linux.detachTerminal(id).catch((err) => this.logger.debug('linux detach failed', err));
+        if (typeof eng.setMode === 'function') eng.setMode('line');
+        if (showFallbackNotice) {
+          eng.writeln(`[linux] ${this.linux ? this.linux.label : 'Linux unavailable'}: using the simulated shell.`, 'system');
+        }
+      }
+    }
+
+    async _linuxSyncWorkspace() {
+      if (!this.linux || this.linux.status !== 'ready') return 0;
+      return this.linux.syncFiles({ ...(this.files || {}) });
+    }
+
+    async resetLinuxMachine() {
+      if (!this.linux) return false;
+      this._setRuntimeStatus('running', 'Resetting Linux machine...');
+      const ok = await this.linux.reset();
+      if (ok) await this._linuxSyncWorkspace();
+      this._setRuntimeStatus(ok ? 'ready' : 'error', ok ? 'Machine reset' : 'Machine reset failed');
+      this._updateLinuxStatusItem();
+      return ok;
+    }
+
+    _runInLinuxTerminal(command) {
+      const eng = this._getActiveXtermEngine();
+      if (!this.linux || !eng || !eng._linuxPtyId) return false;
+      this.drawerTab = 'terminal';
+      this._refreshDrawerTabs();
+      this._renderDrawerBody();
+      this._linuxSyncWorkspace()
+        .then(() => this.linux && this.linux.sendInput(eng._linuxPtyId, `${command}\r`))
+        .catch((err) => this.logger.debug('linux run failed', err));
+      if (typeof eng.focus === 'function') eng.focus();
+      return true;
     }
 
     _getBaseFilesForModeAndLang(mode, lang) {
@@ -3599,7 +3749,8 @@ int main() {
           this.guidedConfig?.tsStarterFiles ||
           this.guidedConfig?.cppStarterFiles ||
           this.guidedConfig?.pyStarterFiles ||
-          this.guidedConfig?.sqlStarterFiles
+          this.guidedConfig?.sqlStarterFiles ||
+          this.guidedConfig?.shStarterFiles
         )
       ) {
         return mapFilesToLanguage(
@@ -3608,7 +3759,8 @@ int main() {
           this.guidedConfig?.tsStarterFiles,
           this.guidedConfig?.cppStarterFiles,
           this.guidedConfig?.pyStarterFiles,
-          this.guidedConfig?.sqlStarterFiles
+          this.guidedConfig?.sqlStarterFiles,
+          this.guidedConfig?.shStarterFiles
         );
       }
       return mapFilesToLanguage(
@@ -3617,7 +3769,8 @@ int main() {
         this.guidedConfig?.tsSolutionFiles,
         this.guidedConfig?.cppSolutionFiles,
         this.guidedConfig?.pySolutionFiles,
-        this.guidedConfig?.sqlSolutionFiles
+        this.guidedConfig?.sqlSolutionFiles,
+        this.guidedConfig?.shSolutionFiles
       );
     }
 
@@ -3868,11 +4021,12 @@ int main() {
       const showTs = Boolean(
         !this.enabledLanguages ||
         this.enabledLanguages.has('ts') ||
-        (!this.enabledLanguages.has('cpp') && !this.enabledLanguages.has('py') && !this.enabledLanguages.has('sql'))
+        (!this.enabledLanguages.has('cpp') && !this.enabledLanguages.has('py') && !this.enabledLanguages.has('sql') && !this.enabledLanguages.has('sh'))
       );
       const showCpp = Boolean(this.enabledLanguages && this.enabledLanguages.has('cpp'));
       const showPy = Boolean(this.enabledLanguages && this.enabledLanguages.has('py'));
       const showSql = Boolean(this.enabledLanguages && this.enabledLanguages.has('sql'));
+      const showSh = Boolean(this.enabledLanguages && this.enabledLanguages.has('sh'));
       return `
               <div class="codelab-lang-switch" role="group" aria-label="Language Selector">
                 ${showJs ? `<button type="button" class="codelab-lang-btn ${this.lang === 'js' ? 'active' : ''}" data-cl-lang="js" data-lang="js" aria-pressed="${this.lang === 'js'}">JS</button>` : ''}
@@ -3880,13 +4034,14 @@ int main() {
                 ${showCpp ? `<button type="button" class="codelab-lang-btn ${this.lang === 'cpp' ? 'active' : ''}" data-cl-lang="cpp" data-lang="cpp" aria-pressed="${this.lang === 'cpp'}">C++</button>` : ''}
                 ${showPy ? `<button type="button" class="codelab-lang-btn ${this.lang === 'py' ? 'active' : ''}" data-cl-lang="py" data-lang="py" aria-pressed="${this.lang === 'py'}">PY</button>` : ''}
                 ${showSql ? `<button type="button" class="codelab-lang-btn ${this.lang === 'sql' ? 'active' : ''}" data-cl-lang="sql" data-lang="sql" aria-pressed="${this.lang === 'sql'}">SQL</button>` : ''}
+                ${showSh ? `<button type="button" class="codelab-lang-btn ${this.lang === 'sh' ? 'active' : ''}" data-cl-lang="sh" data-lang="sh" aria-pressed="${this.lang === 'sh'}">SH</button>` : ''}
               </div>
       `;
     }
 
     _refreshLanguageSwitcher() {
       if (!this.container) return;
-      const topLeft = this.container.querySelector('.codelab-topbar__left');
+      const topLeft = this.container.querySelector('.codelab-editor-actions__lab');
       if (!topLeft) return;
       const existing = topLeft.querySelector('.codelab-lang-switch');
       const htmlStr = this._renderLanguageSwitcherHtml().trim();
@@ -3904,7 +4059,7 @@ int main() {
     _refreshToolbarAndTabs() {
       if (!this.container) return;
       this._refreshLanguageSwitcher();
-      const topbar = this.container.querySelector('.codelab-topbar');
+      const topbar = this.container.querySelector('#cl-editor-actions');
       if (topbar) {
         const previewBtn = topbar.querySelector('#cl-preview-app-btn');
         const hasWeb = this._hasWebContent();
@@ -4321,130 +4476,18 @@ int main() {
 
       this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
-          <!-- Region 1: Titlebar & Menubar -->
-          <header class="codelab-topbar codelab-titlebar codelab-toolbar">
-            <div class="codelab-topbar__left">
-              ${this.onClose ? `
-                <button type="button" class="codelab-btn codelab-btn--back" data-cl-action="close-lab" title="${escapeHtml(this.backLabel)}">
-                  ${CL_ICONS.arrowLeft}
-                  <span>${escapeHtml(this.backLabel)}</span>
-                </button>
-              ` : ''}
-              <span class="codelab-brand ${this.onClose ? 'codelab-brand--with-back' : ''} ${(!this.hasGuidedLab && !this.onClose) ? 'codelab-brand--compact' : ''}" title="${escapeHtml(brandLabel)}">
-                <span class="codelab-brand__dot"></span>
-                <span class="codelab-brand__label">${escapeHtml(brandLabel)}</span>
-              </span>
-              <div class="codelab-menubar" id="cl-menubar" role="menubar" aria-label="Application Menu">
-                ${menubarHtml}
-              </div>
-              ${this.hasGuidedLab ? `
-              <span class="codelab-toolbar__sep" aria-hidden="true"></span>
-              <div class="codelab-mode-switch" role="tablist" aria-label="Lab Mode">
-                <button type="button" role="tab" tabindex="${this.mode === 'guided' ? '0' : '-1'}" aria-selected="${this.mode === 'guided'}" class="codelab-mode-btn ${this.mode === 'guided' ? 'active' : ''}" data-cl-mode="guided">
-                  ${CL_ICONS.target}
-                  <span>Guided Challenge</span>
-                </button>
-                <button type="button" role="tab" tabindex="${this.mode === 'sandbox' ? '0' : '-1'}" aria-selected="${this.mode === 'sandbox'}" class="codelab-mode-btn ${this.mode === 'sandbox' ? 'active' : ''}" data-cl-mode="sandbox">
-                  ${CL_ICONS.code}
-                  <span>Reference Sandbox</span>
-                </button>
-              </div>
-              ` : ''}
-              ${this._renderLanguageSwitcherHtml()}
-            </div>
-
-            <div class="codelab-topbar__center">
-              <button type="button" class="codelab-cmd-trigger" data-cl-action="command-palette" title="Command Center — Go to File (⌘P) or Show Commands (⇧⌘P)" aria-label="Command Palette">
-                ${CL_ICONS.search}
-                <span>${escapeHtml(brandLabel)} — Go to File / Commands</span>
-                <kbd>⇧⌘P</kbd>
-              </button>
-            </div>
-
-            <div class="codelab-topbar__right">
-              <button type="button" class="codelab-btn codelab-btn--stop" id="cl-stop-btn" data-cl-action="stop-run" title="Stop Running Execution" style="display:none">
-                ${CL_ICONS.stop}
-                <span>Stop</span>
-              </button>
-              ${(this.hasGuidedLab && this.mode === 'guided') ? `
-                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${this.lang === 'sql' ? 'Run Query (⌘+Shift+Enter)' : 'Run demo.js (⌘+Shift+Enter)'}">
-                  ${CL_ICONS.play}
-                  <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
-                  <span class="codelab-btn__kbd">⇧⌘↵</span>
-                </button>
-                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="Verify Current Step (⌘+Enter)">
-                  ${CL_ICONS.check}
-                  <span>Verify Step</span>
-                  <span class="codelab-btn__kbd">⌘↵</span>
-                </button>
-              ` : `
-                <div class="codelab-btn-split">
-                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${this.lang === 'sql' ? 'Run SQL Query (⌘↵)' : 'Run Code (⌘↵)'}">
-                    ${CL_ICONS.play}
-                    <span>${this.lang === 'sql' ? 'Run SQL' : 'Run Code'}</span>
-                    <span class="codelab-btn__kbd">⌘↵</span>
-                  </button>
-                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-haspopup="true">
-                    ${CL_ICONS.chevronDown}
-                  </button>
-                  <div class="codelab-split-menu" id="cl-split-run-menu">
-                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-demo">
-                      <span>▶ Run Entry / Demo</span> <kbd style="opacity:0.75">⌘↵</kbd>
-                    </button>
-                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-active-file">
-                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span> <kbd style="opacity:0.75">⇧⌘↵</kbd>
-                    </button>
-                    ${this.lang === 'sql' ? `
-                    <button type="button" class="codelab-split-menu__item" data-cl-action="explain-sql">
-                      <span>⚡ Explain Query Plan</span>
-                    </button>
-                    ` : ''}
-                    ${this._findEntryFile('test') ? `
-                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-tests">
-                      <span>✓ Run Test Suite</span>
-                    </button>
-                    ` : ''}
-                    <button type="button" class="codelab-split-menu__item" data-cl-action="open-stdin">
-                      <span>⌨ Configure Stdin / Input...</span>
-                    </button>
-                  </div>
-                </div>
-              `}
-              <button type="button" class="codelab-btn codelab-btn--icon" id="cl-preview-app-btn" data-cl-action="preview-app" title="Run &amp; Preview in Browser" aria-label="Run and Preview in Browser" style="display: ${this._hasWebContent() ? 'inline-flex' : 'none'}">
-                ${CL_ICONS.globe}
-              </button>
-              <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="share-snapshot" title="Share Snapshot Link (#codelab=...)" aria-label="Share Snapshot Link">
-                ${CL_ICONS.share}
-              </button>
-              <span class="codelab-toolbar__sep" aria-hidden="true"></span>
-              ${this.hasGuidedLab ? `
-              <button type="button" class="codelab-btn codelab-btn--icon ${isGuideCollapsed ? '' : 'active'}" id="cl-toggle-guide-btn" data-cl-action="toggle-guide" title="Toggle Guide Panel" aria-label="Toggle Guide Panel" aria-pressed="${isGuideCollapsed ? 'false' : 'true'}">
-                ${CL_ICONS.book}
-              </button>
-              ` : ''}
-              <button type="button" class="codelab-btn codelab-btn--icon ${this.sidebarVisible ? 'active' : ''}" id="cl-toggle-sidebar-btn" data-cl-action="toggle-sidebar" title="Toggle Primary Side Bar (⌘B)" aria-label="Toggle Primary Side Bar" aria-pressed="${this.sidebarVisible ? 'true' : 'false'}">
-                ${CL_ICONS.sidebarLeft}
-              </button>
-              <button type="button" class="codelab-btn codelab-btn--icon ${this.panelVisible ? 'active' : ''}" id="cl-toggle-drawer-btn" data-cl-action="toggle-drawer" title="Toggle Panel (⌘J)" aria-label="Toggle Panel" aria-pressed="${this.panelVisible ? 'true' : 'false'}">
-                ${CL_ICONS.panelBottom}
-              </button>
-              <button type="button" class="codelab-btn codelab-btn--icon" id="cl-fullscreen-btn" data-cl-action="toggle-fullscreen" title="Toggle Fullscreen IDE (Esc to exit)" aria-label="Toggle Fullscreen IDE">
-                ${CL_ICONS.maximize}
-              </button>
-              ${this.onClose ? `
-                <button type="button" class="codelab-btn codelab-btn--exit-lab codelab-btn--close-ide" id="cl-close-ide-btn" data-cl-action="close-lab" title="${escapeHtml(this.backLabel ? `Exit Lab (${this.backLabel})` : 'Exit Lab / Back to Build Guide')}" aria-label="Exit Lab">
-                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                  <span class="codelab-btn__label">Exit Lab</span>
-                </button>
-              ` : ''}
-            </div>
-          </header>
 
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
             <!-- Region 2: 48px Vertical Activity Bar -->
             <nav class="codelab-activitybar" id="cl-activitybar" aria-label="Activity Bar">
               <div class="codelab-activitybar__top">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item codelab-appmenu-btn" id="cl-app-menu-btn" data-cl-action="toggle-app-menu" title="${escapeHtml(brandLabel)} — Application Menu" aria-label="Application Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="cl-menubar">
+                  ${CL_ICONS.menu}
+                </button>
+              <div class="codelab-menubar codelab-menubar--compact" id="cl-menubar" role="menubar" aria-orientation="vertical" aria-label="Application Menu">
+                ${menubarHtml}
+              </div>
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'explorer' ? 'active' : ''}" data-cl-activity="explorer" title="Explorer (⇧⌘E)" aria-label="Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'explorer'}">
                   ${CL_ICONS.activityExplorer || CL_ICONS.files}
                 </button>
@@ -4457,12 +4500,15 @@ int main() {
                 </button>
                 <div class="codelab-activitybar__plugins" id="cl-activitybar-plugins">${pluginSidebarBtnsHtml}</div>
                 ${this.hasGuidedLab ? `
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${!isGuideCollapsed ? 'active' : ''}" data-cl-action="toggle-guide" title="Guided Lab Steps" aria-label="Guided Lab Steps" aria-pressed="${!isGuideCollapsed}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${!isGuideCollapsed ? 'active' : ''}" id="cl-toggle-guide-btn" data-cl-action="toggle-guide" title="Guided Lab Steps" aria-label="Guided Lab Steps" aria-pressed="${!isGuideCollapsed}">
                   ${CL_ICONS.activityGuided || CL_ICONS.book}
                 </button>
                 ` : ''}
               </div>
               <div class="codelab-activitybar__bottom">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item" id="cl-fullscreen-btn" data-cl-action="toggle-fullscreen" title="Toggle Fullscreen IDE (Esc to exit)" aria-label="Toggle Fullscreen IDE">
+                  ${CL_ICONS.activityFullscreen || CL_ICONS.maximize}
+                </button>
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.activeTab === '__settings__' ? 'active' : ''}" data-cl-activity="settings" data-cl-action="open-settings" title="Settings (⌘,)" aria-label="Settings" aria-pressed="${this.activeTab === '__settings__'}">
                   ${CL_ICONS.activitySettings || CL_ICONS.settings}
                 </button>
@@ -4569,6 +4615,85 @@ int main() {
                   <div class="codelab-tabs-bar">
                     <div class="codelab-tabs codelab-file-tabs" id="cl-tabs" role="tablist" aria-label="Open Files"></div>
                     <div class="codelab-tabs-actions" id="cl-file-tabs-actions"></div>
+                    <div class="codelab-editor-actions" id="cl-editor-actions">
+                      <div class="codelab-editor-actions__lab">
+              ${this.hasGuidedLab ? `
+              <div class="codelab-mode-switch" role="tablist" aria-label="Lab Mode">
+                <button type="button" role="tab" tabindex="${this.mode === 'guided' ? '0' : '-1'}" aria-selected="${this.mode === 'guided'}" class="codelab-mode-btn ${this.mode === 'guided' ? 'active' : ''}" data-cl-mode="guided" title="Guided Challenge">
+                  ${CL_ICONS.target}
+                  <span>Guided</span>
+                </button>
+                <button type="button" role="tab" tabindex="${this.mode === 'sandbox' ? '0' : '-1'}" aria-selected="${this.mode === 'sandbox'}" class="codelab-mode-btn ${this.mode === 'sandbox' ? 'active' : ''}" data-cl-mode="sandbox" title="Reference Sandbox">
+                  ${CL_ICONS.code}
+                  <span>Sandbox</span>
+                </button>
+              </div>
+              ` : ''}
+              ${this._renderLanguageSwitcherHtml()}
+                      </div>
+                      <div class="codelab-editor-actions__run">
+              <button type="button" class="codelab-btn codelab-btn--stop" id="cl-stop-btn" data-cl-action="stop-run" title="Stop Running Execution" style="display:none">
+                ${CL_ICONS.stop}
+                <span>Stop</span>
+              </button>
+              ${(this.hasGuidedLab && this.mode === 'guided') ? `
+                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${this.lang === 'sql' ? 'Run Query (⌘+Shift+Enter)' : 'Run demo.js (⌘+Shift+Enter)'}">
+                  ${CL_ICONS.play}
+                  <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
+                  <span class="codelab-btn__kbd">⇧⌘↵</span>
+                </button>
+                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="Verify Current Step (⌘+Enter)">
+                  ${CL_ICONS.check}
+                  <span>Verify Step</span>
+                  <span class="codelab-btn__kbd">⌘↵</span>
+                </button>
+              ` : `
+                <div class="codelab-btn-split">
+                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${this.lang === 'sql' ? 'Run SQL Query (⌘↵)' : 'Run Code (⌘↵)'}">
+                    ${CL_ICONS.play}
+                    <span>${this.lang === 'sql' ? 'Run SQL' : 'Run Code'}</span>
+                    <span class="codelab-btn__kbd">⌘↵</span>
+                  </button>
+                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-haspopup="true">
+                    ${CL_ICONS.chevronDown}
+                  </button>
+                  <div class="codelab-split-menu" id="cl-split-run-menu">
+                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-demo">
+                      <span>▶ Run Entry / Demo</span> <kbd style="opacity:0.75">⌘↵</kbd>
+                    </button>
+                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-active-file">
+                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span> <kbd style="opacity:0.75">⇧⌘↵</kbd>
+                    </button>
+                    ${this.lang === 'sql' ? `
+                    <button type="button" class="codelab-split-menu__item" data-cl-action="explain-sql">
+                      <span>⚡ Explain Query Plan</span>
+                    </button>
+                    ` : ''}
+                    ${this._findEntryFile('test') ? `
+                    <button type="button" class="codelab-split-menu__item" data-cl-action="run-tests">
+                      <span>✓ Run Test Suite</span>
+                    </button>
+                    ` : ''}
+                    <button type="button" class="codelab-split-menu__item" data-cl-action="open-stdin">
+                      <span>⌨ Configure Stdin / Input...</span>
+                    </button>
+                  </div>
+                </div>
+              `}
+              <button type="button" class="codelab-btn codelab-btn--icon" id="cl-preview-app-btn" data-cl-action="preview-app" title="Run &amp; Preview in Browser" aria-label="Run and Preview in Browser" style="display: ${this._hasWebContent() ? 'inline-flex' : 'none'}">
+                ${CL_ICONS.globe}
+              </button>
+              <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="share-snapshot" title="Share Snapshot Link (#codelab=...)" aria-label="Share Snapshot Link">
+                ${CL_ICONS.share}
+              </button>
+              ${this.onClose ? `
+                <button type="button" class="codelab-btn codelab-btn--exit-lab codelab-btn--close-ide" id="cl-close-ide-btn" data-cl-action="close-lab" title="${escapeHtml(this.backLabel ? `Exit Lab (${this.backLabel})` : 'Exit Lab / Back to Build Guide')}" aria-label="Exit Lab">
+                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                  <span class="codelab-btn__label">Exit Lab</span>
+                </button>
+              ` : ''}
+                      </div>
+                    </div>
                   </div>
                   <div class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></div>
                   <div class="codelab-editor-wrap">
@@ -4664,6 +4789,7 @@ int main() {
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-kill-terminal-btn" data-cl-action="kill-terminal-session" title="Kill Terminal" aria-label="Kill Active Terminal">${CL_ICONS.trash}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon codelab-btn--ctrl-c" id="cl-ctrl-c-btn" data-cl-action="interrupt" title="Send Ctrl+C — interrupt a running command" aria-label="Send Ctrl+C interrupt">^C</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="Clear Terminal (⌘K)" aria-label="Clear Terminal">Clear</button>
+                      ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset Linux machine">Reset machine</button>` : ''}
                     </div>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-maximize-drawer-btn" data-cl-action="maximize-drawer" title="Maximize / Restore Panel Size" aria-label="Maximize or Restore Panel Size" aria-pressed="${this.panelMaximized ? 'true' : 'false'}">${this.panelMaximized ? CL_ICONS.chevronDown : CL_ICONS.chevronUp}</button>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="Close Panel (⌘J)" aria-label="Close Panel">${CL_ICONS.close}</button>
@@ -4698,12 +4824,13 @@ int main() {
               <button type="button" class="codelab-statusbar__btn" id="cl-status-cursor" data-cl-action="go-to-line" title="Go to Line/Column">Ln 1, Col 1</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-indent" data-cl-action="open-settings" title="Select Indentation">Spaces: ${tabSizeVal}</button>
               <span class="codelab-statusbar__item">UTF-8</span>
-              <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="open-settings" title="Select Language Mode">${this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-linux" data-cl-action="linux-reset" title="Reset Linux machine" aria-label="${this.linux ? `${escapeHtml(this.linux.label)}. ` : ''}Reset Linux machine" data-linux-status="${this.linux ? escapeHtml(this.linux.status) : ''}" style="${this.linux ? 'display:inline-flex' : 'display:none'}">${this.linux ? escapeHtml(this.linux.label) : ''}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="open-settings" title="Select Language Mode">${this.lang === 'sh' ? 'Shell Script' : this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="Toggle Panel (⌘J)" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
             </div>
           </footer>
 
-          <!-- Fixed Overlay Slots (Strictly Outside .codelab-topbar!) -->
+          <!-- Fixed Overlay Slots -->
           <div id="cl-topbar-menu-slot"></div>
           <div id="cl-modal-slot"></div>
           <div id="cl-context-menu-slot"></div>
@@ -4720,7 +4847,7 @@ int main() {
         if (shellEl && shellEl.style && typeof shellEl.style.setProperty === 'function') {
           try {
             this.themes.setTheme(resolvedTheme === 'light' ? 'light' : resolvedTheme === 'high-contrast' ? 'high-contrast' : 'dark');
-            this.themes.applyToElement(shellEl);
+            if (!this._hostProvidesDesignTokens()) this.themes.applyToElement(shellEl);
           } catch (err) {
             this.logger.debug('Initial theme applyToElement skipped.', err);
           }
@@ -7451,6 +7578,11 @@ int main() {
     }
 
     _handleInterrupt(opts = null) {
+      const linuxEng = this._getActiveXtermEngine();
+      if (this.linux && linuxEng && linuxEng._linuxPtyId) {
+        this.linux.sendInput(linuxEng._linuxPtyId, '\x03').catch((err) => this.logger.debug('linux interrupt failed', err));
+        return true;
+      }
       const fromXterm = Boolean(opts && opts.fromXterm);
       const targetSessionId = (opts && opts.sessionId) || this._activeTerminalSessionId || null;
       const targetSession = this._getTerminalSessionById(targetSessionId);
@@ -8697,7 +8829,24 @@ int main() {
         if (typeof eng.setFontSize === 'function') eng.setFontSize(fontPx || 13);
         if (typeof eng.setMaxScrollback === 'function') eng.setMaxScrollback(this._getTerminalScrollback());
       }
+      this._bindXtermEngineToLinux(eng);
       return eng;
+    }
+
+    _bindXtermEngineToLinux(eng) {
+      if (!eng || eng._linuxPtyId || !this._isLinuxTerminalActive() || typeof eng.setMode !== 'function') return;
+      eng.setMode('raw');
+      eng.options.onResize = (cols, rows) => {
+        if (this.linux && eng._linuxPtyId) this.linux.resizeTerminal(eng._linuxPtyId, cols, rows);
+      };
+      eng._linuxPtyId = this.linux.attachTerminal(eng, eng.xterm ? { cols: eng.xterm.cols, rows: eng.xterm.rows } : undefined);
+    }
+
+    _unbindXtermEngineFromLinux(eng) {
+      if (!eng || !eng._linuxPtyId) return;
+      const id = eng._linuxPtyId;
+      eng._linuxPtyId = null;
+      if (this.linux) this.linux.detachTerminal(id).catch((err) => this.logger.debug('linux detach failed', err));
     }
 
     _renderXtermTerminalBody(bodyEl, termFontPx) {
@@ -11521,8 +11670,14 @@ int main() {
         };
         document.addEventListener('visibilitychange', this._beforeUnloadHandler);
         this._topbarMenuOutsideHandler = (ev) => {
-          if (!this._activeTopMenu) return;
           const t = ev && ev.target;
+          if (this._isAppMenuOpen() && !this._activeTopMenu) {
+            const insideAppMenu = t && typeof t.closest === 'function' && t.closest('#cl-menubar, #cl-app-menu-btn, #cl-topbar-menu-slot');
+            if (!insideAppMenu) this._setAppMenuOpen(false);
+            return;
+          }
+          if (!this._activeTopMenu) return;
+          if (t && typeof t.closest === 'function' && t.closest('#cl-app-menu-btn')) return;
           const insideMenuTrigger = t && typeof t.closest === 'function' && t.closest('.codelab-menubar__trigger[data-cl-menu]');
           const insideSlot = t && typeof t.closest === 'function' && t.closest('#cl-topbar-menu-slot');
           if (!insideMenuTrigger && !insideSlot) {
@@ -11866,14 +12021,23 @@ int main() {
                 this._openTopbarMenu(nextBtn.dataset.clMenu, { focusFirstItem: false });
               }
             };
-            if (e.key === 'ArrowRight') {
+            const vertical = Boolean(menubar && menubar.getAttribute('aria-orientation') === 'vertical');
+            const nextKey = vertical ? 'ArrowDown' : 'ArrowRight';
+            const prevKey = vertical ? 'ArrowUp' : 'ArrowLeft';
+            const openKey = vertical ? 'ArrowRight' : 'ArrowDown';
+            if (e.key === nextKey) {
               e.preventDefault();
               moveTriggerFocus((idx + 1) % triggers.length);
               return;
             }
-            if (e.key === 'ArrowLeft') {
+            if (e.key === prevKey) {
               e.preventDefault();
               moveTriggerFocus((idx - 1 + triggers.length) % triggers.length);
+              return;
+            }
+            if (vertical && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'Tab') && !this._activeTopMenu) {
+              if (e.key !== 'Tab') e.preventDefault();
+              this._setAppMenuOpen(false, { restoreFocus: e.key !== 'Tab' });
               return;
             }
             if (e.key === 'Home') {
@@ -11886,7 +12050,7 @@ int main() {
               moveTriggerFocus(triggers.length - 1);
               return;
             }
-            if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+            if (e.key === openKey || e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               if (curTrigger && curTrigger.dataset.clMenu) {
                 this._openTopbarMenu(curTrigger.dataset.clMenu, { focusFirstItem: true });
@@ -11976,6 +12140,7 @@ int main() {
               }
             }
             const menubar = this.container.querySelector('#cl-menubar');
+            if (menubar && menubar.getAttribute('aria-orientation') === 'vertical') return;
             const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
             const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
             if (triggers.length > 0) {
@@ -11999,6 +12164,10 @@ int main() {
               return;
             }
             const menubar = this.container.querySelector('#cl-menubar');
+            if (menubar && menubar.getAttribute('aria-orientation') === 'vertical') {
+              this._closeTopbarMenu({ restoreFocus: true });
+              return;
+            }
             const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
             const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
             if (triggers.length > 0) {
@@ -12530,7 +12699,7 @@ int main() {
           return;
         }
 
-        if (this._activeTopMenu && !e.target.closest('#cl-topbar-menu-slot')) {
+        if (this._activeTopMenu && !e.target.closest('#cl-topbar-menu-slot, #cl-app-menu-btn')) {
           const prior = this._menuReturnFocusEl || null;
           this._closeTopbarMenu({ restoreFocus: false });
           if (typeof document !== 'undefined') {
@@ -12992,6 +13161,7 @@ int main() {
           }
           else if (action === 'apply-solution') this.applyReferenceSolution();
           else if (action === 'reset-lab') this.resetLab({ ui: true });
+          else if (action === 'linux-reset') this.resetLinuxMachine();
           else if (action === 'toggle-fullscreen') this.toggleFullscreen();
           else if (action === 'close-lab') {
             if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
@@ -13030,6 +13200,8 @@ int main() {
           } else if (action === 'toggle-folder') {
             const folder = actionBtn.dataset.clFolder || (actionBtn.closest('[data-cl-folder]')?.dataset.clFolder);
             if (folder) this.toggleFolder(folder);
+          } else if (action === 'toggle-app-menu') {
+            this._setAppMenuOpen(!this._isAppMenuOpen());
           } else if (action === 'toggle-guide') {
             this.toggleGuide();
           } else if (action === 'toggle-sidebar') {
@@ -13526,9 +13698,8 @@ int main() {
           return;
         }
       }
-      const fallbackTarget = this.container.querySelector(
-        '#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active, #cl-menubar .codelab-menubar__trigger[tabindex="0"], #cl-menubar .codelab-menubar__trigger, .codelab-activitybar__btn'
-      );
+      const fallbackTarget = this.container.querySelector('#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active') ||
+        this.container.querySelector('#cl-app-menu-btn, .codelab-activitybar__btn');
       if (fallbackTarget && typeof fallbackTarget.focus === 'function') {
         fallbackTarget.focus();
         return;
@@ -13624,11 +13795,13 @@ int main() {
         { id: 'export-workspace', label: 'Workspace: Export Workspace as JSON', action: () => this.exportWorkspace({ download: true }) },
         { id: 'export-workspace-zip', label: 'Workspace: Export Project as ZIP Archive', action: () => this.exportProjectZip({ download: true }) },
         { id: 'reset-workspace', label: 'Workspace: Reset Workspace to Clean State', action: () => this.resetLab({ ui: true }) },
-        { id: 'switch-lang', label: 'Language: Switch JavaScript / TypeScript / C++ / Python / SQL', action: () => {
+        ...(this.linux ? [{ id: 'linux-reset', label: 'Linux: Reset Machine', action: () => { this.resetLinuxMachine(); } }] : []),
+        { id: 'switch-lang', label: 'Language: Switch JavaScript / TypeScript / C++ / Python / SQL / Shell', action: () => {
           const order = ['js', 'ts'];
           if (this.enabledLanguages && this.enabledLanguages.has('cpp')) order.push('cpp');
           if (this.enabledLanguages && this.enabledLanguages.has('py')) order.push('py');
           if (this.enabledLanguages && this.enabledLanguages.has('sql')) order.push('sql');
+          if (this.enabledLanguages && this.enabledLanguages.has('sh')) order.push('sh');
           const next = order[(order.indexOf(this.lang) + 1) % order.length] || 'js';
           this.setLanguage(next);
         } },
@@ -14365,7 +14538,13 @@ int main() {
 
     selectStep(idx, shouldJump = true) {
       if (idx < 0 || idx >= this.steps.length) return;
+      const stepChanged = this.activeStepIndex !== idx || !this._linuxSetupDoneFor;
       this.activeStepIndex = idx;
+      if (stepChanged && this.linux && this.lang === 'sh') {
+        const setupStep = this.steps[idx];
+        this._linuxSetupDoneFor = setupStep ? setupStep.id : null;
+        this._runLinuxStepSetup(setupStep).catch((err) => this.logger.debug('linux step setup failed', err));
+      }
       this.guideTab = 'steps';
       this._saveState();
       this._renderStepPills();
@@ -14562,7 +14741,7 @@ int main() {
     }
 
     setLanguage(newLang) {
-      if (newLang !== 'js' && newLang !== 'ts' && newLang !== 'cpp' && newLang !== 'py' && newLang !== 'sql') return;
+      if (newLang !== 'js' && newLang !== 'ts' && newLang !== 'cpp' && newLang !== 'py' && newLang !== 'sql' && newLang !== 'sh') return;
       if (this.lang === newLang) return;
       const prevLang = this.lang;
       const prevFiles = { ...(this.files || {}) };
@@ -14669,7 +14848,7 @@ int main() {
     configure({ mode, lang, stepIndex, onClose } = {}) {
       if (typeof onClose === 'function') {
         this.onClose = onClose;
-        const rightBar = this.container.querySelector('.codelab-topbar__right');
+        const rightBar = this.container.querySelector('.codelab-editor-actions__run');
         if (rightBar && !rightBar.querySelector('#cl-close-ide-btn')) {
           const btn = document.createElement('button');
           btn.type = 'button';
@@ -14685,7 +14864,7 @@ int main() {
       if (mode === 'guided' || mode === 'sandbox') {
         this.setMode(mode);
       }
-      if (lang === 'js' || lang === 'ts' || lang === 'cpp' || lang === 'py' || lang === 'sql') {
+      if (lang === 'js' || lang === 'ts' || lang === 'cpp' || lang === 'py' || lang === 'sql' || lang === 'sh') {
         this.setLanguage(lang);
       }
       if (typeof stepIndex === 'number' && !Number.isNaN(stepIndex)) {
@@ -15387,6 +15566,12 @@ int main() {
       if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
         return this.runSql('run');
       }
+      if (this.lang === 'sh' && this.linux && this.linux.status === 'ready') {
+        const shEntry = (this.activeFile && /\.(sh|bash)$/i.test(this.activeFile))
+          ? this.activeFile
+          : Object.keys(this.files || {}).find(f => /\.(sh|bash)$/i.test(f));
+        if (shEntry && /^[A-Za-z0-9._/-]+$/.test(shEntry) && this._runInLinuxTerminal(`sh ./${shEntry}`)) return null;
+      }
       const entry = this._findEntryFile('demo') || this.activeFile || this._pickDefaultFile();
       if (!entry) {
         this._pushTerminalLog({ type: 'stderr', text: 'No entry file or active file to run.' });
@@ -15774,7 +15959,7 @@ int main() {
         const snapshot = await decompressor(token);
         if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
           this.files = { ...snapshot.files };
-          if (snapshot.lang && (snapshot.lang === 'js' || snapshot.lang === 'ts' || snapshot.lang === 'cpp' || snapshot.lang === 'py' || snapshot.lang === 'sql')) {
+          if (snapshot.lang && (snapshot.lang === 'js' || snapshot.lang === 'ts' || snapshot.lang === 'cpp' || snapshot.lang === 'py' || snapshot.lang === 'sql' || snapshot.lang === 'sh')) {
             this.lang = snapshot.lang;
           }
           if (snapshot.stdin) {
@@ -15797,6 +15982,10 @@ int main() {
 
     async runTests(filterTestNames = null) {
       if (this.isRunning) return;
+      const shStep = this.lang === 'sh' ? this.steps[this.activeStepIndex] : null;
+      if (shStep && typeof shStep.check === 'string' && shStep.check.trim()) {
+        return this._verifyLinuxStep(shStep, this.activeStepIndex);
+      }
       const entry = this._findEntryFile('test');
       if (!entry && this.lang === 'sql') {
         return this.runSql('verify');
@@ -15938,7 +16127,10 @@ int main() {
     }
 
     async verifyCurrentStep(payloadOverride = null) {
-      if (this.lang === 'sql' && !this._findEntryFile('test')) {
+      const currentStep = this.steps[this.activeStepIndex];
+      if (this.lang === 'sh' && currentStep && typeof currentStep.check === 'string' && currentStep.check.trim()) {
+        await this._verifyLinuxStep(currentStep, this.activeStepIndex);
+      } else if (this.lang === 'sql' && !this._findEntryFile('test')) {
         await this.runSql('verify', payloadOverride);
       } else {
         await this.runTests();
@@ -15947,6 +16139,86 @@ int main() {
       if (step && this.completedSteps.has(step.id) && this.activeStepIndex < this.steps.length - 1) {
         // Advance to next step and jump to its target symbol/TODO
         this.selectStep(this.activeStepIndex + 1, true);
+      }
+    }
+
+    async _verifyLinuxStep(step, stepIndex) {
+      if (this.isRunning) return null;
+      const name = step.title || step.id || `Step ${stepIndex + 1}`;
+      this.isRunning = true;
+      this.testSuiteVisible = true;
+      this.drawerTab = 'tests';
+      this._refreshDrawerTabs();
+      this._updateRunStateUI();
+      this._setRuntimeStatus('running', 'Checking step in Linux...');
+      let result = null;
+      let errText = '';
+      try {
+        if (!this.linux) {
+          errText = 'This step needs the Linux extension (linuxExtension) to verify.';
+        } else if (!(await this.linux.boot())) {
+          errText = `Linux is unavailable: ${this.linux.label}. ${(this.linux.problems || []).join('; ')}`.trim();
+        } else {
+          result = await this.linux.check(step.check, {
+            files: { ...(this.files || {}) },
+            timeoutMs: step.timeoutMs
+          });
+          if (!result.pass) {
+            errText = result.timedOut
+              ? result.stderr.trim()
+              : (result.stdout + result.stderr).trim() || `check exited with status ${result.exitCode}`;
+          }
+        }
+      } catch (err) {
+        errText = `Check failed to run: ${formatErrorText(err)}`;
+      } finally {
+        this.isRunning = false;
+        this._updateRunStateUI();
+      }
+      const passed = Boolean(result && result.pass);
+      this.lastTestResults = [{
+        name,
+        status: passed ? 'pass' : 'fail',
+        durationMs: result ? result.durationMs : 0,
+        ...(errText ? { error: errText } : {})
+      }];
+      this.lastDurationMs = result ? result.durationMs : 0;
+      this._setRuntimeStatus(passed ? 'ready' : 'error', passed ? 'Step check passed' : 'Step check failed');
+      const res = { mode: 'test', testResults: this.lastTestResults, exitCode: result ? result.exitCode : null, stdout: result ? result.stdout : '', stderr: result ? result.stderr : errText };
+      if (this.onTestResult) {
+        try { this.onTestResult(res); } catch (err) { this.logger.error('onTestResult callback threw.', err); }
+      }
+      this._emitEvent('codelab:run', { labId: this.labId, mode: 'test', entry: 'check', result: res });
+      if (passed && !this.completedSteps.has(step.id)) {
+        this.completedSteps.add(step.id);
+        this._saveState();
+        if (this.onStepComplete) {
+          try { this.onStepComplete(step, stepIndex); } catch (err) { this.logger.error('onStepComplete callback threw.', err); }
+        }
+        const stepDetail = { labId: this.labId, step, stepId: step.id, stepIndex, index: stepIndex, completedSteps: Array.from(this.completedSteps) };
+        this._emitEvent('codelab:step-complete', stepDetail);
+        this._emitEvent('codelab:step:pass', stepDetail);
+        if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
+          if (this.onLabComplete) {
+            try { this.onLabComplete(this.labId); } catch (err) { this.logger.error('onLabComplete callback threw.', err); }
+          }
+          this._emitEvent('codelab:lab-complete', { labId: this.labId, completedSteps: Array.from(this.completedSteps) });
+        }
+      }
+      this._renderStepPills();
+      this._renderGuidePane();
+      this._renderDrawerBody();
+      return res;
+    }
+
+    async _runLinuxStepSetup(step) {
+      if (!this.linux || this.lang !== 'sh') return;
+      this.linux.clearStepSnapshot();
+      if (!step || typeof step.setup !== 'string' || !step.setup.trim()) return;
+      if (!(await this.linux.boot())) return;
+      const r = await this.linux.setup(step.setup, { timeoutMs: step.timeoutMs });
+      if (!r.pass) {
+        this.logger.warn(`Step setup for "${step.id}" exited with ${r.exitCode}.`, r.stderr);
       }
     }
 
@@ -17012,7 +17284,7 @@ int main() {
       };
 
       if (affects('workbench.colorTheme') && changeEvent && !this._applyingConfigTheme) {
-        const rawTheme = String(this.configuration.get('workbench.colorTheme', 'dark'));
+        const rawTheme = String(this.configuration.get('workbench.colorTheme', 'light'));
         const mapped = (rawTheme === 'light' || rawTheme === 'codelab-light')
           ? 'light'
           : (rawTheme === 'high-contrast' || rawTheme === 'hc-dark' || rawTheme === 'codelab-hc-dark')
@@ -17776,7 +18048,7 @@ int main() {
       if (data.mode === 'guided' || data.mode === 'sandbox') {
         this.mode = data.mode;
       }
-      if (data.language === 'js' || data.language === 'ts' || data.language === 'cpp' || data.language === 'py' || data.language === 'sql') {
+      if (data.language === 'js' || data.language === 'ts' || data.language === 'cpp' || data.language === 'py' || data.language === 'sql' || data.language === 'sh') {
         this.lang = data.language;
       }
       if (data.files && typeof data.files === 'object') {
@@ -19383,8 +19655,9 @@ int main() {
         try {
           const r = activeTrigger.getBoundingClientRect();
           if (r && (r.width > 0 || r.height > 0)) {
-            prefX = r.left;
-            prefY = r.bottom + 2;
+            const vertical = menubar.getAttribute('aria-orientation') === 'vertical';
+            prefX = vertical ? r.right + 4 : r.left;
+            prefY = vertical ? r.top - 4 : r.bottom + 2;
           }
         } catch (err) {
           void err;
@@ -19408,10 +19681,44 @@ int main() {
       }
     }
 
+    _isAppMenuOpen() {
+      const menubar = this.container ? this.container.querySelector('#cl-menubar.codelab-menubar--compact') : null;
+      return Boolean(menubar && menubar.classList.contains('is-open'));
+    }
+
+    _setAppMenuOpen(open, opts = {}) {
+      if (!this.container) return;
+      const menubar = this.container.querySelector('#cl-menubar.codelab-menubar--compact');
+      const btn = this.container.querySelector('#cl-app-menu-btn');
+      if (!menubar) return;
+      if (!open && this._activeTopMenu) this._closeTopbarMenu({ restoreFocus: false, keepAppMenu: true });
+      menubar.classList.toggle('is-open', Boolean(open));
+      if (btn) {
+        btn.setAttribute('aria-expanded', String(Boolean(open)));
+        btn.classList.toggle('active', Boolean(open));
+      }
+      if (open) {
+        const btnRect = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        if (btnRect && menubar.style) {
+          menubar.style.top = `${Math.round(btnRect.top)}px`;
+          menubar.style.left = `${Math.round(btnRect.right + 4)}px`;
+        }
+        if (opts.focusFirst !== false) {
+          const first = menubar.querySelector('.codelab-menubar__trigger');
+          if (first && typeof first.focus === 'function') first.focus();
+        }
+      } else if (opts.restoreFocus && btn && typeof btn.focus === 'function') {
+        btn.focus();
+      }
+    }
+
     _closeTopbarMenu(opts = {}) {
       const prevMenu = this._activeTopMenu;
       this._activeTopMenu = null;
       if (!this.container) return;
+      if (!opts.restoreFocus && !opts.keepAppMenu && this._isAppMenuOpen()) {
+        this._setAppMenuOpen(false);
+      }
       const slot = this.container.querySelector('#cl-topbar-menu-slot');
       if (slot) slot.innerHTML = '';
       const menubar = this.container.querySelector('#cl-menubar');
@@ -19765,9 +20072,10 @@ int main() {
     }
 
     _updateTopbarBrandTitle() {
-      const brandSpan = this.container ? this.container.querySelector('.codelab-brand span:last-child') : null;
-      if (brandSpan) {
-        brandSpan.textContent = (this.title && this.title !== 'custom-lab' && this.title !== this.labId) ? this.title : 'code-lab';
+      const menuBtn = this.container ? this.container.querySelector('#cl-app-menu-btn') : null;
+      if (menuBtn) {
+        const label = (this.title && this.title !== 'custom-lab' && this.title !== this.labId) ? this.title : 'code-lab';
+        menuBtn.setAttribute('title', `${label} — Application Menu`);
       }
     }
 
@@ -19928,7 +20236,7 @@ int main() {
       } else {
         this.mode = this.hasGuidedLab ? 'guided' : 'sandbox';
       }
-      const snapLang = (snap && (snap.lang === 'js' || snap.lang === 'ts' || snap.lang === 'cpp' || snap.lang === 'py' || snap.lang === 'sql'))
+      const snapLang = (snap && (snap.lang === 'js' || snap.lang === 'ts' || snap.lang === 'cpp' || snap.lang === 'py' || snap.lang === 'sql' || snap.lang === 'sh'))
         ? snap.lang
         : null;
       this.lang = snapLang || ((meta && meta.kind === 'sql') ? 'sql' : ((cleanId === this._initialLabId && this._initialLang) ? this._initialLang : 'js'));
@@ -20402,6 +20710,7 @@ int main() {
         }
         if (this._xtermEngines instanceof Map) {
           const oldEng = this._xtermEngines.get(sessions[0].id);
+          this._unbindXtermEngineFromLinux(oldEng);
           if (oldEng && typeof oldEng.destroy === 'function') {
             try { oldEng.destroy(); } catch (_err) { void _err; }
           }
@@ -20441,6 +20750,7 @@ int main() {
       }
       if (this._xtermEngines instanceof Map && removed) {
         const oldEng = this._xtermEngines.get(removed.id);
+        this._unbindXtermEngineFromLinux(oldEng);
         if (oldEng && typeof oldEng.destroy === 'function') {
           try { oldEng.destroy(); } catch (_err) { void _err; }
         }
@@ -21323,6 +21633,11 @@ int main() {
       }
       this.flushState();
       this.stopExecution();
+      if (this.linux && typeof this.linux.dispose === 'function') {
+        const linux = this.linux;
+        this.linux = null;
+        linux.dispose().catch((err) => this.logger.debug('linux dispose skipped.', err));
+      }
       if (this._settingsDialog && typeof this._settingsDialog.dispose === 'function') {
         try { this._settingsDialog.dispose(); } catch (err) { this.logger.debug('settingsDialog dispose skipped.', err); }
         this._settingsDialog = null;
@@ -21542,7 +21857,7 @@ int main() {
           this._instance.setTheme(newVal || 'auto');
         } else if (name === 'mode' && (newVal === 'guided' || newVal === 'sandbox')) {
           this._instance.switchMode(newVal);
-        } else if ((name === 'language' || name === 'lang') && (newVal === 'js' || newVal === 'ts' || newVal === 'cpp' || newVal === 'py' || newVal === 'sql')) {
+        } else if ((name === 'language' || name === 'lang') && (newVal === 'js' || newVal === 'ts' || newVal === 'cpp' || newVal === 'py' || newVal === 'sql' || newVal === 'sh')) {
           this._instance.switchLang(newVal);
         } else if (name === 'title' && newVal) {
           this._instance.title = newVal;

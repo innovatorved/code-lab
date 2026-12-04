@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
 
 test('mounts the workbench with its core layout', async ({ page }) => {
   await expect(page.locator('.codelab-workbench')).toBeVisible();
-  await expect(page.locator('.codelab-topbar')).toBeVisible();
+  await expect(page.locator('#cl-app-menu-btn')).toBeVisible();
   await expect(page.locator('.codelab-explorer')).toBeVisible();
   await expect(page.locator('.codelab-editor-col')).toBeVisible();
 });

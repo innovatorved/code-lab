@@ -539,9 +539,9 @@ suite.test('F8.B1', 'Workbench mounted with empty string title: "" defaults to c
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { title: '', files: {} });
 
-    const titleEl = mountEl.querySelector('.codelab-title') || mountEl.querySelector('.codelab-brand');
+    const titleEl = mountEl.querySelector('#cl-app-menu-btn');
     assert.ok(titleEl);
-    assert.equal(titleEl.textContent.trim(), 'code-lab');
+    assert.equal(titleEl.getAttribute('title').split(' — ')[0], 'code-lab');
   } finally {
     teardownMockDOM();
   }
@@ -556,9 +556,9 @@ suite.test('F8.B2', 'Workbench title with emoji or special characters renders sa
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { title: 'code-lab ⚡ & "safe"', files: {} });
 
-    const titleEl = mountEl.querySelector('.codelab-title') || mountEl.querySelector('.codelab-brand');
+    const titleEl = mountEl.querySelector('#cl-app-menu-btn');
     assert.ok(titleEl);
-    assert.ok(titleEl.textContent.includes('code-lab'));
+    assert.ok(titleEl.getAttribute('title').includes('code-lab'));
   } finally {
     teardownMockDOM();
   }
@@ -590,8 +590,8 @@ suite.test('F8.B4', 'Core header actions are present without any extension', asy
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { files: {} });
 
-    const topbar = mountEl.querySelector('.codelab-topbar');
-    assert.ok(topbar, 'Topbar must exist');
+    const topbar = mountEl.querySelector('#cl-editor-actions');
+    assert.ok(topbar, 'Editor actions must exist');
     assert.ok(topbar.querySelector('[data-cl-action="run-demo"]'), 'Run Demo action must exist');
     assert.ok(topbar.querySelector('#cl-primary-exec-btn'), 'Primary test action must exist');
     assert.ok(topbar.querySelector('#cl-preview-app-btn'), 'Preview action must exist');
@@ -609,7 +609,7 @@ suite.test('F8.B5', 'Header contains no npm marketing badges or links in any DOM
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { files: {} });
 
-    const header = mountEl.querySelector('.codelab-topbar') || mountEl.querySelector('header');
+    const header = mountEl.querySelector('#cl-editor-actions');
     if (header) {
       assert.ok(!header.innerHTML.includes('npmjs.com'));
       assert.ok(!header.innerHTML.includes('npm Package'));

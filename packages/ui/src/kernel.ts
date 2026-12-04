@@ -122,7 +122,7 @@ export function createCodeLabKernel(options: CodeLabKernelOptions = {}): CodeLab
   disposables.add(
     configuration.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('workbench.colorTheme')) {
-        themes.setTheme(configuration.get<string>('workbench.colorTheme', 'dark'));
+        themes.setTheme(configuration.get<string>('workbench.colorTheme', 'light'));
       }
     })
   );

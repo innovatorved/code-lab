@@ -1,0 +1,551 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Real Linux Terminal Extension Suite (`@innovatorved/code-lab/extensions/linux`)
+ *
+ * Runs headless against a stubbed unkernel SDK (no wasm, no JSPI needed):
+ * 1. Option validation (`parseLinuxOptions`) and the Zod mirror in `schemas`
+ * 2. LinuxController: boot, unsupported/error fallback, file sync path safety,
+ *    setup/check/timeout, snapshot + reset, pty sessions, dispose
+ * 3. Workbench integration: `language: 'sh'` steps verified by `check`
+ * 4. XtermTerminalEngine raw mode (bundled on the fly from src/)
+ *
+ * The real-kernel path is covered by tests/browser/linux.spec.ts.
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { loadCodeLab, DIST, ROOT } = require('./helpers/load');
+
+const CodeLab = loadCodeLab();
+const linuxMod = require(path.join(DIST, 'extensions', 'linux.js'));
+const schemas = require(path.join(DIST, 'schemas.js'));
+
+let passed = 0;
+const failures = [];
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  \x1b[32m✓\x1b[0m ${name}`);
+  } catch (err) {
+    failures.push({ name, err });
+    console.log(`  \x1b[31m✗\x1b[0m ${name}`);
+    console.log(`    ${err && err.message ? err.message : err}`);
+  }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/**
+ * Minimal in-memory stand-in for an unkernel VM. Files written with the extension's
+ * `cat > "$1"` idiom land in `fsMap`; `check` scripts are resolved by `checks`.
+ */
+function createFakeSdk({ supported = true, failBoot = false } = {}) {
+  const state = {
+    kernels: [],
+    createOpts: [],
+    snapshots: 0,
+    checks: new Map(),
+    hangScripts: new Set()
+  };
+
+  function makeVm(fsMap) {
+    const vm = {
+      fsMap,
+      calls: [],
+      stopped: false,
+      ptys: [],
+      async exec(file, args = [], opts = {}) {
+        vm.calls.push({ file, args, opts });
+        if (file === 'sh' && args[0] === '-c' && /cat > "\$1"/.test(args[1])) {
+          const input = opts.input instanceof Uint8Array ? Buffer.from(opts.input).toString('utf8') : String(opts.input ?? '');
+          fsMap.set(args[3], input);
+          return { stdout: '', stderr: '', exitCode: 0, signal: null };
+        }
+        if (file === 'sh' && args[0] === '-c' && /mkdir -p "\$1"/.test(args[1])) {
+          return { stdout: '', stderr: '', exitCode: 0, signal: null };
+        }
+        if (file === 'cat') {
+          return fsMap.has(args[0])
+            ? { stdout: fsMap.get(args[0]), stderr: '', exitCode: 0, signal: null }
+            : { stdout: '', stderr: `cat: ${args[0]}: No such file or directory\n`, exitCode: 1, signal: null };
+        }
+        if (file === 'poweroff') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+        if (file === 'sh' && args[0] === '-c') {
+          const script = args[1];
+          if (state.hangScripts.has(script)) {
+            return new Promise((_resolve, reject) => {
+              opts.signal.addEventListener('abort', () => {
+                const e = new Error('aborted');
+                e.name = 'AbortError';
+                reject(e);
+              });
+            });
+          }
+          const fn = state.checks.get(script);
+          const r = fn ? fn(fsMap) : { exitCode: 0, stdout: '' };
+          return { stdout: r.stdout || '', stderr: r.stderr || '', exitCode: r.exitCode, signal: null };
+        }
+        return { stdout: '', stderr: `${file}: not found\n`, exitCode: 127, signal: null };
+      },
+      async spawn(_file, _args, opts = {}) {
+        let controller;
+        const output = new ReadableStream({ start(c) { controller = c; } });
+        let endResolve;
+        let closed = false;
+        const pty = {
+          output,
+          cols: opts.cols,
+          rows: opts.rows,
+          written: [],
+          ended: new Promise((r) => { endResolve = r; }),
+          async write(d) {
+            pty.written.push(String(d));
+            if (d === 'echo hi\r') pty.emit('hi\r\n$ ');
+          },
+          resize(c, r) { pty.cols = c; pty.rows = r; },
+          kill() {},
+          async close() {
+            if (closed) return;
+            closed = true;
+            controller.close();
+            endResolve();
+          },
+          emit(text) { if (!closed) controller.enqueue(new TextEncoder().encode(text)); }
+        };
+        vm.ptys.push(pty);
+        setTimeout(() => pty.emit('$ '), 0);
+        return pty;
+      },
+      async snapshot() {
+        state.snapshots++;
+        return { id: state.snapshots, files: new Map(fsMap) };
+      },
+      stop() { vm.stopped = true; }
+    };
+    return vm;
+  }
+
+  const sdk = {
+    async checkSupport() {
+      return supported ? { ok: true } : { ok: false, problems: ['WebAssembly JSPI is not available'] };
+    },
+    async createKernel(opts) {
+      state.createOpts.push(opts);
+      if (failBoot) throw new Error('distro fetch failed: 404');
+      const fsMap = opts.restore && opts.restore.files ? new Map(opts.restore.files) : new Map();
+      const vm = makeVm(fsMap);
+      state.kernels.push(vm);
+      return vm;
+    }
+  };
+  return { sdk, state };
+}
+
+function fakeTerminal() {
+  return {
+    out: '',
+    onData: null,
+    xterm: { cols: 100, rows: 30 },
+    writeRaw(d) { this.out += typeof d === 'string' ? d : new TextDecoder().decode(d); }
+  };
+}
+
+function makeContainer() {
+  return {
+    appendChild: () => {},
+    removeChild: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    style: {},
+    innerHTML: ''
+  };
+}
+
+const DISTRO = '/linux/alpine.erofs';
+
+(async () => {
+  console.log('\n════════════════════════════════════════════════════════════════════════════');
+  console.log('   Real Linux Terminal Extension (unkernel) Suite');
+  console.log('════════════════════════════════════════════════════════════════════════════\n');
+
+  console.log('--- Suite 1: Module Surface, Options & Schemas ---');
+
+  await test('extension exports the canonical symbols and stays Zod-free', () => {
+    assert.equal(typeof linuxMod.linuxExtension, 'function');
+    assert.equal(typeof linuxMod.createLinuxExtension, 'function');
+    assert.equal(typeof linuxMod.LinuxController, 'function');
+    assert.equal(typeof linuxMod.isSafeWorkspacePath, 'function');
+    assert.match(linuxMod.DEFAULT_UNKERNEL_SDK_URL, /^https:\/\/cdn\.jsdelivr\.net\/npm\/unkernel@0\.3\.0-261202-b033dc7\/dist\/web\.mjs$/);
+    const src = fs.readFileSync(path.join(DIST, 'extensions', 'linux.js'), 'utf8');
+    assert.ok(!/ZodError|\$ZodType/.test(src), 'dist/extensions/linux.js must not bundle zod');
+    assert.ok(!/unkernel\.wasm/.test(src), 'the unkernel SDK must be loaded lazily, not bundled');
+  });
+
+  await test('plugin form validates options eagerly and carries metadata', () => {
+    const plugin = linuxMod.linuxExtension({ distroUrl: DISTRO });
+    assert.equal(typeof plugin, 'function');
+    assert.equal(plugin.extensionName, 'linux');
+    assert.equal(plugin.languageId, 'sh');
+    assert.throws(() => linuxMod.linuxExtension({ distroUrl: 'http://evil.example/a.erofs' }), /distroUrl/);
+  });
+
+  await test('unsafe asset URLs are rejected (http, javascript, data, protocol-relative, whitespace)', () => {
+    for (const bad of ['http://x/a', 'javascript:alert(1)', 'data:text/plain,x', '//evil.example/x', 'https://x/a b', '/a\\b', '']) {
+      assert.throws(() => new linuxMod.LinuxController({ distroUrl: bad, sdk: {} }), /distroUrl/, bad);
+      assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, sdkUrl: bad, sdk: {} }), /sdkUrl/, bad);
+    }
+    for (const good of ['/linux/alpine.erofs', './a.erofs', '../a.erofs', 'https://cdn.example.com/a.erofs']) {
+      assert.doesNotThrow(() => new linuxMod.LinuxController({ distroUrl: good, sdk: {} }), good);
+    }
+  });
+
+  await test('option defaults and range/shape checks', () => {
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk: {} });
+    assert.equal(c.options.memoryMiB, 256);
+    assert.equal(c.options.workspaceDir, '/workspace');
+    assert.equal(c.options.persist, 'none');
+    assert.equal(c.options.network, false);
+    assert.equal(c.options.defaultTimeoutMs, 15000);
+    assert.equal(c.status, 'idle');
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, memoryMiB: 8 }), /memoryMiB/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, network: true }), /network/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: '/a/../etc' }), /workspaceDir/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: 'rel' }), /workspaceDir/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, lessonMounts: { '/lab': { '../x': 'a' } } }), /lesson file name/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, lessonMounts: { 'lab': { a: 'a' } } }), /absolute guest path/);
+    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, persist: 'disk' }), /persist/);
+  });
+
+  await test('isSafeWorkspacePath blocks traversal, absolute paths, NUL and backslashes', () => {
+    const ok = linuxMod.isSafeWorkspacePath;
+    assert.equal(ok('script.sh'), true);
+    assert.equal(ok('dir/sub/file.txt'), true);
+    for (const bad of ['', '/etc/passwd', '../x', 'a/../../x', 'a/./b', 'a//b', 'a\\b', 'a\u0000b']) {
+      assert.equal(ok(bad), false, JSON.stringify(bad));
+    }
+  });
+
+  await test('schemas: sh language, step setup/check/timeoutMs, Linux options mirror', () => {
+    assert.equal(schemas.LanguageIdSchema.safeParse('sh').success, true);
+    const step = schemas.GuidedStepSchema.safeParse({ id: 's', title: 't', instructions: 'x', setup: 'touch /a', check: 'test -f /a', timeoutMs: 5000 });
+    assert.equal(step.success, true);
+    assert.equal(schemas.GuidedStepSchema.safeParse({ id: 's', title: 't', instructions: 'x', timeoutMs: 999999 }).success, false);
+    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO }).success, true);
+    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: 'http://x/a' }).success, false);
+    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO, network: true }).success, false);
+    assert.equal(typeof schemas.parseLinuxOptions, 'function');
+    assert.equal(schemas.UNKERNEL_VERSION, linuxMod.UNKERNEL_VERSION);
+  });
+
+  console.log('\n--- Suite 2: LinuxController against a stubbed kernel ---');
+
+  await test('boot reaches ready, prepares the workspace as root and takes a base snapshot', async () => {
+    const { sdk, state } = createFakeSdk();
+    const statuses = [];
+    const c = linuxMod.linuxExtension(null, { distroUrl: DISTRO, sdk, autoBoot: false, onStatus: (e) => statuses.push(e.status) });
+    assert.equal(c.status, 'idle');
+    assert.equal(await c.boot(), true);
+    assert.equal(await c.ready, true);
+    assert.equal(c.status, 'ready');
+    assert.deepEqual(statuses, ['booting', 'ready']);
+    assert.equal(state.createOpts[0].distro, DISTRO);
+    assert.equal(state.createOpts[0].worker, true);
+    assert.equal(state.createOpts[0].memoryMiB, 256);
+    const prep = state.kernels[0].calls[0];
+    assert.equal(prep.opts.user, 'root');
+    assert.deepEqual(prep.args.slice(2), ['sh', '/workspace']);
+    assert.equal(state.snapshots, 1);
+    assert.equal(c.boot(), c.boot(), 'boot() is idempotent');
+    assert.match(c.label, /Alpine · ready/);
+  });
+
+  await test('browsers without JSPI get status "unsupported" and exec refuses', async () => {
+    const { sdk, state } = createFakeSdk({ supported: false });
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    assert.equal(await c.boot(), false);
+    assert.equal(c.status, 'unsupported');
+    assert.deepEqual(c.problems, ['WebAssembly JSPI is not available']);
+    assert.equal(state.kernels.length, 0, 'no kernel must be created');
+    assert.match(c.label, /Simulated shell/);
+    await assert.rejects(() => c.exec('ls'), /unavailable \(unsupported\)/);
+  });
+
+  await test('boot failures surface as status "error" with the message', async () => {
+    const { sdk } = createFakeSdk({ failBoot: true });
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    assert.equal(await c.boot(), false);
+    assert.equal(c.status, 'error');
+    assert.match(c.lastError, /404/);
+  });
+
+  await test('sdk loader functions are awaited (lazy SDK seam)', async () => {
+    const { sdk } = createFakeSdk();
+    let loads = 0;
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk: async () => { loads++; return sdk; } });
+    assert.equal(await c.boot(), true);
+    await c.reset();
+    assert.equal(loads, 1);
+  });
+
+  await test('syncFiles writes changed files only, skips .git/.codelab and rejects traversal', async () => {
+    const { sdk, state } = createFakeSdk();
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    const fsMap = state.kernels[0].fsMap;
+    assert.equal(await c.syncFiles({ 'run.sh': 'echo 1', 'docs/a.md': '# a', '.git/HEAD': 'ref', '.codelab/settings.json': '{}' }), 2);
+    assert.equal(fsMap.get('/workspace/run.sh'), 'echo 1');
+    assert.equal(fsMap.get('/workspace/docs/a.md'), '# a');
+    assert.ok(!fsMap.has('/workspace/.git/HEAD'));
+    assert.equal(await c.syncFiles({ 'run.sh': 'echo 1' }), 0, 'unchanged files are skipped');
+    assert.equal(await c.syncFiles({ 'run.sh': 'echo 2' }), 1);
+    const writeCall = state.kernels[0].calls.filter((x) => /cat > "\$1"/.test(x.args[1])).pop();
+    assert.equal(writeCall.args[3], '/workspace/run.sh', 'path is passed as a positional arg, never interpolated');
+    assert.equal(writeCall.opts.user, undefined, 'workspace files are written as the default user');
+    await assert.rejects(() => c.syncFiles({ '../etc/passwd': 'x' }), /unsafe workspace path/);
+    await assert.rejects(() => c.syncFiles({ '/etc/passwd': 'x' }), /unsafe workspace path/);
+    assert.equal(await c.readFile('run.sh'), 'echo 2');
+    assert.equal(await c.readFile('missing.sh'), null);
+    await assert.rejects(() => c.readFile('../x'), /unsafe/);
+  });
+
+  await test('lessonMounts are written into the guest as root after boot', async () => {
+    const { sdk, state } = createFakeSdk();
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk, lessonMounts: { '/lab': { 'notes.txt': 'hello', data: { 'a.csv': '1,2' } } } });
+    await c.boot();
+    const fsMap = state.kernels[0].fsMap;
+    assert.equal(fsMap.get('/lab/notes.txt'), 'hello');
+    assert.equal(fsMap.get('/lab/data/a.csv'), '1,2');
+    const call = state.kernels[0].calls.find((x) => x.args[3] === '/lab/notes.txt');
+    assert.equal(call.opts.user, 'root');
+  });
+
+  await test('check passes on exit 0, fails otherwise, and runs as root with the step timeout', async () => {
+    const { sdk, state } = createFakeSdk();
+    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({ exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1, stdout: 'run.sh is not executable\n' }));
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    const fail = await c.check('test -x /workspace/run.sh', { files: { 'run.sh': 'echo' } });
+    assert.equal(fail.pass, false);
+    assert.equal(fail.exitCode, 1);
+    assert.match(fail.stdout, /not executable/);
+    state.kernels[0].fsMap.set('/workspace/.x', '1');
+    const ok = await c.check('test -x /workspace/run.sh');
+    assert.equal(ok.pass, true);
+    assert.equal(ok.timedOut, false);
+    const call = state.kernels[0].calls.filter((x) => x.args[1] === 'test -x /workspace/run.sh').pop();
+    assert.equal(call.opts.user, 'root');
+    assert.equal(call.opts.cwd, '/workspace');
+    assert.ok(call.opts.signal, 'an AbortSignal enforces the timeout');
+  });
+
+  await test('a hanging check is aborted and reported as timed out', async () => {
+    const { sdk, state } = createFakeSdk();
+    state.hangScripts.add('sleep 999');
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    const r = await c.check('sleep 999', { timeoutMs: 30 });
+    assert.equal(r.pass, false);
+    assert.equal(r.timedOut, true);
+    assert.match(r.stderr, /Timed out after 30 ms/);
+  });
+
+  await test('setup snapshots the machine; reset restores that snapshot, else the fresh boot', async () => {
+    const { sdk, state } = createFakeSdk();
+    state.checks.set('echo seeded > /lab-state', (fsMap) => { fsMap.set('/lab-state', 'seeded'); return { exitCode: 0 }; });
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    const r = await c.setup('echo seeded > /lab-state');
+    assert.equal(r.pass, true);
+    assert.equal(state.snapshots, 2, 'base snapshot + step snapshot');
+    state.kernels[0].fsMap.set('/workspace/junk', 'x');
+    assert.equal(await c.reset(), true);
+    assert.equal(state.kernels[0].stopped, true, 'the old VM is stopped');
+    const restored = state.kernels[1];
+    assert.equal(state.createOpts[1].restore.id, 2);
+    assert.equal(restored.fsMap.get('/lab-state'), 'seeded');
+    assert.ok(!restored.fsMap.has('/workspace/junk'));
+    c.clearStepSnapshot();
+    await c.reset();
+    assert.equal(state.createOpts[2].restore.id, 1, 'falls back to the fresh-boot snapshot');
+    assert.equal(c.status, 'ready');
+  });
+
+  await test('terminal sessions get their own pty with two-way data, resize and reconnect on reset', async () => {
+    const { sdk, state } = createFakeSdk();
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    const term = fakeTerminal();
+    const id = c.attachTerminal(term);
+    assert.match(term.out, /Booting Linux/);
+    await c.ready;
+    await tick();
+    await tick();
+    const pty = state.kernels[0].ptys[0];
+    assert.ok(pty, 'pty spawned once the kernel is ready');
+    assert.equal(pty.cols, 100);
+    assert.equal(pty.rows, 30);
+    term.onData('echo hi\r');
+    await tick();
+    await tick();
+    assert.match(term.out, /hi\r\n\$ /);
+    c.resizeTerminal(id, 120, 40);
+    assert.equal(pty.cols, 120);
+    assert.equal(await c.sendInput(id, '\x03'), true);
+    assert.equal(pty.written.pop(), '\x03');
+    await c.reset();
+    await tick();
+    await tick();
+    assert.match(term.out, /\[machine reset\]/);
+    assert.ok(state.kernels[1].ptys[0], 'a new pty is opened on the restored VM');
+    assert.equal(c.terminalCount, 1);
+    await c.detachTerminal(id);
+    assert.equal(c.terminalCount, 0);
+    assert.equal(term.onData, null);
+  });
+
+  await test('dispose detaches terminals, powers off and stops the VM', async () => {
+    const { sdk, state } = createFakeSdk();
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    c.attachTerminal(fakeTerminal());
+    await c.dispose();
+    const vm = state.kernels[0];
+    assert.ok(vm.calls.some((x) => x.file === 'poweroff' && x.opts.user === 'root'));
+    assert.equal(vm.stopped, true);
+    assert.equal(c.status, 'disposed');
+    assert.equal(c.terminalCount, 0);
+    await c.dispose();
+  });
+
+  console.log('\n--- Suite 3: Workbench integration (language: sh) ---');
+
+  const steps = [
+    { id: 'make-exec', title: 'Make run.sh executable', instructions: 'chmod +x run.sh', setup: 'echo setup-ran > /tmp/setup', check: 'test -x /workspace/run.sh' },
+    { id: 'second', title: 'Second step', instructions: 'next', check: 'true' }
+  ];
+
+  await test('workbench.use(linuxExtension) enables sh, verifies steps via check and auto-advances', async () => {
+    const { sdk, state } = createFakeSdk();
+    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({ exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1, stdout: 'run.sh: not executable\n' }));
+    state.checks.set('echo setup-ran > /tmp/setup', (fsMap) => { fsMap.set('/tmp/setup', 'setup-ran'); return { exitCode: 0 }; });
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+      labId: 'linux-test-wb',
+      lang: 'sh',
+      mode: 'guided',
+      steps,
+      shStarterFiles: { 'run.sh': '#!/bin/sh\necho hi\n' }
+    });
+    assert.equal(wb.enabledLanguages.has('sh'), true);
+    assert.equal(wb.lang, 'sh');
+    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk }));
+    assert.ok(wb.linux instanceof linuxMod.LinuxController);
+    assert.equal(await wb.linux.ready, true);
+    for (let i = 0; i < 10; i++) await tick();
+    const vm = () => state.kernels[state.kernels.length - 1];
+    assert.equal(vm().fsMap.get('/tmp/setup'), 'setup-ran', 'the first step setup runs after boot');
+    assert.equal(vm().fsMap.get('/workspace/run.sh'), '#!/bin/sh\necho hi\n', 'workspace files are pushed to the guest');
+
+    await wb.verifyCurrentStep();
+    assert.equal(wb.lastTestResults.length, 1);
+    assert.equal(wb.lastTestResults[0].status, 'fail');
+    assert.match(wb.lastTestResults[0].error, /not executable/);
+    assert.equal(wb.completedSteps.has('make-exec'), false);
+    assert.equal(wb.activeStepIndex, 0);
+
+    vm().fsMap.set('/workspace/.x', '1');
+    await wb.verifyCurrentStep();
+    assert.equal(wb.lastTestResults[0].status, 'pass');
+    assert.equal(wb.completedSteps.has('make-exec'), true);
+    assert.equal(wb.activeStepIndex, 1, 'auto-advances to the next step');
+    wb.destroy();
+    for (let i = 0; i < 5; i++) await tick();
+    assert.equal(vm().stopped, true, 'destroy() disposes the machine');
+  });
+
+  await test('without JSPI the workbench keeps the simulated shell and explains why verify cannot run', async () => {
+    const { sdk } = createFakeSdk({ supported: false });
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), { labId: 'linux-test-unsupported', lang: 'sh', mode: 'guided', steps });
+    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk }));
+    assert.equal(await wb.linux.ready, false);
+    assert.equal(wb.linux.status, 'unsupported');
+    assert.equal(wb._isLinuxTerminalActive(), false);
+    await wb.verifyCurrentStep();
+    assert.equal(wb.lastTestResults[0].status, 'fail');
+    assert.match(wb.lastTestResults[0].error, /Linux is unavailable/);
+    wb.destroy();
+  });
+
+  await test('sh is accepted by setLanguage/configure and offered next to other languages', () => {
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), { labId: 'linux-test-lang', files: { 'index.js': '1', 'a.sh': 'echo' } });
+    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk: createFakeSdk().sdk, autoBoot: false, activate: false }));
+    assert.equal(wb.lang, 'js');
+    assert.equal(wb.enabledLanguages.has('sh'), true);
+    wb.setLanguage('sh');
+    assert.equal(wb.lang, 'sh');
+    assert.ok(wb.files['a.sh'], 'shell files carry over');
+    wb.destroy();
+  });
+
+  console.log('\n--- Suite 4: XtermTerminalEngine raw mode ---');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codelab-xterm-'));
+  const adapterOut = path.join(tmp, 'xterm-adapter.cjs');
+  execFileSync(
+    path.join(ROOT, 'node_modules', '.bin', 'esbuild'),
+    ['src/workbench/xterm-adapter.ts', '--bundle', '--format=cjs', '--platform=node', `--outfile=${adapterOut}`, '--log-level=warning'],
+    { cwd: ROOT, stdio: 'inherit' }
+  );
+  const { XtermTerminalEngine } = require(adapterOut);
+
+  await test('raw mode decodes split UTF-8, keeps a capped replay buffer and forwards paste as CR', async () => {
+    const eng = new XtermTerminalEngine(null, { mode: 'raw' });
+    assert.equal(eng.isRaw(), true);
+    eng.writeRaw(new Uint8Array([0xe2, 0x82]));
+    eng.writeRaw(new Uint8Array([0xac]));
+    eng.writeRaw('A');
+    assert.equal(eng.getRawReplay(), '€A');
+    const sent = [];
+    eng.onData = (d) => sent.push(d);
+    await eng.pasteText('ls\npwd');
+    assert.deepEqual(sent, ['ls\rpwd']);
+    eng.writeRaw('x'.repeat(XtermTerminalEngine.RAW_REPLAY_MAX + 10));
+    assert.equal(eng.getRawReplay().length, XtermTerminalEngine.RAW_REPLAY_MAX);
+    assert.equal(eng.isCommandRunning(), false);
+  });
+
+  await test('setMode switches between line and raw without leaking line state', () => {
+    const eng = new XtermTerminalEngine(null, {});
+    assert.equal(eng.isRaw(), false);
+    eng.buffer = 'half typed';
+    eng.cursor = 4;
+    eng.setMode('raw');
+    assert.equal(eng.isRaw(), true);
+    assert.equal(eng.buffer, '');
+    assert.equal(eng.cursor, 0);
+    eng.setMode('line');
+    assert.equal(eng.isRaw(), false);
+  });
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  console.log('\n════════════════════════════════════════════════════════════════════════════');
+  console.log(`Linux Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
+  console.log('════════════════════════════════════════════════════════════════════════════\n');
+
+  if (failures.length > 0) {
+    for (const f of failures) {
+      console.error(`\n[${f.name}]`);
+      console.error(f.err.stack || f.err.message);
+    }
+    process.exit(1);
+  }
+  process.exit(0);
+})();

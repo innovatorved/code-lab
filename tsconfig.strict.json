@@ -31,6 +31,8 @@
     "src/workbench/icons.ts",
     "src/workbench/xterm-adapter.ts",
     "src/workbench/intellisense.ts",
+    "src/extensions/linux.ts",
+    "src/linux-options.ts",
     "packages/*/src/**/*.ts"
   ]
 }

@@ -82,6 +82,13 @@ export interface XtermAdapterOptions {
   fontSize?: number;
   fontFamily?: string;
   onCommand?: (line: string) => Promise<unknown> | unknown;
+  /**
+   * `'line'` (default): the engine owns prompt, line editing, history and completion and
+   * calls `onCommand(line)`. `'raw'`: every keystroke goes to `onData` untouched and output
+   * is written with `writeRaw`, so a real pty (bash, vim, top) does the terminal work.
+   */
+  mode?: 'line' | 'raw';
+  onData?: (data: string) => void;
   getCompletions?: (
     buffer: string,
     cursor: number
@@ -112,27 +119,27 @@ function sanitizeLogType(type?: string): string {
 export function getXtermTheme(mode: string = 'dark'): ITheme {
   if (mode === 'light') {
     return {
-      background: '#fafaf8',
-      foreground: '#18181b',
-      cursor: '#18181b',
-      cursorAccent: '#fafaf8',
-      selectionBackground: 'rgba(24, 24, 27, 0.14)',
-      black: '#18181b',
+      background: '#ffffff',
+      foreground: '#171717',
+      cursor: '#171717',
+      cursorAccent: '#ffffff',
+      selectionBackground: 'rgba(23, 23, 23, 0.14)',
+      black: '#171717',
       red: '#b42318',
       green: '#067647',
       yellow: '#b54708',
-      blue: '#52525b',
+      blue: '#1d4ed8',
       magenta: '#7e22ce',
       cyan: '#0f766e',
-      white: '#52525b',
-      brightBlack: '#6e6a64',
+      white: '#5c5c5c',
+      brightBlack: '#6b6b6b',
       brightRed: '#c2410c',
       brightGreen: '#15803d',
       brightYellow: '#854d0e',
-      brightBlue: '#3f3f46',
+      brightBlue: '#2563eb',
       brightMagenta: '#6b21a8',
       brightCyan: '#115e59',
-      brightWhite: '#18181b'
+      brightWhite: '#171717'
     };
   }
   if (mode === 'hc' || mode === 'high-contrast') {
@@ -234,6 +241,8 @@ export class XtermTerminalEngine {
   public onCommand: ((line: string) => Promise<unknown> | unknown) | null;
   public getCompletions: XtermAdapterOptions['getCompletions'] | null;
   public onInterrupt: (() => void) | null;
+  public mode: 'line' | 'raw';
+  public onData: ((data: string) => void) | null;
 
   public xterm: Terminal | null = null;
   public fitAddon: FitAddon | null = null;
@@ -247,6 +256,9 @@ export class XtermTerminalEngine {
   private _pendingMirrorLine = '';
   private _activeMirrorEl: HTMLElement | null = null;
   private _domListeners: Array<{ target: EventTarget; type: string; fn: EventListener }> = [];
+  private _rawReplay = '';
+  private _rawDecoder: TextDecoder | null = null;
+  private static readonly RAW_REPLAY_MAX = 256 * 1024;
 
   constructor(container: HTMLElement | null, options: XtermAdapterOptions = {}) {
     this.container = container || null;
@@ -281,10 +293,57 @@ export class XtermTerminalEngine {
     this.onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
     this.getCompletions = typeof options.getCompletions === 'function' ? options.getCompletions : null;
     this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
+    this.mode = options.mode === 'raw' ? 'raw' : 'line';
+    this.onData = typeof options.onData === 'function' ? options.onData : null;
 
     if (this.container) {
       this.mount(this.container);
     }
+  }
+
+  public isRaw(): boolean {
+    return this.mode === 'raw';
+  }
+
+  public setMode(mode: 'line' | 'raw'): void {
+    const next = mode === 'raw' ? 'raw' : 'line';
+    if (next === this.mode) return;
+    if (next === 'raw') {
+      this._eraseXtermPromptIfVisible();
+      this.buffer = '';
+      this.cursor = 0;
+      this.searchMode = false;
+      this.isBusy = false;
+      this._drainReadLineQueue(null);
+    }
+    this.mode = next;
+    if (this.xterm) {
+      this.xterm.options.convertEol = next !== 'raw';
+    }
+    this.updateActiveLine();
+  }
+
+  /** Write guest pty output verbatim (raw mode). Bytes are decoded as a UTF-8 stream. */
+  public writeRaw(data: string | Uint8Array): void {
+    if (data === null || data === undefined) return;
+    let text: string;
+    if (typeof data === 'string') {
+      text = data;
+    } else {
+      if (!this._rawDecoder) this._rawDecoder = new TextDecoder('utf-8');
+      text = this._rawDecoder.decode(data, { stream: true });
+    }
+    if (!text) return;
+    if (this.xterm) this.xterm.write(text);
+    this._rawReplay += text;
+    if (this._rawReplay.length > XtermTerminalEngine.RAW_REPLAY_MAX) {
+      this._rawReplay = this._rawReplay.slice(this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX);
+    }
+    this._appendMirrorStream(text, 'stdout');
+  }
+
+  public getRawReplay(): string {
+    return this._rawReplay;
   }
 
   public getPrompt(): string {
@@ -399,6 +458,7 @@ export class XtermTerminalEngine {
   }
 
   public isCommandRunning(): boolean {
+    if (this.mode === 'raw') return false;
     return Boolean(this.isBusy && this._readLineQueue.length === 0);
   }
 
@@ -437,7 +497,7 @@ export class XtermTerminalEngine {
   }
 
   private _redrawXtermPromptLine(): void {
-    if (!this.xterm) return;
+    if (!this.xterm || this.mode === 'raw') return;
     if (this.isCommandRunning()) {
       this._promptVisibleInXterm = false;
       return;
@@ -523,6 +583,12 @@ export class XtermTerminalEngine {
     const str = String(data ?? '');
     if (!str) return;
 
+    if (this.mode === 'raw') {
+      const crlf = this._toCrLf(str);
+      this.writeRaw(type === 'stderr' && !str.includes('\x1b[') ? `\x1b[31m${crlf}\x1b[0m` : crlf);
+      return;
+    }
+
     this._eraseXtermPromptIfVisible();
 
     // Check if chunk contains screen-clear control codes (\x1b[2J, \x1b[3J, \x1bc)
@@ -577,6 +643,11 @@ export class XtermTerminalEngine {
   public clear(): void {
     this._clearMirrorDomOnly();
     this._promptVisibleInXterm = false;
+    if (this.mode === 'raw') {
+      this._rawReplay = '';
+      if (this.xterm) this.xterm.clear();
+      return;
+    }
     if (this.xterm) {
       this.xterm.reset();
     }
@@ -730,7 +801,7 @@ export class XtermTerminalEngine {
         lineHeight: 1.35,
         cursorBlink: true,
         cursorStyle: 'block',
-        convertEol: true,
+        convertEol: this.mode !== 'raw',
         scrollback: this.maxScrollback,
         allowProposedApi: true,
         theme: getXtermTheme(this._themeMode)
@@ -811,6 +882,12 @@ export class XtermTerminalEngine {
           this.clear();
           return false;
         }
+        // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
+        if (this.mode === 'raw') {
+          if (ev.ctrlKey && ev.key === '`') return false;
+          if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) return false;
+          return true;
+        }
         // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
         if (ev.ctrlKey && ev.key === '`') {
           return false;
@@ -825,15 +902,23 @@ export class XtermTerminalEngine {
       this.xterm = term;
       this.fitAddon = fitAddon;
 
-      // Replay initial logs if session already had history before remount
-      for (const entry of this.logs) {
-        const txt = String(entry.text || '');
-        if (!txt) continue;
-        const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
-        term.write(this._toCrLf(withNewline));
+      if (this.mode === 'raw') {
+        if (this._rawReplay) term.write(this._rawReplay);
+      } else {
+        // Replay initial logs if session already had history before remount
+        for (const entry of this.logs) {
+          const txt = String(entry.text || '');
+          if (!txt) continue;
+          const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
+          term.write(this._toCrLf(withNewline));
+        }
       }
 
       term.onData((data) => {
+        if (this.mode === 'raw') {
+          if (this.onData) this.onData(data);
+          return;
+        }
         this._handleXtermData(data);
       });
 
@@ -1193,7 +1278,7 @@ export class XtermTerminalEngine {
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
-    if (!e) return;
+    if (!e || this.mode === 'raw') return;
     const key = e.key;
     const isCtrlOnly = Boolean(e.ctrlKey && !e.metaKey);
     const isMetaOnly = Boolean(e.metaKey && !e.ctrlKey);
@@ -1359,6 +1444,10 @@ export class XtermTerminalEngine {
   }
 
   public async pasteText(rawText: string): Promise<void> {
+    if (rawText && this.mode === 'raw') {
+      if (this.onData) this.onData(String(rawText).replace(/\r?\n/g, '\r'));
+      return;
+    }
     if (!rawText || this.isCommandRunning()) return;
     const normalized = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     if (!normalized.includes('\n')) {
@@ -1513,6 +1602,13 @@ export class XtermTerminalEngine {
     }
     const lineEl = this.container.querySelector('#cl-pty-active-line') as HTMLElement | null;
     if (!lineEl) return;
+
+    if (this.mode === 'raw') {
+      lineEl.setAttribute('data-raw', 'true');
+      lineEl.style.display = 'none';
+      return;
+    }
+    lineEl.removeAttribute('data-raw');
 
     if (this.isCommandRunning()) {
       lineEl.setAttribute('data-busy', 'true');

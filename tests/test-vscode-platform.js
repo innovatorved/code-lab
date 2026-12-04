@@ -85,7 +85,7 @@ async function main() {
 
     const colorTheme = byKey.get('workbench.colorTheme');
     assert.ok(colorTheme, 'workbench.colorTheme descriptor exists');
-    assert.equal(colorTheme.defaultValue, 'dark');
+    assert.equal(colorTheme.defaultValue, 'light');
     assert.equal(colorTheme.schema.type, 'string');
     assert.deepEqual(colorTheme.schema.enum, ['dark', 'light', 'high-contrast']);
 
@@ -274,7 +274,7 @@ async function main() {
     svc.applyToElement(mockEl);
     assert.equal(mockEl.getAttribute('data-cl-theme'), 'light');
     assert.equal(mockEl.style['--cl-accent-fg'], '#ffffff');
-    assert.equal(mockEl.style['--cl-fg-muted'], '#52525b');
+    assert.equal(mockEl.style['--cl-fg-muted'], '#5c5c5c');
 
     const propMap = new Map();
     const browserLikeEl = doc.createElement('div');

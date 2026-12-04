@@ -1,6 +1,6 @@
 {
   "name": "@innovatorved/code-lab",
-  "version": "0.7.4",
+  "version": "0.8.0",
   "description": "Modular browser-native IDE Workbench, Lightweight SQL Playground & Inline Editor (@innovatorved/code-lab/sql), POSIX Shell & Coreutils, PTY Terminal, Web Worker Node.js/Bun Virtual Runtime, C++20 WASI, and Python 3.12 Extension.",
   "workspaces": [
     "packages/*"
@@ -75,6 +75,12 @@
       "require": "./dist/extensions/python.js",
       "default": "./dist/extensions/python.js"
     },
+    "./extensions/linux": {
+      "types": "./dist/extensions/linux.d.ts",
+      "import": "./dist/extensions/linux.esm.js",
+      "require": "./dist/extensions/linux.js",
+      "default": "./dist/extensions/linux.js"
+    },
     "./schemas": {
       "types": "./dist/schemas.d.ts",
       "import": "./dist/schemas.esm.js",
@@ -91,8 +97,12 @@
     "./sw": "./dist/preview-sw.js",
     "./package.json": "./package.json"
   },
+  "bin": {
+    "codelab-fetch-unkernel": "tools/fetch-unkernel.js"
+  },
   "files": [
     "dist",
+    "tools/fetch-unkernel.js",
     "README.md",
     "ARCHITECTURE.md",
     "CHANGELOG.md",
@@ -145,6 +155,10 @@
   },
   "keywords": [
     "ide",
+    "linux",
+    "linux-terminal",
+    "bash",
+    "unkernel",
     "sql-editor",
     "sql-playground",
     "postgres",

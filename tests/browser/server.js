@@ -351,7 +351,28 @@ const server = http.createServer((req, res) => {
       if (st.isFile()) {
         const data = fs.readFileSync(candidate);
         const type = MIME[path.extname(candidate).toLowerCase()] || 'application/octet-stream';
+        const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+        if (range && (range[1] || range[2])) {
+          const size = data.length;
+          const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+          if (start > end || start >= size) {
+            res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+            return;
+          }
+          res.writeHead(206, {
+            'Content-Type': type,
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Content-Length': end - start + 1,
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff'
+          });
+          res.end(data.subarray(start, end + 1));
+          return;
+        }
         res.writeHead(200, {
+          'Accept-Ranges': 'bytes',
           'Content-Type': type,
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff'

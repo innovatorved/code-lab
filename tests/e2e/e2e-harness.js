@@ -2,7 +2,7 @@
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════════
- * E2E Test Infra Harness: code-lab v0.7.4
+ * E2E Test Infra Harness: code-lab v0.8.0
  * Zero-dependency virtual DOM, Monaco stub, schema loader, command runner,
  * and test assertion/reporting suite runner.
  * ═══════════════════════════════════════════════════════════════════════════════

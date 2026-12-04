@@ -12,6 +12,7 @@ import {
   openSearchSidebar,
   openSettingsTabViaGear,
   expectDrawerTabActive,
+  openAppMenu,
   openTopMenu,
   runTerminalCommand,
   seedPersistedWorkspace,
@@ -53,10 +54,11 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     expect(await getPublicWorkbenchFiles(page)).toEqual(beforeFiles);
   });
 
-  test('T2-F1-02: Menu Bar keyboard navigation (ArrowRight, ArrowLeft, ArrowDown, ArrowUp, Home, End) cycles menus & items cleanly', async ({
+  test('T2-F1-02: Compact menu keyboard navigation (ArrowDown, ArrowUp, Home, End, ArrowLeft, ArrowRight) cycles menus & items cleanly', async ({
     page
   }) => {
     await page.goto('/workbench?labId=t2-f1-02');
+    await openAppMenu(page);
     const fileTrigger = workbenchLocators.menuTrigger(page, 'File');
     await expect(fileTrigger).toBeVisible();
     await fileTrigger.focus();
@@ -68,9 +70,11 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Home');
     await page.keyboard.press('End');
-    await page.keyboard.press('ArrowRight');
-    await expect(workbenchLocators.openDropdownMenus(page).first()).toBeVisible();
+    // ArrowLeft returns from the dropdown to its trigger in the vertical menubar; ArrowRight reopens it
     await page.keyboard.press('ArrowLeft');
+    await expect(workbenchLocators.openDropdownMenus(page)).toHaveCount(0);
+    await expect(fileTrigger).toBeFocused();
+    await page.keyboard.press('ArrowRight');
     await expect(workbenchLocators.openDropdownMenus(page).first()).toBeVisible();
 
     await page.keyboard.press('Escape');

@@ -149,21 +149,18 @@ export async function withAutoAcceptDialog<T>(
  */
 export const workbenchLocators = {
   root: (page: Page): Locator => page.locator('.codelab.codelab-workbench'),
-  topbar: (page: Page): Locator => page.locator('.codelab-topbar'),
-  menubar: (page: Page): Locator => page.locator('.codelab-topbar [role="menubar"]'),
+  editorActions: (page: Page): Locator => page.locator('#cl-editor-actions'),
+  appMenuButton: (page: Page): Locator => page.locator('#cl-app-menu-btn'),
+  menubar: (page: Page): Locator => page.locator('#cl-menubar[role="menubar"]'),
   menuTriggers: (page: Page): Locator =>
-    page.locator('.codelab-topbar [role="menubar"] [role="menuitem"]'),
+    page.locator('#cl-menubar[role="menubar"] [role="menuitem"]'),
   menuTrigger: (page: Page, name: string): Locator =>
     page
-      .locator('.codelab-topbar [role="menubar"] [role="menuitem"]')
+      .locator('#cl-menubar[role="menubar"] [role="menuitem"]')
       .filter({ hasText: new RegExp(`^\\s*${escapeRegExp(name)}\\s*$`, 'i') })
       .first(),
   openDropdownMenus: (page: Page): Locator =>
-    page.locator(':is(.codelab-topbar, .codelab-workbench, body) [role="menu"]:visible'),
-  commandCenterTrigger: (page: Page): Locator =>
-    page.locator(
-      '.codelab-topbar :is([data-cl-action="command-palette"], .codelab-cmd-trigger, button[aria-label*="Command" i], button[title*="Command" i])'
-    ).first(),
+    page.locator(':is(.codelab-workbench, body) [role="menu"]:visible'),
   paletteInput: (page: Page): Locator => page.locator('#cl-palette-input'),
 
   activityBar: (page: Page): Locator =>
@@ -312,7 +309,7 @@ export const workbenchLocators = {
   cloneCancelButton: (page: Page): Locator =>
     page
       .locator(
-        '[data-cl-action="cancel-clone"]:not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible, [data-cl-action="stop-execution"]:not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible:not([disabled]), :is(#landing-overlay:not(.hidden), #cl-modal-slot, [data-cl-modal*="clone"], [role="dialog"]:not([data-cl-modal="workspace-confirm"]):not(#workspace-confirm-modal):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *), .codelab-topbar, #cl-drawer):not(:has(:is([data-cl-action="cancel-clone"], [data-cl-action="stop-execution"]:not([disabled])):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible)) button:has-text("Cancel"):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible'
+        '[data-cl-action="cancel-clone"]:not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible, [data-cl-action="stop-execution"]:not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible:not([disabled]), :is(#landing-overlay:not(.hidden), #cl-modal-slot, [data-cl-modal*="clone"], [role="dialog"]:not([data-cl-modal="workspace-confirm"]):not(#workspace-confirm-modal):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *), #cl-editor-actions, #cl-drawer):not(:has(:is([data-cl-action="cancel-clone"], [data-cl-action="stop-execution"]:not([disabled])):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible)) button:has-text("Cancel"):not([data-cl-modal="workspace-confirm"] *):not(#workspace-confirm-modal *):visible'
       )
       .first()
 };
@@ -326,10 +323,20 @@ function cssEscapeAttr(val: string): string {
 }
 
 /**
+ * Opens the compact application menu (the ☰ Activity Bar button) so its menubar is visible.
+ */
+export async function openAppMenu(page: Page): Promise<void> {
+  const menubar = workbenchLocators.menubar(page);
+  if (!(await menubar.isVisible())) await workbenchLocators.appMenuButton(page).click();
+  await expect(menubar).toBeVisible();
+}
+
+/**
  * Opens a top-level Menu Bar dropdown (`File`, `Edit`, `Selection`, `View`, `Go`, `Run`, `Terminal`, `Help`).
  */
 export async function openTopMenu(page: Page, menuName: string): Promise<Locator> {
   const trigger = workbenchLocators.menuTrigger(page, menuName);
+  await openAppMenu(page);
   await expect(trigger).toBeVisible();
   await trigger.click();
   const menu = workbenchLocators.openDropdownMenus(page).first();

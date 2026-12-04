@@ -113,9 +113,9 @@ suite.test('P4', 'F3 × F8: Pure IDE renders the minimal code-lab brand without 
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { files: {} });
 
-    const titleEl = mountEl.querySelector('.codelab-title') || mountEl.querySelector('.codelab-brand');
+    const titleEl = mountEl.querySelector('#cl-app-menu-btn');
     assert.ok(titleEl, 'Brand element must exist');
-    assert.equal(titleEl.textContent.trim(), 'code-lab');
+    assert.equal(titleEl.getAttribute('title').split(' — ')[0], 'code-lab');
 
     assert.equal(mountEl.querySelectorAll('.studio-badge').length, 0);
     assert.equal(mountEl.querySelectorAll('.preset-pill').length, 0);
@@ -300,8 +300,8 @@ suite.test('P12', 'F4 × F8: Registering guidedLab preserves minimal code-lab br
 
     ide.use(CodeLab.extensions.guidedLab, { steps: [] });
 
-    const titleEl = mountEl.querySelector('.codelab-title') || mountEl.querySelector('.codelab-brand');
-    assert.equal(titleEl.textContent.trim(), 'code-lab');
+    const titleEl = mountEl.querySelector('#cl-app-menu-btn');
+    assert.equal(titleEl.getAttribute('title').split(' — ')[0], 'code-lab');
 
     const badges = mountEl.querySelectorAll('.studio-badge');
     assert.equal(badges.length, 0);

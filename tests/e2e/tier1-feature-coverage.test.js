@@ -327,11 +327,11 @@ suite.test('F3.5', 'Pure Core Workbench provides extension slot containers (#cl-
       files: { 'demo.js': 'console.log(1);' }
     });
 
-    const topbar = mountEl.querySelector('.codelab-topbar');
+    const topbar = mountEl.querySelector('#cl-editor-actions');
     const explorer = mountEl.querySelector('.codelab-explorer');
     const editorCol = mountEl.querySelector('.codelab-editor-col');
 
-    assert.ok(topbar, '.codelab-topbar must exist for the workbench header');
+    assert.ok(topbar, '#cl-editor-actions must exist beside the editor tabs');
     assert.ok(explorer, '.codelab-explorer must exist for the file tree');
     assert.ok(editorCol, '.codelab-editor-col must exist for the editor');
   } finally {
@@ -354,7 +354,7 @@ suite.test('F4.1', 'guided-lab extension ships as a separate bundle exporting an
     'CodeLab.extensions namespace must exist');
 });
 
-suite.test('F4.2', 'Registering guidedLab mounts .codelab-mode-switch in the topbar', async () => {
+suite.test('F4.2', 'Registering guidedLab mounts .codelab-mode-switch in the editor actions', async () => {
   const doc = setupMockDOM();
   try {
     const mountEl = doc.createElement('div');
@@ -369,8 +369,8 @@ suite.test('F4.2', 'Registering guidedLab mounts .codelab-mode-switch in the top
       mode: 'guided'
     });
 
-    const topbar = mountEl.querySelector('.codelab-topbar');
-    assert.ok(topbar, '.codelab-topbar must exist');
+    const topbar = mountEl.querySelector('#cl-editor-actions');
+    assert.ok(topbar, '#cl-editor-actions must exist');
     const modeSwitch = topbar.querySelector('.codelab-mode-switch');
     assert.ok(modeSwitch, '.codelab-mode-switch must be rendered once guided mode is active');
   } finally {
@@ -393,7 +393,7 @@ suite.test('F4.3', 'Registering guidedLab with TypeScript files mounts .codelab-
       tsStarterFiles: { 'demo.ts': 'export const a = 1;' }
     });
 
-    const topbar = mountEl.querySelector('.codelab-topbar');
+    const topbar = mountEl.querySelector('#cl-editor-actions');
     const langSwitch = topbar.querySelector('.codelab-lang-switch');
     assert.ok(langSwitch, '.codelab-lang-switch must render when both JS and TS bundles exist');
   } finally {
@@ -678,11 +678,11 @@ suite.test('F8.1', 'Brand title in workbench topbar defaults strictly to "code-l
     const CodeLab = require('../..');
     (CodeLab.mount || CodeLab.Workbench.mount)(mountEl, { files: {} });
 
-    const titleEl = mountEl.querySelector('.codelab-title') || mountEl.querySelector('.codelab-brand');
-    assert.ok(titleEl, 'Title element must exist in topbar');
-    assert.equal(titleEl.textContent.trim(), 'code-lab', 'Brand title must be strictly "code-lab"');
+    const titleEl = mountEl.querySelector('#cl-app-menu-btn');
+    assert.ok(titleEl, 'App menu button must carry the lab title');
+    assert.equal(titleEl.getAttribute('title').split(' — ')[0], 'code-lab', 'Brand title must be strictly "code-lab"');
     assert.ok(
-      !titleEl.textContent.includes('@innovatorved'),
+      !titleEl.getAttribute('title').includes('@innovatorved'),
       'Brand title must NOT include @innovatorved'
     );
   } finally {

@@ -1,7 +1,15 @@
 import * as z from 'zod';
+import {
+  DEFAULT_UNKERNEL_SDK_URL,
+  GUEST_DIR_RE,
+  GUEST_MOUNT_RE,
+  LINUX_STATUSES,
+  isSafeAssetUrl,
+  type LinuxMountTree
+} from './linux-options';
 
 /**
- * Zod Schemas and Inferred TypeScript Types for code-lab v0.7.4
+ * Zod Schemas and Inferred TypeScript Types for code-lab v0.8.0
  */
 
 // ── 1. Guided Step ──────────────────────────────────────────────────────────
@@ -15,14 +23,18 @@ export const GuidedStepSchema = z.object({
   symbol: z.string().optional(), // alias for targetSymbol
   instructions: z.union([z.string(), z.array(z.string())]),
   hint: z.string().optional(),
-  testNames: z.array(z.string()).optional()
+  testNames: z.array(z.string()).optional(),
+  // Real Linux (`language: 'sh'`) steps: `setup` prepares the machine, `check` exits 0 to pass.
+  setup: z.string().optional(),
+  check: z.string().optional(),
+  timeoutMs: z.number().int().positive().max(300000).optional()
 });
 
 export type GuidedStep = z.infer<typeof GuidedStepSchema>;
 
 // ── 2. Language Bundle ──────────────────────────────────────────────────────
 
-export const LanguageIdSchema = z.enum(['js', 'ts', 'cpp', 'py', 'sql']);
+export const LanguageIdSchema = z.enum(['js', 'ts', 'cpp', 'py', 'sql', 'sh']);
 export type LanguageId = z.infer<typeof LanguageIdSchema>;
 export const LanguageEnum = LanguageIdSchema;
 
@@ -59,6 +71,9 @@ export const GuidedLabExtensionOptionsSchema = z.object({
   pyEntry: z.string().optional(),
   pyTestEntry: z.string().optional(),
   pyTestCode: z.string().optional(),
+  shStarterFiles: z.record(z.string(), z.string()).optional(),
+  shSolutionFiles: z.record(z.string(), z.string()).optional(),
+  shFiles: z.record(z.string(), z.string()).optional(),
   summary: z.string().optional(),
   onStepComplete: z.function({ input: [GuidedStepSchema, z.number()], output: z.void() }).optional(),
   onLabComplete: z.function({ input: [z.string()], output: z.void() }).optional()
@@ -128,6 +143,42 @@ export const PythonExtensionOptionsSchema = z.object({
 });
 
 export type PythonExtensionOptions = z.input<typeof PythonExtensionOptionsSchema>;
+
+export {
+  UNKERNEL_VERSION,
+  DEFAULT_UNKERNEL_SDK_URL,
+  isSafeAssetUrl,
+  parseLinuxOptions,
+  type LinuxMountTree,
+  type LinuxStatus,
+  type LinuxExtensionOptions
+} from './linux-options';
+
+const SafeAssetUrlSchema = z.string().refine(isSafeAssetUrl, {
+  message: 'Expected an https: URL or a same-origin path'
+});
+
+const LinuxMountTreeSchema: z.ZodType<LinuxMountTree> = z.lazy(() =>
+  z.record(z.string(), z.union([z.string(), z.instanceof(Uint8Array), LinuxMountTreeSchema]))
+);
+
+export const LinuxStatusSchema = z.enum(LINUX_STATUSES);
+
+/** Zod mirror of `parseLinuxOptions` (used by `extensions/linux` itself, which stays Zod-free). */
+export const LinuxExtensionOptionsSchema = z.object({
+  distroUrl: SafeAssetUrlSchema,
+  sdkUrl: SafeAssetUrlSchema.default(DEFAULT_UNKERNEL_SDK_URL),
+  distroName: z.string().max(64).default('Alpine'),
+  memoryMiB: z.number().int().min(64).max(4096).default(256),
+  persist: z.enum(['none', 'opfs']).default('none'),
+  network: z.literal(false).default(false),
+  workspaceDir: z.string().regex(GUEST_DIR_RE).default('/workspace'),
+  lessonMounts: z.record(z.string().regex(GUEST_MOUNT_RE), LinuxMountTreeSchema).optional(),
+  defaultTimeoutMs: z.number().int().positive().max(300000).default(15000),
+  autoBoot: z.boolean().default(true),
+  activate: z.boolean().default(true),
+  onStatus: z.function({ input: [z.any()], output: z.void() }).optional()
+});
 
 // ── 4. GitHub Clone Options & Progress ──────────────────────────────────────
 
@@ -253,6 +304,10 @@ export const WorkbenchOptionsSchema = z.object({
   pyEntry: z.string().optional().default('main.py'),
   pyTestEntry: z.string().optional().default('test.py'),
   pyTestCode: z.string().optional(),
+  shFiles: z.record(z.string(), z.string()).optional(),
+  shStarterFiles: z.record(z.string(), z.string()).optional(),
+  shSolutionFiles: z.record(z.string(), z.string()).optional(),
+  linux: z.any().optional(),
   showWebPreview: z.boolean().optional(),
   stdin: z.string().optional(),
   guided: z.any().optional(),

@@ -4,6 +4,28 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-05
+
+### Added
+- **Real Linux Terminal Extension (`src/extensions/linux.ts`, `@innovatorved/code-lab/extensions/linux`)**: Opt-in extension that boots a real Linux kernel compiled to WebAssembly ([unkernel](https://github.com/pithings/unkernel) `0.3.0-261202-b033dc7`) in a Web Worker. Every terminal tab gets its own guest pty (full-screen programs like `vi`, `top` and `less` work, and `Ctrl+C` sends `SIGINT` to the guest). The unkernel SDK is loaded lazily from a pinned jsDelivr URL (or a self-hosted `sdkUrl`), so the extension itself is ~5 KB gzipped and no COOP/COEP headers are needed. Browsers without WebAssembly JSPI (Chrome/Edge < 137, Firefox < 153, Safari < 27) report `status: 'unsupported'` and keep the simulated POSIX shell.
+- **`language: 'sh'` Guided Steps (`src/schemas.ts`, `src/workbench.ts`)**: Steps accept `setup` (runs as root when the step opens, then snapshots the machine) and `check` (runs as root on Verify; exit status 0 passes) plus `timeoutMs`. Results appear in the Test Suite tab and drive step completion like JS/TS tests. New `shFiles` / `shStarterFiles` / `shSolutionFiles` options and an `SH` language button.
+- **Reset Machine (`src/workbench.ts`)**: "Linux: Reset Machine" in the command palette, a Reset machine button in the terminal drawer and a clickable Linux status bar item restore the current step's snapshot (or the fresh-boot state).
+- **Raw Terminal Mode (`src/workbench/xterm-adapter.ts`)**: `XtermTerminalEngine` gains `mode: 'raw'` with `onData` / `writeRaw` for byte-exact pty passthrough (streaming UTF-8 decoding and a capped replay buffer for remounts).
+- **`tools/fetch-unkernel.js`**: Downloads the pinned unkernel SDK and `alpine.erofs` with sha512/sha256 verification for self-hosting and CI fixtures. `tests/browser/server.js` now serves HTTP Range requests.
+- **Tests**: `tests/test-linux-extension.js` (stubbed kernel: option validation, path traversal, check/timeout, snapshot/reset, ptys, workbench integration, raw mode) and `tests/browser/linux.spec.ts` (real kernel: boot, guided chmod step, reset, `vi`, `Ctrl+C`, cross-browser fallback smoke).
+- **Docs & Examples**: ADR-008, `ARCHITECTURE.md` §7, `docs/PLUGINS.md` shell-lab and CSP notes, GPL-2.0 notes in `docs/licenses.md`, `examples/linux-lab-embed.html`.
+
+### Changed
+- **No top navbar; VS Code compact layout (`src/workbench.ts`, `src/code-lab.css`)**: The 35px titlebar is gone and the editor gets that height back. File, Edit, Selection, View, Go, Run, Terminal and Help moved behind a ☰ button at the top of the Activity Bar, like VS Code's compact menu bar. The menu is a vertical WAI-ARIA menubar: Up/Down move between menus, Right/Enter open one, Left/Escape step back. The Guided/Sandbox switch, language switch, Run/Verify/Stop, Preview, Share and Exit Lab now sit on the right of the editor tab row, and they collapse to icons when the editor is narrow. Fullscreen moved to the bottom of the Activity Bar. The panel toggle stays in the status bar, and the Guided Lab Steps Activity Bar item now carries `#cl-toggle-guide-btn`. The lab title appears in the ☰ button's tooltip. The command palette is still on `⌘P` / `⇧⌘P` and under View.
+- **Cursor Light theme (`packages/ui/src/themes.ts`, `src/code-lab.css`, Monaco and xterm light themes)**: The light theme moves from Warm Paper to cool neutral grays: a white editor and active tab, `#f7f7f7` chrome, `#e5e5e5` hairlines and a cool-tinted editor selection. Light terminal `blue`/`brightBlue` are real blues again, so `ls --color` directories are readable.
+- **Light is the default theme**: With `theme: 'auto'` (the default), the workbench follows the host page's `data-theme`, then an explicit OS dark preference, and otherwise uses light. The `workbench.colorTheme` setting now defaults to `light`. Pass `theme: 'dark'` to keep the previous default.
+- **Smoother interactions (`src/code-lab.css`)**: A shared ease-out transition for buttons, tabs, list rows and inputs. The workbench also gets thin theme-aware scrollbars, themed text selection and caret, and a lighter scrim with no blur behind the command palette and modals. The palette sits on the panel surface, and keyboard navigation through its results is instant.
+
+### Fixed
+- **Host design tokens are respected again**: When the host page defines `--ds-canvas` or `--ds-surface`, the built-in themes no longer write inline `--cl-*` colors over them. Sites like dsa-in-depth, system-design-in-depth and sql-in-depth therefore keep their own palette (for example Warm Paper) in both light and dark.
+- **Focus restore after closing a menu** now prefers the active editor tab and never targets a hidden menu trigger.
+- **Linux status bar button had no accessible name before boot**: `#cl-status-linux` now has an `aria-label` that starts with its visible status text.
+
 ## [0.7.4] - 2026-11-29
 
 ### Fixed

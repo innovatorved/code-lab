@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>code-lab linux tests</title>
+    <link rel="stylesheet" href="/dist/code-lab.css" />
+    <style>
+      html, body { margin: 0; height: 100%; }
+      #app { height: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="/dist/code-lab.js"></script>
+    <script src="/dist/extensions/linux.js"></script>
+    <script>
+      // `node tools/fetch-unkernel.js --out tests/browser/fixtures/linux` provides both assets.
+      window.__linuxTest = {
+        mount(extra) {
+          const el = document.getElementById('app');
+          window.CodeLab.unmount(el);
+          window.__linuxTest.ide = window.CodeLab.mount(el, Object.assign({
+            labId: 'linux-browser-test',
+            persistState: false,
+            lang: 'sh',
+            mode: 'guided',
+            shStarterFiles: { 'run.sh': '#!/bin/sh\necho "it works"\n' },
+            steps: [
+              {
+                id: 'chmod',
+                title: 'Make run.sh executable',
+                instructions: 'Run `chmod +x run.sh` in the terminal.',
+                setup: 'echo prepared > /tmp/step-setup',
+                check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+              },
+              { id: 'done', title: 'Done', instructions: 'All set.', check: 'true' }
+            ],
+            extensions: [
+              window.CodeLabLinux.linuxExtension({
+                distroUrl: '/tests/browser/fixtures/linux/alpine.erofs',
+                sdkUrl: '/tests/browser/fixtures/linux/sdk/web.mjs'
+              })
+            ]
+          }, extra || {}));
+          return window.__linuxTest.ide;
+        },
+        raw() {
+          const ide = window.__linuxTest.ide;
+          return ide && (ide._instance || ide);
+        }
+      };
+      window.__linuxTest.mount();
+    </script>
+  </body>
+</html>

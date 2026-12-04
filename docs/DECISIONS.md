@@ -100,3 +100,27 @@
 - **Alternatives Rejected**:
   - *Bundling CodeMirror 6 or Monaco inside `./sql`*: Violates the explicit zero-CodeMirror constraint and exceeds the `< 35 KB` gzipped mobile budget.
   - *Bundling `sql.js` or `PGlite` inside `./sql`*: Would duplicate megabytes of WASM already managed in `sql-in-depth`'s Web Worker engine.
+
+---
+
+## ADR-008: Real Linux Terminal via a Pinned, Lazily Loaded `unkernel` SDK (`@innovatorved/code-lab/extensions/linux`)
+
+- **Context**: The simulated POSIX shell (`src/shell.ts`) cannot teach real Linux behavior (inodes, `fork`/`exec`, `/proc`, signals, `vim`/`top`). `unkernel` (a real Linux 7.x kernel compiled to WebAssembly, MIT SDK + GPL-2.0 kernel) boots Alpine in the browser from static files, but its SDK (~1.7 MB JS) and kernel (`unkernel.wasm`, 12.8 MB) must never land in code-lab's core bundles.
+- **Spike result (Chromium 158, `unkernel@0.3.0-261202-b033dc7`, `worker: true`)**:
+  - SDK loaded **cross-origin from jsDelivr** works: unkernel starts its workers from inline blob URLs and resolves `unkernel.wasm` via `import.meta.url`, which jsDelivr serves with `Access-Control-Allow-Origin: *`. First boot ~1.9 s (download), real pty echo, `uname` → `Linux 7.3.4+`, `snapshot()` 18 ms.
+  - SDK loaded **same-origin** (`tools/fetch-unkernel.js`) boots in ~0.1 s once cached.
+  - The distro image must be served by the host with **HTTP Range** support (GitHub release assets carry no CORS headers; Cloudflare Pages supports Range).
+  - No COOP/COEP needed for a single CPU (keeps ADR-006).
+- **Decision**:
+  1. Ship `src/extensions/linux.ts` as a separate lazy bundle (`dist/extensions/linux.{js,esm.js}`), never included in the umbrella bundle.
+  2. Default `sdkUrl` = `https://cdn.jsdelivr.net/npm/unkernel@0.3.0-261202-b033dc7/dist/web.mjs` (exact pin); hosts may self-host with `node tools/fetch-unkernel.js --out <dir>` (sha512/sha256 verified) and pass a same-origin `sdkUrl`.
+  3. `distroUrl` is always host-provided; `fetch-unkernel.js` downloads the pinned `alpine.erofs`.
+  4. All unkernel calls go through `linux.ts` only, so an API change touches one file. Browsers without JSPI keep the simulated shell.
+- **Alternatives Rejected**:
+  - *Bundling unkernel into `code-lab.js`*: +1.7 MB JS and a GPL kernel inside an MIT core bundle.
+  - *v86 / container2wasm*: slower x86 emulation; WebVM/CheerpX: license forbids self-hosting.
+- **Implementation notes (v0.8.0)**:
+  - `extensions/linux` validates options with the Zod-free `src/linux-options.ts` (mirrored by `LinuxExtensionOptionsSchema` in `schemas.ts`) so the bundle stays ~5 KB gzipped instead of ~35 KB.
+  - Workspace files reach the guest through `vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', path], { input })`: the path is a positional argument (never interpolated), validated against `..`/absolute/backslash/NUL, and only changed files are re-sent. This avoids host-mount caching delays and runs before every `check` and Run.
+  - `setup` and `check` run as root with an `AbortController` timeout; a successful `setup` is followed by `vm.snapshot()`. Reset recreates the kernel with `createKernel({ distro, restore })` (step snapshot, else the fresh-boot snapshot) and reopens every terminal's pty. With `persist: 'opfs'` snapshots are skipped and reset reboots.
+  - Each terminal tab is an `XtermTerminalEngine` in `mode: 'raw'` bound to its own `vm.spawn()` pty; the workbench's line editor, history and completions are bypassed so the guest's shell owns the line discipline.

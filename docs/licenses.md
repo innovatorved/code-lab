@@ -10,7 +10,7 @@ During architectural design and refactoring (see [architecture-lessons.md](file:
 1. **Zero Copied Source Code:** No source code was copied or translated from any external editor or runtime repository. Every module in `@innovatorved/code-lab` and `@code-lab/*` is an original clean-room TypeScript implementation.
 2. **Permissive Dependency Policy:** Direct runtime and build dependencies must use permissive SPDX licenses (`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `0BSD`).
 3. **Optional CDN / WebAssembly Runtime Assets:** Optional language extensions (`@code-lab/ext-cpp` / `@innovatorved/code-lab/extensions/cpp` and `@code-lab/ext-python` / `@innovatorved/code-lab/extensions/python`) load unmodified WebAssembly toolchains on demand in the user's browser from public CDNs (or user-configured self-hosted URLs). Their upstream licenses are documented in Section 3.
-4. **Forbidden Licenses:** Dependencies or copied code under strong copyleft (`GPL-*`, `AGPL-*`, `SSPL`) or closed-source proprietary terms (`@webcontainer/api` runtime) are strictly prohibited.
+4. **Forbidden Licenses:** Dependencies or copied code under strong copyleft (`GPL-*`, `AGPL-*`, `SSPL`) or closed-source proprietary terms (`@webcontainer/api` runtime) are strictly prohibited. The one runtime exception is the unmodified Linux kernel loaded by the optional Linux extension; it is never bundled, linked or copied into code-lab (see Section 3a).
 
 ---
 
@@ -36,6 +36,14 @@ These assets are **not bundled** inside `@innovatorved/code-lab` or `@code-lab/*
 | **Monaco Editor** (`monaco-editor`) | `@code-lab/editor` / Workbench | `MIT` | Copyright (c) Microsoft Corporation (`https://github.com/microsoft/monaco-editor`). Loaded via configurable `monacoUrl` or host-provided `window.monaco`. |
 | **Pyodide + CPython 3.12 Wasm** | `@innovatorved/code-lab/extensions/python` | `MPL-2.0` & `PSF-2.0` | Pyodide (`https://github.com/pyodide/pyodide`, MPL-2.0) bundling CPython (`https://github.com/python/cpython`, PSF-2.0). Loaded unmodified from CDN when the optional Python extension is activated. MPL-2.0 is file-level weak copyleft and permits loading unmodified distributions alongside MIT applications. |
 | **YoWASP Clang / LLVM + WASI Sysroot** | `@innovatorved/code-lab/extensions/cpp` | `ISC` / `Apache-2.0 WITH LLVM-exception` / `MIT` | `@yowasp/clang` (`https://github.com/yowasp/clang`, ISC packaging) bundling LLVM/Clang/LLD (`Apache-2.0 WITH LLVM-exception`) and `wasi-libc` (`Apache-2.0 WITH LLVM-exception` / `MIT` / `BSD-2-Clause`). Compiled user outputs carry zero LLVM license obligations. |
+| **unkernel SDK + Linux kernel Wasm** (`unkernel@0.3.0-261202-b033dc7`) | `@innovatorved/code-lab/extensions/linux` | `MIT AND GPL-2.0-only` | `https://github.com/pithings/unkernel`. The JavaScript host SDK is MIT; `unkernel.wasm` is the Linux kernel (`GPL-2.0-only`). Loaded unmodified from jsDelivr (default `sdkUrl`) or a host's self-hosted copy. |
+| **Alpine Linux root image** (`alpine.erofs`) | `@innovatorved/code-lab/extensions/linux` (host-provided `distroUrl`) | Mixed (BusyBox / Linux userland: `GPL-2.0-only`; musl: `MIT`; others per package) | Built by the unkernel project from Alpine Linux packages. Never part of the code-lab npm package; hosts serve it themselves. |
+
+### 3a. Linux Extension (GPL-2.0) Notes
+
+- **Separate programs, not a derivative work:** code-lab's MIT code talks to the guest kernel only through unkernel's documented host API (`exec`, `spawn`, `snapshot`) across a Web Worker boundary, the same way a terminal emulator talks to a Linux machine. No GPL source is copied, linked or bundled into `dist/`, and `dist/extensions/linux.js` contains no kernel code (a unit test asserts this).
+- **Who redistributes what:** with the default `sdkUrl`, the learner's browser fetches the kernel from jsDelivr (npm `unkernel`). Hosts that self-host `unkernel.wasm` or `alpine.erofs` (for example with `tools/fetch-unkernel.js`) are redistributing GPL-2.0 binaries and must make the corresponding source available. The simplest way is to keep `THIRD-PARTY.md`, `LICENSE` and `LICENSE-MIT` from the fetched SDK next to the files and link to `https://github.com/pithings/unkernel` and the Alpine aports for the exact pinned versions.
+- **Version pinning:** `UNKERNEL_VERSION` in `src/linux-options.ts`, `tools/fetch-unkernel.js` (with npm sha512 and distro sha256) and ADR-008 are updated together, so the source for every shipped binary can be identified exactly.
 
 ---
 

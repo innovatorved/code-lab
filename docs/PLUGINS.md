@@ -168,3 +168,66 @@ Include `.codelab/extensions.json` in your `files` map to auto-activate register
   "autoActivate": ["acme.query-advisor"]
 }
 ```
+
+---
+
+## 5. Language Extension: Real Linux Shell Labs (`language: 'sh'`)
+
+`@innovatorved/code-lab/extensions/linux` is a language extension (like `extensions/python`), not a manifest plugin. It boots a real Linux kernel in the learner's browser and adds the `sh` language: terminals become real ptys and guided steps are graded by shell scripts.
+
+```js
+import CodeLab from '@innovatorved/code-lab';
+import { linuxExtension } from '@innovatorved/code-lab/extensions/linux';
+
+CodeLab.mount('#lab', {
+  lang: 'sh',
+  mode: 'guided',
+  shStarterFiles: { 'backup.sh': '#!/bin/sh\n# TODO: copy /lab/data to /tmp/backup\n' },
+  steps: [
+    {
+      id: 'perms',
+      title: 'Make the script executable',
+      instructions: 'Run `chmod +x backup.sh`, then Verify.',
+      setup: 'mkdir -p /lab/data && echo hello > /lab/data/a.txt',
+      check: 'test -x /workspace/backup.sh || { echo "backup.sh is not executable"; exit 1; }',
+      timeoutMs: 10000
+    }
+  ],
+  extensions: [
+    linuxExtension({
+      distroUrl: '/linux/alpine.erofs', // host-provided, must support HTTP Range
+      // sdkUrl defaults to the pinned jsDelivr build of unkernel
+      lessonMounts: { '/lab': { 'README.txt': 'Lesson files live here.\n' } }
+    })
+  ]
+});
+```
+
+| Option | Default | Notes |
+| --- | --- | --- |
+| `distroUrl` | — (required) | `https:` URL or same-origin path to `alpine.erofs`. |
+| `sdkUrl` | jsDelivr `unkernel@0.3.0-261202-b033dc7/dist/web.mjs` | Self-host with `node tools/fetch-unkernel.js --out public/linux` and pass `/linux/sdk/web.mjs`. |
+| `memoryMiB` | `256` | 64–4096. |
+| `persist` | `'none'` | `'opfs'` keeps the guest disk across reloads (reset then reboots instead of restoring a snapshot). |
+| `workspaceDir` | `/workspace` | Where editor files are written, owned by the default user (uid 1000, passwordless `sudo`). |
+| `lessonMounts` | — | `{ '/abs/dir': { 'file': 'contents', sub: { … } } }`, written as root after boot. |
+| `defaultTimeoutMs` | `15000` | Default for `setup` / `check` when a step has no `timeoutMs`. |
+| `autoBoot` / `activate` | `true` / `true` | Boot on install / switch the workbench to `sh`. |
+| `onStatus` | — | `({ status, problems?, error? })` for `idle → booting → ready`, `unsupported`, `error`, `disposed`. |
+
+Step authoring rules:
+- `setup` and `check` run as **root** with `sh -c`, so they can inspect anything the learner did. `check` must exit `0` to pass; whatever it prints is shown in the Test Suite tab, so print a helpful hint before `exit 1`.
+- Keep `check` idempotent and fast; it runs on every Verify after the editor files are synced.
+- The stock image is Alpine with BusyBox (`ash`, BusyBox `vi`, coreutils applets). There is no `bash` and no network (`network: false` is enforced).
+
+### Content-Security-Policy for hosts
+
+The extension adds no inline scripts. With the default `sdkUrl` your CSP needs:
+
+```text
+script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval';
+worker-src 'self' blob:;
+connect-src 'self' https://cdn.jsdelivr.net;
+```
+
+unkernel starts its Web Workers from `blob:` URLs and compiles `unkernel.wasm` with `WebAssembly.compileStreaming`, hence `worker-src blob:` and `'wasm-unsafe-eval'`. When self-hosting the SDK, drop the jsDelivr origins. `distroUrl` is fetched with `Range` requests, so it must be same-origin or served with CORS (`Access-Control-Allow-Origin`, and `Access-Control-Expose-Headers: Content-Range, Accept-Ranges, Content-Length`). No COOP/COEP headers are required.
