@@ -1313,6 +1313,39 @@ code-lab {
   color: var(--cl-fg);
 }
 
+.codelab-explorer__btn.is-spinning svg {
+  animation: cl-spin 550ms linear infinite;
+}
+
+@keyframes cl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.codelab-file-git-status {
+  margin-left: auto;
+  padding-left: 6px;
+  font-family: var(--cl-font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--cl-fg-muted);
+  flex-shrink: 0;
+}
+
+.codelab-file-git-status--u,
+.codelab-file-git-status--a {
+  color: var(--cl-git-added, #73c991);
+}
+
+.codelab-file-git-status--m {
+  color: var(--cl-git-modified, #e2c08d);
+}
+
+.codelab-file-git-status--d {
+  color: var(--cl-git-deleted, #c74e39);
+}
+
 .codelab-folder-item {
   display: flex;
   align-items: center;
@@ -5793,7 +5826,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 }
 
 /* ── Sidebar Search & Source Control Views ───────────────────────────────── */
-.codelab-sidebar__body {
+.codelab .codelab-sidebar__body {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -5808,7 +5841,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   text-align: left;
 }
 
-.codelab-sidebar-empty {
+.codelab .codelab-sidebar-empty {
   margin: 0;
   padding: 6px 2px;
   font-family: var(--cl-font-sans);
@@ -5818,11 +5851,11 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   text-align: left;
 }
 
-.codelab-search-results .codelab-sidebar-empty {
+.codelab .codelab-search-results .codelab-sidebar-empty {
   padding: 6px 10px;
 }
 
-.codelab-scm-empty {
+.codelab .codelab-scm-empty {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5830,7 +5863,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   text-align: left;
 }
 
-.codelab-scm-empty .codelab-btn {
+.codelab .codelab-scm-empty .codelab-btn {
   margin-top: 0 !important;
 }
 
@@ -6475,7 +6508,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 .codelab-search-summary {
   font-size: 11px;
   color: var(--cl-fg-muted);
-  padding: 2px 2px 4px;
+  padding: 2px 10px 4px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -7047,7 +7080,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   padding: 2px 0 4px;
 }
 
-.codelab-explorer-section__empty {
+.codelab .codelab-explorer-section__empty {
   margin: 0;
   padding: 4px 12px;
   font-family: var(--cl-font-sans);

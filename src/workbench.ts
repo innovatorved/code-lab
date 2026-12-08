@@ -72,7 +72,7 @@
 
   // The bundler rewrites this literal from package.json at build time. Keeping
   // the fallback in sync lets tests require src/workbench.ts directly.
-  const CODELAB_VERSION = '0.8.1';
+  const CODELAB_VERSION = '0.8.2';
 
   const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
   const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;
@@ -3673,16 +3673,30 @@ int main() {
 
     _onLinuxStatus(status) {
       if (status === 'unsupported' || status === 'error' || status === 'disposed') {
+        if (typeof this._linuxActivityUnsub === 'function') {
+          try { this._linuxActivityUnsub(); } catch (_e) { void _e; }
+          this._linuxActivityUnsub = null;
+        }
         this._detachLinuxTerminals(status !== 'disposed');
       } else if (status === 'ready' && this.lang === 'sh' && this.linux) {
+        if (!this._linuxActivityUnsub && typeof this.linux.onWorkspaceActivity === 'function') {
+          this._linuxActivityUnsub = this.linux.onWorkspaceActivity(() => {
+            void this._linuxPullWorkspace();
+          });
+        }
         const sync = this._linuxSyncWorkspace();
         if (!this._linuxInitialSetupDone) {
           this._linuxInitialSetupDone = true;
           const step = this.steps[this.activeStepIndex];
           this._linuxSetupDoneFor = step ? step.id : null;
-          sync.then(() => this._runLinuxStepSetup(step)).catch((err) => this.logger.debug('linux initial setup failed', err));
+          sync
+            .then(() => this._runLinuxStepSetup(step))
+            .then(() => this._linuxPullWorkspace())
+            .catch((err) => this.logger.debug('linux initial setup failed', err));
         } else {
-          sync.catch((err) => this.logger.debug('linux workspace sync failed', err));
+          sync
+            .then(() => this._linuxPullWorkspace())
+            .catch((err) => this.logger.debug('linux workspace sync failed', err));
         }
       }
       if (this.lang === 'sh' && status === 'ready') {
@@ -3714,111 +3728,144 @@ int main() {
       if (!this.linux || this.linux.status !== 'ready' || typeof this.linux.pullWorkspaceFiles !== 'function') {
         return false;
       }
-      let pulled = null;
+      if (this._linuxPullInFlight) {
+        this._linuxPullQueued = true;
+        return false;
+      }
+      this._linuxPullInFlight = true;
+      let changed = false;
       try {
-        pulled = await this.linux.pullWorkspaceFiles();
+        const pulled = await this.linux.pullWorkspaceFiles();
+        if (!pulled) return false;
+
+        const pulledFiles = pulled.files || {};
+        const pulledFolders = new Set(pulled.folders || []);
+
+        for (const folder of pulledFolders) {
+          if (!this.folders.has(folder)) {
+            this.folders.add(folder);
+            if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function') {
+              try { this.shell.vfs.mkdirSync('/workspace/' + folder, { recursive: true }); } catch (_e) { void _e; }
+            }
+            if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
+              try { this.kernel.fs.mkdir('/workspace/' + folder); } catch (_e) { void _e; }
+            }
+            changed = true;
+          }
+        }
+
+        for (const [rel, content] of Object.entries(pulledFiles)) {
+          if (this.files[rel] === undefined || this.files[rel] !== content) {
+            this.files[rel] = content;
+            if (this._savedSnapshot) this._savedSnapshot[rel] = content;
+            if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
+              try { this.shell.vfs.writeFileSync('/workspace/' + rel, content); } catch (_e) { void _e; }
+            }
+            if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
+              try { this.kernel.fs.writeFile('/workspace/' + rel, content); } catch (_e) { void _e; }
+            }
+            const parts = rel.split('/');
+            let cur = '';
+            for (let i = 0; i < parts.length - 1; i++) {
+              cur = cur ? `${cur}/${parts[i]}` : parts[i];
+              this.folders.add(cur);
+            }
+            const model = this.models.get(rel);
+            if (model && typeof model.getValue === 'function') {
+              if (model.getValue() !== content) model.setValue(content);
+            } else {
+              this._getOrCreateModel(rel);
+            }
+            this._lintFile(rel);
+            changed = true;
+          }
+        }
+
+        for (const rel of Object.keys(this.files)) {
+          if (!Object.prototype.hasOwnProperty.call(pulledFiles, rel)) {
+            delete this.files[rel];
+            if (this._dirtyFiles) this._dirtyFiles.delete(rel);
+            if (this._savedSnapshot) delete this._savedSnapshot[rel];
+            if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
+              try { this.shell.vfs.rmSync('/workspace/' + rel, { force: true }); } catch (_e) { void _e; }
+            }
+            if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
+              try { this.kernel.fs.deleteFile('/workspace/' + rel); } catch (_e) { void _e; }
+            }
+            this._clearDiagnosticsForPath(rel, false);
+            const model = this.models.get(rel);
+            if (model) {
+              model.dispose();
+              this.models.delete(rel);
+            }
+            if (Array.isArray(this.openTabs)) {
+              const tabIdx = this.openTabs.indexOf(rel);
+              if (tabIdx !== -1) {
+                this.openTabs.splice(tabIdx, 1);
+                if (this.activeFile === rel) {
+                  this.activeFile = this.openTabs[Math.max(0, tabIdx - 1)] || null;
+                  if (this.activeTab !== '__settings__') this.activeTab = this.activeFile;
+                }
+              }
+            }
+            changed = true;
+          }
+        }
+
+        const remainingFiles = Object.keys(this.files);
+        for (const existingFolder of Array.from(this.folders)) {
+          const hasDescendantFile = remainingFiles.some(f => f.startsWith(existingFolder + '/'));
+          if (!pulledFolders.has(existingFolder) && !hasDescendantFile) {
+            this.folders.delete(existingFolder);
+            if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
+              try { this.shell.vfs.rmSync('/workspace/' + existingFolder, { recursive: true, force: true }); } catch (_e) { void _e; }
+            }
+            if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
+              try { this.kernel.fs.deleteFile('/workspace/' + existingFolder, { recursive: true }); } catch (_e) { void _e; }
+            }
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          this._saveState({ flushSnapshotOnly: true });
+          this._renderFileLists();
+          this._renderTabs();
+          this._syncActiveFileToView();
+          if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
+            this._renderScmSidebar();
+          }
+        }
+        return changed;
       } catch (err) {
         this.logger.debug('linux workspace pull failed', err);
         return false;
-      }
-      if (!pulled) return false;
-
-      let changed = false;
-      const pulledFiles = pulled.files || {};
-      const pulledFolders = new Set(pulled.folders || []);
-
-      for (const folder of pulledFolders) {
-        if (!this.folders.has(folder)) {
-          this.folders.add(folder);
-          if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function') {
-            try { this.shell.vfs.mkdirSync('/workspace/' + folder, { recursive: true }); } catch (_e) { void _e; }
-          }
-          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
-            try { this.kernel.fs.mkdir('/workspace/' + folder); } catch (_e) { void _e; }
-          }
-          changed = true;
+      } finally {
+        this._linuxPullInFlight = false;
+        if (this._linuxPullQueued) {
+          this._linuxPullQueued = false;
+          void this._linuxPullWorkspace();
         }
       }
-
-      for (const [rel, content] of Object.entries(pulledFiles)) {
-        if (this.files[rel] === undefined || this.files[rel] !== content) {
-          this.files[rel] = content;
-          if (this._savedSnapshot) this._savedSnapshot[rel] = content;
-          if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
-            try { this.shell.vfs.writeFileSync('/workspace/' + rel, content); } catch (_e) { void _e; }
-          }
-          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
-            try { this.kernel.fs.writeFile('/workspace/' + rel, content); } catch (_e) { void _e; }
-          }
-          const parts = rel.split('/');
-          let cur = '';
-          for (let i = 0; i < parts.length - 1; i++) {
-            cur = cur ? `${cur}/${parts[i]}` : parts[i];
-            this.folders.add(cur);
-          }
-          const model = this.models.get(rel);
-          if (model && typeof model.getValue === 'function') {
-            if (model.getValue() !== content) model.setValue(content);
-          } else {
-            this._getOrCreateModel(rel);
-          }
-          this._lintFile(rel);
-          changed = true;
-        }
-      }
-
-      for (const rel of Object.keys(this.files)) {
-        if (!Object.prototype.hasOwnProperty.call(pulledFiles, rel)) {
-          delete this.files[rel];
-          if (this._dirtyFiles) this._dirtyFiles.delete(rel);
-          if (this._savedSnapshot) delete this._savedSnapshot[rel];
-          if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
-            try { this.shell.vfs.rmSync('/workspace/' + rel, { force: true }); } catch (_e) { void _e; }
-          }
-          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
-            try { this.kernel.fs.deleteFile('/workspace/' + rel); } catch (_e) { void _e; }
-          }
-          this._clearDiagnosticsForPath(rel, false);
-          const model = this.models.get(rel);
-          if (model) {
-            model.dispose();
-            this.models.delete(rel);
-          }
-          if (Array.isArray(this.openTabs)) {
-            const tabIdx = this.openTabs.indexOf(rel);
-            if (tabIdx !== -1) {
-              this.openTabs.splice(tabIdx, 1);
-              if (this.activeFile === rel) {
-                this.activeFile = this.openTabs[Math.max(0, tabIdx - 1)] || null;
-                if (this.activeTab !== '__settings__') this.activeTab = this.activeFile;
-              }
-            }
-          }
-          changed = true;
-        }
-      }
-
-      if (changed) {
-        this._saveState({ flushSnapshotOnly: true });
-        this._renderFileLists();
-        this._renderTabs();
-        this._syncActiveFileToView();
-        if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
-          this._renderScmSidebar();
-        }
-      }
-      return changed;
     }
 
     async refreshExplorer() {
-      if (this.linux && this.linux.status === 'ready') {
-        await this._linuxPullWorkspace();
-      }
-      this._syncVfsSnapshot(null, true, { suppressAutoOpenTabs: true });
-      this._renderFileLists();
-      this._renderTabs();
-      if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
-        this._renderScmSidebar();
+      const btn = this.container ? this.container.querySelector('[data-cl-action="refresh-explorer"]') : null;
+      if (btn) btn.classList.add('is-spinning');
+      try {
+        if (this.linux && this.linux.status === 'ready') {
+          await this._linuxPullWorkspace();
+        }
+        this._syncVfsSnapshot(null, true, { suppressAutoOpenTabs: true });
+        this._renderFileLists();
+        this._renderTabs();
+        if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
+          this._renderScmSidebar();
+        }
+      } finally {
+        if (btn) {
+          setTimeout(() => btn.classList.remove('is-spinning'), 250);
+        }
       }
     }
 
@@ -3826,7 +3873,10 @@ int main() {
       if (!this.linux) return false;
       this._setRuntimeStatus('running', 'Resetting Linux machine...');
       const ok = await this.linux.reset();
-      if (ok) await this._linuxSyncWorkspace();
+      if (ok) {
+        await this._linuxSyncWorkspace();
+        await this._linuxPullWorkspace();
+      }
       this._setRuntimeStatus(ok ? 'ready' : 'error', ok ? 'Machine reset' : 'Machine reset failed');
       this._updateLinuxStatusItem();
       return ok;
@@ -19434,7 +19484,7 @@ int main() {
       if (!isInitialized) {
         bodyEl.innerHTML = `
           <div class="codelab-scm-empty">
-            <p class="codelab-sidebar-empty">The current workspace does not have an active Git repository.</p>
+            <div class="codelab-sidebar-empty">The current workspace does not have an active Git repository.</div>
             <button type="button" class="codelab-btn codelab-btn--primary" id="cl-scm-init-btn" data-cl-action="scm-init" style="width:100%;justify-content:center;">
               Initialize Repository
             </button>

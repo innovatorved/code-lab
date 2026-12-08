@@ -366,15 +366,23 @@ export class LinuxController {
       if (!this.isReady || !this.vm) return null;
       const vm = this.vm;
       const wsDir = this.options.workspaceDir.replace(/\/+$/, '') || '/workspace';
+      // POSIX-portable find (no GNU -mindepth) so BusyBox/toybox distros work reliably.
       const listScript = [
         `cd "$1" 2>/dev/null || exit 0`,
-        `find . -mindepth 1 \\( -name .git -o -name node_modules -o -name .codelab \\) -prune -o \\( -type d -o -type f \\) -print | while IFS= read -r p; do`,
+        `find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune -o -print | while IFS= read -r p; do`,
+        `  [ "$p" = "." ] && continue`,
         `  rel="\${p#./}"`,
-        `  if [ -d "$rel" ]; then printf 'D\\t%s\\n' "$rel";`,
-        `  elif [ -f "$rel" ]; then printf 'F\\t%s\\n' "$rel"; fi`,
+        `  if [ -d "$rel" ]; then`,
+        `    printf 'D\\t%s\\n' "$rel"`,
+        `  elif [ -f "$rel" ]; then`,
+        `    sz=$(wc -c < "$rel" 2>/dev/null || echo 0)`,
+        `    if [ "$sz" -le 524288 ] 2>/dev/null; then`,
+        `      printf 'F\\t%s\\n' "$rel"`,
+        `    fi`,
+        `  fi`,
         `done`
       ].join('\n');
-      const listRes = await vm.exec('sh', ['-c', listScript, 'sh', wsDir]);
+      const listRes = await vm.exec('sh', ['-c', listScript, 'sh', wsDir], { user: 'root' });
       if (listRes.exitCode !== 0) return null;
 
       const folders: string[] = [];
@@ -393,7 +401,7 @@ export class LinuxController {
       const files: Record<string, string> = {};
       for (const rel of filePaths) {
         const target = joinGuestPath(wsDir, rel);
-        const r = await vm.exec('cat', [target]);
+        const r = await vm.exec('cat', [target], { user: 'root' });
         if (r.exitCode === 0) {
           files[rel] = r.stdout;
           this._synced.set(rel, r.stdout);
@@ -411,8 +419,9 @@ export class LinuxController {
 
   private _activityListeners = new Set<() => void>();
   private _activityTimer: ReturnType<typeof setTimeout> | null = null;
+  private _commandPending = false;
 
-  /** Subscribe to debounced notifications when a command is submitted in a Linux PTY. */
+  /** Subscribe to debounced notifications when a command finishes in a Linux PTY. */
   public onWorkspaceActivity(listener: () => void): () => void {
     this._activityListeners.add(listener);
     return () => {
@@ -420,7 +429,16 @@ export class LinuxController {
     };
   }
 
-  private _scheduleWorkspaceActivity(): void {
+  private _noteTerminalInput(data: string): void {
+    if (data.includes('\r') || data.includes('\n') || data.includes('\x03') || data.includes('\x04')) {
+      this._commandPending = true;
+      this._scheduleWorkspaceActivity(300);
+    } else if (data.length > 0) {
+      this._commandPending = false;
+    }
+  }
+
+  private _scheduleWorkspaceActivity(delayMs = 300): void {
     if (this._activityListeners.size === 0) return;
     if (this._activityTimer) clearTimeout(this._activityTimer);
     this._activityTimer = setTimeout(() => {
@@ -428,7 +446,18 @@ export class LinuxController {
       for (const fn of this._activityListeners) {
         try { fn(); } catch (_e) { void _e; }
       }
-    }, 350);
+    }, delayMs);
+  }
+
+  private _bindSessionInput(session: TerminalSession): void {
+    session.target.onData = (data: string) => {
+      if (session.pty) {
+        session.pty.write(data).catch((err) => {
+          if (typeof console !== 'undefined') console.debug('[linux] pty write failed', err);
+        });
+        this._noteTerminalInput(data);
+      }
+    };
   }
 
   /** Run a step's setup script as root, then snapshot so `reset()` returns to this state. */
@@ -515,16 +544,7 @@ export class LinuxController {
       closed: false
     };
     this._sessions.set(id, session);
-    target.onData = (data: string) => {
-      if (session.pty) {
-        session.pty.write(data).catch((err) => {
-          if (typeof console !== 'undefined') console.debug('[linux] pty write failed', err);
-        });
-        if (data.includes('\r') || data.includes('\n')) {
-          this._scheduleWorkspaceActivity();
-        }
-      }
-    };
+    this._bindSessionInput(session);
     if (this.isReady) {
       this._openPty(session).catch((err) => {
         target.writeRaw(`\r\n\x1b[31m[linux] could not open a shell: ${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
@@ -543,9 +563,7 @@ export class LinuxController {
     const s = this._sessions.get(id);
     if (!s || !s.pty) return false;
     await s.pty.write(data);
-    if (data.includes('\r') || data.includes('\n')) {
-      this._scheduleWorkspaceActivity();
-    }
+    this._noteTerminalInput(data);
     return true;
   }
 
@@ -585,7 +603,12 @@ export class LinuxController {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        if (value && s.pty === pty) s.target.writeRaw(value);
+        if (value && s.pty === pty) {
+          s.target.writeRaw(value);
+          if (this._commandPending) {
+            this._scheduleWorkspaceActivity(300);
+          }
+        }
       }
     };
     pump()
@@ -598,9 +621,7 @@ export class LinuxController {
         s.target.writeRaw('\r\n\x1b[2m[shell exited · press Enter for a new one]\x1b[0m\r\n');
         s.target.onData = (data: string) => {
           if (!data.includes('\r') || s.closed || !this.isReady) return;
-          s.target.onData = (d: string) => {
-            if (s.pty) s.pty.write(d).catch(() => undefined);
-          };
+          this._bindSessionInput(s);
           this._openPty(s).catch(() => undefined);
         };
       });
@@ -612,15 +633,18 @@ export class LinuxController {
       const pty = s.pty;
       s.pty = null;
       if (pty) closing.push(pty.close().catch(() => undefined));
-      s.target.onData = (data: string) => {
-        if (s.pty) s.pty.write(data).catch(() => undefined);
-      };
+      this._bindSessionInput(s);
     }
     await Promise.all(closing);
   }
 
   public async dispose(): Promise<void> {
     if (this.status === 'disposed') return;
+    if (this._activityTimer) {
+      clearTimeout(this._activityTimer);
+      this._activityTimer = null;
+    }
+    this._activityListeners.clear();
     for (const id of [...this._sessions.keys()]) await this.detachTerminal(id);
     const vm = this.vm;
     this.vm = null;

@@ -68,6 +68,27 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
           fsMap.set(args[3], input);
           return { stdout: '', stderr: '', exitCode: 0, signal: null };
         }
+        if (file === 'sh' && args[0] === '-c' && /find \. /.test(args[1])) {
+          const wsDir = String(args[3] || '/workspace').replace(/\/+$/, '');
+          const prefix = wsDir + '/';
+          const lines = [];
+          const seenDirs = new Set();
+          for (const key of fsMap.keys()) {
+            if (!key.startsWith(prefix)) continue;
+            const rel = key.slice(prefix.length);
+            if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/') || rel.startsWith('.codelab/')) continue;
+            const parts = rel.split('/');
+            for (let i = 1; i < parts.length; i++) {
+              const d = parts.slice(0, i).join('/');
+              if (!seenDirs.has(d)) {
+                seenDirs.add(d);
+                lines.push(`D\t${d}`);
+              }
+            }
+            lines.push(`F\t${rel}`);
+          }
+          return { stdout: lines.join('\n') + (lines.length ? '\n' : ''), stderr: '', exitCode: 0, signal: null };
+        }
         if (file === 'sh' && args[0] === '-c' && /mkdir -p "\$1"/.test(args[1])) {
           return { stdout: '', stderr: '', exitCode: 0, signal: null };
         }
@@ -315,6 +336,44 @@ const DISTRO = '/linux/alpine.erofs';
     assert.equal(await c.readFile('run.sh'), 'echo 2');
     assert.equal(await c.readFile('missing.sh'), null);
     await assert.rejects(() => c.readFile('../x'), /unsafe/);
+  });
+
+  await test('pullWorkspaceFiles reads guest-created files and onWorkspaceActivity fires on fast & delayed PTY output', async () => {
+    const { sdk, state } = createFakeSdk();
+    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
+    await c.boot();
+    const vm = state.kernels[0];
+    vm.fsMap.set('/workspace/echo.txt', '');
+    vm.fsMap.set('/workspace/sub/note.md', 'hi');
+    vm.fsMap.set('/workspace/.git/HEAD', 'ref: refs/heads/main');
+
+    const pulled = await c.pullWorkspaceFiles();
+    assert.deepEqual(pulled.folders, ['sub']);
+    assert.deepEqual(pulled.files, { 'echo.txt': '', 'sub/note.md': 'hi' });
+
+    let hits = 0;
+    const unsub = c.onWorkspaceActivity(() => { hits++; });
+    const term = fakeTerminal();
+    const id = c.attachTerminal(term);
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Ordinary keystrokes without Enter must not trigger workspace pulls
+    term.onData('t');
+    term.onData('o');
+    await new Promise((r) => setTimeout(r, 360));
+    assert.equal(hits, 0, 'typing without Enter must not fire workspace activity');
+
+    // Submitting a command triggers a pull, and delayed output (slow command finishing) triggers another
+    await c.sendInput(id, 'sleep 1 && touch slow.txt\r');
+    await new Promise((r) => setTimeout(r, 380));
+    assert.equal(hits, 1, 'submitting a command fires initial debounced pull');
+
+    vm.ptys[0].emit('$ ');
+    await new Promise((r) => setTimeout(r, 380));
+    assert.equal(hits, 2, 'delayed PTY output after command completion fires follow-up pull');
+
+    unsub();
+    await c.dispose();
   });
 
   await test('lessonMounts are written into the guest as root after boot', async () => {
