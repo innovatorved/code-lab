@@ -5801,6 +5801,37 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   overflow-y: auto;
   padding: 8px 10px;
   gap: 8px;
+  font-family: var(--cl-font-sans);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--cl-fg);
+  text-align: left;
+}
+
+.codelab-sidebar-empty {
+  margin: 0;
+  padding: 6px 2px;
+  font-family: var(--cl-font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cl-fg-muted);
+  text-align: left;
+}
+
+.codelab-search-results .codelab-sidebar-empty {
+  padding: 6px 10px;
+}
+
+.codelab-scm-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0;
+  text-align: left;
+}
+
+.codelab-scm-empty .codelab-btn {
+  margin-top: 0 !important;
 }
 
 .codelab-sidebar-field {
@@ -7014,6 +7045,16 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   max-height: 150px;
   overflow-y: auto;
   padding: 2px 0 4px;
+}
+
+.codelab-explorer-section__empty {
+  margin: 0;
+  padding: 4px 12px;
+  font-family: var(--cl-font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--cl-fg-muted);
+  text-align: left;
 }
 
 .codelab-outline-item {

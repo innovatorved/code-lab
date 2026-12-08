@@ -360,6 +360,77 @@ export class LinuxController {
     return r.exitCode === 0 ? r.stdout : null;
   }
 
+  /** Pull workspace files and directories from the guest (`workspaceDir`) back to the host. */
+  public pullWorkspaceFiles(): Promise<{ files: Record<string, string>; folders: string[] } | null> {
+    return this._enqueue(async () => {
+      if (!this.isReady || !this.vm) return null;
+      const vm = this.vm;
+      const wsDir = this.options.workspaceDir.replace(/\/+$/, '') || '/workspace';
+      const listScript = [
+        `cd "$1" 2>/dev/null || exit 0`,
+        `find . -mindepth 1 \\( -name .git -o -name node_modules -o -name .codelab \\) -prune -o \\( -type d -o -type f \\) -print | while IFS= read -r p; do`,
+        `  rel="\${p#./}"`,
+        `  if [ -d "$rel" ]; then printf 'D\\t%s\\n' "$rel";`,
+        `  elif [ -f "$rel" ]; then printf 'F\\t%s\\n' "$rel"; fi`,
+        `done`
+      ].join('\n');
+      const listRes = await vm.exec('sh', ['-c', listScript, 'sh', wsDir]);
+      if (listRes.exitCode !== 0) return null;
+
+      const folders: string[] = [];
+      const filePaths: string[] = [];
+      for (const line of String(listRes.stdout || '').split('\n')) {
+        if (!line) continue;
+        const tab = line.indexOf('\t');
+        if (tab <= 0) continue;
+        const kind = line.slice(0, tab);
+        const rel = line.slice(tab + 1).replace(/\/+$/, '');
+        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel)) continue;
+        if (kind === 'D') folders.push(rel);
+        else if (kind === 'F') filePaths.push(rel);
+      }
+
+      const files: Record<string, string> = {};
+      for (const rel of filePaths) {
+        const target = joinGuestPath(wsDir, rel);
+        const r = await vm.exec('cat', [target]);
+        if (r.exitCode === 0) {
+          files[rel] = r.stdout;
+          this._synced.set(rel, r.stdout);
+        }
+      }
+      // Prune deleted paths from _synced cache
+      for (const key of Array.from(this._synced.keys())) {
+        if (!Object.prototype.hasOwnProperty.call(files, key)) {
+          this._synced.delete(key);
+        }
+      }
+      return { files, folders };
+    });
+  }
+
+  private _activityListeners = new Set<() => void>();
+  private _activityTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Subscribe to debounced notifications when a command is submitted in a Linux PTY. */
+  public onWorkspaceActivity(listener: () => void): () => void {
+    this._activityListeners.add(listener);
+    return () => {
+      this._activityListeners.delete(listener);
+    };
+  }
+
+  private _scheduleWorkspaceActivity(): void {
+    if (this._activityListeners.size === 0) return;
+    if (this._activityTimer) clearTimeout(this._activityTimer);
+    this._activityTimer = setTimeout(() => {
+      this._activityTimer = null;
+      for (const fn of this._activityListeners) {
+        try { fn(); } catch (_e) { void _e; }
+      }
+    }, 350);
+  }
+
   /** Run a step's setup script as root, then snapshot so `reset()` returns to this state. */
   public setup(script: string, opts: LinuxRunOptions = {}): Promise<LinuxCheckResult> {
     return this._enqueue(async () => {
@@ -449,6 +520,9 @@ export class LinuxController {
         session.pty.write(data).catch((err) => {
           if (typeof console !== 'undefined') console.debug('[linux] pty write failed', err);
         });
+        if (data.includes('\r') || data.includes('\n')) {
+          this._scheduleWorkspaceActivity();
+        }
       }
     };
     if (this.isReady) {
@@ -469,6 +543,9 @@ export class LinuxController {
     const s = this._sessions.get(id);
     if (!s || !s.pty) return false;
     await s.pty.write(data);
+    if (data.includes('\r') || data.includes('\n')) {
+      this._scheduleWorkspaceActivity();
+    }
     return true;
   }
 

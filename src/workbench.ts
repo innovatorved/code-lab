@@ -3710,6 +3710,118 @@ int main() {
       return this.linux.syncFiles({ ...(this.files || {}) });
     }
 
+    async _linuxPullWorkspace() {
+      if (!this.linux || this.linux.status !== 'ready' || typeof this.linux.pullWorkspaceFiles !== 'function') {
+        return false;
+      }
+      let pulled = null;
+      try {
+        pulled = await this.linux.pullWorkspaceFiles();
+      } catch (err) {
+        this.logger.debug('linux workspace pull failed', err);
+        return false;
+      }
+      if (!pulled) return false;
+
+      let changed = false;
+      const pulledFiles = pulled.files || {};
+      const pulledFolders = new Set(pulled.folders || []);
+
+      for (const folder of pulledFolders) {
+        if (!this.folders.has(folder)) {
+          this.folders.add(folder);
+          if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function') {
+            try { this.shell.vfs.mkdirSync('/workspace/' + folder, { recursive: true }); } catch (_e) { void _e; }
+          }
+          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
+            try { this.kernel.fs.mkdir('/workspace/' + folder); } catch (_e) { void _e; }
+          }
+          changed = true;
+        }
+      }
+
+      for (const [rel, content] of Object.entries(pulledFiles)) {
+        if (this.files[rel] === undefined || this.files[rel] !== content) {
+          this.files[rel] = content;
+          if (this._savedSnapshot) this._savedSnapshot[rel] = content;
+          if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
+            try { this.shell.vfs.writeFileSync('/workspace/' + rel, content); } catch (_e) { void _e; }
+          }
+          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
+            try { this.kernel.fs.writeFile('/workspace/' + rel, content); } catch (_e) { void _e; }
+          }
+          const parts = rel.split('/');
+          let cur = '';
+          for (let i = 0; i < parts.length - 1; i++) {
+            cur = cur ? `${cur}/${parts[i]}` : parts[i];
+            this.folders.add(cur);
+          }
+          const model = this.models.get(rel);
+          if (model && typeof model.getValue === 'function') {
+            if (model.getValue() !== content) model.setValue(content);
+          } else {
+            this._getOrCreateModel(rel);
+          }
+          this._lintFile(rel);
+          changed = true;
+        }
+      }
+
+      for (const rel of Object.keys(this.files)) {
+        if (!Object.prototype.hasOwnProperty.call(pulledFiles, rel)) {
+          delete this.files[rel];
+          if (this._dirtyFiles) this._dirtyFiles.delete(rel);
+          if (this._savedSnapshot) delete this._savedSnapshot[rel];
+          if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
+            try { this.shell.vfs.rmSync('/workspace/' + rel, { force: true }); } catch (_e) { void _e; }
+          }
+          if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
+            try { this.kernel.fs.deleteFile('/workspace/' + rel); } catch (_e) { void _e; }
+          }
+          this._clearDiagnosticsForPath(rel, false);
+          const model = this.models.get(rel);
+          if (model) {
+            model.dispose();
+            this.models.delete(rel);
+          }
+          if (Array.isArray(this.openTabs)) {
+            const tabIdx = this.openTabs.indexOf(rel);
+            if (tabIdx !== -1) {
+              this.openTabs.splice(tabIdx, 1);
+              if (this.activeFile === rel) {
+                this.activeFile = this.openTabs[Math.max(0, tabIdx - 1)] || null;
+                if (this.activeTab !== '__settings__') this.activeTab = this.activeFile;
+              }
+            }
+          }
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this._saveState({ flushSnapshotOnly: true });
+        this._renderFileLists();
+        this._renderTabs();
+        this._syncActiveFileToView();
+        if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
+          this._renderScmSidebar();
+        }
+      }
+      return changed;
+    }
+
+    async refreshExplorer() {
+      if (this.linux && this.linux.status === 'ready') {
+        await this._linuxPullWorkspace();
+      }
+      this._syncVfsSnapshot(null, true, { suppressAutoOpenTabs: true });
+      this._renderFileLists();
+      this._renderTabs();
+      if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
+        this._renderScmSidebar();
+      }
+    }
+
     async resetLinuxMachine() {
       if (!this.linux) return false;
       this._setRuntimeStatus('running', 'Resetting Linux machine...');
@@ -4550,6 +4662,7 @@ int main() {
                   <div class="codelab-explorer__actions">
                     <button type="button" class="codelab-explorer__btn" data-cl-action="new-file-root" title="New File" aria-label="New File">${CL_ICONS.plus}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="new-folder-root" title="New Folder" aria-label="New Folder">${CL_ICONS.folder}</button>
+                    <button type="button" class="codelab-explorer__btn" data-cl-action="refresh-explorer" title="Refresh Explorer" aria-label="Refresh Explorer">${CL_ICONS.refresh}</button>
                     <button type="button" class="codelab-explorer__btn" data-cl-action="collapse-all-folders" title="Collapse Folders in Explorer" aria-label="Collapse Folders">${CL_ICONS.collapseAll}</button>
                   </div>
                   <span id="cl-explorer-lang" style="display:none">${this.lang.toUpperCase()}</span>
@@ -8840,6 +8953,11 @@ int main() {
         if (this.linux && eng._linuxPtyId) this.linux.resizeTerminal(eng._linuxPtyId, cols, rows);
       };
       eng._linuxPtyId = this.linux.attachTerminal(eng, eng.xterm ? { cols: eng.xterm.cols, rows: eng.xterm.rows } : undefined);
+      if (!this._linuxActivityUnsub && typeof this.linux.onWorkspaceActivity === 'function') {
+        this._linuxActivityUnsub = this.linux.onWorkspaceActivity(() => {
+          void this._linuxPullWorkspace();
+        });
+      }
     }
 
     _unbindXtermEngineFromLinux(eng) {
@@ -13212,6 +13330,8 @@ int main() {
             this.setPanelVisible(false);
           } else if (action === 'maximize-drawer') {
             this.setPanelMaximized(!this.panelMaximized);
+          } else if (action === 'refresh-explorer') {
+            void this.refreshExplorer();
           } else if (action === 'collapse-all-folders') {
             this.collapseAllFolders();
           } else if (action === 'statusbar-scm') {
