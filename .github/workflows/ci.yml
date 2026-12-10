@@ -151,7 +151,7 @@ jobs:
       # verifies the npm sha512 and the distro sha256, so the cache key is the fetcher itself.
       - name: Cache Linux fixtures (unkernel + alpine.erofs)
         id: linux-fixtures
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/browser/fixtures/linux
           key: linux-fixtures-${{ hashFiles('tools/fetch-unkernel.js') }}
