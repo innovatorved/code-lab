@@ -1822,6 +1822,37 @@ try {
   process.exit(1);
 }
 
+// 3c. Build lazy runtime chunks (@xterm/xterm + addons, isomorphic-git + buffer)
+const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
+fs.mkdirSync(CHUNKS_DIR, { recursive: true });
+try {
+  const chunkFooter = (globalName) =>
+    `--footer:js=if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
+  const CHUNKS = [
+    ['xterm-runtime', 'CodeLabXtermRuntime'],
+    ['isogit-runtime', 'CodeLabIsoGitRuntime']
+  ];
+  for (const [chunkName, globalName] of CHUNKS) {
+    execFileSync(
+      localBin('esbuild'),
+      [
+        `src/chunks/${chunkName}.ts`,
+        '--bundle',
+        '--minify',
+        '--format=iife',
+        `--global-name=${globalName}`,
+        chunkFooter(globalName),
+        `--outfile=dist/chunks/${chunkName}.js`
+      ],
+      { stdio: 'inherit', cwd: PKG_DIR }
+    );
+  }
+  console.log('✓ Built dist/chunks/{xterm-runtime,isogit-runtime}.js');
+} catch (e) {
+  console.error('Failed to bundle lazy runtime chunks:', e.message);
+  process.exit(1);
+}
+
 // 4. Emit TypeScript Declarations (.d.ts)
 try {
   execFileSync(localBin('tsc'), ['--emitDeclarationOnly'], { stdio: 'inherit', cwd: PKG_DIR });
@@ -1880,6 +1911,18 @@ if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
   if (fs.existsSync(srcLinux)) {
     fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
     fs.copyFileSync(srcLinux, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', 'linux.js'));
+  }
+  // Sync lazy runtime chunks (@xterm/xterm, isomorphic-git) into /dist/chunks/
+  const srcChunksDir = path.join(DIST_DIR, 'chunks');
+  if (fs.existsSync(srcChunksDir)) {
+    const dstChunksDir = path.join(CLOUD_IDE_PUBLIC_DIST, 'chunks');
+    fs.mkdirSync(dstChunksDir, { recursive: true });
+    for (const chunkFile of fs.readdirSync(srcChunksDir)) {
+      const srcChunk = path.join(srcChunksDir, chunkFile);
+      if (fs.statSync(srcChunk).isFile()) {
+        fs.copyFileSync(srcChunk, path.join(dstChunksDir, chunkFile));
+      }
+    }
   }
   console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
 }

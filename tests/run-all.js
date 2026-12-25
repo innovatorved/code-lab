@@ -62,6 +62,7 @@ const SUITES = [
   'tests/test-cpp-extension.js',
   'tests/test-python-extension.js',
   'tests/test-linux-extension.js',
+  'tests/test-lazy-bundles.js',
   'tests/test-ide-power-features.js',
   'tests/test-p0-audit-regressions.js',
   'tests/test-p1-audit-regressions.js',
