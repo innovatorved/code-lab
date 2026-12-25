@@ -4,11 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Real Linux Terminal — code-lab</title>
-    <meta name="description" content="A real Linux kernel running in your browser through WebAssembly, with a guided shell lab graded by check scripts.">
+    <meta
+      name="description"
+      content="A real Linux kernel running in your browser through WebAssembly, with a guided shell lab graded by check scripts."
+    />
     <link rel="stylesheet" href="/dist/code-lab.css" />
     <style>
-      html, body { margin: 0; height: 100%; }
-      #lab { height: 100%; }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      #lab {
+        height: 100%;
+      }
     </style>
   </head>
   <body>
@@ -23,30 +32,40 @@
         await navigator.serviceWorker.register('/linux-lab/sw.js', { scope: '/linux-lab/' });
         await navigator.serviceWorker.ready;
         if (navigator.serviceWorker.controller) return;
-        await new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
+        await new Promise((resolve) =>
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
+        );
       }
 
-      rangeWorkerReady().catch((err) => console.warn('Linux image worker unavailable:', err)).then(() => window.CodeLab.mount(document.getElementById('lab'), {
-        labId: 'real-linux-demo',
-        title: 'Real Linux Terminal',
-        persistState: false,
-        previewSw: false,
-        lang: 'sh',
-        mode: 'guided',
-        shStarterFiles: { 'run.sh': '#!/bin/sh\necho "hello from $(uname -sr)"\n' },
-        steps: [
-          {
-            id: 'chmod',
-            title: 'Make run.sh executable',
-            instructions: 'Run `chmod +x run.sh` in the terminal, then Verify.',
-            check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
-          },
-          { id: 'done', title: 'Done', instructions: 'Run `./run.sh` to see the kernel version.', check: 'true' }
-        ],
-        extensions: [
-          window.CodeLabLinux.linuxExtension({ distroUrl: '/linux/alpine.erofs' })
-        ]
-      }));
+      rangeWorkerReady()
+        .catch((err) => console.warn('Linux image worker unavailable:', err))
+        .then(() =>
+          window.CodeLab.mount(document.getElementById('lab'), {
+            labId: 'real-linux-demo',
+            title: 'Real Linux Terminal',
+            persistState: false,
+            previewSw: false,
+            lang: 'sh',
+            mode: 'guided',
+            shStarterFiles: { 'run.sh': '#!/bin/sh\necho "hello from $(uname -sr)"\n' },
+            steps: [
+              {
+                id: 'chmod',
+                title: 'Make run.sh executable',
+                instructions: 'Run `chmod +x run.sh` in the terminal, then Verify.',
+                check:
+                  'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+              },
+              {
+                id: 'done',
+                title: 'Done',
+                instructions: 'Run `./run.sh` to see the kernel version.',
+                check: 'true'
+              }
+            ],
+            extensions: [window.CodeLabLinux.linuxExtension({ distroUrl: '/linux/alpine.erofs' })]
+          })
+        );
     </script>
   </body>
 </html>

@@ -10,7 +10,10 @@ export class MemoryBackend implements IFsBackend {
       const encoder = new TextEncoder();
       for (const [rawPath, data] of Object.entries(initial)) {
         const clean = PosixPath.normalize(rawPath.startsWith('/') ? rawPath : '/' + rawPath);
-        this.store.set(clean, typeof data === 'string' ? encoder.encode(data) : new Uint8Array(data));
+        this.store.set(
+          clean,
+          typeof data === 'string' ? encoder.encode(data) : new Uint8Array(data)
+        );
       }
     }
   }

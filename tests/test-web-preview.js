@@ -91,9 +91,13 @@ async function runSuite() {
   await test('A4 off() and the returned unsubscribe both detach listeners', () => {
     const pt = runtime.createVirtualPortTable();
     let count = 0;
-    const listener = () => { count++; };
+    const listener = () => {
+      count++;
+    };
     const unsub = pt.on('listen', listener);
-    pt.on('listen', () => { count++; });
+    pt.on('listen', () => {
+      count++;
+    });
     pt.off('listen', listener);
     pt.registerServer(4002);
     assert.equal(count, 1, 'off() should remove the first listener');
@@ -107,11 +111,23 @@ async function runSuite() {
     const closes = [];
     pt.on('close', (port) => closes.push(port));
     let closed = false;
-    pt.registerServer(4100, { pid: 7, server: { close: () => { closed = true; pt.unregisterServer(4100); } } });
+    pt.registerServer(4100, {
+      pid: 7,
+      server: {
+        close: () => {
+          closed = true;
+          pt.unregisterServer(4100);
+        }
+      }
+    });
     const found = pt.killProcess(7);
     assert.equal(found, true);
     assert.equal(closed, true);
-    assert.equal(closes.length, 1, 'close should be emitted once even though server.close() unregisters');
+    assert.equal(
+      closes.length,
+      1,
+      'close should be emitted once even though server.close() unregisters'
+    );
     assert.equal(pt.listServers().length, 0);
   });
 
@@ -124,7 +140,10 @@ async function runSuite() {
   console.log('\n--- Suite B: Port Toast Notifications ---');
 
   await test('B1 registering a port shows a toast with an Open Web Preview action', () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast',
+      files: { 'index.js': '' }
+    });
     wb.portTable.registerServer(3000, { name: 'http-server', pid: 5 });
     const toastHost = wb.container.querySelector('#cl-toast-container');
     const toast = toastHost.querySelector('.codelab-toast');
@@ -136,7 +155,10 @@ async function runSuite() {
   });
 
   await test('B2 dismissing a toast removes it from the DOM', () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast-dismiss', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-dismiss',
+      files: { 'index.js': '' }
+    });
     wb.portTable.registerServer(3001, { name: 'srv' });
     assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1);
     wb._dismissPortToast(3001);
@@ -144,11 +166,125 @@ async function runSuite() {
   });
 
   await test('B3 closing a listening port dismisses its toast', () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast-close', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-close',
+      files: { 'index.js': '' }
+    });
     wb.portTable.registerServer(3002, { name: 'srv' });
     assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1);
     wb.portTable.unregister(3002);
     assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0);
+  });
+
+  await test('B4 previewApp() suppresses port toast while opening Web Preview', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-preview-app',
+      files: {
+        'index.html': '<!doctype html><html><head></head><body><h1>Hello</h1></body></html>'
+      }
+    });
+    const port = await wb.previewApp();
+    assert.ok(port, 'previewApp should start server and return listening port');
+    assert.equal(wb.drawerTab, 'preview', 'previewApp should switch to preview tab');
+    assert.equal(
+      wb._openingWebPreview,
+      false,
+      '_openingWebPreview flag should be reset after previewApp'
+    );
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      0,
+      'previewApp should not show a redundant port toast'
+    );
+  });
+
+  await test('B5 port toast is suppressed when Web Preview is already open or split-docked', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-preview-open',
+      files: { 'index.js': '' }
+    });
+    wb.panelVisible = true;
+    wb.drawerTab = 'preview';
+    wb.portTable.registerServer(3010, { name: 'srv-tab' });
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      0,
+      'no toast when preview tab is visible'
+    );
+
+    const wbSplit = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-preview-split',
+      files: { 'index.js': '' },
+      previewDock: 'split'
+    });
+    wbSplit.drawerTab = 'terminal';
+    wbSplit.portTable.registerServer(3011, { name: 'srv-split' });
+    assert.equal(
+      wbSplit.container.querySelectorAll('.codelab-toast').length,
+      0,
+      'no toast when preview is split-docked'
+    );
+  });
+
+  await test('B6 _openWebPreview dismisses active port toast and manual servers still show toasts when preview is closed', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-manual',
+      files: { 'index.js': '' }
+    });
+    wb.panelVisible = true;
+    wb.drawerTab = 'terminal';
+    wb.portTable.registerServer(3012, {
+      name: 'manual-srv',
+      fetch: () =>
+        new Response('<html><body>ok</body></html>', { headers: { 'Content-Type': 'text/html' } })
+    });
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      1,
+      'manual server shows toast when preview is not open'
+    );
+    await wb._openWebPreview(3012);
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      0,
+      '_openWebPreview dismisses active toast for that port'
+    );
+
+    // Collapsed drawer with preview tab selected still shows toast for a new manual server.
+    wb.panelVisible = false;
+    wb.portTable.registerServer(3013, { name: 'manual-srv-2' });
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      1,
+      'toast still shows when drawer panel is hidden'
+    );
+  });
+
+  await test('B7 previewApp() resets _openingWebPreview when serve fails so later manual servers still show toasts', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-serve-fail',
+      files: {
+        'index.html': '<!doctype html><html><head></head><body><h1>Hello</h1></body></html>'
+      }
+    });
+    wb.shell.execute = async () => {
+      throw new Error('serve failed');
+    };
+    const port = await wb.previewApp();
+    assert.equal(port, null);
+    assert.equal(
+      wb._openingWebPreview,
+      false,
+      '_openingWebPreview should reset in finally on error'
+    );
+    wb.panelVisible = true;
+    wb.drawerTab = 'terminal';
+    wb.portTable.registerServer(3014, { name: 'manual-after-fail' });
+    assert.equal(
+      wb.container.querySelectorAll('.codelab-toast').length,
+      1,
+      'manual server still shows toast after failed previewApp'
+    );
   });
 
   console.log('\n--- Suite C: Embedded Web Preview Pane ---');
@@ -164,14 +300,21 @@ async function runSuite() {
   }
 
   await test('C1 preview drawer tab exists in the drawer tab bar', () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-tab', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-tab',
+      files: { 'index.js': '' }
+    });
     const tab = wb.container.querySelector('[data-cl-drawertab="preview"]');
     assert.ok(tab, 'Web Preview drawer tab should exist');
     assert.match(tab.innerHTML, /Preview/);
   });
 
   await test('C2 Open Web Preview switches to the preview tab and renders browser chrome', async () => {
-    const wb = workbenchWithServer('m3-open', 3000, '<html><head><title>Hi</title></head><body>Hello Preview</body></html>');
+    const wb = workbenchWithServer(
+      'm3-open',
+      3000,
+      '<html><head><title>Hi</title></head><body>Hello Preview</body></html>'
+    );
     await wb._openWebPreview(3000);
     assert.equal(wb.drawerTab, 'preview');
     const chrome = wb.container.querySelector('.codelab-preview-chrome');
@@ -184,7 +327,11 @@ async function runSuite() {
   });
 
   await test('C3 fallback iframe loads virtual server HTML and injects <base>', async () => {
-    const wb = workbenchWithServer('m3-iframe', 3000, '<html><head><title>App</title></head><body>Hello Preview</body></html>');
+    const wb = workbenchWithServer(
+      'm3-iframe',
+      3000,
+      '<html><head><title>App</title></head><body>Hello Preview</body></html>'
+    );
     await wb._openWebPreview(3000);
     const iframe = wb.container.querySelector('#cl-preview-iframe');
     assert.ok(iframe, 'preview iframe should exist');
@@ -206,10 +353,18 @@ async function runSuite() {
 
   await test('C5 URL navigation updates preview state and re-dispatches', async () => {
     let lastUrl = '';
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-nav', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-nav',
+      files: { 'index.js': '' }
+    });
     wb.portTable.registerServer(3000, {
       name: 'http-server',
-      fetch: (req) => { lastUrl = req.url; return new Response('<html><head></head><body>ok</body></html>', { headers: { 'Content-Type': 'text/html' } }); }
+      fetch: (req) => {
+        lastUrl = req.url;
+        return new Response('<html><head></head><body>ok</body></html>', {
+          headers: { 'Content-Type': 'text/html' }
+        });
+      }
     });
     await wb._previewGo('http://127.0.0.1:3000/status');
     assert.equal(wb.previewState.port, 3000);
@@ -217,13 +372,41 @@ async function runSuite() {
     assert.equal(lastUrl, 'http://127.0.0.1:3000/status');
   });
 
-  await test('C6 pop-out returns the /__preview/:port/ virtual loopback URL', async () => {
+  await test('C6 pop-out is guarded by _previewSwReady and opens /__preview/:port/ only when ready', async () => {
     const wb = workbenchWithServer('m3-popout', 3000, '<html><head></head><body>x</body></html>');
     let opened = null;
     const prevOpen = globalThis.window.open;
-    globalThis.window.open = (url) => { opened = url; };
+    globalThis.window.open = (url) => {
+      opened = url;
+    };
     try {
+      wb._previewSwReady = false;
       await wb._openWebPreview(3000);
+      const popoutBtn = wb.container.querySelector('[data-cl-action="preview-popout"]');
+      assert.ok(popoutBtn, 'pop-out button should exist');
+      assert.equal(
+        popoutBtn.disabled,
+        true,
+        'pop-out button should be disabled when SW is not ready'
+      );
+      assert.match(
+        popoutBtn.getAttribute('title') || '',
+        /service worker/i,
+        'disabled tooltip explains service worker requirement'
+      );
+      const hint = wb.container.querySelector('#cl-preview-hint');
+      assert.ok(
+        hint && /service worker/i.test(hint.textContent || ''),
+        'status hint explains disabled pop-out'
+      );
+
+      const blocked = wb._popoutPreview();
+      assert.equal(blocked, null, '_popoutPreview returns null when SW is not ready');
+      assert.equal(opened, null, 'window.open must not be called when SW is not ready');
+
+      wb._previewSwReady = true;
+      wb._updatePreviewPopoutUI();
+      assert.equal(popoutBtn.disabled, false, 'pop-out button enables once SW is ready');
       const popout = wb._popoutPreview();
       assert.equal(popout, '/__preview/3000/');
       assert.equal(opened, '/__preview/3000/');
@@ -233,9 +416,15 @@ async function runSuite() {
   });
 
   await test('C7 ports panel exposes a Preview action per listening port', () => {
-    const wb = workbenchWithServer('m3-portspanel', 3000, '<html><head></head><body>x</body></html>');
+    const wb = workbenchWithServer(
+      'm3-portspanel',
+      3000,
+      '<html><head></head><body>x</body></html>'
+    );
     wb.switchDrawerTab('ports');
-    const previewBtn = wb.container.querySelector('[data-cl-action="open-web-preview"][data-port="3000"]');
+    const previewBtn = wb.container.querySelector(
+      '[data-cl-action="open-web-preview"][data-port="3000"]'
+    );
     assert.ok(previewBtn, 'ports panel should include a Preview button');
   });
 
@@ -244,7 +433,10 @@ async function runSuite() {
     await wb._openWebPreview(3000);
     const opened = [];
     const prevOpen = globalThis.window.open;
-    globalThis.window.open = (url, target) => { opened.push({ url, target }); return {}; };
+    globalThis.window.open = (url, target) => {
+      opened.push({ url, target });
+      return {};
+    };
     try {
       await wb._previewGo('https://google.com');
       await wb._previewGo('example.com/docs');
@@ -259,7 +451,11 @@ async function runSuite() {
     assert.equal(opened[0].target, '_blank');
     assert.equal(opened[1].url, 'https://example.com/docs');
     assert.equal(opened[2].url, 'https://www.github.com');
-    assert.equal(wb.previewState.port, 3000, 'external navigation leaves the virtual port untouched');
+    assert.equal(
+      wb.previewState.port,
+      3000,
+      'external navigation leaves the virtual port untouched'
+    );
     assert.equal(wb.previewState.path, '/status', 'loopback navigation still loads in-frame');
   });
 
@@ -267,7 +463,8 @@ async function runSuite() {
     const wb = new CodeLabWorkbench(makeContainer(), {
       labId: 'm3-preview-app',
       files: {
-        'index.html': '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/main.jsx"></script></body></html>',
+        'index.html':
+          '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/main.jsx"></script></body></html>',
         'main.jsx': 'import React from "react";\nconsole.log(<h1>hi</h1>);\n'
       }
     });
@@ -275,7 +472,10 @@ async function runSuite() {
     const port = await wb.previewApp();
     assert.ok(port, 'previewApp resolves with a port');
     const servers = wb.portTable.listServers();
-    assert.ok(servers.some((s) => Number(s.port) === Number(port)), 'built-in preview server is listening');
+    assert.ok(
+      servers.some((s) => Number(s.port) === Number(port)),
+      'built-in preview server is listening'
+    );
     assert.equal(wb.drawerTab, 'preview', 'drawer switches to the preview tab');
 
     const res = await wb.portTable.dispatchRequest(`http://127.0.0.1:${port}/`);
@@ -284,20 +484,29 @@ async function runSuite() {
   });
 
   await test('C10 previewApp() with no index.html explains how to preview instead of crashing', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-preview-empty', files: { 'demo.js': 'console.log(1);' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-preview-empty',
+      files: { 'demo.js': 'console.log(1);' }
+    });
     const port = await wb.previewApp();
     assert.equal(port, null);
     assert.equal(wb.portTable.listServers().length, 0);
     assert.equal(wb.drawerTab, 'terminal');
-    assert.ok(wb.terminalLogs.some((l) => /No index\.html found/.test(l.text)), 'shows guidance');
+    assert.ok(
+      wb.terminalLogs.some((l) => /No index\.html found/.test(l.text)),
+      'shows guidance'
+    );
   });
 
   await test('C11 hardcoded CDN URLs are aliased to the project-resolved version', async () => {
     const wb = new CodeLabWorkbench(makeContainer(), {
       labId: 'm3-preview-pinned-cdn',
       files: {
-        'package.json': JSON.stringify({ dependencies: { react: '^19.0.0', 'react-dom': '^19.0.0' } }),
-        'index.html': '<!doctype html><html><head></head><body>' +
+        'package.json': JSON.stringify({
+          dependencies: { react: '^19.0.0', 'react-dom': '^19.0.0' }
+        }),
+        'index.html':
+          '<!doctype html><html><head></head><body>' +
           '<script type="module">' +
           'import React from "https://cdn.jsdelivr.net/npm/react@19.3.1/+esm";' +
           'import { createRoot } from "https://esm.sh/react-dom@19.3.1/client";' +
@@ -317,12 +526,12 @@ async function runSuite() {
     // project's declared version and the multi-CDN fallback.
     assert.equal(
       imports['https://cdn.jsdelivr.net/npm/react@19.3.1/+esm'],
-      'https://cdn.jsdelivr.net/npm/react@^19.0.0/+esm',
+      'https://cdn.jsdelivr.net/npm/react@19.0.0/+esm',
       'pinned React URL resolves to the declared version'
     );
     assert.equal(
       imports['https://esm.sh/react-dom@19.3.1/client'],
-      'https://cdn.jsdelivr.net/npm/react-dom@^19.0.0/client/+esm',
+      'https://cdn.jsdelivr.net/npm/react-dom@19.0.0/client/+esm',
       'pinned esm.sh subpath resolves to the declared version'
     );
   });
@@ -331,7 +540,8 @@ async function runSuite() {
     const wb = new CodeLabWorkbench(makeContainer(), {
       labId: 'm3-preview-pinned-cdn-bare',
       files: {
-        'index.html': '<!doctype html><html><head></head><body>' +
+        'index.html':
+          '<!doctype html><html><head></head><body>' +
           '<script type="module">import React from "https://cdn.jsdelivr.net/npm/react@19.3.1/+esm";</script>' +
           '</body></html>'
       }
@@ -348,33 +558,223 @@ async function runSuite() {
     );
   });
 
+  await test('C13 responsive dockMode defaults to split on >= 1024px and bottom on < 1024px while honoring overrides & saved prefs', async () => {
+    const prevInnerWidth = globalThis.window.innerWidth;
+    try {
+      // Desktop container >= 1024px -> split, terminal stays active
+      globalThis.window.innerWidth = 1280;
+      const desktopContainer = makeContainer();
+      desktopContainer.clientWidth = 1280;
+      const desktopWb = new CodeLabWorkbench(desktopContainer, {
+        labId: 'm3-resp-desktop',
+        files: { 'index.js': '' }
+      });
+      assert.equal(desktopWb.previewState.dockMode, 'split', '1280px defaults to split');
+      desktopWb.portTable.registerServer(3000, {
+        name: 'http-server',
+        fetch: () =>
+          new Response('<html><body>Desktop</body></html>', {
+            headers: { 'Content-Type': 'text/html' }
+          })
+      });
+      await desktopWb._openWebPreview(3000);
+      assert.equal(
+        desktopWb.drawerTab,
+        'terminal',
+        'terminal tab remains visible when docked to split'
+      );
+      assert.ok(
+        desktopWb.container
+          .querySelector('.codelab-workspace')
+          .classList.contains('has-preview-split')
+      );
+      const splitToggle = desktopWb.container.querySelector(
+        '[data-cl-action="preview-dock-toggle"]'
+      );
+      assert.match(splitToggle.textContent || '', /Dock Bottom/);
+
+      // Toggle to bottom -> updates label to Dock Right and persists saved dock preference
+      desktopWb._togglePreviewDock();
+      assert.equal(desktopWb.previewState.dockMode, 'bottom');
+      assert.equal(desktopWb.drawerTab, 'preview');
+      const bottomToggle = desktopWb.container.querySelector(
+        '[data-cl-action="preview-dock-toggle"]'
+      );
+      assert.match(bottomToggle.textContent || '', /Dock Right/);
+      desktopWb._saveState();
+
+      // Reloading same labId on 1280px respects saved 'bottom' user preference
+      const reloadedContainer = doc.createElement('div');
+      reloadedContainer.clientWidth = 1280;
+      const reloadedWb = new CodeLabWorkbench(reloadedContainer, {
+        labId: 'm3-resp-desktop',
+        files: { 'index.js': '' }
+      });
+      assert.equal(
+        reloadedWb.previewState.dockMode,
+        'bottom',
+        'saved user dock preference overrides responsive default'
+      );
+
+      // Explicit options.previewDock overrides both viewport and saved preference
+      const overrideContainer = makeContainer();
+      overrideContainer.clientWidth = 1280;
+      const overrideBottomWb = new CodeLabWorkbench(overrideContainer, {
+        labId: 'm3-resp-override',
+        previewDock: 'bottom',
+        files: { 'index.js': '' }
+      });
+      assert.equal(
+        overrideBottomWb.previewState.dockMode,
+        'bottom',
+        'explicit previewDock: bottom respected on desktop'
+      );
+
+      // Narrow viewport < 1024px -> bottom
+      globalThis.window.innerWidth = 768;
+      const narrowContainer = makeContainer();
+      narrowContainer.clientWidth = 768;
+      const narrowWb = new CodeLabWorkbench(narrowContainer, {
+        labId: 'm3-resp-narrow',
+        files: { 'index.js': '' }
+      });
+      assert.equal(narrowWb.previewState.dockMode, 'bottom', '768px defaults to bottom');
+
+      // Explicit previewDock: split respected on narrow viewport
+      const narrowSplitContainer = makeContainer();
+      narrowSplitContainer.clientWidth = 768;
+      const narrowSplitWb = new CodeLabWorkbench(narrowSplitContainer, {
+        labId: 'm3-resp-narrow-split',
+        previewDock: 'split',
+        files: { 'index.js': '' }
+      });
+      assert.equal(
+        narrowSplitWb.previewState.dockMode,
+        'split',
+        'explicit previewDock: split respected on 768px'
+      );
+    } finally {
+      globalThis.window.innerWidth = prevInnerWidth;
+    }
+  });
+
+  await test('C14 Auto-Reload toolbar toggle pauses 300ms reload, shows pending badge, and clears on Reload or resume', async () => {
+    let fetchCount = 0;
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-autoreload-toggle',
+      files: { 'index.html': '<h1>v1</h1>' }
+    });
+    wb.portTable.registerServer(3000, {
+      name: 'http-server',
+      fetch: () => {
+        fetchCount++;
+        return new Response(`<html><body>render #${fetchCount}</body></html>`, {
+          headers: { 'Content-Type': 'text/html' }
+        });
+      }
+    });
+    await wb._openWebPreview(3000);
+    assert.equal(fetchCount, 1);
+
+    const toggleBtn = wb.container.querySelector('[data-cl-action="preview-auto-reload-toggle"]');
+    const reloadBtn = wb.container.querySelector('[data-cl-action="preview-reload"]');
+    const badge = wb.container.querySelector('#cl-preview-reload-badge');
+    assert.ok(toggleBtn, 'Auto-Reload toggle button should exist');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(badge.hasAttribute('hidden'), true, 'pending badge hidden initially');
+
+    // Pause Auto-Reload
+    wb._togglePreviewAutoReload();
+    assert.equal(wb.configuration.get('preview.autoReload'), false);
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+
+    // Edit a file -> should NOT auto-reload after 350ms, should mark Reload button stale
+    wb._notifyCodeChange('index.html', '<h1>v2</h1>');
+    await new Promise((r) => setTimeout(r, 380));
+    assert.equal(fetchCount, 1, 'paused Auto-Reload must suppress 300ms reload');
+    assert.equal(wb.previewState.stale, true);
+    assert.ok(
+      reloadBtn.classList.contains('has-pending-changes'),
+      'Reload button highlighted when stale'
+    );
+    assert.equal(badge.hasAttribute('hidden'), false, 'pending badge visible when stale');
+
+    // Manual Reload clears pending badge and fetches latest
+    await wb._previewReload();
+    assert.equal(fetchCount, 2, 'manual Reload fetches fresh preview');
+    assert.equal(wb.previewState.stale, false);
+    assert.equal(reloadBtn.classList.contains('has-pending-changes'), false);
+    assert.equal(badge.hasAttribute('hidden'), true);
+
+    // Edit again while paused, then resume Auto-Reload -> triggers reload and clears stale
+    wb._notifyCodeChange('index.html', '<h1>v3</h1>');
+    assert.equal(wb.previewState.stale, true);
+    wb._togglePreviewAutoReload();
+    await (wb._previewLoadPromise || Promise.resolve());
+    assert.equal(wb.configuration.get('preview.autoReload'), true);
+    assert.equal(fetchCount, 3, 'resuming Auto-Reload with pending edits triggers reload');
+    assert.equal(wb.previewState.stale, false);
+  });
 
   console.log('\n--- Suite D: Service Worker Bridge ---');
 
   await test('D1 _handleServiceWorkerMessage dispatches via the port table and replies', async () => {
-    const wb = workbenchWithServer('m3-sw', 3000, '<html><head><title>SW</title></head><body>Served via SW</body></html>');
+    const wb = workbenchWithServer(
+      'm3-sw',
+      3000,
+      '<html><head><title>SW</title></head><body>Served via SW</body></html>'
+    );
     let reply = null;
-    const replyPort = { postMessage: (data) => { reply = data; } };
+    const replyPort = {
+      postMessage: (data) => {
+        reply = data;
+      }
+    };
     await wb._handleServiceWorkerMessage({
-      data: { type: 'CODELAB_SW_DISPATCH', port: 3000, url: 'http://127.0.0.1:3000/', method: 'GET', headers: {} },
+      data: {
+        type: 'CODELAB_SW_DISPATCH',
+        port: 3000,
+        url: 'http://127.0.0.1:3000/',
+        method: 'GET',
+        headers: {}
+      },
       ports: [replyPort]
     });
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(reply, 'the workbench should reply on the message channel');
     assert.equal(reply.status, 200);
     assert.match(reply.body, /Served via SW/);
-    assert.ok(reply.headers && /text\/html/i.test(reply.headers['content-type'] || reply.headers['Content-Type'] || ''), 'content-type header should round-trip');
+    assert.ok(
+      reply.headers &&
+        /text\/html/i.test(reply.headers['content-type'] || reply.headers['Content-Type'] || ''),
+      'content-type header should round-trip'
+    );
   });
 
   await test('D2 _handleServiceWorkerMessage ignores unrelated messages', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-sw-ignore', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-sw-ignore',
+      files: { 'index.js': '' }
+    });
     let replied = false;
-    await wb._handleServiceWorkerMessage({ data: { type: 'SOMETHING_ELSE' }, ports: [{ postMessage: () => { replied = true; } }] });
+    await wb._handleServiceWorkerMessage({
+      data: { type: 'SOMETHING_ELSE' },
+      ports: [
+        {
+          postMessage: () => {
+            replied = true;
+          }
+        }
+      ]
+    });
     assert.equal(replied, false);
   });
 
   await test('D3 preview falls back gracefully when the port has no listener', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-fallback', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-fallback',
+      files: { 'index.js': '' }
+    });
     // No server registered on 3999.
     await wb._openWebPreview(3999);
     const iframe = wb.container.querySelector('#cl-preview-iframe');

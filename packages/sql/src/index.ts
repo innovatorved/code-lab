@@ -30,25 +30,12 @@ export {
   highlightSql
 } from './tokenizer';
 
-export {
-  formatSql
-} from './formatter';
+export { formatSql } from './formatter';
 
-export {
-  type ParsedSqlContext,
-  extractTableAliases,
-  completeSql
-} from './completions';
+export { type ParsedSqlContext, extractTableAliases, completeSql } from './completions';
 
-export {
-  parseSqlEngineError
-} from './diagnostics';
+export { parseSqlEngineError } from './diagnostics';
 
-export {
-  SQL_EDITOR_CSS,
-  ensureSqlStylesInjected
-} from './styles';
+export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 
-export {
-  createSqlEditor
-} from './sql-editor';
+export { createSqlEditor } from './sql-editor';

@@ -57,20 +57,38 @@ test('the bundler reads the TypeScript sources', () => {
   const bundle = read('tools/bundle.js');
   for (const engine of ENGINES) {
     assert.ok(
-      bundle.includes(`SRC_DIR, '${engine}.ts'`),
+      bundle.includes(`SRC_DIR, '${engine}.ts'`) || bundle.includes(`'src/${engine}.ts'`),
       `tools/bundle.js must read src/${engine}.ts`
     );
     assert.ok(
-      !bundle.includes(`SRC_DIR, '${engine}.js'`),
+      !bundle.includes(`SRC_DIR, '${engine}.js'`) && !bundle.includes(`'src/${engine}.js'`),
       `tools/bundle.js still reads src/${engine}.js`
     );
   }
 });
 
-test('TypeScript-only export footers are stripped before bundling', () => {
+test('legacy TypeScript-only export footers are removed and no ES exports leak into browser bundles', () => {
   const bundle = read('tools/bundle.js');
-  assert.ok(bundle.includes('TS_MODULE_SURFACE'), 'missing export-footer marker');
-  assert.ok(bundle.includes('stripTypeScriptModuleSurface'), 'missing footer stripper');
+  assert.ok(
+    !bundle.includes('TS_MODULE_SURFACE'),
+    'legacy TS_MODULE_SURFACE marker must be removed from tools/bundle.js'
+  );
+  assert.ok(
+    !bundle.includes('stripTypeScriptModuleSurface'),
+    'legacy stripTypeScriptModuleSurface helper must be removed from tools/bundle.js'
+  );
+  assert.ok(
+    !bundle.includes('minifyClassicScript'),
+    'legacy minifyClassicScript helper must be removed from tools/bundle.js'
+  );
+
+  for (const engine of ENGINES) {
+    const src = read(`src/${engine}.ts`);
+    assert.ok(
+      !src.includes('TypeScript module surface'),
+      `src/${engine}.ts must not contain a legacy TS_MODULE_SURFACE footer`
+    );
+  }
 
   const built = read('dist/code-lab.js');
   assert.ok(!built.includes('TypeScript module surface'), 'footer leaked into the browser bundle');
@@ -95,7 +113,10 @@ test('preview policy lives in exactly one module, shared with the service worker
   assert.ok(exists('src/csp.ts'), 'src/csp.ts must exist');
 
   const workbench = read('src/workbench.ts');
-  assert.ok(workbench.includes('PreviewCsp.buildPreviewPolicy'), 'workbench must build the policy from src/csp.ts');
+  assert.ok(
+    workbench.includes('PreviewCsp.buildPreviewPolicy'),
+    'workbench must build the policy from src/csp.ts'
+  );
   assert.ok(
     !/default-src 'self' data: blob:/.test(workbench),
     'workbench must not inline its own preview policy'
@@ -109,7 +130,10 @@ test('preview policy lives in exactly one module, shared with the service worker
   );
 
   const built = read('dist/preview-sw.js');
-  assert.ok(built.includes('var CodeLabCsp'), 'dist/preview-sw.js must embed the shared CSP module');
+  assert.ok(
+    built.includes('var CodeLabCsp'),
+    'dist/preview-sw.js must embed the shared CSP module'
+  );
   assert.ok(
     built.indexOf('var CodeLabCsp') < built.indexOf('codelab:config'),
     'the CSP module must be bundled before the worker body'
@@ -118,10 +142,22 @@ test('preview policy lives in exactly one module, shared with the service worker
 
 test('the shared CSP module is compiled under strict TypeScript', () => {
   const strictConfig = JSON.parse(read('tsconfig.strict.json'));
-  assert.equal(strictConfig.compilerOptions.strict, true, 'tsconfig.strict.json must enable strict');
+  assert.equal(
+    strictConfig.compilerOptions.strict,
+    true,
+    'tsconfig.strict.json must enable strict'
+  );
   assert.ok(
-    strictConfig.include.includes('src/csp.ts'),
-    'src/csp.ts must be typechecked under strict mode'
+    strictConfig.include.includes('src/**/*.ts'),
+    'tsconfig.strict.json must include src/**/*.ts by default'
+  );
+  assert.ok(
+    strictConfig.include.includes('packages/*/src/**/*.ts'),
+    'tsconfig.strict.json must include packages/*/src/**/*.ts by default'
+  );
+  assert.ok(
+    Array.isArray(strictConfig.exclude) && !strictConfig.exclude.includes('src/csp.ts'),
+    'src/csp.ts must not be excluded from strict mode'
   );
 
   const pkg = JSON.parse(read('package.json'));
@@ -158,10 +194,7 @@ test('tests import the consolidated TypeScript sources', () => {
     const source = fs.readFileSync(file, 'utf8');
     for (const engine of ENGINES) {
       const stale = new RegExp(`src[/\\\\]${engine}\\.js`);
-      assert.ok(
-        !stale.test(source),
-        `${path.relative(ROOT, file)} still imports src/${engine}.js`
-      );
+      assert.ok(!stale.test(source), `${path.relative(ROOT, file)} still imports src/${engine}.js`);
     }
   }
 });
@@ -177,8 +210,47 @@ test('tsconfig type-checks every TypeScript source', () => {
   assert.equal(tsconfig.compilerOptions.allowJs, true);
 });
 
+test('tsconfig.strict.json is default-strict and tools/lint.js scans examples and tools', () => {
+  const strictConfig = JSON.parse(read('tsconfig.strict.json'));
+  assert.deepEqual(strictConfig.include, ['src/**/*.ts', 'packages/*/src/**/*.ts']);
+  assert.ok(
+    Array.isArray(strictConfig.exclude),
+    'tsconfig.strict.json must define an exclude array'
+  );
+  assert.ok(
+    strictConfig.exclude.length <= 11,
+    `legacy exclude list should only shrink (got ${strictConfig.exclude.length})`
+  );
+  for (const cleanFile of [
+    'src/extensions/umbrella.ts',
+    'src/runtime/test-harness.ts',
+    'src/workbench/command-palette.ts',
+    'src/workbench/editor.ts',
+    'src/workbench/index.ts'
+  ]) {
+    assert.ok(
+      !strictConfig.exclude.includes(cleanFile),
+      `${cleanFile} must remain under default-strict checks`
+    );
+  }
+
+  const lintSrc = read('tools/lint.js');
+  assert.ok(
+    lintSrc.includes("'examples', 'cloud-ide', 'src'"),
+    'tools/lint.js must scan examples/cloud-ide/src'
+  );
+  assert.ok(lintSrc.includes("'tools'"), 'tools/lint.js must scan tools/');
+  assert.ok(lintSrc.includes('astro'), 'tools/lint.js must scan .astro files');
+  assert.ok(
+    lintSrc.includes('strictConfig.exclude'),
+    'tools/lint.js must derive strict modules from tsconfig.strict.json exclude'
+  );
+});
+
 console.log('\n════════════════════════════════════════════════════════════════════════════');
-console.log(`P0-6 TypeScript Consolidation Suite Complete: ${passed} passed, ${failures.length} failed`);
+console.log(
+  `P0-6 TypeScript Consolidation Suite Complete: ${passed} passed, ${failures.length} failed`
+);
 console.log('════════════════════════════════════════════════════════════════════════════\n');
 
 if (failures.length > 0) {

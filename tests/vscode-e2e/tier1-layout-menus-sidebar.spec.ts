@@ -45,16 +45,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     const menubar = workbenchLocators.menubar(page);
     await expect(menubar).toBeVisible();
 
-    const expectedMenus = [
-      'File',
-      'Edit',
-      'Selection',
-      'View',
-      'Go',
-      'Run',
-      'Terminal',
-      'Help'
-    ];
+    const expectedMenus = ['File', 'Edit', 'Selection', 'View', 'Go', 'Run', 'Terminal', 'Help'];
     for (const label of expectedMenus) {
       await expect(workbenchLocators.menuTrigger(page, label)).toBeVisible();
     }
@@ -337,7 +328,8 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
               title: 'Custom SB',
               location: 'sidebar',
               render(container: HTMLElement) {
-                container.innerHTML = '<div data-testid="custom-sb-mounted">Sidebar Plugin Content</div>';
+                container.innerHTML =
+                  '<div data-testid="custom-sb-mounted">Sidebar Plugin Content</div>';
               }
             }
           ]
@@ -346,9 +338,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     });
 
     // Must NOT appear in Bottom Drawer tab bar
-    await expect(
-      page.locator('#cl-drawer [data-cl-drawertab="custom-sb-panel"]')
-    ).toHaveCount(0);
+    await expect(page.locator('#cl-drawer [data-cl-drawertab="custom-sb-panel"]')).toHaveCount(0);
 
     const activityPluginBtn = page.locator(
       '.codelab-activitybar :is([data-cl-activity="custom-sb-panel"], button[aria-label*="Custom SB" i], button[title*="Custom SB" i])'
@@ -392,9 +382,7 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     await expectDrawerTabActive(workbenchLocators.drawerTab(page, 'ports'));
 
     const outputOrObs = page
-      .locator(
-        '#cl-drawer :is([data-cl-drawertab="output"], [data-cl-drawertab="observability"])'
-      )
+      .locator('#cl-drawer :is([data-cl-drawertab="output"], [data-cl-drawertab="observability"])')
       .first();
     await expect(outputOrObs).toBeVisible();
     await outputOrObs.click();
@@ -549,7 +537,9 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
     await fileRow.click({ button: 'right' });
 
     const renameItem = page
-      .locator('.codelab-context-menu :is([data-cl-ctx="rename"], button:has-text("Rename"), [role="menuitem"]:has-text("Rename"))')
+      .locator(
+        '.codelab-context-menu :is([data-cl-ctx="rename"], button:has-text("Rename"), [role="menuitem"]:has-text("Rename"))'
+      )
       .first();
     if (await renameItem.isVisible()) {
       await renameItem.click();
@@ -681,9 +671,11 @@ test.describe('Tier 1 — VS Code Title/Menu Bar, Activity Bar, Bottom Panel & E
 
     await expect(workbenchLocators.fileItem(page, 'keep-visible.js')).toBeVisible();
     await expect(
-      page.locator(
-        'aside.codelab-sidebar :is([data-cl-folder="build-cache"], [data-cl-file="build-cache/out.js"])'
-      ).first()
+      page
+        .locator(
+          'aside.codelab-sidebar :is([data-cl-folder="build-cache"], [data-cl-file="build-cache/out.js"])'
+        )
+        .first()
     ).toBeVisible();
 
     await page.evaluate(async () => {

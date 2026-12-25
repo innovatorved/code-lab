@@ -38,12 +38,38 @@ export {
 } from './errors';
 
 export {
+  type GlobToRegExpOptions,
   PosixPath,
+  MAX_GLOB_PATTERN_LENGTH,
+  normalizeGlobPattern,
+  matchGlobLinear,
   globToRegExp,
   matchesGlob
 } from './path';
 
+export { type ContributionChangeEvent, ContributionRegistry } from './registry';
+
+export { escapeHtml } from './html';
+
 export {
-  type ContributionChangeEvent,
-  ContributionRegistry
-} from './registry';
+  type IAriaElementAdapter,
+  type ComboboxAriaOptions,
+  type ComboboxSyncOptions,
+  type ComboboxCollapseOptions,
+  ComboboxAriaController,
+  createComboboxAriaController
+} from './combobox-aria';
+
+export {
+  type TabEscapeKeyEventLike,
+  type TabEscapeTrigger,
+  type TabEscapeChangeReason,
+  type TabEscapeAction,
+  type TabEscapeKeyOptions,
+  type TabEscapeOptions,
+  type TabEscapeController,
+  getTabEscapeInstruction,
+  isImeComposingEvent,
+  updateAriaDescribedByTokens,
+  createTabEscapeController
+} from './tab-escape';

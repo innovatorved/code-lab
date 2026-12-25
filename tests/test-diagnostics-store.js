@@ -71,7 +71,7 @@ class MemoryDiagnosticsStore {
     return Array.from(this.items.values());
   }
   getByFile(file) {
-    return Array.from(this.items.values()).filter(i => i.file === file);
+    return Array.from(this.items.values()).filter((i) => i.file === file);
   }
   subscribe(listener) {
     this.listeners.add(listener);
@@ -93,9 +93,13 @@ async function run() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   const diagMod = getDiagnosticsStore();
-  const hasEngine = Boolean(diagMod && (diagMod.DiagnosticsStore || diagMod.createDiagnosticsStore));
+  const hasEngine = Boolean(
+    diagMod && (diagMod.DiagnosticsStore || diagMod.createDiagnosticsStore)
+  );
   const store = hasEngine
-    ? (diagMod.createDiagnosticsStore ? diagMod.createDiagnosticsStore() : new diagMod.DiagnosticsStore())
+    ? diagMod.createDiagnosticsStore
+      ? diagMod.createDiagnosticsStore()
+      : new diagMod.DiagnosticsStore()
     : new MemoryDiagnosticsStore();
 
   // ── Tier 1: Feature Coverage ──────────────────────────────────────────────
@@ -178,8 +182,14 @@ async function run() {
   await test('T1.5: Clearing diagnostics selectively by source', async () => {
     store.clear('linter');
     const remaining = store.getAll();
-    assert.ok(remaining.every(i => i.source !== 'linter'), 'All linter items must be cleared');
-    assert.ok(remaining.some(i => i.source === 'typescript'), 'TypeScript items must remain');
+    assert.ok(
+      remaining.every((i) => i.source !== 'linter'),
+      'All linter items must be cleared'
+    );
+    assert.ok(
+      remaining.some((i) => i.source === 'typescript'),
+      'TypeScript items must remain'
+    );
   });
 
   // ── Tier 2: Boundary & Corner Cases ───────────────────────────────────────
@@ -187,8 +197,22 @@ async function run() {
 
   await test('T2.1: Duplicate diagnostic ID updates existing entry without duplication', async () => {
     store.clear();
-    store.add({ id: 'dup-1', file: 'a.js', line: 1, col: 1, message: 'Original', severity: 'error' });
-    store.add({ id: 'dup-1', file: 'a.js', line: 1, col: 1, message: 'Updated', severity: 'warning' });
+    store.add({
+      id: 'dup-1',
+      file: 'a.js',
+      line: 1,
+      col: 1,
+      message: 'Original',
+      severity: 'error'
+    });
+    store.add({
+      id: 'dup-1',
+      file: 'a.js',
+      line: 1,
+      col: 1,
+      message: 'Updated',
+      severity: 'warning'
+    });
 
     const all = store.getAll();
     assert.equal(all.length, 1, 'Duplicate ID must overwrite, not append');
@@ -236,19 +260,43 @@ async function run() {
   await test('T3.1: Multi-source error aggregation (Monaco compiler + preview runtime + linter)', async () => {
     store.clear();
     // 1. Monaco syntax error
-    store.add({ id: 'm-1', file: 'index.ts', line: 5, col: 10, message: 'Syntax error: Unexpected token', severity: 'error', source: 'monaco' });
+    store.add({
+      id: 'm-1',
+      file: 'index.ts',
+      line: 5,
+      col: 10,
+      message: 'Syntax error: Unexpected token',
+      severity: 'error',
+      source: 'monaco'
+    });
     // 2. Runtime uncaught exception
-    store.add({ id: 'r-1', file: 'index.ts', line: 15, col: 1, message: 'TypeError: Cannot read property of undefined', severity: 'error', source: 'preview-runtime' });
+    store.add({
+      id: 'r-1',
+      file: 'index.ts',
+      line: 15,
+      col: 1,
+      message: 'TypeError: Cannot read property of undefined',
+      severity: 'error',
+      source: 'preview-runtime'
+    });
     // 3. Linter hint
-    store.add({ id: 'l-1', file: 'index.ts', line: 20, col: 3, message: 'Prefer const over let', severity: 'hint', source: 'linter' });
+    store.add({
+      id: 'l-1',
+      file: 'index.ts',
+      line: 20,
+      col: 3,
+      message: 'Prefer const over let',
+      severity: 'hint',
+      source: 'linter'
+    });
 
     const all = store.getAll();
     assert.equal(all.length, 3);
-    const errorsOnly = all.filter(i => i.severity === 'error');
+    const errorsOnly = all.filter((i) => i.severity === 'error');
     assert.equal(errorsOnly.length, 2);
 
     // Filter by Monaco source
-    const monacoItems = all.filter(i => i.source === 'monaco');
+    const monacoItems = all.filter((i) => i.source === 'monaco');
     assert.equal(monacoItems.length, 1);
   });
 
@@ -263,8 +311,24 @@ async function run() {
     });
 
     // Developer opens project: 2 TypeScript compiler errors reported
-    store.add({ id: 'ts-1', file: 'src/app.tsx', line: 10, col: 14, message: 'Property "title" does not exist on type Props', severity: 'error', source: 'ts-compiler' });
-    store.add({ id: 'ts-2', file: 'src/app.tsx', line: 25, col: 8, message: 'Variable "user" is implicitly "any"', severity: 'warning', source: 'ts-compiler' });
+    store.add({
+      id: 'ts-1',
+      file: 'src/app.tsx',
+      line: 10,
+      col: 14,
+      message: 'Property "title" does not exist on type Props',
+      severity: 'error',
+      source: 'ts-compiler'
+    });
+    store.add({
+      id: 'ts-2',
+      file: 'src/app.tsx',
+      line: 25,
+      col: 8,
+      message: 'Variable "user" is implicitly "any"',
+      severity: 'warning',
+      source: 'ts-compiler'
+    });
 
     assert.equal(currentProblems.length, 2);
 
