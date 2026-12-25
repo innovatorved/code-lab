@@ -1513,6 +1513,8 @@ int main() {
       this._activeScmDiffFile = null;
       this._activeScmDiffStaged = false;
       this._scmCreatingBranch = false;
+      this._scmBranchError = '';
+      this._scmNewBranchDraft = '';
       this._sidebarHadFocusOnPointerDown = undefined;
 
       this._ensureDiagnosticsStore();
@@ -2834,20 +2836,24 @@ int main() {
       if (gs.branchHeads && typeof gs.branchHeads === 'object') {
         for (const [bName, bInfo] of Object.entries(gs.branchHeads)) {
           if (bInfo && typeof bInfo === 'object') {
+            const tipFiles = { ...(bInfo.headFiles || bInfo.headSnapshot || {}) };
             branchHeads[bName] = {
               headCommit: String(bInfo.headCommit || ''),
-              headSnapshot: { ...(bInfo.headSnapshot || {}) },
+              headFiles: tipFiles,
+              headSnapshot: { ...tipFiles },
               commits: Array.isArray(bInfo.commits) ? bInfo.commits.slice(0, 50) : []
             };
           }
         }
       }
+      const headCopy = { ...(gs.headFiles || gs.headSnapshot || {}) };
       return {
         initialized: true,
         branch: gs.branch || 'main',
         branches: gs.branches ? Array.from(gs.branches) : [gs.branch || 'main'],
         headCommit: gs.headCommit || '',
-        headSnapshot: { ...(gs.headSnapshot || gs.headFiles || {}) },
+        headFiles: headCopy,
+        headSnapshot: { ...headCopy },
         stagedEntries,
         commits: Array.isArray(gs.commits) ? gs.commits.slice(0, 50) : [],
         branchHeads,
@@ -2926,9 +2932,25 @@ int main() {
         }
       }
       gs.commits = Array.isArray(savedGit.commits) ? savedGit.commits.slice() : [];
-      gs.branchHeads = (savedGit.branchHeads && typeof savedGit.branchHeads === 'object')
-        ? JSON.parse(JSON.stringify(savedGit.branchHeads))
-        : {};
+      const restoredBranchHeads = {};
+      if (savedGit.branchHeads && typeof savedGit.branchHeads === 'object') {
+        const clonedBranchHeads = JSON.parse(JSON.stringify(savedGit.branchHeads));
+        for (const [bName, bInfo] of Object.entries(clonedBranchHeads)) {
+          if (bInfo && typeof bInfo === 'object') {
+            const tipFiles = (bInfo.headFiles && typeof bInfo.headFiles === 'object')
+              ? bInfo.headFiles
+              : ((bInfo.headSnapshot && typeof bInfo.headSnapshot === 'object') ? bInfo.headSnapshot : {});
+            restoredBranchHeads[bName] = {
+              ...bInfo,
+              headCommit: String(bInfo.headCommit || ''),
+              headFiles: { ...tipFiles },
+              headSnapshot: { ...tipFiles },
+              commits: Array.isArray(bInfo.commits) ? bInfo.commits : []
+            };
+          }
+        }
+      }
+      gs.branchHeads = restoredBranchHeads;
       gs.remoteUrl = savedGit.remoteUrl || null;
       gs.remotes = savedGit.remotes && typeof savedGit.remotes === 'object' ? { ...savedGit.remotes } : {};
     }
@@ -12157,6 +12179,19 @@ int main() {
             commitBtn.disabled = !(hasStaged && String(t.value || '').trim().length > 0);
           }
         }
+        if (t.id === 'cl-scm-new-branch-input' && typeof t.closest === 'function' && t.closest('#cl-sidebar-scm')) {
+          this._scmNewBranchDraft = t.value || '';
+          if (this._scmBranchError) {
+            this._scmBranchError = '';
+            t.removeAttribute('aria-invalid');
+            t.removeAttribute('aria-describedby');
+            const errEl = this.container.querySelector('#cl-scm-new-branch-error');
+            if (errEl) {
+              if (typeof errEl.remove === 'function') errEl.remove();
+              else if (errEl.parentNode) errEl.parentNode.removeChild(errEl);
+            }
+          }
+        }
       });
 
       onContainer('change', e => {
@@ -12568,18 +12603,15 @@ int main() {
             e.preventDefault();
             e.stopPropagation();
             this._scmCreatingBranch = false;
+            this._scmBranchError = '';
+            this._scmNewBranchDraft = '';
             this._renderScmSidebar();
             return;
           }
           if (e.key === 'Enter') {
             if (e.isComposing || e.keyCode === 229) return;
             e.preventDefault();
-            const bName = String(target.value || '').trim();
-            if (bName && this.createGitBranch(bName, true)) {
-              this._scmCreatingBranch = false;
-              this._renderScmSidebar();
-              this._updateStatusBar();
-            }
+            this._submitNewGitBranch(target.value);
             return;
           }
         }
@@ -13542,6 +13574,8 @@ int main() {
             this.closeScmDiff();
           } else if (action === 'scm-new-branch-toggle') {
             this._scmCreatingBranch = !this._scmCreatingBranch;
+            this._scmBranchError = '';
+            this._scmNewBranchDraft = '';
             this._renderScmSidebar();
             if (this._scmCreatingBranch) {
               const bInp = this.container.querySelector('#cl-scm-new-branch-input');
@@ -13549,14 +13583,11 @@ int main() {
             }
           } else if (action === 'scm-create-branch-submit') {
             const bInp = this.container.querySelector('#cl-scm-new-branch-input');
-            const bName = bInp ? String(bInp.value || '').trim() : '';
-            if (bName && this.createGitBranch(bName, true)) {
-              this._scmCreatingBranch = false;
-              this._renderScmSidebar();
-              this._updateStatusBar();
-            }
+            this._submitNewGitBranch(bInp ? bInp.value : '');
           } else if (action === 'scm-create-branch-cancel') {
             this._scmCreatingBranch = false;
+            this._scmBranchError = '';
+            this._scmNewBranchDraft = '';
             this._renderScmSidebar();
           } else if (action === 'toggle-hint') {
             const box = this.container.querySelector('#cl-hint-box');
@@ -18665,12 +18696,13 @@ int main() {
           committedHash = scmMod.commitChanges(gs, msg);
           this._syncGitHeadState(gs);
         } catch (err) {
-          void err;
+          const errMsg = err && err.message ? String(err.message) : 'Failed to commit changes';
+          this._showToast(`Commit failed: ${errMsg}`, 'error');
           return null;
         }
       } else if (gs.staged instanceof Set) {
         if (gs.staged.size === 0) return null;
-        const nextHead = { ...(gs.headSnapshot || gs.headFiles || {}) };
+        const nextHead = { ...(gs.headFiles || gs.headSnapshot || {}) };
         for (const relPath of gs.staged) {
           if (Object.prototype.hasOwnProperty.call(this.files, relPath)) {
             nextHead[relPath] = this.files[relPath];
@@ -18699,18 +18731,25 @@ int main() {
           committedHash = scmMod.commitChanges(gs, msg);
           this._syncGitHeadState(gs);
         } catch (err) {
-          void err;
+          const errMsg = err && err.message ? String(err.message) : 'Failed to commit changes';
+          this._showToast(`Commit failed: ${errMsg}`, 'error');
           return null;
         }
       }
       if (committedHash) {
         const curBranch = gs.branch || 'main';
-        if (!gs.branchHeads || typeof gs.branchHeads !== 'object') gs.branchHeads = {};
-        gs.branchHeads[curBranch] = {
-          headCommit: gs.headCommit || committedHash,
-          headSnapshot: { ...(gs.headSnapshot || gs.headFiles || {}) },
-          commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
-        };
+        if (scmMod && typeof scmMod.saveBranchTip === 'function') {
+          scmMod.saveBranchTip(gs, curBranch);
+        } else {
+          if (!gs.branchHeads || typeof gs.branchHeads !== 'object') gs.branchHeads = {};
+          const headCopy = { ...(gs.headFiles || gs.headSnapshot || {}) };
+          gs.branchHeads[curBranch] = {
+            headCommit: gs.headCommit || committedHash,
+            headFiles: headCopy,
+            headSnapshot: { ...headCopy },
+            commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
+          };
+        }
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
           try {
             if (typeof this.shell.vfs.mkdirSync === 'function') {
@@ -18757,6 +18796,34 @@ int main() {
       }));
     }
 
+    _submitNewGitBranch(rawName) {
+      const trimmed = String(rawName || '').trim();
+      const cleanName = trimmed.replace(/\s+/g, '-');
+      let errMsg = '';
+      if (!cleanName) {
+        errMsg = 'Branch name cannot be empty.';
+      } else if (cleanName.startsWith('-') || cleanName.includes('..')) {
+        errMsg = 'Invalid branch name: cannot start with "-" or contain "..".';
+      } else if (!this.createGitBranch(trimmed, true)) {
+        errMsg = `Could not create branch "${cleanName}".`;
+      }
+      if (errMsg) {
+        this._scmNewBranchDraft = String(rawName || '');
+        this._scmBranchError = errMsg;
+        this._showToast(errMsg, 'error');
+        this._renderScmSidebar();
+        const bInp = this.container ? this.container.querySelector('#cl-scm-new-branch-input') : null;
+        if (bInp && typeof bInp.focus === 'function') bInp.focus();
+        return false;
+      }
+      this._scmCreatingBranch = false;
+      this._scmBranchError = '';
+      this._scmNewBranchDraft = '';
+      this._renderScmSidebar();
+      this._updateStatusBar();
+      return true;
+    }
+
     createGitBranch(name, checkout = true) {
       const cleanName = String(name || '').trim().replace(/\s+/g, '-');
       if (!cleanName || cleanName.startsWith('-') || cleanName.includes('..')) return false;
@@ -18768,18 +18835,30 @@ int main() {
       }
       if (!gs.branchHeads || typeof gs.branchHeads !== 'object') gs.branchHeads = {};
       const curBranch = gs.branch || 'main';
-      gs.branchHeads[curBranch] = {
-        headCommit: gs.headCommit || '',
-        headSnapshot: { ...(gs.headSnapshot || gs.headFiles || {}) },
-        commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
-      };
-      gs.branches.add(cleanName);
-      if (!gs.branchHeads[cleanName]) {
-        gs.branchHeads[cleanName] = {
+      if (scmMod && typeof scmMod.saveBranchTip === 'function') {
+        scmMod.saveBranchTip(gs, curBranch);
+      } else {
+        const curHeadCopy = { ...(gs.headFiles || gs.headSnapshot || {}) };
+        gs.branchHeads[curBranch] = {
           headCommit: gs.headCommit || '',
-          headSnapshot: { ...(gs.headSnapshot || gs.headFiles || {}) },
+          headFiles: curHeadCopy,
+          headSnapshot: { ...curHeadCopy },
           commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
         };
+      }
+      gs.branches.add(cleanName);
+      if (!gs.branchHeads[cleanName]) {
+        if (scmMod && typeof scmMod.saveBranchTip === 'function') {
+          scmMod.saveBranchTip(gs, cleanName);
+        } else {
+          const newHeadCopy = { ...(gs.headFiles || gs.headSnapshot || {}) };
+          gs.branchHeads[cleanName] = {
+            headCommit: gs.headCommit || '',
+            headFiles: newHeadCopy,
+            headSnapshot: { ...newHeadCopy },
+            commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
+          };
+        }
       }
       if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
         try {
@@ -18820,7 +18899,7 @@ int main() {
 
       let switchedViaScm = false;
       if (scmMod && typeof scmMod.checkoutBranch === 'function') {
-        const res = scmMod.checkoutBranch(this.shell || { gitState: gs, cwd: '/workspace' }, cleanName, this.files);
+        const res = scmMod.checkoutBranch(this.shell || { gitState: gs, cwd: '/workspace' }, cleanName, { workspaceFiles: this.files });
         if (res && res.ok) {
           switchedViaScm = true;
         } else if (res && !res.ok && res.error) {
@@ -18833,15 +18912,36 @@ int main() {
         if (!gs.branchHeads || typeof gs.branchHeads !== 'object') gs.branchHeads = {};
         const prevBranch = gs.branch || 'main';
         if (prevBranch !== cleanName) {
+          const prevHead = { ...(gs.headFiles || gs.headSnapshot || {}) };
           gs.branchHeads[prevBranch] = {
             headCommit: gs.headCommit || '',
-            headSnapshot: { ...(gs.headSnapshot || gs.headFiles || {}) },
+            headFiles: prevHead,
+            headSnapshot: { ...prevHead },
             commits: Array.isArray(gs.commits) ? gs.commits.slice() : []
           };
           const targetInfo = gs.branchHeads[cleanName];
           if (targetInfo && typeof targetInfo === 'object') {
+            const nextHead = { ...(targetInfo.headFiles || targetInfo.headSnapshot || {}) };
+            const allTracked = new Set([...Object.keys(prevHead), ...Object.keys(nextHead)]);
+            for (const rel of allTracked) {
+              const inPrev = Object.prototype.hasOwnProperty.call(prevHead, rel);
+              const inNext = Object.prototype.hasOwnProperty.call(nextHead, rel);
+              const inLive = Object.prototype.hasOwnProperty.call(this.files, rel);
+              const isStaged = gs.staged instanceof Map
+                ? gs.staged.has(rel)
+                : (gs.staged instanceof Set ? gs.staged.has(rel) : false);
+              const isDirty = isStaged
+                || (inPrev && (!inLive || this.files[rel] !== prevHead[rel]))
+                || (!inPrev && inLive && (!inNext || this.files[rel] !== nextHead[rel]));
+              if (isDirty) continue;
+              if (inNext) {
+                this.files[rel] = nextHead[rel];
+              } else if (inPrev) {
+                delete this.files[rel];
+              }
+            }
             gs.headCommit = targetInfo.headCommit || '';
-            this._syncGitHeadState(gs, targetInfo.headSnapshot || {});
+            this._syncGitHeadState(gs, nextHead);
             gs.commits = Array.isArray(targetInfo.commits) ? targetInfo.commits.slice() : [];
           }
         }
@@ -18874,6 +18974,7 @@ int main() {
       }
       this._syncFilesToShellVfs({ pruneExtraneous: true, keepGitDir: true });
       this._syncAllModels();
+      this._renderFileLists();
       this._saveState();
       if (this.activeSidebarView === 'scm') {
         this._renderScmSidebar();
@@ -19558,10 +19659,13 @@ int main() {
 
       const newBranchFormHtml = this._scmCreatingBranch
         ? `
-          <div class="codelab-scm-new-branch-row">
-            <input id="cl-scm-new-branch-input" class="codelab-sidebar-input" type="text" placeholder="New branch name..." aria-label="New branch name" autocomplete="off" />
-            <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="scm-create-branch-submit" title="Create and Switch Branch">Create</button>
-            <button type="button" class="codelab-btn" data-cl-action="scm-create-branch-cancel" title="Cancel Branch Creation">Cancel</button>
+          <div class="codelab-scm-new-branch-form">
+            <div class="codelab-scm-new-branch-row">
+              <input id="cl-scm-new-branch-input" class="codelab-sidebar-input" type="text" placeholder="New branch name..." aria-label="New branch name"${this._scmBranchError ? ' aria-invalid="true" aria-describedby="cl-scm-new-branch-error"' : ''} value="${escapeHtml(this._scmNewBranchDraft || '')}" autocomplete="off" />
+              <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="scm-create-branch-submit" title="Create and Switch Branch">Create</button>
+              <button type="button" class="codelab-btn" data-cl-action="scm-create-branch-cancel" title="Cancel Branch Creation">Cancel</button>
+            </div>
+            ${this._scmBranchError ? `<div id="cl-scm-new-branch-error" class="codelab-scm-branch-error" role="alert">${escapeHtml(this._scmBranchError)}</div>` : ''}
           </div>
         `
         : '';
