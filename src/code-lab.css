@@ -3999,6 +3999,18 @@ code-lab {
 
 .codelab-toast--info .codelab-toast__icon { color: var(--cl-blue); }
 
+.codelab-toast--success {
+  border-color: var(--cl-green);
+}
+
+.codelab-toast--success .codelab-toast__icon { color: var(--cl-green); }
+
+.codelab-toast--warning {
+  border-color: var(--cl-amber);
+}
+
+.codelab-toast--warning .codelab-toast__icon { color: var(--cl-amber); }
+
 .codelab-toast--error {
   border-color: var(--cl-red);
 }
