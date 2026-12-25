@@ -148,6 +148,12 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   overflow-x: auto;
 }
 
+.cl-settings-status {
+  font-size: var(--cl-ui-text-xs);
+  color: var(--cl-fg-muted, #a1a1aa);
+  line-height: 1.4;
+}
+
 .cl-settings-scope-tab {
   flex: none;
   padding: 6px 12px;
@@ -354,6 +360,16 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   margin-top: 2px;
 }
 
+.cl-setting-item__error {
+  font-size: var(--cl-ui-text-xs);
+  line-height: 1.4;
+  color: var(--cl-error, #f87171);
+}
+
+.cl-setting-item__error[hidden] {
+  display: none;
+}
+
 .cl-ui-btn {
   display: inline-flex;
   align-items: center;
@@ -420,6 +436,10 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 .cl-ui-control:focus-visible {
   outline: 2px solid var(--cl-accent, #f4f4f5);
   outline-offset: 2px;
+}
+
+.cl-ui-control[aria-invalid="true"] {
+  border-color: var(--cl-error, #f87171);
 }
 
 .cl-ui-control--num {
@@ -499,6 +519,22 @@ function isDomHostElement(candidate: unknown): candidate is HTMLElement {
   );
 }
 
+interface SettingElementIds {
+  readonly controlId: string;
+  readonly descId: string;
+  readonly errorId: string;
+}
+
+function makeSettingElementIds(mode: 'dialog' | 'inline', key: string): SettingElementIds {
+  const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const prefix = `cl-setting-${mode}-${safeKey}`;
+  return {
+    controlId: `${prefix}-control`,
+    descId: `${prefix}-desc`,
+    errorId: `${prefix}-error`
+  };
+}
+
 export class SettingsDialogController implements IDisposable {
   private readonly dialogDisposables = new DisposableStore();
   private readonly inlineDisposables = new DisposableStore();
@@ -512,6 +548,7 @@ export class SettingsDialogController implements IDisposable {
   private activeScope: SettingsScope;
   private activeCategory: 'All' | SettingCategory = 'All';
   private searchQuery = '';
+  private readonly validationErrors = new Map<string, string>();
 
   public constructor(hostRoot: HTMLElement, options: SettingsDialogOptions);
   public constructor(options: SettingsDialogOptions);
@@ -553,6 +590,7 @@ export class SettingsDialogController implements IDisposable {
       `</div>` +
       `<div class="cl-settings-toolbar">` +
       `<input type="search" class="cl-settings-search" data-role="settings-search" aria-label="Search settings" value="${escapeHtml(this.searchQuery)}" placeholder="Search settings…" />` +
+      `<div class="cl-settings-status" data-role="settings-status" role="status" aria-live="polite"></div>` +
       `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes"></div>` +
       `</div>` +
       `<div class="cl-settings-body ${bodyModeClass}">` +
@@ -634,6 +672,7 @@ export class SettingsDialogController implements IDisposable {
       if (scopeAttr === 'user' || scopeAttr === 'workspace') {
         if (this.activeScope !== scopeAttr) {
           this.activeScope = scopeAttr;
+          this.validationErrors.clear();
           this.renderAllActiveSurfaces('all');
         }
         return;
@@ -656,6 +695,7 @@ export class SettingsDialogController implements IDisposable {
         return;
       }
       if (action === 'reset-all') {
+        this.validationErrors.clear();
         const hadWs = Object.keys(this.getWorkspaceSnapshot()).length > 0;
         if (this.activeScope === 'workspace') {
           void this.config.resetAllSettings('workspace');
@@ -679,6 +719,7 @@ export class SettingsDialogController implements IDisposable {
 
       const resetKey = target.getAttribute('data-reset-key');
       if (resetKey) {
+        this.validationErrors.delete(resetKey);
         const hadWs = this.config.inspect(resetKey).workspaceValue !== undefined;
         if (this.activeScope === 'workspace') {
           void this.config.resetScopedSetting(resetKey, 'workspace');
@@ -711,7 +752,8 @@ export class SettingsDialogController implements IDisposable {
       if (desc.schema.type === 'boolean' && el.getAttribute('type') === 'checkbox') {
         nextValue = Boolean((el as HTMLInputElement).checked);
       } else if (desc.schema.type === 'integer' || desc.schema.type === 'number') {
-        const num = Number(el.value);
+        const trimmed = el.value.trim();
+        const num = trimmed === '' ? Number.NaN : Number(trimmed);
         if (Number.isFinite(num)) {
           nextValue = desc.schema.type === 'integer' ? Math.trunc(num) : num;
         } else {
@@ -728,21 +770,31 @@ export class SettingsDialogController implements IDisposable {
 
       let applied = false;
       if (hasValidValue) {
+        const prevWorkspaceVal = this.config.inspect(key).workspaceValue;
+        const workspaceValueUnchanged =
+          Array.isArray(prevWorkspaceVal) && Array.isArray(nextValue)
+            ? prevWorkspaceVal.length === nextValue.length &&
+              prevWorkspaceVal.every((v, i) => Object.is(v, nextValue[i]))
+            : Object.is(prevWorkspaceVal, nextValue);
         if (this.activeScope === 'workspace') {
           applied = this.config.setWorkspaceSetting(key, nextValue);
-          if (applied) {
+          if (applied && !workspaceValueUnchanged) {
             this.notifyWorkspaceMutated(mode);
           }
         } else {
-          const hadWorkspaceOverride = this.config.inspect(key).workspaceValue !== undefined;
+          const hadWorkspaceOverride = prevWorkspaceVal !== undefined;
           applied = this.config.setUserSetting(key, nextValue);
           if (applied && hadWorkspaceOverride) {
             this.config.setWorkspaceSetting(key, nextValue);
-            this.notifyWorkspaceMutated(mode);
+            if (!workspaceValueUnchanged) {
+              this.notifyWorkspaceMutated(mode);
+            }
           }
         }
       }
-      if (!applied) {
+      if (applied) {
+        this.validationErrors.delete(key);
+      } else {
         const min = desc.schema.minimum;
         const max = desc.schema.maximum;
         const rangeHint =
@@ -753,13 +805,7 @@ export class SettingsDialogController implements IDisposable {
               : max !== undefined
                 ? `Value must be at most ${max}.`
                 : 'Invalid setting value.';
-        if ('setCustomValidity' in el && typeof (el as HTMLInputElement).setCustomValidity === 'function') {
-          (el as HTMLInputElement).setCustomValidity(rangeHint);
-          if (typeof (el as HTMLInputElement).reportValidity === 'function') {
-            (el as HTMLInputElement).reportValidity();
-          }
-          (el as HTMLInputElement).setCustomValidity('');
-        }
+        this.validationErrors.set(key, rangeHint);
       }
       this.renderAllActiveSurfaces('items');
     };
@@ -767,11 +813,16 @@ export class SettingsDialogController implements IDisposable {
     store.addFn(() => surfaceEl.removeEventListener('change', onChange));
 
     store.add(
-      this.config.onDidChangeConfiguration(() => {
+      this.config.onDidChangeConfiguration((evt) => {
+        if (evt && evt.affectedKeys) {
+          for (const k of evt.affectedKeys) {
+            this.validationErrors.delete(k);
+          }
+        }
         if (mode === 'dialog' && this.isOpen && this.dialogEl) {
-          this.renderItems(this.dialogEl);
+          this.renderItems(this.dialogEl, 'dialog');
         } else if (mode === 'inline' && this.isInlineMounted && this.inlineRootEl) {
-          this.renderItems(this.inlineRootEl);
+          this.renderItems(this.inlineRootEl, 'inline');
         }
       })
     );
@@ -840,7 +891,7 @@ export class SettingsDialogController implements IDisposable {
     if (!this.dialogEl) return;
     this.renderScopes(this.dialogEl);
     this.renderCategories(this.dialogEl);
-    this.renderItems(this.dialogEl);
+    this.renderItems(this.dialogEl, 'dialog');
     if (typeof this.dialogEl.showModal === 'function') {
       if (!this.dialogEl.open) this.dialogEl.showModal();
     } else {
@@ -879,7 +930,7 @@ export class SettingsDialogController implements IDisposable {
     this.bindSurfaceEvents(root, 'inline', this.inlineDisposables);
     this.renderScopes(root);
     this.renderCategories(root);
-    this.renderItems(root);
+    this.renderItems(root, 'inline');
   }
 
   public unmountInline(): void {
@@ -889,19 +940,19 @@ export class SettingsDialogController implements IDisposable {
   }
 
   private renderAllActiveSurfaces(kind: 'all' | 'categories-and-items' | 'items'): void {
-    const surfaces: HTMLElement[] = [];
-    if (this.dialogEl) surfaces.push(this.dialogEl);
-    if (this.inlineRootEl) surfaces.push(this.inlineRootEl);
-    for (const root of surfaces) {
+    const surfaces: Array<{ readonly root: HTMLElement; readonly mode: 'dialog' | 'inline' }> = [];
+    if (this.dialogEl) surfaces.push({ root: this.dialogEl, mode: 'dialog' });
+    if (this.inlineRootEl) surfaces.push({ root: this.inlineRootEl, mode: 'inline' });
+    for (const { root, mode } of surfaces) {
       if (kind === 'all') {
         this.renderScopes(root);
         this.renderCategories(root);
-        this.renderItems(root);
+        this.renderItems(root, mode);
       } else if (kind === 'categories-and-items') {
         this.renderCategories(root);
-        this.renderItems(root);
+        this.renderItems(root, mode);
       } else {
-        this.renderItems(root);
+        this.renderItems(root, mode);
       }
     }
   }
@@ -909,66 +960,320 @@ export class SettingsDialogController implements IDisposable {
   private renderScopes(root: HTMLElement): void {
     const scopesEl = root.querySelector('[data-role="settings-scopes"]');
     if (!scopesEl) return;
+    const doc = root.ownerDocument ?? document;
     const tabs: ReadonlyArray<{ readonly id: SettingsScope; readonly label: string }> = [
       { id: 'user', label: 'User' },
       { id: 'workspace', label: 'Workspace (.codelab/settings.json)' }
     ];
-    scopesEl.innerHTML = tabs
-      .map((tab) => {
-        const selected = this.activeScope === tab.id;
-        return (
-          `<button type="button" role="tab" class="cl-settings-scope-tab" data-settings-scope="${tab.id}" aria-selected="${selected ? 'true' : 'false'}">` +
-          `${escapeHtml(tab.label)}` +
-          `</button>`
-        );
-      })
-      .join('');
+    let existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]'));
+    if (existing.length === 0) {
+      for (const tab of tabs) {
+        const btn = doc.createElement('button');
+        btn.setAttribute('type', 'button');
+        btn.setAttribute('role', 'tab');
+        btn.className = 'cl-settings-scope-tab';
+        btn.setAttribute('data-settings-scope', tab.id);
+        btn.textContent = tab.label;
+        scopesEl.appendChild(btn);
+      }
+      existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]'));
+    }
+    for (const btn of existing) {
+      const id = btn.getAttribute('data-settings-scope');
+      const selected = this.activeScope === id;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+    }
   }
 
   private renderCategories(root: HTMLElement): void {
     const nav = root.querySelector('[data-role="settings-categories"]');
     if (!nav) return;
-    nav.innerHTML = ALL_CATEGORIES.map((cat) => {
+    const doc = root.ownerDocument ?? document;
+    let existing = Array.from(nav.querySelectorAll('[data-settings-cat]'));
+    if (existing.length === 0) {
+      for (const cat of ALL_CATEGORIES) {
+        const btn = doc.createElement('button');
+        btn.setAttribute('type', 'button');
+        btn.className = 'cl-settings-cat-btn';
+        btn.setAttribute('data-settings-cat', cat);
+        btn.textContent = cat;
+        nav.appendChild(btn);
+      }
+      existing = Array.from(nav.querySelectorAll('[data-settings-cat]'));
+    }
+    for (const btn of existing) {
+      const cat = btn.getAttribute('data-settings-cat');
       const selected = cat === this.activeCategory;
-      return (
-        `<button type="button" class="cl-settings-cat-btn" data-settings-cat="${cat}" aria-current="${selected ? 'true' : 'false'}">` +
-        `${escapeHtml(cat)}` +
-        `</button>`
-      );
-    }).join('');
+      btn.setAttribute('aria-current', selected ? 'true' : 'false');
+    }
   }
 
-  private renderControl(desc: SettingDescriptor, currentVal: unknown): string {
-    const keyAttr = escapeHtml(desc.key);
+  private createControlElement(
+    doc: Document,
+    desc: SettingDescriptor,
+    currentVal: unknown,
+    ids: SettingElementIds
+  ): HTMLElement {
+    let control: HTMLElement;
     if (desc.schema.enum && desc.schema.enum.length > 0) {
-      const opts = desc.schema.enum
-        .map((opt) => {
-          const str = String(opt);
-          const sel = String(currentVal) === str ? ' selected' : '';
-          return `<option value="${escapeHtml(str)}"${sel}>${escapeHtml(str)}</option>`;
-        })
-        .join('');
-      return `<select class="cl-ui-control" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}">${opts}</select>`;
+      const select = doc.createElement('select');
+      select.className = 'cl-ui-control';
+      select.setAttribute('data-setting-key', desc.key);
+      select.setAttribute('id', ids.controlId);
+      select.setAttribute('aria-describedby', ids.descId);
+      for (const opt of desc.schema.enum) {
+        const str = String(opt);
+        const optionEl = doc.createElement('option');
+        optionEl.setAttribute('value', str);
+        optionEl.textContent = str;
+        select.appendChild(optionEl);
+      }
+      control = select;
+    } else if (desc.schema.type === 'boolean') {
+      const input = doc.createElement('input');
+      input.setAttribute('type', 'checkbox');
+      input.className = 'cl-ui-checkbox';
+      input.setAttribute('data-setting-key', desc.key);
+      input.setAttribute('id', ids.controlId);
+      input.setAttribute('aria-describedby', ids.descId);
+      control = input;
+    } else if (desc.schema.type === 'integer' || desc.schema.type === 'number') {
+      const input = doc.createElement('input');
+      input.setAttribute('type', 'number');
+      input.className = 'cl-ui-control cl-ui-control--num';
+      input.setAttribute('data-setting-key', desc.key);
+      input.setAttribute('id', ids.controlId);
+      input.setAttribute('aria-describedby', ids.descId);
+      if (desc.schema.minimum !== undefined) {
+        input.setAttribute('min', String(desc.schema.minimum));
+      }
+      if (desc.schema.maximum !== undefined) {
+        input.setAttribute('max', String(desc.schema.maximum));
+      }
+      control = input;
+    } else if (desc.schema.type === 'array') {
+      const input = doc.createElement('input');
+      input.setAttribute('type', 'text');
+      input.className = 'cl-ui-control cl-ui-control--array';
+      input.setAttribute('data-setting-key', desc.key);
+      input.setAttribute('id', ids.controlId);
+      input.setAttribute('aria-describedby', ids.descId);
+      control = input;
+    } else {
+      const input = doc.createElement('input');
+      input.setAttribute('type', 'text');
+      input.className = 'cl-ui-control cl-ui-control--text';
+      input.setAttribute('data-setting-key', desc.key);
+      input.setAttribute('id', ids.controlId);
+      input.setAttribute('aria-describedby', ids.descId);
+      control = input;
+    }
+
+    this.syncControlValue(control, desc, currentVal);
+    return control;
+  }
+
+  private syncControlValue(control: HTMLElement, desc: SettingDescriptor, currentVal: unknown): void {
+    if (desc.schema.enum && desc.schema.enum.length > 0) {
+      const str = String(currentVal ?? '');
+      (control as HTMLSelectElement).value = str;
+      const options = Array.from(control.querySelectorAll('option'));
+      for (const opt of options) {
+        const isSelected = (opt.getAttribute('value') ?? '') === str;
+        (opt as HTMLOptionElement).selected = isSelected;
+        if (isSelected) {
+          opt.setAttribute('selected', '');
+        } else {
+          opt.removeAttribute('selected');
+        }
+      }
+      return;
     }
     if (desc.schema.type === 'boolean') {
-      const checked = Boolean(currentVal) ? ' checked' : '';
-      return `<input type="checkbox" class="cl-ui-checkbox" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}"${checked} />`;
+      const isChecked = Boolean(currentVal);
+      (control as HTMLInputElement).checked = isChecked;
+      if (isChecked) {
+        control.setAttribute('checked', '');
+      } else {
+        control.removeAttribute('checked');
+      }
+      return;
     }
-    if (desc.schema.type === 'integer' || desc.schema.type === 'number') {
-      const min = desc.schema.minimum !== undefined ? ` min="${desc.schema.minimum}"` : '';
-      const max = desc.schema.maximum !== undefined ? ` max="${desc.schema.maximum}"` : '';
-      return `<input type="number" class="cl-ui-control cl-ui-control--num" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(String(currentVal ?? ''))}"${min}${max} />`;
-    }
-    if (desc.schema.type === 'array') {
-      const joined = Array.isArray(currentVal) ? currentVal.join(', ') : '';
-      return `<input type="text" class="cl-ui-control cl-ui-control--array" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(joined)}" />`;
-    }
-    return `<input type="text" class="cl-ui-control cl-ui-control--text" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}" value="${escapeHtml(String(currentVal ?? ''))}" />`;
+    const nextStr =
+      desc.schema.type === 'array'
+        ? Array.isArray(currentVal)
+          ? currentVal.join(', ')
+          : ''
+        : String(currentVal ?? '');
+    control.setAttribute('value', nextStr);
+    (control as HTMLInputElement).value = nextStr;
   }
 
-  private renderItems(root: HTMLElement): void {
+  private createSettingRow(
+    doc: Document,
+    desc: SettingDescriptor,
+    displayedVal: unknown,
+    ids: SettingElementIds
+  ): HTMLElement {
+    const row = doc.createElement('div');
+    row.className = 'cl-setting-item';
+    row.setAttribute('data-setting-row', desc.key);
+
+    const top = doc.createElement('div');
+    top.className = 'cl-setting-item__top';
+
+    const heading = doc.createElement('div');
+    heading.className = 'cl-setting-item__heading';
+
+    const catEl = doc.createElement('span');
+    catEl.className = 'cl-setting-item__cat';
+    catEl.textContent = `${desc.category}:`;
+    heading.appendChild(catEl);
+
+    const titleLabel = doc.createElement('label');
+    titleLabel.className = 'cl-setting-item__title';
+    titleLabel.setAttribute('for', ids.controlId);
+    titleLabel.textContent = desc.title;
+    heading.appendChild(titleLabel);
+
+    const keyEl = doc.createElement('code');
+    keyEl.className = 'cl-setting-item__key';
+    keyEl.textContent = desc.key;
+    heading.appendChild(keyEl);
+
+    top.appendChild(heading);
+    row.appendChild(top);
+
+    const descEl = doc.createElement('div');
+    descEl.className = 'cl-setting-item__desc';
+    descEl.setAttribute('id', ids.descId);
+    descEl.textContent = desc.description;
+    row.appendChild(descEl);
+
+    const controlWrap = doc.createElement('div');
+    controlWrap.className = 'cl-setting-item__control';
+    controlWrap.appendChild(this.createControlElement(doc, desc, displayedVal, ids));
+    row.appendChild(controlWrap);
+
+    const errorEl = doc.createElement('div');
+    errorEl.className = 'cl-setting-item__error';
+    errorEl.setAttribute('id', ids.errorId);
+    errorEl.setAttribute('role', 'alert');
+    errorEl.setAttribute('data-role', 'setting-error');
+    errorEl.setAttribute('hidden', '');
+    row.appendChild(errorEl);
+
+    return row;
+  }
+
+  private updateSettingRow(
+    doc: Document,
+    row: HTMLElement,
+    desc: SettingDescriptor,
+    ids: SettingElementIds
+  ): void {
+    const insp = this.config.inspect(desc.key);
+    const displayedVal =
+      this.activeScope === 'workspace'
+        ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
+        : insp.effectiveValue;
+    const canReset =
+      this.activeScope === 'workspace'
+        ? insp.workspaceValue !== undefined
+        : insp.effectiveSource !== 'default' || insp.userValue !== undefined;
+    const badgeLabel =
+      this.activeScope === 'workspace'
+        ? (insp.workspaceValue !== undefined ? 'workspace' : '')
+        : (insp.effectiveSource !== 'default' ? insp.effectiveSource : '');
+    const hasWorkspaceOverrideNotice =
+      this.activeScope === 'user' && insp.workspaceValue !== undefined;
+
+    row.classList.toggle('cl-setting-item--modified', canReset);
+
+    const heading = row.querySelector('.cl-setting-item__heading');
+    if (heading) {
+      let badgeEl = heading.querySelector('[data-role="setting-badge"]');
+      if (badgeLabel) {
+        if (!badgeEl) {
+          badgeEl = doc.createElement('span');
+          badgeEl.className = 'cl-setting-badge';
+          badgeEl.setAttribute('data-role', 'setting-badge');
+          const wsNotice = heading.querySelector('[data-role="setting-workspace-override"]');
+          heading.insertBefore(badgeEl, wsNotice);
+        }
+        badgeEl.textContent = badgeLabel;
+      } else if (badgeEl) {
+        badgeEl.remove();
+      }
+
+      let wsNoticeEl = heading.querySelector('[data-role="setting-workspace-override"]');
+      if (hasWorkspaceOverrideNotice) {
+        if (!wsNoticeEl) {
+          wsNoticeEl = doc.createElement('span');
+          wsNoticeEl.className = 'cl-setting-badge';
+          wsNoticeEl.setAttribute('data-role', 'setting-workspace-override');
+          wsNoticeEl.setAttribute('title', 'Overridden in .codelab/settings.json');
+          wsNoticeEl.textContent = 'Modified in Workspace';
+          heading.appendChild(wsNoticeEl);
+        }
+      } else if (wsNoticeEl) {
+        wsNoticeEl.remove();
+      }
+    }
+
+    const controlEl = row.querySelector('[data-setting-key]') as HTMLElement | null;
+    const topEl = row.querySelector('.cl-setting-item__top');
+    if (topEl) {
+      let resetBtn = topEl.querySelector('[data-reset-key]') as HTMLElement | null;
+      if (canReset) {
+        if (!resetBtn) {
+          resetBtn = doc.createElement('button');
+          resetBtn.setAttribute('type', 'button');
+          resetBtn.className = 'codelab-btn cl-ui-btn';
+          resetBtn.setAttribute('data-reset-key', desc.key);
+          resetBtn.setAttribute('aria-label', `Reset ${desc.title} to default`);
+          resetBtn.setAttribute('title', `Reset to Default (${JSON.stringify(desc.defaultValue)})`);
+          resetBtn.textContent = 'Reset';
+          topEl.appendChild(resetBtn);
+        }
+      } else if (resetBtn) {
+        const hadFocus = doc.activeElement === resetBtn;
+        resetBtn.remove();
+        if (hadFocus && controlEl && typeof controlEl.focus === 'function') {
+          controlEl.focus();
+        }
+      }
+    }
+
+    const errorMsg = this.validationErrors.get(desc.key);
+    const errorEl = row.querySelector('[data-role="setting-error"]') as HTMLElement | null;
+    if (controlEl) {
+      if (!errorMsg) {
+        this.syncControlValue(controlEl, desc, displayedVal);
+      }
+      if (errorMsg) {
+        controlEl.setAttribute('aria-invalid', 'true');
+        controlEl.setAttribute('aria-describedby', `${ids.descId} ${ids.errorId}`);
+      } else {
+        controlEl.removeAttribute('aria-invalid');
+        controlEl.setAttribute('aria-describedby', ids.descId);
+      }
+    }
+    if (errorEl) {
+      if (errorMsg) {
+        errorEl.textContent = errorMsg;
+        errorEl.removeAttribute('hidden');
+      } else {
+        errorEl.textContent = '';
+        errorEl.setAttribute('hidden', '');
+      }
+    }
+  }
+
+  private renderItems(root: HTMLElement, mode: 'dialog' | 'inline'): void {
     const listEl = root.querySelector('[data-role="settings-list"]');
     if (!listEl) return;
+    const doc = root.ownerDocument ?? document;
     const descriptors = this.config.getDescriptors().filter((d) => {
       if (this.activeCategory !== 'All' && d.category !== this.activeCategory) return false;
       if (!this.searchQuery) return true;
@@ -976,58 +1281,68 @@ export class SettingsDialogController implements IDisposable {
       return hay.includes(this.searchQuery);
     });
 
+    const statusEl = root.querySelector('[data-role="settings-status"]');
+    if (statusEl) {
+      const statusText =
+        descriptors.length === 0
+          ? 'No matching settings found.'
+          : descriptors.length === 1
+            ? '1 setting found.'
+            : `${descriptors.length} settings found.`;
+      if (statusEl.textContent !== statusText) {
+        statusEl.textContent = statusText;
+      }
+    }
+
+    const existingRows = new Map<string, HTMLElement>();
+    for (const row of Array.from(listEl.querySelectorAll('[data-setting-row]'))) {
+      const key = row.getAttribute('data-setting-row');
+      if (key) existingRows.set(key, row as HTMLElement);
+    }
+
     if (descriptors.length === 0) {
-      listEl.innerHTML = `<div class="cl-settings-empty">No matching settings found.</div>`;
+      for (const row of existingRows.values()) {
+        row.remove();
+      }
+      let emptyEl = listEl.querySelector('.cl-settings-empty');
+      if (!emptyEl) {
+        emptyEl = doc.createElement('div');
+        emptyEl.className = 'cl-settings-empty';
+        emptyEl.textContent = 'No matching settings found.';
+        listEl.appendChild(emptyEl);
+      }
       return;
     }
 
-    listEl.innerHTML = descriptors
-      .map((desc) => {
+    const emptyEl = listEl.querySelector('.cl-settings-empty');
+    if (emptyEl) emptyEl.remove();
+
+    const activeKeys = new Set(descriptors.map((d) => d.key));
+    for (const [key, row] of existingRows) {
+      if (!activeKeys.has(key)) {
+        row.remove();
+        existingRows.delete(key);
+      }
+    }
+
+    for (let i = 0; i < descriptors.length; i++) {
+      const desc = descriptors[i]!;
+      const ids = makeSettingElementIds(mode, desc.key);
+      let row = existingRows.get(desc.key);
+      if (!row) {
         const insp = this.config.inspect(desc.key);
         const displayedVal =
           this.activeScope === 'workspace'
             ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
             : insp.effectiveValue;
-        const canReset =
-          this.activeScope === 'workspace'
-            ? insp.workspaceValue !== undefined
-            : insp.effectiveSource !== 'default' || insp.userValue !== undefined;
-        const badgeLabel =
-          this.activeScope === 'workspace'
-            ? (insp.workspaceValue !== undefined ? 'workspace' : '')
-            : (insp.effectiveSource !== 'default' ? insp.effectiveSource : '');
-
-        const hasWorkspaceOverrideNotice =
-          this.activeScope === 'user' && insp.workspaceValue !== undefined;
-
-        const modClass = canReset ? ' cl-setting-item--modified' : '';
-
-        return (
-          `<div class="cl-setting-item${modClass}" data-setting-row="${escapeHtml(desc.key)}">` +
-          `<div class="cl-setting-item__top">` +
-          `<div class="cl-setting-item__heading">` +
-          `<span class="cl-setting-item__cat">${escapeHtml(desc.category)}:</span>` +
-          `<strong class="cl-setting-item__title">${escapeHtml(desc.title)}</strong>` +
-          `<code class="cl-setting-item__key">${escapeHtml(desc.key)}</code>` +
-          (badgeLabel
-            ? `<span class="cl-setting-badge" data-role="setting-badge">${escapeHtml(badgeLabel)}</span>`
-            : '') +
-          (hasWorkspaceOverrideNotice
-            ? `<span class="cl-setting-badge" data-role="setting-workspace-override" title="Overridden in .codelab/settings.json">Modified in Workspace</span>`
-            : '') +
-          `</div>` +
-          (canReset
-            ? `<button type="button" class="codelab-btn cl-ui-btn" data-reset-key="${escapeHtml(desc.key)}" title="Reset to Default (${escapeHtml(JSON.stringify(desc.defaultValue))})">Reset</button>`
-            : '') +
-          `</div>` +
-          `<div class="cl-setting-item__desc">${escapeHtml(desc.description)}</div>` +
-          `<div class="cl-setting-item__control">` +
-          this.renderControl(desc, displayedVal) +
-          `</div>` +
-          `</div>`
-        );
-      })
-      .join('');
+        row = this.createSettingRow(doc, desc, displayedVal, ids);
+      }
+      this.updateSettingRow(doc, row, desc, ids);
+      const currentAtIndex = listEl.children[i] ?? null;
+      if (currentAtIndex !== row) {
+        listEl.insertBefore(row, currentAtIndex);
+      }
+    }
   }
 
   public dispose(): void {
