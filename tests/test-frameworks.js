@@ -257,9 +257,50 @@ async function runSuite() {
     assert.match(htmlRes.headers.get('content-type'), /text\/html/);
     const html = await htmlRes.text();
     assert.ok(html.includes('<script type="importmap">'), 'injects an import map');
-    assert.ok(html.includes('"react": "https://cdn.jsdelivr.net/npm/react@^19/+esm"'), 'react resolves to jsDelivr ESM');
-    assert.ok(html.includes('"react-dom/client": "https://cdn.jsdelivr.net/npm/react-dom@^19/client/+esm"'), 'subpath resolves to jsDelivr ESM');
+    assert.ok(html.includes('"react": "https://cdn.jsdelivr.net/npm/react@19.3.1/+esm"'), 'react resolves to exact pinned jsDelivr ESM');
+    assert.ok(html.includes('"react-dom/client": "https://cdn.jsdelivr.net/npm/react-dom@19.3.1/client/+esm"'), 'subpath resolves to exact pinned jsDelivr ESM');
+    assert.ok(!html.includes('@^'), 'import map does not include unnormalized ^ ranges');
     assert.ok(html.includes('window.__CODELAB_PREVIEW__'), 'injects the preview shim');
+  });
+
+  await check('B3b `serve` strips semver range operators and preserves installed node_modules versions', async () => {
+    const vfs = createVirtualFs({
+      '/workspace/package.json': JSON.stringify({
+        name: 'range-demo',
+        dependencies: {
+          react: '~19',
+          'react-dom': '>= 19',
+          lodash: '^4.17.21',
+          dayjs: '>=v1.11.13',
+          chalk: '*',
+          'local-pkg': 'workspace:*'
+        }
+      }),
+      '/workspace/node_modules/lodash/package.json': JSON.stringify({ name: 'lodash', version: '4.17.20' }),
+      '/workspace/index.html': '<!doctype html><html><head></head><body><script type="module" src="/main.js"></script></body></html>',
+      '/workspace/main.js': [
+        'import React from "react";',
+        'import { createRoot } from "react-dom/client";',
+        'import _ from "lodash";',
+        'import dayjs from "dayjs";',
+        'import chalk from "chalk";',
+        'import localPkg from "local-pkg";',
+        'console.log(React, createRoot, _, dayjs, chalk, localPkg);'
+      ].join('\n')
+    });
+    const portTable = createVirtualPortTable();
+    const shell = createPosixShell({ vfs, portTable, env: { PATH: '/bin', HOME: '/workspace', PWD: '/workspace' } });
+    const res = await shell.execute('serve --port 4329');
+    assert.equal(res.code, 0, res.stderr);
+
+    const htmlRes = await portTable.dispatchRequest('http://127.0.0.1:4329/');
+    const html = await htmlRes.text();
+    assert.ok(html.includes('"react": "https://cdn.jsdelivr.net/npm/react@19.3.1/+esm"'), 'floating ~19 maps to exact 19.3.1');
+    assert.ok(html.includes('"react-dom/client": "https://cdn.jsdelivr.net/npm/react-dom@19.3.1/client/+esm"'), 'floating >= 19 maps to exact 19.3.1');
+    assert.ok(html.includes('"lodash": "https://cdn.jsdelivr.net/npm/lodash@4.17.20/+esm"'), 'installed node_modules exact version wins');
+    assert.ok(html.includes('"dayjs": "https://cdn.jsdelivr.net/npm/dayjs@1.11.13/+esm"'), 'strips >=v operator');
+    assert.ok(html.includes('"chalk": "https://cdn.jsdelivr.net/npm/chalk@latest/+esm"'), 'wildcard preserves latest fallback');
+    assert.ok(html.includes('"local-pkg": "https://cdn.jsdelivr.net/npm/local-pkg@latest/+esm"'), 'protocol specifier preserves latest fallback');
   });
 
   await check('B4 `serve` transpiles .tsx to browser ESM with a javascript content type', async () => {
