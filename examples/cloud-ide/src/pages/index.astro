@@ -1050,10 +1050,17 @@
         }, 150);
       }
 
+      const SQL_DEMO_SOLUTION_QUERY = "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier,\n  COUNT(o.id) AS paid_orders,\n  ROUND(SUM(o.total_cents) / 100.0, 2) AS revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid'\nGROUP BY c.id, c.name, c.tier\nORDER BY revenue_usd DESC;\n";
+
       const SQL_DEMO_FILES = {
         'schema.sql': 'CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  tier TEXT NOT NULL\n);\n\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER NOT NULL REFERENCES customers(id),\n  total_cents INTEGER NOT NULL,\n  status TEXT NOT NULL\n);\n\nCREATE INDEX idx_orders_customer_status ON orders(customer_id, status);\n',
         'seed.sql': "INSERT INTO customers (id, name, tier) VALUES\n  (1, 'Ada Lovelace', 'enterprise'),\n  (2, 'Grace Hopper', 'pro'),\n  (3, 'Margaret Hamilton', 'enterprise'),\n  (4, 'Donald Knuth', 'starter');\n\nINSERT INTO orders (id, customer_id, total_cents, status) VALUES\n  (101, 1, 24000, 'paid'),\n  (102, 1, 18500, 'paid'),\n  (103, 2, 9900, 'paid'),\n  (104, 3, 42000, 'paid'),\n  (105, 3, 15000, 'refunded'),\n  (106, 4, 4900, 'paid');\n",
-        'query.sql': "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier,\n  COUNT(o.id) AS paid_orders,\n  ROUND(SUM(o.total_cents) / 100.0, 2) AS revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid'\nGROUP BY c.id, c.name, c.tier\nORDER BY revenue_usd DESC;\n"
+        'query.sql': "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier\n  -- TODO: count paid orders as paid_orders and sum total_cents / 100.0 as revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\n-- TODO: filter WHERE o.status = 'paid', GROUP BY customer, and ORDER BY revenue_usd DESC\n;\n"
+      };
+
+      const SQL_DEMO_SOLUTION_FILES = {
+        ...SQL_DEMO_FILES,
+        'query.sql': SQL_DEMO_SOLUTION_QUERY
       };
 
       const SQL_DEMO_SCHEMA = {
@@ -1084,13 +1091,14 @@
           id: 'paid-revenue-by-customer',
           title: 'Paid Revenue Leaderboard',
           instructions: 'Aggregate paid order count and total USD revenue (`SUM(total_cents) / 100.0`) per customer ordered from highest to lowest revenue.',
-          hint: "Filter `WHERE o.status = 'paid'`, group by customer, and sort `ORDER BY revenue_usd DESC`."
+          hint: "Filter `WHERE o.status = 'paid'`, group by customer, and sort `ORDER BY revenue_usd DESC`.",
+          solution: SQL_DEMO_SOLUTION_QUERY
         },
         {
           id: 'enterprise-filter',
           title: 'Inspect Query Plan & Index Usage',
-          instructions: 'Filter or inspect how `idx_orders_customer_status` satisfies the join and status predicate using **Explain** or `EXPLAIN QUERY PLAN`.',
-          hint: 'Click Explain in the toolbar (or prefix your SELECT with `EXPLAIN QUERY PLAN`) to inspect index selection.'
+          instructions: 'Filter or inspect how `idx_orders_customer_status` satisfies the join and status predicate using **Explain Plan** or `EXPLAIN QUERY PLAN`.',
+          hint: 'Click Explain Plan in the toolbar (or prefix your SELECT with `EXPLAIN QUERY PLAN`) to inspect index selection.'
         }
       ];
 
@@ -1106,6 +1114,10 @@
           steps: SQL_DEMO_STEPS,
           showExplorer: true,
           files: SQL_DEMO_FILES,
+          starterFiles: SQL_DEMO_FILES,
+          sqlStarterFiles: SQL_DEMO_FILES,
+          solutionFiles: SQL_DEMO_SOLUTION_FILES,
+          sqlSolutionFiles: SQL_DEMO_SOLUTION_FILES,
           entry: 'query.sql'
         });
         landingOverlay.classList.add('hidden');
@@ -1121,7 +1133,6 @@
         saveSessionMeta({ mode: 'demo', demo: 'sql', labId });
         setTimeout(() => {
           if (ide && typeof ide.openFile === 'function') ide.openFile('query.sql');
-          if (ide && typeof ide.runSql === 'function') ide.runSql('run');
         }, 120);
       }
 

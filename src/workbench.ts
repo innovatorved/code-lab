@@ -4143,7 +4143,7 @@ int main() {
           ? 'Send Ctrl+C — interrupt the running command'
           : 'Send Ctrl+C — interrupt or cancel current input';
       }
-      this.container.querySelectorAll('[data-cl-action="run-code"], [data-cl-action="run-entry"], [data-cl-action="run-active-file"], [data-cl-action="run-demo"], [data-cl-action="run-tests"], [data-cl-action="verify-step"]').forEach(btn => {
+      this.container.querySelectorAll('[data-cl-action="run-code"], [data-cl-action="run-entry"], [data-cl-action="run-active-file"], [data-cl-action="run-demo"], [data-cl-action="explain-sql"], [data-cl-action="run-tests"], [data-cl-action="verify-step"]').forEach(btn => {
         btn.disabled = this.isRunning;
       });
       if (this._xtermEngines instanceof Map && Array.isArray(this._terminalSessions)) {
@@ -4805,6 +4805,12 @@ int main() {
                   <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
                   <span class="codelab-btn__kbd">⇧⌘↵</span>
                 </button>
+                ${this.lang === 'sql' ? `
+                <button type="button" class="codelab-btn" data-cl-action="explain-sql" title="Explain Query Plan">
+                  ${CL_ICONS.zap || CL_ICONS.activity}
+                  <span>Explain Plan</span>
+                </button>
+                ` : ''}
                 <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="Verify Current Step (⌘+Enter)">
                   ${CL_ICONS.check}
                   <span>Verify Step</span>
@@ -7330,7 +7336,7 @@ int main() {
         if (!res) {
           bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:16px;">
-              Press <strong>⌘+Enter</strong> or click <strong>${this.hasGuidedLab && this.mode === 'guided' ? 'Verify Step' : 'Run SQL'}</strong> to execute the SQL query (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
+              Run Query (<strong>⌘+Enter</strong>) to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
             </div>
           `;
           return;
@@ -16585,7 +16591,7 @@ int main() {
 
       if (
         !rawError &&
-        (runMode === 'verify' || (this.hasGuidedLab && this.mode === 'guided')) &&
+        runMode === 'verify' &&
         stepObj &&
         (!this.lastSqlResult.verification || this.lastSqlResult.verification.passed !== false)
       ) {

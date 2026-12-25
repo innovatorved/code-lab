@@ -136,13 +136,15 @@ export function createSqlEditor(
   surfaceEl.appendChild(gutterEl);
   surfaceEl.appendChild(editorWrapEl);
 
-  // Completion listbox
+  // Completion listbox (mounted in viewport-anchored fixed portal outside overflow:hidden surface)
   const completionListEl = docFactory.createElement('ul');
   completionListEl.id = listboxId;
   completionListEl.className = 'cl-sql-completions';
   completionListEl.setAttribute('role', 'listbox');
   completionListEl.setAttribute('aria-label', 'SQL Completions');
-  surfaceEl.appendChild(completionListEl);
+  completionListEl.setAttribute('data-open', 'false');
+  const portalHost = docFactory.body ?? rootEl;
+  portalHost.appendChild(completionListEl);
 
   // Playground split wrapper or direct inline mount
   let resultsSlot: HTMLElement | null = null;
@@ -175,6 +177,7 @@ export function createSqlEditor(
   rootEl.appendChild(srStatusEl);
 
   let footerSlot: HTMLElement | null = null;
+  let tabPillEl: HTMLElement | null = null;
   if (mode === 'playground') {
     footerSlot = docFactory.createElement('div');
     footerSlot.className = 'cl-sql-footer';
@@ -182,6 +185,13 @@ export function createSqlEditor(
       `<span data-role="shortcut-hint">Cmd/Ctrl+Enter Run · Shift+Alt+F Format · Esc toggles Tab focus</span>` +
       `<span data-role="tab-mode-indicator"></span>`;
     rootEl.appendChild(footerSlot);
+  } else {
+    tabPillEl = docFactory.createElement('div');
+    tabPillEl.className = 'cl-sql-tab-pill';
+    tabPillEl.setAttribute('data-role', 'tab-mode-indicator');
+    tabPillEl.setAttribute('data-visible', 'false');
+    tabPillEl.setAttribute('aria-hidden', 'true');
+    rootEl.appendChild(tabPillEl);
   }
 
   containerEl.innerHTML = '';
@@ -216,6 +226,8 @@ export function createSqlEditor(
     const resolved = resolveEffectiveTheme();
     rootEl.setAttribute('data-cl-sql-theme', resolved);
     rootEl.setAttribute('data-theme', resolved);
+    completionListEl.setAttribute('data-cl-sql-theme', resolved);
+    completionListEl.setAttribute('data-theme', resolved);
   };
 
   // Watch host `<html data-theme="...">` and system `prefers-color-scheme`
@@ -240,11 +252,65 @@ export function createSqlEditor(
     }
   }
 
+  const getComputedLineHeightPx = (): number => {
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      try {
+        const cs = window.getComputedStyle(textareaEl);
+        const parsedLh = parseFloat(cs.lineHeight);
+        if (Number.isFinite(parsedLh) && parsedLh > 0) return parsedLh;
+        const parsedFs = parseFloat(cs.fontSize);
+        if (Number.isFinite(parsedFs) && parsedFs > 0) return parsedFs * 1.55;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return 21;
+  };
+
+  const getComputedVerticalPaddingPx = (): number => {
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      try {
+        const cs = window.getComputedStyle(textareaEl);
+        const pt = parseFloat(cs.paddingTop);
+        const pb = parseFloat(cs.paddingBottom);
+        if (Number.isFinite(pt) && Number.isFinite(pb)) return pt + pb;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return 20;
+  };
+
+  let measureCtx: CanvasRenderingContext2D | null = null;
+  const measureTextPx = (text: string, font: string, fontSizePx: number): number => {
+    if (!text) return 0;
+    const expanded = text.replace(/\t/g, '  ');
+    if (typeof docFactory.createElement === 'function') {
+      try {
+        if (!measureCtx) {
+          const canvas = docFactory.createElement('canvas') as HTMLCanvasElement;
+          if (canvas && typeof canvas.getContext === 'function') {
+            measureCtx = canvas.getContext('2d');
+          }
+        }
+        if (measureCtx) {
+          measureCtx.font = font;
+          const width = measureCtx.measureText(expanded).width;
+          if (Number.isFinite(width) && width >= 0) return width;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return expanded.length * (fontSizePx * 0.6);
+  };
+
   const updateHeightAndGutter = (): void => {
     const lineCount = Math.max(1, currentValue.split('\n').length);
     const clampedLines = Math.max(minLines, Math.min(maxLines, lineCount));
-    const lineHeightPx = 21;
-    const targetHeight = Math.round(clampedLines * lineHeightPx + 20);
+    const lineHeightPx = getComputedLineHeightPx();
+    const verticalPaddingPx = getComputedVerticalPaddingPx();
+    const targetHeight = Math.round(clampedLines * lineHeightPx + verticalPaddingPx);
     surfaceEl.style.height = `${targetHeight}px`;
 
     // Compute per-line diagnostics for gutter dots
@@ -331,6 +397,80 @@ export function createSqlEditor(
     textareaEl.focus();
   };
 
+  const positionCompletions = (): void => {
+    if (destroyed || completions.length === 0) return;
+    if (typeof textareaEl.getBoundingClientRect !== 'function') return;
+    const rect = textareaEl.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      completionListEl.style.left = '16px';
+      completionListEl.style.top = '32px';
+      completionListEl.style.bottom = 'auto';
+      completionListEl.setAttribute('data-placement', 'bottom');
+      return;
+    }
+
+    const lineHeightPx = getComputedLineHeightPx();
+    let paddingTop = 10;
+    let paddingLeft = 12;
+    let fontSizePx = 13;
+    let fontSpec = '13px monospace';
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      try {
+        const cs = window.getComputedStyle(textareaEl);
+        const pt = parseFloat(cs.paddingTop);
+        const pl = parseFloat(cs.paddingLeft);
+        const fs = parseFloat(cs.fontSize);
+        if (Number.isFinite(pt)) paddingTop = pt;
+        if (Number.isFinite(pl)) paddingLeft = pl;
+        if (Number.isFinite(fs) && fs > 0) fontSizePx = fs;
+        if (cs.font) {
+          fontSpec = cs.font;
+        } else if (cs.fontFamily) {
+          fontSpec = `${fontSizePx}px ${cs.fontFamily}`;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+
+    const cursor = textareaEl.selectionStart ?? currentValue.length;
+    const before = currentValue.slice(0, cursor);
+    const lines = before.split('\n');
+    const lineIdx = lines.length - 1;
+    const colText = lines[lineIdx] ?? '';
+    const colWidthPx = measureTextPx(colText, fontSpec, fontSizePx);
+
+    const caretTop = rect.top + paddingTop + lineIdx * lineHeightPx - (textareaEl.scrollTop || 0);
+    const caretBottom = caretTop + lineHeightPx;
+    const caretLeft = rect.left + paddingLeft + colWidthPx - (textareaEl.scrollLeft || 0);
+
+    const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 768;
+    const popupWidth = completionListEl.offsetWidth || Math.min(380, Math.max(220, vw - 16));
+    const popupHeight = completionListEl.offsetHeight || Math.min(210, completions.length * 30 + 10);
+
+    const left = Math.max(8, Math.min(caretLeft, vw - popupWidth - 8));
+    const spaceBelow = vh - caretBottom - 8;
+    const spaceAbove = caretTop - 8;
+
+    let top: number;
+    let maxH: number;
+    if (spaceBelow >= popupHeight || spaceBelow >= spaceAbove) {
+      maxH = Math.min(210, Math.max(96, spaceBelow - 4));
+      top = Math.max(8, Math.min(vh - Math.min(popupHeight, maxH) - 8, caretBottom + 4));
+      completionListEl.setAttribute('data-placement', 'bottom');
+    } else {
+      maxH = Math.min(210, Math.max(96, spaceAbove - 4));
+      top = Math.max(8, caretTop - Math.min(popupHeight, maxH) - 4);
+      completionListEl.setAttribute('data-placement', 'top');
+    }
+
+    completionListEl.style.left = `${Math.round(left)}px`;
+    completionListEl.style.top = `${Math.round(top)}px`;
+    completionListEl.style.bottom = 'auto';
+    completionListEl.style.maxHeight = `${Math.round(maxH)}px`;
+  };
+
   const renderCompletions = (): void => {
     if (completions.length === 0 || readOnly) {
       closeCompletions();
@@ -365,6 +505,7 @@ export function createSqlEditor(
         );
       })
       .join('');
+    positionCompletions();
   };
 
   const updateCompletionsFromCursor = (): void => {
@@ -449,18 +590,41 @@ export function createSqlEditor(
     if (indicator) {
       indicator.textContent = enabled ? 'Tab moves focus' : '';
     }
+    if (tabPillEl) {
+      tabPillEl.setAttribute('data-visible', enabled ? 'true' : 'false');
+      tabPillEl.textContent = enabled ? 'Tab moves focus · Esc to indent' : '';
+    }
   };
 
-  // Sync scroll between `<textarea>`, `<pre>`, and gutter
+  // Sync scroll between `<textarea>`, `<pre>`, and gutter, and keep fixed completion portal anchored
   on(textareaEl, 'scroll', () => {
     backdropEl.scrollTop = textareaEl.scrollTop;
     backdropEl.scrollLeft = textareaEl.scrollLeft;
     gutterEl.scrollTop = textareaEl.scrollTop;
+    if (completions.length > 0) positionCompletions();
   });
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const repositionOnViewportChange = (): void => {
+      if (completions.length > 0) positionCompletions();
+    };
+    window.addEventListener('resize', repositionOnViewportChange);
+    window.addEventListener('scroll', repositionOnViewportChange, true);
+    cleanups.push(() => {
+      window.removeEventListener('resize', repositionOnViewportChange);
+      window.removeEventListener('scroll', repositionOnViewportChange, true);
+    });
+  }
 
   on(textareaEl, 'input', () => {
     currentValue = textareaEl.value;
     if (tabMovesFocus) setTabFocusIndicator(false);
+    if (diagnostics.length > 0) {
+      diagnostics = [];
+      renderDiagnosticsBanner();
+    } else if (textareaEl.hasAttribute('aria-invalid')) {
+      textareaEl.removeAttribute('aria-invalid');
+    }
     renderHighlight();
     updateCompletionsFromCursor();
     options.onChange?.(currentValue);
@@ -512,11 +676,8 @@ export function createSqlEditor(
       return;
     }
 
-    // 2. `Shift + Alt + F` or `Cmd/Ctrl + Shift + F` -> Format SQL
-    if (
-      (event.shiftKey && event.altKey && (event.key === 'F' || event.key === 'f')) ||
-      (mod && event.shiftKey && (event.key === 'F' || event.key === 'f'))
-    ) {
+    // 2. `Shift + Alt + F` -> Format SQL (leave `Cmd/Ctrl + Shift + F` for workbench Search in Files)
+    if (event.shiftKey && event.altKey && !mod && (event.key === 'F' || event.key === 'f')) {
       event.preventDefault();
       if (!readOnly) instance.format();
       return;
@@ -780,10 +941,14 @@ export function createSqlEditor(
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
+      closeCompletions();
       for (const fn of cleanups) {
         fn();
       }
       cleanups.length = 0;
+      if (completionListEl.parentNode) {
+        completionListEl.parentNode.removeChild(completionListEl);
+      }
       containerEl.innerHTML = '';
     },
 
