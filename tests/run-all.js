@@ -73,6 +73,7 @@ const SUITES = [
   'tests/test-p0-audit-regressions.js',
   'tests/test-p1-audit-regressions.js',
   'tests/test-modular-packages.js',
+  'tests/test-keybindings-editor.js',
   'tests/test-vscode-platform.js',
   'tests/test-sql-playground.js',
   'tests/test-tab-escape.js',
