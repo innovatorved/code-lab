@@ -5154,7 +5154,7 @@ int main() {
               <button type="button" class="codelab-btn codelab-btn--icon" id="cl-preview-app-btn" data-cl-action="preview-app" title="Run &amp; Preview in Browser" aria-label="Run and Preview in Browser" style="display: ${this._hasWebContent() ? 'inline-flex' : 'none'}">
                 ${CL_ICONS.globe}
               </button>
-              <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="share-snapshot" title="Share Snapshot Link (#codelab=...)" aria-label="Share Snapshot Link">
+              <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="share-snapshot" title="Share Snapshot Link" aria-label="Share Snapshot Link">
                 ${CL_ICONS.share}
               </button>
               ${this.onClose ? `
@@ -10249,9 +10249,16 @@ int main() {
     _showToast(message, kind = 'info') {
       const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
       if (!toastHost || typeof document === 'undefined') return;
+      const normalizedKind = kind === 'success' || kind === 'warning' || kind === 'error' || kind === 'info' ? kind : 'info';
       const toast = document.createElement('div');
-      toast.className = `codelab-toast codelab-toast--${kind === 'error' ? 'error' : 'info'}`;
-      const icon = kind === 'error' ? (CL_ICONS.x || '⚠') : (CL_ICONS.externalLink || CL_ICONS.radio || '');
+      toast.className = `codelab-toast codelab-toast--${normalizedKind}`;
+      const iconByKind = {
+        info: CL_ICONS.externalLink || CL_ICONS.radio || '',
+        success: CL_ICONS.check || '✓',
+        warning: CL_ICONS.warning || '⚠',
+        error: CL_ICONS.x || '⚠'
+      };
+      const icon = iconByKind[normalizedKind];
       toast.innerHTML = `
         <div class="codelab-toast__icon">${icon}</div>
         <div class="codelab-toast__body">
@@ -12846,6 +12853,21 @@ int main() {
             this.closeModal();
             return;
           }
+          if (this._activeScmDiffFile) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            this.closeScmDiff();
+            return;
+          }
+          if (this._diffManager && this._diffManager.isActive && typeof this._diffManager.closeInlineDiff === 'function') {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            this._diffManager.closeInlineDiff();
+            return;
+          }
+          if (this._scmDiffManager && this._scmDiffManager.isActive && typeof this._scmDiffManager.closeInlineDiff === 'function') {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            this._scmDiffManager.closeInlineDiff();
+            return;
+          }
           if (this.isFullscreen) {
             this.toggleFullscreen();
           }
@@ -14980,7 +15002,7 @@ int main() {
         { id: 'theme-light', label: 'Preferences: Color Theme — Light', action: () => this.setTheme('light') },
         { id: 'theme-hc', label: 'Preferences: Color Theme — High Contrast', action: () => this.setTheme('high-contrast') },
         { id: 'open-observability', label: 'Developer: Open Observability & Services Inspector', action: () => this.switchDrawerTab('observability') },
-        { id: 'share-snapshot', label: 'CodeLab: Share Snapshot Link (#codelab=...)', action: () => this.shareSnapshot() },
+        { id: 'share-snapshot', label: 'CodeLab: Share Snapshot Link', action: () => this.shareSnapshot() },
         { id: 'open-stdin', label: 'View: Open Stdin / Custom Input Panel', action: () => this.switchDrawerTab('stdin') },
         { id: 'view-problems-tab', label: 'View: Focus Problems Drawer Tab', action: () => this.switchDrawerTab('problems') },
         { id: 'compare-solution', label: 'CodeLab: Compare Active File with Reference Solution (Diff)', action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution') },
@@ -17543,9 +17565,9 @@ int main() {
           }
           if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
             await navigator.clipboard.writeText(newUrl);
-            this._showToast('Snapshot link copied to clipboard! (#codelab=...)', 'success');
+            this._showToast('Snapshot link copied to clipboard', 'success');
           } else {
-            this._showToast('Snapshot link generated in URL hash (#codelab=...)', 'success');
+            this._showToast('Snapshot link ready in browser address bar', 'success');
           }
         }
       } catch (err) {
@@ -17591,9 +17613,12 @@ int main() {
           this._syncAllModels();
           if (this.activeFile) this.openFile(this.activeFile);
           this._showToast('Restored workspace from snapshot URL', 'success');
+        } else {
+          this._showToast('Could not restore shared workspace link. Loaded the default workspace instead.', 'warning');
         }
       } catch (err) {
         this.logger.warn('Failed to decompress URL snapshot.', err);
+        this._showToast('Could not restore shared workspace link. Loaded the default workspace instead.', 'warning');
       }
     }
 

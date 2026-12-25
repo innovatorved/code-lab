@@ -472,10 +472,16 @@ export class CodeLabDiffEditorManager {
     const isWelcomeActive = this.workbench.activeFile === '__welcome__';
     const welcomeHost = this.workbench.container?.querySelector('#cl-welcome-host');
     const editorHost = this.workbench.container?.querySelector('#cl-editor-host') || this.workbench.container?.querySelector('#cl-monaco-host');
+    const fallbackTextarea = this.workbench.container?.querySelector('#cl-fallback-editor');
     if (isWelcomeActive && welcomeHost) {
       welcomeHost.style.display = 'flex';
-    } else if (editorHost) {
-      editorHost.style.display = '';
+    } else {
+      if (editorHost) {
+        editorHost.style.display = '';
+      }
+      if (fallbackTextarea) {
+        fallbackTextarea.style.display = '';
+      }
     }
     this._disposeEditorModels();
   }

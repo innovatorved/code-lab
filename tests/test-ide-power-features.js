@@ -244,6 +244,249 @@ function makeContainer() {
     assert.equal(wb.customStdin, '10 20\n');
   });
 
+  console.log('\n--- Suite 5: Diff Exit, Share Error Feedback & Toast Variants ---');
+
+  await test('CodeLabDiffEditorManager.closeInlineDiff restores #cl-fallback-editor when not on welcome view', () => {
+    const container = makeContainer();
+    const editorHost = container.querySelector('#cl-editor-host');
+    editorHost.parentElement = { appendChild: () => {} };
+    const fallbackEl = container.querySelector('#cl-fallback-editor');
+    const welcomeEl = container.querySelector('#cl-welcome-host');
+
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'diff-fallback-restore-test',
+      files: { 'main.js': 'const a = 1;' }
+    });
+    wb.activeFile = 'main.js';
+
+    const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+    // Simulate _ensureDiffContainer hiding editor host and fallback editor
+    fallbackEl.style.display = 'none';
+    editorHost.style.display = 'none';
+    manager.isActive = true;
+
+    manager.closeInlineDiff();
+    assert.equal(manager.isActive, false);
+    assert.equal(editorHost.style.display, '');
+    assert.equal(fallbackEl.style.display, '');
+
+    // When welcome view is active, welcome host is restored instead of fallback textarea
+    wb.activeFile = '__welcome__';
+    fallbackEl.style.display = 'none';
+    welcomeEl.style.display = 'none';
+    manager.isActive = true;
+
+    manager.closeInlineDiff();
+    assert.equal(welcomeEl.style.display, 'flex');
+    assert.equal(fallbackEl.style.display, 'none');
+  });
+
+  await test('_escHandler dismisses inline and SCM diffs before exiting fullscreen', () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'diff-esc-priority-test',
+      files: { 'main.js': 'const x = 1;' }
+    });
+
+    wb._isBooting = false;
+    wb._eventsBound = false;
+    wb._bindEvents();
+    assert.equal(typeof wb._escHandler, 'function');
+
+    let fullscreenToggled = 0;
+    wb.toggleFullscreen = () => {
+      fullscreenToggled++;
+      wb.isFullscreen = !wb.isFullscreen;
+    };
+
+    // 1) Active inline diff (_diffManager) takes priority over fullscreen
+    let inlineDiffClosed = 0;
+    wb.isFullscreen = true;
+    wb._diffManager = {
+      isActive: true,
+      closeInlineDiff: () => {
+        inlineDiffClosed++;
+        wb._diffManager.isActive = false;
+      }
+    };
+    let prevented = false;
+    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    assert.equal(inlineDiffClosed, 1);
+    assert.equal(prevented, true);
+    assert.equal(wb.isFullscreen, true);
+    assert.equal(fullscreenToggled, 0);
+
+    // 2) Active unified SCM diff (_activeScmDiffFile) takes priority over fullscreen
+    let scmDiffClosed = 0;
+    wb._activeScmDiffFile = 'main.js';
+    const origCloseScmDiff = wb.closeScmDiff.bind(wb);
+    wb.closeScmDiff = () => {
+      scmDiffClosed++;
+      return origCloseScmDiff();
+    };
+    prevented = false;
+    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    assert.equal(scmDiffClosed, 1);
+    assert.equal(wb._activeScmDiffFile, null);
+    assert.equal(prevented, true);
+    assert.equal(wb.isFullscreen, true);
+    assert.equal(fullscreenToggled, 0);
+
+    // 3) Active _scmDiffManager without _activeScmDiffFile takes priority over fullscreen
+    let scmManagerClosed = 0;
+    wb._scmDiffManager = {
+      isActive: true,
+      closeInlineDiff: () => {
+        scmManagerClosed++;
+        wb._scmDiffManager.isActive = false;
+      }
+    };
+    prevented = false;
+    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    assert.equal(scmManagerClosed, 1);
+    assert.equal(prevented, true);
+    assert.equal(wb.isFullscreen, true);
+    assert.equal(fullscreenToggled, 0);
+
+    // 4) With no active diffs, Escape exits fullscreen as before
+    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => {} });
+    assert.equal(fullscreenToggled, 1);
+    assert.equal(wb.isFullscreen, false);
+  });
+
+  await test('_checkUrlSnapshot warns users when malformed or throwing #codelab= links fail to restore', async () => {
+    const prevWindow = global.window;
+    const prevGlobalComponents = globalThis.CodeLabWorkbenchComponents;
+    try {
+      // Case 1: Malformed token (decompressWorkspaceSnapshot returns null)
+      const container1 = makeContainer();
+      const wb1 = new CodeLab.CodeLabWorkbench(container1, {
+        labId: 'bad-snapshot-null',
+        files: { 'default.js': 'console.log("default");' }
+      });
+      const toasts1 = [];
+      wb1._showToast = (message, kind) => { toasts1.push({ message, kind }); };
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: '#codelab=not_valid_compressed_payload_123'
+        }
+      };
+
+      await wb1._checkUrlSnapshot();
+      assert.equal(wb1.files['default.js'], 'console.log("default");');
+      assert.equal(toasts1.length, 1);
+      assert.equal(toasts1[0].kind, 'warning');
+      assert.match(toasts1[0].message, /Could not restore shared workspace link/i);
+
+      // Case 2: Decompressor throws an unexpected error
+      const container2 = makeContainer();
+      const wb2 = new CodeLab.CodeLabWorkbench(container2, {
+        labId: 'bad-snapshot-throw',
+        files: { 'default.js': 'console.log("default");' }
+      });
+      const toasts2 = [];
+      wb2._showToast = (message, kind) => { toasts2.push({ message, kind }); };
+      globalThis.CodeLabWorkbenchComponents = {
+        ...CodeLabWorkbenchComponents,
+        decompressWorkspaceSnapshot: async () => {
+          throw new Error('corrupt stream');
+        }
+      };
+      global.window.location.hash = '#codelab=throws_error_token';
+
+      await wb2._checkUrlSnapshot();
+      assert.equal(wb2.files['default.js'], 'console.log("default");');
+      assert.equal(toasts2.length, 1);
+      assert.equal(toasts2[0].kind, 'warning');
+      assert.match(toasts2[0].message, /Could not restore shared workspace link/i);
+    } finally {
+      if (prevGlobalComponents === undefined) delete globalThis.CodeLabWorkbenchComponents;
+      else globalThis.CodeLabWorkbenchComponents = prevGlobalComponents;
+      global.window = prevWindow;
+    }
+  });
+
+  await test('_showToast renders distinct classes and icons for info, success, warning, error, and unknown kinds', () => {
+    const prevDocument = global.document;
+    const prevSetTimeout = global.setTimeout;
+    try {
+      const appended = [];
+      const container = makeContainer();
+      const toastHost = container.querySelector('#cl-toast-container');
+      toastHost.appendChild = (el) => { appended.push(el); };
+
+      const wb = new CodeLab.CodeLabWorkbench(container, { labId: 'toast-variants-test' });
+      global.document = {
+        createElement: () => ({
+          className: '',
+          innerHTML: '',
+          querySelector: () => null,
+          remove: () => {}
+        })
+      };
+      global.setTimeout = () => 0;
+
+      wb._showToast('Info message', 'info');
+      wb._showToast('Success message', 'success');
+      wb._showToast('Warning message', 'warning');
+      wb._showToast('Error message', 'error');
+      wb._showToast('Fallback message', 'unexpected-kind');
+
+      assert.equal(appended.length, 5);
+      assert.equal(appended[0].className, 'codelab-toast codelab-toast--info');
+      assert.equal(appended[1].className, 'codelab-toast codelab-toast--success');
+      assert.equal(appended[2].className, 'codelab-toast codelab-toast--warning');
+      assert.equal(appended[3].className, 'codelab-toast codelab-toast--error');
+      assert.equal(appended[4].className, 'codelab-toast codelab-toast--info');
+
+      // Success uses check icon polyline, warning uses warning triangle path, and icons differ across kinds
+      assert.match(appended[1].innerHTML, /polyline points="13\.5 4\.5 6\.5 11\.5 2\.5 7\.5"/);
+      assert.match(appended[2].innerHTML, /M7\.15 2\.5a1 1 0 0 1 1\.7 0/);
+      assert.notEqual(appended[0].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
+      assert.notEqual(appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
+      assert.notEqual(appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[3].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
+    } finally {
+      global.document = prevDocument;
+      global.setTimeout = prevSetTimeout;
+    }
+  });
+
+  await test('share snapshot labels and toasts avoid raw (#codelab=...) jargon', async () => {
+    const prevWindow = global.window;
+    try {
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'share-copy-test',
+        files: { 'main.js': 'console.log(1);' }
+      });
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: ''
+        }
+      };
+      let toastMsg = '';
+      let toastKind = '';
+      wb._showToast = (msg, kind) => { toastMsg = msg; toastKind = kind; };
+
+      await wb.shareSnapshot();
+      assert.equal(toastKind, 'success');
+      assert.match(toastMsg, /Snapshot link/);
+      assert.ok(!toastMsg.includes('#codelab='), `Toast should not expose raw #codelab= syntax: ${toastMsg}`);
+
+      const commands = wb._getPaletteCommands();
+      const shareCmd = commands.find((c) => c.id === 'share-snapshot');
+      assert.ok(shareCmd, 'share-snapshot command should exist');
+      assert.ok(!shareCmd.label.includes('#codelab='), `Command label should not expose raw #codelab= syntax: ${shareCmd.label}`);
+      assert.ok(!container.innerHTML.includes('#codelab='), 'Rendered toolbar should not expose raw #codelab= syntax');
+    } finally {
+      global.window = prevWindow;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`IDE Power-Features Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
