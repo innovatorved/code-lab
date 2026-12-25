@@ -677,6 +677,115 @@ async function main() {
     assert.ok(highlighted.includes('&quot;'), 'highlightSql escapes "');
   });
 
+  await runTest('[S8] Guided SQL toolbar exposes Explain Plan, non-verify runs do not auto-complete steps, and editor overlays/shortcuts behave cleanly', async () => {
+    localStorageStore.clear();
+    const mountEl = doc.createElement('div');
+    doc.body.appendChild(mountEl);
+
+    const runnerModes = [];
+    const wb = new CodeLabWorkbench(mountEl, {
+      lang: 'sql',
+      sqlDialect: 'sqlite',
+      persistState: false,
+      code: 'SELECT 1 AS n;',
+      steps: [
+        { id: 's1', title: 'Step 1', instructions: 'Write query.' },
+        { id: 's2', title: 'Step 2', instructions: 'Inspect plan.' }
+      ],
+      sqlRunner: async (req) => {
+        runnerModes.push(req.mode);
+        if (req.mode === 'explain') {
+          return {
+            columns: ['id', 'parent', 'detail'],
+            rows: [[0, 0, 'SEARCH orders USING INDEX idx_orders_customer_status']],
+            rowCount: 1,
+            plan: 'SEARCH orders USING INDEX idx_orders_customer_status'
+          };
+        }
+        return {
+          columns: ['n'],
+          rows: [[1]],
+          rowCount: 1,
+          verification: req.mode === 'verify' ? { passed: true, message: 'Verified!' } : undefined
+        };
+      }
+    });
+
+    // Guided SQL toolbar must render Run Query, Explain Plan, and Verify Step
+    const explainBtn = mountEl.querySelector('[data-cl-action="explain-sql"]');
+    assert.ok(explainBtn, 'Guided SQL toolbar renders Explain Plan button');
+    assert.ok(mountEl.querySelector('[data-cl-action="run-demo"]'), 'Guided SQL toolbar renders Run Query button');
+    assert.ok(mountEl.querySelector('[data-cl-action="verify-step"]'), 'Guided SQL toolbar renders Verify Step button');
+
+    // Run and Explain must NOT mark Step 1 completed
+    await wb.runSql('run');
+    assert.equal(wb.completedSteps.has('s1'), false, 'runSql("run") must not auto-complete Step 1');
+    await wb.runSql('explain');
+    assert.equal(wb.completedSteps.has('s1'), false, 'runSql("explain") must not auto-complete Step 1');
+    assert.match(wb.lastSqlResult.plan || '', /idx_orders_customer_status/);
+
+    // Explicit verify marks Step 1 completed
+    await wb.runSql('verify');
+    assert.equal(wb.completedSteps.has('s1'), true, 'runSql("verify") marks Step 1 completed when passing');
+    assert.deepEqual(runnerModes, ['run', 'explain', 'verify']);
+    wb.destroy();
+
+    // Inline editor: portal completions outside .cl-sql-surface, cleanup on destroy, input clears diagnostics, Cmd/Ctrl+Shift+F free, Esc pill visible
+    const inlineHost = doc.createElement('div');
+    doc.body.appendChild(inlineHost);
+    const portalsBefore = doc.body.querySelectorAll('.cl-sql-completions').length;
+    const inlineEd = CodeLabSql.createSqlEditor(inlineHost, {
+      mode: 'inline',
+      dialect: 'postgres',
+      schema: ECOMMERCE_SCHEMA,
+      value: 'select id from customers;',
+      minLines: 3,
+      maxLines: 6
+    });
+    const ta = inlineHost.querySelector('.cl-sql-textarea');
+    const surface = inlineHost.querySelector('.cl-sql-surface');
+    assert.equal(surface.querySelectorAll('.cl-sql-completions').length, 0, '.cl-sql-completions must NOT be mounted inside .cl-sql-surface');
+    assert.equal(doc.body.querySelectorAll('.cl-sql-completions').length, portalsBefore + 1, '.cl-sql-completions is mounted in body portal');
+
+    // Cmd/Ctrl+Shift+F must NOT be intercepted or format SQL
+    const unformatted = inlineEd.getValue();
+    const cmdShiftF = fireKey(ta, { key: 'F', metaKey: true, shiftKey: true });
+    assert.equal(cmdShiftF.defaultPrevented, false, 'Cmd+Shift+F must not be prevented by SQL editor');
+    assert.equal(inlineEd.getValue(), unformatted, 'Cmd+Shift+F must not format SQL');
+
+    // Shift+Alt+F still formats SQL
+    const shiftAltF = fireKey(ta, { key: 'F', shiftKey: true, altKey: true });
+    assert.equal(shiftAltF.defaultPrevented, true, 'Shift+Alt+F is handled by SQL editor');
+    assert.match(inlineEd.getValue(), /^SELECT\s+id\nFROM customers;/);
+
+    // Typing clears active diagnostics and aria-invalid immediately
+    const errDiag = CodeLabSql.parseSqlEngineError(
+      { message: 'ERROR: column "id" does not exist', position: '8' },
+      inlineEd.getValue(),
+      'postgres'
+    );
+    inlineEd.setDiagnostics([errDiag]);
+    assert.equal(ta.getAttribute('aria-invalid'), 'true');
+    assert.ok(inlineHost.querySelector('.cl-sql-diag-error'));
+    ta.value = inlineEd.getValue() + ' ';
+    ta.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(inlineEd.getDiagnostics().length, 0, 'input clears active diagnostics');
+    assert.equal(ta.getAttribute('aria-invalid'), null, 'input resets aria-invalid');
+    assert.equal(inlineHost.querySelectorAll('.cl-sql-diag-error').length, 0, 'input clears stale diagnostic highlight');
+
+    // Esc in inline mode toggles visible tab-mode-indicator pill
+    const tabPill = inlineHost.querySelector('.cl-sql-tab-pill[data-role="tab-mode-indicator"]');
+    assert.ok(tabPill, 'inline mode renders compact tab-mode-indicator pill');
+    assert.equal(tabPill.getAttribute('data-visible'), 'false');
+    fireKey(ta, { key: 'Escape' });
+    assert.equal(tabPill.getAttribute('data-visible'), 'true');
+    assert.ok(tabPill.textContent.includes('Tab moves focus'));
+
+    // destroy() removes portal node cleanly
+    inlineEd.destroy();
+    assert.equal(doc.body.querySelectorAll('.cl-sql-completions').length, portalsBefore, 'destroy() removes portal completion list');
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
