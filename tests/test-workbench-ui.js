@@ -2383,6 +2383,139 @@ async function runTier4() {
     const lastToastText = errorToasts[errorToasts.length - 1].textContent || '';
     assert.ok(lastToastText.includes('Commit failed'), 'Error toast should indicate commit failure');
   });
+
+  await registerTest('tier4', 'T4.15', 'Terminal file link resolution normalizes ./ and .. against session.cwd and /workspace', async () => {
+    const { workbench } = createTestLab({
+      persistState: false,
+      files: {
+        'root.js': 'console.log("root");\n',
+        'src/app.js': 'const a = 1;\nconst b = 2;\n',
+        'src/nested/mod.js': 'export const x = 42;\n'
+      }
+    });
+
+    assert.equal(workbench._resolveTerminalFileLink('./mod.js', '/workspace/src/nested'), 'src/nested/mod.js');
+    assert.equal(workbench._resolveTerminalFileLink('mod.js', '/workspace/src/nested'), 'src/nested/mod.js');
+    assert.equal(workbench._resolveTerminalFileLink('../app.js', '/workspace/src/nested'), 'src/app.js');
+    assert.equal(workbench._resolveTerminalFileLink('../../root.js', '/workspace/src/nested'), 'root.js');
+    assert.equal(workbench._resolveTerminalFileLink('/workspace/src/app.js', '/workspace/src/nested'), 'src/app.js');
+    assert.equal(workbench._resolveTerminalFileLink('src/app.js', '/workspace/src/nested'), 'src/app.js');
+  });
+
+  await registerTest('tier4', 'T4.16', 'Problems jump targets visible SQL editor before hidden Monaco and syncs scroll to backdrop and gutter', async () => {
+    const sqlLines = Array.from({ length: 60 }, (_, idx) => `SELECT ${idx + 1} AS n;`).join('\n');
+    const { workbench } = createTestLab({
+      persistState: false,
+      files: {
+        'query.sql': sqlLines,
+        'index.js': 'const a = 1;\n'
+      },
+      activeFile: 'query.sql'
+    });
+
+    let monacoRevealCalled = false;
+    workbench.editor = {
+      revealLineInCenter: () => { monacoRevealCalled = true; },
+      setPosition: () => {},
+      focus: () => {}
+    };
+
+    const sqlHost = workbench.container.querySelector('#cl-sql-editor-host');
+    assert.ok(sqlHost, '#cl-sql-editor-host must exist');
+    sqlHost.style.display = 'block';
+    sqlHost.innerHTML = '<div class="cl-sql-root"><div class="cl-sql-gutter"></div><pre class="cl-sql-backdrop"></pre><textarea class="cl-sql-textarea"></textarea></div>';
+
+    const sqlTa = sqlHost.querySelector('.cl-sql-textarea');
+    const backdrop = sqlHost.querySelector('.cl-sql-backdrop');
+    const gutter = sqlHost.querySelector('.cl-sql-gutter');
+    sqlTa.value = sqlLines;
+    sqlTa.setSelectionRange = (s, e) => {
+      sqlTa.selectionStart = s;
+      sqlTa.selectionEnd = e;
+    };
+    let scrollEventCount = 0;
+    sqlTa.addEventListener('scroll', () => {
+      scrollEventCount++;
+      backdrop.scrollTop = sqlTa.scrollTop;
+      backdrop.scrollLeft = sqlTa.scrollLeft;
+      gutter.scrollTop = sqlTa.scrollTop;
+    });
+
+    workbench._revealLineColInActiveEditor(40, 5);
+    assert.equal(monacoRevealCalled, false, 'Hidden Monaco must not be called when #cl-sql-editor-host is visible');
+    assert.ok(sqlTa.scrollTop > 0, `SQL textarea scrollTop should be updated, got ${sqlTa.scrollTop}`);
+    assert.equal(scrollEventCount, 1, 'scroll event must be dispatched on .cl-sql-textarea');
+    assert.equal(backdrop.scrollTop, sqlTa.scrollTop, '.cl-sql-backdrop scrollTop must sync with textarea');
+    assert.equal(gutter.scrollTop, sqlTa.scrollTop, '.cl-sql-gutter scrollTop must sync with textarea');
+    assert.ok(sqlTa.selectionStart > 0, 'Selection offset should advance to target line and column');
+
+    // When SQL host is hidden, Monaco navigation should still run
+    sqlHost.style.display = 'none';
+    workbench._revealLineColInActiveEditor(1, 1);
+    assert.equal(monacoRevealCalled, true, 'Monaco should still be used when #cl-sql-editor-host is hidden');
+  });
+
+  await registerTest('tier4', 'T4.17', 'Problems panel renders non-interactive workspace rows and resets filters via Clear filters button', async () => {
+    const { workbench } = createTestLab({
+      persistState: false,
+      files: {
+        'app.js': 'const x = 1;\n'
+      }
+    });
+
+    const store = workbench._ensureDiagnosticsStore();
+    store.add({
+      id: 'diag-file-1',
+      file: 'app.js',
+      line: 1,
+      col: 7,
+      message: 'Unused variable x',
+      severity: 'error',
+      source: 'ts'
+    });
+    store.add({
+      id: 'diag-ws-1',
+      file: '',
+      line: 1,
+      col: 1,
+      message: 'Workspace lint configuration missing',
+      severity: 'warning',
+      source: 'workspace'
+    });
+
+    workbench.openProblemsPanel();
+    const listEl = workbench.container.querySelector('#cl-problems-list');
+    assert.ok(listEl, '#cl-problems-list must exist');
+
+    const rows = listEl.querySelectorAll('.codelab-problem-item');
+    assert.equal(rows.length, 2, 'Expected both file and workspace diagnostics');
+
+    const fileRow = rows.find((r) => r.getAttribute('data-cl-problem-file') === 'app.js');
+    const wsRow = rows.find((r) => r.classList.contains('codelab-problem-item--static'));
+    assert.ok(fileRow, 'File diagnostic row should be interactive');
+    assert.equal(fileRow.getAttribute('role'), 'button');
+    assert.equal(fileRow.getAttribute('tabindex'), '0');
+
+    assert.ok(wsRow, 'Workspace diagnostic row should have codelab-problem-item--static class');
+    assert.equal(wsRow.getAttribute('role'), null, 'Workspace row must not have role="button"');
+    assert.equal(wsRow.getAttribute('tabindex'), null, 'Workspace row must not have tabindex');
+    assert.equal(wsRow.getAttribute('data-cl-problem-file'), null, 'Workspace row must not have data-cl-problem-file');
+
+    // Apply non-matching filter and verify Clear filters button resets state
+    workbench._problemsFilterQuery = 'does-not-match-anything';
+    workbench._problemsSeverityFilter = 'info';
+    workbench._renderProblemsPanel(workbench.container.querySelector('#cl-drawer-body'));
+
+    const clearBtn = workbench.container.querySelector('[data-cl-action="clear-problems-filters"]');
+    assert.ok(clearBtn, 'Filtered empty state must render Clear filters button');
+    assert.ok(clearBtn.textContent.includes('Clear filters'));
+
+    clearBtn.click();
+    assert.equal(workbench._problemsFilterQuery, '', 'Clicking Clear filters must reset _problemsFilterQuery');
+    assert.equal(workbench._problemsSeverityFilter, 'all', 'Clicking Clear filters must reset _problemsSeverityFilter');
+    const restoredRows = workbench.container.querySelectorAll('#cl-problems-list .codelab-problem-item');
+    assert.equal(restoredRows.length, 2, 'Clicking Clear filters must restore all problems');
+  });
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
