@@ -143,9 +143,7 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     await page.goto('/workbench?labId=t1-f5-04');
     await openOrCreateCodeFile(page, 'saved.js', 'const persisted = true;\n');
     await expect
-      .poll(async () =>
-        page.evaluate(() => localStorage.getItem('sd-codelab-v1:t1-f5-04') ?? '')
-      )
+      .poll(async () => page.evaluate(() => localStorage.getItem('sd-codelab-v1:t1-f5-04') ?? ''))
       .toContain('saved.js');
 
     const registryCheck = await page.evaluate(() => {
@@ -293,7 +291,9 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     await clickMenuItem(page, 'File', /Clone/i);
 
     const cloneInput = page
-      .locator('#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]')
+      .locator(
+        '#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]'
+      )
       .first();
     await expect(cloneInput).toBeVisible();
     await cloneInput.fill('acme/api-service');
@@ -356,12 +356,16 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     const scmView = workbenchLocators.scmView(page);
     await expect(scmView).toBeVisible();
 
-    const cloneCta = scmView.locator('button:has-text("Clone Repository"), [data-cl-action*="clone"]').first();
+    const cloneCta = scmView
+      .locator('button:has-text("Clone Repository"), [data-cl-action*="clone"]')
+      .first();
     await expect(cloneCta).toBeVisible();
     await cloneCta.click();
 
     const cloneInput = page
-      .locator('#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]')
+      .locator(
+        '#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]'
+      )
       .first();
     await expect(cloneInput).toBeVisible();
     await cloneInput.fill('acme/cli-tool');
@@ -488,7 +492,9 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     await expect(host.locator('[data-setting-row="editor.fontSize"]')).toBeHidden();
 
     await searchInput.fill('');
-    const terminalCat = host.locator('[data-role="settings-categories"] [data-settings-cat="Terminal"]');
+    const terminalCat = host.locator(
+      '[data-role="settings-categories"] [data-settings-cat="Terminal"]'
+    );
     await expect(terminalCat).toBeVisible();
     await terminalCat.click();
     await expect(host.locator('[data-setting-row="terminal.fontSize"]')).toBeVisible();
@@ -515,7 +521,9 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     await tabSizeControl.fill('4');
     await tabSizeControl.dispatchEvent('change');
 
-    const openJsonBtn = host.locator('[data-settings-action="open-json"], button:has-text("JSON")').first();
+    const openJsonBtn = host
+      .locator('[data-settings-action="open-json"], button:has-text("JSON")')
+      .first();
     await expect(openJsonBtn).toBeVisible();
     await openJsonBtn.click();
 

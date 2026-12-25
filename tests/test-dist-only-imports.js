@@ -55,7 +55,8 @@ const SELF = path.join(TESTS, 'test-dist-only-imports.js');
 const suiteFiles = files.filter((f) => f !== SELF && !f.startsWith(HELPERS));
 
 // `require('.../src/foo.ts')` — module imports of TypeScript sources.
-const SRC_REQUIRE = /require\(\s*(?:path\.(?:resolve|join)\([^)]*?['"]src['"][^)]*\)|['"][^'"]*\/src\/[^'"]+\.ts['"])\s*\)/;
+const SRC_REQUIRE =
+  /require\(\s*(?:path\.(?:resolve|join)\([^)]*?['"]src['"][^)]*\)|['"][^'"]*\/src\/[^'"]+\.ts['"])\s*\)/;
 // Test fixtures that are read as text (not imported) are fine: they exercise
 // the transpiler with real source, e.g. tests/test-fuzz-schemas.js.
 
@@ -64,9 +65,7 @@ console.log('   N-05: Portable Test Harness (built artifacts + Node globals)');
 console.log('════════════════════════════════════════════════════════════════════════════\n');
 
 test('no suite imports TypeScript from src/', () => {
-  const offenders = suiteFiles
-    .filter((f) => SRC_REQUIRE.test(fs.readFileSync(f, 'utf8')))
-    .map(rel);
+  const offenders = suiteFiles.filter((f) => SRC_REQUIRE.test(fs.readFileSync(f, 'utf8'))).map(rel);
   assert.deepEqual(offenders, [], `these files still require src/*.ts: ${offenders.join(', ')}`);
 });
 
@@ -74,7 +73,11 @@ test('suites load the shipped bundle through tests/helpers/load.js', () => {
   const loader = path.join(TESTS, 'helpers', 'load.js');
   assert.ok(fs.existsSync(loader), 'tests/helpers/load.js is missing');
   const src = fs.readFileSync(loader, 'utf8');
-  assert.match(src, /dist['"],\s*'code-lab\.js'|code-lab\.js/, 'loader must resolve dist/code-lab.js');
+  assert.match(
+    src,
+    /dist['"],\s*'code-lab\.js'|code-lab\.js/,
+    'loader must resolve dist/code-lab.js'
+  );
   assert.match(src, /assertFresh/, 'loader must refuse a stale dist/');
 });
 
@@ -91,7 +94,8 @@ test('no suite assigns globalThis.navigator directly', () => {
 
 test('every test-*.js suite is registered in run-all.js', () => {
   const runner = fs.readFileSync(path.join(TESTS, 'run-all.js'), 'utf8');
-  const suites = fs.readdirSync(TESTS)
+  const suites = fs
+    .readdirSync(TESTS)
     .filter((name) => /^test-.*\.js$/.test(name))
     .map((name) => `tests/${name}`);
   const missing = suites.filter((suite) => !runner.includes(`'${suite}'`));

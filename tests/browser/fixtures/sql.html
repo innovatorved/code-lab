@@ -6,9 +6,20 @@
     <title>code-lab standalone SQL playground test</title>
     <link rel="stylesheet" href="/dist/code-lab-sql.css" />
     <style>
-      body { margin: 20px; font-family: system-ui, sans-serif; background: #0d1117; color: #f0f6fc; }
-      .schema-pills { display: flex; gap: 8px; margin-bottom: 10px; }
-      .after-controls { margin-top: 12px; }
+      body {
+        margin: 20px;
+        font-family: system-ui, sans-serif;
+        background: #0d1117;
+        color: #f0f6fc;
+      }
+      .schema-pills {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .after-controls {
+        margin-top: 12px;
+      }
     </style>
   </head>
   <body>
@@ -52,19 +63,16 @@
         ]
       };
 
-      const editor = window.CodeLabSql.createSqlEditor(
-        document.getElementById('sql-playground'),
-        {
-          mode: 'playground',
-          dialect: 'postgres',
-          schema,
-          value: 'SELECT id FROM customers;\nSELECT count(*) FROM orders;',
-          onRun(payload) {
-            window.__sqlRuns.push(payload);
-            document.getElementById('run-log').textContent = payload.effectiveSql;
-          }
+      const editor = window.CodeLabSql.createSqlEditor(document.getElementById('sql-playground'), {
+        mode: 'playground',
+        dialect: 'postgres',
+        schema,
+        value: 'SELECT id FROM customers;\nSELECT count(*) FROM orders;',
+        onRun(payload) {
+          window.__sqlRuns.push(payload);
+          document.getElementById('run-log').textContent = payload.effectiveSql;
         }
-      );
+      });
 
       document.getElementById('pill-total-cents').addEventListener('click', () => {
         editor.insertAtCursor('total_cents');

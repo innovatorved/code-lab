@@ -70,7 +70,7 @@ function makeContainer(id = 'p1-test-root') {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   // ── P1-14: mock-dom single-quote attribute selector ────────────────────────
-  await test('P1-14 mock-dom matches single-quoted attribute selectors [data-x=\'val\']', () => {
+  await test("P1-14 mock-dom matches single-quoted attribute selectors [data-x='val']", () => {
     const rootEl = makeContainer('p1-14-root');
     rootEl.innerHTML = `<button data-action='run-query' data-dialect="postgres">Run</button>`;
     const hit = rootEl.querySelector("[data-action='run-query']");
@@ -97,7 +97,11 @@ function makeContainer(id = 'p1-test-root') {
     wb._renderDrawerBody();
     const iframe = el.querySelector('.codelab-response-iframe');
     assert.ok(iframe, 'Expected .codelab-response-iframe to render');
-    assert.equal(iframe.getAttribute('sandbox'), '', 'Response preview iframe must have opaque sandbox=""');
+    assert.equal(
+      iframe.getAttribute('sandbox'),
+      '',
+      'Response preview iframe must have opaque sandbox=""'
+    );
     wb.destroy();
   });
 
@@ -122,7 +126,9 @@ function makeContainer(id = 'p1-test-root') {
             uri,
             language: lang,
             getValue: () => current,
-            setValue: (next) => { current = next; },
+            setValue: (next) => {
+              current = next;
+            },
             onDidChangeContent: () => ({ dispose() {} }),
             dispose: () => {
               modelRegistry.delete(key);
@@ -140,13 +146,23 @@ function makeContainer(id = 'p1-test-root') {
     try {
       const c1 = makeContainer('p1-4-a');
       const c2 = makeContainer('p1-4-b');
-      const wb1 = new CodeLabWorkbench(c1, { id: 'shared-lab', files: { 'index.js': 'const a = 1;' } });
-      const wb2 = new CodeLabWorkbench(c2, { id: 'shared-lab', files: { 'index.js': 'const b = 2;' } });
+      const wb1 = new CodeLabWorkbench(c1, {
+        id: 'shared-lab',
+        files: { 'index.js': 'const a = 1;' }
+      });
+      const wb2 = new CodeLabWorkbench(c2, {
+        id: 'shared-lab',
+        files: { 'index.js': 'const b = 2;' }
+      });
       wb1.monaco = fakeMonaco;
       wb2.monaco = fakeMonaco;
       const m1 = wb1._getOrCreateModel('index.js');
       const m2 = wb2._getOrCreateModel('index.js');
-      assert.notEqual(m1.uri.toString(), m2.uri.toString(), 'Model URIs must be isolated per workbench instance');
+      assert.notEqual(
+        m1.uri.toString(),
+        m2.uri.toString(),
+        'Model URIs must be isolated per workbench instance'
+      );
       assert.equal(m1.getValue(), 'const a = 1;');
       assert.equal(m2.getValue(), 'const b = 2;');
 
@@ -180,7 +196,11 @@ function makeContainer(id = 'p1-test-root') {
       vfs
     });
     assert.equal(res.ok, true);
-    assert.deepEqual(vfs._listOpenFds(), [], 'Leaked FDs opened during a run must be closed automatically');
+    assert.deepEqual(
+      vfs._listOpenFds(),
+      [],
+      'Leaked FDs opened during a run must be closed automatically'
+    );
   });
 
   // ── P1-2: Diff editor synchronization ──────────────────────────────────────
@@ -192,7 +212,9 @@ function makeContainer(id = 'p1-test-root') {
       solutionFiles: { 'app.js': 'const v = 42;\n' },
       steps: [{ id: 's1', title: 'Step 1', instructions: 'Set v = 42' }]
     });
-    const DiffCls = CodeLab.CodeLabWorkbenchComponents && CodeLab.CodeLabWorkbenchComponents.CodeLabDiffEditorManager;
+    const DiffCls =
+      CodeLab.CodeLabWorkbenchComponents &&
+      CodeLab.CodeLabWorkbenchComponents.CodeLabDiffEditorManager;
     assert.ok(DiffCls, 'Expected CodeLabDiffEditorManager to be exposed');
     const mgr = new DiffCls(wb);
     mgr.syncFileToWorkbench('app.js', 'const v = 99;\n');
@@ -216,11 +238,19 @@ function makeContainer(id = 'p1-test-root') {
     assert.equal(wb.files['main.js'], 'let x = 2;\n');
     assert.ok(wb._saveDebounceTimer, 'Expected debounce timer to be scheduled on keystroke input');
     wb.flushState();
-    assert.equal(wb._saveDebounceTimer, null, 'flushState() must clear pending timer and write synchronously');
+    assert.equal(
+      wb._saveDebounceTimer,
+      null,
+      'flushState() must clear pending timer and write synchronously'
+    );
     const stored = JSON.parse(localStorageStore.get(wb._storageKey()));
     assert.equal(stored.customFiles['sandbox:js']['main.js'], 'let x = 2;\n');
     const mirror = JSON.parse(localStorageStore.get('sd_codelab_p1-5-save'));
-    assert.equal(mirror.customFiles, undefined, 'Compact sd_codelab_ mirror must not duplicate full file contents');
+    assert.equal(
+      mirror.customFiles,
+      undefined,
+      'Compact sd_codelab_ mirror must not duplicate full file contents'
+    );
     wb.destroy();
   });
 
@@ -232,8 +262,24 @@ function makeContainer(id = 'p1-test-root') {
       files: { 'index.js': 'console.log(1);\n' }
     });
     wb.lastHttpTrace = [
-      { id: '1', method: 'GET', url: '/users', port: 3000, status: 200, durationMs: 4.2, size: 120 },
-      { id: '2', method: 'POST', url: '/orders', port: 3000, status: 201, durationMs: 8.1, size: 64 }
+      {
+        id: '1',
+        method: 'GET',
+        url: '/users',
+        port: 3000,
+        status: 200,
+        durationMs: 4.2,
+        size: 120
+      },
+      {
+        id: '2',
+        method: 'POST',
+        url: '/orders',
+        port: 3000,
+        status: 201,
+        durationMs: 8.1,
+        size: 64
+      }
     ];
     wb.drawerTab = 'network';
     wb._renderDrawerBody();
@@ -242,7 +288,11 @@ function makeContainer(id = 'p1-test-root') {
     searchBefore.value = '/orders';
     searchBefore.dispatchEvent(new DOMEvent('input', { bubbles: true }));
     const searchAfter = el.querySelector('#cl-net-search');
-    assert.equal(searchAfter, searchBefore, '#cl-net-search DOM node must be preserved across input events');
+    assert.equal(
+      searchAfter,
+      searchBefore,
+      '#cl-net-search DOM node must be preserved across input events'
+    );
     const tbody = el.querySelector('#cl-net-tbody');
     assert.ok(tbody.innerHTML.includes('/orders'));
     assert.ok(!tbody.innerHTML.includes('/users'));
@@ -255,28 +305,46 @@ function makeContainer(id = 'p1-test-root') {
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     shell.vfs.mkdirSync('/workspace/pub', { recursive: true });
     shell.vfs.writeFileSync('/workspace/pub/logo.png', pngBytes);
-    shell.vfs.writeFileSync('/workspace/pub/index.html', '<!doctype html><html><head></head><body>Hi</body></html>');
-    shell.vfs.writeFileSync('/workspace/package.json', JSON.stringify({
-      dependencies: { 'evil</script><script>alert(1)//': '1.0.0' }
-    }));
+    shell.vfs.writeFileSync(
+      '/workspace/pub/index.html',
+      '<!doctype html><html><head></head><body>Hi</body></html>'
+    );
+    shell.vfs.writeFileSync(
+      '/workspace/package.json',
+      JSON.stringify({
+        dependencies: { 'evil</script><script>alert(1)//': '1.0.0' }
+      })
+    );
     const serveRes = await shell.execute('serve /workspace/pub --port 4173');
     assert.equal(serveRes.exitCode, 0, serveRes.stderr);
 
     const imgRes = await shell.portTable.dispatchRequest('http://localhost:4173/logo.png');
     assert.equal(imgRes.status, 200);
     const gotBytes = new Uint8Array(await imgRes.arrayBuffer());
-    assert.deepEqual(Array.from(gotBytes), Array.from(pngBytes), 'Binary image bytes must not be UTF-8 mangled');
+    assert.deepEqual(
+      Array.from(gotBytes),
+      Array.from(pngBytes),
+      'Binary image bytes must not be UTF-8 mangled'
+    );
 
     const htmlRes = await shell.portTable.dispatchRequest('http://localhost:4173/index.html');
-    const htmlStr = typeof htmlRes.text === 'function' ? await htmlRes.text() : String(htmlRes.body);
-    assert.ok(!htmlStr.includes('</script><script>alert(1)'), 'Importmap JSON must escape </script> sequences');
+    const htmlStr =
+      typeof htmlRes.text === 'function' ? await htmlRes.text() : String(htmlRes.body);
+    assert.ok(
+      !htmlStr.includes('</script><script>alert(1)'),
+      'Importmap JSON must escape </script> sequences'
+    );
   });
 
   // ── P1-8: Honest pip error when Python toolchain absent ────────────────────
   await test('P1-8 pip install returns non-zero diagnostic when Python runtime is not registered', async () => {
     const shell = shellMod.createPosixShell({ files: {} });
     const res = await shell.execute('pip install requests');
-    assert.notEqual(res.exitCode, 0, 'pip install must fail honestly when Python extension is not loaded');
+    assert.notEqual(
+      res.exitCode,
+      0,
+      'pip install must fail honestly when Python extension is not loaded'
+    );
     assert.ok(/Python.*not enabled/i.test(res.stderr), `Unexpected stderr: ${res.stderr}`);
   });
 
@@ -306,8 +374,12 @@ function makeContainer(id = 'p1-test-root') {
     if (typeof wb._cppLintHandler === 'function') {
       wb._cppLintHandler('main.cpp', wb.files['main.cpp']);
     }
-    const diags = wb.getDiagnostics().filter(d => d.file === 'main.cpp');
-    assert.equal(diags.length, 0, `Expected 0 false-positive brace errors, got: ${JSON.stringify(diags)}`);
+    const diags = wb.getDiagnostics().filter((d) => d.file === 'main.cpp');
+    assert.equal(
+      diags.length,
+      0,
+      `Expected 0 false-positive brace errors, got: ${JSON.stringify(diags)}`
+    );
     wb.destroy();
   });
 
@@ -322,16 +394,13 @@ function makeContainer(id = 'p1-test-root') {
         `
       }
     });
-    const pipeRes = await shell.execute('cd /workspace/sub && echo "world" | GREETING=hi node echo-stdin.js');
+    const pipeRes = await shell.execute(
+      'cd /workspace/sub && echo "world" | GREETING=hi node echo-stdin.js'
+    );
     assert.equal(pipeRes.exitCode, 0, pipeRes.stderr);
     assert.equal(pipeRes.stdout.trim(), '/workspace/sub|hi|world');
 
-    const heredocRes = await shell.execute([
-      'cat <<EOF',
-      'alpha',
-      'beta',
-      'EOF'
-    ].join('\n'));
+    const heredocRes = await shell.execute(['cat <<EOF', 'alpha', 'beta', 'EOF'].join('\n'));
     assert.equal(heredocRes.exitCode, 0);
     assert.equal(heredocRes.stdout.trim(), 'alpha\nbeta');
 
@@ -416,15 +485,28 @@ function makeContainer(id = 'p1-test-root') {
 
     const pendingOnDestroy = pty.readLine('> ');
     pty.destroy();
-    assert.equal(await pendingOnDestroy, null, 'destroy() must resolve pending readLine() with null');
+    assert.equal(
+      await pendingOnDestroy,
+      null,
+      'destroy() must resolve pending readLine() with null'
+    );
   });
 
   // ── P2-4, P2-5, P2-6: Markdown task VFS sync, CSS [data-cl-theme], Binary/Large file guard
   await test('P2-4..6 Markdown task checkbox syncs VFS, binary/huge files show safe guard, and CSS has [data-cl-theme] rules', () => {
     const cssText = fs.readFileSync(path.join(ROOT, 'dist', 'code-lab.css'), 'utf8');
-    assert.ok(cssText.includes('[data-cl-theme="light"]'), 'dist/code-lab.css must style [data-cl-theme="light"]');
-    assert.ok(cssText.includes('[data-cl-theme="high-contrast"]'), 'dist/code-lab.css must style [data-cl-theme="high-contrast"]');
-    assert.ok(cssText.includes('.codelab-preview-console__bar'), 'dist/code-lab.css must define .codelab-preview-console__bar');
+    assert.ok(
+      cssText.includes('[data-cl-theme="light"]'),
+      'dist/code-lab.css must style [data-cl-theme="light"]'
+    );
+    assert.ok(
+      cssText.includes('[data-cl-theme="high-contrast"]'),
+      'dist/code-lab.css must style [data-cl-theme="high-contrast"]'
+    );
+    assert.ok(
+      cssText.includes('.codelab-preview-console__bar'),
+      'dist/code-lab.css must define .codelab-preview-console__bar'
+    );
 
     const el = makeContainer('p2-guard-root');
     const wb = new CodeLabWorkbench(el, {
@@ -436,14 +518,24 @@ function makeContainer(id = 'p1-test-root') {
       }
     });
     wb._toggleMarkdownTask('README.md', 0, true);
-    assert.ok(wb.shell.vfs.readFileSync('/workspace/README.md', 'utf8').includes('- [x] Ship modular architecture'));
+    assert.ok(
+      wb.shell.vfs
+        .readFileSync('/workspace/README.md', 'utf8')
+        .includes('- [x] Ship modular architecture')
+    );
 
     wb.openFile('image.bin');
     const emptyEl = el.querySelector('#cl-empty-editor');
-    assert.ok(emptyEl.innerHTML.includes('Binary file'), 'Binary file must display non-blocking binary guard');
+    assert.ok(
+      emptyEl.innerHTML.includes('Binary file'),
+      'Binary file must display non-blocking binary guard'
+    );
 
     wb.openFile('huge.log');
-    assert.ok(emptyEl.innerHTML.includes('Open File Anyway'), 'Huge file must display guard with Open File Anyway button');
+    assert.ok(
+      emptyEl.innerHTML.includes('Open File Anyway'),
+      'Huge file must display guard with Open File Anyway button'
+    );
     wb.destroy();
   });
 

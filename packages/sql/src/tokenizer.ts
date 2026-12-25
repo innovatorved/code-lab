@@ -1,3 +1,4 @@
+import { escapeHtml } from '@code-lab/core';
 import type { SqlDiagnostic, SqlDialect } from './types';
 
 export type SqlTokenType =
@@ -23,61 +24,360 @@ export interface SqlToken {
 }
 
 const COMMON_KEYWORDS = new Set([
-  'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL',
-  'TRUE', 'FALSE', 'AS', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'OUTER', 'CROSS', 'NATURAL',
-  'ON', 'USING', 'GROUP', 'BY', 'HAVING', 'WINDOW', 'QUALIFY', 'ORDER', 'ASC', 'DESC', 'NULLS',
-  'FIRST', 'LAST', 'LIMIT', 'OFFSET', 'FETCH', 'NEXT', 'ROWS', 'ONLY', 'WITH', 'RECURSIVE',
-  'UNION', 'ALL', 'INTERSECT', 'EXCEPT', 'DISTINCT', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END',
-  'INSERT', 'INTO', 'VALUES', 'DEFAULT', 'UPDATE', 'SET', 'DELETE', 'MERGE', 'CREATE', 'ALTER',
-  'DROP', 'TRUNCATE', 'TABLE', 'TEMP', 'TEMPORARY', 'IF', 'VIEW', 'MATERIALIZED', 'INDEX',
-  'UNIQUE', 'PRIMARY', 'KEY', 'FOREIGN', 'REFERENCES', 'CHECK', 'CONSTRAINT', 'CASCADE',
-  'RESTRICT', 'ADD', 'COLUMN', 'RENAME', 'TO', 'TRIGGER', 'BEFORE', 'AFTER', 'INSTEAD', 'OF',
-  'EACH', 'ROW', 'FOR', 'BEGIN', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'TRANSACTION',
-  'EXPLAIN', 'QUERY', 'PLAN', 'OVER', 'PARTITION', 'RANGE', 'GROUPS', 'UNBOUNDED', 'PRECEDING',
-  'FOLLOWING', 'CURRENT', 'EXCLUDE', 'TIES', 'OTHERS', 'NO', 'ACTION', 'CONFLICT', 'DO', 'NOTHING',
-  'REPLACE', 'ABORT', 'FAIL', 'IGNORE', 'CAST', 'COLLATE', 'ESCAPE', 'ANY', 'SOME'
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'AND',
+  'OR',
+  'NOT',
+  'IN',
+  'EXISTS',
+  'BETWEEN',
+  'LIKE',
+  'IS',
+  'NULL',
+  'TRUE',
+  'FALSE',
+  'AS',
+  'JOIN',
+  'INNER',
+  'LEFT',
+  'RIGHT',
+  'FULL',
+  'OUTER',
+  'CROSS',
+  'NATURAL',
+  'ON',
+  'USING',
+  'GROUP',
+  'BY',
+  'HAVING',
+  'WINDOW',
+  'QUALIFY',
+  'ORDER',
+  'ASC',
+  'DESC',
+  'NULLS',
+  'FIRST',
+  'LAST',
+  'LIMIT',
+  'OFFSET',
+  'FETCH',
+  'NEXT',
+  'ROWS',
+  'ONLY',
+  'WITH',
+  'RECURSIVE',
+  'UNION',
+  'ALL',
+  'INTERSECT',
+  'EXCEPT',
+  'DISTINCT',
+  'CASE',
+  'WHEN',
+  'THEN',
+  'ELSE',
+  'END',
+  'INSERT',
+  'INTO',
+  'VALUES',
+  'DEFAULT',
+  'UPDATE',
+  'SET',
+  'DELETE',
+  'MERGE',
+  'CREATE',
+  'ALTER',
+  'DROP',
+  'TRUNCATE',
+  'TABLE',
+  'TEMP',
+  'TEMPORARY',
+  'IF',
+  'VIEW',
+  'MATERIALIZED',
+  'INDEX',
+  'UNIQUE',
+  'PRIMARY',
+  'KEY',
+  'FOREIGN',
+  'REFERENCES',
+  'CHECK',
+  'CONSTRAINT',
+  'CASCADE',
+  'RESTRICT',
+  'ADD',
+  'COLUMN',
+  'RENAME',
+  'TO',
+  'TRIGGER',
+  'BEFORE',
+  'AFTER',
+  'INSTEAD',
+  'OF',
+  'EACH',
+  'ROW',
+  'FOR',
+  'BEGIN',
+  'COMMIT',
+  'ROLLBACK',
+  'SAVEPOINT',
+  'RELEASE',
+  'TRANSACTION',
+  'EXPLAIN',
+  'QUERY',
+  'PLAN',
+  'OVER',
+  'PARTITION',
+  'RANGE',
+  'GROUPS',
+  'UNBOUNDED',
+  'PRECEDING',
+  'FOLLOWING',
+  'CURRENT',
+  'EXCLUDE',
+  'TIES',
+  'OTHERS',
+  'NO',
+  'ACTION',
+  'CONFLICT',
+  'DO',
+  'NOTHING',
+  'REPLACE',
+  'ABORT',
+  'FAIL',
+  'IGNORE',
+  'CAST',
+  'COLLATE',
+  'ESCAPE',
+  'ANY',
+  'SOME'
 ]);
 
 const POSTGRES_KEYWORDS = new Set([
-  'ILIKE', 'SIMILAR', 'LATERAL', 'RETURNING', 'FILTER', 'ANALYZE', 'BUFFERS', 'VERBOSE', 'COSTS',
-  'SETTINGS', 'WAL', 'SUMMARY', 'TIMING', 'FORMAT', 'CONCURRENTLY', 'GENERATED', 'ALWAYS',
-  'IDENTITY', 'OVERRIDING', 'SYSTEM', 'USER', 'VALUE', 'LOCK', 'SHARE', 'NOWAIT', 'SKIP', 'LOCKED',
-  'EXTENSION', 'SCHEMA', 'SEQUENCE', 'DOMAIN', 'TYPE', 'ENUM', 'FUNCTION', 'PROCEDURE', 'LANGUAGE',
-  'PLPGSQL', 'SQL', 'IMMUTABLE', 'STABLE', 'VOLATILE', 'PARALLEL', 'SAFE', 'TABLESAMPLE',
-  'BERNOULLI', 'UNNEST', 'ORDINALITY', 'WITHIN', 'GROUPING', 'SETS', 'CUBE', 'ROLLUP'
+  'ILIKE',
+  'SIMILAR',
+  'LATERAL',
+  'RETURNING',
+  'FILTER',
+  'ANALYZE',
+  'BUFFERS',
+  'VERBOSE',
+  'COSTS',
+  'SETTINGS',
+  'WAL',
+  'SUMMARY',
+  'TIMING',
+  'FORMAT',
+  'CONCURRENTLY',
+  'GENERATED',
+  'ALWAYS',
+  'IDENTITY',
+  'OVERRIDING',
+  'SYSTEM',
+  'USER',
+  'VALUE',
+  'LOCK',
+  'SHARE',
+  'NOWAIT',
+  'SKIP',
+  'LOCKED',
+  'EXTENSION',
+  'SCHEMA',
+  'SEQUENCE',
+  'DOMAIN',
+  'TYPE',
+  'ENUM',
+  'FUNCTION',
+  'PROCEDURE',
+  'LANGUAGE',
+  'PLPGSQL',
+  'SQL',
+  'IMMUTABLE',
+  'STABLE',
+  'VOLATILE',
+  'PARALLEL',
+  'SAFE',
+  'TABLESAMPLE',
+  'BERNOULLI',
+  'UNNEST',
+  'ORDINALITY',
+  'WITHIN',
+  'GROUPING',
+  'SETS',
+  'CUBE',
+  'ROLLUP'
 ]);
 
 const SQLITE_KEYWORDS = new Set([
-  'PRAGMA', 'WITHOUT', 'ROWID', 'STRICT', 'GLOB', 'REGEXP', 'MATCH', 'AUTOINCREMENT', 'VACUUM',
-  'ATTACH', 'DETACH', 'DATABASE', 'REINDEX', 'INDEXED', 'RETURNING', 'FILTER', 'GENERATED',
-  'ALWAYS', 'STORED', 'VIRTUAL'
+  'PRAGMA',
+  'WITHOUT',
+  'ROWID',
+  'STRICT',
+  'GLOB',
+  'REGEXP',
+  'MATCH',
+  'AUTOINCREMENT',
+  'VACUUM',
+  'ATTACH',
+  'DETACH',
+  'DATABASE',
+  'REINDEX',
+  'INDEXED',
+  'RETURNING',
+  'FILTER',
+  'GENERATED',
+  'ALWAYS',
+  'STORED',
+  'VIRTUAL'
 ]);
 
 const SQL_TYPES = new Set([
-  'INT', 'INTEGER', 'SMALLINT', 'BIGINT', 'SERIAL', 'SMALLSERIAL', 'BIGSERIAL', 'REAL', 'FLOAT',
-  'DOUBLE', 'PRECISION', 'NUMERIC', 'DECIMAL', 'MONEY', 'TEXT', 'VARCHAR', 'CHAR', 'CHARACTER',
-  'VARYING', 'BPCHAR', 'BYTEA', 'BLOB', 'BOOLEAN', 'BOOL', 'DATE', 'TIME', 'TIMETZ', 'TIMESTAMP',
-  'TIMESTAMPTZ', 'INTERVAL', 'UUID', 'JSON', 'JSONB', 'XML', 'INET', 'CIDR', 'MACADDR', 'TSVECTOR',
-  'TSQUERY', 'ARRAY', 'INT2', 'INT4', 'INT8', 'FLOAT4', 'FLOAT8', 'ANYARRAY'
+  'INT',
+  'INTEGER',
+  'SMALLINT',
+  'BIGINT',
+  'SERIAL',
+  'SMALLSERIAL',
+  'BIGSERIAL',
+  'REAL',
+  'FLOAT',
+  'DOUBLE',
+  'PRECISION',
+  'NUMERIC',
+  'DECIMAL',
+  'MONEY',
+  'TEXT',
+  'VARCHAR',
+  'CHAR',
+  'CHARACTER',
+  'VARYING',
+  'BPCHAR',
+  'BYTEA',
+  'BLOB',
+  'BOOLEAN',
+  'BOOL',
+  'DATE',
+  'TIME',
+  'TIMETZ',
+  'TIMESTAMP',
+  'TIMESTAMPTZ',
+  'INTERVAL',
+  'UUID',
+  'JSON',
+  'JSONB',
+  'XML',
+  'INET',
+  'CIDR',
+  'MACADDR',
+  'TSVECTOR',
+  'TSQUERY',
+  'ARRAY',
+  'INT2',
+  'INT4',
+  'INT8',
+  'FLOAT4',
+  'FLOAT8',
+  'ANYARRAY'
 ]);
 
 const SQL_FUNCTIONS = new Set([
-  'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE', 'NULLIF', 'GREATEST', 'LEAST', 'ABS', 'ROUND',
-  'CEIL', 'CEILING', 'FLOOR', 'MOD', 'POWER', 'SQRT', 'RANDOM', 'LENGTH', 'CHAR_LENGTH', 'LOWER',
-  'UPPER', 'TRIM', 'LTRIM', 'RTRIM', 'SUBSTR', 'SUBSTRING', 'POSITION', 'STRPOS', 'CONCAT',
-  'CONCAT_WS', 'SPLIT_PART', 'REGEXP_REPLACE', 'REGEXP_MATCHES', 'NOW', 'CURRENT_DATE',
-  'CURRENT_TIME', 'CURRENT_TIMESTAMP', 'CLOCK_TIMESTAMP', 'DATE_TRUNC', 'DATE_PART', 'EXTRACT',
-  'AGE', 'TO_CHAR', 'TO_DATE', 'TO_TIMESTAMP', 'MAKE_INTERVAL', 'STRFTIME', 'DATETIME', 'JULIANDAY',
-  'UNIXEPOCH', 'ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG',
-  'LEAD', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE', 'ARRAY_AGG', 'STRING_AGG', 'GROUP_CONCAT',
-  'BOOL_AND', 'BOOL_OR', 'JSON_AGG', 'JSONB_AGG', 'JSON_OBJECT', 'JSON_BUILD_OBJECT',
-  'JSONB_BUILD_OBJECT', 'JSON_EXTRACT', 'JSONB_EXTRACT_PATH_TEXT', 'JSONB_SET', 'JSON_EACH',
-  'JSONB_EACH', 'GENERATE_SERIES', 'PG_SLEEP', 'PG_SIZE_PRETTY', 'PG_TOTAL_RELATION_SIZE', 'IIF',
-  'PRINTF', 'TYPEOF', 'TOTAL', 'CHANGES'
+  'COUNT',
+  'SUM',
+  'AVG',
+  'MIN',
+  'MAX',
+  'COALESCE',
+  'NULLIF',
+  'GREATEST',
+  'LEAST',
+  'ABS',
+  'ROUND',
+  'CEIL',
+  'CEILING',
+  'FLOOR',
+  'MOD',
+  'POWER',
+  'SQRT',
+  'RANDOM',
+  'LENGTH',
+  'CHAR_LENGTH',
+  'LOWER',
+  'UPPER',
+  'TRIM',
+  'LTRIM',
+  'RTRIM',
+  'SUBSTR',
+  'SUBSTRING',
+  'POSITION',
+  'STRPOS',
+  'CONCAT',
+  'CONCAT_WS',
+  'SPLIT_PART',
+  'REGEXP_REPLACE',
+  'REGEXP_MATCHES',
+  'NOW',
+  'CURRENT_DATE',
+  'CURRENT_TIME',
+  'CURRENT_TIMESTAMP',
+  'CLOCK_TIMESTAMP',
+  'DATE_TRUNC',
+  'DATE_PART',
+  'EXTRACT',
+  'AGE',
+  'TO_CHAR',
+  'TO_DATE',
+  'TO_TIMESTAMP',
+  'MAKE_INTERVAL',
+  'STRFTIME',
+  'DATETIME',
+  'JULIANDAY',
+  'UNIXEPOCH',
+  'ROW_NUMBER',
+  'RANK',
+  'DENSE_RANK',
+  'PERCENT_RANK',
+  'CUME_DIST',
+  'NTILE',
+  'LAG',
+  'LEAD',
+  'FIRST_VALUE',
+  'LAST_VALUE',
+  'NTH_VALUE',
+  'ARRAY_AGG',
+  'STRING_AGG',
+  'GROUP_CONCAT',
+  'BOOL_AND',
+  'BOOL_OR',
+  'JSON_AGG',
+  'JSONB_AGG',
+  'JSON_OBJECT',
+  'JSON_BUILD_OBJECT',
+  'JSONB_BUILD_OBJECT',
+  'JSON_EXTRACT',
+  'JSONB_EXTRACT_PATH_TEXT',
+  'JSONB_SET',
+  'JSON_EACH',
+  'JSONB_EACH',
+  'GENERATE_SERIES',
+  'PG_SLEEP',
+  'PG_SIZE_PRETTY',
+  'PG_TOTAL_RELATION_SIZE',
+  'IIF',
+  'PRINTF',
+  'TYPEOF',
+  'TOTAL',
+  'CHANGES'
 ]);
 
-const POSTGRES_DIALECT_KEYWORDS: ReadonlySet<string> = new Set([...COMMON_KEYWORDS, ...POSTGRES_KEYWORDS]);
-const SQLITE_DIALECT_KEYWORDS: ReadonlySet<string> = new Set([...COMMON_KEYWORDS, ...SQLITE_KEYWORDS]);
+const POSTGRES_DIALECT_KEYWORDS: ReadonlySet<string> = new Set([
+  ...COMMON_KEYWORDS,
+  ...POSTGRES_KEYWORDS
+]);
+const SQLITE_DIALECT_KEYWORDS: ReadonlySet<string> = new Set([
+  ...COMMON_KEYWORDS,
+  ...SQLITE_KEYWORDS
+]);
 
 export function getDialectKeywords(dialect: SqlDialect): ReadonlySet<string> {
   return dialect === 'postgres' ? POSTGRES_DIALECT_KEYWORDS : SQLITE_DIALECT_KEYWORDS;
@@ -203,9 +503,9 @@ export function tokenizeSql(sql: string, dialect: SqlDialect = 'postgres'): SqlT
     }
 
     // 7. Single-quoted string (or Postgres E'...' / SQLite X'...' hex literal)
-    if (ch === '\'' || ((ch === 'E' || ch === 'e' || ch === 'X' || ch === 'x') && next === '\'')) {
+    if (ch === "'" || ((ch === 'E' || ch === 'e' || ch === 'X' || ch === 'x') && next === "'")) {
       const start = i;
-      const hasPrefix = ch !== '\'';
+      const hasPrefix = ch !== "'";
       const isEscaped = ch === 'E' || ch === 'e';
       i += hasPrefix ? 2 : 1;
       while (i < len) {
@@ -213,8 +513,8 @@ export function tokenizeSql(sql: string, dialect: SqlDialect = 'postgres'): SqlT
           i += 2;
           continue;
         }
-        if (sql[i] === '\'') {
-          if (sql[i + 1] === '\'') {
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
             i += 2;
             continue;
           }
@@ -278,10 +578,21 @@ export function tokenizeSql(sql: string, dialect: SqlDialect = 'postgres'): SqlT
     }
     const two = sql.slice(i, i + 2);
     if (
-      two === '->' || two === '#>' || two === '@>' || two === '<@' ||
-      two === '?|' || two === '?&' || two === '||' || two === '<>' ||
-      two === '!=' || two === '<=' || two === '>=' || two === '~*' ||
-      two === '!~' || two === '<<' || two === '>>'
+      two === '->' ||
+      two === '#>' ||
+      two === '@>' ||
+      two === '<@' ||
+      two === '?|' ||
+      two === '?&' ||
+      two === '||' ||
+      two === '<>' ||
+      two === '!=' ||
+      two === '<=' ||
+      two === '>=' ||
+      two === '~*' ||
+      two === '!~' ||
+      two === '<<' ||
+      two === '>>'
     ) {
       tokens.push({ type: 'operator', value: two, start: i, end: i + 2 });
       i += 2;
@@ -343,11 +654,7 @@ export function tokenizeSql(sql: string, dialect: SqlDialect = 'postgres'): SqlT
 }
 
 export function escapeSqlHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return escapeHtml(raw);
 }
 
 function tokenCssClass(type: SqlTokenType): string | null {
@@ -380,24 +687,34 @@ interface NormalizedDiagRange {
   readonly from: number;
   readonly to: number;
   readonly severity: 'error' | 'warning' | 'info';
-  readonly message: string;
+  readonly escapedMessage: string;
+  readonly order: number;
 }
 
-function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): NormalizedDiagRange[] {
-  if (diagnostics.length === 0) return [];
+export function computeLineStarts(sql: string): number[] {
   const lineStarts: number[] = [0];
   for (let i = 0; i < sql.length; i++) {
-    if (sql[i] === '\n') lineStarts.push(i + 1);
+    if (sql.charCodeAt(i) === 10) lineStarts.push(i + 1);
   }
+  return lineStarts;
+}
+
+function resolveDiagRanges(
+  sql: string,
+  diagnostics: readonly SqlDiagnostic[],
+  providedLineStarts?: readonly number[]
+): NormalizedDiagRange[] {
+  if (diagnostics.length === 0) return [];
+  const lineStarts = providedLineStarts ?? computeLineStarts(sql);
   const ranges: NormalizedDiagRange[] = [];
-  for (const d of diagnostics) {
+  for (let idx = 0; idx < diagnostics.length; idx++) {
+    const d = diagnostics[idx];
     let from = d.fromOffset;
     let to = d.toOffset;
     if (from === undefined && d.line !== undefined && d.line >= 1) {
       const lineIdx = Math.min(d.line - 1, lineStarts.length - 1);
       const lineStart = lineStarts[lineIdx];
-      const nextNewline = sql.indexOf('\n', lineStart);
-      const lineEnd = nextNewline === -1 ? sql.length : nextNewline;
+      const lineEnd = lineIdx + 1 < lineStarts.length ? lineStarts[lineIdx + 1] - 1 : sql.length;
       if (d.column !== undefined && d.column >= 1) {
         from = Math.min(lineStart + d.column - 1, lineEnd);
         let tokEnd = from;
@@ -416,7 +733,8 @@ function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): 
           from: safeFrom,
           to: safeTo,
           severity: d.severity,
-          message: d.message
+          escapedMessage: escapeSqlHtml(d.message),
+          order: idx
         });
       }
     }
@@ -424,30 +742,91 @@ function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): 
   return ranges;
 }
 
-export function highlightSql(
+function heapPush(heap: NormalizedDiagRange[], item: NormalizedDiagRange): void {
+  heap.push(item);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if (heap[parent].order <= heap[i].order) break;
+    const tmp = heap[parent];
+    heap[parent] = heap[i];
+    heap[i] = tmp;
+    i = parent;
+  }
+}
+
+function heapPop(heap: NormalizedDiagRange[]): void {
+  const last = heap.pop();
+  if (!last || heap.length === 0) return;
+  heap[0] = last;
+  let i = 0;
+  const len = heap.length;
+  while (true) {
+    const left = (i << 1) + 1;
+    const right = left + 1;
+    let smallest = i;
+    if (left < len && heap[left].order < heap[smallest].order) smallest = left;
+    if (right < len && heap[right].order < heap[smallest].order) smallest = right;
+    if (smallest === i) break;
+    const tmp = heap[i];
+    heap[i] = heap[smallest];
+    heap[smallest] = tmp;
+    i = smallest;
+  }
+}
+
+export function highlightSqlFromTokens(
   sql: string,
-  dialect: SqlDialect = 'postgres',
-  diagnostics: readonly SqlDiagnostic[] = []
+  tokens: readonly SqlToken[],
+  diagnostics: readonly SqlDiagnostic[] = [],
+  lineStarts?: readonly number[]
 ): string {
-  const tokens = tokenizeSql(sql, dialect);
-  const diagRanges = resolveDiagRanges(sql, diagnostics);
+  const diagRanges = resolveDiagRanges(sql, diagnostics, lineStarts);
   const parts: string[] = [];
 
-  for (const tok of tokens) {
-    const cls = tokenCssClass(tok.type);
-    const overlapping = diagRanges.find((r) => tok.start < r.to && tok.end > r.from);
-    const escaped = escapeSqlHtml(tok.value);
-    let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
-    if (overlapping && tok.type !== 'whitespace') {
-      const diagCls =
-        overlapping.severity === 'error'
-          ? 'cl-sql-diag-error'
-          : overlapping.severity === 'warning'
-            ? 'cl-sql-diag-warning'
-            : 'cl-sql-diag-info';
-      rendered = `<span class="${diagCls}" title="${escapeSqlHtml(overlapping.message)}">${rendered}</span>`;
+  if (diagRanges.length === 0) {
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const cls = tokenCssClass(tok.type);
+      const escaped = escapeSqlHtml(tok.value);
+      parts.push(cls ? `<span class="${cls}">${escaped}</span>` : escaped);
     }
-    parts.push(rendered);
+  } else {
+    // Sort by range start ascending (tie-break by original order) and sweep with a min-heap
+    // keyed by original order to preserve exact first-match diagnostic precedence in O(T + D log D).
+    diagRanges.sort((a, b) => a.from - b.from || a.order - b.order);
+    const activeHeap: NormalizedDiagRange[] = [];
+    let diagIdx = 0;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const cls = tokenCssClass(tok.type);
+      const escaped = escapeSqlHtml(tok.value);
+      let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
+
+      if (tok.type !== 'whitespace') {
+        while (diagIdx < diagRanges.length && diagRanges[diagIdx].from < tok.end) {
+          const candidate = diagRanges[diagIdx++];
+          if (candidate.to > tok.start) {
+            heapPush(activeHeap, candidate);
+          }
+        }
+        while (activeHeap.length > 0 && activeHeap[0].to <= tok.start) {
+          heapPop(activeHeap);
+        }
+        const overlapping = activeHeap.length > 0 ? activeHeap[0] : undefined;
+        if (overlapping) {
+          const diagCls =
+            overlapping.severity === 'error'
+              ? 'cl-sql-diag-error'
+              : overlapping.severity === 'warning'
+                ? 'cl-sql-diag-warning'
+                : 'cl-sql-diag-info';
+          rendered = `<span class="${diagCls}" title="${overlapping.escapedMessage}">${rendered}</span>`;
+        }
+      }
+      parts.push(rendered);
+    }
   }
 
   // Trailing newline keeps `<pre>` height matched with `<textarea>` when sql ends with `\n`
@@ -455,4 +834,12 @@ export function highlightSql(
     parts.push(' ');
   }
   return parts.join('');
+}
+
+export function highlightSql(
+  sql: string,
+  dialect: SqlDialect = 'postgres',
+  diagnostics: readonly SqlDiagnostic[] = []
+): string {
+  return highlightSqlFromTokens(sql, tokenizeSql(sql, dialect), diagnostics);
 }

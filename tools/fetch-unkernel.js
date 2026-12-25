@@ -25,7 +25,8 @@ const zlib = require('node:zlib');
 
 const UNKERNEL_VERSION = '0.3.0-261202-b033dc7';
 const TARBALL_URL = `https://registry.npmjs.org/unkernel/-/unkernel-${UNKERNEL_VERSION}.tgz`;
-const TARBALL_INTEGRITY = 'sha512-j09cYr6iNkv9sNRKbfXKmZx1JFe2E8VY4rOPB8pMw1zOg/vAIl6Mm51CRRfqr+xyhFYkZ8x6CuEvJQmzO9kfaw==';
+const TARBALL_INTEGRITY =
+  'sha512-j09cYr6iNkv9sNRKbfXKmZx1JFe2E8VY4rOPB8pMw1zOg/vAIl6Mm51CRRfqr+xyhFYkZ8x6CuEvJQmzO9kfaw==';
 const DISTROS = {
   alpine: {
     url: `https://github.com/pithings/unkernel/releases/download/v${UNKERNEL_VERSION}/alpine.erofs`,
@@ -98,7 +99,11 @@ function* readTar(buf) {
   while (off + 512 <= buf.length) {
     const header = buf.subarray(off, off + 512);
     if (header.every((b) => b === 0)) return;
-    const field = (start, len) => header.subarray(start, start + len).toString('utf8').replace(/\0.*$/s, '');
+    const field = (start, len) =>
+      header
+        .subarray(start, start + len)
+        .toString('utf8')
+        .replace(/\0.*$/s, '');
     const prefix = field(345, 155);
     const name = prefix ? `${prefix}/${field(0, 100)}` : field(0, 100);
     const size = parseInt(field(124, 12).trim() || '0', 8);
@@ -135,18 +140,26 @@ async function main() {
     return;
   }
   const outDir = resolveOutDir(args.out);
-  const distro = Object.prototype.hasOwnProperty.call(DISTROS, args.distro) ? DISTROS[args.distro] : null;
-  if (!distro) throw new Error(`Unsupported distro "${args.distro}" (supported: ${Object.keys(DISTROS).join(', ')})`);
+  const distro = Object.prototype.hasOwnProperty.call(DISTROS, args.distro)
+    ? DISTROS[args.distro]
+    : null;
+  if (!distro)
+    throw new Error(
+      `Unsupported distro "${args.distro}" (supported: ${Object.keys(DISTROS).join(', ')})`
+    );
 
   const distroTarget = path.join(outDir, distro.file);
   if (isFresh(distroTarget, distro.sha256)) {
     console.log(`✓ ${path.relative(process.cwd(), distroTarget)} already verified`);
   } else {
     const img = await download(distro.url);
-    if (img.length !== distro.size) throw new Error(`${distro.file}: expected ${distro.size} bytes, got ${img.length}`);
+    if (img.length !== distro.size)
+      throw new Error(`${distro.file}: expected ${distro.size} bytes, got ${img.length}`);
     verifySha256(img, distro.sha256, distro.file);
     writeFileAtomic(distroTarget, img);
-    console.log(`✓ ${path.relative(process.cwd(), distroTarget)} (${(img.length / 1048576).toFixed(2)} MiB, sha256 verified)`);
+    console.log(
+      `✓ ${path.relative(process.cwd(), distroTarget)} (${(img.length / 1048576).toFixed(2)} MiB, sha256 verified)`
+    );
   }
 
   if (args.sdk) {
@@ -161,8 +174,11 @@ async function main() {
       writeFileAtomic(path.join(sdkDir, rel), entry.data);
       count++;
     }
-    if (count !== SDK_FILES.size) throw new Error(`unkernel tarball: expected ${SDK_FILES.size} files, found ${count}`);
-    console.log(`✓ ${path.relative(process.cwd(), sdkDir)}/ unkernel@${UNKERNEL_VERSION} SDK (sha512 verified)`);
+    if (count !== SDK_FILES.size)
+      throw new Error(`unkernel tarball: expected ${SDK_FILES.size} files, found ${count}`);
+    console.log(
+      `✓ ${path.relative(process.cwd(), sdkDir)}/ unkernel@${UNKERNEL_VERSION} SDK (sha512 verified)`
+    );
   }
 }
 

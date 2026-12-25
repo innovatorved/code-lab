@@ -9,11 +9,7 @@ export interface MockCommit {
 }
 
 export type CloneMockMode =
-  | 'happy'
-  | 'rate-limit-fallback'
-  | 'not-found'
-  | 'server-error'
-  | 'mid-blob-abort';
+  'happy' | 'rate-limit-fallback' | 'not-found' | 'server-error' | 'mid-blob-abort';
 
 export interface GitHubRepoFixture {
   defaultBranch?: string;
@@ -50,11 +46,7 @@ export interface GitHubMockController {
 export const HAPPY_PATH_FILES: Record<string, string> = {
   'README.md': '# Acme Demo Repo\n\nCloned deterministically in E2E.\n',
   'package.json':
-    JSON.stringify(
-      { name: 'acme-demo', version: '1.0.0', main: 'src/index.ts' },
-      null,
-      2
-    ) + '\n',
+    JSON.stringify({ name: 'acme-demo', version: '1.0.0', main: 'src/index.ts' }, null, 2) + '\n',
   'src/index.ts': 'import { add } from "./utils";\nconsole.log("sum =", add(2, 3));\n',
   'src/utils.ts': 'export function add(a: number, b: number): number {\n  return a + b;\n}\n'
 };
@@ -370,7 +362,10 @@ export async function installGitHubMock(
     }
 
     // Recursive git tree: /repos/{owner}/{repo}/git/trees/{branch}?recursive=1
-    if (subPath === `git/trees/${encodeURIComponent(cfg.branch)}` || subPath === `git/trees/${cfg.branch}`) {
+    if (
+      subPath === `git/trees/${encodeURIComponent(cfg.branch)}` ||
+      subPath === `git/trees/${cfg.branch}`
+    ) {
       resetRepoCloneProgress(cfg);
       const tree = Object.entries(cfg.files).map(([filePath, content]) => ({
         path: filePath,
@@ -430,11 +425,19 @@ export async function installGitHubMock(
     const cfg = resolveRepo(reqOwner, reqRepo);
     if (!cfg || cfg.mode === 'not-found') {
       requests.push({ url: urlObj.href, host: 'data.jsdelivr.com', status: 404 });
-      return route.fulfill({ status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' });
+      return route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: '{"message":"Not Found"}'
+      });
     }
     if (cfg.mode === 'server-error') {
       requests.push({ url: urlObj.href, host: 'data.jsdelivr.com', status: 500 });
-      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"Server Error"}' });
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: '{"message":"Server Error"}'
+      });
     }
 
     if (decodeURIComponent(reqBranch) === cfg.branch) {
@@ -477,14 +480,23 @@ export async function installGitHubMock(
       return route.fulfill({ status: 500, contentType: 'text/plain', body: '500: Error' });
     }
     if (cfg.mode === 'rate-limit-fallback' && cfg.rateLimitRaw) {
-      requests.push({ url: urlObj.href, host: 'raw.githubusercontent.com', status: cfg.rateStatus });
-      return route.fulfill({ status: cfg.rateStatus, contentType: 'text/plain', body: 'Too Many Requests' });
+      requests.push({
+        url: urlObj.href,
+        host: 'raw.githubusercontent.com',
+        status: cfg.rateStatus
+      });
+      return route.fulfill({
+        status: cfg.rateStatus,
+        contentType: 'text/plain',
+        body: 'Too Many Requests'
+      });
     }
 
     if (decodeURIComponent(reqBranch) === cfg.branch) {
       const relPath = decodeRepoPath(restPath);
       if (Object.prototype.hasOwnProperty.call(cfg.files, relPath)) {
-        if (await maybeDelayOrAbortBlob(cfg, route, urlObj.href, 'raw.githubusercontent.com')) return;
+        if (await maybeDelayOrAbortBlob(cfg, route, urlObj.href, 'raw.githubusercontent.com'))
+          return;
         requests.push({ url: urlObj.href, host: 'raw.githubusercontent.com', status: 200 });
         return route.fulfill({
           status: 200,

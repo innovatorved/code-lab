@@ -58,7 +58,11 @@ if (implPath && fs.existsSync(implPath)) {
       totalIndividualTests += numTests;
       passedIndividualTests += numPassed;
 
-      const testOk = testRes.exitCode === 0 && testRes.testSummary.failed === 0 && numTests > 0 && !testRes.stderr;
+      const testOk =
+        testRes.exitCode === 0 &&
+        testRes.testSummary.failed === 0 &&
+        numTests > 0 &&
+        !testRes.stderr;
       if (testOk) {
         passedTestSuites++;
       } else {
@@ -96,15 +100,17 @@ if (implPath && fs.existsSync(implPath)) {
 
       console.log(
         `${testOk && demoOk ? '✅' : '❌'} ${buildId.padEnd(28)} | ` +
-        `Tests: ${String(numPassed).padStart(2)}/${String(numTests).padStart(2)} (${testRes.durationMs.toFixed(0).padStart(4)} ms) | ` +
-        `Demo: ${demoOk ? 'OK' : 'FAIL'} (${demoRes.durationMs.toFixed(0).padStart(4)} ms) | ` +
-        `FS files: ${String(demoRes.fsSnapshot.length).padStart(2)} | ` +
-        `HTTP reqs: ${String(demoRes.httpTrace.length).padStart(3)}`
+          `Tests: ${String(numPassed).padStart(2)}/${String(numTests).padStart(2)} (${testRes.durationMs.toFixed(0).padStart(4)} ms) | ` +
+          `Demo: ${demoOk ? 'OK' : 'FAIL'} (${demoRes.durationMs.toFixed(0).padStart(4)} ms) | ` +
+          `FS files: ${String(demoRes.fsSnapshot.length).padStart(2)} | ` +
+          `HTTP reqs: ${String(demoRes.httpTrace.length).padStart(3)}`
       );
     }
 
     console.log('\n----------------------------------------------------------------');
-    console.log(`Test Suites : ${passedTestSuites}/${totalBuilds} passed (${passedIndividualTests}/${totalIndividualTests} individual tests)`);
+    console.log(
+      `Test Suites : ${passedTestSuites}/${totalBuilds} passed (${passedIndividualTests}/${totalIndividualTests} individual tests)`
+    );
     console.log(`Demos       : ${passedDemos}/${totalBuilds} passed`);
     console.log('----------------------------------------------------------------\n');
 
@@ -203,7 +209,9 @@ if (implPath && fs.existsSync(implPath)) {
   // Verify Worker source serialization
   const workerSrc = createWorkerRuntimeSource();
   assert.ok(workerSrc.includes('__initVirtualRuntime') && workerSrc.includes('onmessage'));
-  console.log(`✅ Web Worker Blob source generated cleanly (${(workerSrc.length / 1024).toFixed(1)} KB)\n`);
+  console.log(
+    `✅ Web Worker Blob source generated cleanly (${(workerSrc.length / 1024).toFixed(1)} KB)\n`
+  );
 
   console.log('================================================================');
   console.log('3. SDK & RUNTIME STRESS TESTS (FLOOD PROTECTION, STDLIB, TS)');
@@ -223,11 +231,23 @@ if (implPath && fs.existsSync(implPath)) {
     mode: 'run'
   });
   const floodElapsed = performance.now() - floodStart;
-  assert.strictEqual(floodRes.exitCode, 0, `Flood test exited with ${floodRes.exitCode}: ${floodRes.stderr}`);
+  assert.strictEqual(
+    floodRes.exitCode,
+    0,
+    `Flood test exited with ${floodRes.exitCode}: ${floodRes.stderr}`
+  );
   assert.strictEqual(floodRes.outputTruncated, true, 'Expected outputTruncated to be true');
-  assert.ok(floodRes.stdout.includes('[Output truncated: exceeded 256 KB limit]'), 'Expected truncation notice in stdout');
-  assert.ok(floodElapsed < 100, `Expected flood protection to finish in < 100ms, took ${floodElapsed.toFixed(1)}ms`);
-  console.log(`✅ Output flood protection passed (100,000 logs truncated in ${floodElapsed.toFixed(1)} ms)`);
+  assert.ok(
+    floodRes.stdout.includes('[Output truncated: exceeded 256 KB limit]'),
+    'Expected truncation notice in stdout'
+  );
+  assert.ok(
+    floodElapsed < 100,
+    `Expected flood protection to finish in < 100ms, took ${floodElapsed.toFixed(1)}ms`
+  );
+  console.log(
+    `✅ Output flood protection passed (100,000 logs truncated in ${floodElapsed.toFixed(1)} ms)`
+  );
 
   // 3.2 `node:events` EventEmitter (`on`, `once`, `off`, `emit`, `listenerCount`, `prependListener`)
   const eventsRes = await executeInVirtualRuntime({
@@ -358,7 +378,9 @@ if (implPath && fs.existsSync(implPath)) {
     mode: 'run'
   });
   assert.strictEqual(stdlibRes.exitCode, 0, `stdlib test failed: ${stdlibRes.stderr}`);
-  console.log('✅ node:util, node:url, node:querystring, node:perf_hooks, node:timers/promises passed');
+  console.log(
+    '✅ node:util, node:url, node:querystring, node:perf_hooks, node:timers/promises passed'
+  );
 
   // 3.5 `node:stream` & `node:stream/promises` (`Readable`, `Transform`, `Writable`, `pipeline`)
   const streamRes = await executeInVirtualRuntime({
@@ -392,7 +414,9 @@ if (implPath && fs.existsSync(implPath)) {
     mode: 'run'
   });
   assert.strictEqual(streamRes.exitCode, 0, `node:stream test failed: ${streamRes.stderr}`);
-  console.log('✅ node:stream & node:stream/promises (Readable, Transform, Writable, pipeline) passed');
+  console.log(
+    '✅ node:stream & node:stream/promises (Readable, Transform, Writable, pipeline) passed'
+  );
 
   // 3.6 Hardened TypeScript Transpiler (`transpileTS`) Edge Cases
   const complexTsRes = await executeInVirtualRuntime({
@@ -473,7 +497,9 @@ if (implPath && fs.existsSync(implPath)) {
     mode: 'run'
   });
   assert.strictEqual(complexTsRes.exitCode, 0, `Hardened TS test failed: ${complexTsRes.stderr}`);
-  console.log('✅ Hardened TypeScript transpiler (multi-line params, generic arrows, non-null !, abstract class, enum) passed');
+  console.log(
+    '✅ Hardened TypeScript transpiler (multi-line params, generic arrows, non-null !, abstract class, enum) passed'
+  );
 
   // 3.7 Warm Worker Pool + Instant Cancellation (`executeInWorker` + `cancelWorkerExecution`)
   {
@@ -491,7 +517,13 @@ if (implPath && fs.existsSync(implPath)) {
           // Simulate long-running job that gets cancelled
           this._timer = setTimeout(() => {
             if (this.onmessage) {
-              this.onmessage({ data: { requestId, type: 'complete', result: { ok: true, exitCode: 0, stdout: 'slow\n', stderr: '' } } });
+              this.onmessage({
+                data: {
+                  requestId,
+                  type: 'complete',
+                  result: { ok: true, exitCode: 0, stdout: 'slow\n', stderr: '' }
+                }
+              });
             }
           }, 5000);
           return;
@@ -515,16 +547,36 @@ if (implPath && fs.existsSync(implPath)) {
 
     try {
       // Run 1 & Run 2 sequentially: should reuse the SAME warm worker instance!
-      const r1 = await runtime.executeInWorker({ files: { 'a.js': 'console.log("run1");' }, entry: 'a.js' });
-      const r2 = await runtime.executeInWorker({ files: { 'b.js': 'console.log("run2");' }, entry: 'b.js' });
+      const r1 = await runtime.executeInWorker({
+        files: { 'a.js': 'console.log("run1");' },
+        entry: 'a.js'
+      });
+      const r2 = await runtime.executeInWorker({
+        files: { 'b.js': 'console.log("run2");' },
+        entry: 'b.js'
+      });
       assert.strictEqual(r1.stdout.trim(), 'run1');
       assert.strictEqual(r2.stdout.trim(), 'run2');
-      assert.strictEqual(workerCreatedCount, 1, 'Expected warm Worker to be reused across sequential runs');
-      assert.strictEqual(workerTerminatedCount, 0, 'Expected warm Worker not to be terminated on normal completion');
+      assert.strictEqual(
+        workerCreatedCount,
+        1,
+        'Expected warm Worker to be reused across sequential runs'
+      );
+      assert.strictEqual(
+        workerTerminatedCount,
+        0,
+        'Expected warm Worker not to be terminated on normal completion'
+      );
 
       // Start a slow run, then immediately trigger a new run -> first run must resolve cancelled!
-      const slowPromise = runtime.executeInWorker({ files: { 'slow.js': 'while(true){}' }, entry: 'slow.js' });
-      const fastPromise = runtime.executeInWorker({ files: { 'fast.js': 'console.log("fast-win");' }, entry: 'fast.js' });
+      const slowPromise = runtime.executeInWorker({
+        files: { 'slow.js': 'while(true){}' },
+        entry: 'slow.js'
+      });
+      const fastPromise = runtime.executeInWorker({
+        files: { 'fast.js': 'console.log("fast-win");' },
+        entry: 'fast.js'
+      });
 
       const [slowResult, fastResult] = await Promise.all([slowPromise, fastPromise]);
       assert.strictEqual(slowResult.ok, false);
@@ -532,12 +584,18 @@ if (implPath && fs.existsSync(implPath)) {
       assert.strictEqual(slowResult.error.message, 'Execution cancelled by new run');
       assert.strictEqual(fastResult.ok, true);
       assert.strictEqual(fastResult.stdout.trim(), 'fast-win');
-      assert.strictEqual(workerTerminatedCount, 1, 'Expected in-flight worker to be terminated upon cancellation');
+      assert.strictEqual(
+        workerTerminatedCount,
+        1,
+        'Expected in-flight worker to be terminated upon cancellation'
+      );
     } finally {
       delete global.Worker;
     }
   }
-  console.log('✅ Warm Worker Pool reuse & instant cancellation (executeInWorker / cancelWorkerExecution) passed');
+  console.log(
+    '✅ Warm Worker Pool reuse & instant cancellation (executeInWorker / cancelWorkerExecution) passed'
+  );
 
   console.log('\n🎉 ALL VERIFICATION & STRESS CHECKS PASSED 100%!');
 })().catch((err) => {

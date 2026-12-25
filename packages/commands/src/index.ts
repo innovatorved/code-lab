@@ -60,7 +60,7 @@ function tokenizeWhen(expr: string): WhenToken[] {
       i++;
       continue;
     }
-    if (ch === '\'' || ch === '"') {
+    if (ch === "'" || ch === '"') {
       const quote = ch;
       let val = '';
       i++;
@@ -180,7 +180,11 @@ export class ContextKeyService implements IContextKeyService {
       }
       pos++;
       const next = tokens[pos];
-      if (next && next.type === 'op' && (next.value === '==' || next.value === '!=' || next.value === '=~')) {
+      if (
+        next &&
+        next.type === 'op' &&
+        (next.value === '==' || next.value === '!=' || next.value === '=~')
+      ) {
         pos++;
         const rhsTok = tokens[pos++];
         const lhsVal = resolveScalar(tok);
@@ -195,9 +199,10 @@ export class ContextKeyService implements IContextKeyService {
           }
         }
         const rhsVal = resolveScalar(rhsTok);
-        const eq = lhsVal === undefined || rhsVal === undefined
-          ? lhsVal === rhsVal
-          : String(lhsVal) === String(rhsVal);
+        const eq =
+          lhsVal === undefined || rhsVal === undefined
+            ? lhsVal === rhsVal
+            : String(lhsVal) === String(rhsVal);
         return next.value === '==' ? eq : !eq;
       }
       return Boolean(resolveScalar(tok));
@@ -338,7 +343,14 @@ export function normalizeKeyChord(raw: string): string {
   let shift = false;
   let key = '';
   for (const p of parts) {
-    if (p === 'mod' || p === 'cmd' || p === 'meta' || p === 'ctrl' || p === 'control' || p === 'cmdorctrl') {
+    if (
+      p === 'mod' ||
+      p === 'cmd' ||
+      p === 'meta' ||
+      p === 'ctrl' ||
+      p === 'control' ||
+      p === 'cmdorctrl'
+    ) {
       mod = true;
     } else if (p === 'alt' || p === 'option' || p === 'opt') {
       alt = true;

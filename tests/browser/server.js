@@ -229,8 +229,16 @@ function serveCloudIdeIndex(reqUrl, res) {
 
   let distStat = null;
   let astroStat = null;
-  try { distStat = fs.statSync(CLOUD_IDE_DIST_INDEX); } catch (_) { distStat = null; }
-  try { astroStat = fs.statSync(CLOUD_IDE_ASTRO_INDEX); } catch (_) { astroStat = null; }
+  try {
+    distStat = fs.statSync(CLOUD_IDE_DIST_INDEX);
+  } catch (_) {
+    distStat = null;
+  }
+  try {
+    astroStat = fs.statSync(CLOUD_IDE_ASTRO_INDEX);
+  } catch (_) {
+    astroStat = null;
+  }
 
   const useBuiltDist = Boolean(
     !forceAstroFallback &&
@@ -329,7 +337,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (pathname === '/cloud-ide' || pathname === '/cloud-ide/' || pathname === '/cloud-ide/index.html') {
+  if (
+    pathname === '/cloud-ide' ||
+    pathname === '/cloud-ide/' ||
+    pathname === '/cloud-ide/index.html'
+  ) {
     serveCloudIdeIndex(rawUrl, res);
     return;
   }

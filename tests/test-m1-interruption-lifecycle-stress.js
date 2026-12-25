@@ -41,7 +41,13 @@ async function test(name, fn) {
     results.failed++;
     console.log(`\x1b[31mFAIL\x1b[0m (${dur}ms)`);
     console.error(`   Error: ${err.message}`);
-    results.tests.push({ name, passed: false, durationMs: dur, error: err.message, stack: err.stack });
+    results.tests.push({
+      name,
+      passed: false,
+      durationMs: dur,
+      error: err.message,
+      stack: err.stack
+    });
   }
 }
 
@@ -52,9 +58,13 @@ function getAbortListenerCount(signal) {
     return signal.listenerCount('abort');
   }
   // Fallback for standard EventTarget via internal symbol if available
-  const kEvents = Object.getOwnPropertySymbols(signal).find(s => s.description === 'kEvents' || s.description === 'events');
+  const kEvents = Object.getOwnPropertySymbols(signal).find(
+    (s) => s.description === 'kEvents' || s.description === 'events'
+  );
   if (kEvents && signal[kEvents]) {
-    const abortEvents = signal[kEvents].get ? signal[kEvents].get('abort') : signal[kEvents]['abort'];
+    const abortEvents = signal[kEvents].get
+      ? signal[kEvents].get('abort')
+      : signal[kEvents]['abort'];
     if (!abortEvents) return 0;
     return Array.isArray(abortEvents) ? abortEvents.length : 1;
   }
@@ -88,7 +98,14 @@ function createMockDom() {
       scrollIntoView: () => {},
       scrollTop: 0,
       scrollHeight: 100,
-      getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 500, right: 800, width: 800, height: 500 }),
+      getBoundingClientRect: () => ({
+        top: 0,
+        left: 0,
+        bottom: 500,
+        right: 800,
+        width: 800,
+        height: 500
+      }),
       value: '',
       textContent: '',
       innerHTML: '',
@@ -239,7 +256,10 @@ function createMockDom() {
     const latency = abortResolveTime - abortTriggerTime;
     assert.strictEqual(res.exitCode, 130, `Expected exitCode 130, got ${res.exitCode}`);
     assert.strictEqual(res.cancelled, true, 'Expected cancelled to be true');
-    assert.ok(latency < 50, `Virtual runtime timer abort latency must be <50ms, was ${latency.toFixed(2)}ms`);
+    assert.ok(
+      latency < 50,
+      `Virtual runtime timer abort latency must be <50ms, was ${latency.toFixed(2)}ms`
+    );
   });
 
   await test('1.6 PosixShell node command with setInterval (node -e "setInterval(...)") abort latency < 50ms', async () => {
@@ -262,7 +282,10 @@ function createMockDom() {
     assert.strictEqual(res.code, 130);
     assert.strictEqual(res.exitCode, 130);
     assert.strictEqual(res.aborted, true);
-    assert.ok(latency < 50, `Node command abort latency must be <50ms, was ${latency.toFixed(2)}ms`);
+    assert.ok(
+      latency < 50,
+      `Node command abort latency must be <50ms, was ${latency.toFixed(2)}ms`
+    );
   });
 
   await test('1.7 Pre-aborted signal terminates immediately (<10ms) without executing command', async () => {
@@ -280,7 +303,10 @@ function createMockDom() {
     assert.strictEqual(res.exitCode, 130);
     assert.strictEqual(res.aborted, true);
     assert.strictEqual(res.stdout, '', 'No output should be emitted for pre-aborted command');
-    assert.ok(elapsed < 20, `Pre-aborted command must return immediately, took ${elapsed.toFixed(2)}ms`);
+    assert.ok(
+      elapsed < 20,
+      `Pre-aborted command must return immediately, took ${elapsed.toFixed(2)}ms`
+    );
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -318,7 +344,7 @@ function createMockDom() {
 
     // Wait an additional 100ms to verify that NO orphaned timers fire on the event loop
     const callbacksAtAbort = leakedCallbackCount;
-    await new Promise(r => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100));
     assert.strictEqual(
       leakedCallbackCount,
       callbacksAtAbort,
@@ -336,11 +362,11 @@ function createMockDom() {
     let added = 0;
     let removed = 0;
 
-    ac.signal.addEventListener = function(type, listener, options) {
+    ac.signal.addEventListener = function (type, listener, options) {
       if (type === 'abort') added++;
       return originalAdd.call(this, type, listener, options);
     };
-    ac.signal.removeEventListener = function(type, listener, options) {
+    ac.signal.removeEventListener = function (type, listener, options) {
       if (type === 'abort') removed++;
       return originalRemove.call(this, type, listener, options);
     };
@@ -352,7 +378,11 @@ function createMockDom() {
 
     assert.strictEqual(res.code, 0);
     // Any listener added must have been removed
-    assert.strictEqual(added, removed, `Lingering listeners detected: added ${added}, removed ${removed}`);
+    assert.strictEqual(
+      added,
+      removed,
+      `Lingering listeners detected: added ${added}, removed ${removed}`
+    );
   });
 
   await test('2.3 Zero lingering abort event listeners on signal after SIGINT abort', async () => {
@@ -363,11 +393,11 @@ function createMockDom() {
     const originalAdd = ac.signal.addEventListener;
     const originalRemove = ac.signal.removeEventListener;
 
-    ac.signal.addEventListener = function(type, listener, options) {
+    ac.signal.addEventListener = function (type, listener, options) {
       if (type === 'abort') added++;
       return originalAdd.call(this, type, listener, options);
     };
-    ac.signal.removeEventListener = function(type, listener, options) {
+    ac.signal.removeEventListener = function (type, listener, options) {
       if (type === 'abort') removed++;
       return originalRemove.call(this, type, listener, options);
     };
@@ -565,7 +595,7 @@ function createMockDom() {
     assert.strictEqual(
       unhandledRejections.length,
       0,
-      `Unhandled rejections occurred: ${unhandledRejections.map(r => (r && r.stack) || String(r)).join('; ')}`
+      `Unhandled rejections occurred: ${unhandledRejections.map((r) => (r && r.stack) || String(r)).join('; ')}`
     );
   });
 
@@ -588,7 +618,13 @@ function createMockDom() {
 
     // Timeout safety race: if executeInVirtualRuntime hangs due to bug, don't stall harness
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('HANG: executeInVirtualRuntime stalled indefinitely on top-level await abort')), 1500)
+      setTimeout(
+        () =>
+          reject(
+            new Error('HANG: executeInVirtualRuntime stalled indefinitely on top-level await abort')
+          ),
+        1500
+      )
     );
 
     const execPromise = runtime.executeInVirtualRuntime({

@@ -168,13 +168,19 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await expect(page.locator('#cl-editor-actions .codelab-lang-switch')).toHaveCount(0);
     await expect(page.locator('#cl-status-lang')).toHaveText('JavaScript');
 
-    await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openFile('utils.ts'));
+    await page.evaluate(() =>
+      (window as unknown as TestWindow).__codelabTest.ide.openFile('utils.ts')
+    );
     await expect(page.locator('#cl-status-lang')).toHaveText('TypeScript');
 
-    await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openFile('script.py'));
+    await page.evaluate(() =>
+      (window as unknown as TestWindow).__codelabTest.ide.openFile('script.py')
+    );
     await expect(page.locator('#cl-status-lang')).toHaveText('Python');
 
-    await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.openFile('main.cpp'));
+    await page.evaluate(() =>
+      (window as unknown as TestWindow).__codelabTest.ide.openFile('main.cpp')
+    );
     await expect(page.locator('#cl-status-lang')).toHaveText('C++');
 
     // Remount in Guided Lab mode -> switcher IS present
@@ -336,8 +342,10 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
             null,
             2
           ),
-          'math.ts': 'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n',
-          'main.ts': 'import { multiply } from "./math";\nexport const answer: number = multiply(6, 7);\n',
+          'math.ts':
+            'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n',
+          'main.ts':
+            'import { multiply } from "./math";\nexport const answer: number = multiply(6, 7);\n',
           'index.html': '<!doctype html>\n<body>\n  \n</body>\n'
         },
         entry: 'main.ts'
@@ -398,12 +406,19 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await page.evaluate(async () => {
       const ide = (window as unknown as TestWindow).__codelabTest.ide;
       await ide.shell.execute('git init && git add . && git commit -m "base"');
-      ide.setFile('main.ts', 'import { multiply } from "./math";\nexport const answer: number = multiply(7, 8);\n');
+      ide.setFile(
+        'main.ts',
+        'import { multiply } from "./math";\nexport const answer: number = multiply(7, 8);\n'
+      );
       ide.setSidebarView('scm', { ensureOpen: true });
       ide.openScmDiff('main.ts');
     });
-    await expect(page.locator('#cl-inline-diff-container .codelab-scm-diff-header')).toContainText('+1');
-    await expect(page.locator('#cl-inline-diff-container .codelab-scm-monaco-diff .monaco-diff-editor')).toBeVisible();
+    await expect(page.locator('#cl-inline-diff-container .codelab-scm-diff-header')).toContainText(
+      '+1'
+    );
+    await expect(
+      page.locator('#cl-inline-diff-container .codelab-scm-monaco-diff .monaco-diff-editor')
+    ).toBeVisible();
 
     // Fuzzy Command Palette highlights matched characters & supports @ document symbols
     await page.evaluate(() => {
@@ -448,7 +463,9 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     await expect(page.locator('#cl-settings-host .cl-settings-editor')).toBeVisible();
 
     // Switch to the Cursor-like light theme and verify its tokens
-    await page.evaluate(() => (window as unknown as TestWindow).__codelabTest.ide.setTheme('light'));
+    await page.evaluate(() =>
+      (window as unknown as TestWindow).__codelabTest.ide.setTheme('light')
+    );
     const lightTokens = await page.evaluate(() => {
       const root = document.querySelector('.codelab')!;
       const cs = getComputedStyle(root);

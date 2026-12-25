@@ -88,7 +88,8 @@ const _loggerNamespace = {
   DEFAULT_LOGGER
 };
 
-const _globalRoot = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
+const _globalRoot =
+  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
 if (_globalRoot && !_globalRoot.CodeLabLogger) {
   _globalRoot.CodeLabLogger = _loggerNamespace;
 }

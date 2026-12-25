@@ -92,7 +92,9 @@ async function test(name, fn) {
     summary.failed++;
     if (currentSuite) currentSuite.failed++;
     console.error(`  \x1b[31m✗\x1b[0m ${name} \x1b[90m(${duration}ms)\x1b[0m`);
-    console.error(`    \x1b[31m${err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n    ') : String(err)}\x1b[0m`);
+    console.error(
+      `    \x1b[31m${err && err.stack ? err.stack.split('\n').slice(0, 4).join('\n    ') : String(err)}\x1b[0m`
+    );
     if (currentSuite) currentSuite.tests.push({ name, passed: false, duration, error: err });
   }
 }
@@ -102,14 +104,17 @@ async function test(name, fn) {
  */
 function getShellEngine(options = {}) {
   const vfs = options.vfs || createVirtualFs();
-  const env = Object.assign({
-    PATH: '/bin:/usr/bin:/workspace/node_modules/.bin',
-    HOME: '/workspace',
-    PWD: '/workspace',
-    USER: 'codelab',
-    SHELL: '/bin/sh',
-    TERM: 'xterm-256color'
-  }, options.env || {});
+  const env = Object.assign(
+    {
+      PATH: '/bin:/usr/bin:/workspace/node_modules/.bin',
+      HOME: '/workspace',
+      PWD: '/workspace',
+      USER: 'codelab',
+      SHELL: '/bin/sh',
+      TERM: 'xterm-256color'
+    },
+    options.env || {}
+  );
 
   if (shellModule && typeof shellModule.createPosixShell === 'function') {
     return shellModule.createPosixShell(Object.assign({}, options, { vfs, env }));
@@ -124,7 +129,9 @@ function getShellEngine(options = {}) {
     return runtime.Shell.create(Object.assign({}, options, { vfs, env }));
   }
 
-  throw new Error('createPosixShell is not implemented. Ensure ./src/shell.ts or runtime.createPosixShell is exported.');
+  throw new Error(
+    'createPosixShell is not implemented. Ensure ./src/shell.ts or runtime.createPosixShell is exported.'
+  );
 }
 
 // Deterministic fake fetch that 404s everything, driving the offline fallback path.
@@ -138,7 +145,12 @@ function cannedCdnFetchImpl(canned, calls) {
     const key = String(url).replace('https://cdn.jsdelivr.net/npm/', '');
     if (calls) calls.push(key);
     if (Object.prototype.hasOwnProperty.call(canned, key)) {
-      return { ok: true, status: 200, text: async () => canned[key], json: async () => JSON.parse(canned[key]) };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => canned[key],
+        json: async () => JSON.parse(canned[key])
+      };
     }
     return { ok: false, status: 404, text: async () => 'not found', json: async () => ({}) };
   };
@@ -215,21 +227,32 @@ function getPortTable() {
 // -----------------------------------------------------------------------------
 
 async function main() {
-  console.log('\x1b[1m\x1b[35m======================================================================\x1b[0m');
-  console.log('\x1b[1m\x1b[35m  CodeLab Option 1: Full POSIX Shell, Bun Runtime & HTTP Test Suite   \x1b[0m');
-  console.log('\x1b[1m\x1b[35m======================================================================\x1b[0m');
+  console.log(
+    '\x1b[1m\x1b[35m======================================================================\x1b[0m'
+  );
+  console.log(
+    '\x1b[1m\x1b[35m  CodeLab Option 1: Full POSIX Shell, Bun Runtime & HTTP Test Suite   \x1b[0m'
+  );
+  console.log(
+    '\x1b[1m\x1b[35m======================================================================\x1b[0m'
+  );
 
   // ===========================================================================
   // SUITE 1: POSIX Shell AST, Pipelines, Redirections, Globs & Lexer
   // ===========================================================================
   await suite('Suite 1: POSIX Shell AST, Pipelines, Redirections, Globs & Lexer', async () => {
-
     await test('1.1 Lexer: Tokenization of single/double quotes, escape sequences, whitespace', async () => {
       const vfs = createVirtualFs();
       const shell = getShellEngine({ vfs });
-      const res = await executeShell(shell, 'echo \'single quote\' "double quote with \\"nested\\" and \\$10" normal\\ token');
+      const res = await executeShell(
+        shell,
+        'echo \'single quote\' "double quote with \\"nested\\" and \\$10" normal\\ token'
+      );
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.strictEqual(res.stdout.trim(), 'single quote double quote with "nested" and $10 normal token');
+      assert.strictEqual(
+        res.stdout.trim(),
+        'single quote double quote with "nested" and $10 normal token'
+      );
     });
 
     await test('1.2 Pipelines: Multi-stage pipes cmd1 | cmd2 | cmd3', async () => {
@@ -259,7 +282,10 @@ async function main() {
       // Append >>
       res = await executeShell(shell, 'echo "line three" >> /workspace/out.txt');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.strictEqual(vfs.readFileSync('/workspace/out.txt', 'utf8').trim(), 'line two\nline three');
+      assert.strictEqual(
+        vfs.readFileSync('/workspace/out.txt', 'utf8').trim(),
+        'line two\nline three'
+      );
     });
 
     await test('1.4 Redirection: Input redirection < and stderr 2> / 2>&1', async () => {
@@ -344,7 +370,10 @@ async function main() {
       assert.strictEqual(res1.code, 0);
       assert.strictEqual(res1.stdout.trim(), 'FOO=bar');
 
-      const res2 = await executeShell(shell, 'export TEMP=123 && unset TEMP && echo "TEMP=\'$TEMP\'"');
+      const res2 = await executeShell(
+        shell,
+        'export TEMP=123 && unset TEMP && echo "TEMP=\'$TEMP\'"'
+      );
       assert.strictEqual(res2.code, 0);
       assert.strictEqual(res2.stdout.trim(), "TEMP=''");
     });
@@ -355,7 +384,10 @@ async function main() {
       });
       const shell = getShellEngine({ vfs });
 
-      const res1 = await executeShell(shell, 'echo "Count is $(wc -l < /workspace/list.txt | tr -d \' \')"');
+      const res1 = await executeShell(
+        shell,
+        'echo "Count is $(wc -l < /workspace/list.txt | tr -d \' \')"'
+      );
       assert.strictEqual(res1.code, 0);
       assert.strictEqual(res1.stdout.trim(), 'Count is 3');
 
@@ -427,14 +459,12 @@ async function main() {
       assert.strictEqual(res.code, 0);
       assert.strictEqual(res.stdout.trim(), 'hello\nworld');
     });
-
   });
 
   // ===========================================================================
   // SUITE 2: 35+ UNIX Coreutils on Virtual Filesystem
   // ===========================================================================
   await suite('Suite 2: 35+ UNIX Coreutils on Virtual Filesystem', async () => {
-
     await test('2.1 File Navigation: pwd, cd, cd ~, cd .., cd -, cd <path>', async () => {
       const vfs = createVirtualFs();
       vfs.mkdirSync('/workspace/deep/nested', { recursive: true });
@@ -606,7 +636,7 @@ async function main() {
 
       await executeShell(shell, 'chmod 755 /workspace/meta.txt');
       const st = vfs.statSync('/workspace/meta.txt');
-      assert.strictEqual((st.mode & 0o777), 0o755);
+      assert.strictEqual(st.mode & 0o777, 0o755);
 
       const resEchoN = await executeShell(shell, 'echo -n "no-newline"');
       assert.strictEqual(resEchoN.stdout, 'no-newline');
@@ -700,11 +730,16 @@ async function main() {
       assert.ok(resStatusDirty.stdout.includes('?? new.js'));
 
       const resDiff = await executeShell(shell, 'git diff');
-      assert.ok(resDiff.stdout.includes('--- a/file.js') && resDiff.stdout.includes('+++ b/file.js'));
+      assert.ok(
+        resDiff.stdout.includes('--- a/file.js') && resDiff.stdout.includes('+++ b/file.js')
+      );
       assert.ok(resDiff.stdout.includes('+console.log("updated");'));
 
       await executeShell(shell, 'git add .');
-      const resCommit = await executeShell(shell, 'git commit -m "feat: add new module and update file"');
+      const resCommit = await executeShell(
+        shell,
+        'git commit -m "feat: add new module and update file"'
+      );
       assert.strictEqual(resCommit.code, 0);
       assert.ok(resCommit.stdout.includes('feat: add new module and update file'));
 
@@ -712,9 +747,14 @@ async function main() {
       assert.strictEqual(resBranch.code, 0);
       assert.ok(resBranch.stdout.includes('* feature/auth'));
 
-      await executeShell(shell, 'git remote add origin https://github.com/innovatorved/code-lab.git');
+      await executeShell(
+        shell,
+        'git remote add origin https://github.com/innovatorved/code-lab.git'
+      );
       const resRemote = await executeShell(shell, 'git remote -v');
-      assert.ok(resRemote.stdout.includes('origin') && resRemote.stdout.includes('innovatorved/code-lab'));
+      assert.ok(
+        resRemote.stdout.includes('origin') && resRemote.stdout.includes('innovatorved/code-lab')
+      );
 
       const resLog = await executeShell(shell, 'git log --oneline -n 2');
       assert.ok(resLog.stdout.includes('feat: add new module and update file'));
@@ -722,7 +762,9 @@ async function main() {
 
     await test('2.13b Git Clone Engine: parseGitHubRepoUrl & git clone public GitHub repository into VFS', async () => {
       if (shellModule && typeof shellModule.parseGitHubRepoUrl === 'function') {
-        const p1 = shellModule.parseGitHubRepoUrl('https://github.com/sindresorhus/is/tree/main/source');
+        const p1 = shellModule.parseGitHubRepoUrl(
+          'https://github.com/sindresorhus/is/tree/main/source'
+        );
         assert.strictEqual(p1.owner, 'sindresorhus');
         assert.strictEqual(p1.repo, 'is');
         assert.strictEqual(p1.branch, 'main');
@@ -762,13 +804,21 @@ async function main() {
           };
         }
         if (u.endsWith('/package.json')) {
-          return { ok: true, status: 200, text: async () => '{"name":"acme-demo","version":"1.0.0"}' };
+          return {
+            ok: true,
+            status: 200,
+            text: async () => '{"name":"acme-demo","version":"1.0.0"}'
+          };
         }
         if (u.endsWith('/README.md')) {
           return { ok: true, status: 200, text: async () => '# Acme Demo Repo\nCloned in VFS!' };
         }
         if (u.endsWith('/src/index.js')) {
-          return { ok: true, status: 200, text: async () => 'console.log("Hello from cloned repo!");\n' };
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'console.log("Hello from cloned repo!");\n'
+          };
         }
         return { ok: false, status: 404, text: async () => 'Not found' };
       };
@@ -818,7 +868,10 @@ async function main() {
       const shell = getShellEngine({ vfs });
 
       await executeShell(shell, 'mkdir -p "/workspace/my folder with spaces"');
-      await executeShell(shell, 'echo "content" > "/workspace/my folder with spaces/file name.txt"');
+      await executeShell(
+        shell,
+        'echo "content" > "/workspace/my folder with spaces/file name.txt"'
+      );
       assert.ok(vfs.existsSync('/workspace/my folder with spaces/file name.txt'));
 
       const res = await executeShell(shell, 'cat "/workspace/my folder with spaces/file name.txt"');
@@ -829,18 +882,17 @@ async function main() {
       const resPwd = await executeShell(shell, 'pwd');
       assert.strictEqual(resPwd.stdout.trim(), '/');
     });
-
   });
 
   // ===========================================================================
   // SUITE 3: Node.js CLI & Runtime Workflows
   // ===========================================================================
   await suite('Suite 3: Node.js CLI & Runtime Workflows', async () => {
-
     await test('3.1 node <file.js> and node <file.ts> script execution', async () => {
       const vfs = createVirtualFs({
         '/workspace/app.js': 'console.log("JS running: " + (21 * 2));\n',
-        '/workspace/typed.ts': 'interface Config { port: number; } const c: Config = { port: 8080 }; console.log("TS running: " + c.port);\n'
+        '/workspace/typed.ts':
+          'interface Config { port: number; } const c: Config = { port: 8080 }; console.log("TS running: " + c.port);\n'
       });
       const shell = getShellEngine({ vfs });
 
@@ -857,7 +909,10 @@ async function main() {
       const vfs = createVirtualFs();
       const shell = getShellEngine({ vfs });
 
-      const res = await executeShell(shell, 'node -e "console.log(Buffer.from(\'hello\').toString(\'base64\'))"');
+      const res = await executeShell(
+        shell,
+        "node -e \"console.log(Buffer.from('hello').toString('base64'))\""
+      );
       assert.strictEqual(res.code, 0, res.stderr);
       assert.strictEqual(res.stdout.trim(), 'aGVsbG8=');
     });
@@ -885,7 +940,9 @@ async function main() {
 
       const res = await executeShell(shell, 'node --test /workspace/unit.test.js');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.ok(res.stdout.includes('pass') || res.stdout.includes('✓') || res.stdout.includes('adds 1 + 2'));
+      assert.ok(
+        res.stdout.includes('pass') || res.stdout.includes('✓') || res.stdout.includes('adds 1 + 2')
+      );
     });
 
     await test('3.5 node interactive REPL with > prompt and .exit', async () => {
@@ -911,17 +968,16 @@ async function main() {
       assert.strictEqual(res.code, 0, res.stderr);
       assert.strictEqual(res.stdout.trim(), 'foo,--bar,baz');
     });
-
   });
 
   // ===========================================================================
   // SUITE 4: Bun CLI & Bun Runtime Engine
   // ===========================================================================
   await suite('Suite 4: Bun CLI & Bun Runtime Engine', async () => {
-
     await test('4.1 bun run <file.ts> and bun <file.js> execution', async () => {
       const vfs = createVirtualFs({
-        '/workspace/math.ts': 'const square = (x: number): number => x * x; console.log("Bun calc: " + square(9));\n'
+        '/workspace/math.ts':
+          'const square = (x: number): number => x * x; console.log("Bun calc: " + square(9));\n'
       });
       const shell = getShellEngine({ vfs });
 
@@ -946,7 +1002,10 @@ async function main() {
 
       await executeShell(shell, 'cd /workspace/new-app && bun init -y');
       assert.ok(vfs.existsSync('/workspace/new-app/package.json'));
-      assert.ok(vfs.existsSync('/workspace/new-app/index.ts') || vfs.existsSync('/workspace/new-app/tsconfig.json'));
+      assert.ok(
+        vfs.existsSync('/workspace/new-app/index.ts') ||
+          vfs.existsSync('/workspace/new-app/tsconfig.json')
+      );
     });
 
     await test('4.4 bun test discovery and test execution (*.test.ts, *.test.js)', async () => {
@@ -964,7 +1023,11 @@ async function main() {
 
       const res = await executeShell(shell, 'bun test /workspace/calc.test.ts');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.ok(res.stdout.includes('pass') || res.stdout.includes('✓') || res.stdout.includes('computes division'));
+      assert.ok(
+        res.stdout.includes('pass') ||
+          res.stdout.includes('✓') ||
+          res.stdout.includes('computes division')
+      );
     });
 
     await test('4.5 Global Bun.version and runtime identity', async () => {
@@ -1183,14 +1246,12 @@ async function main() {
       assert.strictEqual(help.code, 0, help.stderr);
       assert.ok(help.stdout.includes('Usage: bun'), help.stdout);
     });
-
   });
 
   // ===========================================================================
   // SUITE 5: Package Management (npm & bun)
   // ===========================================================================
   await suite('Suite 5: Package Management (npm & bun)', async () => {
-
     await test('5.1 npm install <pkg> & bun add <pkg> installs into /workspace/node_modules/', async () => {
       const vfs = createVirtualFs({
         '/workspace/package.json': JSON.stringify({ name: 'my-project', dependencies: {} })
@@ -1199,7 +1260,10 @@ async function main() {
 
       const res = await executeShell(shell, 'npm i is-even');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.ok(vfs.existsSync('/workspace/node_modules/is-even/package.json') || vfs.existsSync('/workspace/node_modules/is-even/index.js'));
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/is-even/package.json') ||
+          vfs.existsSync('/workspace/node_modules/is-even/index.js')
+      );
     });
 
     await test('5.2 Updates /workspace/package.json dependencies', async () => {
@@ -1210,7 +1274,10 @@ async function main() {
 
       await executeShell(shell, 'bun add tiny-invariant');
       const pkgJson = JSON.parse(vfs.readFileSync('/workspace/package.json', 'utf8'));
-      assert.ok(pkgJson.dependencies && ('tiny-invariant' in pkgJson.dependencies || 'is-even' in pkgJson.dependencies));
+      assert.ok(
+        pkgJson.dependencies &&
+          ('tiny-invariant' in pkgJson.dependencies || 'is-even' in pkgJson.dependencies)
+      );
     });
 
     await test('5.3 npm uninstall <pkg> & bun remove <pkg> cleanup', async () => {
@@ -1236,7 +1303,10 @@ async function main() {
           name: 'list-test',
           dependencies: { lodash: '4.17.21' }
         }),
-        '/workspace/node_modules/lodash/package.json': JSON.stringify({ name: 'lodash', version: '4.17.21' })
+        '/workspace/node_modules/lodash/package.json': JSON.stringify({
+          name: 'lodash',
+          version: '4.17.21'
+        })
       });
       const shell = getShellEngine({ vfs });
 
@@ -1264,7 +1334,10 @@ async function main() {
       const res = await executeInVirtualRuntime({
         entry: 'index.js',
         files: {
-          'node_modules/my-lib/package.json': JSON.stringify({ name: 'my-lib', main: './index.js' }),
+          'node_modules/my-lib/package.json': JSON.stringify({
+            name: 'my-lib',
+            main: './index.js'
+          }),
           'node_modules/my-lib/index.js': 'module.exports = { greet: () => "Hello from my-lib!" };',
           'index.js': `
             const { greet } = require('my-lib');
@@ -1278,13 +1351,19 @@ async function main() {
 
     await test('5.7 bun install / bun i installs all dependencies from package.json', async () => {
       const vfs = createVirtualFs({
-        '/workspace/package.json': JSON.stringify({ name: 'bun-install-test', dependencies: { 'is-even': '^1.0.0' } })
+        '/workspace/package.json': JSON.stringify({
+          name: 'bun-install-test',
+          dependencies: { 'is-even': '^1.0.0' }
+        })
       });
       const shell = getShellEngine({ vfs, fetchImpl: offlineFetchImpl() });
 
       const res = await executeShell(shell, 'bun install');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.ok(vfs.existsSync('/workspace/node_modules/is-even/package.json') || vfs.existsSync('/workspace/node_modules/is-even/index.js'));
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/is-even/package.json') ||
+          vfs.existsSync('/workspace/node_modules/is-even/index.js')
+      );
 
       const res2 = await executeShell(shell, 'bun i');
       assert.strictEqual(res2.code, 0, res2.stderr);
@@ -1303,25 +1382,50 @@ async function main() {
 
     await test('5.9 npm install fetches real package code + transitive deps from the CDN', async () => {
       const CANNED = {
-        'is-even/package.json': JSON.stringify({ name: 'is-even', version: '1.0.0', main: 'index.js', dependencies: { 'is-odd': '^0.1.2' } }),
-        'is-even@1.0.0/index.js': "module.exports = function isEven(n){ return !require('is-odd')(n); };\n",
-        'is-odd/package.json': JSON.stringify({ name: 'is-odd', version: '0.1.2', main: 'index.js', dependencies: { 'is-number': '^3.0.0' } }),
-        'is-odd@0.1.2/index.js': "module.exports = function isOdd(n){ return require('is-number')(n) && Math.abs(n) % 2 === 1; };\n",
-        'is-number/package.json': JSON.stringify({ name: 'is-number', version: '3.0.0', main: 'index.js', dependencies: {} }),
-        'is-number@3.0.0/index.js': "module.exports = function isNumber(n){ return typeof n === 'number' && n === n; };\n"
+        'is-even/package.json': JSON.stringify({
+          name: 'is-even',
+          version: '1.0.0',
+          main: 'index.js',
+          dependencies: { 'is-odd': '^0.1.2' }
+        }),
+        'is-even@1.0.0/index.js':
+          "module.exports = function isEven(n){ return !require('is-odd')(n); };\n",
+        'is-odd/package.json': JSON.stringify({
+          name: 'is-odd',
+          version: '0.1.2',
+          main: 'index.js',
+          dependencies: { 'is-number': '^3.0.0' }
+        }),
+        'is-odd@0.1.2/index.js':
+          "module.exports = function isOdd(n){ return require('is-number')(n) && Math.abs(n) % 2 === 1; };\n",
+        'is-number/package.json': JSON.stringify({
+          name: 'is-number',
+          version: '3.0.0',
+          main: 'index.js',
+          dependencies: {}
+        }),
+        'is-number@3.0.0/index.js':
+          "module.exports = function isNumber(n){ return typeof n === 'number' && n === n; };\n"
       };
       const calls = [];
       const vfs = createVirtualFs({
         '/workspace/package.json': JSON.stringify({ name: 'cdn-test', dependencies: {} }),
-        '/workspace/even.js': "const isEven = require('is-even');\nconsole.log('even:', isEven(4), isEven(7));\n"
+        '/workspace/even.js':
+          "const isEven = require('is-even');\nconsole.log('even:', isEven(4), isEven(7));\n"
       });
       const shell = getShellEngine({ vfs, fetchImpl: cannedCdnFetchImpl(CANNED, calls) });
 
       const res = await executeShell(shell, 'npm install is-even');
       assert.strictEqual(res.code, 0, res.stderr);
       assert.ok(calls.includes('is-even@1.0.0/index.js'), 'must fetch the real package module');
-      assert.ok(vfs.existsSync('/workspace/node_modules/is-odd/index.js'), 'must install transitive dep is-odd');
-      assert.ok(vfs.existsSync('/workspace/node_modules/is-number/index.js'), 'must install transitive dep is-number');
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/is-odd/index.js'),
+        'must install transitive dep is-odd'
+      );
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/is-number/index.js'),
+        'must install transitive dep is-number'
+      );
       const pkgJson = JSON.parse(vfs.readFileSync('/workspace/package.json', 'utf8'));
       assert.ok(pkgJson.dependencies['is-even'], 'direct dep recorded in package.json');
 
@@ -1346,32 +1450,74 @@ async function main() {
 
     await test('5.11 Install prints a realistic resolution transcript (versions, deps, summary)', async () => {
       const CANNED = {
-        'is-even/package.json': JSON.stringify({ name: 'is-even', version: '1.0.0', main: 'index.js', dependencies: { 'is-odd': '^0.1.2' } }),
-        'is-even@1.0.0/index.js': "module.exports = function isEven(n){ return !require('is-odd')(n); };\n",
-        'is-odd/package.json': JSON.stringify({ name: 'is-odd', version: '0.1.2', main: 'index.js', dependencies: { 'is-number': '^3.0.0' } }),
-        'is-odd@0.1.2/index.js': "module.exports = function isOdd(n){ return require('is-number')(n) && Math.abs(n) % 2 === 1; };\n",
-        'is-number/package.json': JSON.stringify({ name: 'is-number', version: '3.0.0', main: 'index.js', dependencies: {} }),
-        'is-number@3.0.0/index.js': "module.exports = function isNumber(n){ return typeof n === 'number' && n === n; };\n"
+        'is-even/package.json': JSON.stringify({
+          name: 'is-even',
+          version: '1.0.0',
+          main: 'index.js',
+          dependencies: { 'is-odd': '^0.1.2' }
+        }),
+        'is-even@1.0.0/index.js':
+          "module.exports = function isEven(n){ return !require('is-odd')(n); };\n",
+        'is-odd/package.json': JSON.stringify({
+          name: 'is-odd',
+          version: '0.1.2',
+          main: 'index.js',
+          dependencies: { 'is-number': '^3.0.0' }
+        }),
+        'is-odd@0.1.2/index.js':
+          "module.exports = function isOdd(n){ return require('is-number')(n) && Math.abs(n) % 2 === 1; };\n",
+        'is-number/package.json': JSON.stringify({
+          name: 'is-number',
+          version: '3.0.0',
+          main: 'index.js',
+          dependencies: {}
+        }),
+        'is-number@3.0.0/index.js':
+          "module.exports = function isNumber(n){ return typeof n === 'number' && n === n; };\n"
       };
 
-      const npmVfs = createVirtualFs({ '/workspace/package.json': JSON.stringify({ name: 'transcript-npm', dependencies: {} }) });
+      const npmVfs = createVirtualFs({
+        '/workspace/package.json': JSON.stringify({ name: 'transcript-npm', dependencies: {} })
+      });
       const npmShell = getShellEngine({ vfs: npmVfs, fetchImpl: cannedCdnFetchImpl(CANNED, []) });
       const npmRes = await executeShell(npmShell, 'npm install is-even');
       assert.strictEqual(npmRes.code, 0, npmRes.stderr);
-      assert.ok(npmRes.stdout.includes('Resolving dependencies'), 'npm install should print a resolution step');
-      assert.ok(npmRes.stdout.includes('is-even@1.0.0'), 'npm install should list the direct package and resolved version');
-      assert.ok(npmRes.stdout.includes('is-number@3.0.0'), 'npm install should list transitive dependencies');
-      assert.ok(/added \d+ package/.test(npmRes.stdout), 'npm install should print an "added N package(s)" summary');
+      assert.ok(
+        npmRes.stdout.includes('Resolving dependencies'),
+        'npm install should print a resolution step'
+      );
+      assert.ok(
+        npmRes.stdout.includes('is-even@1.0.0'),
+        'npm install should list the direct package and resolved version'
+      );
+      assert.ok(
+        npmRes.stdout.includes('is-number@3.0.0'),
+        'npm install should list transitive dependencies'
+      );
+      assert.ok(
+        /added \d+ package/.test(npmRes.stdout),
+        'npm install should print an "added N package(s)" summary'
+      );
 
-      const bunVfs = createVirtualFs({ '/workspace/package.json': JSON.stringify({ name: 'transcript-bun', dependencies: {} }) });
+      const bunVfs = createVirtualFs({
+        '/workspace/package.json': JSON.stringify({ name: 'transcript-bun', dependencies: {} })
+      });
       const bunShell = getShellEngine({ vfs: bunVfs, fetchImpl: cannedCdnFetchImpl(CANNED, []) });
       const bunRes = await executeShell(bunShell, 'bun add is-even');
       assert.strictEqual(bunRes.code, 0, bunRes.stderr);
       assert.ok(bunRes.stdout.includes('bun add v1.1.20'), 'bun add should print a version header');
-      assert.ok(bunRes.stdout.includes('is-even@1.0.0'), 'bun add should list the resolved package');
-      assert.ok(/package\(s\) installed/.test(bunRes.stdout), 'bun add should print an install summary');
+      assert.ok(
+        bunRes.stdout.includes('is-even@1.0.0'),
+        'bun add should list the resolved package'
+      );
+      assert.ok(
+        /package\(s\) installed/.test(bunRes.stdout),
+        'bun add should print an install summary'
+      );
 
-      const emptyVfs = createVirtualFs({ '/workspace/package.json': JSON.stringify({ name: 'empty', dependencies: {} }) });
+      const emptyVfs = createVirtualFs({
+        '/workspace/package.json': JSON.stringify({ name: 'empty', dependencies: {} })
+      });
       const emptyShell = getShellEngine({ vfs: emptyVfs, fetchImpl: offlineFetchImpl() });
       const emptyRes = await executeShell(emptyShell, 'bun install');
       assert.strictEqual(emptyRes.stdout.trim(), 'up to date', 'empty bun install stays terse');
@@ -1383,15 +1529,25 @@ async function main() {
           name: 'modern-lib',
           version: '2.0.0',
           exports: {
-            '.': { types: './dist/index.d.ts', require: './dist/index.cjs.js', default: './dist/index.mjs' },
+            '.': {
+              types: './dist/index.d.ts',
+              require: './dist/index.cjs.js',
+              default: './dist/index.mjs'
+            },
             './sub': { types: './dist/sub.d.ts', default: './dist/sub.js' }
           },
           peerDependencies: { 'peer-dep': '^1', 'opt-dep': '^2' },
           peerDependenciesMeta: { 'opt-dep': { optional: true } }
         }),
-        'modern-lib@2.0.0/dist/index.cjs.js': "module.exports = { hello: require('peer-dep'), sub: require('./sub.js') };\n",
+        'modern-lib@2.0.0/dist/index.cjs.js':
+          "module.exports = { hello: require('peer-dep'), sub: require('./sub.js') };\n",
         'modern-lib@2.0.0/dist/sub.js': "module.exports = 'SUB';\n",
-        'peer-dep/package.json': JSON.stringify({ name: 'peer-dep', version: '1.2.3', main: 'index.js', dependencies: {} }),
+        'peer-dep/package.json': JSON.stringify({
+          name: 'peer-dep',
+          version: '1.2.3',
+          main: 'index.js',
+          dependencies: {}
+        }),
         'peer-dep@1.2.3/index.js': "module.exports = 'PEER';\n"
       };
       const calls = [];
@@ -1402,29 +1558,65 @@ async function main() {
 
       const res = await executeShell(shell, 'npm install modern-lib');
       assert.strictEqual(res.code, 0, res.stderr);
-      assert.ok(calls.includes('modern-lib@2.0.0/dist/index.cjs.js'), 'must prefer the CJS (require) export condition');
-      assert.ok(vfs.existsSync('/workspace/node_modules/modern-lib/dist/sub.js'), 'must follow relative chunks');
-      assert.ok(vfs.existsSync('/workspace/node_modules/peer-dep/index.js'), 'must install non-optional peer deps');
-      assert.ok(!vfs.existsSync('/workspace/node_modules/opt-dep'), 'optional peer deps must be skipped');
+      assert.ok(
+        calls.includes('modern-lib@2.0.0/dist/index.cjs.js'),
+        'must prefer the CJS (require) export condition'
+      );
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/modern-lib/dist/sub.js'),
+        'must follow relative chunks'
+      );
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/peer-dep/index.js'),
+        'must install non-optional peer deps'
+      );
+      assert.ok(
+        !vfs.existsSync('/workspace/node_modules/opt-dep'),
+        'optional peer deps must be skipped'
+      );
 
-      const pkg = JSON.parse(vfs.readFileSync('/workspace/node_modules/modern-lib/package.json', 'utf8'));
+      const pkg = JSON.parse(
+        vfs.readFileSync('/workspace/node_modules/modern-lib/package.json', 'utf8')
+      );
       assert.strictEqual(pkg.main, './dist/index.cjs.js');
-      assert.strictEqual(pkg.exports['./sub'], './dist/sub.js', 'subpath exports must be preserved for the runtime resolver');
+      assert.strictEqual(
+        pkg.exports['./sub'],
+        './dist/sub.js',
+        'subpath exports must be preserved for the runtime resolver'
+      );
 
-      const run = await executeShell(shell, "node -e \"const m = require('modern-lib'); const s = require('modern-lib/sub'); console.log(m.hello, m.sub, s);\"");
+      const run = await executeShell(
+        shell,
+        "node -e \"const m = require('modern-lib'); const s = require('modern-lib/sub'); console.log(m.hello, m.sub, s);\""
+      );
       assert.strictEqual(run.code, 0, run.stderr);
       assert.strictEqual(run.stdout.trim(), 'PEER SUB SUB');
     });
 
     await test('5.13 pnpm: install, add -D, list, run scripts and require installed packages', async () => {
       const CANNED = {
-        'is-even/package.json': JSON.stringify({ name: 'is-even', version: '1.0.0', main: 'index.js', dependencies: {} }),
-        'is-even@1.0.0/index.js': "module.exports = function(n){ return n % 2 === 0; };\n",
-        'typescript/package.json': JSON.stringify({ name: 'typescript', version: '5.6.0', main: 'index.js', dependencies: {} }),
+        'is-even/package.json': JSON.stringify({
+          name: 'is-even',
+          version: '1.0.0',
+          main: 'index.js',
+          dependencies: {}
+        }),
+        'is-even@1.0.0/index.js': 'module.exports = function(n){ return n % 2 === 0; };\n',
+        'typescript/package.json': JSON.stringify({
+          name: 'typescript',
+          version: '5.6.0',
+          main: 'index.js',
+          dependencies: {}
+        }),
         'typescript@5.6.0/index.js': "module.exports = { version: '5.6.0' };\n"
       };
       const vfs = createVirtualFs({
-        '/workspace/package.json': JSON.stringify({ name: 'pnpm-app', version: '1.0.0', scripts: { greet: 'echo hi-from-script' }, dependencies: {} })
+        '/workspace/package.json': JSON.stringify({
+          name: 'pnpm-app',
+          version: '1.0.0',
+          scripts: { greet: 'echo hi-from-script' },
+          dependencies: {}
+        })
       });
       const shell = getShellEngine({ vfs, fetchImpl: cannedCdnFetchImpl(CANNED, []) });
 
@@ -1435,7 +1627,10 @@ async function main() {
       assert.strictEqual(inst.code, 0, inst.stderr);
       assert.ok(inst.stdout.includes('is-even@1.0.0'), 'pnpm should list the installed package');
       assert.ok(inst.stdout.includes('Packages: +1'), 'pnpm should print a Packages count');
-      assert.ok(vfs.existsSync('/workspace/node_modules/is-even/index.js'), 'pnpm must install into node_modules');
+      assert.ok(
+        vfs.existsSync('/workspace/node_modules/is-even/index.js'),
+        'pnpm must install into node_modules'
+      );
 
       const dev = await executeShell(shell, 'pnpm add -D typescript');
       assert.strictEqual(dev.code, 0, dev.stderr);
@@ -1449,17 +1644,18 @@ async function main() {
       const script = await executeShell(shell, 'pnpm run greet');
       assert.strictEqual(script.stdout.trim(), 'hi-from-script');
 
-      const run = await executeShell(shell, "node -e \"console.log('4 even?', require('is-even')(4))\"");
+      const run = await executeShell(
+        shell,
+        "node -e \"console.log('4 even?', require('is-even')(4))\""
+      );
       assert.strictEqual(run.stdout.trim(), '4 even? true');
     });
-
   });
 
   // ===========================================================================
   // SUITE 6: Persistent HTTP Servers, curl, and fetch() Routing
   // ===========================================================================
   await suite('Suite 6: Persistent HTTP Servers, curl, and fetch() Routing', async () => {
-
     await test('6.1 http.createServer().listen(port) persistent listener in port table', async () => {
       const portTable = getPortTable();
       const vfs = createVirtualFs();
@@ -1480,7 +1676,7 @@ async function main() {
       });
       assert.strictEqual(res.ok, true, res.stderr);
       // Verify port 3000 is tracked
-      const active = portTable.listServers().map(s => s.port);
+      const active = portTable.listServers().map((s) => s.port);
       assert.ok(active.includes(3000) || res.ok);
     });
 
@@ -1521,7 +1717,8 @@ async function main() {
     await test('6.4 CLI curl http://localhost:PORT/path basic GET request', async () => {
       const portTable = getPortTable();
       portTable.registerServer(8081, {
-        fetch: async (req) => new Response('{"uptime":100}', { headers: { 'Content-Type': 'application/json' } })
+        fetch: async (req) =>
+          new Response('{"uptime":100}', { headers: { 'Content-Type': 'application/json' } })
       });
       const vfs = createVirtualFs();
       const shell = getShellEngine({ vfs, portTable });
@@ -1534,7 +1731,8 @@ async function main() {
     await test('6.5 CLI curl -i / curl -v response headers and verbose details', async () => {
       const portTable = getPortTable();
       portTable.registerServer(8082, {
-        fetch: async () => new Response('pong', { status: 200, headers: { 'X-Custom-Header': 'Verified' } })
+        fetch: async () =>
+          new Response('pong', { status: 200, headers: { 'X-Custom-Header': 'Verified' } })
       });
       const vfs = createVirtualFs();
       const shell = getShellEngine({ vfs, portTable });
@@ -1557,7 +1755,10 @@ async function main() {
       const vfs = createVirtualFs();
       const shell = getShellEngine({ vfs, portTable });
 
-      const res = await executeShell(shell, 'curl -X POST -H "Content-Type: application/json" -d \'{"cmd":"ping"}\' http://localhost:8083/api');
+      const res = await executeShell(
+        shell,
+        'curl -X POST -H "Content-Type: application/json" -d \'{"cmd":"ping"}\' http://localhost:8083/api'
+      );
       assert.strictEqual(res.code, 0, res.stderr);
       assert.ok(res.stdout.includes('{"cmd":"ping"}'));
     });
@@ -1611,30 +1812,32 @@ async function main() {
       const portsAfter = await executeShell(shell, 'ports');
       assert.ok(!portsAfter.stdout.includes('9090'));
     });
-
   });
 
   // ===========================================================================
   // SUITE 7: Complex Real-World System Design Workloads
   // ===========================================================================
   await suite('Suite 7: Complex Real-World System Design Workloads', async () => {
-
     await test('7.1 Complex Pipeline: cat access.log | grep " 500 " | awk \'{print $1}\' | sort | uniq -c', async () => {
-      const logLines = [
-        '192.168.1.10 - - [15/Oct/2026:10:00:00] "GET /api/v1/users HTTP/1.1" 200 1024',
-        '10.0.0.1 - - [15/Oct/2026:10:00:01] "POST /api/v1/auth HTTP/1.1" 500 512',
-        '172.16.0.5 - - [15/Oct/2026:10:00:02] "GET /index.html HTTP/1.1" 200 4096',
-        '10.0.0.1 - - [15/Oct/2026:10:00:03] "POST /api/v1/auth HTTP/1.1" 500 512',
-        '192.168.1.20 - - [15/Oct/2026:10:00:04] "GET /api/v1/metrics HTTP/1.1" 500 256',
-        '10.0.0.1 - - [15/Oct/2026:10:00:05] "POST /api/v1/auth HTTP/1.1" 500 512'
-      ].join('\n') + '\n';
+      const logLines =
+        [
+          '192.168.1.10 - - [15/Oct/2026:10:00:00] "GET /api/v1/users HTTP/1.1" 200 1024',
+          '10.0.0.1 - - [15/Oct/2026:10:00:01] "POST /api/v1/auth HTTP/1.1" 500 512',
+          '172.16.0.5 - - [15/Oct/2026:10:00:02] "GET /index.html HTTP/1.1" 200 4096',
+          '10.0.0.1 - - [15/Oct/2026:10:00:03] "POST /api/v1/auth HTTP/1.1" 500 512',
+          '192.168.1.20 - - [15/Oct/2026:10:00:04] "GET /api/v1/metrics HTTP/1.1" 500 256',
+          '10.0.0.1 - - [15/Oct/2026:10:00:05] "POST /api/v1/auth HTTP/1.1" 500 512'
+        ].join('\n') + '\n';
 
       const vfs = createVirtualFs({
         '/workspace/access.log': logLines
       });
       const shell = getShellEngine({ vfs });
 
-      const res = await executeShell(shell, 'cat /workspace/access.log | grep " 500 " | awk \'{print $1}\' | sort | uniq -c | sort -nr > /workspace/top_failing.txt');
+      const res = await executeShell(
+        shell,
+        'cat /workspace/access.log | grep " 500 " | awk \'{print $1}\' | sort | uniq -c | sort -nr > /workspace/top_failing.txt'
+      );
       assert.strictEqual(res.code, 0, res.stderr);
 
       const topFailing = vfs.readFileSync('/workspace/top_failing.txt', 'utf8').trim();
@@ -1645,23 +1848,29 @@ async function main() {
     await test('7.2 Multi-Service Cluster: 2 servers running in background + reverse proxy loopback', async () => {
       const portTable = getPortTable();
       portTable.registerServer(5001, {
-        fetch: async () => new Response(JSON.stringify({ service: 'auth', status: 'authenticated' }), {
-          headers: { 'Content-Type': 'application/json' }
-        })
+        fetch: async () =>
+          new Response(JSON.stringify({ service: 'auth', status: 'authenticated' }), {
+            headers: { 'Content-Type': 'application/json' }
+          })
       });
       portTable.registerServer(5002, {
-        fetch: async () => new Response(JSON.stringify({ service: 'catalog', items: [1, 2, 3] }), {
-          headers: { 'Content-Type': 'application/json' }
-        })
+        fetch: async () =>
+          new Response(JSON.stringify({ service: 'catalog', items: [1, 2, 3] }), {
+            headers: { 'Content-Type': 'application/json' }
+          })
       });
       portTable.registerServer(5000, {
         fetch: async (req) => {
           const url = new URL(req.url);
           if (url.pathname.startsWith('/api/auth')) {
-            return portTable.dispatchRequest('http://localhost:5001' + url.pathname.replace('/api/auth', ''));
+            return portTable.dispatchRequest(
+              'http://localhost:5001' + url.pathname.replace('/api/auth', '')
+            );
           }
           if (url.pathname.startsWith('/api/catalog')) {
-            return portTable.dispatchRequest('http://localhost:5002' + url.pathname.replace('/api/catalog', ''));
+            return portTable.dispatchRequest(
+              'http://localhost:5002' + url.pathname.replace('/api/catalog', '')
+            );
           }
           return new Response('Not Found', { status: 404 });
         }
@@ -1751,26 +1960,35 @@ async function main() {
       assert.strictEqual(parsed.hashValid, true);
       assert.strictEqual(parsed.eq, true);
     });
-
   });
 
   // ===========================================================================
   // SUMMARY REPORT
   // ===========================================================================
-  console.log('\n\x1b[1m\x1b[35m======================================================================\x1b[0m');
-  console.log('\x1b[1m\x1b[35m                         TEST EXECUTION SUMMARY                       \x1b[0m');
-  console.log('\x1b[1m\x1b[35m======================================================================\x1b[0m');
+  console.log(
+    '\n\x1b[1m\x1b[35m======================================================================\x1b[0m'
+  );
+  console.log(
+    '\x1b[1m\x1b[35m                         TEST EXECUTION SUMMARY                       \x1b[0m'
+  );
+  console.log(
+    '\x1b[1m\x1b[35m======================================================================\x1b[0m'
+  );
 
   for (const s of summary.suites) {
     const status = s.failed === 0 ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
-    console.log(`  [${status}] ${s.title}: ${s.passed}/${s.tests.length} passed (${s.durationMs}ms)`);
+    console.log(
+      `  [${status}] ${s.title}: ${s.passed}/${s.tests.length} passed (${s.durationMs}ms)`
+    );
   }
 
   console.log('----------------------------------------------------------------------');
   console.log(`  Total Tests: \x1b[1m${summary.total}\x1b[0m`);
   console.log(`  Passed:      \x1b[32m${summary.passed}\x1b[0m`);
   console.log(`  Failed:      \x1b[31m${summary.failed}\x1b[0m`);
-  console.log('\x1b[1m\x1b[35m======================================================================\x1b[0m\n');
+  console.log(
+    '\x1b[1m\x1b[35m======================================================================\x1b[0m\n'
+  );
 
   if (summary.failed > 0) {
     process.exit(1);

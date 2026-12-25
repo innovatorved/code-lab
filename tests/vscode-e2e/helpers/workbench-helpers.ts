@@ -79,7 +79,10 @@ export function attachZeroErrorTracker(
     const locUrl = msg.location()?.url || '';
 
     // Ignore Monaco/Pyodide offline loader fallbacks if any
-    if (/monaco-editor|pyodide|AMD loader unavailable/i.test(text) || /monaco-editor|pyodide/i.test(locUrl)) {
+    if (
+      /monaco-editor|pyodide|AMD loader unavailable/i.test(text) ||
+      /monaco-editor|pyodide/i.test(locUrl)
+    ) {
       return;
     }
 
@@ -116,10 +119,7 @@ export function attachZeroErrorTracker(
  * `window.prompt` dialog, and ALWAYS removes the listener in `finally` so unconsumed `dialog`
  * handlers never stack or leak into subsequent steps.
  */
-export async function withAutoAcceptDialog<T>(
-  page: Page,
-  fn: () => Promise<T>
-): Promise<T> {
+export async function withAutoAcceptDialog<T>(page: Page, fn: () => Promise<T>): Promise<T> {
   const pendingAccepts: Promise<void>[] = [];
   const handler = (dialog: Dialog): void => {
     pendingAccepts.push(dialog.accept().catch(() => {}));
@@ -164,9 +164,11 @@ export const workbenchLocators = {
   paletteInput: (page: Page): Locator => page.locator('#cl-palette-input'),
 
   activityBar: (page: Page): Locator =>
-    page.locator(
-      'nav.codelab-activitybar, [role="navigation"].codelab-activitybar, .codelab-activitybar[aria-label="Activity Bar"]'
-    ).first(),
+    page
+      .locator(
+        'nav.codelab-activitybar, [role="navigation"].codelab-activitybar, .codelab-activitybar[aria-label="Activity Bar"]'
+      )
+      .first(),
   activityItem: (page: Page, id: 'explorer' | 'search' | 'scm'): Locator =>
     page.locator(`.codelab-activitybar [data-cl-activity="${id}"]`).first(),
   activitySettingsGear: (page: Page): Locator =>
@@ -180,15 +182,31 @@ export const workbenchLocators = {
     page.locator('aside.codelab-sidebar, .codelab-body > .codelab-sidebar').first(),
   sidebarSplitter: (page: Page): Locator => page.locator('#cl-splitter-files'),
   explorerView: (page: Page): Locator =>
-    page.locator('aside.codelab-sidebar :is(#cl-sidebar-explorer, .codelab-explorer, #cl-explorer-list)').first(),
+    page
+      .locator(
+        'aside.codelab-sidebar :is(#cl-sidebar-explorer, .codelab-explorer, #cl-explorer-list)'
+      )
+      .first(),
   explorerList: (page: Page): Locator => page.locator('aside.codelab-sidebar #cl-explorer-list'),
   fileItem: (page: Page, filePath: string): Locator =>
-    page.locator(`aside.codelab-sidebar .codelab-file-item[data-cl-file="${cssEscapeAttr(filePath)}"]`).first(),
+    page
+      .locator(
+        `aside.codelab-sidebar .codelab-file-item[data-cl-file="${cssEscapeAttr(filePath)}"]`
+      )
+      .first(),
   folderItem: (page: Page, folderPath: string): Locator =>
-    page.locator(`aside.codelab-sidebar .codelab-folder-item[data-cl-folder="${cssEscapeAttr(folderPath)}"]`).first(),
+    page
+      .locator(
+        `aside.codelab-sidebar .codelab-folder-item[data-cl-folder="${cssEscapeAttr(folderPath)}"]`
+      )
+      .first(),
 
   searchView: (page: Page): Locator =>
-    page.locator('aside.codelab-sidebar :is(#cl-sidebar-search, [data-cl-view="search"], .codelab-search-view)').first(),
+    page
+      .locator(
+        'aside.codelab-sidebar :is(#cl-sidebar-search, [data-cl-view="search"], .codelab-search-view)'
+      )
+      .first(),
   searchInput: (page: Page): Locator =>
     page
       .locator(
@@ -233,7 +251,11 @@ export const workbenchLocators = {
       .first(),
 
   scmView: (page: Page): Locator =>
-    page.locator('aside.codelab-sidebar :is(#cl-sidebar-scm, [data-cl-view="scm"], .codelab-scm-view)').first(),
+    page
+      .locator(
+        'aside.codelab-sidebar :is(#cl-sidebar-scm, [data-cl-view="scm"], .codelab-scm-view)'
+      )
+      .first(),
   scmCommitInput: (page: Page): Locator =>
     page
       .locator(
@@ -249,7 +271,9 @@ export const workbenchLocators = {
 
   editorCol: (page: Page): Locator => page.locator('.codelab-editor-col').first(),
   tabBar: (page: Page): Locator =>
-    page.locator('.codelab-editor-col :is(#cl-tabs, #cl-file-tabs, .codelab-tabs[role="tablist"])').first(),
+    page
+      .locator('.codelab-editor-col :is(#cl-tabs, #cl-file-tabs, .codelab-tabs[role="tablist"])')
+      .first(),
   tabs: (page: Page): Locator =>
     page.locator('.codelab-editor-col :is(#cl-tabs, #cl-file-tabs, .codelab-tabs) [role="tab"]'),
   fileTab: (page: Page, filePath: string): Locator =>
@@ -268,19 +292,29 @@ export const workbenchLocators = {
 
   drawer: (page: Page): Locator =>
     page
-      .locator('.codelab-workbench-main #cl-drawer, .codelab-editor-panel-col #cl-drawer, #cl-drawer.codelab-drawer')
+      .locator(
+        '.codelab-workbench-main #cl-drawer, .codelab-editor-panel-col #cl-drawer, #cl-drawer.codelab-drawer'
+      )
       .first(),
   drawerSplitter: (page: Page): Locator => page.locator('#cl-splitter-h'),
   drawerBody: (page: Page): Locator => page.locator('#cl-drawer #cl-drawer-body'),
   drawerTab: (page: Page, tabId: string): Locator =>
-    page.locator(`#cl-drawer [role="tab"][data-cl-drawertab="${tabId}"], #cl-drawer [data-cl-drawertab="${tabId}"]`).first(),
+    page
+      .locator(
+        `#cl-drawer [role="tab"][data-cl-drawertab="${tabId}"], #cl-drawer [data-cl-drawertab="${tabId}"]`
+      )
+      .first(),
   drawerMaximizeBtn: (page: Page): Locator =>
     page.locator('#cl-drawer [data-cl-action="maximize-drawer"]').first(),
   drawerCloseBtn: (page: Page): Locator =>
-    page.locator('#cl-drawer :is([data-cl-action="close-drawer"], [data-cl-action="toggle-drawer"])').first(),
+    page
+      .locator('#cl-drawer :is([data-cl-action="close-drawer"], [data-cl-action="toggle-drawer"])')
+      .first(),
 
   problemItems: (page: Page): Locator =>
-    page.locator('#cl-drawer-body :is(.codelab-problem-item, [data-cl-problem-file], [data-cl-diag-file])'),
+    page.locator(
+      '#cl-drawer-body :is(.codelab-problem-item, [data-cl-problem-file], [data-cl-diag-file])'
+    ),
   terminalSurface: (page: Page): Locator => page.locator('#cl-drawer #cl-terminal-surface'),
   terminalLog: (page: Page): Locator => page.locator('#cl-drawer #cl-terminal-log'),
   replInput: (page: Page): Locator => page.locator('#cl-drawer #cl-repl-input'),
@@ -293,9 +327,11 @@ export const workbenchLocators = {
       '#cl-drawer :is([data-cl-action="close-terminal-session"], [data-cl-action="kill-terminal-session"])'
     ),
 
-  statusBar: (page: Page): Locator => page.locator('footer.codelab-statusbar, #cl-statusbar').first(),
+  statusBar: (page: Page): Locator =>
+    page.locator('footer.codelab-statusbar, #cl-statusbar').first(),
   statusScmBtn: (page: Page): Locator => page.locator('[data-cl-action="statusbar-scm"]').first(),
-  statusProblemsBtn: (page: Page): Locator => page.locator('[data-cl-action="statusbar-problems"]').first(),
+  statusProblemsBtn: (page: Page): Locator =>
+    page.locator('[data-cl-action="statusbar-problems"]').first(),
   statusCursor: (page: Page): Locator => page.locator('#cl-status-cursor').first(),
 
   workspaceConfirmModal: (page: Page): Locator =>
@@ -482,7 +518,9 @@ export async function selectDrawerTab(page: Page, tabId: string): Promise<void> 
   const overflowBtn = page.locator('#cl-drawer-overflow-btn');
   await expect(overflowBtn).toBeVisible();
   await overflowBtn.click();
-  const overflowItem = page.locator(`#cl-drawer-overflow-menu [data-cl-overflow-drawertab="${tabId}"]`).first();
+  const overflowItem = page
+    .locator(`#cl-drawer-overflow-menu [data-cl-overflow-drawertab="${tabId}"]`)
+    .first();
   await expect(overflowItem).toBeVisible();
   await overflowItem.click();
 }
@@ -815,9 +853,7 @@ export async function verifyNonDestructiveTransition(
 
   // Wait for isolated workspace transition if not canceled
   if (opts.resolution === 'isolate') {
-    await expect
-      .poll(async () => await getActiveLabId(page))
-      .not.toBe(opts.prevLabId);
+    await expect.poll(async () => await getActiveLabId(page)).not.toBe(opts.prevLabId);
   }
 
   // Regardless of Variant A or Variant B, previous workspace's saved data MUST remain intact in storage!
@@ -1308,12 +1344,7 @@ export async function getEffectiveColors(
             : rgbaM[4].endsWith('%')
               ? Number(rgbaM[4].slice(0, -1)) / 100
               : Number(rgbaM[4]);
-        return [
-          Number(rgbaM[1]),
-          Number(rgbaM[2]),
-          Number(rgbaM[3]),
-          Math.max(0, Math.min(1, a))
-        ];
+        return [Number(rgbaM[1]), Number(rgbaM[2]), Number(rgbaM[3]), Math.max(0, Math.min(1, a))];
       }
       const srgbM = t.match(
         /^color\(\s*srgb\s+([+-]?[\d.]+%?|none)\s+([+-]?[\d.]+%?|none)\s+([+-]?[\d.]+%?|none)(?:\s*\/\s*([+-]?[\d.]+%?|none))?\s*\)$/
@@ -1324,7 +1355,10 @@ export async function getEffectiveColors(
             ? 0
             : Math.max(
                 0,
-                Math.min(255, (tok.endsWith('%') ? Number(tok.slice(0, -1)) / 100 : Number(tok)) * 255)
+                Math.min(
+                  255,
+                  (tok.endsWith('%') ? Number(tok.slice(0, -1)) / 100 : Number(tok)) * 255
+                )
               );
         const a =
           srgbM[4] === undefined
@@ -1367,7 +1401,8 @@ export async function getEffectiveColors(
       themeHost?.getAttribute('data-theme') ||
       (themeHost?.classList.contains('cl-theme-light')
         ? 'light'
-        : themeHost?.classList.contains('cl-theme-dark') || themeHost?.classList.contains('cl-theme-hc')
+        : themeHost?.classList.contains('cl-theme-dark') ||
+            themeHost?.classList.contains('cl-theme-hc')
           ? 'dark'
           : null) ||
       document.documentElement.getAttribute('data-cl-theme') ||

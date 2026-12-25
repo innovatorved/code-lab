@@ -12,7 +12,9 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tests/browser/fixtures/');
 });
 
-test('foreground serve holds terminal until Ctrl+C and isolates second terminal session', async ({ page }) => {
+test('foreground serve holds terminal until Ctrl+C and isolates second terminal session', async ({
+  page
+}) => {
   const result = await page.evaluate(async () => {
     const t = (window as any).__codelabTest;
     t.unmount();
@@ -28,9 +30,11 @@ test('foreground serve holds terminal until Ctrl+C and isolates second terminal 
 
     // Start foreground serve in session 1 without awaiting completion
     let finished = false;
-    const servePromise = raw._handleReplCommand('serve --port 4501', { sessionId: sess1Id }).then(() => {
-      finished = true;
-    });
+    const servePromise = raw
+      ._handleReplCommand('serve --port 4501', { sessionId: sess1Id })
+      .then(() => {
+        finished = true;
+      });
 
     await new Promise((r) => setTimeout(r, 80));
     const heldWhileRunning = !finished;
@@ -47,14 +51,18 @@ test('foreground serve holds terminal until Ctrl+C and isolates second terminal 
     // Ctrl+C in session 2 must NOT kill session 1's server
     raw._handleInterrupt({ sessionId: sess2Id });
     await new Promise((r) => setTimeout(r, 30));
-    const stillUpAfterSess2CtrlC = raw.portTable.listServers().some((s: any) => Number(s.port) === 4501);
+    const stillUpAfterSess2CtrlC = raw.portTable
+      .listServers()
+      .some((s: any) => Number(s.port) === 4501);
 
     // Switch back to session 1 and send Ctrl+C -> must stop the server and free port 4501
     raw.switchTerminalSession(sess1Id);
     const sess1EnvIsolated = raw.shell.env.SESSION_TAG === undefined;
     raw._handleInterrupt({ sessionId: sess1Id });
     await servePromise;
-    const portClosedAfterCtrlC = !raw.portTable.listServers().some((s: any) => Number(s.port) === 4501);
+    const portClosedAfterCtrlC = !raw.portTable
+      .listServers()
+      .some((s: any) => Number(s.port) === 4501);
 
     return {
       heldWhileRunning,
@@ -78,7 +86,9 @@ test('foreground serve holds terminal until Ctrl+C and isolates second terminal 
   expect(result.portClosedAfterCtrlC).toBe(true);
 });
 
-test('init settings passed to CodeLab.mount() apply immediately and remain user-editable', async ({ page }) => {
+test('init settings passed to CodeLab.mount() apply immediately and remain user-editable', async ({
+  page
+}) => {
   const result = await page.evaluate(() => {
     const t = (window as any).__codelabTest;
     t.unmount();
@@ -121,16 +131,19 @@ test('drag-and-drop OS file upload and Zen Mode work in browser', async ({ page 
     const raw = t.ide._instance || t.ide;
 
     // 1. Test importDroppedFiles: normal file + ignored .git path
-    const goodFile = new File(['export const answer = 42;\n'], 'helper.js', { type: 'text/javascript' });
+    const goodFile = new File(['export const answer = 42;\n'], 'helper.js', {
+      type: 'text/javascript'
+    });
     const ignoredFile = new File(['secret'], 'config', { type: 'text/plain' });
     Object.defineProperty(ignoredFile, 'webkitRelativePath', { value: '.git/config' });
 
     const imported = await raw.importDroppedFiles([goodFile, ignoredFile], 'src');
     const content = raw.files['src/helper.js'];
     const vfs = raw.shell?.vfs || raw.vfs;
-    const vfsContent = vfs && typeof vfs.readFileSync === 'function'
-      ? vfs.readFileSync('/workspace/src/helper.js', 'utf8')
-      : null;
+    const vfsContent =
+      vfs && typeof vfs.readFileSync === 'function'
+        ? vfs.readFileSync('/workspace/src/helper.js', 'utf8')
+        : null;
     const ignoredImported = Object.prototype.hasOwnProperty.call(raw.files, 'src/.git/config');
     const activeFileAfterImport = raw.activeFile;
 
@@ -142,7 +155,9 @@ test('drag-and-drop OS file upload and Zen Mode work in browser', async ({ page 
     const zenOn = raw.toggleZenMode();
     const hasZenClassOn = Boolean(shell && shell.classList.contains('is-zen-mode'));
     const statusBarEl = shell ? shell.querySelector('.codelab-statusbar') : null;
-    const statusBarHiddenDuringZen = statusBarEl ? getComputedStyle(statusBarEl).display === 'none' : true;
+    const statusBarHiddenDuringZen = statusBarEl
+      ? getComputedStyle(statusBarEl).display === 'none'
+      : true;
     const sidebarDuringZen = raw.sidebarVisible;
     const panelDuringZen = raw.panelVisible;
 

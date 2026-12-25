@@ -78,7 +78,11 @@ test('a forged message from another window is ignored', async ({ page }) => {
     ide.on('preview-violation', (value: any) => violations.push(value));
     // Same payload the preview shim sends, but from this window, not the frame.
     window.postMessage(
-      { type: 'codelab:preview-violation', directive: 'script-src', blockedURI: 'https://forged.example/x.js' },
+      {
+        type: 'codelab:preview-violation',
+        directive: 'script-src',
+        blockedURI: 'https://forged.example/x.js'
+      },
       '*'
     );
     await new Promise((resolve) => setTimeout(resolve, 250));

@@ -7,7 +7,14 @@
 export const UNKERNEL_VERSION = '0.3.0-261202-b033dc7';
 export const DEFAULT_UNKERNEL_SDK_URL = `https://cdn.jsdelivr.net/npm/unkernel@${UNKERNEL_VERSION}/dist/web.mjs`;
 
-export const LINUX_STATUSES = ['idle', 'unsupported', 'booting', 'ready', 'error', 'disposed'] as const;
+export const LINUX_STATUSES = [
+  'idle',
+  'unsupported',
+  'booting',
+  'ready',
+  'error',
+  'disposed'
+] as const;
 export type LinuxStatus = (typeof LINUX_STATUSES)[number];
 
 /** Mounted read-only into the guest: a plain object tree whose leaves are file contents. */
@@ -69,7 +76,13 @@ function fail(message: string): never {
   throw new TypeError(`linux: ${message}`);
 }
 
-function intInRange(value: unknown, name: string, min: number, max: number, fallback: number): number {
+function intInRange(
+  value: unknown,
+  name: string,
+  min: number,
+  max: number,
+  fallback: number
+): number {
   if (value === undefined) return fallback;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
     fail(`${name} must be an integer between ${min} and ${max}`);
@@ -85,20 +98,28 @@ function bool(value: unknown, name: string, fallback: boolean): boolean {
 
 function checkMountTree(tree: unknown, where: string, depth: number): void {
   if (depth > 32) fail(`lessonMounts are nested too deeply at ${where}`);
-  if (typeof tree !== 'object' || tree === null || Array.isArray(tree) || tree instanceof Uint8Array) {
+  if (
+    typeof tree !== 'object' ||
+    tree === null ||
+    Array.isArray(tree) ||
+    tree instanceof Uint8Array
+  ) {
     fail(`lessonMounts${where} must be an object of files`);
   }
   for (const [name, value] of Object.entries(tree as Record<string, unknown>)) {
-    if (!name || name === '.' || name === '..' || /[/\\\u0000]/.test(name)) fail(`invalid lesson file name "${name}"`);
+    if (!name || name === '.' || name === '..' || /[/\\\u0000]/.test(name))
+      fail(`invalid lesson file name "${name}"`);
     if (typeof value === 'string' || value instanceof Uint8Array) continue;
     checkMountTree(value, `${where}/${name}`, depth + 1);
   }
 }
 
 function checkLessonMounts(value: unknown): Record<string, LinuxMountTree> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('lessonMounts must be an object');
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    fail('lessonMounts must be an object');
   for (const [root, tree] of Object.entries(value as Record<string, unknown>)) {
-    if (!GUEST_MOUNT_RE.test(root) || root.split('/').includes('..')) fail(`lessonMounts key "${root}" must be an absolute guest path`);
+    if (!GUEST_MOUNT_RE.test(root) || root.split('/').includes('..'))
+      fail(`lessonMounts key "${root}" must be an absolute guest path`);
     checkMountTree(tree, `["${root}"]`, 0);
   }
   return value as Record<string, LinuxMountTree>;
@@ -106,31 +127,40 @@ function checkLessonMounts(value: unknown): Record<string, LinuxMountTree> {
 
 /** Validate and apply defaults. Throws `TypeError` with a readable message on bad input. */
 export function parseLinuxOptions(input: unknown): ResolvedLinuxOptions {
-  if (typeof input !== 'object' || input === null) fail('options object with distroUrl is required');
+  if (typeof input !== 'object' || input === null)
+    fail('options object with distroUrl is required');
   const o = input as Record<string, unknown>;
 
   if (typeof o.distroUrl !== 'string' || !isSafeAssetUrl(o.distroUrl)) {
     fail('distroUrl must be an https: URL or a same-origin path');
   }
   const sdkUrl = o.sdkUrl === undefined ? DEFAULT_UNKERNEL_SDK_URL : o.sdkUrl;
-  if (typeof sdkUrl !== 'string' || !isSafeAssetUrl(sdkUrl)) fail('sdkUrl must be an https: URL or a same-origin path');
+  if (typeof sdkUrl !== 'string' || !isSafeAssetUrl(sdkUrl))
+    fail('sdkUrl must be an https: URL or a same-origin path');
 
   const distroName = o.distroName === undefined ? 'Alpine' : o.distroName;
-  if (typeof distroName !== 'string' || distroName.length > 64) fail('distroName must be a short string');
+  if (typeof distroName !== 'string' || distroName.length > 64)
+    fail('distroName must be a short string');
 
   const persist = o.persist === undefined ? 'none' : o.persist;
   if (persist !== 'none' && persist !== 'opfs') fail("persist must be 'none' or 'opfs'");
 
-  if (o.network !== undefined && o.network !== false) fail('guest networking is not supported (network must be false)');
+  if (o.network !== undefined && o.network !== false)
+    fail('guest networking is not supported (network must be false)');
 
   const workspaceDir = o.workspaceDir === undefined ? '/workspace' : o.workspaceDir;
-  if (typeof workspaceDir !== 'string' || !GUEST_DIR_RE.test(workspaceDir) || workspaceDir.split('/').includes('..')) {
+  if (
+    typeof workspaceDir !== 'string' ||
+    !GUEST_DIR_RE.test(workspaceDir) ||
+    workspaceDir.split('/').includes('..')
+  ) {
     fail('workspaceDir must be an absolute guest path');
   }
 
   const lessonMounts = o.lessonMounts === undefined ? undefined : checkLessonMounts(o.lessonMounts);
 
-  if (o.onStatus !== undefined && typeof o.onStatus !== 'function') fail('onStatus must be a function');
+  if (o.onStatus !== undefined && typeof o.onStatus !== 'function')
+    fail('onStatus must be a function');
 
   return {
     distroUrl: o.distroUrl,

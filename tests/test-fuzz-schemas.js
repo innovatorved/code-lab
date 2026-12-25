@@ -393,9 +393,7 @@ check('WorkbenchOptions: theme enum validation', () => {
 
 check('WorkbenchOptions: backward compatible steps & starterFiles', () => {
   const res = WorkbenchOptionsSchema.safeParse({
-    steps: [
-      { id: 's1', title: 'Step 1', instructions: 'Do it' }
-    ],
+    steps: [{ id: 's1', title: 'Step 1', instructions: 'Do it' }],
     starterFiles: { 'starter.js': '// code' },
     tsFiles: { 'main.ts': '// ts' }
   });
@@ -407,9 +405,27 @@ check('WorkbenchOptions: backward compatible steps & starterFiles', () => {
 console.log('\n--- 8. Automated Mutation Fuzzer (600 Iterations) ---');
 
 const primitives = [
-  null, undefined, '', '   ', 'a'.repeat(5000), 0, -1, 1, 3.14159, -999999,
-  true, false, [], [1, 2, 'three'], {}, { a: 1 }, { __proto__: { evil: true } },
-  () => {}, NaN, Infinity, -Infinity
+  null,
+  undefined,
+  '',
+  '   ',
+  'a'.repeat(5000),
+  0,
+  -1,
+  1,
+  3.14159,
+  -999999,
+  true,
+  false,
+  [],
+  [1, 2, 'three'],
+  {},
+  { a: 1 },
+  { __proto__: { evil: true } },
+  () => {},
+  NaN,
+  Infinity,
+  -Infinity
 ];
 
 function getRandomPrimitive() {
@@ -433,10 +449,25 @@ check('Fuzzing all schemas with random type mutations never throws unhandled exc
 
   for (let iter = 0; iter < 600; iter++) {
     const { schema } = allSchemas[iter % allSchemas.length];
-    
+
     // Generate chaotic payload
     const payload = {};
-    const keys = ['id', 'title', 'instructions', 'mode', 'theme', 'language', 'files', 'steps', 'timeoutMs', 'depth', 'phase', 'message', 'activeFile', 'argv'];
+    const keys = [
+      'id',
+      'title',
+      'instructions',
+      'mode',
+      'theme',
+      'language',
+      'files',
+      'steps',
+      'timeoutMs',
+      'depth',
+      'phase',
+      'message',
+      'activeFile',
+      'argv'
+    ];
     const numKeys = Math.floor(Math.random() * 6) + 1;
     for (let k = 0; k < numKeys; k++) {
       const key = keys[Math.floor(Math.random() * keys.length)];
@@ -457,7 +488,9 @@ check('Fuzzing all schemas with random type mutations never throws unhandled exc
     }
   }
 
-  console.log(`    Ran ${fuzzedCount} fuzz permutations; cleanly caught ${fuzzedErrorsCaught} validation rejections.`);
+  console.log(
+    `    Ran ${fuzzedCount} fuzz permutations; cleanly caught ${fuzzedErrorsCaught} validation rejections.`
+  );
   assert.strictEqual(fuzzedCount, 600);
 });
 

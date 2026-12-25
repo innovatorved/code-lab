@@ -32,7 +32,7 @@ class DOMNode {
     this.childNodes = [];
   }
   get children() {
-    return this.childNodes.filter(n => n.nodeType === 1);
+    return this.childNodes.filter((n) => n.nodeType === 1);
   }
   appendChild(child) {
     if (child.parentNode) child.parentNode.removeChild(child);
@@ -61,26 +61,38 @@ class DOMTextNode extends DOMNode {
     this.nodeType = 3;
     this.nodeValue = String(text);
   }
-  get textContent() { return this.nodeValue; }
-  set textContent(v) { this.nodeValue = String(v); }
+  get textContent() {
+    return this.nodeValue;
+  }
+  set textContent(v) {
+    this.nodeValue = String(v);
+  }
 }
 
 class DOMClassList {
-  constructor(el) { this._el = el; }
+  constructor(el) {
+    this._el = el;
+  }
   _getClasses() {
     const c = this._el.getAttribute('class') || '';
     return c.trim().split(/\s+/).filter(Boolean);
   }
-  _setClasses(classes) { this._el.setAttribute('class', classes.join(' ')); }
-  contains(cls) { return this._getClasses().includes(cls); }
+  _setClasses(classes) {
+    this._el.setAttribute('class', classes.join(' '));
+  }
+  contains(cls) {
+    return this._getClasses().includes(cls);
+  }
   add(...classes) {
     const list = this._getClasses();
-    for (const c of classes) { if (!list.includes(c)) list.push(c); }
+    for (const c of classes) {
+      if (!list.includes(c)) list.push(c);
+    }
     this._setClasses(list);
   }
   remove(...classes) {
     let list = this._getClasses();
-    list = list.filter(c => !classes.includes(c));
+    list = list.filter((c) => !classes.includes(c));
     this._setClasses(list);
   }
   toggle(cls, force) {
@@ -127,13 +139,24 @@ class DOMElement extends DOMNode {
       delete this.dataset[camel];
     }
   }
-  get value() { return this._value; }
-  set value(v) { this._value = String(v); }
-  get checked() { return this.hasAttribute('checked'); }
-  set checked(v) { if (v) this.setAttribute('checked', ''); else this.removeAttribute('checked'); }
+  get value() {
+    return this._value;
+  }
+  set value(v) {
+    this._value = String(v);
+  }
+  get checked() {
+    return this.hasAttribute('checked');
+  }
+  set checked(v) {
+    if (v) this.setAttribute('checked', '');
+    else this.removeAttribute('checked');
+  }
 
   get textContent() {
-    return this.childNodes.map(n => n.nodeType === 3 ? n.nodeValue : (n.textContent || '')).join('');
+    return this.childNodes
+      .map((n) => (n.nodeType === 3 ? n.nodeValue : n.textContent || ''))
+      .join('');
   }
   set textContent(v) {
     this.childNodes = [];
@@ -202,7 +225,22 @@ function nodeToHTML(node) {
   for (const [k, v] of node.attributes) {
     attrs += ` ${k}="${String(v).replace(/"/g, '&quot;')}"`;
   }
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
   if (voidTags.has(tag)) return `<${tag}${attrs}>`;
   return `<${tag}${attrs}>${node.childNodes.map(nodeToHTML).join('')}</${tag}>`;
 }
@@ -211,9 +249,9 @@ function matchesSimple(el, sel) {
   // Support comma-separated selector lists (e.g. `[data-cl-action="x"], .y`).
   return String(sel)
     .split(',')
-    .map(s => s.trim())
+    .map((s) => s.trim())
     .filter(Boolean)
-    .some(part => matchesSingle(el, part));
+    .some((part) => matchesSingle(el, part));
 }
 
 function matchesSingle(el, sel) {
@@ -232,7 +270,8 @@ function matchesSingle(el, sel) {
 }
 
 function parseHTMLToDOM(html, parent) {
-  const tokenRegex = /<(!|\/)?([a-zA-Z0-9_-]+)((?:\s+[a-zA-Z0-9_-]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g;
+  const tokenRegex =
+    /<(!|\/)?([a-zA-Z0-9_-]+)((?:\s+[a-zA-Z0-9_-]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g;
   let match;
   let current = parent;
   const doc = parent.ownerDocument || parent;
@@ -261,7 +300,14 @@ function parseHTMLToDOM(html, parent) {
       const attrRe = /([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
       let am;
       while ((am = attrRe.exec(rawAttrs)) !== null) {
-        const val = am[2] !== undefined ? am[2] : (am[3] !== undefined ? am[3] : (am[4] !== undefined ? am[4] : ''));
+        const val =
+          am[2] !== undefined
+            ? am[2]
+            : am[3] !== undefined
+              ? am[3]
+              : am[4] !== undefined
+                ? am[4]
+                : '';
         el.setAttribute(am[1], val);
       }
     }
@@ -284,14 +330,22 @@ class DOMEvent {
     this.target = null;
     this.currentTarget = null;
   }
-  preventDefault() { this.defaultPrevented = true; }
-  stopPropagation() { this._stopped = true; }
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+  stopPropagation() {
+    this._stopped = true;
+  }
 }
 
 const mockDoc = {
   nodeType: 9,
-  createElement(tag) { return new DOMElement(tag, mockDoc); },
-  createTextNode(txt) { return new DOMTextNode(txt, mockDoc); },
+  createElement(tag) {
+    return new DOMElement(tag, mockDoc);
+  },
+  createTextNode(txt) {
+    return new DOMTextNode(txt, mockDoc);
+  },
   body: new DOMElement('body', null),
   addEventListener() {},
   removeEventListener() {}
@@ -300,10 +354,18 @@ mockDoc.body.ownerDocument = mockDoc;
 
 const localStorageStore = new Map();
 const localStorageMock = {
-  getItem(k) { return localStorageStore.has(k) ? localStorageStore.get(k) : null; },
-  setItem(k, v) { localStorageStore.set(k, String(v)); },
-  removeItem(k) { localStorageStore.delete(k); },
-  clear() { localStorageStore.clear(); }
+  getItem(k) {
+    return localStorageStore.has(k) ? localStorageStore.get(k) : null;
+  },
+  setItem(k, v) {
+    localStorageStore.set(k, String(v));
+  },
+  removeItem(k) {
+    localStorageStore.delete(k);
+  },
+  clear() {
+    localStorageStore.clear();
+  }
 };
 
 globalThis.window = globalThis;
@@ -365,17 +427,24 @@ async function runAdversarialSuite() {
     assert.match(html, /<th[^>]*>Left<\/th>/);
     assert.match(html, /<th style="text-align:center;">Center<\/th>/);
     assert.match(html, /<th style="text-align:right;">Right<\/th>/);
-    assert.match(html, /<tr><td>1<\/td><td style="text-align:center;">2<\/td><td style="text-align:right;">3<\/td><\/tr>/);
+    assert.match(
+      html,
+      /<tr><td>1<\/td><td style="text-align:center;">2<\/td><td style="text-align:right;">3<\/td><\/tr>/
+    );
   });
 
   await test('1.3 Delimiter with irregular spaces and colons', async () => {
-    const md = '|   Left Col   |   Center Col   |   Right Col   |\n|  :---   |   :---:   |   ---:  |\n|  A  |  B  |  C  |';
+    const md =
+      '|   Left Col   |   Center Col   |   Right Col   |\n|  :---   |   :---:   |   ---:  |\n|  A  |  B  |  C  |';
     const html = renderSimpleMarkdown(md);
     assert.match(html, /<table class="codelab-table">/);
     assert.match(html, /<th[^>]*>Left Col<\/th>/);
     assert.match(html, /<th style="text-align:center;">Center Col<\/th>/);
     assert.match(html, /<th style="text-align:right;">Right Col<\/th>/);
-    assert.match(html, /<tr><td>A<\/td><td style="text-align:center;">B<\/td><td style="text-align:right;">C<\/td><\/tr>/);
+    assert.match(
+      html,
+      /<tr><td>A<\/td><td style="text-align:center;">B<\/td><td style="text-align:right;">C<\/td><\/tr>/
+    );
   });
 
   await test('1.4 Mismatched column counts (header 2, delimiter 1) aborts table to paragraph', async () => {
@@ -424,10 +493,17 @@ async function runAdversarialSuite() {
   });
 
   await test('1.11 Pipe inside inline code span `a | b` does not split table column', async () => {
-    const md = '| Syntax | Example |\n| --- | --- |\n| bitwise | `a | b` |\n| pipe | `cat | grep` |';
+    const md =
+      '| Syntax | Example |\n| --- | --- |\n| bitwise | `a | b` |\n| pipe | `cat | grep` |';
     const html = renderSimpleMarkdown(md);
-    assert.match(html, /<tr><td>bitwise<\/td><td><code class="codelab-inline-code">a \| b<\/code><\/td><\/tr>/);
-    assert.match(html, /<tr><td>pipe<\/td><td><code class="codelab-inline-code">cat \| grep<\/code><\/td><\/tr>/);
+    assert.match(
+      html,
+      /<tr><td>bitwise<\/td><td><code class="codelab-inline-code">a \| b<\/code><\/td><\/tr>/
+    );
+    assert.match(
+      html,
+      /<tr><td>pipe<\/td><td><code class="codelab-inline-code">cat \| grep<\/code><\/td><\/tr>/
+    );
   });
 
   await test('1.12 Table without outer pipes renders valid <table>', async () => {
@@ -439,7 +515,8 @@ async function runAdversarialSuite() {
   });
 
   await test('1.13 Inline formatting inside table cells (bold, italic, links, strike)', async () => {
-    const md = '| Feature | Status |\n| --- | --- |\n| **Bold** | *Italic* |\n| ~~Del~~ | [Link](https://codelab.dev) |';
+    const md =
+      '| Feature | Status |\n| --- | --- |\n| **Bold** | *Italic* |\n| ~~Del~~ | [Link](https://codelab.dev) |';
     const html = renderSimpleMarkdown(md);
     assert.match(html, /<td><strong>Bold<\/strong><\/td><td><em>Italic<\/em><\/td>/);
     assert.match(html, /<td><del>Del<\/del><\/td>/);
@@ -496,33 +573,49 @@ async function runAdversarialSuite() {
     const md = '> [!NOTE] Architecture Brief: Distributed Consensus\n> Read before continuing.';
     const html = renderSimpleMarkdown(md);
     assert.match(html, /codelab-callout--note/);
-    assert.match(html, /<span class="codelab-callout__title">Architecture Brief: Distributed Consensus<\/span>/);
+    assert.match(
+      html,
+      /<span class="codelab-callout__title">Architecture Brief: Distributed Consensus<\/span>/
+    );
     assert.match(html, /<p>Read before continuing\.<\/p>/);
   });
 
   await test('2.5 Multi-line alert body preserves single-line breaks via <br>', async () => {
     const md = '> [!WARNING]\n> Line 1 of warning\n> Line 2 of warning\n> Line 3 of warning';
     const html = renderSimpleMarkdown(md);
-    assert.match(html, /<div class="codelab-callout__content"><p>Line 1 of warning<br>Line 2 of warning<br>Line 3 of warning<\/p><\/div>/);
+    assert.match(
+      html,
+      /<div class="codelab-callout__content"><p>Line 1 of warning<br>Line 2 of warning<br>Line 3 of warning<\/p><\/div>/
+    );
   });
 
   await test('2.6 Multi-paragraph alert bodies with > blank line render distinct <p>', async () => {
-    const md = '> [!TIP]\n> First paragraph line 1\n> First paragraph line 2\n>\n> Second paragraph line 1';
+    const md =
+      '> [!TIP]\n> First paragraph line 1\n> First paragraph line 2\n>\n> Second paragraph line 1';
     const html = renderSimpleMarkdown(md);
-    assert.match(html, /<div class="codelab-callout__content"><p>First paragraph line 1<br>First paragraph line 2<\/p><p>Second paragraph line 1<\/p><\/div>/);
+    assert.match(
+      html,
+      /<div class="codelab-callout__content"><p>First paragraph line 1<br>First paragraph line 2<\/p><p>Second paragraph line 1<\/p><\/div>/
+    );
   });
 
   await test('2.7 Unrecognized alert tag falls back to standard blockquote', async () => {
     const md = '> [!UNKNOWN]\n> This is not a standard GitHub alert.';
     const html = renderSimpleMarkdown(md);
     assert.doesNotMatch(html, /codelab-callout/);
-    assert.match(html, /<blockquote class="codelab-blockquote"><p>\[!UNKNOWN\]<br>This is not a standard GitHub alert\.<\/p><\/blockquote>/);
+    assert.match(
+      html,
+      /<blockquote class="codelab-blockquote"><p>\[!UNKNOWN\]<br>This is not a standard GitHub alert\.<\/p><\/blockquote>/
+    );
   });
 
   await test('2.8 Standard blockquote without alert tag renders semantic blockquote', async () => {
     const md = '> Simplicity is prerequisite for reliability.\n> — Edsger W. Dijkstra';
     const html = renderSimpleMarkdown(md);
-    assert.match(html, /<blockquote class="codelab-blockquote"><p>Simplicity is prerequisite for reliability\.<br>— Edsger W\. Dijkstra<\/p><\/blockquote>/);
+    assert.match(
+      html,
+      /<blockquote class="codelab-blockquote"><p>Simplicity is prerequisite for reliability\.<br>— Edsger W\. Dijkstra<\/p><\/blockquote>/
+    );
   });
 
   await test('2.9 Alert nested inside outer blockquote parses cleanly without crashing', async () => {
@@ -592,7 +685,10 @@ async function runAdversarialSuite() {
   await test('3.7 Copy code button has proper attributes, SVG icon, and label', async () => {
     const md = '```bash\necho "hello"\n```';
     const html = renderSimpleMarkdown(md);
-    assert.match(html, /<button type="button" class="codelab-copy-code-btn" data-cl-action="copy-code" title="Copy code to clipboard">/);
+    assert.match(
+      html,
+      /<button type="button" class="codelab-copy-code-btn" data-cl-action="copy-code" title="Copy code to clipboard">/
+    );
     assert.match(html, /<span class="codelab-copy-code-btn__text">Copy<\/span>/);
   });
 
@@ -668,7 +764,8 @@ bun test --all "production"`;
   console.log('\n--- Suite 5: Combinatorial Stress, Collision & ReDoS Testing ---');
 
   await test('5.1 Asterisks and underscores inside code blocks and inline code do not trigger bold/italic', async () => {
-    const md = 'Normal text `const ptr = *val;` and:\n```c\nint *a = &b;\n/* comment_with_underscore */\n```';
+    const md =
+      'Normal text `const ptr = *val;` and:\n```c\nint *a = &b;\n/* comment_with_underscore */\n```';
     const html = renderSimpleMarkdown(md);
     assert.doesNotMatch(html, /<em>val/);
     assert.doesNotMatch(html, /<em>with/);
@@ -695,7 +792,11 @@ bun test --all "production"`;
     const html = renderSimpleMarkdown(md);
     // Find all task checkboxes in the rendered HTML
     const checkboxes = html.match(/data-cl-task-idx="(\d+)"/g) || [];
-    assert.equal(checkboxes.length, 2, 'Should only count 2 genuine task checkboxes outside code block');
+    assert.equal(
+      checkboxes.length,
+      2,
+      'Should only count 2 genuine task checkboxes outside code block'
+    );
     assert.match(checkboxes[0], /data-cl-task-idx="0"/);
     assert.match(checkboxes[1], /data-cl-task-idx="1"/);
   });
@@ -705,9 +806,11 @@ bun test --all "production"`;
     lines.push('# Stress Benchmark');
     for (let i = 0; i < 200; i++) {
       lines.push(`## Section ${i}`);
-      lines.push(`Prose paragraph with **bold**, *italic*, \`code_${i}\`, and [link ${i}](https://example.com/${i}).`);
+      lines.push(
+        `Prose paragraph with **bold**, *italic*, \`code_${i}\`, and [link ${i}](https://example.com/${i}).`
+      );
       lines.push(`> [!NOTE]\n> Callout notice for unit ${i}`);
-      lines.push('| Col A | Col B |\n| :--- | ---: |\n| ' + i + ' | ' + (i * 10) + ' |');
+      lines.push('| Col A | Col B |\n| :--- | ---: |\n| ' + i + ' | ' + i * 10 + ' |');
       lines.push('- [ ] Task ' + i);
       lines.push('```ts\nconst x' + i + ' = ' + i + ';\n```');
     }
@@ -718,7 +821,10 @@ bun test --all "production"`;
     const delta = performance.now() - t0;
 
     assert.ok(result.length > 50000, 'Result should have significant HTML content');
-    assert.ok(delta < 200, `Massive 1000+ line markdown parsed in ${delta.toFixed(1)}ms (threshold 200ms)`);
+    assert.ok(
+      delta < 200,
+      `Massive 1000+ line markdown parsed in ${delta.toFixed(1)}ms (threshold 200ms)`
+    );
   });
 
   await test('5.5 Fuzzing table delimiters with various combinations', async () => {
@@ -739,7 +845,11 @@ bun test --all "production"`;
       if (c.valid) {
         assert.match(out, /<table class="codelab-table">/, `Delimiter ${c.delim} should be valid`);
       } else {
-        assert.doesNotMatch(out, /<table class="codelab-table">/, `Delimiter ${c.delim} should be rejected`);
+        assert.doesNotMatch(
+          out,
+          /<table class="codelab-table">/,
+          `Delimiter ${c.delim} should be rejected`
+        );
       }
     }
   });
@@ -777,7 +887,7 @@ bun test --all "production"`;
     const clickEvt = new DOMEvent('click', { bubbles: true, cancelable: true });
     copyBtn.dispatchEvent(clickEvt);
 
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
 
     assert.equal(copiedText, 'const secretToken = "xyz123";');
     assert.ok(copyBtn.classList.contains('copied'), 'Button should receive .copied class');
@@ -821,13 +931,21 @@ bun test --all "production"`;
 - [x] Task One
 - [ ] Task Two`;
 
-    assert.equal(wb.files['tasks.md'], expected, 'File content should reflect checked task at index 1');
+    assert.equal(
+      wb.files['tasks.md'],
+      expected,
+      'File content should reflect checked task at index 1'
+    );
     assert.ok(changeNotified, 'onCodeChange listener should be invoked');
     assert.equal(updatedActiveContent, expected);
 
     // Now uncheck it
     wb._toggleMarkdownTask('tasks.md', 1, false);
-    assert.equal(wb.files['tasks.md'], initialMd, 'File content should toggle back to unchecked [ ]');
+    assert.equal(
+      wb.files['tasks.md'],
+      initialMd,
+      'File content should toggle back to unchecked [ ]'
+    );
 
     container.remove();
   });
@@ -863,7 +981,11 @@ bun test --all "production"`;
 - [x] Genuine Task 0
 - [ ] Genuine Task 1`;
 
-    assert.equal(wb.files['TODO.md'], expected, 'Genuine task 0 toggled without false match inside code block');
+    assert.equal(
+      wb.files['TODO.md'],
+      expected,
+      'Genuine task 0 toggled without false match inside code block'
+    );
     container.remove();
   });
 
@@ -871,7 +993,9 @@ bun test --all "production"`;
   // SUMMARY REPORT
   // ───────────────────────────────────────────────────────────────────────────
   console.log('\n════════════════════════════════════════════════════════════════════════');
-  console.log(`Challenger M2.1 Results: ${summary.passed} passed, ${summary.failed} failed out of ${summary.total} tests`);
+  console.log(
+    `Challenger M2.1 Results: ${summary.passed} passed, ${summary.failed} failed out of ${summary.total} tests`
+  );
   console.log('════════════════════════════════════════════════════════════════════════\n');
 
   if (summary.failed > 0) {
@@ -883,7 +1007,7 @@ bun test --all "production"`;
   }
 }
 
-runAdversarialSuite().catch(err => {
+runAdversarialSuite().catch((err) => {
   console.error('Fatal test error:', err);
   process.exit(1);
 });

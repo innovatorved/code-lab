@@ -61,16 +61,19 @@ function assertFresh() {
   if (!fs.existsSync(BUNDLE)) {
     throw new Error(
       `Built bundle is missing: ${path.relative(ROOT, BUNDLE)}\n` +
-      'Run `bun run build` before running the test suite.'
+        'Run `bun run build` before running the test suite.'
     );
   }
   const bundleMtime = fs.statSync(BUNDLE).mtimeMs;
   const source = newestSource();
   if (source && source.mtimeMs > bundleMtime) {
     throw new Error(
-      'dist/ is stale: ' + path.relative(ROOT, source.file) + ' is newer than ' +
-      path.relative(ROOT, BUNDLE) + '.\n' +
-      'Run `bun run build` before running the test suite.'
+      'dist/ is stale: ' +
+        path.relative(ROOT, source.file) +
+        ' is newer than ' +
+        path.relative(ROOT, BUNDLE) +
+        '.\n' +
+        'Run `bun run build` before running the test suite.'
     );
   }
 }
@@ -86,7 +89,9 @@ function loadCodeLab() {
 function requireModule(name) {
   const api = loadCodeLab()[name];
   if (!api || (typeof api !== 'object' && typeof api !== 'function')) {
-    throw new Error(`dist/code-lab.js did not expose ${name}; the bundle footer is out of sync with src/index.ts`);
+    throw new Error(
+      `dist/code-lab.js did not expose ${name}; the bundle footer is out of sync with src/index.ts`
+    );
   }
   return api;
 }
@@ -97,19 +102,33 @@ module.exports = {
   assertFresh,
   loadCodeLab,
   /** Complete virtual runtime API (`CodeLabRuntime`). */
-  get runtime() { return requireModule('CodeLabRuntime'); },
+  get runtime() {
+    return requireModule('CodeLabRuntime');
+  },
   /** Complete POSIX shell API, including `COREUTILS` and `PosixPath`. */
-  get shell() { return requireModule('CodeLabShell'); },
+  get shell() {
+    return requireModule('CodeLabShell');
+  },
   /** Complete PTY terminal API. */
-  get terminal() { return requireModule('CodeLabTerminal'); },
+  get terminal() {
+    return requireModule('CodeLabTerminal');
+  },
   /** Workbench SDK (has `CodeLabWorkbench`, `renderSimpleMarkdown`, `mount`, ...). */
-  get workbench() { return loadCodeLab(); },
+  get workbench() {
+    return loadCodeLab();
+  },
   /** Shared Web Preview CSP builder (`src/csp.ts`). */
-  get csp() { return requireModule('CodeLabCsp'); },
+  get csp() {
+    return requireModule('CodeLabCsp');
+  },
   /** Modular workspace packages (`@code-lab/*` + `apps/web`). */
-  get modular() { return requireModule('CodeLabModular'); },
+  get modular() {
+    return requireModule('CodeLabModular');
+  },
   /** SQL language & editor pack (`@code-lab/sql` via umbrella). */
-  get sql() { return requireModule('CodeLabSql'); },
+  get sql() {
+    return requireModule('CodeLabSql');
+  },
   /** Standalone lightweight SQL bundle (`dist/code-lab-sql.umd.js`). */
   get sqlStandalone() {
     assertFresh();

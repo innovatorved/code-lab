@@ -69,7 +69,11 @@ async function runChallengerSuite() {
     // Verify delta intervals between successive chunks
     for (let i = 1; i < timestamps.length; i++) {
       const delta = timestamps[i].elapsed - timestamps[i - 1].elapsed;
-      assert.equal(delta >= 30, true, `Delta between chunk ${i-1} and ${i} was ${delta}ms, expected >= 30ms`);
+      assert.equal(
+        delta >= 30,
+        true,
+        `Delta between chunk ${i - 1} and ${i} was ${delta}ms, expected >= 30ms`
+      );
     }
     const totalSpread = timestamps[3].elapsed - timestamps[0].elapsed;
     assert.equal(totalSpread >= 120, true, `Total spread was ${totalSpread}ms, expected >= 120ms`);
@@ -107,12 +111,15 @@ async function runChallengerSuite() {
 
   await test('1.3 Interleaved stdout and stderr streams arrive concurrently without cross-contamination', async () => {
     const posix = shell.createPosixShell();
-    posix.vfs.writeFileSync('/workspace/duplex.js', `
+    posix.vfs.writeFileSync(
+      '/workspace/duplex.js',
+      `
       process.stdout.write('OUT-A\\n');
       process.stderr.write('ERR-1\\n');
       process.stdout.write('OUT-B\\n');
       process.stderr.write('ERR-2\\n');
-    `);
+    `
+    );
 
     const stdoutEvents = [];
     const stderrEvents = [];
@@ -202,7 +209,9 @@ async function runChallengerSuite() {
   await test('2.6 Workbench DOM rendering with attached ptyEngine: maintains single DOM node during live progress rewrites', () => {
     const logDiv = {
       children: [],
-      appendChild: function(el) { this.children.push(el); },
+      appendChild: function (el) {
+        this.children.push(el);
+      },
       lastElementChild: null
     };
     const mockContainer = {
@@ -387,7 +396,10 @@ async function runChallengerSuite() {
     const res = await posix.execute(script);
     assert.equal(res.exitCode, 0, res.stderr);
     assert.equal(res.stdout.trim(), 'item: 10\nitem: 20\nitem: 30');
-    assert.equal(posix.vfs.readFileSync('/workspace/items.txt', 'utf8').trim(), 'item: 10\nitem: 20\nitem: 30');
+    assert.equal(
+      posix.vfs.readFileSync('/workspace/items.txt', 'utf8').trim(),
+      'item: 10\nitem: 20\nitem: 30'
+    );
   });
 
   await test('4.5 Pipeline into while loop with [ test comparison works reliably', async () => {
@@ -464,7 +476,9 @@ async function runChallengerSuite() {
   // Summary
   // ───────────────────────────────────────────────────────────────────────────
   console.log('\n════════════════════════════════════════════════════════════════════════');
-  console.log(`CHALLENGER SUITE SUMMARY: ${summary.passed} PASSED, ${summary.failed} FAILED (TOTAL: ${summary.total})`);
+  console.log(
+    `CHALLENGER SUITE SUMMARY: ${summary.passed} PASSED, ${summary.failed} FAILED (TOTAL: ${summary.total})`
+  );
   console.log('════════════════════════════════════════════════════════════════════════\n');
 
   if (summary.failed > 0) {
@@ -476,7 +490,7 @@ async function runChallengerSuite() {
   }
 }
 
-runChallengerSuite().catch(err => {
+runChallengerSuite().catch((err) => {
   console.error('Fatal challenger harness error:', err);
   process.exit(1);
 });

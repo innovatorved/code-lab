@@ -12,9 +12,14 @@ import { test, expect, type Page } from '@playwright/test';
  */
 
 const FIXTURES = path.resolve(__dirname, 'fixtures', 'linux');
-const hasFixtures = fs.existsSync(path.join(FIXTURES, 'alpine.erofs')) && fs.existsSync(path.join(FIXTURES, 'sdk', 'web.mjs'));
+const hasFixtures =
+  fs.existsSync(path.join(FIXTURES, 'alpine.erofs')) &&
+  fs.existsSync(path.join(FIXTURES, 'sdk', 'web.mjs'));
 
-test.skip(!hasFixtures, 'Linux fixtures missing: run `node tools/fetch-unkernel.js --out tests/browser/fixtures/linux`');
+test.skip(
+  !hasFixtures,
+  'Linux fixtures missing: run `node tools/fetch-unkernel.js --out tests/browser/fixtures/linux`'
+);
 test.describe.configure({ timeout: 180_000 });
 
 async function waitForLinux(page: Page, accept: string[] = ['ready']): Promise<string> {
@@ -62,7 +67,10 @@ async function openTerminal(page: Page): Promise<void> {
 }
 
 test.describe('Linux terminal (chromium, JSPI)', () => {
-  test.skip(({ browserName }) => browserName !== 'chromium', 'Full kernel suite runs on Chromium; other engines run the smoke test');
+  test.skip(
+    ({ browserName }) => browserName !== 'chromium',
+    'Full kernel suite runs on Chromium; other engines run the smoke test'
+  );
 
   test.beforeEach(async ({ page }) => {
     await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
@@ -91,7 +99,11 @@ test.describe('Linux terminal (chromium, JSPI)', () => {
     const first = await page.evaluate(async () => {
       const raw = (window as any).__linuxTest.raw();
       await raw.verifyCurrentStep();
-      return { status: raw.lastTestResults[0].status, error: raw.lastTestResults[0].error, step: raw.activeStepIndex };
+      return {
+        status: raw.lastTestResults[0].status,
+        error: raw.lastTestResults[0].error,
+        step: raw.activeStepIndex
+      };
     });
     expect(first.status).toBe('fail');
     expect(first.error).toContain('not executable');
@@ -105,7 +117,11 @@ test.describe('Linux terminal (chromium, JSPI)', () => {
     const second = await page.evaluate(async () => {
       const raw = (window as any).__linuxTest.raw();
       await raw.verifyCurrentStep();
-      return { status: raw.lastTestResults[0].status, done: raw.completedSteps.has('chmod'), step: raw.activeStepIndex };
+      return {
+        status: raw.lastTestResults[0].status,
+        done: raw.completedSteps.has('chmod'),
+        step: raw.activeStepIndex
+      };
     });
     expect(second.status).toBe('pass');
     expect(second.done).toBe(true);
@@ -120,7 +136,13 @@ test.describe('Linux terminal (chromium, JSPI)', () => {
       const ok = await raw.resetLinuxMachine();
       const after = await raw.linux.exec('test', ['-f', '/workspace/junk.txt']);
       const setup = await raw.linux.exec('cat', ['/tmp/step-setup']);
-      return { before: before.exitCode, ok, after: after.exitCode, setup: setup.stdout.trim(), status: raw.linux.status };
+      return {
+        before: before.exitCode,
+        ok,
+        after: after.exitCode,
+        setup: setup.stdout.trim(),
+        status: raw.linux.status
+      };
     });
     expect(res.before).toBe(0);
     expect(res.ok).toBe(true);
@@ -140,7 +162,12 @@ test.describe('Linux terminal (chromium, JSPI)', () => {
     await page.keyboard.type(':wq\r', { delay: 20 });
     await expect
       .poll(
-        () => page.evaluate(async () => (await (window as any).__linuxTest.raw().linux.exec('cat', ['/tmp/vi-test.txt'])).stdout),
+        () =>
+          page.evaluate(
+            async () =>
+              (await (window as any).__linuxTest.raw().linux.exec('cat', ['/tmp/vi-test.txt']))
+                .stdout
+          ),
         { timeout: 30_000 }
       )
       .toContain('hello from vi');
@@ -155,12 +182,16 @@ test.describe('Linux terminal (chromium, JSPI)', () => {
   });
 });
 
-test('smoke: boots real Linux where JSPI exists, otherwise falls back to the simulated shell', async ({ page }) => {
+test('smoke: boots real Linux where JSPI exists, otherwise falls back to the simulated shell', async ({
+  page
+}) => {
   await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.goto('/tests/browser/fixtures/linux.html');
   const status = await waitForLinux(page, ['ready', 'unsupported']);
   if (status === 'ready') {
-    const out = await page.evaluate(async () => (await (window as any).__linuxTest.raw().linux.exec('echo', ['ok'])).stdout);
+    const out = await page.evaluate(
+      async () => (await (window as any).__linuxTest.raw().linux.exec('echo', ['ok'])).stdout
+    );
     expect(out.trim()).toBe('ok');
   } else {
     const res = await page.evaluate(() => {

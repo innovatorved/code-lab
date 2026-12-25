@@ -29,7 +29,10 @@ function policies() {
 }
 
 function directiveOf(policy, name) {
-  const match = policy.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name} `));
+  const match = policy
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name} `));
   return match ? match.slice(name.length + 1).trim() : null;
 }
 
@@ -56,13 +59,19 @@ async function runSuite() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   await test('C1 the module is exported from the shipped bundle', () => {
-    for (const fn of ['buildPreviewPolicy', 'buildPreviewShims', 'describePreviewNetwork', 'normalizePreviewCspConfig', 'normalizeOrigin']) {
+    for (const fn of [
+      'buildPreviewPolicy',
+      'buildPreviewShims',
+      'describePreviewNetwork',
+      'normalizePreviewCspConfig',
+      'normalizeOrigin'
+    ]) {
       assert.equal(typeof csp[fn], 'function', `CodeLabCsp.${fn} must be exported`);
     }
     assert.equal(typeof csp.PREVIEW_SHIM_MARKER, 'string');
   });
 
-  await test('C2 the host origin is named literally and replaces \'self\'', () => {
+  await test("C2 the host origin is named literally and replaces 'self'", () => {
     const { balanced } = policies();
     assert.match(directiveOf(balanced, 'default-src'), /^https:\/\/ide\.example\.com /);
 
@@ -74,10 +83,14 @@ async function runSuite() {
     assert.ok(!withoutAncestors.includes("'self'"), `policy still relies on 'self': ${balanced}`);
   });
 
-  await test('C3 without a usable origin the policy falls back to \'self\'', () => {
+  await test("C3 without a usable origin the policy falls back to 'self'", () => {
     for (const hostOrigin of [undefined, '', 'not a url', 'javascript:alert(1)', 'file:///tmp/x']) {
       const policy = csp.buildPreviewPolicy({ hostOrigin });
-      assert.match(directiveOf(policy, 'default-src'), /^'self' /, `hostOrigin ${hostOrigin} should fall back`);
+      assert.match(
+        directiveOf(policy, 'default-src'),
+        /^'self' /,
+        `hostOrigin ${hostOrigin} should fall back`
+      );
     }
   });
 
@@ -85,7 +98,9 @@ async function runSuite() {
     const { strict } = policies();
     assert.ok(!strict.includes('jsdelivr'), 'strict must not allow jsDelivr');
     assert.ok(!strict.includes('esm.sh'), 'strict must not allow esm.sh');
-    const remote = strict.split(/[\s;]+/).filter((part) => /^https:\/\//.test(part) && part !== HOST);
+    const remote = strict
+      .split(/[\s;]+/)
+      .filter((part) => /^https:\/\//.test(part) && part !== HOST);
     assert.deepEqual(remote, [], 'strict must not contain any remote https source');
     assert.deepEqual(csp.describePreviewNetwork('strict'), []);
     assert.equal(directiveOf(strict, 'object-src'), "'none'");
@@ -123,8 +138,15 @@ async function runSuite() {
     });
 
     const script = directiveOf(policy, 'script-src');
-    assert.equal((script.match(/https:\/\/cdn\.example\.com/g) || []).length, 1, 'duplicates must be collapsed');
-    assert.ok(script.includes('https://img.example.com') === false, 'directives must not leak into each other');
+    assert.equal(
+      (script.match(/https:\/\/cdn\.example\.com/g) || []).length,
+      1,
+      'duplicates must be collapsed'
+    );
+    assert.ok(
+      script.includes('https://img.example.com') === false,
+      'directives must not leak into each other'
+    );
     assert.ok(!policy.includes('evil.example.com'), 'unknown directives must be ignored');
     assert.ok(!policy.includes('42'), 'non-string entries must be dropped');
     assert.ok(!policy.includes('jsdelivr'), 'custom must not inherit the balanced preset');
@@ -138,7 +160,8 @@ async function runSuite() {
     assert.deepEqual(csp.normalizePreviewCspConfig([1, 2, 3]), { mode: 'balanced', allow: {} });
     assert.deepEqual(csp.normalizePreviewCspConfig('custom').mode, 'custom');
     assert.deepEqual(
-      csp.normalizePreviewCspConfig({ mode: 'strict', connectSrc: ['https://api.example.com'] }).allow,
+      csp.normalizePreviewCspConfig({ mode: 'strict', connectSrc: ['https://api.example.com'] })
+        .allow,
       { connectSrc: ['https://api.example.com'] }
     );
   });
@@ -148,12 +171,19 @@ async function runSuite() {
     const normalized = csp.normalizePreviewCspConfig({ mode: 'custom', scriptSrc: many });
     assert.equal(normalized.allow.scriptSrc.length, 64);
 
-    const long = csp.normalizePreviewCspConfig({ mode: 'custom', scriptSrc: ['https://a.example/' + 'x'.repeat(600)] });
+    const long = csp.normalizePreviewCspConfig({
+      mode: 'custom',
+      scriptSrc: ['https://a.example/' + 'x'.repeat(600)]
+    });
     assert.equal(long.allow.scriptSrc, undefined, 'oversized sources must be dropped entirely');
   });
 
   await test('C9 describePreviewNetwork reports remote hosts for the toolbar', () => {
-    const hosts = csp.describePreviewNetwork({ mode: 'custom', connectSrc: ['https://api.example.com/v1'], imgSrc: ['https://cdn.example.com'] });
+    const hosts = csp.describePreviewNetwork({
+      mode: 'custom',
+      connectSrc: ['https://api.example.com/v1'],
+      imgSrc: ['https://cdn.example.com']
+    });
     assert.deepEqual(hosts, ['api.example.com', 'cdn.example.com']);
     assert.deepEqual(csp.describePreviewNetwork('strict'), []);
   });
@@ -161,7 +191,16 @@ async function runSuite() {
   await test('C10 normalizeOrigin accepts http(s) origins only', () => {
     assert.equal(csp.normalizeOrigin('https://a.example/path?x=1'), 'https://a.example');
     assert.equal(csp.normalizeOrigin('http://127.0.0.1:4173'), 'http://127.0.0.1:4173');
-    for (const bad of ['javascript:alert(1)', 'ftp://a.example', 'a.example', '/relative', '', null, undefined, 42]) {
+    for (const bad of [
+      'javascript:alert(1)',
+      'ftp://a.example',
+      'a.example',
+      '/relative',
+      '',
+      null,
+      undefined,
+      42
+    ]) {
       assert.equal(csp.normalizeOrigin(bad), null, `${bad} must be rejected`);
     }
   });
@@ -177,21 +216,37 @@ async function runSuite() {
     assert.ok(!/script-src[^;]*\*/.test(policy), 'wildcards must be rejected');
     assert.ok(!/script-src[^;]*https:(\s|;)/.test(policy), 'scheme-only sources must be rejected');
     assert.ok(!policy.includes('"unsafe-inline"'), 'malformed keywords must be rejected');
-    assert.ok(directiveOf(policy, 'connect-src').includes('https://ok.example.com'), 'valid sources still work');
+    assert.ok(
+      directiveOf(policy, 'connect-src').includes('https://ok.example.com'),
+      'valid sources still work'
+    );
   });
 
   await test('C11 frame-ancestors can be overridden for embed scenarios', () => {
-    const policy = csp.buildPreviewPolicy({ hostOrigin: HOST, frameAncestors: 'https://embed.example.com' });
+    const policy = csp.buildPreviewPolicy({
+      hostOrigin: HOST,
+      frameAncestors: 'https://embed.example.com'
+    });
     assert.equal(directiveOf(policy, 'frame-ancestors'), 'https://embed.example.com');
   });
 
   await test('C12 the injected shims are safe to embed and cannot terminate their <script>', () => {
     const shims = csp.buildPreviewShims();
-    assert.ok(shims.includes(csp.PREVIEW_SHIM_MARKER), 'marker must be present for idempotent injection');
+    assert.ok(
+      shims.includes(csp.PREVIEW_SHIM_MARKER),
+      'marker must be present for idempotent injection'
+    );
     assert.ok(shims.trimStart().startsWith('<script'), 'shims must be a script block');
     assert.ok(shims.trimEnd().endsWith('</script>'));
-    assert.equal((shims.match(/<\/script>/g) || []).length, 1, 'shims must contain exactly one closing tag');
-    assert.ok(shims.includes("shim('localStorage')"), 'host storage must be replaced on an opaque origin');
+    assert.equal(
+      (shims.match(/<\/script>/g) || []).length,
+      1,
+      'shims must contain exactly one closing tag'
+    );
+    assert.ok(
+      shims.includes("shim('localStorage')"),
+      'host storage must be replaced on an opaque origin'
+    );
     assert.ok(shims.includes("shim('sessionStorage')"));
     assert.ok(shims.includes('securitypolicyviolation'), 'violations must be reported to the host');
     assert.ok(shims.includes('codelab:preview-violation'));

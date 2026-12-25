@@ -1,6 +1,6 @@
 {
   "name": "@innovatorved/code-lab",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Modular browser-native IDE Workbench, Lightweight SQL Playground & Inline Editor (@innovatorved/code-lab/sql), POSIX Shell & Coreutils, PTY Terminal, Web Worker Node.js/Bun Virtual Runtime, C++20 WASI, and Python 3.12 Extension.",
   "workspaces": [
     "packages/*"
@@ -119,12 +119,15 @@
   "packageManager": "bun@1.4.3",
   "scripts": {
     "build": "bun run tools/bundle.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "node tools/lint.js",
     "check:boundaries": "node tools/check-boundaries.js",
     "check:size": "node tools/check-bundle-size.js",
     "typecheck": "bun x tsc --noEmit",
     "typecheck:strict": "bun x tsc -p tsconfig.strict.json",
     "test": "bun run tools/bundle.js && bun run tests/run-all.js",
+    "test:contrast": "node tests/test-theme-contrast.js",
     "test:all": "bun run test",
     "test:unit": "bun run tests/run-all.js --filter=test-",
     "test:e2e": "bun run tools/bundle.js && bun run tests/e2e/run-all-e2e.js",
@@ -132,7 +135,8 @@
     "test:browser:all": "bunx playwright test",
     "test:browser:install": "bunx playwright install --with-deps chromium firefox webkit",
     "pack:check": "bun pm pack --dry-run",
-    "prepublishOnly": "bun run build && node tests/test-esm-exports.js && node tests/test-version-sync.js"
+    "prepare": "command -v git >/dev/null 2>&1 && test -e .git && git config core.hooksPath .githooks || true",
+    "prepublishOnly": "bun run lint && bun run typecheck:strict && bun run build && bun run check:size && bun run tests/run-all.js"
   },
   "dependencies": {
     "zod": "^4.6.7"
@@ -147,6 +151,7 @@
     "esbuild": "^0.28.2",
     "isomorphic-git": "^1.44.14",
     "monaco-editor": "0.52.2",
+    "prettier": "^3.10.3",
     "typescript": "6.0.3"
   },
   "publishConfig": {

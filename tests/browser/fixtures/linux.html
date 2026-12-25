@@ -6,8 +6,14 @@
     <title>code-lab linux tests</title>
     <link rel="stylesheet" href="/dist/code-lab.css" />
     <style>
-      html, body { margin: 0; height: 100%; }
-      #app { height: 100%; }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      #app {
+        height: 100%;
+      }
     </style>
   </head>
   <body>
@@ -20,29 +26,36 @@
         mount(extra) {
           const el = document.getElementById('app');
           window.CodeLab.unmount(el);
-          window.__linuxTest.ide = window.CodeLab.mount(el, Object.assign({
-            labId: 'linux-browser-test',
-            persistState: false,
-            lang: 'sh',
-            mode: 'guided',
-            shStarterFiles: { 'run.sh': '#!/bin/sh\necho "it works"\n' },
-            steps: [
+          window.__linuxTest.ide = window.CodeLab.mount(
+            el,
+            Object.assign(
               {
-                id: 'chmod',
-                title: 'Make run.sh executable',
-                instructions: 'Run `chmod +x run.sh` in the terminal.',
-                setup: 'echo prepared > /tmp/step-setup',
-                check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+                labId: 'linux-browser-test',
+                persistState: false,
+                lang: 'sh',
+                mode: 'guided',
+                shStarterFiles: { 'run.sh': '#!/bin/sh\necho "it works"\n' },
+                steps: [
+                  {
+                    id: 'chmod',
+                    title: 'Make run.sh executable',
+                    instructions: 'Run `chmod +x run.sh` in the terminal.',
+                    setup: 'echo prepared > /tmp/step-setup',
+                    check:
+                      'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+                  },
+                  { id: 'done', title: 'Done', instructions: 'All set.', check: 'true' }
+                ],
+                extensions: [
+                  window.CodeLabLinux.linuxExtension({
+                    distroUrl: '/tests/browser/fixtures/linux/alpine.erofs',
+                    sdkUrl: '/tests/browser/fixtures/linux/sdk/web.mjs'
+                  })
+                ]
               },
-              { id: 'done', title: 'Done', instructions: 'All set.', check: 'true' }
-            ],
-            extensions: [
-              window.CodeLabLinux.linuxExtension({
-                distroUrl: '/tests/browser/fixtures/linux/alpine.erofs',
-                sdkUrl: '/tests/browser/fixtures/linux/sdk/web.mjs'
-              })
-            ]
-          }, extra || {}));
+              extra || {}
+            )
+          );
           return window.__linuxTest.ide;
         },
         raw() {

@@ -17,9 +17,17 @@ const path = require('node:path');
 
 const tierFiles = [
   { tier: 1, name: 'Tier 1: Feature Coverage (F1-F10)', path: './tier1-feature-coverage.test.js' },
-  { tier: 2, name: 'Tier 2: Boundary & Corner Cases (F1-F10)', path: './tier2-boundary-corner.test.js' },
+  {
+    tier: 2,
+    name: 'Tier 2: Boundary & Corner Cases (F1-F10)',
+    path: './tier2-boundary-corner.test.js'
+  },
   { tier: 3, name: 'Tier 3: Pairwise Combinations', path: './tier3-pairwise-combinations.test.js' },
-  { tier: 4, name: 'Tier 4: Real-World Scenarios (S1-S5)', path: './tier4-real-world-scenarios.test.js' }
+  {
+    tier: 4,
+    name: 'Tier 4: Real-World Scenarios (S1-S5)',
+    path: './tier4-real-world-scenarios.test.js'
+  }
 ];
 
 async function main() {
@@ -37,9 +45,7 @@ async function main() {
     }
   }
 
-  const targets = selectedTier
-    ? tierFiles.filter(t => t.tier === selectedTier)
-    : tierFiles;
+  const targets = selectedTier ? tierFiles.filter((t) => t.tier === selectedTier) : tierFiles;
 
   if (targets.length === 0) {
     console.error(`Invalid tier selection: ${selectedTier}. Valid tiers are 1, 2, 3, 4.`);
@@ -49,7 +55,7 @@ async function main() {
   console.log(`\n╔═══════════════════════════════════════════════════════════════════════╗`);
   console.log(`║               code-lab v0.8.0 E2E Automated Test Suite                ║`);
   console.log(`╚═══════════════════════════════════════════════════════════════════════╝`);
-  console.log(`Selected Tiers: ${targets.map(t => 'Tier ' + t.tier).join(', ')}`);
+  console.log(`Selected Tiers: ${targets.map((t) => 'Tier ' + t.tier).join(', ')}`);
   console.log(`Start Time: ${new Date().toISOString()}\n`);
 
   let grandTotal = 0;
@@ -98,7 +104,9 @@ async function main() {
   const grandPassStr = String(grandPassed).padStart(4, ' ');
   const grandFailStr = String(grandFailed).padStart(4, ' ');
   const grandSkipStr = String(grandSkipped).padStart(4, ' ');
-  console.log(`│ ${'OVERALL TOTAL'.padEnd(44, ' ')} │ ${grandTotStr} │ ${grandPassStr} │ ${grandFailStr} │ ${grandSkipStr} │`);
+  console.log(
+    `│ ${'OVERALL TOTAL'.padEnd(44, ' ')} │ ${grandTotStr} │ ${grandPassStr} │ ${grandFailStr} │ ${grandSkipStr} │`
+  );
   console.log(`└──────────────────────────────────────────────┴───────┴──────┴──────┴──────┘`);
   console.log(`Total Duration: ${totalDuration}ms`);
 
@@ -124,7 +132,7 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(err => {
+  main().catch((err) => {
     console.error('Fatal runner error:', err);
     process.exit(1);
   });

@@ -1,5 +1,5 @@
 /**
- * @innovatorved/code-lab v0.8.0
+ * @innovatorved/code-lab v0.9.0
  * Browser-native IDE, POSIX Shell, Web Worker Node.js/Bun Runtime, WASI C++20 Toolchain, Python 3.12 WebAssembly, and Git Engine.
  */
 
@@ -26,11 +26,7 @@ export {
   searchInFiles,
   replaceInFiles
 } from './search';
-export {
-  type DiagnosticListener,
-  DiagnosticsStore,
-  createDiagnosticsStore
-} from './diagnostics';
+export { type DiagnosticListener, DiagnosticsStore, createDiagnosticsStore } from './diagnostics';
 export {
   type GitCommitRecord,
   type GitState,
@@ -47,15 +43,11 @@ export {
   createPosixShell,
   cloneGitHubRepository,
   parseGitHubRepoUrl,
+  GitHubCloneError,
   CodeLabShell
 } from './shell';
 export * from './terminal';
-export {
-  CodeLabWorkbench,
-  Workbench,
-  CodeLabElement,
-  CodeLab
-} from './workbench';
+export { CodeLabWorkbench, Workbench, CodeLabElement, CodeLab } from './workbench';
 export * from './workbench/index';
 export { guidedLabExtension } from './extensions/guided-lab';
 export {
@@ -113,8 +105,20 @@ import { typescriptExtension } from './extensions/typescript';
 import { cppExtension } from './extensions/cpp';
 import { pythonExtension } from './extensions/python';
 
-declare const globalThis: any;
-const root = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {});
+interface CodeLabGlobalSdk {
+  extensions?: Record<string, unknown>;
+}
+
+interface CodeLabGlobalRoot {
+  CodeLab?: CodeLabGlobalSdk;
+}
+
+const root: CodeLabGlobalRoot =
+  typeof window !== 'undefined'
+    ? (window as unknown as CodeLabGlobalRoot)
+    : typeof globalThis !== 'undefined'
+      ? (globalThis as unknown as CodeLabGlobalRoot)
+      : {};
 
 // Attach extensions to CodeLab SDK
 if (root.CodeLab) {
@@ -126,4 +130,4 @@ if (root.CodeLab) {
   root.CodeLab.extensions.python = pythonExtension;
 }
 
-export default (root.CodeLab || {});
+export default root.CodeLab || {};

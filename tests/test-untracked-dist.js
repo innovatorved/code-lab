@@ -65,7 +65,11 @@ test('git tracks no files under the generated directories', () => {
 });
 
 test('git ignores representative build outputs', () => {
-  for (const file of ['dist/code-lab.js', 'dist/code-lab.d.ts', 'examples/cloud-ide/public/dist/code-lab.js']) {
+  for (const file of [
+    'dist/code-lab.js',
+    'dist/code-lab.d.ts',
+    'examples/cloud-ide/public/dist/code-lab.js'
+  ]) {
     assert.doesNotThrow(() => git(['check-ignore', '-q', '--', file]), `${file} is not ignored`);
   }
 });

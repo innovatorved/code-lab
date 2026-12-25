@@ -43,7 +43,10 @@ const { createVirtualFs } = require('./helpers/load').runtime;
     }
   });
 
-  console.log('Recorded progress event phases:', events.map((e) => e.phase));
+  console.log(
+    'Recorded progress event phases:',
+    events.map((e) => e.phase)
+  );
 
   // Verify all phases in order
   assert.strictEqual(events[0].phase, 'connecting');
@@ -67,8 +70,14 @@ const { createVirtualFs } = require('./helpers/load').runtime;
   assert.strictEqual(readyEvents[0].total, 2);
 
   // Verify filesystem contents
-  assert.strictEqual(vfs.readFileSync('/workspace/demo/README.md', 'utf8'), '# Demo Repo\nStreaming clone test');
-  assert.strictEqual(vfs.readFileSync('/workspace/demo/src/index.js', 'utf8'), 'console.log("Streaming clone ready");');
+  assert.strictEqual(
+    vfs.readFileSync('/workspace/demo/README.md', 'utf8'),
+    '# Demo Repo\nStreaming clone test'
+  );
+  assert.strictEqual(
+    vfs.readFileSync('/workspace/demo/src/index.js', 'utf8'),
+    'console.log("Streaming clone ready");'
+  );
   assert.ok(vfs.existsSync('/workspace/demo/.git/config'));
 
   // Test error phase reporting
@@ -83,7 +92,9 @@ const { createVirtualFs } = require('./helpers/load').runtime;
     assert.ok(errEvents.length >= 2);
     assert.strictEqual(errEvents[0].phase, 'connecting');
     assert.strictEqual(errEvents[errEvents.length - 1].phase, 'error');
-    assert.ok(errEvents[errEvents.length - 1].message.includes('not a valid GitHub repository URL'));
+    assert.ok(
+      errEvents[errEvents.length - 1].message.includes('not a valid GitHub repository URL')
+    );
   }
 
   console.log('✅ cloneGitHubRepository streaming onProgress verified 100%!');

@@ -27,7 +27,13 @@ export function formatCppSource(code: string): string {
 
     // Dedent for closing brace
     let currentIndent = indentLevel;
-    if (trimmed.startsWith('}') || trimmed.startsWith(');') || trimmed.startsWith('public:') || trimmed.startsWith('private:') || trimmed.startsWith('protected:')) {
+    if (
+      trimmed.startsWith('}') ||
+      trimmed.startsWith(');') ||
+      trimmed.startsWith('public:') ||
+      trimmed.startsWith('private:') ||
+      trimmed.startsWith('protected:')
+    ) {
       currentIndent = Math.max(0, indentLevel - 1);
     }
 

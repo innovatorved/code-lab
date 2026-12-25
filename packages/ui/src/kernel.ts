@@ -30,16 +30,8 @@ import {
   IConfigurationServiceId,
   type IConfigurationService
 } from '@code-lab/settings';
-import {
-  IPluginRegistryId,
-  PluginRegistry,
-  type IPluginRegistry
-} from './plugin-registry';
-import {
-  IThemeServiceId,
-  ThemeService,
-  type IThemeService
-} from './themes';
+import { IPluginRegistryId, PluginRegistry, type IPluginRegistry } from './plugin-registry';
+import { IThemeServiceId, ThemeService, type IThemeService } from './themes';
 
 export interface CodeLabKernelOptions {
   readonly instanceId?: string;
@@ -118,11 +110,33 @@ export function createCodeLabKernel(options: CodeLabKernelOptions = {}): CodeLab
   const themes = container.get(IThemeServiceId);
   const plugins = container.get(IPluginRegistryId);
 
+  // Keep `workbench.colorTheme` descriptor enum & labels in sync with registered themes (built-in + plugins)
+  const syncColorThemeDescriptor = (): void => {
+    const existing = configuration.getDescriptors().find((d) => d.key === 'workbench.colorTheme');
+    if (!existing) return;
+    const registeredThemes = themes.getThemes();
+    const themeIds = registeredThemes.map((t) => t.id);
+    const enumLabels: Record<string, string> = {};
+    for (const t of registeredThemes) {
+      enumLabels[t.id] = existing.enumLabels?.[t.id] ?? t.label;
+    }
+    configuration.registerSetting({
+      ...existing,
+      schema: {
+        ...existing.schema,
+        enum: themeIds
+      },
+      enumLabels
+    });
+  };
+  syncColorThemeDescriptor();
+  disposables.add(themes.onDidChangeThemes(() => syncColorThemeDescriptor()));
+
   // Sync theme changes automatically when `workbench.colorTheme` changes
   disposables.add(
     configuration.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('workbench.colorTheme')) {
-        themes.setTheme(configuration.get<string>('workbench.colorTheme', 'light'));
+        themes.setTheme(configuration.get<string>('workbench.colorTheme', 'dark'));
       }
     })
   );

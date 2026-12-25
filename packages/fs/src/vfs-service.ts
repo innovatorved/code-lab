@@ -71,9 +71,13 @@ export class FileSystemService implements IFileSystemService {
     }
     const file = this.files.get(norm);
     if (!file) {
-      throw new CodeLabError('ERR_FS_NOT_FOUND', `ENOENT: no such file or directory, stat '${path}'`, {
-        context: { path: norm }
-      });
+      throw new CodeLabError(
+        'ERR_FS_NOT_FOUND',
+        `ENOENT: no such file or directory, stat '${path}'`,
+        {
+          context: { path: norm }
+        }
+      );
     }
     return { kind: 'file', size: file.bytes.byteLength, mtimeMs: file.mtimeMs };
   }
@@ -85,11 +89,17 @@ export class FileSystemService implements IFileSystemService {
   public readFileBytes(path: string): Uint8Array {
     const norm = this.normalize(path);
     if (this.dirs.has(norm)) {
-      throw new CodeLabError('ERR_FS_IS_DIR', `EISDIR: illegal operation on a directory, read '${path}'`);
+      throw new CodeLabError(
+        'ERR_FS_IS_DIR',
+        `EISDIR: illegal operation on a directory, read '${path}'`
+      );
     }
     const file = this.files.get(norm);
     if (!file) {
-      throw new CodeLabError('ERR_FS_NOT_FOUND', `ENOENT: no such file or directory, open '${path}'`);
+      throw new CodeLabError(
+        'ERR_FS_NOT_FOUND',
+        `ENOENT: no such file or directory, open '${path}'`
+      );
     }
     return new Uint8Array(file.bytes);
   }
@@ -97,7 +107,10 @@ export class FileSystemService implements IFileSystemService {
   public writeFile(path: string, content: string | Uint8Array): void {
     const norm = this.normalize(path);
     if (this.dirs.has(norm)) {
-      throw new CodeLabError('ERR_FS_IS_DIR', `EISDIR: illegal operation on a directory, write '${path}'`);
+      throw new CodeLabError(
+        'ERR_FS_IS_DIR',
+        `EISDIR: illegal operation on a directory, write '${path}'`
+      );
     }
     this.ensureParentDirs(norm);
     const existed = this.files.has(norm);
@@ -138,7 +151,10 @@ export class FileSystemService implements IFileSystemService {
       this.changeEmitter.fire({ type: 'deleted', path: norm });
       return;
     }
-    throw new CodeLabError('ERR_FS_NOT_FOUND', `ENOENT: no such file or directory, unlink '${path}'`);
+    throw new CodeLabError(
+      'ERR_FS_NOT_FOUND',
+      `ENOENT: no such file or directory, unlink '${path}'`
+    );
   }
 
   public rename(oldPath: string, newPath: string): void {
@@ -150,7 +166,10 @@ export class FileSystemService implements IFileSystemService {
     }
     if (this.files.has(src)) {
       if (this.dirs.has(dst)) {
-        throw new CodeLabError('ERR_FS_IS_DIR', `EISDIR: cannot overwrite directory '${newPath}' with file '${oldPath}'`);
+        throw new CodeLabError(
+          'ERR_FS_IS_DIR',
+          `EISDIR: cannot overwrite directory '${newPath}' with file '${oldPath}'`
+        );
       }
       const node = this.files.get(src)!;
       this.ensureParentDirs(dst);
@@ -167,10 +186,16 @@ export class FileSystemService implements IFileSystemService {
     if (this.dirs.has(src)) {
       const prefix = src + '/';
       if (dst.startsWith(prefix)) {
-        throw new CodeLabError('ERR_INVALID_ARGUMENT', `Cannot rename directory '${oldPath}' into its own descendant '${newPath}'`);
+        throw new CodeLabError(
+          'ERR_INVALID_ARGUMENT',
+          `Cannot rename directory '${oldPath}' into its own descendant '${newPath}'`
+        );
       }
       if (this.files.has(dst)) {
-        throw new CodeLabError('ERR_FS_NOT_DIR', `ENOTDIR: cannot overwrite file '${newPath}' with directory '${oldPath}'`);
+        throw new CodeLabError(
+          'ERR_FS_NOT_DIR',
+          `ENOTDIR: cannot overwrite file '${newPath}' with directory '${oldPath}'`
+        );
       }
       this.ensureParentDirs(dst);
       this.dirs.delete(src);
@@ -196,7 +221,10 @@ export class FileSystemService implements IFileSystemService {
       this.changeEmitter.fire({ type: 'renamed', path: dst, oldPath: src });
       return;
     }
-    throw new CodeLabError('ERR_FS_NOT_FOUND', `ENOENT: no such file or directory, rename '${oldPath}'`);
+    throw new CodeLabError(
+      'ERR_FS_NOT_FOUND',
+      `ENOENT: no such file or directory, rename '${oldPath}'`
+    );
   }
 
   public mkdir(path: string): void {

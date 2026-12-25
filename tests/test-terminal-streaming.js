@@ -70,25 +70,36 @@ async function runTestSuite() {
     });
 
     assert.equal(res.ok, true, res.stderr);
-    assert.equal(chunkTimestamps.length >= 3, true, `Expected >= 3 chunks, got ${chunkTimestamps.length}`);
+    assert.equal(
+      chunkTimestamps.length >= 3,
+      true,
+      `Expected >= 3 chunks, got ${chunkTimestamps.length}`
+    );
 
     // Verify time delta: first and last chunk must be spaced apart by interval (>60ms)
     const timeSpread = chunkTimestamps[chunkTimestamps.length - 1].time - chunkTimestamps[0].time;
-    assert.equal(timeSpread >= 60, true, `Expected time spread >= 60ms between chunks, got ${timeSpread}ms (indicates batching)`);
+    assert.equal(
+      timeSpread >= 60,
+      true,
+      `Expected time spread >= 60ms between chunks, got ${timeSpread}ms (indicates batching)`
+    );
     assert.equal(chunkTimestamps[0].text, 'chunk-0');
     assert.equal(chunkTimestamps[1].text, 'chunk-1');
   });
 
   await test('[T1.2] Shell execute routes streaming stdout in real time to onStdout callback', async () => {
     const posix = shell.createPosixShell();
-    posix.vfs.writeFileSync('/workspace/counter.js', `
+    posix.vfs.writeFileSync(
+      '/workspace/counter.js',
+      `
       let i = 0;
       const t = setInterval(() => {
         process.stdout.write('step:' + i + '\\n');
         i++;
         if (i >= 3) clearInterval(t);
       }, 35);
-    `);
+    `
+    );
 
     const streamed = [];
     const res = await posix.execute('node counter.js', {
@@ -105,11 +116,14 @@ async function runTestSuite() {
 
   await test('[T1.3] Shell routes stderr stream chunks to onStderr callback separately', async () => {
     const posix = shell.createPosixShell();
-    posix.vfs.writeFileSync('/workspace/err-stream.js', `
+    posix.vfs.writeFileSync(
+      '/workspace/err-stream.js',
+      `
       console.log('out-1');
       console.error('err-1');
       console.log('out-2');
-    `);
+    `
+    );
 
     const outChunks = [];
     const errChunks = [];
@@ -175,10 +189,14 @@ async function runTestSuite() {
     const res1 = await posix.execute('if [ 5 -gt 2 ]; then echo "greater"; else echo "less"; fi');
     assert.equal(res1.stdout.trim(), 'greater');
 
-    const res2 = await posix.execute('if [ 2 -gt 5 ]; then echo "greater"; elif [ 2 -eq 2 ]; then echo "equal"; else echo "other"; fi');
+    const res2 = await posix.execute(
+      'if [ 2 -gt 5 ]; then echo "greater"; elif [ 2 -eq 2 ]; then echo "equal"; else echo "other"; fi'
+    );
     assert.equal(res2.stdout.trim(), 'equal');
 
-    const res3 = await posix.execute('if [ "abc" = "xyz" ]; then echo "same"; else echo "diff"; fi');
+    const res3 = await posix.execute(
+      'if [ "abc" = "xyz" ]; then echo "same"; else echo "diff"; fi'
+    );
     assert.equal(res3.stdout.trim(), 'diff');
   });
 
@@ -211,19 +229,27 @@ async function runTestSuite() {
 
   await test('[T2.6] For loop break and continue controls loop iteration', async () => {
     const posix = shell.createPosixShell();
-    const resBreak = await posix.execute('for x in 1 2 3 4 5; do if [ $x -eq 3 ]; then break; fi; echo $x; done');
+    const resBreak = await posix.execute(
+      'for x in 1 2 3 4 5; do if [ $x -eq 3 ]; then break; fi; echo $x; done'
+    );
     assert.equal(resBreak.stdout.trim(), '1\n2');
 
-    const resCont = await posix.execute('for x in 1 2 3 4; do if [ $x -eq 2 ]; then continue; fi; echo $x; done');
+    const resCont = await posix.execute(
+      'for x in 1 2 3 4; do if [ $x -eq 2 ]; then continue; fi; echo $x; done'
+    );
     assert.equal(resCont.stdout.trim(), '1\n3\n4');
   });
 
   await test('[T2.7] Case statement matches exact and wildcard branches', async () => {
     const posix = shell.createPosixShell();
-    const res1 = await posix.execute('val="prod"; case $val in dev) echo "development";; prod) echo "production";; *) echo "unknown";; esac');
+    const res1 = await posix.execute(
+      'val="prod"; case $val in dev) echo "development";; prod) echo "production";; *) echo "unknown";; esac'
+    );
     assert.equal(res1.stdout.trim(), 'production');
 
-    const res2 = await posix.execute('val="testing"; case $val in test*) echo "matched-prefix";; *) echo "fallback";; esac');
+    const res2 = await posix.execute(
+      'val="testing"; case $val in test*) echo "matched-prefix";; *) echo "fallback";; esac'
+    );
     assert.equal(res2.stdout.trim(), 'matched-prefix');
   });
 
@@ -301,7 +327,10 @@ async function runTestSuite() {
   await test('[T3.5] Workbench streams newline-terminated chunks to the live DOM immediately', () => {
     const logDiv = {
       children: [],
-      appendChild(el) { el.parentNode = this; this.children.push(el); },
+      appendChild(el) {
+        el.parentNode = this;
+        this.children.push(el);
+      },
       lastElementChild: null
     };
     const mockContainer = {
@@ -323,17 +352,29 @@ async function runTestSuite() {
       assert.ok(!wb.ptyEngine.container, 'ptyEngine must not own the DOM in production wiring');
 
       wb._appendTerminalStream('stdout', 'Cloning into demo...\n');
-      assert.equal(logDiv.children.length, 1, 'a newline-terminated chunk must render a DOM line immediately');
+      assert.equal(
+        logDiv.children.length,
+        1,
+        'a newline-terminated chunk must render a DOM line immediately'
+      );
       assert.equal(logDiv.children[0].innerHTML, 'Cloning into demo...');
 
       wb._appendTerminalStream('stdout', 'Receiving objects: 50%\n');
-      assert.equal(logDiv.children.length, 2, 'each completed line must append without waiting for the command to finish');
+      assert.equal(
+        logDiv.children.length,
+        2,
+        'each completed line must append without waiting for the command to finish'
+      );
 
       // Carriage-return progress updates overwrite the active line in place (no new nodes).
       wb._appendTerminalStream('stdout', 'Receiving objects: 80%\r');
       wb._appendTerminalStream('stdout', 'Receiving objects: 100%\r');
       wb._appendTerminalStream('stdout', 'Receiving objects: 100% (10/10), done.\n');
-      assert.equal(logDiv.children.length, 3, 'carriage-return updates must not accumulate extra DOM lines');
+      assert.equal(
+        logDiv.children.length,
+        3,
+        'carriage-return updates must not accumulate extra DOM lines'
+      );
       assert.equal(logDiv.children[2].innerHTML, 'Receiving objects: 100% (10/10), done.');
 
       // A trailing partial line is shown, then reused when its newline arrives.
@@ -389,7 +430,11 @@ async function runTestSuite() {
   await test('[T4.4] ansiToHtml preserves color codes without breaking on control sequences', () => {
     const greenText = '\x1b[32mOK\x1b[0m';
     const html = terminal.ansiToHtml(greenText);
-    assert.equal(html.includes('cl-ansi-green'), true, `Expected green color style in html: ${html}`);
+    assert.equal(
+      html.includes('cl-ansi-green'),
+      true,
+      `Expected green color style in html: ${html}`
+    );
     assert.equal(html.includes('OK'), true);
 
     const boldRed = '\x1b[1m\x1b[31mFAIL\x1b[0m';
@@ -525,12 +570,20 @@ async function runTestSuite() {
     assert.equal(wb._isAbortResult({ cancelled: true }, null), true, 'cancelled => abort');
     assert.equal(wb._isAbortResult({ aborted: true }, null), true, 'aborted => abort');
     assert.equal(wb._isAbortResult({ exitCode: 130 }, null), true, 'exitCode 130 => abort');
-    assert.equal(wb._isAbortResult({ exitCode: 0, stdout: 'ok' }, null), false, 'normal result is not an abort');
+    assert.equal(
+      wb._isAbortResult({ exitCode: 0, stdout: 'ok' }, null),
+      false,
+      'normal result is not an abort'
+    );
 
     const ac = new AbortController();
     ac.abort('SIGINT');
     assert.equal(wb._isAbortResult(null, ac.signal), true, 'aborted signal => abort');
-    assert.equal(wb._isAbortResult(null, new AbortController().signal), false, 'live signal => not abort');
+    assert.equal(
+      wb._isAbortResult(null, new AbortController().signal),
+      false,
+      'live signal => not abort'
+    );
   });
 
   await test('[T5.6] Interrupting a command prints exactly one ^C and no SIGINT/error spam', () => {
@@ -551,10 +604,12 @@ async function runTestSuite() {
 
     wb._handleInterrupt();
 
-    const texts = wb.terminalLogs.map(l => l.text);
-    assert.equal(texts.filter(t => t === '^C').length, 1, 'Exactly one ^C must be printed');
+    const texts = wb.terminalLogs.map((l) => l.text);
+    assert.equal(texts.filter((t) => t === '^C').length, 1, 'Exactly one ^C must be printed');
     assert.equal(
-      texts.some(t => /SIGINT|Interrupted by user|Execution error|Test runner error/.test(String(t))),
+      texts.some((t) =>
+        /SIGINT|Interrupted by user|Execution error|Test runner error/.test(String(t))
+      ),
       false,
       'Interrupt must not leak SIGINT / abort error noise into the terminal'
     );
@@ -582,39 +637,80 @@ async function runTestSuite() {
     engine.submitLine();
 
     // Immediately after submitLine, command should be echoed and engine should be busy
-    assert.equal(engine.isBusy, true, 'Engine must be marked busy while async onCommand is pending');
-    assert.equal(engine.isCommandRunning(), true, 'isCommandRunning() must return true while command is running');
+    assert.equal(
+      engine.isBusy,
+      true,
+      'Engine must be marked busy while async onCommand is pending'
+    );
+    assert.equal(
+      engine.isCommandRunning(),
+      true,
+      'isCommandRunning() must return true while command is running'
+    );
     assert.equal(executed.length, 1);
     assert.equal(executed[0], 'sleep 5');
-    assert.equal(engine.logs.some(l => l.type === 'system' && l.text.includes('sleep 5')), true, 'Command must be echoed to logs immediately');
+    assert.equal(
+      engine.logs.some((l) => l.type === 'system' && l.text.includes('sleep 5')),
+      true,
+      'Command must be echoed to logs immediately'
+    );
 
     // Attempt to type and submit another command while busy
-    engine.handleKeyDown({ key: 'l', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
-    engine.handleKeyDown({ key: 's', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
-    engine.handleKeyDown({ key: 'Enter', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
+    engine.handleKeyDown({
+      key: 'l',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
+    engine.handleKeyDown({
+      key: 's',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
+    engine.handleKeyDown({
+      key: 'Enter',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
 
     assert.equal(engine.buffer, '', 'Typing must be blocked while foreground command is running');
     assert.equal(executed.length, 1, 'Concurrent command submission must be blocked while busy');
 
     // Resolve the running command
     resolveCmd();
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
 
     assert.equal(engine.isBusy, false, 'Engine must clear isBusy after command resolves');
-    assert.equal(engine.isCommandRunning(), false, 'isCommandRunning() must return false after command resolves');
+    assert.equal(
+      engine.isCommandRunning(),
+      false,
+      'isCommandRunning() must return false after command resolves'
+    );
   });
 
   await test('[T6.2] Workbench _handleReplCommand hides prompt while busy and rejects concurrent commands', async () => {
     const activeLine = {
       style: { display: '' },
       innerHTML: '',
-      setAttribute(k, v) { this[k] = v; },
-      removeAttribute(k) { delete this[k]; }
+      setAttribute(k, v) {
+        this[k] = v;
+      },
+      removeAttribute(k) {
+        delete this[k];
+      }
     };
     const promptEl = { textContent: 'codelab:~$ ' };
     const logDiv = {
       children: [],
-      appendChild(el) { el.parentNode = this; this.children.push(el); },
+      appendChild(el) {
+        el.parentNode = this;
+        this.children.push(el);
+      },
       scrollTop: 0,
       scrollHeight: 100
     };
@@ -649,20 +745,40 @@ async function runTestSuite() {
     // While p1 is pending:
     assert.equal(wb.isRunning, true, 'Workbench must be in running state');
     assert.equal(activeLine['data-busy'], 'true', 'Active prompt line must have data-busy="true"');
-    assert.equal(promptEl.textContent, '', 'Active prompt label must be cleared while command runs');
-    assert.equal(wb.terminalLogs.some(l => l.type === 'system' && l.text.includes('node index.js')), true, 'Command must be echoed before shell.execute finishes');
+    assert.equal(
+      promptEl.textContent,
+      '',
+      'Active prompt label must be cleared while command runs'
+    );
+    assert.equal(
+      wb.terminalLogs.some((l) => l.type === 'system' && l.text.includes('node index.js')),
+      true,
+      'Command must be echoed before shell.execute finishes'
+    );
 
     // Try running a second command concurrently
     await wb._handleReplCommand('echo second');
-    assert.equal(executedCmds.length, 1, 'Second command must not execute while first command is still running');
+    assert.equal(
+      executedCmds.length,
+      1,
+      'Second command must not execute while first command is still running'
+    );
 
     // Finish first command
     resolveShell();
     await p1;
 
     assert.equal(wb.isRunning, false, 'Workbench must clear isRunning after command completes');
-    assert.equal(activeLine['data-busy'], undefined, 'data-busy attribute must be removed after command completes');
-    assert.equal(promptEl.textContent.includes('codelab:'), true, 'Active prompt label must be restored after command completes');
+    assert.equal(
+      activeLine['data-busy'],
+      undefined,
+      'data-busy attribute must be removed after command completes'
+    );
+    assert.equal(
+      promptEl.textContent.includes('codelab:'),
+      true,
+      'Active prompt label must be restored after command completes'
+    );
   });
 
   await test('[T6.3] Background jobs (&) survive foreground Ctrl+C abort and can be killed individually', async () => {
@@ -678,7 +794,11 @@ async function runTestSuite() {
 
     // Background job must still be running
     const jobsRes = await posix.execute('jobs');
-    assert.equal(jobsRes.stdout.includes('Running'), true, `Expected background job to still be Running, got: ${jobsRes.stdout}`);
+    assert.equal(
+      jobsRes.stdout.includes('Running'),
+      true,
+      `Expected background job to still be Running, got: ${jobsRes.stdout}`
+    );
 
     // Kill background job #1
     const killRes = await posix.execute('kill %1');
@@ -710,7 +830,11 @@ async function runTestSuite() {
     wb.terminalLogs.push({ type: 'stdout', text: 'session 2 output' });
     wb.switchTerminalSession('session-1');
 
-    assert.equal(wb.terminalLogs.length, 0, 'Session 1 logs must remain cleared after switching back from session 2');
+    assert.equal(
+      wb.terminalLogs.length,
+      0,
+      'Session 1 logs must remain cleared after switching back from session 2'
+    );
     wb.switchTerminalSession(s2);
     assert.equal(wb.terminalLogs.length, 1, 'Session 2 logs must remain intact');
   });
@@ -750,16 +874,670 @@ async function runTestSuite() {
 
     wb.unstageGitFile('index.js');
     status = wb.getGitStatus();
-    assert.equal(status.some((s) => s.path === 'index.js' && s.staged), false, 'index.js should be unstaged');
+    assert.equal(
+      status.some((s) => s.path === 'index.js' && s.staged),
+      false,
+      'index.js should be unstaged'
+    );
 
     wb.stageAllGitFiles();
     status = wb.getGitStatus();
-    assert.equal(status.every((s) => s.staged), true, 'All changed files should be staged after stageAllGitFiles()');
+    assert.equal(
+      status.every((s) => s.staged),
+      true,
+      'All changed files should be staged after stageAllGitFiles()'
+    );
 
     const commitHash = wb.commitGitChanges('feat: update index and add new.js');
-    assert.equal(typeof commitHash === 'string' && commitHash.length > 0, true, 'commitGitChanges must return commit hash');
+    assert.equal(
+      typeof commitHash === 'string' && commitHash.length > 0,
+      true,
+      'commitGitChanges must return commit hash'
+    );
     assert.equal(wb.getGitStatus().length, 0, 'Working tree must be clean after commit');
   });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete
+  // ───────────────────────────────────────────────────────────────────────────
+  console.log(
+    '\n=== Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete ==='
+  );
+
+  function createInstrumentedDom({ withFragment = true } = {}) {
+    const stats = {
+      querySelectorCalls: 0,
+      scrollHeightReads: 0,
+      innerHtmlWrites: 0,
+      innerHtmlBytes: 0,
+      createElementCalls: 0,
+      createFragmentCalls: 0,
+      logAppendChildCalls: 0,
+      logRemoveChildCalls: 0,
+      containerInnerHtmlWrites: 0
+    };
+
+    const makeEl = (tag = 'div') => {
+      let _innerHTML = '';
+      return {
+        tagName: tag.toUpperCase(),
+        className: '',
+        parentNode: null,
+        style: {},
+        attrs: {},
+        setAttribute(k, v) {
+          this.attrs[k] = v;
+        },
+        removeAttribute(k) {
+          delete this.attrs[k];
+        },
+        get innerHTML() {
+          return _innerHTML;
+        },
+        set innerHTML(val) {
+          const s = String(val);
+          stats.innerHtmlWrites++;
+          stats.innerHtmlBytes += s.length;
+          _innerHTML = s;
+        }
+      };
+    };
+
+    const logEl = {
+      children: [],
+      get firstChild() {
+        return this.children[0] || null;
+      },
+      appendChild(node) {
+        stats.logAppendChildCalls++;
+        if (node && node._isFragment) {
+          for (const child of node.children) {
+            child.parentNode = this;
+            this.children.push(child);
+          }
+          node.children = [];
+        } else if (node) {
+          node.parentNode = this;
+          this.children.push(node);
+        }
+        return node;
+      },
+      removeChild(node) {
+        stats.logRemoveChildCalls++;
+        const idx = this.children.indexOf(node);
+        if (idx !== -1) {
+          this.children.splice(idx, 1);
+          node.parentNode = null;
+        }
+        return node;
+      },
+      get innerHTML() {
+        return this.children.map((c) => c.innerHTML).join('');
+      },
+      set innerHTML(val) {
+        if (val === '') {
+          for (const c of this.children) c.parentNode = null;
+          this.children.length = 0;
+        }
+      }
+    };
+
+    const surfaceEl = {
+      scrollTop: 0,
+      get scrollHeight() {
+        stats.scrollHeightReads++;
+        return logEl.children.length * 20;
+      },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    const activeLineEl = makeEl('div');
+    const inputEl = { value: '', focus() {}, addEventListener() {}, removeEventListener() {} };
+    let _containerHtml = '';
+    const container = {
+      get innerHTML() {
+        return _containerHtml;
+      },
+      set innerHTML(val) {
+        stats.containerInnerHtmlWrites++;
+        _containerHtml = String(val);
+      },
+      querySelector(sel) {
+        stats.querySelectorCalls++;
+        if (sel === '#cl-terminal-log') return logEl;
+        if (sel === '#cl-terminal-surface') return surfaceEl;
+        if (sel === '#cl-pty-active-line') return activeLineEl;
+        if (sel === '#cl-repl-input') return inputEl;
+        return null;
+      },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    const mockDocument = {
+      createElement(tag) {
+        stats.createElementCalls++;
+        return makeEl(tag);
+      }
+    };
+    if (withFragment) {
+      mockDocument.createDocumentFragment = () => {
+        stats.createFragmentCalls++;
+        return {
+          _isFragment: true,
+          children: [],
+          appendChild(child) {
+            this.children.push(child);
+            return child;
+          }
+        };
+      };
+    }
+
+    return { container, logEl, surfaceEl, activeLineEl, inputEl, mockDocument, stats };
+  }
+
+  await test('[T7.1] Synchronous fallback flushes immediately without requestAnimationFrame and caches DOM refs', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: false });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container);
+      const queriesAfterMount = env.stats.querySelectorCalls;
+
+      engine.writeStreamChunk('Progress 10%\r');
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML, 'Progress 10%');
+
+      engine.writeStreamChunk('Progress 100%\n');
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML, 'Progress 100%\n');
+
+      engine.writeStreamChunk('Second line\n');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[1].innerHTML, 'Second line\n');
+
+      // Cursor up rewrites previous line using cached DOM element without re-querying container
+      engine.writeStreamChunk('\x1b[1ARewritten second line\n');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[1].innerHTML, 'Rewritten second line\n');
+
+      assert.equal(
+        env.stats.querySelectorCalls,
+        queriesAfterMount,
+        'Stream updates must reuse cached DOM refs instead of calling querySelector'
+      );
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.2] Coalesced single-frame rAF flush batches 500 single-line chunks and multi-line bursts', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    let nextRafId = 1;
+    const rafQueue = new Map();
+    const cancelledIds = [];
+
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      cancelledIds.push(id);
+      rafQueue.delete(id);
+    };
+
+    const flushFrame = () => {
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb();
+    };
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container);
+      const queriesAfterMount = env.stats.querySelectorCalls;
+      env.stats.scrollHeightReads = 0;
+      env.stats.innerHtmlWrites = 0;
+      env.stats.innerHtmlBytes = 0;
+      env.stats.createFragmentCalls = 0;
+      env.stats.logAppendChildCalls = 0;
+
+      // 500 single-line chunks in one frame
+      for (let i = 0; i < 500; i++) {
+        engine.writeStreamChunk('x');
+      }
+
+      // Logical state is updated immediately, DOM flush is coalesced into 1 rAF
+      assert.equal(engine.logs.length, 1);
+      assert.equal(engine.logs[0].text.length, 500);
+      assert.equal(rafQueue.size, 1, 'Expected exactly 1 scheduled requestAnimationFrame');
+      assert.equal(
+        env.logEl.children.length,
+        0,
+        'DOM must not mutate before animation frame fires'
+      );
+      assert.equal(env.stats.scrollHeightReads, 0, 'scrollHeight must not be read before flush');
+
+      flushFrame();
+
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML.length, 500);
+      assert.equal(
+        env.stats.innerHtmlWrites,
+        1,
+        '500 single-line chunks must only write innerHTML once per frame'
+      );
+      assert.equal(env.stats.innerHtmlBytes, 500, 'Expected O(N) HTML bytes written, not O(N^2)');
+      assert.equal(
+        env.stats.scrollHeightReads,
+        1,
+        'Expected exactly 1 scrollHeight read per frame'
+      );
+      assert.equal(
+        env.stats.querySelectorCalls,
+        queriesAfterMount,
+        'Expected 0 querySelector calls during flush'
+      );
+
+      // Multi-line burst uses DocumentFragment for single logEl.appendChild
+      env.stats.scrollHeightReads = 0;
+      env.stats.createFragmentCalls = 0;
+      env.stats.logAppendChildCalls = 0;
+
+      engine.writeStreamChunk('\n');
+      for (let i = 0; i < 25; i++) {
+        engine.writeStreamChunk(`burst-line-${i}\n`);
+      }
+      assert.equal(rafQueue.size, 1);
+      flushFrame();
+
+      assert.equal(env.logEl.children.length, 26);
+      assert.equal(
+        env.stats.createFragmentCalls,
+        1,
+        'Expected 1 DocumentFragment for multi-line append'
+      );
+      assert.equal(env.stats.logAppendChildCalls, 1, 'Expected 1 logEl.appendChild(fragment) call');
+      assert.equal(
+        env.stats.scrollHeightReads,
+        1,
+        'Expected 1 scrollHeight read for the entire burst'
+      );
+
+      // Pending rAF cancellation on clear(), render(), and destroy()
+      engine.writeStreamChunk('stale-before-clear\n');
+      assert.equal(rafQueue.size, 1);
+      engine.clear();
+      assert.equal(rafQueue.size, 0, 'clear() must cancel pending rAF');
+      assert.equal(cancelledIds.length, 1);
+      assert.equal(env.logEl.children.length, 0);
+
+      engine.writeStreamChunk('before-submit');
+      assert.equal(rafQueue.size, 1);
+      engine.buffer = 'echo hi';
+      engine.submitLine();
+      assert.equal(rafQueue.size, 0, 'submitLine() must flush pending rAF before echoing command');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[0].innerHTML, 'before-submit');
+      assert.equal(env.logEl.children[1].innerHTML.includes('echo hi'), true);
+
+      engine.writeStreamChunk('stale-before-render\n');
+      assert.equal(rafQueue.size, 1);
+      engine.render();
+      assert.equal(rafQueue.size, 0, 'render() must cancel pending rAF');
+
+      engine.writeStreamChunk('stale-before-destroy\n');
+      assert.equal(rafQueue.size, 1);
+      engine.destroy();
+      assert.equal(rafQueue.size, 0, 'destroy() must cancel pending rAF');
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.3] Ring scrollback buffer evicts oldest lines at maxScrollback and preserves logs contract', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const maxScrollback = 50;
+      const engine = terminal.createPTYTerminalEngine(env.container, { maxScrollback });
+
+      // Push 130 lines (> 2 * maxScrollback to exercise both head advancement and compaction)
+      for (let i = 0; i < 130; i++) {
+        engine.writeStreamChunk(`line-${i}\n`);
+      }
+
+      assert.equal(engine.logs.length, maxScrollback, `Expected logs.length === ${maxScrollback}`);
+      assert.equal(engine.logs[0].text, 'line-80\n');
+      assert.equal(engine.logs[maxScrollback - 1].text, 'line-129\n');
+      assert.equal(
+        env.logEl.children.length,
+        maxScrollback,
+        'DOM children must be pruned to maxScrollback'
+      );
+      assert.equal(env.logEl.children[0].innerHTML, 'line-80\n');
+      assert.equal(env.logEl.children[maxScrollback - 1].innerHTML, 'line-129\n');
+
+      // Public logs setter contract
+      engine.logs = [
+        { type: 'stdout', text: 'reset-0' },
+        { type: 'stderr', text: 'reset-1' }
+      ];
+      assert.equal(engine.logs.length, 2);
+      assert.equal(engine.logs[0].text, 'reset-0');
+      assert.equal(engine.logs[1].type, 'stderr');
+
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.4] autoComplete appends completion candidates incrementally without full render()', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container, {
+        getCompletions: () => ({
+          tokenStart: 0,
+          token: 'e',
+          matches: ['echo', 'env', 'export']
+        })
+      });
+
+      for (let i = 0; i < 20; i++) {
+        engine.writeStreamChunk(`existing-${i}\n`);
+      }
+      const firstExistingNode = env.logEl.children[0];
+      const containerHtmlWritesBefore = env.stats.containerInnerHtmlWrites;
+
+      let renderCalls = 0;
+      const origRender = engine.render.bind(engine);
+      engine.render = () => {
+        renderCalls++;
+        return origRender();
+      };
+
+      engine.buffer = 'e';
+      engine.cursor = 1;
+      engine.autoComplete();
+
+      assert.equal(renderCalls, 0, 'autoComplete must not invoke full render()');
+      assert.equal(
+        env.stats.containerInnerHtmlWrites,
+        containerHtmlWritesBefore,
+        'autoComplete must not rewrite container.innerHTML'
+      );
+      assert.equal(env.logEl.children.length, 22, 'autoComplete must append 2 completion lines');
+      assert.equal(
+        env.logEl.children[0],
+        firstExistingNode,
+        'Existing scrollback DOM nodes must be preserved'
+      );
+      assert.equal(env.logEl.children[20].innerHTML.includes('codelab:/workspace$ e'), true);
+      assert.equal(env.logEl.children[21].innerHTML, 'echo  env  export');
+      assert.equal(engine.logs.length, 22);
+
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  // Tier 7: XtermTerminalEngine Line-Editing, Error Reporting & Interrupts
+  // ───────────────────────────────────────────────────────────────────────────
+  console.log('\n=== Tier 7: XtermTerminalEngine Prompt Redraw, Errors, Search & Paste Abort ===');
+
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const xtermTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codelab-xterm-stream-'));
+  const xtermBundleOut = path.join(xtermTmp, 'xterm-adapter.cjs');
+  const repoRoot = path.resolve(__dirname, '..');
+  execFileSync(
+    path.join(repoRoot, 'node_modules', '.bin', 'esbuild'),
+    [
+      'src/workbench/xterm-adapter.ts',
+      '--bundle',
+      '--format=cjs',
+      '--platform=node',
+      `--outfile=${xtermBundleOut}`,
+      '--log-level=warning'
+    ],
+    { cwd: repoRoot, stdio: 'inherit' }
+  );
+  const { XtermTerminalEngine } = require(xtermBundleOut);
+
+  function createMockXterm(cols = 10, rows = 24) {
+    const writes = [];
+    return {
+      cols,
+      rows,
+      writes,
+      options: { convertEol: true },
+      write(chunk) {
+        writes.push(String(chunk));
+      },
+      reset() {
+        writes.push('<RESET>');
+      },
+      clear() {
+        writes.push('<CLEAR>');
+      },
+      focus() {},
+      dispose() {}
+    };
+  }
+
+  try {
+    await test('[T7.1] Wrapped prompt redraw tracks multi-row offsets, exact column boundary, and cols <= 0 guard', () => {
+      const eng = new XtermTerminalEngine(null, { cwd: '/workspace' });
+      eng.promptOverride = '$ ';
+      const mockXterm = createMockXterm(10, 24);
+      eng.xterm = mockXterm;
+
+      // Exact column boundary: prompt (2) + buffer (8) = 10 === cols
+      eng.buffer = '12345678';
+      eng.cursor = 8;
+      eng.updateActiveLine();
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // Wrap onto second row: prompt (2) + buffer (9) = 11 > cols
+      eng.buffer = '123456789';
+      eng.cursor = 9;
+      eng.updateActiveLine();
+      assert.equal(eng._promptRowCount, 2);
+      assert.equal(eng._promptCursorRow, 1);
+      assert.equal(mockXterm.writes[mockXterm.writes.length - 1].includes('\x1b[J'), true);
+
+      // Move cursor back onto row 0 (cursor=7 -> offset=9 -> row 0, col 9 -> CHA 10G)
+      eng.cursor = 7;
+      eng.updateActiveLine();
+      const midWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(
+        midWrite.startsWith('\x1b[1A\r\x1b[J'),
+        true,
+        `Expected move-up and erase down, got: ${JSON.stringify(midWrite)}`
+      );
+      assert.equal(
+        midWrite.endsWith('\r\x1b[1A\x1b[10G'),
+        true,
+        `Expected row 0 col 10 cursor restore, got: ${JSON.stringify(midWrite)}`
+      );
+      assert.equal(eng._promptCursorRow, 0);
+      assert.equal(eng._promptRowCount, 2);
+
+      // Shrink back to 1 row: should still clear down with \x1b[J to erase old row 1
+      eng.buffer = '12345678';
+      eng.cursor = 8;
+      eng.updateActiveLine();
+      const shrinkWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(
+        shrinkWrite.startsWith('\r\x1b[J'),
+        true,
+        `Expected erase down when shrinking from 2 rows, got: ${JSON.stringify(shrinkWrite)}`
+      );
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // Guard against cols <= 0 during hidden-container renders
+      mockXterm.cols = 0;
+      eng.buffer = 'abcdefghijklmno';
+      eng.cursor = 10;
+      eng.updateActiveLine();
+      const zeroColsWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(zeroColsWrite.includes('NaN'), false);
+      assert.equal(zeroColsWrite.includes('Infinity'), false);
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // clear() resets prompt tracking so redraw after xterm.reset() does not emit stale move-up
+      mockXterm.cols = 10;
+      eng.buffer = '';
+      eng.cursor = 0;
+      const writesBeforeClear = mockXterm.writes.length;
+      eng.clear();
+      const postClearWrites = mockXterm.writes.slice(writesBeforeClear);
+      assert.equal(postClearWrites[0], '<RESET>');
+      assert.equal(
+        postClearWrites[1].includes('\x1b[1A'),
+        false,
+        'Redraw after clear() must not move cursor up'
+      );
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+    });
+
+    await test('[T7.2] submitLine writes rejected async onCommand errors to terminal stderr before clearing isBusy', async () => {
+      const eng = new XtermTerminalEngine(null, {
+        onCommand: async () => {
+          throw new Error('simulated command failure');
+        }
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+      eng.buffer = 'explode';
+      eng.cursor = 7;
+
+      eng.submitLine();
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.equal(eng.isBusy, false, 'isBusy should reset after rejected promise');
+      assert.equal(
+        mockXterm.writes.some(
+          (w) => w.includes('\x1b[31m') && w.includes('simulated command failure')
+        ),
+        true,
+        'Expected red ANSI stderr error output in xterm writes'
+      );
+      assert.equal(
+        eng.logs.some((l) => l.type === 'stderr' && l.text.includes('simulated command failure')),
+        true,
+        'Expected stderr mirror log entry for rejected command'
+      );
+    });
+
+    await test('[T7.3] Ctrl+R reverse search displays (failed reverse-i-search) on unmatched non-empty query', () => {
+      const eng = new XtermTerminalEngine(null, {
+        history: ['echo hello', 'ls -la']
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+
+      // Enter reverse search
+      eng._handleXtermData('\x12');
+      eng._handleXtermData('z');
+      eng._handleXtermData('z');
+      const failedWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(
+        failedWrite.includes('(failed reverse-i-search)'),
+        true,
+        `Expected failed indicator, got: ${JSON.stringify(failedWrite)}`
+      );
+
+      // Backspace to empty and search for matching command
+      eng._handleXtermData('\x7f');
+      eng._handleXtermData('\x7f');
+      eng._handleXtermData('e');
+      eng._handleXtermData('c');
+      const matchedWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(
+        matchedWrite.includes('(failed reverse-i-search)'),
+        false,
+        'Matched search should not show failed indicator'
+      );
+      assert.equal(matchedWrite.includes('(reverse-i-search)'), true);
+      assert.equal(eng.buffer, 'echo hello');
+    });
+
+    await test('[T7.4] Ctrl+C interrupt cancels remaining lines in multi-line pasteText', async () => {
+      const executed = [];
+      const eng = new XtermTerminalEngine(null, {
+        onCommand: async (line) => {
+          executed.push(line);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+
+      const pastePromise = eng.pasteText('first\nsecond\nthird\ntrailing');
+      await new Promise((r) => setTimeout(r, 10));
+      eng._handleXtermData('\x03');
+      await pastePromise;
+
+      assert.deepEqual(
+        executed,
+        ['first'],
+        'Only the first command should have executed before Ctrl+C'
+      );
+      assert.equal(
+        eng.buffer,
+        '',
+        'Trailing pasted text should not be inserted after Ctrl+C abort'
+      );
+    });
+  } finally {
+    fs.rmSync(xtermTmp, { recursive: true, force: true });
+  }
 
   // ───────────────────────────────────────────────────────────────────────────
   // Summary
@@ -777,7 +1555,7 @@ async function runTestSuite() {
   }
 }
 
-runTestSuite().catch(err => {
+runTestSuite().catch((err) => {
   console.error('Fatal test suite failure:', err);
   process.exit(1);
 });

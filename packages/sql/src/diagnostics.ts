@@ -48,7 +48,8 @@ export function parseSqlEngineError(
   sql: string,
   dialect: SqlDialect = 'postgres'
 ): SqlDiagnostic {
-  const errObj = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
+  const errObj =
+    typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
   const rawMessage =
     errObj && typeof errObj.message === 'string'
       ? errObj.message
@@ -58,18 +59,21 @@ export function parseSqlEngineError(
 
   // Extract HINT line if embedded or provided on PGlite / Postgres Error object
   let hint: string | undefined =
-    errObj && typeof errObj.hint === 'string' && errObj.hint.trim() ? errObj.hint.trim() : undefined;
+    errObj && typeof errObj.hint === 'string' && errObj.hint.trim()
+      ? errObj.hint.trim()
+      : undefined;
   const hintMatch = /\bHINT:\s*([^\n]+)/i.exec(rawMessage);
   if (!hint && hintMatch) {
     hint = hintMatch[1].trim();
   }
 
-  const cleanMsg = rawMessage
-    .split('\n')
-    .filter((l) => !/^\s*(LINE\s+\d+:|HINT:|\^)/i.test(l))
-    .join(' ')
-    .replace(/^ERROR:\s*/i, '')
-    .trim() || rawMessage.trim();
+  const cleanMsg =
+    rawMessage
+      .split('\n')
+      .filter((l) => !/^\s*(LINE\s+\d+:|HINT:|\^)/i.test(l))
+      .join(' ')
+      .replace(/^ERROR:\s*/i, '')
+      .trim() || rawMessage.trim();
 
   // 1. PostgreSQL / PGlite explicit 1-based character `position`
   const rawPos =
@@ -130,7 +134,8 @@ export function parseSqlEngineError(
     },
     {
       re: /\bno such column:\s*([A-Za-z0-9_."`[\]]+)/i,
-      defaultHint: (tok) => `Column "${tok}" does not exist on the referenced tables. Check spelling or table aliases.`
+      defaultHint: (tok) =>
+        `Column "${tok}" does not exist on the referenced tables. Check spelling or table aliases.`
     },
     {
       re: /\bcolumn\s+"([^"]+)"\s+does not exist/i,
@@ -195,6 +200,9 @@ export function parseSqlEngineError(
     line: 1,
     column: 1,
     fromOffset: 0,
-    toOffset: Math.min(sql.length, Math.max(1, sql.indexOf('\n') === -1 ? sql.length : sql.indexOf('\n')))
+    toOffset: Math.min(
+      sql.length,
+      Math.max(1, sql.indexOf('\n') === -1 ? sql.length : sql.indexOf('\n'))
+    )
   };
 }

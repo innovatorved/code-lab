@@ -1,0 +1,260 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional semver version override (0.x.y); leave blank to use package.json version'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Run full verification gates and generate SHA256SUMS.txt without publishing to npm or creating a GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Validate branch and release version
+        id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+
+          if [ "$DRY_RUN" != "true" ] && [ "$CURRENT_REF" != "refs/heads/main" ]; then
+            echo "Error: production releases must be triggered from refs/heads/main (got: $CURRENT_REF)." >&2
+            exit 1
+          fi
+
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          SEMVER_REGEX='^0\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+
+          if [ -n "$INPUT_VERSION" ]; then
+            if ! [[ "$INPUT_VERSION" =~ $SEMVER_REGEX ]]; then
+              echo "Error: invalid semver input '$INPUT_VERSION' (must match ^0\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$)." >&2
+              exit 1
+            fi
+            if [ "$INPUT_VERSION" != "$PKG_VERSION" ]; then
+              echo "Error: requested version '$INPUT_VERSION' does not match package.json version '$PKG_VERSION'." >&2
+              echo "Bump package.json, packages/*/package.json, src/index.ts, and docs on main before releasing." >&2
+              exit 1
+            fi
+            RELEASE_VERSION="$INPUT_VERSION"
+          else
+            if ! [[ "$PKG_VERSION" =~ $SEMVER_REGEX ]]; then
+              echo "Error: package.json version '$PKG_VERSION' does not match ^0\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$." >&2
+              exit 1
+            fi
+            RELEASE_VERSION="$PKG_VERSION"
+          fi
+
+          RELEASE_TAG="v${RELEASE_VERSION}"
+          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${RELEASE_VERSION} (tag: ${RELEASE_TAG}, dry_run: ${DRY_RUN})"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Strict typecheck
+        run: bun run typecheck:strict
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Verify architecture boundaries
+        run: bun run check:boundaries
+
+      - name: Security audit
+        run: bun audit
+
+      - name: Build
+        run: bun run build
+
+      - name: Verify bundle size budgets
+        run: bun run check:size
+
+      - name: Test (Bun)
+        run: bun run tests/run-all.js
+
+      - name: Test (Node)
+        run: node tests/run-all.js
+
+      - name: Verify publishable package
+        run: bun run pack:check
+
+      - name: Pack release tarball and generate SHA-256 checksums
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
+          npm pack --pack-destination "$ARTIFACT_DIR"
+          (
+            cd "$ARTIFACT_DIR"
+            sha256sum *.tgz > SHA256SUMS.txt
+          )
+          {
+            echo "## Release Verification Summary"
+            echo ""
+            echo "- **Version**: \`${RELEASE_VERSION}\`"
+            echo "- **Tag**: \`${RELEASE_TAG}\`"
+            echo "- **Mode**: \`$([ "$DRY_RUN" = "true" ] && echo "dry-run" || echo "publish")\`"
+            echo ""
+            echo "### SHA256SUMS.txt"
+            echo '```'
+            cat "$ARTIFACT_DIR/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release checksums and tarball artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts-${{ steps.resolve.outputs.tag }}
+          path: ${{ runner.temp }}/release-artifacts/
+          retention-days: 7
+
+  publish:
+    name: Publish to npm & GitHub Releases
+    needs: verify
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: npm-release
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      # Node 24 ships npm >= 11.5.1, which natively supports npm OIDC Trusted Publishing
+      # without requiring any long-lived npm automation token secret.
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Verify release tag does not already exist
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            echo "Error: git tag ${RELEASE_TAG} already exists." >&2
+            exit 1
+          fi
+
+      - name: Pack release tarball and compute SHA256SUMS.txt
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+        run: |
+          set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
+          npm pack --pack-destination "$ARTIFACT_DIR"
+          (
+            cd "$ARTIFACT_DIR"
+            sha256sum *.tgz > SHA256SUMS.txt
+          )
+          cat "$ARTIFACT_DIR/SHA256SUMS.txt"
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const version = process.env.RELEASE_VERSION;
+            const outFile = path.join(process.env.ARTIFACT_DIR, "RELEASE_NOTES.md");
+            const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+            const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const headingRe = new RegExp(`^## \\[${escaped}\\][^\\n]*$`, "m");
+            const match = headingRe.exec(changelog);
+            let notes;
+            if (match) {
+              const start = match.index;
+              const rest = changelog.slice(start + match[0].length);
+              const nextHeading = /^## \[/m.exec(rest);
+              notes = (nextHeading ? changelog.slice(start, start + match[0].length + nextHeading.index) : changelog.slice(start)).trim();
+            } else {
+              notes = `## [${version}]\n\nRelease \`v${version}\` of \`@innovatorved/code-lab\`. See [CHANGELOG.md](CHANGELOG.md) for full history.`;
+            }
+            fs.writeFileSync(outFile, `${notes}\n`, "utf8");
+          '
+
+      - name: Publish to npm with OIDC provenance
+        run: npm publish --provenance --access public
+
+      - name: Create git tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          ARTIFACT_DIR: ${{ runner.temp }}/release-artifacts
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
+          git push origin "$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" \
+            "$ARTIFACT_DIR"/*.tgz \
+            "$ARTIFACT_DIR/SHA256SUMS.txt" \
+            --title "$RELEASE_TAG" \
+            --notes-file "$ARTIFACT_DIR/RELEASE_NOTES.md"

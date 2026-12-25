@@ -27,7 +27,11 @@ function withModuleImport(src: string) {
 
 // Match only the spec's probe module: the IDE itself loads Monaco's worker from
 // jsDelivr, and those requests are not part of what the preview CSP governs.
-async function routeCdn(page: import('@playwright/test').Page, pattern: string, requested: string[]) {
+async function routeCdn(
+  page: import('@playwright/test').Page,
+  pattern: string,
+  requested: string[]
+) {
   await page.route(pattern, async (route) => {
     requested.push(route.request().url());
     await route.fulfill({ status: 200, contentType: 'application/javascript', body: CDN_SCRIPT });
@@ -87,7 +91,12 @@ test('custom mode allows exactly the listed hosts', async ({ page }) => {
 });
 
 test('invalid allowlist entries are dropped instead of widening the policy', async ({ page }) => {
-  await mount(page, { previewCsp: { mode: 'custom', scriptSrc: ['*', 'https:', 'https://ok.example.com; script-src *'] } });
+  await mount(page, {
+    previewCsp: {
+      mode: 'custom',
+      scriptSrc: ['*', 'https:', 'https://ok.example.com; script-src *']
+    }
+  });
 
   const policy = await page.evaluate(() => window.__codelabTest.ide._previewPolicy());
   expect(policy).not.toContain('script-src *');

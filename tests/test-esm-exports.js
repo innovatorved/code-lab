@@ -30,11 +30,26 @@ const pkg = require(path.join(PKG_DIR, 'package.json'));
 
 // CJS entry  ->  ESM entry for every dual-channel subpath.
 const BUNDLES = [
-  { name: 'code-lab', cjs: 'dist/code-lab.js', esm: 'dist/code-lab.esm.js', dts: 'dist/code-lab.d.ts' },
-  { name: 'code-lab-sql', cjs: 'dist/code-lab-sql.umd.js', esm: 'dist/code-lab-sql.esm.js', dts: 'dist/code-lab-sql.d.ts' },
+  {
+    name: 'code-lab',
+    cjs: 'dist/code-lab.js',
+    esm: 'dist/code-lab.esm.js',
+    dts: 'dist/code-lab.d.ts'
+  },
+  {
+    name: 'code-lab-sql',
+    cjs: 'dist/code-lab-sql.umd.js',
+    esm: 'dist/code-lab-sql.esm.js',
+    dts: 'dist/code-lab-sql.d.ts'
+  },
   { name: 'runtime', cjs: 'dist/runtime.js', esm: 'dist/runtime.esm.js', dts: 'dist/runtime.d.ts' },
   { name: 'shell', cjs: 'dist/shell.js', esm: 'dist/shell.esm.js', dts: 'dist/shell.d.ts' },
-  { name: 'terminal', cjs: 'dist/terminal.js', esm: 'dist/terminal.esm.js', dts: 'dist/terminal.d.ts' }
+  {
+    name: 'terminal',
+    cjs: 'dist/terminal.js',
+    esm: 'dist/terminal.esm.js',
+    dts: 'dist/terminal.d.ts'
+  }
 ];
 
 function collectExportTargets(node, out) {
@@ -81,8 +96,14 @@ async function runSuite() {
     for (const sub of ['.', './runtime', './shell', './terminal']) {
       const e = pkg.exports[sub];
       assert.ok(e, `exports["${sub}"] missing`);
-      assert.ok(fs.existsSync(path.join(PKG_DIR, e.require)), `${sub}.require -> ${e.require} missing`);
-      assert.ok(fs.existsSync(path.join(PKG_DIR, e.import)), `${sub}.import -> ${e.import} missing`);
+      assert.ok(
+        fs.existsSync(path.join(PKG_DIR, e.require)),
+        `${sub}.require -> ${e.require} missing`
+      );
+      assert.ok(
+        fs.existsSync(path.join(PKG_DIR, e.import)),
+        `${sub}.import -> ${e.import} missing`
+      );
       assert.ok(fs.existsSync(path.join(PKG_DIR, e.types)), `${sub}.types -> ${e.types} missing`);
     }
   });
@@ -126,7 +147,11 @@ async function runSuite() {
 
   await test('C1 runtime.d.ts declares transpileForBrowser (browser-ESM transpiler)', () => {
     const dts = fs.readFileSync(path.join(DIST, 'runtime.d.ts'), 'utf8');
-    assert.match(dts, /transpileForBrowser/, 'transpileForBrowser is not declared in dist/runtime.d.ts');
+    assert.match(
+      dts,
+      /transpileForBrowser/,
+      'transpileForBrowser is not declared in dist/runtime.d.ts'
+    );
   });
 
   await test('C2 code-lab.d.ts declares transpileForBrowser and transpileTS', () => {
@@ -167,7 +192,9 @@ async function runSuite() {
   });
 
   await test('D2 schemas really validate (zod round-trip through the built artifacts)', () => {
-    const { GitHubCloneOptionsSchema, CloneProgressPhaseSchema } = require(path.join(DIST, 'schemas.js'));
+    const { GitHubCloneOptionsSchema, CloneProgressPhaseSchema } = require(
+      path.join(DIST, 'schemas.js')
+    );
 
     // Defaults are applied by the built schema.
     const parsed = GitHubCloneOptionsSchema.parse({ targetDir: '/repo' });
@@ -198,7 +225,9 @@ async function runSuite() {
 
   await test('F1 runtime/shell/terminal ESM export counts match their CJS counterparts', async () => {
     for (const b of BUNDLES.slice(1)) {
-      const cjsN = Object.keys(require(path.join(PKG_DIR, b.cjs))).filter((k) => k !== 'default').length;
+      const cjsN = Object.keys(require(path.join(PKG_DIR, b.cjs))).filter(
+        (k) => k !== 'default'
+      ).length;
       const esmMod = await import(pathToFileURL(path.join(PKG_DIR, b.esm)).href);
       const esmN = Object.keys(esmMod).filter((k) => k !== 'default').length;
       assert.ok(
@@ -212,19 +241,33 @@ async function runSuite() {
 
   await test('G1 code-lab.d.ts declares CodeLabWorkbenchComponents and Python options', () => {
     const dts = fs.readFileSync(path.join(DIST, 'code-lab.d.ts'), 'utf8');
-    assert.match(dts, /CodeLabWorkbenchComponents/, 'CodeLabWorkbenchComponents must be declared in code-lab.d.ts');
-    assert.match(dts, /'js' \| 'ts' \| 'cpp' \| 'py'/, 'py language must be declared in code-lab.d.ts');
+    assert.match(
+      dts,
+      /CodeLabWorkbenchComponents/,
+      'CodeLabWorkbenchComponents must be declared in code-lab.d.ts'
+    );
+    assert.match(
+      dts,
+      /'js' \| 'ts' \| 'cpp' \| 'py'/,
+      'py language must be declared in code-lab.d.ts'
+    );
     assert.match(dts, /pyFiles\?:/, 'pyFiles must be declared in code-lab.d.ts');
   });
 
   await test('G2 dist/code-lab.js and dist/code-lab.esm.js export CodeLabWorkbench', async () => {
     const cjs = require(path.join(PKG_DIR, 'dist/code-lab.js'));
     assert.ok(cjs.CodeLabWorkbench, 'dist/code-lab.js must export CodeLabWorkbench');
-    assert.ok(cjs.CodeLabWorkbenchComponents, 'dist/code-lab.js must export CodeLabWorkbenchComponents');
+    assert.ok(
+      cjs.CodeLabWorkbenchComponents,
+      'dist/code-lab.js must export CodeLabWorkbenchComponents'
+    );
 
     const esm = await import(pathToFileURL(path.join(PKG_DIR, 'dist/code-lab.esm.js')).href);
     assert.ok(esm.CodeLabWorkbench, 'dist/code-lab.esm.js must export CodeLabWorkbench');
-    assert.ok(esm.CodeLabWorkbenchComponents, 'dist/code-lab.esm.js must export CodeLabWorkbenchComponents');
+    assert.ok(
+      esm.CodeLabWorkbenchComponents,
+      'dist/code-lab.esm.js must export CodeLabWorkbenchComponents'
+    );
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

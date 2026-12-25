@@ -94,6 +94,8 @@ export interface SqlEditorInstance {
   getSelection(): string;
   insertAtCursor(text: string): void;
   format(): string;
+  undo(): boolean;
+  redo(): boolean;
   setDialect(dialect: SqlDialect): void;
   getDialect(): SqlDialect;
   setSchema(schema: SqlSchema | null): void;

@@ -11,6 +11,18 @@
   <title>code-lab — Browser IDE & GitHub Repository Explorer</title>
   <meta name="description" content="Clone and run any public GitHub repository directly in your browser with zero server setup. Powered by code-lab.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script is:inline>
+    (function () {
+      try {
+        var saved = localStorage.getItem('codelab:cloud-ide:theme');
+        if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
+          document.documentElement.setAttribute('data-theme', saved);
+        }
+      } catch (_err) {
+        void _err;
+      }
+    })();
+  </script>
   
   <link rel="stylesheet" href="/dist/code-lab.css">
   <link rel="stylesheet" href="/dist/code-lab-sql.css">
@@ -52,8 +64,8 @@
 
       --border-subtle: #1d1d20;
       --divider: #202023;
-      --border: #27272a;
-      --border-strong: #3a3a3e;
+      --border: #686870;
+      --border-strong: #82828c;
       --border-focus: #a1a1aa;
 
       --fg: #f4f4f5;
@@ -115,14 +127,14 @@
 
       --border-subtle: #eeede9;
       --divider: #edece8;
-      --border: #e6e4df;
-      --border-strong: #d3d0c9;
+      --border: #8a867e;
+      --border-strong: #706c64;
       --border-focus: #3f3f46;
 
       --fg: #18181b;
       --fg-prose: #27272a;
       --fg-muted: #52525b;
-      --fg-faint: #6e6a64;
+      --fg-faint: #5e5a54;
       --fg-inv: #ffffff;
 
       --accent: #18181b;
@@ -134,7 +146,7 @@
       --success: #067647;
       --success-muted: #ecfdf3;
       --success-border: #abefc6;
-      --warning: #b54708;
+      --warning: #9a3b04;
       --warning-muted: #fffaeb;
       --warning-border: #fedf89;
       --error: #b42318;
@@ -149,10 +161,60 @@
       color-scheme: light;
     }
 
+    [data-theme="high-contrast"] {
+      --bg: #000000;
+      --bg-alt: #09090b;
+      --sidebar-bg: #09090b;
+      --surface: #09090b;
+      --surface-hover: #1e1e22;
+      --surface-active: #2c2c31;
+      --topbar-glass: rgba(0, 0, 0, 0.94);
+
+      --border-subtle: #a1a1aa;
+      --divider: #d4d4d8;
+      --border: #d4d4d8;
+      --border-strong: #ffffff;
+      --border-focus: #ffffff;
+
+      --fg: #ffffff;
+      --fg-prose: #ffffff;
+      --fg-muted: #e4e4e7;
+      --fg-faint: #d4d4d8;
+      --fg-inv: #000000;
+
+      --accent: #ffffff;
+      --accent-hover: #e4e4e7;
+      --accent-fg: #000000;
+      --accent-muted: rgba(255, 255, 255, 0.16);
+      --accent-border: #ffffff;
+
+      --success: #6ee7b7;
+      --success-muted: rgba(110, 231, 183, 0.16);
+      --success-border: #6ee7b7;
+      --warning: #fde047;
+      --warning-muted: rgba(253, 224, 71, 0.16);
+      --warning-border: #fde047;
+      --error: #fca5a5;
+      --error-muted: rgba(252, 165, 165, 0.16);
+      --error-border: #fca5a5;
+      --info: #ffffff;
+      --info-muted: #121215;
+      --info-border: #ffffff;
+      --card-shadow: 0 0 0 1px #ffffff;
+      --hero-grid-line: rgba(255, 255, 255, 0.08);
+
+      color-scheme: dark;
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+    }
+
+    html {
+      overflow-x: hidden;
+      max-width: 100%;
     }
 
     body {
@@ -161,7 +223,8 @@
       font-family: var(--font-sans);
       font-feature-settings: "calt", "kern", "liga";
       height: 100dvh;
-      width: 100vw;
+      width: 100%;
+      max-width: 100%;
       overflow: hidden;
       display: flex;
       flex-direction: column;
@@ -170,6 +233,34 @@
     }
 
     .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      z-index: 10000;
+      padding: 8px 14px;
+      border-radius: var(--r-md);
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: var(--card-shadow);
+    }
+
+    .skip-link:not(:focus):not(:focus-visible) {
       position: absolute !important;
       clip-path: inset(50%) !important;
       overflow: hidden !important;
@@ -196,19 +287,134 @@
     }
 
     /* ═══════════════════════════════════════════════════════════════
+       Persistent Cloud IDE Top Bar
+       ═══════════════════════════════════════════════════════════════ */
+    .cloud-topbar {
+      height: 36px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 12px;
+      background: var(--bg-alt);
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--fg);
+      z-index: 100;
+      max-width: 100%;
+      overflow-x: hidden;
+    }
+
+    .cloud-topbar__left,
+    .cloud-topbar__right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .cloud-topbar__brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: var(--text-xs);
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--fg);
+      user-select: none;
+    }
+
+    .cloud-topbar__brand-mark {
+      width: 22px;
+      height: 22px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .cloud-topbar__divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    .cloud-topbar__btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+    }
+
+    .cloud-topbar__btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .cloud-topbar__btn--subtle {
+      background: transparent;
+      border-color: transparent;
+      color: var(--fg-muted);
+    }
+
+    .cloud-topbar__btn--subtle:hover {
+      background: var(--surface-hover);
+      border-color: var(--border);
+      color: var(--fg);
+    }
+
+    .cloud-topbar__workspace {
+      font-family: var(--font-mono);
+      font-size: var(--text-2xs);
+      color: var(--fg-muted);
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--r-full);
+      padding: 2px 9px;
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
        Main Viewport & Landing Screen
        ═══════════════════════════════════════════════════════════════ */
     .app-main {
       flex: 1;
+      min-height: 0;
       position: relative;
       display: flex;
-      height: 100dvh;
+      flex-direction: column;
       width: 100vw;
     }
 
     .landing-overlay {
       position: fixed;
       inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      border: none;
+      color: var(--fg);
       background-color: var(--bg);
       background-image:
         linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
@@ -216,13 +422,18 @@
       background-size: 40px 40px;
       z-index: 1000;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
       padding: 24px;
       transition: opacity var(--dur-normal) var(--ease-out), visibility var(--dur-normal) ease;
       overflow-y: auto;
     }
 
+    dialog.landing-overlay::backdrop {
+      background: var(--bg);
+    }
+
+    dialog.landing-overlay:not([open]),
     .landing-overlay.hidden {
       opacity: 0;
       visibility: hidden;
@@ -235,6 +446,7 @@
       z-index: 1;
       width: 100%;
       max-width: 560px;
+      margin: auto;
       background: var(--surface);
       border: 1px solid var(--border-strong);
       border-radius: 12px;
@@ -357,6 +569,7 @@
 
     .repo-input-wrapper {
       flex: 1;
+      min-width: 0;
       position: relative;
       display: flex;
       align-items: center;
@@ -442,6 +655,8 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      max-width: 100%;
+      text-align: left;
       font-size: 11.5px;
       font-family: var(--font-mono);
       padding: 4px 9px;
@@ -477,9 +692,62 @@
       color: var(--fg);
     }
 
-    /* Streaming Clone Progress Box */
-    .progress-box {
+    /* Streaming Clone Progress Wrapper & Cancel Control */
+    .progress-wrapper {
       display: none;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .progress-wrapper.active {
+      display: flex;
+    }
+
+    .progress-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .progress-header-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-faint);
+    }
+
+    .cancel-btn {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 10px;
+      background: var(--error-muted);
+      color: var(--error);
+      border: 1px solid var(--error-border);
+      border-radius: var(--r-sm);
+      font-size: 11.5px;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    }
+
+    .cancel-btn.active {
+      display: inline-flex;
+    }
+
+    .cancel-btn:hover {
+      background: var(--error);
+      color: var(--fg-inv);
+      border-color: var(--error);
+    }
+
+    /* Streaming Clone Progress Box (kept mounted in accessibility tree when empty) */
+    .progress-box {
+      display: flex;
       flex-direction: column;
       gap: 6px;
       padding: 12px;
@@ -495,6 +763,19 @@
       scrollbar-color: var(--border-strong) transparent;
     }
 
+    .progress-box:not(.active) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
     .progress-box::-webkit-scrollbar {
       width: 5px;
       height: 5px;
@@ -506,7 +787,32 @@
     }
 
     .progress-box.active {
-      display: flex;
+      position: static;
+      width: auto;
+      height: auto;
+      margin: 0;
+      clip: auto;
+      clip-path: none;
+      white-space: normal;
+    }
+
+    @media (max-width: 480px) {
+      .landing-overlay {
+        padding: 12px;
+      }
+      .landing-card {
+        padding: 16px;
+        gap: 16px;
+      }
+      .landing-topbar {
+        flex-wrap: wrap;
+      }
+      .input-row {
+        flex-direction: column;
+      }
+      .submit-btn {
+        justify-content: center;
+      }
     }
 
     .progress-line {
@@ -529,6 +835,179 @@
     .progress-line.mounting { color: var(--warning); }
     .progress-line.ready { color: var(--success); font-weight: 500; }
     .progress-line.error { color: var(--error); font-weight: 500; }
+    .progress-line.cancelled { color: var(--warning); font-weight: 500; }
+
+    /* Structured Clone Error Panel */
+    .clone-error-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--error-muted);
+      border: 1px solid var(--error-border);
+      border-radius: var(--r-md);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--fg);
+    }
+
+    .clone-error-panel.active {
+      display: flex;
+    }
+
+    .clone-error-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .clone-error-code {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      border: 1px solid var(--error-border);
+      color: var(--error);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+
+    .clone-error-countdown {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--warning);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clone-error-message {
+      color: var(--fg);
+      font-weight: 500;
+      word-break: break-word;
+    }
+
+    .clone-error-hint {
+      color: var(--fg-muted);
+      font-size: 11.5px;
+    }
+
+    .clone-token-row {
+      display: none;
+      gap: 8px;
+      align-items: center;
+      margin-top: 2px;
+    }
+
+    .clone-token-row.active {
+      display: flex;
+    }
+
+    .clone-token-input {
+      flex: 1;
+      height: 32px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-sm);
+      padding: 0 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg);
+    }
+
+    .clone-token-input::placeholder {
+      color: var(--fg-faint);
+    }
+
+    .clone-retry-btn {
+      height: 32px;
+      padding: 0 12px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border: 1px solid var(--accent);
+      border-radius: var(--r-sm);
+      font-size: 12px;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .clone-retry-btn:hover {
+      background: var(--accent-hover);
+    }
+
+    .clone-token-note {
+      display: none;
+      font-size: 10.5px;
+      color: var(--fg-faint);
+    }
+
+    .clone-token-note.active {
+      display: block;
+    }
+
+    /* Dismissible Truncation Banner */
+    .truncation-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      background: var(--warning-muted);
+      border-bottom: 1px solid var(--warning-border);
+      color: var(--fg);
+      font-size: 12px;
+      line-height: 1.4;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .truncation-banner.active {
+      display: flex;
+    }
+
+    .truncation-banner-body {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .truncation-banner-icon {
+      color: var(--warning);
+      flex-shrink: 0;
+    }
+
+    .truncation-banner-text {
+      color: var(--fg);
+    }
+
+    .truncation-banner-samples {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fg-muted);
+    }
+
+    .truncation-banner-dismiss {
+      flex-shrink: 0;
+      padding: 3px 9px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--warning-border);
+      background: var(--bg-alt);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+    }
+
+    .truncation-banner-dismiss:hover {
+      background: var(--surface-hover);
+    }
 
     .alt-actions {
       display: flex;
@@ -592,6 +1071,7 @@
       width: 100%;
       height: 100%;
       flex: 1;
+      min-height: 0;
     }
 
     #codelab-mount .codelab {
@@ -600,14 +1080,44 @@
       border-radius: 0;
       border: none;
     }
+
+    #codelab-mount .codelab-modal-backdrop,
+    #codelab-mount .codelab-palette-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+    }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <!-- Persistent Cloud IDE Top Bar -->
+  <header class="cloud-topbar" id="cloud-topbar" aria-label="Cloud IDE Navigation">
+    <div class="cloud-topbar__left">
+      <span class="cloud-topbar__brand">
+        <span class="cloud-topbar__brand-mark" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        </span>
+        <span>CodeLab</span>
+      </span>
+      <span class="cloud-topbar__divider" aria-hidden="true"></span>
+      <button type="button" class="cloud-topbar__btn" id="open-launcher-btn" data-cl-open-launcher aria-label="Open Projects and Launcher" title="Open Projects &amp; Launcher">
+        <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Projects</span>
+      </button>
+      <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
+    </div>
+    <div class="cloud-topbar__right">
+      <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="open-welcome-btn" aria-label="Open Welcome Tab" title="Open Welcome Tab">
+        <span>Welcome</span>
+      </button>
+    </div>
+  </header>
 
   <!-- App Main Workspace -->
-  <main class="app-main">
+  <main class="app-main" id="main-content" tabindex="-1">
     <!-- Initial Landing View: Repo Input & Live Progress Box -->
-    <div class="landing-overlay" id="landing-overlay">
+    <dialog class="landing-overlay" id="landing-overlay" aria-labelledby="landing-title">
       <div class="landing-card">
         <div class="landing-header">
           <div class="landing-topbar">
@@ -624,7 +1134,7 @@
               </button>
             </div>
           </div>
-          <h1 class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
+          <h1 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
           <p class="landing-desc">
             Run any public GitHub repository or interactive sandbox directly in your browser — Node.js v22, Bun, TypeScript, SQL Studio, Python 3.12, and C++20 WASI with zero server setup.
           </p>
@@ -673,15 +1183,56 @@
             </div>
           </div>
 
-          <!-- Streaming Logs Box -->
-          <div class="progress-box" id="progress-box"></div>
+          <!-- Streaming Logs Box + Cancel Control -->
+          <div class="progress-wrapper" id="progress-wrapper">
+            <div class="progress-header">
+              <span class="progress-header-label">Clone Activity</span>
+              <button type="button" class="cancel-btn" id="landing-cancel-btn">Cancel</button>
+            </div>
+            <div class="progress-box" id="progress-box" role="log" aria-live="polite" aria-atomic="false" aria-label="Clone and workspace progress"></div>
+          </div>
+
+          <!-- Structured Clone Error & Recovery Panel -->
+          <div class="clone-error-panel" id="clone-error-panel" role="alert" aria-live="polite">
+            <div class="clone-error-header">
+              <span class="clone-error-code" id="clone-error-code">ERROR</span>
+              <span class="clone-error-countdown" id="clone-rate-limit-countdown"></span>
+            </div>
+            <div class="clone-error-message" id="clone-error-message"></div>
+            <div class="clone-error-hint" id="clone-error-hint"></div>
+            <div class="clone-token-row" id="clone-token-row">
+              <label for="landing-token-input" class="visually-hidden">GitHub personal access token (memory only)</label>
+              <input
+                type="password"
+                id="landing-token-input"
+                class="clone-token-input"
+                placeholder="ghp_... (optional GitHub token, kept in memory only)"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" class="clone-retry-btn" id="landing-retry-token-btn">Retry with token</button>
+            </div>
+            <div class="clone-token-note" id="clone-token-note">
+              Token is stored in page memory only and is never written to localStorage, URL parameters, or .git/config.
+            </div>
+          </div>
 
           <div class="alt-actions">
             <button type="button" class="alt-link" id="open-empty-btn">Open blank workspace &rarr;</button>
-            <span class="alt-meta"><span class="status-dot" aria-hidden="true"></span><span id="version-status-label">v0.8.2</span> &middot; client-side runtime &middot; zero auth</span>
+            <span class="alt-meta"><span class="status-dot" aria-hidden="true"></span><span id="version-status-label">v0.9.0</span> &middot; client-side runtime &middot; zero auth</span>
           </div>
         </form>
       </div>
+    </dialog>
+
+    <!-- Dismissible Truncation Warning Banner -->
+    <div class="truncation-banner" id="truncation-banner" role="status" aria-live="polite">
+      <div class="truncation-banner-body">
+        <svg class="truncation-banner-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span class="truncation-banner-text" id="truncation-banner-text"></span>
+        <span class="truncation-banner-samples" id="truncation-banner-samples"></span>
+      </div>
+      <button type="button" class="truncation-banner-dismiss" id="truncation-banner-dismiss" aria-label="Dismiss truncation warning">Dismiss</button>
     </div>
 
     <!-- Fullscreen CodeLab Workbench Mount -->
@@ -695,8 +1246,26 @@
       const landingForm = document.getElementById('landing-form');
       const repoInput = document.getElementById('landing-repo-input');
       const cloneBtn = document.getElementById('landing-clone-btn');
+      const progressWrapper = document.getElementById('progress-wrapper');
       const progressBox = document.getElementById('progress-box');
+      const cancelBtn = document.getElementById('landing-cancel-btn');
+      const errorPanel = document.getElementById('clone-error-panel');
+      const errorCodeEl = document.getElementById('clone-error-code');
+      const errorCountdownEl = document.getElementById('clone-rate-limit-countdown');
+      const errorMessageEl = document.getElementById('clone-error-message');
+      const errorHintEl = document.getElementById('clone-error-hint');
+      const tokenRowEl = document.getElementById('clone-token-row');
+      const tokenInputEl = document.getElementById('landing-token-input');
+      const retryTokenBtn = document.getElementById('landing-retry-token-btn');
+      const tokenNoteEl = document.getElementById('clone-token-note');
+      const truncationBanner = document.getElementById('truncation-banner');
+      const truncationBannerText = document.getElementById('truncation-banner-text');
+      const truncationBannerSamples = document.getElementById('truncation-banner-samples');
+      const truncationBannerDismiss = document.getElementById('truncation-banner-dismiss');
       const openEmptyBtn = document.getElementById('open-empty-btn');
+      const openLauncherBtn = document.getElementById('open-launcher-btn');
+      const openWelcomeBtn = document.getElementById('open-welcome-btn');
+      const topbarWorkspaceLabel = document.getElementById('cloud-topbar-workspace');
       const chipItems = document.querySelectorAll('.chip-item');
       const versionStatusLabel = document.getElementById('version-status-label');
       if (versionStatusLabel && window.CodeLab && window.CodeLab.version) {
@@ -704,8 +1273,192 @@
       }
 
       let ideInstance = null;
+      let pendingProgressTimer = null;
+      let pendingProgressEntry = null;
+      let lastDownloadLogAt = 0;
+      let launcherOpenedByButton = false;
+      let activeCloneController = null;
+      let sessionGitHubToken = '';
+      let rateLimitTimerId = null;
+      let lastAttemptedRepo = '';
 
-      function logProgress(phase, message) {
+      function updateTopbarWorkspaceLabel(label) {
+        if (!topbarWorkspaceLabel) return;
+        const text = String(label || 'cloud-ide').trim() || 'cloud-ide';
+        topbarWorkspaceLabel.textContent = text;
+        topbarWorkspaceLabel.setAttribute('title', `Active workspace: ${text}`);
+      }
+
+      function openLandingOverlay(fromTrigger = false) {
+        launcherOpenedByButton = Boolean(fromTrigger);
+        showLandingOverlay({
+          returnFocusEl: launcherOpenedByButton && openLauncherBtn ? openLauncherBtn : undefined
+        });
+      }
+
+      function closeLandingOverlay(restoreFocus = false) {
+        hideLandingOverlay({ restoreFocus: Boolean(restoreFocus && launcherOpenedByButton) });
+        launcherOpenedByButton = false;
+      }
+
+      function replaceUrlParams(nextParams) {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('demo');
+          url.searchParams.delete('repo');
+          url.searchParams.delete('blank');
+          url.searchParams.delete('empty');
+          url.searchParams.delete('workspace');
+          url.searchParams.delete('labId');
+          if (nextParams && typeof nextParams === 'object') {
+            for (const [k, v] of Object.entries(nextParams)) {
+              if (v !== null && v !== undefined && v !== '') {
+                url.searchParams.set(k, String(v));
+              }
+            }
+          }
+          window.history.replaceState({}, '', url.toString());
+        } catch (err) {
+          void err;
+        }
+      }
+
+      function clearRateLimitTimer() {
+        if (rateLimitTimerId !== null) {
+          clearInterval(rateLimitTimerId);
+          rateLimitTimerId = null;
+        }
+      }
+
+      function formatCountdown(msRemaining) {
+        const totalSec = Math.max(0, Math.ceil(msRemaining / 1000));
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        if (mins > 0) {
+          return `Resets in ${mins}m ${String(secs).padStart(2, '0')}s`;
+        }
+        return `Resets in ${secs}s`;
+      }
+
+      function hideCloneError() {
+        clearRateLimitTimer();
+        if (errorPanel) errorPanel.classList.remove('active');
+        if (errorCountdownEl) errorCountdownEl.textContent = '';
+        if (tokenRowEl) tokenRowEl.classList.remove('active');
+        if (tokenNoteEl) tokenNoteEl.classList.remove('active');
+      }
+
+      function renderCloneError(err, targetRepo) {
+        clearRateLimitTimer();
+        lastAttemptedRepo = targetRepo || lastAttemptedRepo;
+        const code = (err && err.code) ? String(err.code) : 'CLONE_ERROR';
+        const message = (err && err.message) ? String(err.message) : String(err || 'Repository clone failed');
+        const defaultHints = {
+          INVALID_URL: 'Enter a valid GitHub URL or owner/repo shorthand (e.g. mdn/todo-react).',
+          RATE_LIMITED: 'GitHub unauthenticated API quota exhausted. Wait for reset or retry immediately with an in-memory GitHub token.',
+          PRIVATE_OR_UNAUTHORIZED: 'This repository may be private or require authentication. Provide an in-memory GitHub token to retry.',
+          NOT_FOUND: 'Check the repository owner/name spelling, or provide a GitHub token if the repository is private.',
+          BRANCH_NOT_FOUND: 'Verify that the branch, tag, or commit exists in this repository.',
+          NETWORK_OFFLINE: 'Check your network connection and retry.'
+        };
+        const hint = (err && err.hint) ? String(err.hint) : (defaultHints[code] || 'Verify the repository URL and try again.');
+
+        if (errorCodeEl) errorCodeEl.textContent = code;
+        if (errorMessageEl) errorMessageEl.textContent = message;
+        if (errorHintEl) errorHintEl.textContent = hint;
+
+        if (errorCountdownEl) {
+          if (code === 'RATE_LIMITED' && err && typeof err.resetAt === 'number' && err.resetAt > 0) {
+            const updateCountdown = () => {
+              const remaining = err.resetAt - Date.now();
+              if (remaining <= 0) {
+                errorCountdownEl.textContent = 'Quota reset — ready to retry';
+                clearRateLimitTimer();
+              } else {
+                errorCountdownEl.textContent = formatCountdown(remaining);
+              }
+            };
+            updateCountdown();
+            rateLimitTimerId = setInterval(updateCountdown, 1000);
+          } else {
+            errorCountdownEl.textContent = '';
+          }
+        }
+
+        const allowTokenRetry = code === 'RATE_LIMITED' || code === 'PRIVATE_OR_UNAUTHORIZED' || code === 'NOT_FOUND';
+        if (tokenRowEl) tokenRowEl.classList.toggle('active', allowTokenRetry);
+        if (tokenNoteEl) tokenNoteEl.classList.toggle('active', allowTokenRetry);
+        if (tokenInputEl && sessionGitHubToken && !tokenInputEl.value) {
+          tokenInputEl.value = sessionGitHubToken;
+        }
+        if (errorPanel) errorPanel.classList.add('active');
+      }
+
+      function hideTruncationBanner() {
+        if (truncationBanner) truncationBanner.classList.remove('active');
+      }
+
+      function showTruncationBanner(truncation, repoLabel) {
+        if (!truncationBanner || !truncation || !truncation.truncated || !truncation.totalSkipped) {
+          hideTruncationBanner();
+          return;
+        }
+        const reasons = [];
+        if (truncation.skippedBinary > 0) {
+          reasons.push(`${truncation.skippedBinary} binary`);
+        }
+        if (truncation.skippedTooLarge > 0) {
+          const maxKb = Math.round((truncation.maxFileSize || 512 * 1024) / 1024);
+          reasons.push(`${truncation.skippedTooLarge} over ${maxKb} KB`);
+        }
+        if (truncation.skippedOverLimit > 0) {
+          reasons.push(`${truncation.skippedOverLimit} over ${truncation.maxFiles || 250}-file limit`);
+        }
+        const label = repoLabel ? ` (${repoLabel})` : '';
+        if (truncationBannerText) {
+          truncationBannerText.textContent = `Partial import${label}: ${truncation.totalSkipped} file${truncation.totalSkipped === 1 ? '' : 's'} skipped (${reasons.join(', ')}).`;
+        }
+        const samples = [];
+        if (truncation.samplePaths) {
+          for (const bucket of [truncation.samplePaths.binary, truncation.samplePaths.tooLarge, truncation.samplePaths.overLimit]) {
+            if (Array.isArray(bucket)) {
+              for (const p of bucket) {
+                if (samples.length < 3 && p) samples.push(p);
+              }
+            }
+          }
+        }
+        if (truncationBannerSamples) {
+          truncationBannerSamples.textContent = samples.length > 0 ? `Examples: ${samples.join(', ')}` : '';
+        }
+        truncationBanner.classList.add('active');
+      }
+
+      if (truncationBannerDismiss) {
+        truncationBannerDismiss.addEventListener('click', hideTruncationBanner);
+      }
+
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => {
+          if (activeCloneController) {
+            activeCloneController.abort();
+          }
+        });
+      }
+
+      if (retryTokenBtn) {
+        retryTokenBtn.addEventListener('click', () => {
+          const enteredToken = tokenInputEl ? tokenInputEl.value.trim() : '';
+          sessionGitHubToken = enteredToken;
+          const repoToClone = (repoInput && repoInput.value.trim()) || lastAttemptedRepo;
+          if (repoToClone) {
+            executeClone(repoToClone, { forceClone: true, skipConfirm: true, token: sessionGitHubToken });
+          }
+        });
+      }
+
+      function appendProgressLine(phase, message) {
+        if (progressWrapper) progressWrapper.classList.add('active');
         progressBox.classList.add('active');
         const line = document.createElement('div');
         line.className = 'progress-line ' + (phase || '');
@@ -721,19 +1474,120 @@
         progressBox.scrollTop = progressBox.scrollHeight;
       }
 
+      function flushPendingProgress() {
+        if (pendingProgressTimer) {
+          clearTimeout(pendingProgressTimer);
+          pendingProgressTimer = null;
+        }
+        if (pendingProgressEntry) {
+          const entry = pendingProgressEntry;
+          pendingProgressEntry = null;
+          lastDownloadLogAt = Date.now();
+          appendProgressLine(entry.phase, entry.message);
+        }
+      }
+
+      function logProgress(phase, message) {
+        const normalizedPhase = phase || 'downloading';
+        if (normalizedPhase === 'downloading') {
+          const now = Date.now();
+          if (now - lastDownloadLogAt < 150) {
+            pendingProgressEntry = { phase: normalizedPhase, message };
+            if (!pendingProgressTimer) {
+              pendingProgressTimer = setTimeout(flushPendingProgress, 150);
+            }
+            return;
+          }
+          lastDownloadLogAt = now;
+        } else {
+          flushPendingProgress();
+        }
+        appendProgressLine(normalizedPhase, message);
+      }
+
       const SESSION_STORAGE_KEY = 'codelab:cloud-ide:session';
+      const THEME_STORAGE_KEY = 'codelab:cloud-ide:theme';
+
+      function normalizeHostTheme(val) {
+        if (val === 'light' || val === 'dark' || val === 'high-contrast') return val;
+        return 'dark';
+      }
+
+      function applyHostTheme(nextTheme, persist = true) {
+        const resolved = normalizeHostTheme(nextTheme);
+        document.documentElement.setAttribute('data-theme', resolved);
+        if (persist) {
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, resolved);
+          } catch (_err) {
+            void _err;
+          }
+        }
+        return resolved;
+      }
+
+      function openLauncherOverlay() {
+        const launcherBtn = mountEl.querySelector('#cloud-ide-launcher-btn');
+        const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const returnFocusEl =
+          launcherBtn && launcherBtn.offsetParent !== null
+            ? launcherBtn
+            : activeEl || openLauncherBtn || undefined;
+        launcherOpenedByButton = true;
+        showLandingOverlay({
+          initialFocus: repoInput,
+          returnFocusEl
+        });
+      }
+
+      function mountLauncherButton() {
+        const actionsBar = mountEl.querySelector('.codelab-editor-actions__run');
+        if (!actionsBar) return;
+        if (actionsBar.querySelector('#cloud-ide-launcher-btn')) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'cloud-ide-launcher-btn';
+        btn.className = 'codelab-btn cl-launcher-btn';
+        btn.setAttribute('title', 'Open Launcher');
+        btn.setAttribute('aria-label', 'Open Launcher');
+        btn.innerHTML =
+          '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor">' +
+          '<rect x="2" y="2" width="5" height="5" rx="1"/>' +
+          '<rect x="9" y="2" width="5" height="5" rx="1"/>' +
+          '<rect x="2" y="9" width="5" height="5" rx="1"/>' +
+          '<rect x="9" y="9" width="5" height="5" rx="1"/>' +
+          '</svg><span>Launcher</span>';
+        btn.addEventListener('click', openLauncherOverlay);
+        const stopBtn = actionsBar.querySelector('#cl-stop-btn');
+        if (stopBtn) {
+          actionsBar.insertBefore(btn, stopBtn);
+        } else {
+          actionsBar.prepend(btn);
+        }
+      }
 
       function saveSessionMeta(meta) {
         try {
           localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...meta, updatedAt: Date.now() }));
-        } catch (_) {}
+        } catch (err) {
+          console.warn('[code-lab] Failed to save session metadata:', err);
+        }
+      }
+
+      function clearSessionMeta() {
+        try {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch (err) {
+          void err;
+        }
       }
 
       function loadSessionMeta() {
         try {
           const raw = localStorage.getItem(SESSION_STORAGE_KEY);
           return raw ? JSON.parse(raw) : null;
-        } catch (_) {
+        } catch (err) {
+          void err;
           return null;
         }
       }
@@ -764,7 +1618,11 @@
         const targetLabId = options.labId || 'cloud-ide';
         if (ideInstance && ideInstance.labId !== targetLabId) {
           if (typeof ideInstance.saveWorkspace === 'function') {
-            try { ideInstance.saveWorkspace(); } catch (_) {}
+            try {
+              ideInstance.saveWorkspace();
+            } catch (err) {
+              console.warn('[code-lab] Failed to save workspace before switching lab:', err);
+            }
           }
           if (typeof ideInstance.destroy === 'function') ideInstance.destroy();
           mountEl.innerHTML = '';
@@ -772,10 +1630,24 @@
         }
         if (!ideInstance && window.CodeLab) {
           const bundledExts = window.CodeLab.extensions || {};
+          const forwardToolchainProgress = (runtimeName) => (progress) => {
+            if (!ideInstance || !progress) return;
+            if (typeof ideInstance._handleToolchainProgress === 'function') {
+              ideInstance._handleToolchainProgress(runtimeName, progress);
+            } else if (typeof ideInstance._setRuntimeStatus === 'function') {
+              const pct = typeof progress.percent === 'number' ? ` ${Math.round(progress.percent)}%` : '';
+              const state = progress.stage === 'error' ? 'error' : progress.stage === 'ready' ? 'ready' : 'fetching';
+              ideInstance._setRuntimeStatus(state, progress.message || `${runtimeName}: ${progress.stage || 'loading'}${pct}`);
+            }
+          };
           const defaultExtensions = [
             bundledExts.typescript,
-            bundledExts.python,
-            bundledExts.cpp
+            typeof bundledExts.python === 'function'
+              ? bundledExts.python({ onProgress: forwardToolchainProgress('Python 3.12') })
+              : bundledExts.python,
+            typeof bundledExts.cpp === 'function'
+              ? bundledExts.cpp({ onProgress: forwardToolchainProgress('C++20') })
+              : bundledExts.cpp
           ].filter(Boolean);
           const isBlank = Boolean(options.blank || targetLabId.startsWith('workspace-') || targetLabId.startsWith('blank-'));
           const defaultWelcomeTemplates = [
@@ -790,6 +1662,9 @@
             labId: targetLabId,
             title: options.title || 'code-lab',
             fullbleed: true,
+            // Omit `previewDock` so desktop viewports (>= 1024px) inherit the
+            // responsive right-split default while honoring saved preferences
+            // and explicit `options.previewDock` overrides.
             theme: document.documentElement.getAttribute('data-theme') || 'dark',
             extensions: options.extensions || defaultExtensions,
             welcomeTemplates: options.welcomeTemplates || defaultWelcomeTemplates,
@@ -800,13 +1675,59 @@
               else if (demoId === 'cpp' || demoId === 'python') openLanguageDemo(demoId, { forceReset: false });
             }),
             files: options.files || (isBlank ? {} : {
-              'README.md': '# Welcome to code-lab v0.8.2\n\n- **Settings UI & Workspace JSON**: Press `Cmd+,` / `Ctrl+,` (or click **Settings** in the top bar) to configure editor, terminal, and SQL dialect preferences, backed by `.codelab/settings.json`.\n- **SQL Studio & Guided Labs**: Open the **SQL Studio** demo from the home screen or run `sqlite3` directly in the POSIX terminal.\n- **Multi-Runtime Terminal**: Click `+` in the terminal drawer header for multiple sessions, or run `git clone <owner/repo>`, `node`, `bun`, `python3`, or `clang++`.\n',
+              'README.md': '# Welcome to code-lab v0.9.0\n\n- **Settings UI & Workspace JSON**: Press `Cmd+,` / `Ctrl+,` (or click **Settings** in the top bar) to configure editor, terminal, and SQL dialect preferences, backed by `.codelab/settings.json`.\n- **SQL Studio & Guided Labs**: Open the **SQL Studio** demo from the home screen or run `sqlite3` directly in the POSIX terminal.\n- **Multi-Runtime Terminal**: Click `+` in the terminal drawer header for multiple sessions, or run `git clone <owner/repo>`, `node`, `bun`, `python3`, or `clang++`.\n',
               '.codelab/settings.json': '{\n  "sql.defaultDialect": "sqlite"\n}\n'
             }),
             entry: isBlank ? null : (options.entry || 'demo.js'),
             ...options
           });
+          if (ideInstance && typeof ideInstance.on === 'function') {
+            ideInstance.on('theme-change', (detail) => {
+              const next = (detail && (detail.resolvedTheme || detail.theme)) || 'dark';
+              applyHostTheme(next, true);
+            });
+
+            ideInstance.on('workspace:switched', (detail) => {
+              const switchedId = (detail && detail.labId) || (ideInstance && ideInstance.labId) || targetLabId;
+              const demoDesc = getDemoDescriptorByLabId(switchedId);
+              const switchedRepo = (detail && detail.repo) || (ideInstance && ideInstance.repo) || null;
+              const switchedKind = (detail && detail.kind) || (demoDesc ? demoDesc.kind : (switchedRepo ? 'repo' : ((switchedId.startsWith('workspace-') || switchedId.startsWith('blank-')) ? 'blank' : 'lab')));
+              const switchedTitle = (detail && detail.title) || (demoDesc && demoDesc.title) || switchedRepo || (ideInstance && ideInstance.title) || switchedId;
+              updateTopbarWorkspaceLabel(switchedTitle);
+              if (demoDesc) {
+                saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId });
+              } else if (switchedKind === 'repo' || switchedRepo) {
+                saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId });
+              } else if (switchedKind === 'blank') {
+                saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId });
+              } else {
+                saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId });
+              }
+            });
+
+            ideInstance.on('repo:cloned', (detail) => {
+              const owner = detail && detail.owner ? String(detail.owner).trim() : '';
+              const repoName = detail && detail.repo ? String(detail.repo).trim() : '';
+              const repoSlug = owner && repoName
+                ? `${owner}/${repoName}`
+                : (repoName || (detail && detail.url ? String(detail.url) : '') || (ideInstance && ideInstance.repo) || '');
+              const clonedLabId = (detail && detail.labId) || (ideInstance && ideInstance.labId) || targetLabId;
+              saveSessionMeta({ mode: 'repo', kind: 'repo', repo: repoSlug || null, labId: clonedLabId });
+              updateTopbarWorkspaceLabel(repoSlug || clonedLabId);
+            });
+
+            ideInstance.on('workspace:deleted', (detail) => {
+              const deletedId = detail && detail.labId ? String(detail.labId) : '';
+              if (!deletedId) return;
+              const currentSession = loadSessionMeta();
+              if (currentSession && currentSession.labId === deletedId) {
+                clearSessionMeta();
+              }
+            });
+          }
+          mountLauncherButton();
         }
+        updateTopbarWorkspaceLabel(options.title || (ideInstance && ideInstance.title) || targetLabId);
         // Exposed for the demo console and for end-to-end tests that need the
         // live instance.
         window.__codelabIde = ideInstance;
@@ -820,7 +1741,7 @@
         if (!options.forceClone && hasSavedFilesForLab(labId)) {
           const ide = ensureIde({ labId });
           saveSessionMeta({ mode: 'repo', repo: targetRepo, labId });
-          landingOverlay.classList.add('hidden');
+          hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {
               const ed = ide._editor || ide.editor;
@@ -831,10 +1752,10 @@
         }
 
         let targetLabId = labId;
-        if (options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
+        if (!options.skipConfirm && options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
           const ide = ensureIde();
           if (ide && typeof ide._showWorkspaceConfirmModal === 'function') {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: false });
             const choice = await ide._showWorkspaceConfirmModal({
               title: 'Clone Repository Into Workspace',
               message: `Your current workspace contains files or unsaved edits. Clone "${targetRepo}" into a new isolated workspace or replace the current workspace?`,
@@ -847,23 +1768,42 @@
             if (choice === 'isolated') {
               targetLabId = `${labId}-${Date.now().toString(36)}`;
             }
+            showLandingOverlay();
           }
         }
 
         cloneBtn.disabled = true;
+        hideCloneError();
+        hideTruncationBanner();
+        lastAttemptedRepo = targetRepo;
         progressBox.innerHTML = '';
+        if (progressWrapper) progressWrapper.classList.add('active');
+        if (cancelBtn) cancelBtn.classList.add('active');
         logProgress('connecting', `Connecting to GitHub API for ${targetRepo}...`);
 
+        if (activeCloneController) {
+          try {
+            activeCloneController.abort();
+          } catch (_err) {
+            void _err;
+          }
+        }
+        const controller = new AbortController();
+        activeCloneController = controller;
+        const effectiveToken = typeof options.token === 'string' ? options.token.trim() : sessionGitHubToken;
+
         try {
-          const ide = ensureIde({ labId: targetLabId });
+          // If an IDE instance already exists, reuse it so transactional staging VFS
+          // rollback preserves the previous workspace if the clone is cancelled or fails.
+          const ide = ideInstance || ensureIde({ labId: targetLabId });
           if (!ide) {
             throw new Error('CodeLab SDK failed to initialize');
           }
 
           logProgress('metadata', 'Fetching repository tree and metadata...');
 
-          const cloneFn = (typeof ide.cloneRepo === 'function') 
-            ? ide.cloneRepo.bind(ide) 
+          const cloneFn = (typeof ide.cloneRepo === 'function')
+            ? ide.cloneRepo.bind(ide)
             : (window.CodeLab && typeof window.CodeLab.cloneRepo === 'function')
               ? ((r, opts) => window.CodeLab.cloneRepo(r, ide.shell ? ide.shell.vfs : null, opts))
               : null;
@@ -874,9 +1814,18 @@
 
           logProgress('downloading', 'Downloading source files into virtual filesystem...');
 
+          let latestTruncation = null;
           const result = await cloneFn(targetRepo, {
             intoRoot: true,
+            signal: controller.signal,
+            token: effectiveToken || undefined,
             onProgress: (evt) => {
+              if (evt && evt.truncation) {
+                latestTruncation = evt.truncation;
+              }
+              if (evt && (evt.code === 'ABORTED' || controller.signal.aborted)) {
+                return;
+              }
               if (evt && evt.message) {
                 logProgress(evt.phase || 'downloading', evt.message);
               }
@@ -887,16 +1836,21 @@
           logProgress('mounting', `Synchronizing ${count} files into Monaco editor & explorer...`);
           logProgress('ready', `✓ Cloned ${result.owner || ''}/${result.repo || targetRepo}@${result.branch || 'main'} successfully!`);
 
-          // Update URL without full reload
-          const url = new URL(window.location.href);
-          url.searchParams.delete('demo');
-          url.searchParams.set('repo', targetRepo);
-          window.history.replaceState({}, '', url.toString());
-          saveSessionMeta({ mode: 'repo', repo: targetRepo, labId: targetLabId });
+          const truncationSummary = result.truncation || latestTruncation;
+          if (truncationSummary && truncationSummary.truncated) {
+            showTruncationBanner(truncationSummary, `${result.owner || ''}/${result.repo || targetRepo}`);
+          } else {
+            hideTruncationBanner();
+          }
+
+          // Update URL without full reload (never include auth tokens in URL or storage)
+          replaceUrlParams({ repo: targetRepo });
+          saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: ide.labId || targetLabId });
+          updateTopbarWorkspaceLabel(targetRepo);
 
           // Transition to full IDE (do not auto-run/preview cloned repos; let the user run explicitly)
           setTimeout(() => {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: false });
             if (ide) {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
@@ -904,8 +1858,22 @@
           }, 350);
 
         } catch (err) {
-          logProgress('error', `Error: ${err.message || err}`);
+          const isCancelled = Boolean(
+            controller.signal.aborted ||
+            (err && (err.name === 'AbortError' || err.code === 'ABORTED'))
+          );
+          if (isCancelled) {
+            hideCloneError();
+            logProgress('cancelled', 'Clone cancelled. Previous workspace preserved.');
+          } else {
+            logProgress('error', `Error: ${err && err.message ? err.message : err}`);
+            renderCloneError(err, targetRepo);
+          }
         } finally {
+          if (activeCloneController === controller) {
+            activeCloneController = null;
+          }
+          if (cancelBtn) cancelBtn.classList.remove('active');
           cloneBtn.disabled = false;
         }
       }
@@ -962,17 +1930,14 @@
         const entryFile = isShortener ? 'server.js' : 'cluster.js';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: demoFiles, entry: entryFile });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[entryFile])) {
           ide.setFiles(demoFiles);
         }
-        const url = new URL(window.location.href);
-        url.searchParams.delete('repo');
-        url.searchParams.set('demo', kind);
-        window.history.replaceState({}, '', url.toString());
-        saveSessionMeta({ mode: 'demo', demo: kind, labId });
+        replaceUrlParams({ demo: kind });
+        saveSessionMeta({ mode: 'demo', demo: kind, kind: 'demo', labId });
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
@@ -989,24 +1954,21 @@
         'styles.css': ':root { color-scheme: dark; }\nbody { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #0b0e14; color: #e6e6e6; }\n.app { max-width: 520px; margin: 12vh auto; padding: 32px; border: 1px solid #263041; border-radius: 16px; background: #0f141d; }\nh1 { margin: 0 0 4px; font-size: 22px; }\np.sub { margin: 0 0 24px; color: #8b97a8; font-size: 14px; }\nbutton { font: inherit; padding: 8px 16px; border-radius: 10px; border: 1px solid #2f6feb; background: #2f6feb; color: #fff; cursor: pointer; }\nbutton.ghost { background: transparent; color: #9db2d6; border-color: #263041; }\n.count { font-size: 42px; font-weight: 700; margin: 16px 0; }\n.row { display: flex; gap: 10px; align-items: center; }\n.badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #16233a; color: #7aa2f7; margin-left: 8px; }\ninput { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid #263041; background: #0b0e14; color: inherit; }\n',
         'main.tsx': 'import React, { useState } from "react";\nimport { createRoot } from "react-dom/client";\nimport { Counter } from "./components/Counter";\n\nfunction App() {\n  const [name, setName] = useState("code-lab");\n  return (\n    <main className="app">\n      <h1>Hello from React<span className="badge">TSX</span></h1>\n      <p className="sub">Rendered entirely in your browser \u2014 no bundler, no server.</p>\n      <Counter initial={0} />\n      <p style={{ marginTop: 24 }}>\n        Editing <input value={name} onChange={(e) => setName(e.target.value)} />\n      </p>\n    </main>\n  );\n}\n\ncreateRoot(document.getElementById("root")!).render(<App />);\n',
         'components/Counter.tsx': 'import React, { useState } from "react";\n\nexport function Counter({ initial = 0 }: { initial?: number }) {\n  const [n, setN] = useState(initial);\n  return (\n    <div>\n      <div className="count">{n}</div>\n      <div className="row">\n        <button onClick={() => setN(n + 1)}>Increment</button>\n        <button className="ghost" onClick={() => setN(initial)}>Reset</button>\n      </div>\n    </div>\n  );\n}\n',
-        'package.json': JSON.stringify({ name: 'react-tsx-demo', version: '1.0.0', private: true, dependencies: { react: '^19', 'react-dom': '^19' }, scripts: { dev: 'vite' } }, null, 2) + '\n'
+        'package.json': JSON.stringify({ name: 'react-tsx-demo', version: '1.0.0', private: true, dependencies: { react: '19.3.1', 'react-dom': '19.3.1' }, scripts: { dev: 'vite' } }, null, 2) + '\n'
       };
 
       function openFrameworkDemo(opts = {}) {
         const labId = 'react-demo';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: REACT_DEMO_FILES, entry: 'main.tsx' });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(REACT_DEMO_FILES);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files['main.tsx'])) {
           ide.setFiles(REACT_DEMO_FILES);
         }
-        const url = new URL(window.location.href);
-        url.searchParams.delete('repo');
-        url.searchParams.set('demo', 'react');
-        window.history.replaceState({}, '', url.toString());
-        saveSessionMeta({ mode: 'demo', demo: 'react', labId });
+        replaceUrlParams({ demo: 'react' });
+        saveSessionMeta({ mode: 'demo', demo: 'react', kind: 'demo', labId });
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
@@ -1031,17 +1993,14 @@
         const entryFile = isCpp ? 'main.cpp' : 'main.py';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: demoFiles, entry: entryFile, language: isCpp ? 'cpp' : 'py' });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[entryFile])) {
           ide.setFiles(demoFiles);
         }
-        const url = new URL(window.location.href);
-        url.searchParams.delete('repo');
-        url.searchParams.set('demo', kind);
-        window.history.replaceState({}, '', url.toString());
-        saveSessionMeta({ mode: 'demo', demo: kind, labId });
+        replaceUrlParams({ demo: kind });
+        saveSessionMeta({ mode: 'demo', demo: kind, kind: 'demo', labId });
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
@@ -1050,10 +2009,17 @@
         }, 150);
       }
 
+      const SQL_DEMO_SOLUTION_QUERY = "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier,\n  COUNT(o.id) AS paid_orders,\n  ROUND(SUM(o.total_cents) / 100.0, 2) AS revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid'\nGROUP BY c.id, c.name, c.tier\nORDER BY revenue_usd DESC;\n";
+
       const SQL_DEMO_FILES = {
         'schema.sql': 'CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL,\n  tier TEXT NOT NULL\n);\n\nCREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  customer_id INTEGER NOT NULL REFERENCES customers(id),\n  total_cents INTEGER NOT NULL,\n  status TEXT NOT NULL\n);\n\nCREATE INDEX idx_orders_customer_status ON orders(customer_id, status);\n',
         'seed.sql': "INSERT INTO customers (id, name, tier) VALUES\n  (1, 'Ada Lovelace', 'enterprise'),\n  (2, 'Grace Hopper', 'pro'),\n  (3, 'Margaret Hamilton', 'enterprise'),\n  (4, 'Donald Knuth', 'starter');\n\nINSERT INTO orders (id, customer_id, total_cents, status) VALUES\n  (101, 1, 24000, 'paid'),\n  (102, 1, 18500, 'paid'),\n  (103, 2, 9900, 'paid'),\n  (104, 3, 42000, 'paid'),\n  (105, 3, 15000, 'refunded'),\n  (106, 4, 4900, 'paid');\n",
-        'query.sql': "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier,\n  COUNT(o.id) AS paid_orders,\n  ROUND(SUM(o.total_cents) / 100.0, 2) AS revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid'\nGROUP BY c.id, c.name, c.tier\nORDER BY revenue_usd DESC;\n"
+        'query.sql': "-- Guided SQL Query Lab (SQLite 3 in-memory engine)\n-- Press Cmd+Enter / Ctrl+Enter or Run to execute, or Explain Plan to inspect index usage.\nSELECT\n  c.name,\n  c.tier\n  -- TODO: count paid orders as paid_orders and sum total_cents / 100.0 as revenue_usd\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\n-- TODO: filter WHERE o.status = 'paid', GROUP BY customer, and ORDER BY revenue_usd DESC\n;\n"
+      };
+
+      const SQL_DEMO_SOLUTION_FILES = {
+        ...SQL_DEMO_FILES,
+        'query.sql': SQL_DEMO_SOLUTION_QUERY
       };
 
       const SQL_DEMO_SCHEMA = {
@@ -1084,73 +2050,138 @@
           id: 'paid-revenue-by-customer',
           title: 'Paid Revenue Leaderboard',
           instructions: 'Aggregate paid order count and total USD revenue (`SUM(total_cents) / 100.0`) per customer ordered from highest to lowest revenue.',
-          hint: "Filter `WHERE o.status = 'paid'`, group by customer, and sort `ORDER BY revenue_usd DESC`."
+          hint: "Filter `WHERE o.status = 'paid'`, group by customer, and sort `ORDER BY revenue_usd DESC`.",
+          solution: SQL_DEMO_SOLUTION_QUERY
         },
         {
           id: 'enterprise-filter',
           title: 'Inspect Query Plan & Index Usage',
-          instructions: 'Filter or inspect how `idx_orders_customer_status` satisfies the join and status predicate using **Explain** or `EXPLAIN QUERY PLAN`.',
-          hint: 'Click Explain in the toolbar (or prefix your SELECT with `EXPLAIN QUERY PLAN`) to inspect index selection.'
+          instructions: 'Filter or inspect how `idx_orders_customer_status` satisfies the join and status predicate using **Explain Plan** or `EXPLAIN QUERY PLAN`.',
+          hint: 'Click Explain Plan in the toolbar (or prefix your SELECT with `EXPLAIN QUERY PLAN`) to inspect index selection.'
         }
       ];
 
+      function getDemoDescriptorByLabId(labId) {
+        if (!labId) return null;
+        if (labId === 'sql-studio-demo') {
+          return {
+            demo: 'sql',
+            kind: 'sql',
+            labId: 'sql-studio-demo',
+            title: 'SQL Studio \u00b7 Guided Lab',
+            language: 'sql',
+            sqlDialect: 'sqlite',
+            sqlSchema: SQL_DEMO_SCHEMA,
+            steps: SQL_DEMO_STEPS,
+            showExplorer: true,
+            files: SQL_DEMO_FILES,
+            entry: 'query.sql'
+          };
+        }
+        if (labId === 'react-demo') {
+          return {
+            demo: 'react',
+            kind: 'demo',
+            labId: 'react-demo',
+            title: 'React + TypeScript Demo',
+            files: REACT_DEMO_FILES,
+            entry: 'main.tsx'
+          };
+        }
+        if (labId === 'sd-cluster-demo') {
+          return {
+            demo: 'sd-cluster',
+            kind: 'demo',
+            labId: 'sd-cluster-demo',
+            title: 'L7 Load Balancer & Chaos Cluster',
+            files: SD_CLUSTER_DEMO_FILES,
+            entry: 'cluster.js'
+          };
+        }
+        if (labId === 'sd-shortener-demo') {
+          return {
+            demo: 'sd-shortener',
+            kind: 'demo',
+            labId: 'sd-shortener-demo',
+            title: 'URL Shortener \u00b7 SQLite + Singleflight',
+            files: SD_SHORTENER_DEMO_FILES,
+            entry: 'server.js'
+          };
+        }
+        if (labId === 'cpp-wasi-demo') {
+          return {
+            demo: 'cpp',
+            kind: 'demo',
+            labId: 'cpp-wasi-demo',
+            title: 'C++20 WASI \u00b7 DSA Benchmark',
+            language: 'cpp',
+            files: CPP_DEMO_FILES,
+            entry: 'main.cpp'
+          };
+        }
+        if (labId === 'python-pyodide-demo') {
+          return {
+            demo: 'python',
+            kind: 'demo',
+            labId: 'python-pyodide-demo',
+            title: 'Python 3.12 \u00b7 Async & VFS',
+            language: 'py',
+            files: PYTHON_DEMO_FILES,
+            entry: 'main.py'
+          };
+        }
+        return null;
+      }
+
       function openSqlDemo(opts = {}) {
-        const labId = 'sql-studio-demo';
+        const desc = getDemoDescriptorByLabId('sql-studio-demo');
+        const labId = desc.labId;
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({
           labId,
-          title: 'SQL Studio \u00b7 Guided Lab',
-          language: 'sql',
-          sqlDialect: 'sqlite',
-          sqlSchema: SQL_DEMO_SCHEMA,
-          steps: SQL_DEMO_STEPS,
-          showExplorer: true,
-          files: SQL_DEMO_FILES,
-          entry: 'query.sql'
+          title: desc.title,
+          language: desc.language,
+          sqlDialect: desc.sqlDialect,
+          sqlSchema: desc.sqlSchema,
+          steps: desc.steps,
+          showExplorer: desc.showExplorer,
+          files: desc.files,
+          starterFiles: desc.files,
+          sqlStarterFiles: desc.files,
+          solutionFiles: SQL_DEMO_SOLUTION_FILES,
+          sqlSolutionFiles: SQL_DEMO_SOLUTION_FILES,
+          entry: desc.entry
         });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(SQL_DEMO_FILES);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files['query.sql'])) {
           ide.setFiles(SQL_DEMO_FILES);
         }
-        const url = new URL(window.location.href);
-        url.searchParams.delete('repo');
-        url.searchParams.set('demo', 'sql');
-        window.history.replaceState({}, '', url.toString());
-        saveSessionMeta({ mode: 'demo', demo: 'sql', labId });
+        replaceUrlParams({ demo: 'sql' });
+        saveSessionMeta({ mode: 'demo', demo: 'sql', kind: 'sql', labId });
         setTimeout(() => {
           if (ide && typeof ide.openFile === 'function') ide.openFile('query.sql');
-          if (ide && typeof ide.runSql === 'function') ide.runSql('run');
         }, 120);
       }
 
       function openBlankWorkspace(opts = {}) {
         if (ideInstance && typeof ideInstance.openBlankWorkspace === 'function') {
-          landingOverlay.classList.add('hidden');
+          hideLandingOverlay({ restoreFocus: false });
           ideInstance.openBlankWorkspace({ ui: true, force: Boolean(opts && opts.force) }).then((newId) => {
             if (newId) {
-              const url = new URL(window.location.href);
-              url.searchParams.delete('repo');
-              url.searchParams.delete('demo');
-              url.searchParams.delete('blank');
-              url.searchParams.delete('empty');
-              window.history.replaceState({}, '', url.toString());
-              saveSessionMeta({ mode: 'blank', labId: newId });
+              replaceUrlParams({ workspace: newId });
+              saveSessionMeta({ mode: 'blank', kind: 'blank', labId: newId });
+              updateTopbarWorkspaceLabel('Blank Workspace');
             }
           });
           return;
         }
         const labId = 'workspace-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
-        const ide = ensureIde({ labId, blank: true, files: {} });
-        landingOverlay.classList.add('hidden');
-        const url = new URL(window.location.href);
-        url.searchParams.delete('repo');
-        url.searchParams.delete('demo');
-        url.searchParams.delete('blank');
-        url.searchParams.delete('empty');
-        window.history.replaceState({}, '', url.toString());
-        saveSessionMeta({ mode: 'blank', labId });
+        const ide = ensureIde({ labId, blank: true, title: 'Blank Workspace', files: {} });
+        hideLandingOverlay({ restoreFocus: false });
+        replaceUrlParams({ workspace: labId });
+        saveSessionMeta({ mode: 'blank', kind: 'blank', labId });
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
@@ -1159,7 +2190,82 @@
         }
       }
 
+      const ModalDialogControllerCtor =
+        (window.CodeLab && window.CodeLab.modular && window.CodeLab.modular.ModalDialogController) ||
+        (window.CodeLabModular && window.CodeLabModular.ModalDialogController) ||
+        null;
+
+      const landingDialogController = ModalDialogControllerCtor
+        ? new ModalDialogControllerCtor(landingOverlay, {
+            isBackdropClick: (ev) => {
+              const card = landingOverlay.querySelector('.landing-card');
+              return Boolean(card && !card.contains(ev.target));
+            },
+            onRequestClose: (reason) => {
+              if (reason === 'backdrop') {
+                if (!ideInstance) return false;
+                hideLandingOverlay({ restoreFocus: true });
+                return false;
+              }
+              if (!ideInstance) {
+                openBlankWorkspace();
+                return false;
+              }
+              hideLandingOverlay({ restoreFocus: true });
+              return false;
+            },
+            onAfterClose: () => {
+              landingOverlay.classList.add('hidden');
+            }
+          })
+        : null;
+
+      function showLandingOverlay(opts = {}) {
+        landingOverlay.classList.remove('hidden');
+        if (landingDialogController) {
+          landingDialogController.open({
+            initialFocus: opts.initialFocus !== undefined ? opts.initialFocus : repoInput,
+            returnFocusEl: opts.returnFocusEl
+          });
+        } else if (typeof landingOverlay.showModal === 'function') {
+          if (!landingOverlay.open) landingOverlay.showModal();
+          if (repoInput && typeof repoInput.focus === 'function') repoInput.focus();
+        } else {
+          landingOverlay.setAttribute('open', '');
+        }
+      }
+
+      function hideLandingOverlay(opts = {}) {
+        landingOverlay.classList.add('hidden');
+        if (landingDialogController) {
+          landingDialogController.close({ restoreFocus: opts.restoreFocus !== false });
+        } else if (typeof landingOverlay.close === 'function' && landingOverlay.open) {
+          landingOverlay.close();
+        } else {
+          landingOverlay.removeAttribute('open');
+        }
+      }
+
+      window.__openLandingOverlay = showLandingOverlay;
+      window.__hideLandingOverlay = hideLandingOverlay;
+
       openEmptyBtn.addEventListener('click', openBlankWorkspace);
+
+      if (openLauncherBtn) {
+        openLauncherBtn.addEventListener('click', () => {
+          openLandingOverlay(true);
+        });
+      }
+
+      if (openWelcomeBtn) {
+        openWelcomeBtn.addEventListener('click', () => {
+          const ide = ensureIde();
+          closeLandingOverlay(false);
+          if (ide && typeof ide.openWelcomeTab === 'function') {
+            ide.openWelcomeTab();
+          }
+        });
+      }
 
       const landingCloseBtn = document.getElementById('landing-close-btn');
       if (landingCloseBtn) {
@@ -1167,23 +2273,73 @@
           if (!ideInstance) {
             openBlankWorkspace();
           } else {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: true });
           }
         });
       }
 
-      landingOverlay.addEventListener('click', (e) => {
-        const card = document.querySelector('.landing-card');
-        if (card && !card.contains(e.target) && ideInstance) {
-          landingOverlay.classList.add('hidden');
-        }
-      });
+      if (!landingDialogController) {
+        landingOverlay.addEventListener('cancel', (e) => {
+          e.preventDefault();
+          if (!ideInstance) {
+            openBlankWorkspace();
+          } else {
+            hideLandingOverlay({ restoreFocus: true });
+          }
+        });
+        landingOverlay.addEventListener('click', (e) => {
+          const card = document.querySelector('.landing-card');
+          if (card && !card.contains(e.target) && ideInstance) {
+            hideLandingOverlay({ restoreFocus: true });
+          }
+        });
+      }
 
-      window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !landingOverlay.classList.contains('hidden') && ideInstance) {
-          landingOverlay.classList.add('hidden');
+      function hydrateWorkspaceById(targetWorkspaceId) {
+        const demoDesc = getDemoDescriptorByLabId(targetWorkspaceId);
+        if (demoDesc) {
+          const hadSaved = hasSavedFilesForLab(targetWorkspaceId);
+          const ide = ensureIde({
+            labId: targetWorkspaceId,
+            title: demoDesc.title,
+            language: demoDesc.language,
+            sqlDialect: demoDesc.sqlDialect,
+            sqlSchema: demoDesc.sqlSchema,
+            steps: demoDesc.steps,
+            showExplorer: demoDesc.showExplorer,
+            files: demoDesc.files,
+            entry: demoDesc.entry
+          });
+          hideLandingOverlay({ restoreFocus: false });
+          if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[demoDesc.entry])) {
+            ide.setFiles(demoDesc.files);
+          }
+          saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: targetWorkspaceId });
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+              if (demoDesc.entry && typeof ide.openFile === 'function') ide.openFile(demoDesc.entry);
+            }, 80);
+          }
+          return ide;
         }
-      });
+        const isBlank = targetWorkspaceId.startsWith('workspace-') || targetWorkspaceId.startsWith('blank-');
+        const ide = ensureIde({ labId: targetWorkspaceId, blank: isBlank, files: {} });
+        hideLandingOverlay({ restoreFocus: false });
+        saveSessionMeta({
+          mode: isBlank ? 'blank' : (targetWorkspaceId.startsWith('repo-') ? 'repo' : 'workspace'),
+          kind: isBlank ? 'blank' : (targetWorkspaceId.startsWith('repo-') ? 'repo' : 'lab'),
+          labId: targetWorkspaceId
+        });
+        if (ide) {
+          setTimeout(() => {
+            const ed = ide._editor || ide.editor;
+            if (ed && typeof ed.layout === 'function') ed.layout();
+          }, 50);
+        }
+        return ide;
+      }
 
       // Auto-clone if URL has ?repo=, open the demo if ?demo=, or restore last saved session
       const initialParams = new URLSearchParams(window.location.search);
@@ -1195,15 +2351,7 @@
       if (urlBlank) {
         openBlankWorkspace({ force: true });
       } else if (urlWorkspace) {
-        const isBlank = urlWorkspace.startsWith('workspace-') || urlWorkspace.startsWith('blank-');
-        const ide = ensureIde({ labId: urlWorkspace, blank: isBlank, files: {} });
-        landingOverlay.classList.add('hidden');
-        if (ide) {
-          setTimeout(() => {
-            const ed = ide._editor || ide.editor;
-            if (ed && typeof ed.layout === 'function') ed.layout();
-          }, 50);
-        }
+        hydrateWorkspaceById(urlWorkspace);
       } else if (urlDemo === 'react') {
         openFrameworkDemo({ forceReset: false });
       } else if (urlDemo === 'sql') {
@@ -1223,12 +2371,13 @@
         openSystemDesignDemo(savedSession.demo, { forceReset: false });
       } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'cpp' || savedSession.demo === 'python')) {
         openLanguageDemo(savedSession.demo, { forceReset: false });
-      } else if (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab(savedSession.labId || '')) {
-        repoInput.value = savedSession.repo;
-        executeClone(savedSession.repo, { forceClone: false });
-      } else if (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace'))) {
-        const targetLabId = savedSession.labId || 'blank-workspace';
-        const ide = ensureIde({ labId: targetLabId, blank: true, files: {} });
+      } else if (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) {
+        if (savedSession.repo) repoInput.value = savedSession.repo;
+        const ide = ensureIde({
+          labId: savedSession.labId,
+          repo: savedSession.repo || undefined,
+          title: savedSession.repo || savedSession.labId
+        });
         landingOverlay.classList.add('hidden');
         if (ide) {
           setTimeout(() => {
@@ -1236,6 +2385,23 @@
             if (ed && typeof ed.layout === 'function') ed.layout();
           }, 50);
         }
+      } else if (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab('repo-' + savedSession.repo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase())) {
+        repoInput.value = savedSession.repo;
+        executeClone(savedSession.repo, { forceClone: false });
+      } else if (savedSession && savedSession.mode === 'workspace' && savedSession.labId) {
+        hydrateWorkspaceById(savedSession.labId);
+      } else if (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace'))) {
+        const targetLabId = savedSession.labId || 'blank-workspace';
+        const ide = ensureIde({ labId: targetLabId, blank: true, title: 'Blank Workspace', files: {} });
+        hideLandingOverlay({ restoreFocus: false });
+        if (ide) {
+          setTimeout(() => {
+            const ed = ide._editor || ide.editor;
+            if (ed && typeof ed.layout === 'function') ed.layout();
+          }, 50);
+        }
+      } else {
+        showLandingOverlay();
       }
     })();
   </script>

@@ -16,7 +16,22 @@ export interface JavaScriptExtensionOptions {
   entry?: string;
 }
 
-export function javascriptExtension(workbench: any, options: JavaScriptExtensionOptions = {}) {
+/** The slice of `CodeLabWorkbench` touched by the JavaScript extension. */
+export interface JavaScriptWorkbenchHost {
+  enabledLanguages?: Set<string>;
+  jsFiles?: Record<string, string>;
+  entry?: string;
+  hasMultipleLanguages?: boolean;
+  container?: unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+}
+
+export function javascriptExtension<T extends JavaScriptWorkbenchHost | null | undefined>(
+  workbench: T,
+  options: JavaScriptExtensionOptions = {}
+): T {
   if (!workbench) return workbench;
 
   if (!workbench.enabledLanguages || !(workbench.enabledLanguages instanceof Set)) {
@@ -44,7 +59,8 @@ export function javascriptExtension(workbench: any, options: JavaScriptExtension
 }
 
 export function createJavaScriptExtension(options: JavaScriptExtensionOptions = {}) {
-  const plugin = (workbench: any) => javascriptExtension(workbench, options);
+  const plugin = <T extends JavaScriptWorkbenchHost | null | undefined>(workbench: T): T =>
+    javascriptExtension(workbench, options);
   plugin.extensionName = 'javascript';
   plugin.languageId = 'js' as const;
   return plugin;

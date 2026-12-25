@@ -42,26 +42,31 @@ const wikiTest = (id, name, fn) =>
 // F1: TypeScript Build & Typecheck (tsc --noEmit, esbuild)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F1.1', 'tsconfig.json targets ES2022+ and emits declarations for the src tree', async () => {
-  const tsconfigPath = path.resolve(CODE_LAB_ROOT, 'tsconfig.json');
-  assert.ok(fs.existsSync(tsconfigPath), 'tsconfig.json must exist in repository root');
-  const raw = fs.readFileSync(tsconfigPath, 'utf8');
-  // Strip comments if any
-  const cleaned = raw.replace(/\/\*[\s\S]*?\*\/|([^:]|^)\/\/.*$/gm, '$1');
-  const config = JSON.parse(cleaned);
+suite.test(
+  'F1.1',
+  'tsconfig.json targets ES2022+ and emits declarations for the src tree',
+  async () => {
+    const tsconfigPath = path.resolve(CODE_LAB_ROOT, 'tsconfig.json');
+    assert.ok(fs.existsSync(tsconfigPath), 'tsconfig.json must exist in repository root');
+    const raw = fs.readFileSync(tsconfigPath, 'utf8');
+    // Strip comments if any
+    const cleaned = raw.replace(/\/\*[\s\S]*?\*\/|([^:]|^)\/\/.*$/gm, '$1');
+    const config = JSON.parse(cleaned);
 
-  assert.ok(config.compilerOptions, 'compilerOptions must be defined');
-  const co = config.compilerOptions;
-  assert.ok(
-    co.target && (co.target.toLowerCase().includes('es2022') || co.target.toLowerCase().includes('esnext')),
-    `compilerOptions.target (${co.target}) must be ES2022 or higher`
-  );
-  assert.equal(co.declaration, true, 'compilerOptions.declaration must be true');
-  assert.ok(
-    config.include && config.include.some(pattern => pattern.includes('src')),
-    'config.include must include src tree'
-  );
-});
+    assert.ok(config.compilerOptions, 'compilerOptions must be defined');
+    const co = config.compilerOptions;
+    assert.ok(
+      co.target &&
+        (co.target.toLowerCase().includes('es2022') || co.target.toLowerCase().includes('esnext')),
+      `compilerOptions.target (${co.target}) must be ES2022 or higher`
+    );
+    assert.equal(co.declaration, true, 'compilerOptions.declaration must be true');
+    assert.ok(
+      config.include && config.include.some((pattern) => pattern.includes('src')),
+      'config.include must include src tree'
+    );
+  }
+);
 
 suite.test('F1.2', 'package.json scripts and dependencies support the build pipeline', async () => {
   const pkgPath = path.resolve(CODE_LAB_ROOT, 'package.json');
@@ -79,354 +84,438 @@ suite.test('F1.2', 'package.json scripts and dependencies support the build pipe
   assert.ok(allDeps.esbuild, 'esbuild must be in dependencies/devDependencies');
 });
 
-suite.test('F1.3', 'src/ contains the runtime modules (TypeScript or legacy JavaScript)', async () => {
-  const srcDir = path.resolve(CODE_LAB_ROOT, 'src');
-  const files = fs.readdirSync(srcDir);
+suite.test(
+  'F1.3',
+  'src/ contains the runtime modules (TypeScript or legacy JavaScript)',
+  async () => {
+    const srcDir = path.resolve(CODE_LAB_ROOT, 'src');
+    const files = fs.readdirSync(srcDir);
 
-  const requiredModules = ['schemas', 'terminal', 'runtime', 'shell', 'workbench', 'index'];
+    const requiredModules = ['schemas', 'terminal', 'runtime', 'shell', 'workbench', 'index'];
 
-  for (const mod of requiredModules) {
-    const found = files.some(f => f === `${mod}.ts` || f === `${mod}.js`);
-    assert.ok(found, `Required module src/${mod}.{ts,js} must exist`);
+    for (const mod of requiredModules) {
+      const found = files.some((f) => f === `${mod}.ts` || f === `${mod}.js`);
+      assert.ok(found, `Required module src/${mod}.{ts,js} must exist`);
+    }
   }
-});
+);
 
-suite.test('F1.4', 'Typecheck pipeline (tsc --noEmit) executes without TypeScript compiler errors', async () => {
-  const res = runCommand('npm run typecheck || npx tsc --noEmit', { cwd: CODE_LAB_ROOT });
-  assert.equal(res.status, 0, `Typecheck failed with exit code ${res.status}:\n${res.stderr}\n${res.stdout}`);
-});
-
-suite.test('F1.5', 'Production build outputs exist in dist/ with CJS, ESM, CSS, and .d.ts types', async () => {
-  const distDir = path.resolve(CODE_LAB_ROOT, 'dist');
-  assert.ok(fs.existsSync(distDir), 'dist/ directory must exist');
-
-  const requiredOutputs = [
-    'code-lab.js',
-    'code-lab.esm.js',
-    'code-lab.d.ts',
-    'code-lab.css',
-    'runtime.js',
-    'runtime.esm.js',
-    'shell.js',
-    'shell.esm.js',
-    'terminal.js',
-    'terminal.esm.js',
-    'extensions/guided-lab.js',
-    'extensions/guided-lab.esm.js'
-  ];
-
-  for (const out of requiredOutputs) {
-    const fullPath = path.resolve(distDir, out);
-    assert.ok(fs.existsSync(fullPath), `Compiled bundle dist/${out} must exist`);
-    const stat = fs.statSync(fullPath);
-    assert.ok(stat.size > 0, `dist/${out} must not be empty`);
+suite.test(
+  'F1.4',
+  'Typecheck pipeline (tsc --noEmit) executes without TypeScript compiler errors',
+  async () => {
+    const res = runCommand('npm run typecheck || npx tsc --noEmit', { cwd: CODE_LAB_ROOT });
+    assert.equal(
+      res.status,
+      0,
+      `Typecheck failed with exit code ${res.status}:\n${res.stderr}\n${res.stdout}`
+    );
   }
-});
+);
+
+suite.test(
+  'F1.5',
+  'Production build outputs exist in dist/ with CJS, ESM, CSS, and .d.ts types',
+  async () => {
+    const distDir = path.resolve(CODE_LAB_ROOT, 'dist');
+    assert.ok(fs.existsSync(distDir), 'dist/ directory must exist');
+
+    const requiredOutputs = [
+      'code-lab.js',
+      'code-lab.esm.js',
+      'code-lab.d.ts',
+      'code-lab.css',
+      'runtime.js',
+      'runtime.esm.js',
+      'shell.js',
+      'shell.esm.js',
+      'terminal.js',
+      'terminal.esm.js',
+      'extensions/guided-lab.js',
+      'extensions/guided-lab.esm.js'
+    ];
+
+    for (const out of requiredOutputs) {
+      const fullPath = path.resolve(distDir, out);
+      assert.ok(fs.existsSync(fullPath), `Compiled bundle dist/${out} must exist`);
+      const stat = fs.statSync(fullPath);
+      assert.ok(stat.size > 0, `dist/${out} must not be empty`);
+    }
+  }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // F2: Zod Schema Validation (src/schemas.ts)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F2.1', 'WorkbenchOptionsSchema validates valid config and sets default title to code-lab', async () => {
-  const { WorkbenchOptionsSchema } = loadSchemas();
-  assert.ok(WorkbenchOptionsSchema, 'WorkbenchOptionsSchema must be exported');
+suite.test(
+  'F2.1',
+  'WorkbenchOptionsSchema validates valid config and sets default title to code-lab',
+  async () => {
+    const { WorkbenchOptionsSchema } = loadSchemas();
+    assert.ok(WorkbenchOptionsSchema, 'WorkbenchOptionsSchema must be exported');
 
-  const parsed = WorkbenchOptionsSchema.parse({
-    files: { 'index.ts': 'console.log("hello");' }
-  });
+    const parsed = WorkbenchOptionsSchema.parse({
+      files: { 'index.ts': 'console.log("hello");' }
+    });
 
-  assert.equal(parsed.title, 'code-lab', 'Default title must be "code-lab"');
-  assert.equal(parsed.theme, 'auto', 'Default theme must be "auto"');
-  assert.equal(parsed.persistState, true, 'Default persistState must be true');
-  assert.deepEqual(parsed.files, { 'index.ts': 'console.log("hello");' });
-});
+    assert.equal(parsed.title, 'code-lab', 'Default title must be "code-lab"');
+    assert.equal(parsed.theme, 'auto', 'Default theme must be "auto"');
+    assert.equal(parsed.persistState, true, 'Default persistState must be true');
+    assert.deepEqual(parsed.files, { 'index.ts': 'console.log("hello");' });
+  }
+);
 
-suite.test('F2.2', 'GuidedLabExtensionOptionsSchema validates steps array and mode configuration', async () => {
-  const { GuidedLabExtensionOptionsSchema } = loadSchemas();
-  assert.ok(GuidedLabExtensionOptionsSchema, 'GuidedLabExtensionOptionsSchema must be exported');
+suite.test(
+  'F2.2',
+  'GuidedLabExtensionOptionsSchema validates steps array and mode configuration',
+  async () => {
+    const { GuidedLabExtensionOptionsSchema } = loadSchemas();
+    assert.ok(GuidedLabExtensionOptionsSchema, 'GuidedLabExtensionOptionsSchema must be exported');
 
-  const parsed = GuidedLabExtensionOptionsSchema.parse({
-    mode: 'guided',
-    stepIndex: 1,
-    steps: [
-      { id: 'step-1', title: 'Step 1', instructions: 'Implement hash function' },
-      { id: 'step-2', title: 'Step 2', instructions: 'Implement lookup' }
-    ]
-  });
+    const parsed = GuidedLabExtensionOptionsSchema.parse({
+      mode: 'guided',
+      stepIndex: 1,
+      steps: [
+        { id: 'step-1', title: 'Step 1', instructions: 'Implement hash function' },
+        { id: 'step-2', title: 'Step 2', instructions: 'Implement lookup' }
+      ]
+    });
 
-  assert.equal(parsed.mode, 'guided');
-  assert.equal(parsed.stepIndex, 1);
-  assert.equal(parsed.steps.length, 2);
-  assert.equal(parsed.steps[0].id, 'step-1');
-});
+    assert.equal(parsed.mode, 'guided');
+    assert.equal(parsed.stepIndex, 1);
+    assert.equal(parsed.steps.length, 2);
+    assert.equal(parsed.steps[0].id, 'step-1');
+  }
+);
 
-suite.test('F2.3', 'GuidedStepSchema validates step definitions and rejects missing required fields', async () => {
-  const { GuidedStepSchema } = loadSchemas();
-  assert.ok(GuidedStepSchema, 'GuidedStepSchema must be exported');
+suite.test(
+  'F2.3',
+  'GuidedStepSchema validates step definitions and rejects missing required fields',
+  async () => {
+    const { GuidedStepSchema } = loadSchemas();
+    assert.ok(GuidedStepSchema, 'GuidedStepSchema must be exported');
 
-  // Valid step
-  const valid = GuidedStepSchema.safeParse({
-    id: 'step-wal',
-    title: 'Write-Ahead Log',
-    instructions: 'Append entries to log before updating state'
-  });
-  assert.equal(valid.success, true, 'Valid step must pass');
+    // Valid step
+    const valid = GuidedStepSchema.safeParse({
+      id: 'step-wal',
+      title: 'Write-Ahead Log',
+      instructions: 'Append entries to log before updating state'
+    });
+    assert.equal(valid.success, true, 'Valid step must pass');
 
-  // Invalid: missing id
-  const missingId = GuidedStepSchema.safeParse({
-    title: 'Missing ID',
-    instructions: 'Some instruction'
-  });
-  assert.equal(missingId.success, false, 'Step without id must be rejected');
+    // Invalid: missing id
+    const missingId = GuidedStepSchema.safeParse({
+      title: 'Missing ID',
+      instructions: 'Some instruction'
+    });
+    assert.equal(missingId.success, false, 'Step without id must be rejected');
 
-  // Invalid: missing instructions
-  const missingInstr = GuidedStepSchema.safeParse({
-    id: 's1',
-    title: 'Missing Instructions'
-  });
-  assert.equal(missingInstr.success, false, 'Step without instructions must be rejected');
-});
+    // Invalid: missing instructions
+    const missingInstr = GuidedStepSchema.safeParse({
+      id: 's1',
+      title: 'Missing Instructions'
+    });
+    assert.equal(missingInstr.success, false, 'Step without instructions must be rejected');
+  }
+);
 
-suite.test('F2.4', 'GitHubCloneOptionsSchema sets defaults and validates onProgress callback', async () => {
-  const { GitHubCloneOptionsSchema } = loadSchemas();
-  assert.ok(GitHubCloneOptionsSchema, 'GitHubCloneOptionsSchema must be exported');
+suite.test(
+  'F2.4',
+  'GitHubCloneOptionsSchema sets defaults and validates onProgress callback',
+  async () => {
+    const { GitHubCloneOptionsSchema } = loadSchemas();
+    assert.ok(GitHubCloneOptionsSchema, 'GitHubCloneOptionsSchema must be exported');
 
-  const progressEvents = [];
-  const parsed = GitHubCloneOptionsSchema.parse({
-    onProgress: (ev) => progressEvents.push(ev)
-  });
+    const progressEvents = [];
+    const parsed = GitHubCloneOptionsSchema.parse({
+      onProgress: (ev) => progressEvents.push(ev)
+    });
 
-  assert.equal(parsed.intoRoot, true, 'Default intoRoot must be true');
-  assert.equal(parsed.targetDir, '/workspace', 'Default targetDir must be /workspace');
-  assert.equal(parsed.concurrency, 8, 'Default concurrency must be 8');
-  assert.equal(typeof parsed.onProgress, 'function', 'onProgress must be a function');
-});
+    assert.equal(parsed.intoRoot, true, 'Default intoRoot must be true');
+    assert.equal(parsed.targetDir, '/workspace', 'Default targetDir must be /workspace');
+    assert.equal(parsed.concurrency, 8, 'Default concurrency must be 8');
+    assert.equal(typeof parsed.onProgress, 'function', 'onProgress must be a function');
+  }
+);
 
-suite.test('F2.5', 'RuntimeExecuteOptionsSchema and WorkspaceSnapshotSchema validate modes and structure', async () => {
-  const { RuntimeExecuteOptionsSchema, WorkspaceSnapshotSchema } = loadSchemas();
-  assert.ok(RuntimeExecuteOptionsSchema, 'RuntimeExecuteOptionsSchema must be exported');
-  assert.ok(WorkspaceSnapshotSchema, 'WorkspaceSnapshotSchema must be exported');
+suite.test(
+  'F2.5',
+  'RuntimeExecuteOptionsSchema and WorkspaceSnapshotSchema validate modes and structure',
+  async () => {
+    const { RuntimeExecuteOptionsSchema, WorkspaceSnapshotSchema } = loadSchemas();
+    assert.ok(RuntimeExecuteOptionsSchema, 'RuntimeExecuteOptionsSchema must be exported');
+    assert.ok(WorkspaceSnapshotSchema, 'WorkspaceSnapshotSchema must be exported');
 
-  const exec = RuntimeExecuteOptionsSchema.parse({
-    entry: 'main.ts',
-    mode: 'test',
-    timeoutMs: 15000
-  });
-  assert.equal(exec.mode, 'test');
-  assert.equal(exec.timeoutMs, 15000);
+    const exec = RuntimeExecuteOptionsSchema.parse({
+      entry: 'main.ts',
+      mode: 'test',
+      timeoutMs: 15000
+    });
+    assert.equal(exec.mode, 'test');
+    assert.equal(exec.timeoutMs, 15000);
 
-  const snapshot = WorkspaceSnapshotSchema.parse({
-    version: 1,
-    files: { 'app.ts': 'export const x = 1;' },
-    openTabs: ['app.ts'],
-    activeFile: 'app.ts'
-  });
-  assert.equal(snapshot.version, 1);
-  assert.equal(snapshot.activeFile, 'app.ts');
-  assert.deepEqual(snapshot.openTabs, ['app.ts']);
-});
+    const snapshot = WorkspaceSnapshotSchema.parse({
+      version: 1,
+      files: { 'app.ts': 'export const x = 1;' },
+      openTabs: ['app.ts'],
+      activeFile: 'app.ts'
+    });
+    assert.equal(snapshot.version, 1);
+    assert.equal(snapshot.activeFile, 'app.ts');
+    assert.deepEqual(snapshot.openTabs, ['app.ts']);
+  }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // F3: Pure Core IDE DOM Isolation (zero guided UI)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F3.1', 'Mounting pure Core Workbench creates pure IDE container with Monaco and explorer', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F3.1',
+  'Mounting pure Core Workbench creates pure IDE container with Monaco and explorer',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const { Workbench, mount } = require('../..');
-    const ide = (mount || Workbench.mount)(mountEl, {
-      files: { 'index.ts': '// pure ide' }
-    });
+      const { Workbench, mount } = require('../..');
+      const ide = (mount || Workbench.mount)(mountEl, {
+        files: { 'index.ts': '// pure ide' }
+      });
 
-    assert.ok(ide, 'Workbench instance must be returned');
-    assert.ok(mountEl.querySelector('.codelab-workbench'), 'Workbench container must be rendered');
-    assert.ok(mountEl.querySelector('.codelab-editor-pane') || mountEl.querySelector('.codelab-editor-wrap'), 'Editor pane must be rendered');
-    assert.ok(mountEl.querySelector('.codelab-tree-pane') || mountEl.querySelector('.codelab-explorer'), 'Explorer pane must be rendered');
-  } finally {
-    teardownMockDOM();
+      assert.ok(ide, 'Workbench instance must be returned');
+      assert.ok(
+        mountEl.querySelector('.codelab-workbench'),
+        'Workbench container must be rendered'
+      );
+      assert.ok(
+        mountEl.querySelector('.codelab-editor-pane') ||
+          mountEl.querySelector('.codelab-editor-wrap'),
+        'Editor pane must be rendered'
+      );
+      assert.ok(
+        mountEl.querySelector('.codelab-tree-pane') || mountEl.querySelector('.codelab-explorer'),
+        'Explorer pane must be rendered'
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
-suite.test('F3.2', 'DOM Invariant: strictly 0 .codelab-mode-switch elements exist in pure Core IDE', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F3.2',
+  'DOM Invariant: strictly 0 .codelab-mode-switch elements exist in pure Core IDE',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const { Workbench, mount } = require('../..');
-    (mount || Workbench.mount)(mountEl, {
-      files: { 'demo.js': 'console.log(1);' }
-    });
+      const { Workbench, mount } = require('../..');
+      (mount || Workbench.mount)(mountEl, {
+        files: { 'demo.js': 'console.log(1);' }
+      });
 
-    const modeSwitches = mountEl.querySelectorAll('.codelab-mode-switch');
-    assert.equal(
-      modeSwitches.length,
-      0,
-      `Core IDE layout must contain zero .codelab-mode-switch elements, found ${modeSwitches.length}`
-    );
-  } finally {
-    teardownMockDOM();
+      const modeSwitches = mountEl.querySelectorAll('.codelab-mode-switch');
+      assert.equal(
+        modeSwitches.length,
+        0,
+        `Core IDE layout must contain zero .codelab-mode-switch elements, found ${modeSwitches.length}`
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
-suite.test('F3.3', 'DOM Invariant: strictly 0 .codelab-lang-switch elements exist in pure Core IDE', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F3.3',
+  'DOM Invariant: strictly 0 .codelab-lang-switch elements exist in pure Core IDE',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const { Workbench, mount } = require('../..');
-    (mount || Workbench.mount)(mountEl, {
-      files: { 'demo.js': 'console.log(1);' }
-    });
+      const { Workbench, mount } = require('../..');
+      (mount || Workbench.mount)(mountEl, {
+        files: { 'demo.js': 'console.log(1);' }
+      });
 
-    const langSwitches = mountEl.querySelectorAll('.codelab-lang-switch');
-    assert.equal(
-      langSwitches.length,
-      0,
-      `Core IDE layout must contain zero .codelab-lang-switch elements, found ${langSwitches.length}`
-    );
-  } finally {
-    teardownMockDOM();
+      const langSwitches = mountEl.querySelectorAll('.codelab-lang-switch');
+      assert.equal(
+        langSwitches.length,
+        0,
+        `Core IDE layout must contain zero .codelab-lang-switch elements, found ${langSwitches.length}`
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
-suite.test('F3.4', 'DOM Invariant: strictly 0 .codelab-guide elements exist in pure Core IDE', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F3.4',
+  'DOM Invariant: strictly 0 .codelab-guide elements exist in pure Core IDE',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const { Workbench, mount } = require('../..');
-    (mount || Workbench.mount)(mountEl, {
-      files: { 'demo.js': 'console.log(1);' }
-    });
+      const { Workbench, mount } = require('../..');
+      (mount || Workbench.mount)(mountEl, {
+        files: { 'demo.js': 'console.log(1);' }
+      });
 
-    const guides = mountEl.querySelectorAll('.codelab-guide');
-    assert.equal(
-      guides.length,
-      0,
-      `Core IDE layout must contain zero .codelab-guide elements, found ${guides.length}`
-    );
-  } finally {
-    teardownMockDOM();
+      const guides = mountEl.querySelectorAll('.codelab-guide');
+      assert.equal(
+        guides.length,
+        0,
+        `Core IDE layout must contain zero .codelab-guide elements, found ${guides.length}`
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
-suite.test('F3.5', 'Pure Core Workbench provides extension slot containers (#cl-slot-*) in layout', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F3.5',
+  'Pure Core Workbench provides extension slot containers (#cl-slot-*) in layout',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const { Workbench, mount } = require('../..');
-    (mount || Workbench.mount)(mountEl, {
-      files: { 'demo.js': 'console.log(1);' }
-    });
+      const { Workbench, mount } = require('../..');
+      (mount || Workbench.mount)(mountEl, {
+        files: { 'demo.js': 'console.log(1);' }
+      });
 
-    const topbar = mountEl.querySelector('#cl-editor-actions');
-    const explorer = mountEl.querySelector('.codelab-explorer');
-    const editorCol = mountEl.querySelector('.codelab-editor-col');
+      const topbar = mountEl.querySelector('#cl-editor-actions');
+      const explorer = mountEl.querySelector('.codelab-explorer');
+      const editorCol = mountEl.querySelector('.codelab-editor-col');
 
-    assert.ok(topbar, '#cl-editor-actions must exist beside the editor tabs');
-    assert.ok(explorer, '.codelab-explorer must exist for the file tree');
-    assert.ok(editorCol, '.codelab-editor-col must exist for the editor');
-  } finally {
-    teardownMockDOM();
+      assert.ok(topbar, '#cl-editor-actions must exist beside the editor tabs');
+      assert.ok(explorer, '.codelab-explorer must exist for the file tree');
+      assert.ok(editorCol, '.codelab-editor-col must exist for the editor');
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // F4: Modular Guided Lab Extension (CodeLab.extensions.guidedLab)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F4.1', 'guided-lab extension ships as a separate bundle exporting an extension function', async () => {
-  const extension = loadGuidedLab();
-  assert.equal(typeof extension, 'function', 'guidedLabExtension must be a function');
+suite.test(
+  'F4.1',
+  'guided-lab extension ships as a separate bundle exporting an extension function',
+  async () => {
+    const extension = loadGuidedLab();
+    assert.equal(typeof extension, 'function', 'guidedLabExtension must be a function');
 
-  // The main bundle advertises the extension namespace; it stays null because
-  // the extension is opt-in and pulls in Zod.
-  const CodeLab = require('../..');
-  assert.ok(CodeLab.extensions && typeof CodeLab.extensions === 'object',
-    'CodeLab.extensions namespace must exist');
-});
-
-suite.test('F4.2', 'Registering guidedLab mounts .codelab-mode-switch in the editor actions', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
-
+    // The main bundle advertises the extension namespace; it stays null because
+    // the extension is opt-in and pulls in Zod.
     const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
-
-    assert.equal(typeof ide.use, 'function', 'ide.use() method must be available');
-    ide.use(loadGuidedLab(), {
-      steps: [{ id: 's1', title: 'Step 1', instructions: 'Implement it' }],
-      mode: 'guided'
-    });
-
-    const topbar = mountEl.querySelector('#cl-editor-actions');
-    assert.ok(topbar, '#cl-editor-actions must exist');
-    const modeSwitch = topbar.querySelector('.codelab-mode-switch');
-    assert.ok(modeSwitch, '.codelab-mode-switch must be rendered once guided mode is active');
-  } finally {
-    teardownMockDOM();
+    assert.ok(
+      CodeLab.extensions && typeof CodeLab.extensions === 'object',
+      'CodeLab.extensions namespace must exist'
+    );
   }
-});
+);
 
-suite.test('F4.3', 'Registering guidedLab with TypeScript files mounts .codelab-lang-switch', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F4.2',
+  'Registering guidedLab mounts .codelab-mode-switch in the editor actions',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
 
-    ide.use(loadGuidedLab(), {
-      steps: [{ id: 's1', title: 'Step 1', instructions: 'Step 1' }],
-      language: 'ts',
-      tsStarterFiles: { 'demo.ts': 'export const a = 1;' }
-    });
+      assert.equal(typeof ide.use, 'function', 'ide.use() method must be available');
+      ide.use(loadGuidedLab(), {
+        steps: [{ id: 's1', title: 'Step 1', instructions: 'Implement it' }],
+        mode: 'guided'
+      });
 
-    const topbar = mountEl.querySelector('#cl-editor-actions');
-    const langSwitch = topbar.querySelector('.codelab-lang-switch');
-    assert.ok(langSwitch, '.codelab-lang-switch must render when both JS and TS bundles exist');
-  } finally {
-    teardownMockDOM();
+      const topbar = mountEl.querySelector('#cl-editor-actions');
+      assert.ok(topbar, '#cl-editor-actions must exist');
+      const modeSwitch = topbar.querySelector('.codelab-mode-switch');
+      assert.ok(modeSwitch, '.codelab-mode-switch must be rendered once guided mode is active');
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
-suite.test('F4.4', 'Registering guidedLab mounts the .codelab-guide instructions pane', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F4.3',
+  'Registering guidedLab with TypeScript files mounts .codelab-lang-switch',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
 
-    ide.use(loadGuidedLab(), {
-      mode: 'guided',
-      steps: [
-        { id: 'step-1', title: 'Step 1', instructions: 'Build core algorithm' },
-        { id: 'step-2', title: 'Step 2', instructions: 'Verify edge cases' }
-      ]
-    });
+      ide.use(loadGuidedLab(), {
+        steps: [{ id: 's1', title: 'Step 1', instructions: 'Step 1' }],
+        language: 'ts',
+        tsStarterFiles: { 'demo.ts': 'export const a = 1;' }
+      });
 
-    const guide = mountEl.querySelector('.codelab-guide');
-    assert.ok(guide, '.codelab-guide must be mounted for guided labs');
-
-    const pills = mountEl.querySelectorAll('.codelab-step-pill');
-    assert.equal(pills.length, 2, 'One step pill must render per guided step');
-  } finally {
-    teardownMockDOM();
+      const topbar = mountEl.querySelector('#cl-editor-actions');
+      const langSwitch = topbar.querySelector('.codelab-lang-switch');
+      assert.ok(langSwitch, '.codelab-lang-switch must render when both JS and TS bundles exist');
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
+
+suite.test(
+  'F4.4',
+  'Registering guidedLab mounts the .codelab-guide instructions pane',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: { 'demo.js': '' } });
+
+      ide.use(loadGuidedLab(), {
+        mode: 'guided',
+        steps: [
+          { id: 'step-1', title: 'Step 1', instructions: 'Build core algorithm' },
+          { id: 'step-2', title: 'Step 2', instructions: 'Verify edge cases' }
+        ]
+      });
+
+      const guide = mountEl.querySelector('.codelab-guide');
+      assert.ok(guide, '.codelab-guide must be mounted for guided labs');
+
+      const pills = mountEl.querySelectorAll('.codelab-step-pill');
+      assert.equal(pills.length, 2, 'One step pill must render per guided step');
+    } finally {
+      teardownMockDOM();
+    }
+  }
+);
 
 suite.test('F4.5', 'Registering guidedLab turns the primary action into Verify Step', async () => {
   const doc = setupMockDOM();
@@ -454,36 +543,48 @@ suite.test('F4.5', 'Registering guidedLab turns the primary action into Verify S
 // F5: Cloud IDE Landing Screen & Blank Workspace
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F5.1', 'Cloud IDE app in examples/cloud-ide provides initial landing view card', async () => {
-  const cloudIdeDir = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide');
-  assert.ok(fs.existsSync(cloudIdeDir), 'examples/cloud-ide directory must exist');
+suite.test(
+  'F5.1',
+  'Cloud IDE app in examples/cloud-ide provides initial landing view card',
+  async () => {
+    const cloudIdeDir = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide');
+    assert.ok(fs.existsSync(cloudIdeDir), 'examples/cloud-ide directory must exist');
 
-  const indexAstro = path.resolve(cloudIdeDir, 'src/pages/index.astro');
-  assert.ok(fs.existsSync(indexAstro), 'src/pages/index.astro must exist in examples/cloud-ide');
+    const indexAstro = path.resolve(cloudIdeDir, 'src/pages/index.astro');
+    assert.ok(fs.existsSync(indexAstro), 'src/pages/index.astro must exist in examples/cloud-ide');
 
-  const content = fs.readFileSync(indexAstro, 'utf8');
-  assert.ok(
-    content.includes('landing') || content.includes('repo-entry') || content.includes('card'),
-    'index.astro must contain landing screen / repo-entry card container'
-  );
-});
+    const content = fs.readFileSync(indexAstro, 'utf8');
+    assert.ok(
+      content.includes('landing') || content.includes('repo-entry') || content.includes('card'),
+      'index.astro must contain landing screen / repo-entry card container'
+    );
+  }
+);
 
-suite.test('F5.2', 'Cloud IDE landing view contains repository input supporting owner/repo or URL', async () => {
-  const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
-  const content = fs.readFileSync(indexAstro, 'utf8');
+suite.test(
+  'F5.2',
+  'Cloud IDE landing view contains repository input supporting owner/repo or URL',
+  async () => {
+    const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
+    const content = fs.readFileSync(indexAstro, 'utf8');
 
-  assert.ok(
-    content.includes('repo-input') || content.includes('id="repo"') || content.includes('placeholder='),
-    'Landing card must contain input for repository specification'
-  );
-});
+    assert.ok(
+      content.includes('repo-input') ||
+        content.includes('id="repo"') ||
+        content.includes('placeholder='),
+      'Landing card must contain input for repository specification'
+    );
+  }
+);
 
 suite.test('F5.3', 'Cloud IDE landing view contains Clone & Open button', async () => {
   const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
   const content = fs.readFileSync(indexAstro, 'utf8');
 
   assert.ok(
-    content.includes('Clone & Open') || content.includes('clone-btn') || content.includes('Clone and Open'),
+    content.includes('Clone & Open') ||
+      content.includes('clone-btn') ||
+      content.includes('Clone and Open'),
     'Landing card must include "Clone & Open" action button'
   );
 });
@@ -493,69 +594,95 @@ suite.test('F5.4', 'Cloud IDE landing view contains Blank Workspace action', asy
   const content = fs.readFileSync(indexAstro, 'utf8');
 
   assert.ok(
-    content.includes('Blank Workspace') || content.includes('blank-workspace') || content.includes('blank-btn'),
+    content.includes('Blank Workspace') ||
+      content.includes('blank-workspace') ||
+      content.includes('blank-btn'),
     'Landing card must include "Blank Workspace" button/link'
   );
 });
 
-suite.test('F5.5', 'Cloud IDE script recognizes ?repo= URL parameter to initialize repository target', async () => {
-  const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
-  const content = fs.readFileSync(indexAstro, 'utf8');
+suite.test(
+  'F5.5',
+  'Cloud IDE script recognizes ?repo= URL parameter to initialize repository target',
+  async () => {
+    const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
+    const content = fs.readFileSync(indexAstro, 'utf8');
 
-  assert.ok(
-    content.includes('URLSearchParams') && content.includes('repo'),
-    'Cloud IDE script must parse ?repo= parameter from location.search'
-  );
-});
+    assert.ok(
+      content.includes('URLSearchParams') && content.includes('repo'),
+      'Cloud IDE script must parse ?repo= parameter from location.search'
+    );
+  }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // F6: Streaming Git Clone Logs (onProgress events)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F6.1', 'cloneGitHubRepository accepts onProgress structured progress event callback', async () => {
-  const { cloneGitHubRepository } = require('../helpers/load').shell;
-  assert.equal(typeof cloneGitHubRepository, 'function', 'cloneGitHubRepository must be exported');
-});
-
-suite.test('F6.2', 'onProgress events conform to CloneProgressEventSchema with phase and message', async () => {
-  const { CloneProgressEventSchema } = loadSchemas();
-  assert.ok(CloneProgressEventSchema, 'CloneProgressEventSchema must be exported');
-
-  const testEvent = {
-    phase: 'connecting',
-    message: 'Connecting to GitHub REST API...'
-  };
-  const parsed = CloneProgressEventSchema.parse(testEvent);
-  assert.equal(parsed.phase, 'connecting');
-  assert.equal(parsed.message, 'Connecting to GitHub REST API...');
-});
-
-suite.test('F6.3', 'Progress phase enum includes connecting, metadata, downloading, mounting, ready, error', async () => {
-  const { CloneProgressPhaseSchema } = loadSchemas();
-  const validPhases = ['connecting', 'metadata', 'downloading', 'mounting', 'ready', 'error'];
-
-  for (const ph of validPhases) {
-    const res = CloneProgressPhaseSchema.safeParse(ph);
-    assert.equal(res.success, true, `Phase "${ph}" must be valid in CloneProgressPhaseSchema`);
+suite.test(
+  'F6.1',
+  'cloneGitHubRepository accepts onProgress structured progress event callback',
+  async () => {
+    const { cloneGitHubRepository } = require('../helpers/load').shell;
+    assert.equal(
+      typeof cloneGitHubRepository,
+      'function',
+      'cloneGitHubRepository must be exported'
+    );
   }
+);
 
-  const invalid = CloneProgressPhaseSchema.safeParse('non-existent-phase');
-  assert.equal(invalid.success, false, 'Invalid phase must be rejected');
-});
+suite.test(
+  'F6.2',
+  'onProgress events conform to CloneProgressEventSchema with phase and message',
+  async () => {
+    const { CloneProgressEventSchema } = loadSchemas();
+    assert.ok(CloneProgressEventSchema, 'CloneProgressEventSchema must be exported');
 
-suite.test('F6.4', 'Downloading progress event includes numeric loaded and total counters', async () => {
-  const { CloneProgressEventSchema } = loadSchemas();
-  const downloadEvent = {
-    phase: 'downloading',
-    message: 'Downloading file 5 of 20...',
-    loaded: 5,
-    total: 20
-  };
+    const testEvent = {
+      phase: 'connecting',
+      message: 'Connecting to GitHub REST API...'
+    };
+    const parsed = CloneProgressEventSchema.parse(testEvent);
+    assert.equal(parsed.phase, 'connecting');
+    assert.equal(parsed.message, 'Connecting to GitHub REST API...');
+  }
+);
 
-  const parsed = CloneProgressEventSchema.parse(downloadEvent);
-  assert.equal(parsed.loaded, 5);
-  assert.equal(parsed.total, 20);
-});
+suite.test(
+  'F6.3',
+  'Progress phase enum includes connecting, metadata, downloading, mounting, ready, error',
+  async () => {
+    const { CloneProgressPhaseSchema } = loadSchemas();
+    const validPhases = ['connecting', 'metadata', 'downloading', 'mounting', 'ready', 'error'];
+
+    for (const ph of validPhases) {
+      const res = CloneProgressPhaseSchema.safeParse(ph);
+      assert.equal(res.success, true, `Phase "${ph}" must be valid in CloneProgressPhaseSchema`);
+    }
+
+    const invalid = CloneProgressPhaseSchema.safeParse('non-existent-phase');
+    assert.equal(invalid.success, false, 'Invalid phase must be rejected');
+  }
+);
+
+suite.test(
+  'F6.4',
+  'Downloading progress event includes numeric loaded and total counters',
+  async () => {
+    const { CloneProgressEventSchema } = loadSchemas();
+    const downloadEvent = {
+      phase: 'downloading',
+      message: 'Downloading file 5 of 20...',
+      loaded: 5,
+      total: 20
+    };
+
+    const parsed = CloneProgressEventSchema.parse(downloadEvent);
+    assert.equal(parsed.loaded, 5);
+    assert.equal(parsed.total, 20);
+  }
+);
 
 suite.test('F6.5', 'Error phase event records error message and failure details', async () => {
   const { CloneProgressEventSchema } = loadSchemas();
@@ -573,97 +700,119 @@ suite.test('F6.5', 'Error phase event records error message and failure details'
 // F7: Same-Origin Asset Distribution (ide.cloneRepo presence)
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F7.1', 'Cloud IDE HTML references same-origin /dist/code-lab.js and /dist/code-lab.css', async () => {
-  const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
-  const content = fs.readFileSync(indexAstro, 'utf8');
-
-  assert.ok(
-    content.includes('/dist/code-lab.js'),
-    'index.astro must reference same-origin /dist/code-lab.js'
-  );
-  assert.ok(
-    content.includes('/dist/code-lab.css'),
-    'index.astro must reference same-origin /dist/code-lab.css'
-  );
-});
-
-suite.test('F7.2', 'Mounted workbench instance exposes typeof ide.cloneRepo === "function"', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
-
-    const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: {} });
-
-    assert.equal(
-      typeof ide.cloneRepo,
-      'function',
-      'ide.cloneRepo must be a function on mounted workbench instance'
-    );
-  } finally {
-    teardownMockDOM();
-  }
-});
-
-suite.test('F7.3', 'ide.cloneRepo forwards onProgress callback to underlying clone engine', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
-
-    const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: {} });
-
-    let receivedEvent = null;
-    try {
-      // Pass a dummy repo and capture onProgress invocation
-      await ide.cloneRepo('dummy/repo-for-progress', {
-        onProgress: (ev) => { receivedEvent = ev; },
-        fetchImpl: async () => ({ ok: false, status: 404, statusText: 'Not Found' })
-      });
-    } catch (_) {
-      // network failure is expected; progress callback or error is what we verify
-    }
+suite.test(
+  'F7.1',
+  'Cloud IDE HTML references same-origin /dist/code-lab.js and /dist/code-lab.css',
+  async () => {
+    const indexAstro = path.resolve(CODE_LAB_ROOT, 'examples/cloud-ide/src/pages/index.astro');
+    const content = fs.readFileSync(indexAstro, 'utf8');
 
     assert.ok(
-      receivedEvent !== null,
-      'ide.cloneRepo must invoke onProgress callback during clone lifecycle'
+      content.includes('/dist/code-lab.js'),
+      'index.astro must reference same-origin /dist/code-lab.js'
     );
-  } finally {
-    teardownMockDOM();
+    assert.ok(
+      content.includes('/dist/code-lab.css'),
+      'index.astro must reference same-origin /dist/code-lab.css'
+    );
   }
-});
+);
 
-suite.test('F7.4', 'Compiled dist/code-lab.js explicitly includes cloneRepo method export', async () => {
-  const distBundlePath = path.resolve(CODE_LAB_ROOT, 'dist/code-lab.js');
-  assert.ok(fs.existsSync(distBundlePath), 'dist/code-lab.js must exist');
+suite.test(
+  'F7.2',
+  'Mounted workbench instance exposes typeof ide.cloneRepo === "function"',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-  const bundle = fs.readFileSync(distBundlePath, 'utf8');
-  assert.ok(
-    bundle.includes('cloneRepo') || bundle.includes('cloneGitHubRepository'),
-    'dist/code-lab.js bundle must export cloneRepo'
-  );
-});
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: {} });
 
-suite.test('F7.5', 'Same-origin asset distribution prevents missing function runtime crash', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+      assert.equal(
+        typeof ide.cloneRepo,
+        'function',
+        'ide.cloneRepo must be a function on mounted workbench instance'
+      );
+    } finally {
+      teardownMockDOM();
+    }
+  }
+);
 
-    const CodeLab = require('../..');
-    const ide = CodeLab.mount(mountEl, { files: {} });
+suite.test(
+  'F7.3',
+  'ide.cloneRepo forwards onProgress callback to underlying clone engine',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    assert.doesNotThrow(() => {
-      if (typeof ide.cloneRepo !== 'function') {
-        throw new TypeError('ide.cloneRepo is not a function');
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: {} });
+
+      let receivedEvent = null;
+      try {
+        // Pass a dummy repo and capture onProgress invocation
+        await ide.cloneRepo('dummy/repo-for-progress', {
+          onProgress: (ev) => {
+            receivedEvent = ev;
+          },
+          fetchImpl: async () => ({ ok: false, status: 404, statusText: 'Not Found' })
+        });
+      } catch (_) {
+        // network failure is expected; progress callback or error is what we verify
       }
-    }, 'Accessing ide.cloneRepo must not throw TypeError');
-  } finally {
-    teardownMockDOM();
+
+      assert.ok(
+        receivedEvent !== null,
+        'ide.cloneRepo must invoke onProgress callback during clone lifecycle'
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
+
+suite.test(
+  'F7.4',
+  'Compiled dist/code-lab.js explicitly includes cloneRepo method export',
+  async () => {
+    const distBundlePath = path.resolve(CODE_LAB_ROOT, 'dist/code-lab.js');
+    assert.ok(fs.existsSync(distBundlePath), 'dist/code-lab.js must exist');
+
+    const bundle = fs.readFileSync(distBundlePath, 'utf8');
+    assert.ok(
+      bundle.includes('cloneRepo') || bundle.includes('cloneGitHubRepository'),
+      'dist/code-lab.js bundle must export cloneRepo'
+    );
+  }
+);
+
+suite.test(
+  'F7.5',
+  'Same-origin asset distribution prevents missing function runtime crash',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const CodeLab = require('../..');
+      const ide = CodeLab.mount(mountEl, { files: {} });
+
+      assert.doesNotThrow(() => {
+        if (typeof ide.cloneRepo !== 'function') {
+          throw new TypeError('ide.cloneRepo is not a function');
+        }
+      }, 'Accessing ide.cloneRepo must not throw TypeError');
+    } finally {
+      teardownMockDOM();
+    }
+  }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // F8: Minimal Header Branding
@@ -680,7 +829,11 @@ suite.test('F8.1', 'Brand title in workbench topbar defaults strictly to "code-l
 
     const titleEl = mountEl.querySelector('#cl-app-menu-btn');
     assert.ok(titleEl, 'App menu button must carry the lab title');
-    assert.equal(titleEl.getAttribute('title').split(' — ')[0], 'code-lab', 'Brand title must be strictly "code-lab"');
+    assert.equal(
+      titleEl.getAttribute('title').split(' — ')[0],
+      'code-lab',
+      'Brand title must be strictly "code-lab"'
+    );
     assert.ok(
       !titleEl.getAttribute('title').includes('@innovatorved'),
       'Brand title must NOT include @innovatorved'
@@ -690,25 +843,33 @@ suite.test('F8.1', 'Brand title in workbench topbar defaults strictly to "code-l
   }
 });
 
-suite.test('F8.2', 'Topbar contains zero marketing badges (studio-badge or Git Clone SDK)', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F8.2',
+  'Topbar contains zero marketing badges (studio-badge or Git Clone SDK)',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const CodeLab = require('../..');
-    (CodeLab.mount || CodeLab.Workbench.mount)(mountEl, { files: {} });
+      const CodeLab = require('../..');
+      (CodeLab.mount || CodeLab.Workbench.mount)(mountEl, { files: {} });
 
-    const badges = mountEl.querySelectorAll('.studio-badge');
-    assert.equal(badges.length, 0, 'Zero .studio-badge marketing badges should exist in workbench');
-    assert.ok(
-      !mountEl.innerHTML.includes('Git Clone SDK'),
-      'Layout must not contain marketing phrase "Git Clone SDK"'
-    );
-  } finally {
-    teardownMockDOM();
+      const badges = mountEl.querySelectorAll('.studio-badge');
+      assert.equal(
+        badges.length,
+        0,
+        'Zero .studio-badge marketing badges should exist in workbench'
+      );
+      assert.ok(
+        !mountEl.innerHTML.includes('Git Clone SDK'),
+        'Layout must not contain marketing phrase "Git Clone SDK"'
+      );
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
 suite.test('F8.3', 'Topbar contains zero npm buttons or external package links', async () => {
   const doc = setupMockDOM();
@@ -726,24 +887,28 @@ suite.test('F8.3', 'Topbar contains zero npm buttons or external package links',
   }
 });
 
-suite.test('F8.4', 'Quick Clone Public Repos sub-bar and preset pills are absent from header layout', async () => {
-  const doc = setupMockDOM();
-  try {
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+suite.test(
+  'F8.4',
+  'Quick Clone Public Repos sub-bar and preset pills are absent from header layout',
+  async () => {
+    const doc = setupMockDOM();
+    try {
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
 
-    const CodeLab = require('../..');
-    (CodeLab.mount || CodeLab.Workbench.mount)(mountEl, { files: {} });
+      const CodeLab = require('../..');
+      (CodeLab.mount || CodeLab.Workbench.mount)(mountEl, { files: {} });
 
-    const subbar = mountEl.querySelector('.studio-subbar');
-    const pills = mountEl.querySelectorAll('.preset-pill');
+      const subbar = mountEl.querySelector('.studio-subbar');
+      const pills = mountEl.querySelectorAll('.preset-pill');
 
-    assert.equal(subbar, null, '.studio-subbar must be removed from layout');
-    assert.equal(pills.length, 0, 'Preset pills must be removed from layout');
-  } finally {
-    teardownMockDOM();
+      assert.equal(subbar, null, '.studio-subbar must be removed from layout');
+      assert.equal(pills.length, 0, 'Preset pills must be removed from layout');
+    } finally {
+      teardownMockDOM();
+    }
   }
-});
+);
 
 suite.test('F8.5', 'Explicit theme option is applied to the workbench root', async () => {
   const doc = setupMockDOM();
@@ -754,10 +919,15 @@ suite.test('F8.5', 'Explicit theme option is applied to the workbench root', asy
     const CodeLab = require('../..');
     CodeLab.mount(mountEl, { files: {}, theme: 'dark' });
 
-    assert.equal(mountEl.getAttribute('data-theme'), 'dark',
-      'Explicit theme must be written to the container');
-    assert.ok(mountEl.classList.contains('codelab-workbench--dark'),
-      'Theme modifier class must be applied to the mount container');
+    assert.equal(
+      mountEl.getAttribute('data-theme'),
+      'dark',
+      'Explicit theme must be written to the container'
+    );
+    assert.ok(
+      mountEl.classList.contains('codelab-workbench--dark'),
+      'Theme modifier class must be applied to the mount container'
+    );
   } finally {
     teardownMockDOM();
   }
@@ -767,34 +937,42 @@ suite.test('F8.5', 'Explicit theme option is applied to the workbench root', asy
 // F10: GitHub Wiki & Documentation Parity
 // ─────────────────────────────────────────────────────────────────────────────
 
-suite.test('F10.1', 'code-lab README.md documents the TypeScript and Zod architecture', async () => {
-  const readmePath = path.resolve(CODE_LAB_ROOT, 'README.md');
-  const readme = fs.readFileSync(readmePath, 'utf8');
+suite.test(
+  'F10.1',
+  'code-lab README.md documents the TypeScript and Zod architecture',
+  async () => {
+    const readmePath = path.resolve(CODE_LAB_ROOT, 'README.md');
+    const readme = fs.readFileSync(readmePath, 'utf8');
 
-  assert.ok(readme.length > 1000, 'README.md must contain substantive documentation');
-  assert.ok(
-    readme.includes('TypeScript') || readme.includes('tsconfig'),
-    'README.md must document TypeScript architecture'
-  );
-  assert.ok(
-    readme.includes('Zod') || readme.includes('schemas'),
-    'README.md must document Zod schema validation'
-  );
-});
+    assert.ok(readme.length > 1000, 'README.md must contain substantive documentation');
+    assert.ok(
+      readme.includes('TypeScript') || readme.includes('tsconfig'),
+      'README.md must document TypeScript architecture'
+    );
+    assert.ok(
+      readme.includes('Zod') || readme.includes('schemas'),
+      'README.md must document Zod schema validation'
+    );
+  }
+);
 
-suite.test('F10.2', 'code-lab ARCHITECTURE.md documents the workbench and runtime layers', async () => {
-  const archPath = path.resolve(CODE_LAB_ROOT, 'ARCHITECTURE.md');
-  const arch = fs.readFileSync(archPath, 'utf8');
+suite.test(
+  'F10.2',
+  'code-lab ARCHITECTURE.md documents the workbench and runtime layers',
+  async () => {
+    const archPath = path.resolve(CODE_LAB_ROOT, 'ARCHITECTURE.md');
+    const arch = fs.readFileSync(archPath, 'utf8');
 
-  assert.ok(
-    arch.toLowerCase().includes('workbench'),
-    'ARCHITECTURE.md must document the CodeLabWorkbench layer'
-  );
-  assert.ok(
-    arch.includes('Runtime') || arch.includes('runtime'),
-    'ARCHITECTURE.md must document the runtime layer'
-  );
-});
+    assert.ok(
+      arch.toLowerCase().includes('workbench'),
+      'ARCHITECTURE.md must document the CodeLabWorkbench layer'
+    );
+    assert.ok(
+      arch.includes('Runtime') || arch.includes('runtime'),
+      'ARCHITECTURE.md must document the runtime layer'
+    );
+  }
+);
 
 wikiTest('F10.3', 'All 10 Wiki markdown pages exist in wiki documentation repository', async () => {
   const requiredWikiPages = [
@@ -845,20 +1023,24 @@ wikiTest('F10.4', 'Wiki _Sidebar.md contains 0 broken navigation links', async (
   assert.ok(linkCount >= 10, `Sidebar must contain links to all wiki pages (found ${linkCount})`);
 });
 
-wikiTest('F10.5', 'Wiki documentation details ide.cloneRepo() and onProgress streaming options', async () => {
-  const wbDocPath = path.resolve(WIKI_ROOT, 'Workbench-Configuration.md');
-  const content = fs.readFileSync(wbDocPath, 'utf8');
+wikiTest(
+  'F10.5',
+  'Wiki documentation details ide.cloneRepo() and onProgress streaming options',
+  async () => {
+    const wbDocPath = path.resolve(WIKI_ROOT, 'Workbench-Configuration.md');
+    const content = fs.readFileSync(wbDocPath, 'utf8');
 
-  assert.ok(
-    content.includes('cloneRepo') || content.includes('onProgress'),
-    'Workbench-Configuration.md must document cloneRepo and streaming onProgress events'
-  );
-});
+    assert.ok(
+      content.includes('cloneRepo') || content.includes('onProgress'),
+      'Workbench-Configuration.md must document cloneRepo and streaming onProgress events'
+    );
+  }
+);
 
 // ── Standalone Execution ────────────────────────────────────────────────────
 
 if (require.main === module) {
-  suite.run().then(res => {
+  suite.run().then((res) => {
     process.exit(res.failed === 0 ? 0 : 1);
   });
 }
