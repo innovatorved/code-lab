@@ -265,9 +265,20 @@ async function main() {
 
     const rootEl = host.querySelector('.cl-sql-root');
     const textarea = host.querySelector('.cl-sql-textarea');
+    const completionList = host.querySelector('.cl-sql-completions');
+    const srStatus = host.querySelector('.cl-sql-sr-only');
     assert.equal(rootEl.getAttribute('data-theme'), 'light');
-    assert.equal(textarea.getAttribute('role'), 'textbox');
-    assert.equal(textarea.getAttribute('aria-multiline'), 'true');
+    assert.equal(textarea.getAttribute('role'), 'combobox');
+    assert.equal(textarea.getAttribute('aria-multiline'), null, 'aria-multiline must be omitted on role="combobox"');
+    assert.equal(textarea.getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(textarea.getAttribute('aria-autocomplete'), 'list');
+    assert.equal(textarea.getAttribute('aria-controls'), completionList.id);
+    assert.equal(textarea.getAttribute('aria-expanded'), 'false');
+    assert.equal(textarea.getAttribute('aria-activedescendant'), null);
+    assert.equal(completionList.getAttribute('role'), 'listbox');
+    assert.equal(completionList.getAttribute('aria-label'), 'SQL Completions');
+    assert.equal(srStatus.getAttribute('role'), 'status');
+    assert.equal(srStatus.getAttribute('aria-live'), 'polite');
 
     // 1. Cmd+Enter with selection runs ONLY selectedSql as effectiveSql
     const fullVal = editor.getValue();

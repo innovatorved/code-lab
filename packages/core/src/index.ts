@@ -47,3 +47,13 @@ export {
   type ContributionChangeEvent,
   ContributionRegistry
 } from './registry';
+
+export {
+  type IAriaElementAdapter,
+  type ComboboxAriaOptions,
+  type ComboboxSyncOptions,
+  type ComboboxCollapseOptions,
+  ComboboxAriaController,
+  createComboboxAriaController
+} from './combobox-aria';
+
