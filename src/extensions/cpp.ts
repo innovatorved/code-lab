@@ -10,6 +10,152 @@ import {
   registerMonacoLanguageService,
   registerWorkbenchLanguage
 } from './_language-extension-base';
+import type {
+  MonacoNamespaceLike,
+  MonacoPositionLike,
+  MonacoRangeLike,
+  MonacoTextModelLike,
+  MonacoUriLike
+} from '../workbench/intellisense';
+
+export interface CppVfsLike {
+  existsSync: (path: string) => boolean;
+  mkdirSync: (path: string, options?: { recursive?: boolean }) => void;
+  writeFileSync: (path: string, content: string | Uint8Array) => void;
+  readFileSync(path: string, encoding: 'utf8' | 'utf-8'): string;
+  readFileSync(path: string): Uint8Array | ArrayLike<number>;
+  chmodSync?: (path: string, mode: number) => void;
+  rmSync?: (path: string, options?: { recursive?: boolean; force?: boolean }) => void;
+}
+
+export interface CppWasiRuntimeLike {
+  executeWasiModule?: (
+    wasmBinary: Uint8Array,
+    options: {
+      vfs: CppVfsLike;
+      args: string[];
+      env?: Record<string, string>;
+      onStdout?: (text: string) => void;
+      onStderr?: (text: string) => void;
+    }
+  ) => Promise<{ exitCode: number }>;
+}
+
+export interface CppDiagnosticsStoreLike {
+  clear?: (source?: string) => void;
+  add?: (item: DiagnosticItem) => void;
+  setFileDiagnostics?: (file: string, source: string, items: DiagnosticItem[]) => void;
+}
+
+export interface CppMonacoModelLike extends MonacoTextModelLike {
+  uri?: MonacoUriLike;
+}
+
+export interface CppMonacoNamespaceLike extends Omit<MonacoNamespaceLike, 'languages' | 'editor'> {
+  MarkerSeverity: {
+    Error: number;
+    Warning: number;
+    Info: number;
+    Hint?: number;
+  };
+  editor?: NonNullable<MonacoNamespaceLike['editor']> & {
+    setModelMarkers?: (model: unknown, owner: string, markers: Array<Record<string, unknown>>) => void;
+  };
+  languages?: {
+    CompletionItemKind?: Record<string, number>;
+    CompletionItemInsertTextRule?: Record<string, number>;
+    registerCompletionItemProvider: (
+      lang: string,
+      provider: {
+        triggerCharacters?: string[];
+        provideCompletionItems: (
+          model: CppMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { suggestions: Array<Record<string, unknown>> };
+      }
+    ) => unknown;
+    registerHoverProvider: (
+      lang: string,
+      provider: {
+        provideHover: (
+          model: CppMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { range: MonacoRangeLike; contents: Array<{ value: string }> } | null;
+      }
+    ) => unknown;
+    registerDefinitionProvider?: (
+      lang: string,
+      provider: {
+        provideDefinition: (
+          model: CppMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { uri: MonacoUriLike | undefined; range: MonacoRangeLike } | null;
+      }
+    ) => unknown;
+  };
+}
+
+export type CppCompilerFn = (req: CppCompileRequest) => Promise<{
+  ok: boolean;
+  exitCode: number;
+  wasmBinary: Uint8Array | null;
+  outputPath: string;
+}>;
+
+/** The slice of `CodeLabWorkbench` touched by the C++ extension. */
+export interface CppWorkbenchHost {
+  cppToolchain?: CppToolchainManager;
+  cppCompiler?: CppCompilerFn;
+  cppOptions?: CppExtensionOptions & ExtendedCppExtensionOptions;
+  files?: Record<string, string>;
+  _monacoReadyHooks?: Array<(monaco: CppMonacoNamespaceLike) => void>;
+  enabledLanguages?: Set<string>;
+  cppFiles?: Record<string, string>;
+  guidedConfig?: {
+    cppFiles?: Record<string, string>;
+    cppStarterFiles?: Record<string, string>;
+    cppSolutionFiles?: Record<string, string>;
+    [key: string]: unknown;
+  };
+  vfs?: CppVfsLike;
+  hasMultipleLanguages?: boolean;
+  _diagnosticsStore?: CppDiagnosticsStoreLike | null;
+  _cppLintHandler?: (file: string, code: string) => void;
+  models?: Map<string, unknown>;
+  activeFile?: string;
+  editor?: { getModel: () => unknown } | null;
+  _appendTerminalOutput?: (stream: 'stdout' | 'stderr', text: string) => void;
+  _handleToolchainProgress?: (label: string, progress: CppToolchainProgress) => void;
+  _setRuntimeStatus?: (state: string, message: string) => void;
+  setLanguage?: (lang: string) => unknown;
+  _refreshToolbarAndTabs?: () => unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+  container?: unknown;
+}
+
+export interface CppPlugin {
+  (workbench: CppWorkbenchHost | null, runOptions?: ExtendedCppExtensionOptions): CppWorkbenchHost | CppToolchainManager;
+  extensionName: 'cpp';
+  languageId: 'cpp';
+  install: CppPlugin;
+}
+
+interface CppGlobalScope {
+  CodeLabRuntime?: CppWasiRuntimeLike;
+  __codelabCppCompiler?: CppCompilerFn;
+  __codelabCppToolchain?: CppToolchainManager;
+  monaco?: CppMonacoNamespaceLike;
+}
+
+function getCppErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return String(err);
+}
 
 /**
  * Built-in competitive programming & DSA headers seeded into `/usr/include`
@@ -413,7 +559,7 @@ async function setCachedAsset(key: string, data: Uint8Array): Promise<void> {
 /**
  * Extracts a POSIX UStar `.tar` archive into a `VirtualFS` instance.
  */
-export function extractTarToVfs(tarBytes: Uint8Array, vfs: any, baseDir = '/'): string[] {
+export function extractTarToVfs(tarBytes: Uint8Array, vfs: CppVfsLike, baseDir = '/'): string[] {
   const extractedPaths: string[] = [];
   const decoder = new TextDecoder('utf-8');
   let offset = 0;
@@ -530,7 +676,7 @@ export function createTarArchive(files: Record<string, string | Uint8Array>): Ui
  * Seeds built-in C++ headers (`<bits/stdc++.h>`, `<codelab/dsa.hpp>`, `<codelab/test.hpp>`)
  * and any user-provided extra headers into a VirtualFS instance.
  */
-export function seedCppHeadersIntoVfs(vfs: any, extraHeaders?: Record<string, string>) {
+export function seedCppHeadersIntoVfs(vfs: CppVfsLike | null | undefined, extraHeaders?: Record<string, string>) {
   if (!vfs) return;
   const allHeaders: Record<string, string> = {
     ...BUILTIN_CPP_HEADERS,
@@ -559,7 +705,7 @@ export interface CppCompileRequest {
   std?: 'c++17' | 'c++20' | 'c++23';
   optLevel?: '-O0' | '-O1' | '-O2' | '-O3';
   extraFlags?: string[];
-  vfs: any;
+  vfs: CppVfsLike;
   signal?: AbortSignal;
   onStdout?: (text: string) => void;
   onStderr?: (text: string) => void;
@@ -748,7 +894,7 @@ export class CppToolchainManager {
   lldModule: WebAssembly.Module | null = null;
   sysrootTar: Uint8Array | null = null;
   nativeToolchainUnavailable = false;
-  loadError: any = null;
+  loadError: unknown = null;
   private _loadingPromise: Promise<void> | null = null;
   private _clangCompiledBytes: Uint8Array | null = null;
   private _lldCompiledBytes: Uint8Array | null = null;
@@ -1010,7 +1156,7 @@ export class CppToolchainManager {
             message: 'C++20 WebAssembly Toolchain Ready'
           });
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (this._isAbortError(err, signal)) {
           throw err;
         }
@@ -1021,7 +1167,7 @@ export class CppToolchainManager {
           loadedBytes: 0,
           totalBytes: 0,
           percent: 0,
-          message: `C++20 WebAssembly toolchain failed to load (${err?.message || String(err)}). Run again to retry.`
+          message: `C++20 WebAssembly toolchain failed to load (${getCppErrorMessage(err)}). Run again to retry.`
         });
       } finally {
         this._loadingPromise = null;
@@ -1031,7 +1177,7 @@ export class CppToolchainManager {
     return this._loadingPromise;
   }
 
-  prepareVfs(vfs: any): void {
+  prepareVfs(vfs: CppVfsLike | null | undefined): void {
     if (!vfs) return;
     if (this.sysrootTar && !vfs.existsSync('/usr/include/.sysroot_extracted')) {
       extractTarToVfs(this.sysrootTar, vfs, '/');
@@ -1114,8 +1260,8 @@ export class CppToolchainManager {
     this.prepareVfs(vfs);
 
     const runtime =
-      (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabRuntime) ||
-      (typeof window !== 'undefined' && (window as any).CodeLabRuntime);
+      (typeof globalThis !== 'undefined' && (globalThis as unknown as CppGlobalScope).CodeLabRuntime) ||
+      (typeof window !== 'undefined' && (window as unknown as CppGlobalScope).CodeLabRuntime);
 
     if (!runtime || typeof runtime.executeWasiModule !== 'function') {
       throw new Error('CodeLabRuntime.executeWasiModule is unavailable.');
@@ -1279,19 +1425,15 @@ export class CppToolchainManager {
     outputPath: string
   ): Promise<CppCompileResult> {
     const vfs = req.vfs;
-    let stdoutAcc = '';
+    const stdoutAcc = '';
     let stderrAcc = '';
-    const handleOut = (t: string) => {
-      stdoutAcc += t;
-      if (req.onStdout) req.onStdout(t);
-    };
     const handleErr = (t: string) => {
       stderrAcc += t;
       if (req.onStderr) req.onStderr(t);
     };
 
-    const fallbackReason = this.loadError && this.loadError.message
-      ? this.loadError.message
+    const fallbackReason = this.loadError
+      ? getCppErrorMessage(this.loadError)
       : 'WASI Clang/LLD binaries not loaded';
     handleErr(`clang++: warning: native WASI toolchain unavailable (${fallbackReason}); using limited offline C++ fallback.\n`);
 
@@ -1449,8 +1591,8 @@ export function parseCppCompilerFlags(args: string[], cwd = '/workspace') {
 /**
  * Registers the C++20 WebAssembly compiler toolchain on the global runtime and workbench.
  */
-export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager) {
-  const compilerFn = async (req: any) => {
+export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager): CppCompilerFn {
+  const compilerFn: CppCompilerFn = async (req: CppCompileRequest) => {
     const res = await toolchain.compile({
       entry: req.entry,
       sourceFiles: req.sourceFiles,
@@ -1472,12 +1614,14 @@ export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager) {
   };
 
   if (typeof globalThis !== 'undefined') {
-    (globalThis as any).__codelabCppCompiler = compilerFn;
-    (globalThis as any).__codelabCppToolchain = toolchain;
+    const g = globalThis as unknown as CppGlobalScope;
+    g.__codelabCppCompiler = compilerFn;
+    g.__codelabCppToolchain = toolchain;
   }
   if (typeof window !== 'undefined') {
-    (window as any).__codelabCppCompiler = compilerFn;
-    (window as any).__codelabCppToolchain = toolchain;
+    const w = window as unknown as CppGlobalScope;
+    w.__codelabCppCompiler = compilerFn;
+    w.__codelabCppToolchain = toolchain;
   }
   return compilerFn;
 }
@@ -1895,7 +2039,7 @@ function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.c
  * Registers Monaco C++20 completion, STL member completion, hover, signature help, and definition providers.
  */
 export function registerMonacoCppLanguageService(
-  monacoInstance: any,
+  monacoInstance: CppMonacoNamespaceLike | null | undefined,
   getWorkspaceFiles?: () => Record<string, string>
 ): boolean {
   return registerMonacoLanguageService(
@@ -1942,7 +2086,11 @@ export function registerMonacoCppLanguageService(
  * Real-time C++20 static AST/syntax linter.
  * Debounced on keystroke in `.cpp`, `.cc`, `.cxx`, `.hpp`, `.h` files.
  */
-export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: any): DiagnosticItem[] {
+export function analyzeCppSource(
+  source: string,
+  filename = 'main.cpp',
+  vfs?: Pick<CppVfsLike, 'existsSync'>
+): DiagnosticItem[] {
   const diagnostics: DiagnosticItem[] = [];
   if (!source || typeof source !== 'string') return diagnostics;
 
@@ -2203,9 +2351,9 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
  */
 export function applyClangStderrDiagnostics(
   stderrText: string,
-  diagnosticsStore?: any,
-  monacoInstance?: any,
-  activeModel?: any
+  diagnosticsStore?: CppDiagnosticsStoreLike | null,
+  monacoInstance?: CppMonacoNamespaceLike | null,
+  activeModel?: unknown
 ): DiagnosticItem[] {
   const diagnostics: DiagnosticItem[] = [];
   if (!stderrText || typeof stderrText !== 'string') return diagnostics;
@@ -2272,7 +2420,10 @@ export function applyClangStderrDiagnostics(
  * - Guided Lab `cppStarterFiles`, `cppSolutionFiles`, and `cppFiles` curriculum support
  * - Monaco IntelliSense, hovers, debounced C++20 static linter, and Clang compiler squiggles
  */
-export function installCppExtension(workbench: any, options: ExtendedCppExtensionOptions = {}) {
+export function installCppExtension(
+  workbench: CppWorkbenchHost | null,
+  options: ExtendedCppExtensionOptions = {}
+): CppWorkbenchHost | CppToolchainManager {
   const userOnProgress = options.onProgress;
   const effectiveOptions: ExtendedCppExtensionOptions = workbench
     ? {
@@ -2337,11 +2488,17 @@ const _cppExtensionFactory = createLanguageExtensionFactory<ExtendedCppExtension
   install: installCppExtension
 });
 
-export function cppExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedCppExtensionOptions): any {
-  return _cppExtensionFactory(workbenchOrOptions, maybeOptions);
+export function cppExtension(workbench: null, maybeOptions?: ExtendedCppExtensionOptions): CppToolchainManager;
+export function cppExtension(options?: ExtendedCppExtensionOptions): CppPlugin;
+export function cppExtension(workbench: CppWorkbenchHost, maybeOptions?: ExtendedCppExtensionOptions): CppWorkbenchHost;
+export function cppExtension(
+  workbenchOrOptions?: CppWorkbenchHost | ExtendedCppExtensionOptions | null,
+  maybeOptions?: ExtendedCppExtensionOptions
+): CppWorkbenchHost | CppToolchainManager | CppPlugin {
+  return _cppExtensionFactory(workbenchOrOptions, maybeOptions) as CppWorkbenchHost | CppToolchainManager | CppPlugin;
 }
 
-export function createCppExtension(options: ExtendedCppExtensionOptions = {}) {
+export function createCppExtension(options: ExtendedCppExtensionOptions = {}): CppPlugin {
   return cppExtension(options);
 }
 

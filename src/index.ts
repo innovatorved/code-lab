@@ -114,8 +114,18 @@ import { typescriptExtension } from './extensions/typescript';
 import { cppExtension } from './extensions/cpp';
 import { pythonExtension } from './extensions/python';
 
-declare const globalThis: any;
-const root = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {});
+interface CodeLabGlobalSdk {
+  extensions?: Record<string, unknown>;
+}
+
+interface CodeLabGlobalRoot {
+  CodeLab?: CodeLabGlobalSdk;
+}
+
+const root: CodeLabGlobalRoot =
+  typeof window !== 'undefined'
+    ? (window as unknown as CodeLabGlobalRoot)
+    : (typeof globalThis !== 'undefined' ? (globalThis as unknown as CodeLabGlobalRoot) : {});
 
 // Attach extensions to CodeLab SDK
 if (root.CodeLab) {
