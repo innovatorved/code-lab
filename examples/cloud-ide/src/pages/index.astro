@@ -292,6 +292,13 @@
     .landing-overlay {
       position: fixed;
       inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      border: none;
+      color: var(--fg);
       background-color: var(--bg);
       background-image:
         linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
@@ -306,6 +313,11 @@
       overflow-y: auto;
     }
 
+    dialog.landing-overlay::backdrop {
+      background: var(--bg);
+    }
+
+    dialog.landing-overlay:not([open]),
     .landing-overlay.hidden {
       opacity: 0;
       visibility: hidden;
@@ -733,7 +745,7 @@
   <!-- App Main Workspace -->
   <main class="app-main" id="main-content" tabindex="-1">
     <!-- Initial Landing View: Repo Input & Live Progress Box -->
-    <div class="landing-overlay" id="landing-overlay">
+    <dialog class="landing-overlay" id="landing-overlay" aria-labelledby="landing-title">
       <div class="landing-card">
         <div class="landing-header">
           <div class="landing-topbar">
@@ -750,7 +762,7 @@
               </button>
             </div>
           </div>
-          <h1 class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
+          <h1 id="landing-title" class="landing-title">Clone &amp; Explore GitHub Repositories</h1>
           <p class="landing-desc">
             Run any public GitHub repository or interactive sandbox directly in your browser — Node.js v22, Bun, TypeScript, SQL Studio, Python 3.12, and C++20 WASI with zero server setup.
           </p>
@@ -808,7 +820,7 @@
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
 
     <!-- Fullscreen CodeLab Workbench Mount -->
     <div id="codelab-mount"></div>
@@ -1037,7 +1049,7 @@
         if (!options.forceClone && hasSavedFilesForLab(labId)) {
           const ide = ensureIde({ labId });
           saveSessionMeta({ mode: 'repo', repo: targetRepo, labId });
-          landingOverlay.classList.add('hidden');
+          hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {
               const ed = ide._editor || ide.editor;
@@ -1051,7 +1063,7 @@
         if (options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
           const ide = ensureIde();
           if (ide && typeof ide._showWorkspaceConfirmModal === 'function') {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: false });
             const choice = await ide._showWorkspaceConfirmModal({
               title: 'Clone Repository Into Workspace',
               message: `Your current workspace contains files or unsaved edits. Clone "${targetRepo}" into a new isolated workspace or replace the current workspace?`,
@@ -1113,7 +1125,7 @@
 
           // Transition to full IDE (do not auto-run/preview cloned repos; let the user run explicitly)
           setTimeout(() => {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: false });
             if (ide) {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
@@ -1179,7 +1191,7 @@
         const entryFile = isShortener ? 'server.js' : 'cluster.js';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: demoFiles, entry: entryFile });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[entryFile])) {
@@ -1213,7 +1225,7 @@
         const labId = 'react-demo';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: REACT_DEMO_FILES, entry: 'main.tsx' });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(REACT_DEMO_FILES);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files['main.tsx'])) {
@@ -1248,7 +1260,7 @@
         const entryFile = isCpp ? 'main.cpp' : 'main.py';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: demoFiles, entry: entryFile, language: isCpp ? 'cpp' : 'py' });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(demoFiles);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[entryFile])) {
@@ -1325,7 +1337,7 @@
           files: SQL_DEMO_FILES,
           entry: 'query.sql'
         });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
           ide.setFiles(SQL_DEMO_FILES);
         } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files['query.sql'])) {
@@ -1344,7 +1356,7 @@
 
       function openBlankWorkspace(opts = {}) {
         if (ideInstance && typeof ideInstance.openBlankWorkspace === 'function') {
-          landingOverlay.classList.add('hidden');
+          hideLandingOverlay({ restoreFocus: false });
           ideInstance.openBlankWorkspace({ ui: true, force: Boolean(opts && opts.force) }).then((newId) => {
             if (newId) {
               const url = new URL(window.location.href);
@@ -1360,7 +1372,7 @@
         }
         const labId = 'workspace-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
         const ide = ensureIde({ labId, blank: true, files: {} });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         const url = new URL(window.location.href);
         url.searchParams.delete('repo');
         url.searchParams.delete('demo');
@@ -1376,6 +1388,65 @@
         }
       }
 
+      const ModalDialogControllerCtor =
+        (window.CodeLab && window.CodeLab.modular && window.CodeLab.modular.ModalDialogController) ||
+        (window.CodeLabModular && window.CodeLabModular.ModalDialogController) ||
+        null;
+
+      const landingDialogController = ModalDialogControllerCtor
+        ? new ModalDialogControllerCtor(landingOverlay, {
+            isBackdropClick: (ev) => {
+              const card = landingOverlay.querySelector('.landing-card');
+              return Boolean(card && !card.contains(ev.target));
+            },
+            onRequestClose: (reason) => {
+              if (reason === 'backdrop') {
+                if (!ideInstance) return false;
+                hideLandingOverlay({ restoreFocus: true });
+                return false;
+              }
+              if (!ideInstance) {
+                openBlankWorkspace();
+                return false;
+              }
+              hideLandingOverlay({ restoreFocus: true });
+              return false;
+            },
+            onAfterClose: () => {
+              landingOverlay.classList.add('hidden');
+            }
+          })
+        : null;
+
+      function showLandingOverlay(opts = {}) {
+        landingOverlay.classList.remove('hidden');
+        if (landingDialogController) {
+          landingDialogController.open({
+            initialFocus: opts.initialFocus !== undefined ? opts.initialFocus : repoInput,
+            returnFocusEl: opts.returnFocusEl
+          });
+        } else if (typeof landingOverlay.showModal === 'function') {
+          if (!landingOverlay.open) landingOverlay.showModal();
+          if (repoInput && typeof repoInput.focus === 'function') repoInput.focus();
+        } else {
+          landingOverlay.setAttribute('open', '');
+        }
+      }
+
+      function hideLandingOverlay(opts = {}) {
+        landingOverlay.classList.add('hidden');
+        if (landingDialogController) {
+          landingDialogController.close({ restoreFocus: opts.restoreFocus !== false });
+        } else if (typeof landingOverlay.close === 'function' && landingOverlay.open) {
+          landingOverlay.close();
+        } else {
+          landingOverlay.removeAttribute('open');
+        }
+      }
+
+      window.__openLandingOverlay = showLandingOverlay;
+      window.__hideLandingOverlay = hideLandingOverlay;
+
       openEmptyBtn.addEventListener('click', openBlankWorkspace);
 
       const landingCloseBtn = document.getElementById('landing-close-btn');
@@ -1384,23 +1455,27 @@
           if (!ideInstance) {
             openBlankWorkspace();
           } else {
-            landingOverlay.classList.add('hidden');
+            hideLandingOverlay({ restoreFocus: true });
           }
         });
       }
 
-      landingOverlay.addEventListener('click', (e) => {
-        const card = document.querySelector('.landing-card');
-        if (card && !card.contains(e.target) && ideInstance) {
-          landingOverlay.classList.add('hidden');
-        }
-      });
-
-      window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !landingOverlay.classList.contains('hidden') && ideInstance) {
-          landingOverlay.classList.add('hidden');
-        }
-      });
+      if (!landingDialogController) {
+        landingOverlay.addEventListener('cancel', (e) => {
+          e.preventDefault();
+          if (!ideInstance) {
+            openBlankWorkspace();
+          } else {
+            hideLandingOverlay({ restoreFocus: true });
+          }
+        });
+        landingOverlay.addEventListener('click', (e) => {
+          const card = document.querySelector('.landing-card');
+          if (card && !card.contains(e.target) && ideInstance) {
+            hideLandingOverlay({ restoreFocus: true });
+          }
+        });
+      }
 
       // Auto-clone if URL has ?repo=, open the demo if ?demo=, or restore last saved session
       const initialParams = new URLSearchParams(window.location.search);
@@ -1414,7 +1489,7 @@
       } else if (urlWorkspace) {
         const isBlank = urlWorkspace.startsWith('workspace-') || urlWorkspace.startsWith('blank-');
         const ide = ensureIde({ labId: urlWorkspace, blank: isBlank, files: {} });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
@@ -1446,13 +1521,15 @@
       } else if (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace'))) {
         const targetLabId = savedSession.labId || 'blank-workspace';
         const ide = ensureIde({ labId: targetLabId, blank: true, files: {} });
-        landingOverlay.classList.add('hidden');
+        hideLandingOverlay({ restoreFocus: false });
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
             if (ed && typeof ed.layout === 'function') ed.layout();
           }, 50);
         }
+      } else {
+        showLandingOverlay();
       }
     })();
   </script>

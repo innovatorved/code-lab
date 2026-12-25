@@ -2,6 +2,7 @@ import { DisposableStore, type IDisposable } from '@code-lab/core';
 import type { IConfigurationService, SettingCategory, SettingDescriptor } from '@code-lab/settings';
 import { escapeHtml } from './html';
 import { TablistController, syncTablistAria } from './tablist-controller';
+import { getFocusableElements, ModalDialogController } from './modal-dialog';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -608,6 +609,7 @@ export class SettingsDialogController implements IDisposable {
   private readonly options: SettingsDialogOptions;
   private hostRoot: HTMLElement | null = null;
   private dialogEl: HTMLDialogElement | null = null;
+  private modalController: ModalDialogController | null = null;
   private inlineRootEl: HTMLElement | null = null;
   private runtimeCallbacks: SettingsOpenOptions | undefined;
   private inlineCallbacks: SettingsInlineMountOptions | undefined;
@@ -959,6 +961,8 @@ export class SettingsDialogController implements IDisposable {
 
   private mountDialog(hostRoot: HTMLElement): void {
     this.dialogDisposables.clear();
+    this.modalController?.dispose();
+    this.modalController = null;
     this.dialogEl?.remove();
     const doc = hostRoot.ownerDocument ?? document;
     ensureSettingsStylesInjected(doc);
@@ -972,31 +976,58 @@ export class SettingsDialogController implements IDisposable {
     hostRoot.appendChild(dialog);
     this.dialogEl = dialog;
 
-    const onClose = (): void => {
-      dialog.returnValue = '';
-    };
-    dialog.addEventListener('close', onClose);
-    this.dialogDisposables.addFn(() => dialog.removeEventListener('close', onClose));
-
-    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
-      const onBackdropClick = (evt: MouseEvent): void => {
-        if (evt.target !== dialog) return;
-        const rect = dialog.getBoundingClientRect();
-        const outside =
-          evt.clientX < rect.left ||
-          evt.clientX > rect.right ||
-          evt.clientY < rect.top ||
-          evt.clientY > rect.bottom;
-        if (outside) dialog.close();
-      };
-      dialog.addEventListener('click', onBackdropClick);
-      this.dialogDisposables.addFn(() => dialog.removeEventListener('click', onBackdropClick));
-    }
+    const controller = new ModalDialogController(dialog, {
+      onAfterClose: () => {
+        dialog.returnValue = '';
+      },
+      onRestoreFocus: (previousFocus) => {
+        if (
+          previousFocus &&
+          (typeof previousFocus.isConnected !== 'boolean' || previousFocus.isConnected) &&
+          typeof previousFocus.focus === 'function'
+        ) {
+          try {
+            previousFocus.focus();
+            return true;
+          } catch (err) {
+            void err;
+          }
+        }
+        const fallbackContainer = this.inlineRootEl ?? this.hostRoot;
+        if (fallbackContainer) {
+          const candidates = getFocusableElements(fallbackContainer).filter(
+            (el) => el !== dialog && (typeof dialog.contains !== 'function' || !dialog.contains(el))
+          );
+          if (candidates.length > 0) {
+            try {
+              candidates[0].focus();
+              return true;
+            } catch (err) {
+              void err;
+            }
+          }
+          if (typeof fallbackContainer.focus === 'function') {
+            try {
+              fallbackContainer.focus();
+              return true;
+            } catch (err) {
+              void err;
+            }
+          }
+        }
+        return false;
+      }
+    });
+    this.modalController = controller;
+    this.dialogDisposables.add(controller);
 
     this.bindSurfaceEvents(dialog, 'dialog', this.dialogDisposables);
   }
 
   public get isOpen(): boolean {
+    if (this.modalController) {
+      return this.modalController.isOpen;
+    }
     return Boolean(this.dialogEl && (this.dialogEl.open || this.dialogEl.hasAttribute('open')));
   }
 
@@ -1018,22 +1049,20 @@ export class SettingsDialogController implements IDisposable {
       this.hostRoot = fallbackHost;
       this.mountDialog(fallbackHost);
     }
-    if (!this.dialogEl) return;
+    if (!this.dialogEl || !this.modalController) return;
     this.syncTheme();
     this.renderScopes(this.dialogEl);
     this.renderCategories(this.dialogEl);
     this.renderItems(this.dialogEl, 'dialog');
-    if (typeof this.dialogEl.showModal === 'function') {
-      if (!this.dialogEl.open) this.dialogEl.showModal();
-    } else {
-      this.dialogEl.setAttribute('open', '');
-    }
-    const searchInput = this.dialogEl.querySelector('[data-role="settings-search"]') as HTMLInputElement | null;
-    searchInput?.focus();
+    this.modalController.open({ initialFocus: '[data-role="settings-search"]' });
   }
 
   public close(): void {
     if (!this.dialogEl) return;
+    if (this.modalController) {
+      this.modalController.close();
+      return;
+    }
     if (typeof this.dialogEl.close === 'function' && this.dialogEl.open) {
       this.dialogEl.close();
     } else {
@@ -1493,6 +1522,8 @@ export class SettingsDialogController implements IDisposable {
   public dispose(): void {
     this.close();
     this.unmountInline();
+    this.modalController?.dispose();
+    this.modalController = null;
     this.dialogDisposables.dispose();
     this.inlineDisposables.dispose();
     this.dialogEl?.remove();

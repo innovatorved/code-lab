@@ -24,6 +24,15 @@ export {
 } from './plugin-registry';
 
 export {
+  type ModalDialogCloseReason,
+  type ModalDialogOptions,
+  type ModalDialogOpenOptions,
+  type ModalDialogCloseOptions,
+  getFocusableElements,
+  ModalDialogController
+} from './modal-dialog';
+
+export {
   type SettingsScope,
   type SettingsInlineMountOptions,
   type SettingsOpenOptions,
