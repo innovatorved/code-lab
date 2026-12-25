@@ -39,6 +39,9 @@ export {
 
 export {
   PosixPath,
+  MAX_GLOB_PATTERN_LENGTH,
+  normalizeGlobPattern,
+  matchGlobLinear,
   globToRegExp,
   matchesGlob
 } from './path';
