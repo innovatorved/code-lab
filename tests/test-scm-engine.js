@@ -618,6 +618,85 @@ async function run() {
     assert.ok(ms3k < 2000, `Expected 3k/50% diff to stay well under 2000ms, got ${ms3k.toFixed(2)}ms`);
   });
 
+  await test('T4.2: checkoutBranch syncs options.workspaceFiles and preserves dirty edits', async () => {
+    assert.ok(scmMod && typeof scmMod.checkoutBranch === 'function', 'scmMod.checkoutBranch must exist');
+    const workspaceFiles = {
+      'index.js': 'console.log("main");',
+      'shared.js': 'export const v = 1;'
+    };
+    const gitState = createReferenceGitState(workspaceFiles);
+    gitState.branches = new Set(['main']);
+    gitState.branchHeads = {
+      main: {
+        headCommit: gitState.headCommit,
+        headFiles: { ...workspaceFiles },
+        commits: gitState.commits.slice()
+      }
+    };
+
+    // Create and switch to feature branch
+    const createRes = scmMod.checkoutBranch(gitState, 'feature', { create: true, workspaceFiles });
+    assert.equal(createRes.ok, true);
+    assert.equal(gitState.branch, 'feature');
+
+    // Modify index.js and add feature.js, then commit on feature
+    workspaceFiles['index.js'] = 'console.log("feature");';
+    workspaceFiles['feature.js'] = 'export const feat = true;';
+    stageFile(gitState, 'index.js', workspaceFiles['index.js']);
+    stageFile(gitState, 'feature.js', workspaceFiles['feature.js']);
+    const featHash = commitChanges(gitState, 'feat: add feature.js');
+    assert.ok(featHash);
+
+    // Dirty edit to shared.js (unstaged) should carry over across non-forced switch
+    workspaceFiles['shared.js'] = 'export const v = 999;';
+
+    // Switch back to main
+    const backRes = scmMod.checkoutBranch(gitState, 'main', { workspaceFiles });
+    assert.equal(backRes.ok, true);
+    assert.equal(gitState.branch, 'main');
+    assert.equal(workspaceFiles['index.js'], 'console.log("main");', 'Clean tracked file should sync to main');
+    assert.equal(Object.prototype.hasOwnProperty.call(workspaceFiles, 'feature.js'), false, 'Feature-only file should be removed on main');
+    assert.equal(workspaceFiles['shared.js'], 'export const v = 999;', 'Dirty working-tree edit must carry over');
+
+    // Clean shared.js and switch back to feature
+    workspaceFiles['shared.js'] = 'export const v = 1;';
+    const fwdRes = scmMod.checkoutBranch(gitState, 'feature', { workspaceFiles });
+    assert.equal(fwdRes.ok, true);
+    assert.equal(workspaceFiles['index.js'], 'console.log("feature");');
+    assert.equal(workspaceFiles['feature.js'], 'export const feat = true;');
+    const st = computeGitStatus(workspaceFiles, '/workspace', gitState);
+    assert.equal(st.isClean, true, 'Working tree should remain clean after switching back to feature');
+  });
+
+  await test('T4.3: checkoutBranch falls back to legacy tip.headSnapshot without wiping HEAD', async () => {
+    assert.ok(scmMod && typeof scmMod.checkoutBranch === 'function', 'scmMod.checkoutBranch must exist');
+    const workspaceFiles = { 'app.js': 'const branch = "main";' };
+    const gitState = createReferenceGitState(workspaceFiles);
+    gitState.branches = new Set(['main', 'legacy']);
+    gitState.branchHeads = {
+      main: {
+        headCommit: gitState.headCommit,
+        headFiles: { 'app.js': 'const branch = "main";' },
+        commits: gitState.commits.slice()
+      },
+      // Legacy saved tip containing only headSnapshot (no headFiles)
+      legacy: {
+        headCommit: 'legacy-hash-001',
+        headSnapshot: { 'app.js': 'const branch = "legacy";', 'legacy.txt': 'ok' },
+        commits: [{ hash: 'legacy-hash-001', message: 'legacy commit', timestamp: Date.now() }]
+      }
+    };
+
+    const res = scmMod.checkoutBranch(gitState, 'legacy', { workspaceFiles });
+    assert.equal(res.ok, true);
+    assert.equal(gitState.branch, 'legacy');
+    assert.equal(workspaceFiles['app.js'], 'const branch = "legacy";');
+    assert.equal(workspaceFiles['legacy.txt'], 'ok');
+    assert.deepEqual(gitState.headFiles, { 'app.js': 'const branch = "legacy";', 'legacy.txt': 'ok' });
+    const st = computeGitStatus(workspaceFiles, '/workspace', gitState);
+    assert.equal(st.isClean, true, 'Legacy headSnapshot fallback must not wipe HEAD or mark files untracked');
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Git SCM Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

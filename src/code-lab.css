@@ -7049,11 +7049,44 @@ dialog.cl-settings-dialog {
   outline-offset: 2px;
 }
 
+.codelab-scm-new-branch-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
 .codelab-scm-new-branch-row {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-bottom: 6px;
+}
+
+.codelab-scm-branch-error {
+  padding: 5px 8px;
+  border-radius: var(--cl-radius-sm, 3px);
+  font-size: 11.5px;
+  line-height: 1.4;
+  background: #450a0a;
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  word-break: break-word;
+}
+
+[data-theme="light"] .codelab-scm-branch-error,
+[data-cl-theme="light"] .codelab-scm-branch-error,
+.codelab[data-theme="light"] .codelab-scm-branch-error {
+  background: #fef2f2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+[data-theme="high-contrast"] .codelab-scm-branch-error,
+[data-cl-theme="high-contrast"] .codelab-scm-branch-error,
+.codelab[data-theme="high-contrast"] .codelab-scm-branch-error {
+  background: #000000;
+  border: 2px solid #ff6b6b;
+  color: #ffffff;
 }
 
 .codelab-scm-commit-box {

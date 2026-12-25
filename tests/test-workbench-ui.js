@@ -2229,6 +2229,160 @@ async function runTier4() {
     assert.ok(!sqlCmds.find((c) => c.id === 'sql-run').shortcut, 'sql-run must not have a conflicting shortcut');
     checkUniqueShortcuts(sqlCmds, 'SQL workspace');
   });
+
+  await registerTest('tier4', 'T4.SCM.1', 'SCM Branch Checkout: Syncs this.files, open tabs, active editor, and VFS without wiping HEAD', () => {
+    const { workbench } = createTestLab({
+      files: {
+        'index.js': 'console.log("main-v1");\n',
+        'README.md': '# Main\n'
+      },
+      entry: 'index.js'
+    });
+
+    workbench._initGitRepoInScm();
+    workbench.stageAllGitFiles();
+    const initHash = workbench.commitGitChanges('chore: initial commit');
+    assert.ok(initHash, 'Initial commit on main should succeed');
+
+    // Create and switch to feature branch
+    assert.equal(workbench.createGitBranch('feature/ui', true), true);
+    assert.equal(workbench._getGitState().branch, 'feature/ui');
+
+    // Edit index.js and add feature-only file, open it as active tab, stage and commit
+    workbench.files['index.js'] = 'console.log("feature-v2");\n';
+    workbench.files['feature.js'] = 'export const feature = 42;\n';
+    workbench.openFile('feature.js');
+    assert.equal(workbench.activeFile, 'feature.js');
+    workbench._syncFilesToShellVfs({ keepGitDir: true });
+    workbench.stageAllGitFiles();
+    const featHash = workbench.commitGitChanges('feat: add feature.js');
+    assert.ok(featHash, 'Feature commit should succeed');
+
+    const gsAfterFeat = workbench._getGitState();
+    assert.ok(gsAfterFeat.branchHeads['feature/ui'].headFiles, 'branchHeads tip must store headFiles');
+    assert.equal(gsAfterFeat.branchHeads['feature/ui'].headFiles['feature.js'], 'export const feature = 42;\n');
+
+    // Switch back to main
+    assert.equal(workbench.checkoutGitBranch('main'), true);
+    assert.equal(workbench._getGitState().branch, 'main');
+    assert.equal(workbench.files['index.js'], 'console.log("main-v1");\n', 'this.files should reflect main');
+    assert.equal(Object.prototype.hasOwnProperty.call(workbench.files, 'feature.js'), false, 'feature.js should be removed on main');
+    assert.equal(workbench.openTabs.includes('feature.js'), false, 'Tab for removed file should be closed');
+    assert.notEqual(workbench.activeFile, 'feature.js', 'Active file should fall back to an existing file');
+    if (workbench.shell && workbench.shell.vfs) {
+      assert.equal(workbench.shell.vfs.readFileSync('/workspace/index.js', 'utf8'), 'console.log("main-v1");\n', 'Shell VFS should match main');
+      assert.equal(workbench.shell.vfs.existsSync('/workspace/feature.js'), false, 'Shell VFS should prune feature.js');
+    }
+    assert.equal(workbench.getGitStatus().length, 0, 'HEAD must not be wiped on branch switch (working tree clean)');
+
+    // Switch back to feature/ui
+    assert.equal(workbench.checkoutGitBranch('feature/ui'), true);
+    assert.equal(workbench.files['index.js'], 'console.log("feature-v2");\n');
+    assert.equal(workbench.files['feature.js'], 'export const feature = 42;\n');
+    assert.equal(workbench.getGitStatus().length, 0, 'Working tree should be clean on feature/ui');
+  });
+
+  await registerTest('tier4', 'T4.SCM.2', 'SCM Persistence: Serializes headFiles and restores legacy headSnapshot-only branchHeads', () => {
+    const { workbench } = createTestLab({
+      files: { 'main.js': 'const v = 1;\n' },
+      entry: 'main.js'
+    });
+
+    workbench._initGitRepoInScm();
+    workbench.stageAllGitFiles();
+    assert.ok(workbench.commitGitChanges('init'));
+    assert.equal(workbench.createGitBranch('dev', false), true);
+
+    const serialized = workbench._serializeGitState();
+    assert.ok(serialized.branchHeads.main.headFiles, 'Serialized branchHeads must include headFiles');
+    assert.equal(serialized.branchHeads.main.headFiles['main.js'], 'const v = 1;\n');
+
+    // Simulate a legacy saved payload with only headSnapshot on branchHeads
+    const legacySaved = {
+      initialized: true,
+      branch: 'main',
+      branches: ['main', 'legacy-branch'],
+      headCommit: 'aaa1111',
+      headSnapshot: { 'main.js': 'const v = 1;\n' },
+      stagedEntries: [],
+      commits: [{ hash: 'aaa1111', message: 'init', timestamp: Date.now() }],
+      branchHeads: {
+        main: {
+          headCommit: 'aaa1111',
+          headSnapshot: { 'main.js': 'const v = 1;\n' },
+          commits: [{ hash: 'aaa1111', message: 'init', timestamp: Date.now() }]
+        },
+        'legacy-branch': {
+          headCommit: 'bbb2222',
+          headSnapshot: { 'main.js': 'const v = 2;\n', 'legacy.js': '// from legacy\n' },
+          commits: [{ hash: 'bbb2222', message: 'legacy', timestamp: Date.now() }]
+        }
+      }
+    };
+
+    workbench._restoreSavedGitState(legacySaved);
+    const gs = workbench._getGitState();
+    assert.equal(gs.branchHeads['legacy-branch'].headFiles['legacy.js'], '// from legacy\n', 'Restored legacy tip should populate headFiles');
+
+    assert.equal(workbench.checkoutGitBranch('legacy-branch'), true);
+    assert.equal(workbench.files['main.js'], 'const v = 2;\n');
+    assert.equal(workbench.files['legacy.js'], '// from legacy\n');
+    assert.equal(workbench.getGitStatus().length, 0, 'Switching to restored legacy branch must keep HEAD intact');
+  });
+
+  await registerTest('tier4', 'T4.SCM.3', 'SCM Validation: Invalid branch name shows inline error and error toast', () => {
+    const { container, workbench } = createTestLab({
+      files: { 'index.js': 'console.log(1);\n' },
+      entry: 'index.js'
+    });
+
+    workbench._initGitRepoInScm();
+    workbench.setSidebarView('scm', { ensureOpen: true });
+
+    // Open new branch form
+    const toggleBtn = container.querySelector('[data-cl-action="scm-new-branch-toggle"]');
+    assert.ok(toggleBtn, 'New branch toggle button should exist');
+    toggleBtn.click();
+
+    const input = container.querySelector('#cl-scm-new-branch-input');
+    assert.ok(input, 'New branch input should render');
+    input.value = '-invalid..name';
+
+    const submitBtn = container.querySelector('[data-cl-action="scm-create-branch-submit"]');
+    assert.ok(submitBtn, 'Create branch submit button should exist');
+    submitBtn.click();
+
+    const errEl = container.querySelector('#cl-scm-new-branch-error');
+    assert.ok(errEl, 'Inline branch validation error should render below input');
+    assert.ok(errEl.textContent.includes('Invalid branch name'), 'Inline error should explain invalid branch name');
+
+    const errorToasts = container.querySelectorAll('.codelab-toast--error');
+    assert.ok(errorToasts.length >= 1, 'An error toast should be shown for invalid branch name');
+
+    // Also verify Enter key validation for empty name
+    const inputAfter = container.querySelector('#cl-scm-new-branch-input');
+    inputAfter.value = '   ';
+    inputAfter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const emptyErrEl = container.querySelector('#cl-scm-new-branch-error');
+    assert.ok(emptyErrEl && emptyErrEl.textContent.includes('cannot be empty'), 'Enter with empty name should show inline validation error');
+  });
+
+  await registerTest('tier4', 'T4.SCM.4', 'SCM Commit Errors: Surfaces error toast when commitChanges throws', () => {
+    const { container, workbench } = createTestLab({
+      files: { 'index.js': 'console.log(1);\n' },
+      entry: 'index.js'
+    });
+
+    workbench._initGitRepoInScm();
+    // Nothing is staged, so scmMod.commitChanges will throw
+    const res = workbench.commitGitChanges('feat: should fail with nothing staged');
+    assert.equal(res, null, 'Commit with nothing staged should return null');
+
+    const errorToasts = container.querySelectorAll('.codelab-toast--error');
+    assert.ok(errorToasts.length >= 1, 'Failed commit should display an error toast');
+    const lastToastText = errorToasts[errorToasts.length - 1].textContent || '';
+    assert.ok(lastToastText.includes('Commit failed'), 'Error toast should indicate commit failure');
+  });
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────

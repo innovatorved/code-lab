@@ -332,6 +332,7 @@ export interface GitCommitRecord {
 export interface GitBranchTip {
   headCommit: string;
   headFiles: Record<string, string>;
+  headSnapshot?: Record<string, string>;
   commits: GitCommitRecord[];
 }
 
@@ -1976,7 +1977,9 @@ export function checkoutBranch(
 
   const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
   const tip = gs.branchHeads?.[trimmed];
-  const nextHead = tip ? cleanFileMap(tip.headFiles, repoRoot) : { ...prevHead };
+  const nextHead = tip
+    ? cleanFileMap(tip.headFiles ?? tip.headSnapshot ?? {}, repoRoot)
+    : { ...prevHead };
   const stagedMap = ensureStagedMap(gs);
 
   // Sync clean tracked files in working tree to target branch's headFiles
@@ -2306,7 +2309,7 @@ export function mergeBranch(
   // Fast-forward if sourceBranch contains our HEAD
   const srcHasOurs = !gs.headCommit || srcTip.commits.some((c) => c.hash === gs.headCommit);
   if (srcHasOurs) {
-    const nextHead = cleanFileMap(srcTip.headFiles, repoRoot);
+    const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
       if (!Object.prototype.hasOwnProperty.call(nextHead, rel)) {
@@ -2336,7 +2339,7 @@ export function mergeBranch(
   const baseCommit = srcTip.commits.find((c) => ourHashes.has(c.hash));
   const baseFiles = baseCommit?.files ? cleanFileMap(baseCommit.files, repoRoot) : {};
   const ourFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
-  const theirFiles = cleanFileMap(srcTip.headFiles, repoRoot);
+  const theirFiles = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
 
   const allPaths = new Set([
     ...Object.keys(baseFiles),
