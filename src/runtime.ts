@@ -1054,8 +1054,9 @@ function __initVirtualRuntime(rootScope) {
   // 5. VIRTUAL IN-MEMORY POSIX FILESYSTEM (node:fs)
   // =========================================================================
   function createVirtualFs(initialFiles = {}, vfsOptions = {}) {
-    const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
+    const dirs = new Set();
     const files = new Map();       // normalizedPath -> { data: Uint8Array, mtimeMs, ctimeMs, ino }
+    const childrenByDir = new Map(); // normalizedDirPath -> Set<directChildName>
     const deletedInspectorCache = new Map(); // normalizedPath -> { data: Uint8Array, mtimeMs, deletedAtMs }
     const MAX_DELETED_CACHE_ENTRIES = 50;
     const MAX_DELETED_CACHE_FILE_BYTES = 65536;
@@ -1066,6 +1067,61 @@ function __initVirtualRuntime(rootScope) {
     let nextFd = 10;
     let nextIno = 100;
     let mkdtempCounter = 1;
+
+    function isProtectedDir(dirPath) {
+      return dirPath === '/' || dirPath === '/tmp' || dirPath === '/workspace';
+    }
+
+    function indexChild(np) {
+      if (np === '/') return;
+      const idx = np.lastIndexOf('/');
+      const parent = idx <= 0 ? '/' : np.slice(0, idx);
+      const name = np.slice(idx + 1);
+      if (!name) return;
+      let set = childrenByDir.get(parent);
+      if (!set) {
+        set = new Set();
+        childrenByDir.set(parent, set);
+      }
+      set.add(name);
+    }
+
+    function unindexChild(np) {
+      if (np === '/') return;
+      const idx = np.lastIndexOf('/');
+      const parent = idx <= 0 ? '/' : np.slice(0, idx);
+      const name = np.slice(idx + 1);
+      const set = childrenByDir.get(parent);
+      if (set) set.delete(name);
+    }
+
+    function addDir(dirPath) {
+      dirs.add(dirPath);
+      if (!childrenByDir.has(dirPath)) {
+        childrenByDir.set(dirPath, new Set());
+      }
+      indexChild(dirPath);
+    }
+
+    function deleteDir(dirPath) {
+      dirs.delete(dirPath);
+      childrenByDir.delete(dirPath);
+      if (!files.has(dirPath)) unindexChild(dirPath);
+    }
+
+    function setFile(filePath, inode) {
+      files.set(filePath, inode);
+      indexChild(filePath);
+    }
+
+    function deleteFile(filePath) {
+      files.delete(filePath);
+      if (!dirs.has(filePath)) unindexChild(filePath);
+    }
+
+    for (const defaultDir of ['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']) {
+      addDir(defaultDir);
+    }
 
     function recordDeletedForInspector(p, data, mtimeMs) {
       if (!data || data.byteLength <= 0 || data.byteLength > MAX_DELETED_CACHE_FILE_BYTES) return;
@@ -1104,7 +1160,7 @@ function __initVirtualRuntime(rootScope) {
       let cur = '';
       for (let i = 0; i < parts.length - 1; i++) {
         cur += '/' + parts[i];
-        dirs.add(cur);
+        addDir(cur);
       }
     }
 
@@ -1146,7 +1202,7 @@ function __initVirtualRuntime(rootScope) {
       }
       ensureParentDirs(fullPath);
       const bytes = typeof content === 'string' ? utf8Encode(content) : new Uint8Array(content);
-      files.set(fullPath, {
+      setFile(fullPath, {
         data: bytes,
         mtimeMs: Date.now(),
         ctimeMs: Date.now(),
@@ -1185,7 +1241,7 @@ function __initVirtualRuntime(rootScope) {
           if (!recursive) throw fsError('ENOENT', 'mkdir', p, 'no such file or directory');
           ensureParentDirs(np + '/placeholder');
         }
-        dirs.add(np);
+        addDir(np);
         return np;
       },
 
@@ -1194,7 +1250,7 @@ function __initVirtualRuntime(rootScope) {
         const id = String(mkdtempCounter++).padStart(4, '0') + Math.random().toString(36).slice(2, 4);
         const dirPath = normPath(`${prefix}${id}`);
         ensureParentDirs(dirPath + '/placeholder');
-        dirs.add(dirPath);
+        addDir(dirPath);
         return dirPath;
       },
 
@@ -1204,25 +1260,12 @@ function __initVirtualRuntime(rootScope) {
           if (files.has(np)) throw fsError('ENOTDIR', 'scandir', p, 'not a directory');
           throw fsError('ENOENT', 'scandir', p, 'no such file or directory');
         }
-        const prefix = np === '/' ? '/' : np + '/';
-        const children = new Map(); // name -> isDir
-        for (const d of dirs) {
-          if (d !== np && d.startsWith(prefix)) {
-            const rest = d.slice(prefix.length);
-            const first = rest.split('/')[0];
-            if (first) children.set(first, true);
-          }
-        }
-        for (const f of files.keys()) {
-          if (f.startsWith(prefix)) {
-            const rest = f.slice(prefix.length);
-            if (!rest.includes('/')) children.set(rest, false);
-          }
-        }
-        const names = Array.from(children.keys()).sort();
+        const childSet = childrenByDir.get(np);
+        const names = childSet ? Array.from(childSet).sort() : [];
         if (opts && typeof opts === 'object' && opts.withFileTypes) {
+          const prefix = np === '/' ? '/' : np + '/';
           return names.map((name) => {
-            const isDir = children.get(name);
+            const isDir = dirs.has(prefix + name);
             return {
               name,
               isFile: () => !isDir,
@@ -1276,7 +1319,7 @@ function __initVirtualRuntime(rootScope) {
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
           if (!inode) {
             inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
-            files.set(np, inode);
+            setFile(np, inode);
           } else {
             inode.data = new Uint8Array(0);
             inode.mtimeMs = Date.now();
@@ -1286,7 +1329,7 @@ function __initVirtualRuntime(rootScope) {
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
           if (!inode) {
             inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
-            files.set(np, inode);
+            setFile(np, inode);
           }
         }
 
@@ -1417,7 +1460,7 @@ function __initVirtualRuntime(rootScope) {
             ? (0o100000 | (Number(opts.mode) & 0o777))
             : 0o100644;
           inode = { data: bytes, mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: modeVal };
-          files.set(np, inode);
+          setFile(np, inode);
         } else {
           inode.data = bytes;
           inode.mtimeMs = Date.now();
@@ -1477,43 +1520,47 @@ function __initVirtualRuntime(rootScope) {
         const dst = normPath(newP);
         if (dirs.has(src)) {
           if (src === dst) return;
-          if (dst.startsWith(src + '/')) {
+          const srcPrefix = src === '/' ? '/' : src + '/';
+          if (dst.startsWith(srcPrefix)) {
             throw fsError('EINVAL', 'rename', oldP, 'cannot move an ancestor to child');
           }
           if (files.has(dst)) {
             throw fsError('ENOTDIR', 'rename', newP, 'not a directory');
           }
           if (dirs.has(dst)) {
-            const hasChildren = Array.from(dirs).some(d => d !== dst && d.startsWith(dst + '/')) ||
-              Array.from(files.keys()).some(f => f.startsWith(dst + '/'));
-            if (hasChildren) {
+            const dstChildren = childrenByDir.get(dst);
+            if (dstChildren && dstChildren.size > 0) {
               throw fsError('ENOTEMPTY', 'rename', newP, 'directory not empty');
             }
-            dirs.delete(dst);
+            if (!isProtectedDir(dst)) deleteDir(dst);
           }
           ensureParentDirs(dst);
-          dirs.delete(src);
-          dirs.add(dst);
 
-          const srcPrefix = src + '/';
-          const dstPrefix = dst + '/';
+          const dstPrefix = dst === '/' ? '/' : dst + '/';
           const dirsToRename = [];
           for (const d of dirs) {
-            if (d.startsWith(srcPrefix)) dirsToRename.push(d);
+            if (d !== src && d.startsWith(srcPrefix)) dirsToRename.push(d);
           }
-          for (const d of dirsToRename) {
-            dirs.delete(d);
-            dirs.add(dstPrefix + d.slice(srcPrefix.length));
-          }
-
           const filesToRename = [];
           for (const [p, fileNode] of files.entries()) {
             if (p.startsWith(srcPrefix)) filesToRename.push([p, fileNode]);
           }
+
+          for (const [p] of filesToRename) {
+            deleteFile(p);
+          }
+          for (const d of dirsToRename) {
+            if (!isProtectedDir(d)) deleteDir(d);
+          }
+          if (!isProtectedDir(src)) deleteDir(src);
+
+          addDir(dst);
+          for (const d of dirsToRename) {
+            addDir(dstPrefix + d.slice(srcPrefix.length));
+          }
           for (const [p, fileNode] of filesToRename) {
-            files.delete(p);
             const newPath = dstPrefix + p.slice(srcPrefix.length);
-            files.set(newPath, fileNode);
+            setFile(newPath, fileNode);
             for (const fdEntry of fdTable.values()) {
               if (fdEntry.path === p) fdEntry.path = newPath;
             }
@@ -1523,9 +1570,10 @@ function __initVirtualRuntime(rootScope) {
 
         const inode = files.get(src);
         if (!inode) throw fsError('ENOENT', 'rename', oldP, 'no such file or directory');
+        if (src === dst) return;
         ensureParentDirs(dst);
-        files.set(dst, inode);
-        files.delete(src);
+        deleteFile(src);
+        setFile(dst, inode);
         for (const fdEntry of fdTable.values()) {
           if (fdEntry.path === src) fdEntry.path = dst;
         }
@@ -1538,7 +1586,7 @@ function __initVirtualRuntime(rootScope) {
         const inode = files.get(np);
         if (!inode) throw fsError('ENOENT', 'unlink', p, 'no such file or directory');
         recordDeletedForInspector(np, inode.data, inode.mtimeMs);
-        files.delete(np);
+        deleteFile(np);
       },
 
       rmSync(p, opts = {}) {
@@ -1550,18 +1598,22 @@ function __initVirtualRuntime(rootScope) {
           return;
         }
         if (dirs.has(np)) {
+          const children = childrenByDir.get(np);
+          if (!recursive && children && children.size > 0) {
+            throw fsError('ENOTEMPTY', 'rm', p, 'directory not empty');
+          }
           const prefix = np === '/' ? '/' : np + '/';
           for (const [fPath, inode] of Array.from(files.entries())) {
             if (fPath.startsWith(prefix)) {
               if (!recursive) throw fsError('ENOTEMPTY', 'rm', p, 'directory not empty');
               recordDeletedForInspector(fPath, inode.data, inode.mtimeMs);
-              files.delete(fPath);
+              deleteFile(fPath);
             }
           }
           for (const dPath of Array.from(dirs)) {
             if (dPath === np || dPath.startsWith(prefix)) {
-              if (dPath !== '/' && dPath !== '/tmp' && dPath !== '/workspace') {
-                dirs.delete(dPath);
+              if (!isProtectedDir(dPath)) {
+                deleteDir(dPath);
               }
             }
           }
