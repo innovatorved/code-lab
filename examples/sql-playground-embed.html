@@ -4,11 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CodeLab — Lightweight SQL Playground Embed</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab-sql.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab-sql.css"
+    />
     <style>
-      body { font-family: system-ui, sans-serif; margin: 24px auto; max-width: 860px; padding: 0 16px; }
-      #sql-editor { min-height: 240px; }
-      .sql-result-pre { margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 24px auto;
+        max-width: 860px;
+        padding: 0 16px;
+      }
+      #sql-editor {
+        min-height: 240px;
+      }
+      .sql-result-pre {
+        margin: 0;
+        white-space: pre-wrap;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+      }
     </style>
   </head>
   <body>
@@ -20,7 +35,8 @@
       const editor = window.CodeLabSql.createSqlEditor(document.getElementById('sql-editor'), {
         mode: 'playground',
         dialect: 'postgres',
-        value: 'SELECT id, email, plan\nFROM users\nWHERE active = true\nORDER BY id DESC\nLIMIT 10;\n',
+        value:
+          'SELECT id, email, plan\nFROM users\nWHERE active = true\nORDER BY id DESC\nLIMIT 10;\n',
         async onRun({ effectiveSql, dialect }) {
           if (!editor.slots.results) return;
           const pre = document.createElement('pre');

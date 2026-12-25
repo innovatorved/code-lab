@@ -29,7 +29,10 @@ export interface LanguageContribution {
   readonly id: string;
   readonly extensions: readonly string[];
   readonly aliases?: readonly string[];
-  readonly runFile?: (filePath: string, source: string) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+  readonly runFile?: (
+    filePath: string,
+    source: string
+  ) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
 }
 
 export interface PluginContributions {
@@ -119,7 +122,10 @@ export class PluginRegistry implements IPluginRegistry {
 
   public registerPlugin(manifest: CodeLabPluginManifest): IDisposable {
     if (!manifest.id || !manifest.name) {
-      throw new CodeLabError('ERR_PLUGIN_INVALID', 'Plugin manifest requires non-empty id and name');
+      throw new CodeLabError(
+        'ERR_PLUGIN_INVALID',
+        'Plugin manifest requires non-empty id and name'
+      );
     }
     if (this.records.has(manifest.id)) {
       void this.deactivatePlugin(manifest.id);

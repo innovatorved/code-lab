@@ -96,10 +96,7 @@ test('Cloud IDE and standalone examples match package.json version', () => {
     read('examples/cloud-ide/src/pages/index.astro').includes(tag),
     `examples/cloud-ide/src/pages/index.astro is missing ${tag}`
   );
-  assert.ok(
-    read('examples/index.html').includes(tag),
-    `examples/index.html is missing ${tag}`
-  );
+  assert.ok(read('examples/index.html').includes(tag), `examples/index.html is missing ${tag}`);
 });
 
 test('no stale library versions remain in shipped source or docs', () => {
@@ -135,12 +132,12 @@ test('README and ARCHITECTURE capability counts match code', () => {
   assert.ok(builtinBlock, 'src/runtime.ts must declare const builtinModules = { ... }');
   const rawKeys = [
     ...builtinBlock[1].matchAll(/^\s{6}(?:['"]([^'"]+)['"]|([a-zA-Z0-9_]+))\s*:/gm)
-  ].map(m => m[1] || m[2]);
+  ].map((m) => m[1] || m[2]);
   const canonicalAll = new Set([
-    ...rawKeys.map(k => (k.startsWith('node:') ? k.slice(5) : k)),
+    ...rawKeys.map((k) => (k.startsWith('node:') ? k.slice(5) : k)),
     'module'
   ]);
-  const nodeBuiltinCount = [...canonicalAll].filter(k => !k.startsWith('bun')).length;
+  const nodeBuiltinCount = [...canonicalAll].filter((k) => !k.startsWith('bun')).length;
 
   const runAllSrc = read('tests/run-all.js');
   const suiteCount = [...runAllSrc.matchAll(/'(tests\/[^']+\.js)'/g)].length;
@@ -180,12 +177,7 @@ test('README and ARCHITECTURE capability counts match code', () => {
 });
 
 test('repository governance files exist and are non-empty', () => {
-  for (const rel of [
-    'SECURITY.md',
-    'CHANGELOG.md',
-    'CONTRIBUTING.md',
-    '.github/dependabot.yml'
-  ]) {
+  for (const rel of ['SECURITY.md', 'CHANGELOG.md', 'CONTRIBUTING.md', '.github/dependabot.yml']) {
     const full = path.join(ROOT, rel);
     assert.ok(fs.existsSync(full), `missing ${rel}`);
     assert.ok(fs.statSync(full).size > 50, `${rel} is unexpectedly empty`);

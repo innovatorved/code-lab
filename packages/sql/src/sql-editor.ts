@@ -16,10 +16,11 @@ import type {
 
 let instanceSeq = 0;
 
-const AUTO_INDENT_CLAUSES = /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
+const AUTO_INDENT_CLAUSES =
+  /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
 const PAIR_MAP: Readonly<Record<string, string>> = {
   '(': ')',
-  '\'': '\'',
+  "'": "'",
   '"': '"'
 };
 
@@ -46,7 +47,8 @@ export function createSqlEditor(
     throw new Error('createSqlEditor requires a valid container element');
   }
 
-  const ownerDoc = containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  const ownerDoc =
+    containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
   ensureSqlStylesInjected(ownerDoc);
 
   const uid = `cl-sql-${++instanceSeq}`;
@@ -68,7 +70,7 @@ export function createSqlEditor(
 
   const minLines = Math.max(1, options.minLines ?? (mode === 'playground' ? 10 : 3));
   const maxLines = Math.max(minLines, options.maxLines ?? (mode === 'playground' ? 28 : 16));
-  const showToolbar = options.showToolbar ?? (mode === 'playground');
+  const showToolbar = options.showToolbar ?? mode === 'playground';
 
   const docFactory = ownerDoc ?? document;
   const rootEl = docFactory.createElement('div');
@@ -346,7 +348,9 @@ export function createSqlEditor(
         const selected = idx === activeCompletionIdx ? 'true' : 'false';
         const badges: string[] = [];
         if (item.secondaryBadge) {
-          badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`);
+          badges.push(
+            `<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`
+          );
         }
         if (item.badge) {
           badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.badge)}</span>`);
@@ -626,7 +630,8 @@ export function createSqlEditor(
       if (end > start) {
         event.preventDefault();
         const selected = currentValue.slice(start, end);
-        currentValue = currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
+        currentValue =
+          currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
         textareaEl.value = currentValue;
         textareaEl.selectionStart = start + 1;
         textareaEl.selectionEnd = end + 1;
@@ -635,7 +640,7 @@ export function createSqlEditor(
         return;
       }
       // Skip over closing quote/paren if already right ahead
-      if ((openChar === '\'' || openChar === '"') && currentValue[start] === closeChar) {
+      if ((openChar === "'" || openChar === '"') && currentValue[start] === closeChar) {
         event.preventDefault();
         textareaEl.selectionStart = start + 1;
         textareaEl.selectionEnd = start + 1;
@@ -644,7 +649,8 @@ export function createSqlEditor(
       const nextCh = currentValue[start] ?? '';
       if (!nextCh || /[\s),;]/.test(nextCh)) {
         event.preventDefault();
-        currentValue = currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
+        currentValue =
+          currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
         textareaEl.value = currentValue;
         textareaEl.selectionStart = start + 1;
         textareaEl.selectionEnd = start + 1;

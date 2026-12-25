@@ -116,7 +116,8 @@ const ALLOWED_KEYWORDS: ReadonlyArray<string> = [
  * `*`, `https:` and friends would silently disable the allowlist, and a `;`
  * would inject an extra directive. Only concrete sources survive.
  */
-const SOURCE_PATTERN = /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
+const SOURCE_PATTERN =
+  /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
 
 function isSafeSource(source: string): boolean {
   return ALLOWED_KEYWORDS.indexOf(source) !== -1 || SOURCE_PATTERN.test(source);
@@ -160,9 +161,10 @@ export function normalizePreviewCspConfig(raw: unknown): NormalizedPreviewCsp {
   // normalized shape (`{ mode, allow: { scriptSrc } }`) so callers can pass a
   // stored `previewCsp` value straight back in.
   const nested = (input as { allow?: unknown }).allow;
-  const sources = (nested && typeof nested === 'object' && !Array.isArray(nested))
-    ? nested as PreviewCspSources
-    : input;
+  const sources =
+    nested && typeof nested === 'object' && !Array.isArray(nested)
+      ? (nested as PreviewCspSources)
+      : input;
   const allow: PreviewCspSources = {};
   for (const key of SOURCE_KEYS) {
     const list = cleanSources(sources[key]);
@@ -171,7 +173,11 @@ export function normalizePreviewCspConfig(raw: unknown): NormalizedPreviewCsp {
   return { mode: normalizeMode(input.mode), allow };
 }
 
-function sourcesFor(mode: PreviewCspMode, allow: PreviewCspSources, key: keyof PreviewCspSources): string[] {
+function sourcesFor(
+  mode: PreviewCspMode,
+  allow: PreviewCspSources,
+  key: keyof PreviewCspSources
+): string[] {
   const preset = mode === 'custom' ? {} : PRESETS[mode];
   // Clean here too: buildPreviewPolicy is public and must not splice unvalidated
   // strings into the policy even when the caller skipped normalization.
@@ -200,9 +206,14 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
   // buildHtmlPreviewResponse in src/shell.ts). Without it, any project with
   // local ES modules fails to boot. `'unsafe-inline'` already allows inline
   // script, so this does not widen the practical attack surface.
-  const script = (): string[] => [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(sourcesFor(mode, allow, 'scriptSrc'));
-  const style = (): string[] => [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
-  const withData = (key: keyof PreviewCspSources): string[] => [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
+  const script = (): string[] =>
+    [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(
+      sourcesFor(mode, allow, 'scriptSrc')
+    );
+  const style = (): string[] =>
+    [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
+  const withData = (key: keyof PreviewCspSources): string[] =>
+    [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
 
   return [
     directive('default-src', [self, 'data:', 'blob:']),
@@ -217,12 +228,16 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
     directive('worker-src', [self, 'blob:'].concat(sourcesFor(mode, allow, 'workerSrc'))),
     directive('frame-src', withData('frameSrc')),
     directive('form-action', [self]),
-    directive('frame-ancestors', (() => {
-      const rawFa = typeof options.frameAncestors === 'string' ? options.frameAncestors.trim() : '';
-      if (!rawFa) return ["'self'"];
-      const tokens = cleanSources(rawFa.split(/\s+/));
-      return tokens.length > 0 ? tokens : ["'self'"];
-    })())
+    directive(
+      'frame-ancestors',
+      (() => {
+        const rawFa =
+          typeof options.frameAncestors === 'string' ? options.frameAncestors.trim() : '';
+        if (!rawFa) return ["'self'"];
+        const tokens = cleanSources(rawFa.split(/\s+/));
+        return tokens.length > 0 ? tokens : ["'self'"];
+      })()
+    )
   ].join('; ');
 }
 
@@ -235,7 +250,9 @@ export function describePreviewNetwork(config: unknown): string[] {
   if (normalized.mode === 'strict') return [];
   const preset = normalized.mode === 'custom' ? {} : PRESETS[normalized.mode];
   const hosts: string[] = [];
-  for (const key of ['scriptSrc', 'connectSrc', 'imgSrc', 'styleSrc', 'fontSrc'] as Array<keyof PreviewCspSources>) {
+  for (const key of ['scriptSrc', 'connectSrc', 'imgSrc', 'styleSrc', 'fontSrc'] as Array<
+    keyof PreviewCspSources
+  >) {
     for (const source of unique(preset[key], normalized.allow[key])) {
       if (!/^https?:\/\//i.test(source)) continue;
       let host: string;

@@ -60,17 +60,19 @@ async function runTests() {
     assert.equal(res.stdout.trim(), '100 200 201 BAD_REQ OK');
   });
 
-  await check('TS: Multi-line import type / export type, satisfies, and complex as { ... } casts', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'index.ts',
-      files: {
-        'types.ts': `
+  await check(
+    'TS: Multi-line import type / export type, satisfies, and complex as { ... } casts',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'index.ts',
+        files: {
+          'types.ts': `
           export interface Config {
             host: string;
             port: number;
           }
         `,
-        'index.ts': `
+          'index.ts': `
           import type {
             Config
           } from './types';
@@ -83,11 +85,12 @@ async function runTests() {
           const list = [1, 2, 3] as Array<{ id: number } | number>;
           console.log(cfg.host + ':' + cfg.port + ':' + list.length);
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    assert.equal(res.stdout.trim(), 'localhost:3000:3');
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(res.stdout.trim(), 'localhost:3000:3');
+    }
+  );
 
   await check('TS: Derived class constructor parameter properties after super(...)', async () => {
     const res = await runtime.executeInVirtualRuntime({
@@ -135,15 +138,17 @@ async function runTests() {
     assert.equal(res.stdout.trim(), 'alpha beta');
   });
 
-  await check('TS: ESM export *, export * as ns, and export default class + named export interop', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'main.ts',
-      files: {
-        'math.ts': `
+  await check(
+    'TS: ESM export *, export * as ns, and export default class + named export interop',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'main.ts',
+        files: {
+          'math.ts': `
           export const PI = 3.14;
           export function double(x: number): number { return x * 2; }
         `,
-        'logger.ts': `
+          'logger.ts': `
           export default class Logger {
             constructor(public prefix: string) {}
             format(msg: string) { return \`[\${this.prefix}] \${msg}\`; }
@@ -153,29 +158,32 @@ async function runTests() {
             return new Logger(DEFAULT_PREFIX);
           }
         `,
-        'barrel.ts': `
+          'barrel.ts': `
           export * from './math';
           export * as mathNs from './math';
         `,
-        'main.ts': `
+          'main.ts': `
           import Logger, { DEFAULT_PREFIX, makeDefaultLogger } from './logger';
           import { PI, double, mathNs } from './barrel';
           const l1 = new Logger(DEFAULT_PREFIX);
           const l2 = makeDefaultLogger();
           console.log(l1.format('hi'), l2.format('ok'), PI, double(7), mathNs.double(3));
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    assert.equal(res.stdout.trim(), '[APP] hi [APP] ok 3.14 14 6');
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(res.stdout.trim(), '[APP] hi [APP] ok 3.14 14 6');
+    }
+  );
 
   // 2. Virtual FS: fs/promises, async callback methods, streams, FileHandle
-  await check('VFS: fs/promises (writeFile, readFile, mkdir, readdir, stat, copyFile, open FileHandle)', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      files: {
-        'index.js': `
+  await check(
+    'VFS: fs/promises (writeFile, readFile, mkdir, readdir, stat, copyFile, open FileHandle)',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        files: {
+          'index.js': `
           const fsp = require('node:fs/promises');
           const fs = require('node:fs');
 
@@ -203,11 +211,12 @@ async function runTests() {
           }
           main();
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    assert.equal(res.stdout.trim(), 'Hello Async FS! | HandleContent | Hello Async FS!');
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(res.stdout.trim(), 'Hello Async FS! | HandleContent | Hello Async FS!');
+    }
+  );
 
   // 3. Virtual Net: In-memory TCP loopback server & client
   await check('Net: In-memory loopback TCP Server and Socket bidirectional streaming', async () => {
@@ -249,15 +258,20 @@ async function runTests() {
     });
     assert.equal(res.ok, true, res.stderr);
     assert.equal(res.stdout.trim(), 'TCP_RESULT=ECHO:PING-TCP');
-    assert.equal(res.httpTrace.some((t) => t.protocol === 'TCP'), true);
+    assert.equal(
+      res.httpTrace.some((t) => t.protocol === 'TCP'),
+      true
+    );
   });
 
   // 4. StringDecoder, DNS, URL.resolve, Util.isDeepStrictEqual, PerfHooks
-  await check('Built-ins: string_decoder, dns/promises, url.resolve, util.isDeepStrictEqual, perf_hooks', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      files: {
-        'index.js': `
+  await check(
+    'Built-ins: string_decoder, dns/promises, url.resolve, util.isDeepStrictEqual, perf_hooks',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        files: {
+          'index.js': `
           const { StringDecoder } = require('node:string_decoder');
           const dns = require('node:dns');
           const dnsPromises = require('node:dns/promises');
@@ -306,29 +320,32 @@ async function runTests() {
           }
           main();
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    const data = JSON.parse(res.stdout.trim());
-    assert.equal(data.euro, '€');
-    assert.equal(data.ip, '127.0.0.1');
-    assert.equal(data.v4, '93.184.216.34');
-    assert.equal(data.resolvedUrl, 'https://example.com/other/file.js');
-    assert.equal(data.eq1, true);
-    assert.equal(data.eq2, false);
-    assert.deepEqual(data.observed, ['start-work', 'end-work', 'work-duration']);
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      const data = JSON.parse(res.stdout.trim());
+      assert.equal(data.euro, '€');
+      assert.equal(data.ip, '127.0.0.1');
+      assert.equal(data.v4, '93.184.216.34');
+      assert.equal(data.resolvedUrl, 'https://example.com/other/file.js');
+      assert.equal(data.eq1, true);
+      assert.equal(data.eq2, false);
+      assert.deepEqual(data.observed, ['start-work', 'end-work', 'work-duration']);
+    }
+  );
 
   // 5. Child Process & Process EventEmitter
-  await check('ChildProcess & Process: execSync / exec running node scripts in VFS + process EventEmitter', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      files: {
-        'worker-script.ts': `
+  await check(
+    'ChildProcess & Process: execSync / exec running node scripts in VFS + process EventEmitter',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        files: {
+          'worker-script.ts': `
           const arg: string = process.argv[2] || 'default';
           console.log('WORKER_RAN:' + arg.toUpperCase());
         `,
-        'index.js': `
+          'index.js': `
           const cp = require('node:child_process');
           const util = require('node:util');
           const execAsync = util.promisify(cp.exec);
@@ -345,44 +362,47 @@ async function runTests() {
           }
           main();
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    const lines = res.stdout.trim().split('\n');
-    assert.equal(lines[0], 'GOT_WARN:custom-warning');
-    assert.equal(lines[1], 'WORKER_RAN:HELLO|async-shell-ok|pid=1000');
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      const lines = res.stdout.trim().split('\n');
+      assert.equal(lines[0], 'GOT_WARN:custom-warning');
+      assert.equal(lines[1], 'WORKER_RAN:HELLO|async-shell-ok|pid=1000');
+    }
+  );
 
   // 6. NPM / node_modules & package.json exports resolution + options.packages injection
-  await check('Module Resolution: node_modules package.json exports/subpaths and options.packages injection', async () => {
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'src/app.ts',
-      packages: {
-        'virtual-lodash': {
-          chunk(arr, size) {
-            const out = [];
-            for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-            return out;
-          }
+  await check(
+    'Module Resolution: node_modules package.json exports/subpaths and options.packages injection',
+    async () => {
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'src/app.ts',
+        packages: {
+          'virtual-lodash': {
+            chunk(arr, size) {
+              const out = [];
+              for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+              return out;
+            }
+          },
+          'virtual-str-pkg': `module.exports = { greet: (n) => 'Hi ' + n };`
         },
-        'virtual-str-pkg': `module.exports = { greet: (n) => 'Hi ' + n };`
-      },
-      files: {
-        'node_modules/@acme/toolkit/package.json': JSON.stringify({
-          name: '@acme/toolkit',
-          version: '1.0.0',
-          exports: {
-            '.': { require: './dist/index.js', default: './dist/index.js' },
-            './math': './dist/math.ts'
-          }
-        }),
-        'node_modules/@acme/toolkit/dist/index.js': `
+        files: {
+          'node_modules/@acme/toolkit/package.json': JSON.stringify({
+            name: '@acme/toolkit',
+            version: '1.0.0',
+            exports: {
+              '.': { require: './dist/index.js', default: './dist/index.js' },
+              './math': './dist/math.ts'
+            }
+          }),
+          'node_modules/@acme/toolkit/dist/index.js': `
           module.exports = { name: 'acme-toolkit' };
         `,
-        'node_modules/@acme/toolkit/dist/math.ts': `
+          'node_modules/@acme/toolkit/dist/math.ts': `
           export function cube(n: number): number { return n * n * n; }
         `,
-        'src/app.ts': `
+          'src/app.ts': `
           import toolkit from '@acme/toolkit';
           import { cube } from '@acme/toolkit/math';
           const _ = require('virtual-lodash');
@@ -390,20 +410,25 @@ async function runTests() {
 
           console.log(toolkit.name, cube(3), JSON.stringify(_.chunk([1, 2, 3, 4], 2)), strPkg.greet('Coder'));
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    assert.equal(res.stdout.trim(), 'acme-toolkit 27 [[1,2],[3,4]] Hi Coder');
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(res.stdout.trim(), 'acme-toolkit 27 [[1,2],[3,4]] Hi Coder');
+    }
+  );
 
   // 7. Full Node.js console.* methods (table, dir, time/timeLog/timeEnd, count/countReset, assert, group/groupEnd, trace, printf specifiers)
-  await check('Console: table, dir, time/timeLog/timeEnd, count/countReset, assert, group/groupEnd, trace, printf %s/%d/%j', async () => {
-    let cleared = false;
-    const res = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      onConsoleClear: () => { cleared = true; },
-      files: {
-        'index.js': `
+  await check(
+    'Console: table, dir, time/timeLog/timeEnd, count/countReset, assert, group/groupEnd, trace, printf %s/%d/%j',
+    async () => {
+      let cleared = false;
+      const res = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        onConsoleClear: () => {
+          cleared = true;
+        },
+        files: {
+          'index.js': `
           console.log('printf: %s=%d %j %%', 'answer', 42, { ok: true });
           console.dir({ nested: { a: [1, 2] } }, { depth: 2 });
           console.table([
@@ -433,253 +458,300 @@ async function runTests() {
           console.trace('trace-marker');
           console.clear();
         `
-      }
-    });
-    assert.equal(res.ok, true, res.stderr);
-    assert.equal(cleared, true);
-    assert.match(res.stdout, /printf: answer=42 \{"ok":true\} %/);
-    assert.match(res.stdout, /nested: \{ a: \[ 1, 2 \] \}/);
-    assert.match(res.stdout, /\(index\)/);
-    assert.match(res.stdout, /'auth'/);
-    assert.match(res.stdout, /1200/);
-    assert.match(res.stdout, /req: 1\nreq: 2\nreq: 1/);
-    assert.match(res.stdout, /db-query: \d+\.\d+ms step1/);
-    assert.match(res.stdout, /db-query: \d+\.\d+ms/);
-    assert.match(res.stdout, /OuterGroup\n  inside-outer\n  InnerGroup\n    inside-inner/);
-    assert.match(res.stderr, /Warning: No such label 'missing-label' for console\.timeEnd\(\)/);
-    assert.match(res.stderr, /Assertion failed: expected status to be 200/);
-    assert.match(res.stderr, /Trace: trace-marker/);
-    assert.equal(res.stderr.includes('should not print'), false);
-  });
+        }
+      });
+      assert.equal(res.ok, true, res.stderr);
+      assert.equal(cleared, true);
+      assert.match(res.stdout, /printf: answer=42 \{"ok":true\} %/);
+      assert.match(res.stdout, /nested: \{ a: \[ 1, 2 \] \}/);
+      assert.match(res.stdout, /\(index\)/);
+      assert.match(res.stdout, /'auth'/);
+      assert.match(res.stdout, /1200/);
+      assert.match(res.stdout, /req: 1\nreq: 2\nreq: 1/);
+      assert.match(res.stdout, /db-query: \d+\.\d+ms step1/);
+      assert.match(res.stdout, /db-query: \d+\.\d+ms/);
+      assert.match(res.stdout, /OuterGroup\n  inside-outer\n  InnerGroup\n    inside-inner/);
+      assert.match(res.stderr, /Warning: No such label 'missing-label' for console\.timeEnd\(\)/);
+      assert.match(res.stderr, /Assertion failed: expected status to be 200/);
+      assert.match(res.stderr, /Trace: trace-marker/);
+      assert.equal(res.stderr.includes('should not print'), false);
+    }
+  );
 
   // 8. Output Flood Circuit Breaker (maxOutputBytes and maxConsoleCalls + child_process protection)
-  await check('Flood Protection: maxOutputBytes and maxConsoleCalls truncate runaway stdout/stderr and subcommands safely', async () => {
-    const byteCapRes = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      maxOutputBytes: 512,
-      files: {
-        'index.js': `
+  await check(
+    'Flood Protection: maxOutputBytes and maxConsoleCalls truncate runaway stdout/stderr and subcommands safely',
+    async () => {
+      const byteCapRes = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        maxOutputBytes: 512,
+        files: {
+          'index.js': `
           for (let i = 0; i < 200; i++) {
             console.log('LINE_' + i + '_' + 'X'.repeat(40));
           }
         `
-      }
-    });
-    assert.equal(byteCapRes.ok, true);
-    assert.match(byteCapRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
-    assert.equal(byteCapRes.stdout.length <= 600, true);
+        }
+      });
+      assert.equal(byteCapRes.ok, true);
+      assert.match(byteCapRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
+      assert.equal(byteCapRes.stdout.length <= 600, true);
 
-    const callCapRes = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      maxConsoleCalls: 25,
-      files: {
-        'index.js': `
+      const callCapRes = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        maxConsoleCalls: 25,
+        files: {
+          'index.js': `
           for (let i = 0; i < 500; i++) {
             console.log('msg', i);
           }
         `
-      }
-    });
-    assert.equal(callCapRes.ok, true);
-    assert.match(callCapRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
-    const lineCount = callCapRes.stdout.trim().split('\n').length;
-    assert.equal(lineCount <= 27, true);
+        }
+      });
+      assert.equal(callCapRes.ok, true);
+      assert.match(callCapRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
+      const lineCount = callCapRes.stdout.trim().split('\n').length;
+      assert.equal(lineCount <= 27, true);
 
-    const subCmdFloodRes = await runtime.executeInVirtualRuntime({
-      entry: 'index.js',
-      maxOutputBytes: 512,
-      files: {
-        'child.js': `
+      const subCmdFloodRes = await runtime.executeInVirtualRuntime({
+        entry: 'index.js',
+        maxOutputBytes: 512,
+        files: {
+          'child.js': `
           for (let i = 0; i < 200; i++) {
             process.stdout.write('CHILD_FLOOD_' + 'Y'.repeat(50) + '\\n');
           }
         `,
-        'index.js': `
+          'index.js': `
           const cp = require('node:child_process');
           const out = cp.execSync('node child.js', { encoding: 'utf8' });
           console.log('LEN=' + out.length);
         `
-      }
-    });
-    assert.equal(subCmdFloodRes.ok, true);
-    assert.match(subCmdFloodRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
-  });
+        }
+      });
+      assert.equal(subCmdFloodRes.ok, true);
+      assert.match(subCmdFloodRes.stdout, /\[Output truncated: exceeded 256 KB limit\]/);
+    }
+  );
 
   // 9. Multi-Instance Worker Concurrency & Per-Instance Cancellation
-  await check('Worker Concurrency: Multiple concurrent executeInWorker calls run in parallel without canceling other instances', async () => {
-    const prevWorker = globalThis.Worker;
-    const prevCreateObjURL = URL.createObjectURL;
-    let createdWorkers = 0;
-    let terminatedWorkers = 0;
+  await check(
+    'Worker Concurrency: Multiple concurrent executeInWorker calls run in parallel without canceling other instances',
+    async () => {
+      const prevWorker = globalThis.Worker;
+      const prevCreateObjURL = URL.createObjectURL;
+      let createdWorkers = 0;
+      let terminatedWorkers = 0;
 
-    class MockWorker {
-      constructor() {
-        createdWorkers++;
-        this.onmessage = null;
-        this.onerror = null;
+      class MockWorker {
+        constructor() {
+          createdWorkers++;
+          this.onmessage = null;
+          this.onerror = null;
+        }
+        postMessage(msg) {
+          const { requestId, payload } = msg;
+          setTimeout(async () => {
+            const result = await runtime.executeInVirtualRuntime(payload);
+            if (this.onmessage) {
+              this.onmessage({ data: { requestId, type: 'complete', result } });
+            }
+          }, 25);
+        }
+        terminate() {
+          terminatedWorkers++;
+        }
       }
-      postMessage(msg) {
-        const { requestId, payload } = msg;
-        setTimeout(async () => {
-          const result = await runtime.executeInVirtualRuntime(payload);
-          if (this.onmessage) {
-            this.onmessage({ data: { requestId, type: 'complete', result } });
-          }
-        }, 25);
-      }
-      terminate() {
-        terminatedWorkers++;
-      }
-    }
 
-    globalThis.Worker = MockWorker;
-    URL.createObjectURL = () => 'blob:mock-worker-url';
+      globalThis.Worker = MockWorker;
+      URL.createObjectURL = () => 'blob:mock-worker-url';
 
-    try {
-      // Launch two concurrent executions from two separate <code-lab> instances (instance-A and instance-B)
-      const [resA, resB] = await Promise.all([
-        runtime.executeInWorker({
+      try {
+        // Launch two concurrent executions from two separate <code-lab> instances (instance-A and instance-B)
+        const [resA, resB] = await Promise.all([
+          runtime.executeInWorker({
+            instanceId: 'instance-A',
+            entry: 'index.js',
+            files: { 'index.js': `console.log('FROM_A');` }
+          }),
+          runtime.executeInWorker({
+            instanceId: 'instance-B',
+            entry: 'index.js',
+            files: { 'index.js': `console.log('FROM_B');` }
+          })
+        ]);
+
+        assert.equal(resA.ok, true);
+        assert.equal(resA.stdout.trim(), 'FROM_A');
+        assert.equal(resB.ok, true);
+        assert.equal(resB.stdout.trim(), 'FROM_B');
+        // Warm worker + 1 ephemeral worker for the concurrent second job
+        assert.equal(createdWorkers, 2);
+        assert.equal(terminatedWorkers, 1);
+
+        // Re-triggering instance-A while in-flight cancels only instance-A's first run, leaving instance-B intact
+        const pA1 = runtime.executeInWorker({
           instanceId: 'instance-A',
           entry: 'index.js',
-          files: { 'index.js': `console.log('FROM_A');` }
-        }),
-        runtime.executeInWorker({
+          files: { 'index.js': `console.log('A1');` }
+        });
+        const pB1 = runtime.executeInWorker({
           instanceId: 'instance-B',
           entry: 'index.js',
-          files: { 'index.js': `console.log('FROM_B');` }
-        })
-      ]);
+          files: { 'index.js': `console.log('B1');` }
+        });
+        const pA2 = runtime.executeInWorker({
+          instanceId: 'instance-A',
+          entry: 'index.js',
+          files: { 'index.js': `console.log('A2');` }
+        });
 
-      assert.equal(resA.ok, true);
-      assert.equal(resA.stdout.trim(), 'FROM_A');
-      assert.equal(resB.ok, true);
-      assert.equal(resB.stdout.trim(), 'FROM_B');
-      // Warm worker + 1 ephemeral worker for the concurrent second job
-      assert.equal(createdWorkers, 2);
-      assert.equal(terminatedWorkers, 1);
-
-      // Re-triggering instance-A while in-flight cancels only instance-A's first run, leaving instance-B intact
-      const pA1 = runtime.executeInWorker({
-        instanceId: 'instance-A',
-        entry: 'index.js',
-        files: { 'index.js': `console.log('A1');` }
-      });
-      const pB1 = runtime.executeInWorker({
-        instanceId: 'instance-B',
-        entry: 'index.js',
-        files: { 'index.js': `console.log('B1');` }
-      });
-      const pA2 = runtime.executeInWorker({
-        instanceId: 'instance-A',
-        entry: 'index.js',
-        files: { 'index.js': `console.log('A2');` }
-      });
-
-      const [rA1, rB1, rA2] = await Promise.all([pA1, pB1, pA2]);
-      assert.equal(rA1.cancelled, true);
-      assert.equal(rB1.ok, true);
-      assert.equal(rB1.stdout.trim(), 'B1');
-      assert.equal(rA2.ok, true);
-      assert.equal(rA2.stdout.trim(), 'A2');
-    } finally {
-      globalThis.Worker = prevWorker;
-      URL.createObjectURL = prevCreateObjURL;
+        const [rA1, rB1, rA2] = await Promise.all([pA1, pB1, pA2]);
+        assert.equal(rA1.cancelled, true);
+        assert.equal(rB1.ok, true);
+        assert.equal(rB1.stdout.trim(), 'B1');
+        assert.equal(rA2.ok, true);
+        assert.equal(rA2.stdout.trim(), 'A2');
+      } finally {
+        globalThis.Worker = prevWorker;
+        URL.createObjectURL = prevCreateObjURL;
+      }
     }
-  });
+  );
 
-  await check('preloadNpmPackages: onProgress callback overload + Map cache overload (regression: existingCache.has)', async () => {
-    const prevFetch = globalThis.fetch;
-    try {
-      // 1) Workbench contract: pass a progress callback as the 2nd argument.
-      //    Before the fix this threw "existingCache.has is not a function".
-      const requested = [];
-      globalThis.fetch = async (url) => {
-        requested.push(String(url));
-        return { ok: true, text: async () => `/* stub ${url} */`, json: async () => ({}) };
-      };
-      const seen = [];
-      const loaded = await runtime.preloadNpmPackages(
-        {
-          'package.json': JSON.stringify({ dependencies: { 'cl-alpha-pkg': '^1.0.0', 'cl-beta-pkg': '^1.0.0' } }),
-          'index.js': "const a = require('cl-alpha-pkg');\n"
-        },
-        (name) => { seen.push(name); }
-      );
-      assert.deepEqual(seen.slice().sort(), ['cl-alpha-pkg', 'cl-beta-pkg']);
-      const moduleUrls = requested.filter(u => !u.endsWith('/package.json'));
-      assert.equal(moduleUrls.length, 2, 'one module fetch per package');
-      assert.ok(loaded['cl-alpha-pkg'] && loaded['cl-beta-pkg']);
+  await check(
+    'preloadNpmPackages: onProgress callback overload + Map cache overload (regression: existingCache.has)',
+    async () => {
+      const prevFetch = globalThis.fetch;
+      try {
+        // 1) Workbench contract: pass a progress callback as the 2nd argument.
+        //    Before the fix this threw "existingCache.has is not a function".
+        const requested = [];
+        globalThis.fetch = async (url) => {
+          requested.push(String(url));
+          return { ok: true, text: async () => `/* stub ${url} */`, json: async () => ({}) };
+        };
+        const seen = [];
+        const loaded = await runtime.preloadNpmPackages(
+          {
+            'package.json': JSON.stringify({
+              dependencies: { 'cl-alpha-pkg': '^1.0.0', 'cl-beta-pkg': '^1.0.0' }
+            }),
+            'index.js': "const a = require('cl-alpha-pkg');\n"
+          },
+          (name) => {
+            seen.push(name);
+          }
+        );
+        assert.deepEqual(seen.slice().sort(), ['cl-alpha-pkg', 'cl-beta-pkg']);
+        const moduleUrls = requested.filter((u) => !u.endsWith('/package.json'));
+        assert.equal(moduleUrls.length, 2, 'one module fetch per package');
+        assert.ok(loaded['cl-alpha-pkg'] && loaded['cl-beta-pkg']);
 
-      // 2) Back-compat: passing a Map as the 2nd argument reuses cached text and skips fetching.
-      globalThis.fetch = async () => { throw new Error('fetch must not run for a cached package'); };
-      const cache = new Map([['cl-gamma-pkg', 'module.exports = 42;']]);
-      const loaded2 = await runtime.preloadNpmPackages(
-        { 'entry.js': "require('cl-gamma-pkg')" },
-        cache
-      );
-      assert.equal(loaded2['cl-gamma-pkg'], 'module.exports = 42;');
+        // 2) Back-compat: passing a Map as the 2nd argument reuses cached text and skips fetching.
+        globalThis.fetch = async () => {
+          throw new Error('fetch must not run for a cached package');
+        };
+        const cache = new Map([['cl-gamma-pkg', 'module.exports = 42;']]);
+        const loaded2 = await runtime.preloadNpmPackages(
+          { 'entry.js': "require('cl-gamma-pkg')" },
+          cache
+        );
+        assert.equal(loaded2['cl-gamma-pkg'], 'module.exports = 42;');
 
-      // 3) Both: Map cache in 2nd position, callback in 3rd.
-      const seen3 = [];
-      globalThis.fetch = async (url) => ({ ok: true, text: async () => `/* c */`, json: async () => ({}) });
-      await runtime.preloadNpmPackages(
-        { 'entry.js': "require('cl-delta-pkg')" },
-        new Map(),
-        (name) => { seen3.push(name); }
-      );
-      assert.deepEqual(seen3, ['cl-delta-pkg']);
-    } finally {
-      globalThis.fetch = prevFetch;
+        // 3) Both: Map cache in 2nd position, callback in 3rd.
+        const seen3 = [];
+        globalThis.fetch = async (url) => ({
+          ok: true,
+          text: async () => `/* c */`,
+          json: async () => ({})
+        });
+        await runtime.preloadNpmPackages(
+          { 'entry.js': "require('cl-delta-pkg')" },
+          new Map(),
+          (name) => {
+            seen3.push(name);
+          }
+        );
+        assert.deepEqual(seen3, ['cl-delta-pkg']);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     }
-  });
+  );
 
-  await check('preloadNpmPackages: follows transitive dependencies declared in package.json', async () => {
-    const prevFetch = globalThis.fetch;
-    try {
-      const canned = {
-        'is-even-x/package.json': JSON.stringify({ name: 'is-even-x', version: '1.0.0', dependencies: { 'is-odd-x': '^1' } }),
-        'is-even-x': 'module.exports = 1;',
-        'is-odd-x/package.json': JSON.stringify({ name: 'is-odd-x', version: '1.0.0', dependencies: {} }),
-        'is-odd-x': 'module.exports = 2;'
-      };
-      const called = [];
-      globalThis.fetch = async (url) => {
-        const key = String(url).replace('https://cdn.jsdelivr.net/npm/', '');
-        called.push(key);
-        const val = canned[key];
-        return val !== undefined
-          ? { ok: true, status: 200, text: async () => val, json: async () => JSON.parse(val) }
-          : { ok: false, status: 404, text: async () => '', json: async () => ({}) };
-      };
-      const loaded = await runtime.preloadNpmPackages({ 'package.json': JSON.stringify({ dependencies: { 'is-even-x': '^1' } }) });
-      assert.ok(loaded['is-even-x'] !== undefined, 'direct package should be loaded');
-      assert.ok(loaded['is-odd-x'] !== undefined, 'transitive dependency should be loaded');
-      assert.ok(called.includes('is-odd-x/package.json'), 'metadata for the transitive dep must be fetched');
-    } finally {
-      globalThis.fetch = prevFetch;
+  await check(
+    'preloadNpmPackages: follows transitive dependencies declared in package.json',
+    async () => {
+      const prevFetch = globalThis.fetch;
+      try {
+        const canned = {
+          'is-even-x/package.json': JSON.stringify({
+            name: 'is-even-x',
+            version: '1.0.0',
+            dependencies: { 'is-odd-x': '^1' }
+          }),
+          'is-even-x': 'module.exports = 1;',
+          'is-odd-x/package.json': JSON.stringify({
+            name: 'is-odd-x',
+            version: '1.0.0',
+            dependencies: {}
+          }),
+          'is-odd-x': 'module.exports = 2;'
+        };
+        const called = [];
+        globalThis.fetch = async (url) => {
+          const key = String(url).replace('https://cdn.jsdelivr.net/npm/', '');
+          called.push(key);
+          const val = canned[key];
+          return val !== undefined
+            ? { ok: true, status: 200, text: async () => val, json: async () => JSON.parse(val) }
+            : { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+        };
+        const loaded = await runtime.preloadNpmPackages({
+          'package.json': JSON.stringify({ dependencies: { 'is-even-x': '^1' } })
+        });
+        assert.ok(loaded['is-even-x'] !== undefined, 'direct package should be loaded');
+        assert.ok(loaded['is-odd-x'] !== undefined, 'transitive dependency should be loaded');
+        assert.ok(
+          called.includes('is-odd-x/package.json'),
+          'metadata for the transitive dep must be fetched'
+        );
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     }
-  });
+  );
 
   // 17. JSX / TSX transpilation (classic createElement runtime)
-  await check('JSX: TSX element is rewritten to React.createElement with an auto React binding', async () => {
-    const out = runtime.transpileTS('const el = <div id="a">Hi</div>;', 'app.tsx');
-    assert.ok(out.includes('React.createElement("div"'), out);
-    assert.ok(out.includes('{ id: "a" }'), out);
-    assert.ok(out.includes('"Hi"'), out);
-    assert.ok(out.includes('const React = require("react")'), 'classic runtime injects a React binding');
-  });
+  await check(
+    'JSX: TSX element is rewritten to React.createElement with an auto React binding',
+    async () => {
+      const out = runtime.transpileTS('const el = <div id="a">Hi</div>;', 'app.tsx');
+      assert.ok(out.includes('React.createElement("div"'), out);
+      assert.ok(out.includes('{ id: "a" }'), out);
+      assert.ok(out.includes('"Hi"'), out);
+      assert.ok(
+        out.includes('const React = require("react")'),
+        'classic runtime injects a React binding'
+      );
+    }
+  );
 
   await check('JSX: text containing an apostrophe survives the literal-masking pass', async () => {
     const out = runtime.transpileTS("const el = <p>Don't panic</p>;", 'app.tsx');
     assert.ok(out.includes('"Don\'t panic"'), out);
   });
 
-  await check('JSX: fragments and nested elements transform to createElement/Fragment', async () => {
-    const out = runtime.transpileTS('const el = <><span>a</span><b/></>;', 'app.jsx');
-    assert.ok(out.includes('React.createElement(React.Fragment'), out);
-    assert.ok(out.includes('React.createElement("span"'), out);
-    assert.ok(out.includes('React.createElement("b", null)'), out);
-  });
+  await check(
+    'JSX: fragments and nested elements transform to createElement/Fragment',
+    async () => {
+      const out = runtime.transpileTS('const el = <><span>a</span><b/></>;', 'app.jsx');
+      assert.ok(out.includes('React.createElement(React.Fragment'), out);
+      assert.ok(out.includes('React.createElement("span"'), out);
+      assert.ok(out.includes('React.createElement("b", null)'), out);
+    }
+  );
 
   await check('JSX: custom pragma via @jsx comment is honoured (Preact h)', async () => {
     const out = runtime.transpileTS('/** @jsx h */\nconst el = <div>hi</div>;', 'app.jsx');
@@ -687,21 +759,27 @@ async function runTests() {
     assert.ok(!out.includes('React.createElement'), 'custom pragma must not use React');
   });
 
-  await check('JSX: JS strings/templates that merely look like markup are left untouched', async () => {
-    const src = 'const a = "<div>{x}</div>";\nconst b = `<div>${x}</div>`;\n';
-    const out = runtime.transpileTS(src, 'plain.js');
-    assert.equal(out, src, 'markup-only strings must not be transpiled');
-  });
+  await check(
+    'JSX: JS strings/templates that merely look like markup are left untouched',
+    async () => {
+      const src = 'const a = "<div>{x}</div>";\nconst b = `<div>${x}</div>`;\n';
+      const out = runtime.transpileTS(src, 'plain.js');
+      assert.equal(out, src, 'markup-only strings must not be transpiled');
+    }
+  );
 
-  await check('TS: prose in comments ("used as ES2015") no longer triggers the TS transpiler', async () => {
-    const src = '/** Used as ES2015 template strings. */\nmodule.exports = function f(a) { return a; };\n';
-    const out = runtime.transpileTS(src, 'lodash-like.js');
-    assert.equal(out, src, 'plain JS with prose comments must be returned unchanged');
-  });
+  await check(
+    'TS: prose in comments ("used as ES2015") no longer triggers the TS transpiler',
+    async () => {
+      const src =
+        '/** Used as ES2015 template strings. */\nmodule.exports = function f(a) { return a; };\n';
+      const out = runtime.transpileTS(src, 'lodash-like.js');
+      assert.equal(out, src, 'plain JS with prose comments must be returned unchanged');
+    }
+  );
 
   console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
   if (failed > 0) process.exit(1);
 }
 
 runTests();
-

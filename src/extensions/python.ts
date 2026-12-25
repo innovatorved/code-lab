@@ -1,4 +1,8 @@
-import { PythonExtensionOptions, PythonExtensionOptionsSchema, PythonToolchainProgress } from '../schemas';
+import {
+  PythonExtensionOptions,
+  PythonExtensionOptionsSchema,
+  PythonToolchainProgress
+} from '../schemas';
 import type { DiagnosticItem } from '../diagnostics';
 import { CodeLabTestParser, type TestResultItem } from '../runtime/test-harness';
 
@@ -291,7 +295,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'collections.deque': {
     label: 'collections.deque',
     detail: 'class collections.deque([iterable[, maxlen]])',
-    documentation: 'Double-ended queue with $O(1)$ appends and pops from either end.\n\n- Module: `collections`\n- append/pop/appendleft/popleft: $O(1)$',
+    documentation:
+      'Double-ended queue with $O(1)$ appends and pops from either end.\n\n- Module: `collections`\n- append/pop/appendleft/popleft: $O(1)$',
     insertText: 'from collections import deque\n${1:dq} = deque()',
     module: 'collections',
     complexity: 'O(1) end operations'
@@ -299,7 +304,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'collections.defaultdict': {
     label: 'collections.defaultdict',
     detail: 'class collections.defaultdict(default_factory=None, /[, ...])',
-    documentation: 'Dict subclass that calls a factory function to supply missing values.\n\n- Module: `collections`',
+    documentation:
+      'Dict subclass that calls a factory function to supply missing values.\n\n- Module: `collections`',
     insertText: 'from collections import defaultdict\n${1:d} = defaultdict(${2:list})',
     module: 'collections',
     complexity: 'O(1) average lookup'
@@ -315,7 +321,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'heapq.heappush': {
     label: 'heapq.heappush',
     detail: 'heapq.heappush(heap, item)',
-    documentation: 'Pushes item onto heap, maintaining the min-heap invariant.\n\n- Module: `heapq`\n- Complexity: $O(\\log N)$',
+    documentation:
+      'Pushes item onto heap, maintaining the min-heap invariant.\n\n- Module: `heapq`\n- Complexity: $O(\\log N)$',
     insertText: 'heapq.heappush(${1:heap}, ${2:item})',
     module: 'heapq',
     complexity: 'O(log N)'
@@ -323,7 +330,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'heapq.heappop': {
     label: 'heapq.heappop',
     detail: 'heapq.heappop(heap)',
-    documentation: 'Pops and returns the smallest item from heap, maintaining invariant.\n\n- Module: `heapq`\n- Complexity: $O(\\log N)$',
+    documentation:
+      'Pops and returns the smallest item from heap, maintaining invariant.\n\n- Module: `heapq`\n- Complexity: $O(\\log N)$',
     insertText: 'heapq.heappop(${1:heap})',
     module: 'heapq',
     complexity: 'O(log N)'
@@ -331,7 +339,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'bisect.bisect_left': {
     label: 'bisect.bisect_left',
     detail: 'bisect.bisect_left(a, x, lo=0, hi=len(a))',
-    documentation: 'Locates the insertion point for x in a to maintain sorted order (leftmost index).\n\n- Module: `bisect`\n- Complexity: $O(\\log N)$',
+    documentation:
+      'Locates the insertion point for x in a to maintain sorted order (leftmost index).\n\n- Module: `bisect`\n- Complexity: $O(\\log N)$',
     insertText: 'bisect.bisect_left(${1:a}, ${2:x})',
     module: 'bisect',
     complexity: 'O(log N)'
@@ -339,7 +348,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'functools.lru_cache': {
     label: 'functools.lru_cache',
     detail: '@functools.lru_cache(maxsize=128, typed=False)',
-    documentation: 'Decorator to wrap a function with a memoizing callable that saves up to maxsize results.\n\n- Module: `functools`',
+    documentation:
+      'Decorator to wrap a function with a memoizing callable that saves up to maxsize results.\n\n- Module: `functools`',
     insertText: '@lru_cache(maxsize=None)\ndef ${1:fn}(${2:args}):\n    pass',
     module: 'functools',
     complexity: 'O(1) cached lookup'
@@ -363,7 +373,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'codelab_dsa.build_linked_list': {
     label: 'build_linked_list',
     detail: 'build_linked_list(vals: list[int]) -> Optional[ListNode]',
-    documentation: 'Builds a singly-linked list from a Python list of integers.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
+    documentation:
+      'Builds a singly-linked list from a Python list of integers.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
     insertText: 'build_linked_list([${1:1, 2, 3}])',
     module: 'codelab_dsa',
     complexity: 'O(N)'
@@ -371,7 +382,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'codelab_dsa.linked_list_to_list': {
     label: 'linked_list_to_list',
     detail: 'linked_list_to_list(head: Optional[ListNode]) -> list[int]',
-    documentation: 'Traverses a linked list and collects values into a Python list.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
+    documentation:
+      'Traverses a linked list and collects values into a Python list.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
     insertText: 'linked_list_to_list(${1:head})',
     module: 'codelab_dsa',
     complexity: 'O(N)'
@@ -379,7 +391,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'codelab_dsa.build_binary_tree': {
     label: 'build_binary_tree',
     detail: 'build_binary_tree(vals: list[Optional[int]]) -> Optional[TreeNode]',
-    documentation: 'Constructs a binary tree level-by-level from a list containing None for null nodes.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
+    documentation:
+      'Constructs a binary tree level-by-level from a list containing None for null nodes.\n\n- Module: `codelab_dsa`\n- Complexity: $O(N)$',
     insertText: 'build_binary_tree([${1:1, 2, 3}])',
     module: 'codelab_dsa',
     complexity: 'O(N)'
@@ -387,7 +400,8 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'codelab_test.DESCRIBE': {
     label: 'DESCRIBE',
     detail: 'DESCRIBE(name: str)',
-    documentation: 'Defines the active test suite description in CodeLab test harness.\n\n- Module: `codelab_test`',
+    documentation:
+      'Defines the active test suite description in CodeLab test harness.\n\n- Module: `codelab_test`',
     insertText: 'DESCRIBE("${1:Suite Name}")\n',
     module: 'codelab_test',
     complexity: 'Test Suite Header'
@@ -395,15 +409,18 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
   'codelab_test.TEST': {
     label: 'TEST',
     detail: 'TEST(name: str, fn: Callable)',
-    documentation: 'Runs a single test case; emits structured __CODELAB_TEST__ telemetry.\n\n- Module: `codelab_test`',
-    insertText: 'def test_${1:case}():\n    ASSERT_EQ(${2:actual}, ${3:expected})\n\nTEST("${4:description}", test_${1:case})',
+    documentation:
+      'Runs a single test case; emits structured __CODELAB_TEST__ telemetry.\n\n- Module: `codelab_test`',
+    insertText:
+      'def test_${1:case}():\n    ASSERT_EQ(${2:actual}, ${3:expected})\n\nTEST("${4:description}", test_${1:case})',
     module: 'codelab_test',
     complexity: 'Test Case Runner'
   },
   'codelab_test.ASSERT_EQ': {
     label: 'ASSERT_EQ',
     detail: 'ASSERT_EQ(actual, expected, msg=None)',
-    documentation: 'Asserts that actual == expected; logs failure message if not.\n\n- Module: `codelab_test`',
+    documentation:
+      'Asserts that actual == expected; logs failure message if not.\n\n- Module: `codelab_test`',
     insertText: 'ASSERT_EQ(${1:actual}, ${2:expected})',
     module: 'codelab_test',
     complexity: 'Assertion'
@@ -438,8 +455,14 @@ let _pyWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
 const _monacoPyInstances = new WeakSet<object>();
 
 function collectWorkspacePythonSymbols(currentModelValue: string, currentUriPath = 'main.py') {
-  const files: Record<string, string> = _pyWorkspaceFilesGetter ? { ...(_pyWorkspaceFilesGetter() || {}) } : {};
-  const cleanCurrent = String(currentUriPath || 'main.py').replace(/^file:\/\/\/workspace\//, '').replace(/^\/workspace\//, '').replace(/^\/+/, '') || 'main.py';
+  const files: Record<string, string> = _pyWorkspaceFilesGetter
+    ? { ...(_pyWorkspaceFilesGetter() || {}) }
+    : {};
+  const cleanCurrent =
+    String(currentUriPath || 'main.py')
+      .replace(/^file:\/\/\/workspace\//, '')
+      .replace(/^\/workspace\//, '')
+      .replace(/^\/+/, '') || 'main.py';
   if (currentModelValue) {
     files[cleanCurrent] = currentModelValue;
   }
@@ -472,14 +495,19 @@ function collectWorkspacePythonSymbols(currentModelValue: string, currentUriPath
     const lines = String(src || '').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const fnMatch = line.match(/^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?\s*:/);
+      const fnMatch = line.match(
+        /^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?\s*:/
+      );
       if (fnMatch) {
         const indent = fnMatch[1].length;
         const name = fnMatch[2];
         const rawParams = fnMatch[3].trim();
         const ret = fnMatch[4] ? ` -> ${fnMatch[4].trim()}` : '';
         const params = rawParams
-          ? rawParams.split(',').map((p) => p.trim()).filter((p) => p && p !== 'self' && p !== 'cls')
+          ? rawParams
+              .split(',')
+              .map((p) => p.trim())
+              .filter((p) => p && p !== 'self' && p !== 'cls')
           : [];
         // Check optional docstring on following line
         const nextTrim = (lines[i + 1] || '').trim();
@@ -545,9 +573,10 @@ export function registerMonacoPythonLanguageService(
           endColumn: wordInfo.endColumn
         };
         const fullSource = typeof model.getValue === 'function' ? model.getValue() : '';
-        const linePrefix = typeof model.getLineContent === 'function'
-          ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
-          : '';
+        const linePrefix =
+          typeof model.getLineContent === 'function'
+            ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
+            : '';
 
         // `self.` attribute & method completion inside classes
         if (/self\.[A-Za-z0-9_]*$/.test(linePrefix)) {
@@ -560,7 +589,10 @@ export function registerMonacoPythonLanguageService(
           const methodRe = /^\s+def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*self\b([^)]*)\)/gm;
           while ((m = methodRe.exec(fullSource)) !== null) {
             if (!m[1].startsWith('__')) {
-              members.set(m[1], { kind: CIK.Method ?? 0, detail: `method(${m[2].replace(/^\s*,\s*/, '').trim()})` });
+              members.set(m[1], {
+                kind: CIK.Method ?? 0,
+                detail: `method(${m[2].replace(/^\s*,\s*/, '').trim()})`
+              });
             }
           }
           return {
@@ -596,10 +628,16 @@ export function registerMonacoPythonLanguageService(
           seen.add(def.name);
           suggestions.push({
             label: def.name,
-            kind: def.kind === 'class' ? (CIK.Class ?? 5) : def.kind === 'module' ? (CIK.Module ?? 8) : (CIK.Function ?? 1),
+            kind:
+              def.kind === 'class'
+                ? (CIK.Class ?? 5)
+                : def.kind === 'module'
+                  ? (CIK.Module ?? 8)
+                  : (CIK.Function ?? 1),
             detail: def.detail,
             documentation: { value: def.doc },
-            insertText: def.kind === 'function' ? `${def.name}(${def.params.length ? '$1' : ''})` : def.name,
+            insertText:
+              def.kind === 'function' ? `${def.name}(${def.params.length ? '$1' : ''})` : def.name,
             insertTextRules: CITR.InsertAsSnippet,
             range
           });
@@ -636,7 +674,10 @@ export function registerMonacoPythonLanguageService(
           };
         }
 
-        const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
+        const wsDefs = collectWorkspacePythonSymbols(
+          model.getValue?.() || '',
+          model.uri?.path || 'main.py'
+        );
         const wsHit = wsDefs.find((d) => d.name === word.word && d.kind !== 'module');
         if (wsHit) {
           return {
@@ -646,10 +687,7 @@ export function registerMonacoPythonLanguageService(
               startColumn: word.startColumn,
               endColumn: word.endColumn
             },
-            contents: [
-              { value: `\`\`\`python\n${wsHit.detail}\n\`\`\`` },
-              { value: wsHit.doc }
-            ]
+            contents: [{ value: `\`\`\`python\n${wsHit.detail}\n\`\`\`` }, { value: wsHit.doc }]
           };
         }
         return null;
@@ -660,7 +698,10 @@ export function registerMonacoPythonLanguageService(
       monacoInstance.languages.registerSignatureHelpProvider('python', {
         signatureHelpTriggerCharacters: ['(', ','],
         provideSignatureHelp(model: any, position: any) {
-          const linePrefix = String(model.getLineContent?.(position.lineNumber) || '').slice(0, position.column - 1);
+          const linePrefix = String(model.getLineContent?.(position.lineNumber) || '').slice(
+            0,
+            position.column - 1
+          );
           const callMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/);
           if (!callMatch) return null;
           const fnName = callMatch[1];
@@ -675,7 +716,9 @@ export function registerMonacoPythonLanguageService(
             const params = inner ? inner.split(',').map((p) => ({ label: p.trim() })) : [];
             return {
               value: {
-                signatures: [{ label: doc.detail, documentation: doc.documentation, parameters: params }],
+                signatures: [
+                  { label: doc.detail, documentation: doc.documentation, parameters: params }
+                ],
                 activeSignature: 0,
                 activeParameter: Math.min(activeParam, Math.max(0, params.length - 1))
               },
@@ -683,8 +726,13 @@ export function registerMonacoPythonLanguageService(
             };
           }
 
-          const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
-          const wsFn = wsDefs.find((d) => d.name === fnName && (d.kind === 'function' || d.kind === 'method'));
+          const wsDefs = collectWorkspacePythonSymbols(
+            model.getValue?.() || '',
+            model.uri?.path || 'main.py'
+          );
+          const wsFn = wsDefs.find(
+            (d) => d.name === fnName && (d.kind === 'function' || d.kind === 'method')
+          );
           if (wsFn) {
             const params = wsFn.params.map((p) => ({ label: p }));
             return {
@@ -701,17 +749,24 @@ export function registerMonacoPythonLanguageService(
       });
     }
 
-    if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
+    if (
+      typeof monacoInstance.languages.registerDefinitionProvider === 'function' &&
+      monacoInstance.Uri
+    ) {
       monacoInstance.languages.registerDefinitionProvider('python', {
         provideDefinition(model: any, position: any) {
           const word = model.getWordAtPosition(position);
           if (!word) return null;
-          const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
+          const wsDefs = collectWorkspacePythonSymbols(
+            model.getValue?.() || '',
+            model.uri?.path || 'main.py'
+          );
           const hit = wsDefs.find((d) => d.name === word.word && d.kind !== 'module');
           if (!hit) return null;
-          const uri = typeof monacoInstance.Uri.file === 'function'
-            ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
-            : model.uri;
+          const uri =
+            typeof monacoInstance.Uri.file === 'function'
+              ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
+              : model.uri;
           return {
             uri,
             range: {
@@ -829,7 +884,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
         break;
       }
 
-      if (ch === '"' || ch === '\'') {
+      if (ch === '"' || ch === "'") {
         if (!inStr) {
           inStr = true;
           strChar = ch;
@@ -897,7 +952,9 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
       stack.length === 0 &&
       stackDepthAtLineStart === 0 &&
       !codeOnlyTrimmed.endsWith('\\') &&
-      /^(?:(?:async\s+)?def\b|class\b|if\b|elif\b|else\b|for\b|while\b|try\b|finally\b|except\b|(?:async\s+)?with\b)/.test(codeOnlyTrimmed)
+      /^(?:(?:async\s+)?def\b|class\b|if\b|elif\b|else\b|for\b|while\b|try\b|finally\b|except\b|(?:async\s+)?with\b)/.test(
+        codeOnlyTrimmed
+      )
     ) {
       if (!codeOnlyTrimmed.endsWith(':')) {
         // Allow single-line suites e.g. `if x: return 1`
@@ -918,7 +975,12 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
         expectIndentAfterLine = lineNum;
         expectIndentMin = indentLen;
       }
-    } else if (!inTripleQuote && stack.length === 0 && stackDepthAtLineStart > 0 && codeOnlyTrimmed.endsWith(':')) {
+    } else if (
+      !inTripleQuote &&
+      stack.length === 0 &&
+      stackDepthAtLineStart > 0 &&
+      codeOnlyTrimmed.endsWith(':')
+    ) {
       // End of multiline `def foo(\n  a: int\n) -> int:`
       let headerLine = l - 1;
       while (headerLine > 0 && !lines[headerLine].trim()) headerLine--;
@@ -962,7 +1024,8 @@ export function applyPythonTracebackDiagnostics(
   }
 
   // Regex matching Python File ".../workspace/<file>.py", line <N>
-  const tbRegex = /File\s+["'](?:(?:\/workspace\/)?([^"']+))["'],\s+line\s+(\d+)(?:,\s+in\s+([A-Za-z0-9_<>]+))?/g;
+  const tbRegex =
+    /File\s+["'](?:(?:\/workspace\/)?([^"']+))["'],\s+line\s+(\d+)(?:,\s+in\s+([A-Za-z0-9_<>]+))?/g;
   let lastFile = 'main.py';
   let lastLine = 1;
   let match: RegExpExecArray | null;
@@ -994,7 +1057,11 @@ export function applyPythonTracebackDiagnostics(
     }
   }
 
-  if (monacoInstance && activeModel && typeof monacoInstance.editor?.setModelMarkers === 'function') {
+  if (
+    monacoInstance &&
+    activeModel &&
+    typeof monacoInstance.editor?.setModelMarkers === 'function'
+  ) {
     const markers = diagnostics.map((d) => ({
       startLineNumber: d.line,
       startColumn: d.col || 1,
@@ -1065,9 +1132,10 @@ export class PythonToolchainManager {
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = PythonExtensionOptionsSchema.parse(options);
-    this.options = (options as any).headlessMock !== undefined
-      ? { ...parsed, headlessMock: (options as any).headlessMock }
-      : parsed;
+    this.options =
+      (options as any).headlessMock !== undefined
+        ? { ...parsed, headlessMock: (options as any).headlessMock }
+        : parsed;
   }
 
   public isLoaded(): boolean {
@@ -1105,16 +1173,27 @@ export class PythonToolchainManager {
         });
 
         // Browser environment: load pyodide.js from CDN (deduplicated across concurrent instances)
-        if (typeof window !== 'undefined' && typeof document !== 'undefined' && !(this.options as any).headlessMock) {
-          const cdn = this.options.cdnBaseUrl || this.options.indexUrl || this.options.pyodideIndexUrl || DEFAULT_PYTHON_CDN_BASE_URL;
+        if (
+          typeof window !== 'undefined' &&
+          typeof document !== 'undefined' &&
+          !(this.options as any).headlessMock
+        ) {
+          const cdn =
+            this.options.cdnBaseUrl ||
+            this.options.indexUrl ||
+            this.options.pyodideIndexUrl ||
+            DEFAULT_PYTHON_CDN_BASE_URL;
           const scriptUrl = `${cdn.replace(/\/+$/, '')}/pyodide.js`;
           if (!(window as any).loadPyodide) {
             let scriptPromise = PythonToolchainManager._scriptPromises.get(scriptUrl);
             if (!scriptPromise) {
               scriptPromise = new Promise<void>((resolve, reject) => {
-                const existing = typeof document.querySelector === 'function'
-                  ? document.querySelector(`script[data-codelab-pyodide="${scriptUrl}"]`) as HTMLScriptElement | null
-                  : null;
+                const existing =
+                  typeof document.querySelector === 'function'
+                    ? (document.querySelector(
+                        `script[data-codelab-pyodide="${scriptUrl}"]`
+                      ) as HTMLScriptElement | null)
+                    : null;
                 if (existing && (window as any).loadPyodide) {
                   resolve();
                   return;
@@ -1171,9 +1250,15 @@ export class PythonToolchainManager {
                 if (content instanceof Uint8Array) {
                   files.set(p, content.slice());
                 } else if (ArrayBuffer.isView(content)) {
-                  files.set(p, new Uint8Array(content.buffer, content.byteOffset, content.byteLength).slice());
+                  files.set(
+                    p,
+                    new Uint8Array(content.buffer, content.byteOffset, content.byteLength).slice()
+                  );
                 } else {
-                  files.set(p, encoder.encode(typeof content === 'string' ? content : String(content ?? '')));
+                  files.set(
+                    p,
+                    encoder.encode(typeof content === 'string' ? content : String(content ?? ''))
+                  );
                 }
               },
               readFile(p: string, opts?: any) {
@@ -1248,7 +1333,9 @@ export class PythonToolchainManager {
     return this._loadingPromise;
   }
 
-  public async installPackages(packages: string[]): Promise<{ ok: boolean; installed: string[]; error?: string }> {
+  public async installPackages(
+    packages: string[]
+  ): Promise<{ ok: boolean; installed: string[]; error?: string }> {
     const pyodide = await this.ensureLoaded();
     const installed: string[] = [];
     for (const pkg of packages) {
@@ -1286,7 +1373,11 @@ export class PythonToolchainManager {
           ? [req.testFilter]
           : []
     )
-      .map((f) => String(f || '').trim().toLowerCase())
+      .map((f) =>
+        String(f || '')
+          .trim()
+          .toLowerCase()
+      )
       .filter(Boolean);
 
     const matchesTestFilter = (name: string): boolean => {
@@ -1402,7 +1493,10 @@ export class PythonToolchainManager {
     let codeToRun = req.source;
     if (!codeToRun && req.entry && req.vfs) {
       try {
-        codeToRun = req.vfs.readFileSync(req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`, 'utf8');
+        codeToRun = req.vfs.readFileSync(
+          req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`,
+          'utf8'
+        );
       } catch (err: any) {
         handleErr(`FileNotFoundError: [Errno 2] No such file or directory: '${req.entry}'\n`);
         return {
@@ -1427,8 +1521,14 @@ export class PythonToolchainManager {
         pyodide.setStderr({ batched: (msg: string) => handleErr(msg + '\n') });
         let effectiveStdin = req.stdin || '';
         let prePromptedInteractive = false;
-        if (!effectiveStdin && typeof (req as any).onRequestStdin === 'function' && /\binput\s*\(/.test(codeToRun)) {
-          const promptMatches = Array.from(codeToRun.matchAll(/\binput\s*\(\s*(?:(['"])((?:\\.|(?!\1).)*)\1)?\s*\)/g));
+        if (
+          !effectiveStdin &&
+          typeof (req as any).onRequestStdin === 'function' &&
+          /\binput\s*\(/.test(codeToRun)
+        ) {
+          const promptMatches = Array.from(
+            codeToRun.matchAll(/\binput\s*\(\s*(?:(['"])((?:\\.|(?!\1).)*)\1)?\s*\)/g)
+          );
           const collectedLines: string[] = [];
           const maxPrompts = Math.min(8, Math.max(1, promptMatches.length));
           for (let pi = 0; pi < maxPrompts; pi++) {
@@ -1456,7 +1556,9 @@ export class PythonToolchainManager {
 
         const fileLabel = JSON.stringify(req.entry || '<exec>');
         const encodedCode = JSON.stringify(codeToRun);
-        const encodedFilter = JSON.stringify(normalizedFilters.length > 0 ? normalizedFilters : null);
+        const encodedFilter = JSON.stringify(
+          normalizedFilters.length > 0 ? normalizedFilters : null
+        );
         const runnerWrapper = `
 import sys, builtins, tracemalloc
 if '/usr/lib/python' not in sys.path:
@@ -1676,7 +1778,10 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
   if (options.files && typeof options.files === 'object') {
     workbench.pyFiles = { ...(workbench.pyFiles || {}), ...options.files };
     if (workbench.guidedConfig) {
-      workbench.guidedConfig.pyFiles = { ...(workbench.guidedConfig.pyFiles || {}), ...options.files };
+      workbench.guidedConfig.pyFiles = {
+        ...(workbench.guidedConfig.pyFiles || {}),
+        ...options.files
+      };
     }
   }
   if (options.starterFiles && typeof options.starterFiles === 'object') {
@@ -1715,7 +1820,9 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
     }
     if (typeof window !== 'undefined' && (window as any).monaco) {
       const model =
-        (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
+        (workbench.models &&
+          typeof workbench.models.get === 'function' &&
+          workbench.models.get(file)) ||
         (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
       if (model) {
         const markers = diags.map((d) => ({
@@ -1737,7 +1844,10 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
   if (options.preload) {
     toolchain.ensureLoaded().catch((err) => {
       if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[Python Toolchain preload warning]: ${err.message || err}\n`);
+        workbench._appendTerminalOutput(
+          'stderr',
+          `[Python Toolchain preload warning]: ${err.message || err}\n`
+        );
       }
     });
   }
@@ -1758,7 +1868,10 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
 /**
  * Real Python 3.12 (CPython WebAssembly via Pyodide) Extension for CodeLab.
  */
-export function pythonExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedPythonExtensionOptions): any {
+export function pythonExtension(
+  workbenchOrOptions?: any,
+  maybeOptions?: ExtendedPythonExtensionOptions
+): any {
   if (workbenchOrOptions === null) {
     const toolchain = new PythonToolchainManager(maybeOptions || {});
     registerPythonCompilerOnRuntime(toolchain);

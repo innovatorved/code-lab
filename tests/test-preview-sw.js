@@ -43,7 +43,9 @@ function loadWorker({ clients, onDispatch } = {}) {
 
   const self = {
     location: { origin: 'https://example.com' },
-    addEventListener: (type, fn) => { listeners[type] = fn; },
+    addEventListener: (type, fn) => {
+      listeners[type] = fn;
+    },
     skipWaiting: () => {},
     clients: {
       claim: () => {},
@@ -51,7 +53,17 @@ function loadWorker({ clients, onDispatch } = {}) {
     }
   };
 
-  const context = { self, URL, Response, Headers, MessageChannel, Request, setTimeout, clearTimeout, console };
+  const context = {
+    self,
+    URL,
+    Response,
+    Headers,
+    MessageChannel,
+    Request,
+    setTimeout,
+    clearTimeout,
+    console
+  };
   vm.createContext(context);
   vm.runInContext(CODE, context);
 
@@ -60,7 +72,12 @@ function loadWorker({ clients, onDispatch } = {}) {
 
 async function fireFetch(listeners, request) {
   let pending;
-  listeners.fetch({ request, respondWith: (p) => { pending = p; } });
+  listeners.fetch({
+    request,
+    respondWith: (p) => {
+      pending = p;
+    }
+  });
   return pending;
 }
 
@@ -109,8 +126,16 @@ async function run() {
 
   await test('SW2 /__preview/:port/* is bridged via CODELAB_SW_DISPATCH and returns 200', async () => {
     const cap = {};
-    const { listeners } = loadWorker({ onDispatch: (msg, port) => { cap.msg = msg; defaultReply(msg, port); } });
-    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/dashboard?x=1'));
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => {
+        cap.msg = msg;
+        defaultReply(msg, port);
+      }
+    });
+    const res = await fireFetch(
+      listeners,
+      new Request('https://example.com/__preview/3000/dashboard?x=1')
+    );
     assert.equal(res.status, 200);
     assert.equal(cap.msg.type, 'CODELAB_SW_DISPATCH');
     assert.equal(cap.msg.port, 3000);
@@ -127,7 +152,12 @@ async function run() {
 
   await test('SW4 root-relative sub-resources route via the preview referrer', async () => {
     const cap = {};
-    const { listeners } = loadWorker({ onDispatch: (msg, port) => { cap.msg = msg; defaultReply(msg, port); } });
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => {
+        cap.msg = msg;
+        defaultReply(msg, port);
+      }
+    });
     const req = new Request('https://example.com/assets/app.js');
     Object.defineProperty(req, 'referrer', { value: 'https://example.com/__preview/4100/' });
     const res = await fireFetch(listeners, req);
@@ -139,7 +169,12 @@ async function run() {
   await test('SW5 non-preview, non-referrer requests are not intercepted', async () => {
     const { listeners } = loadWorker({ onDispatch: defaultReply });
     let called = false;
-    listeners.fetch({ request: new Request('https://example.com/index.html'), respondWith: () => { called = true; } });
+    listeners.fetch({
+      request: new Request('https://example.com/index.html'),
+      respondWith: () => {
+        called = true;
+      }
+    });
     assert.equal(called, false);
   });
 
@@ -153,7 +188,12 @@ async function run() {
   await test('SW7 cross-origin requests are not intercepted', async () => {
     const { listeners } = loadWorker({ onDispatch: defaultReply });
     let called = false;
-    listeners.fetch({ request: new Request('https://cdn.example.net/__preview/3000/'), respondWith: () => { called = true; } });
+    listeners.fetch({
+      request: new Request('https://cdn.example.net/__preview/3000/'),
+      respondWith: () => {
+        called = true;
+      }
+    });
     assert.equal(called, false);
   });
 
@@ -180,12 +220,13 @@ async function run() {
 
   await test('SW10 non-HTML responses are not rewritten', async () => {
     const { listeners } = loadWorker({
-      onDispatch: (msg, port) => port.postMessage({
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"ok":true}'
-      })
+      onDispatch: (msg, port) =>
+        port.postMessage({
+          status: 200,
+          statusText: 'OK',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{"ok":true}'
+        })
     });
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/api'));
     assert.equal(await res.text(), '{"ok":true}');
@@ -196,7 +237,10 @@ async function run() {
     const { listeners } = loadWorker({ clients: [], onDispatch: defaultReply });
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
     assert.equal(res.status, 503);
-    assert.match(res.headers.get('content-security-policy') || '', /default-src https:\/\/example\.com/);
+    assert.match(
+      res.headers.get('content-security-policy') || '',
+      /default-src https:\/\/example\.com/
+    );
     assert.match(await res.text(), /http-equiv="Content-Security-Policy"/);
   });
 
@@ -210,12 +254,13 @@ async function run() {
 
   await test('SW13 a page that already declares a CSP is not given a second one', async () => {
     const { listeners } = loadWorker({
-      onDispatch: (msg, port) => port.postMessage({
-        status: 200,
-        statusText: 'OK',
-        headers: { 'Content-Type': 'text/html; charset=utf-8' },
-        body: '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head><body>x</body></html>'
-      })
+      onDispatch: (msg, port) =>
+        port.postMessage({
+          status: 200,
+          statusText: 'OK',
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          body: '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head><body>x</body></html>'
+        })
     });
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
     const body = await res.text();
@@ -225,12 +270,17 @@ async function run() {
 
   await test('SW14 the workbench-configured policy replaces the strict default', async () => {
     const { listeners } = loadWorker({ onDispatch: defaultReply });
-    const configured = "default-src https://example.com https://cdn.jsdelivr.net data: blob:; object-src 'none'";
+    const configured =
+      "default-src https://example.com https://cdn.jsdelivr.net data: blob:; object-src 'none'";
 
     let acked = false;
     listeners.message({
       data: { type: 'codelab:config', csp: configured },
-      source: { postMessage: () => { acked = true; } }
+      source: {
+        postMessage: () => {
+          acked = true;
+        }
+      }
     });
     assert.equal(acked, true, 'config must be acknowledged');
 
@@ -246,7 +296,7 @@ async function run() {
 
     for (const data of [
       null,
-      { type: 'codelab:other', csp: "default-src *" },
+      { type: 'codelab:other', csp: 'default-src *' },
       { type: 'codelab:config', csp: 42 },
       { type: 'codelab:config', csp: '' },
       { type: 'codelab:config', csp: 'a'.repeat(9000) }
@@ -268,7 +318,8 @@ async function run() {
 
   if (failures.length) {
     console.log('FAILURES:');
-    for (const f of failures) console.log(`- ${f.name}: ${f.err && f.err.message ? f.err.message : f.err}`);
+    for (const f of failures)
+      console.log(`- ${f.name}: ${f.err && f.err.message ? f.err.message : f.err}`);
   }
 
   // MessageChannel ports keep the event loop alive; exit explicitly.

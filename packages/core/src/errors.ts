@@ -62,11 +62,12 @@ export class CodeLabError extends Error {
 }
 
 export function isCodeLabError(value: unknown): value is CodeLabError {
-  return value instanceof CodeLabError || (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { name?: unknown }).name === 'CodeLabError' &&
-    typeof (value as { code?: unknown }).code === 'string'
+  return (
+    value instanceof CodeLabError ||
+    (typeof value === 'object' &&
+      value !== null &&
+      (value as { name?: unknown }).name === 'CodeLabError' &&
+      typeof (value as { code?: unknown }).code === 'string')
   );
 }
 

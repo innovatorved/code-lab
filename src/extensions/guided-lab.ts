@@ -1,7 +1,4 @@
-import {
-  GuidedLabExtensionOptions,
-  GuidedLabExtensionOptionsSchema
-} from '../schemas';
+import { GuidedLabExtensionOptions, GuidedLabExtensionOptionsSchema } from '../schemas';
 
 /**
  * Guided Lab Extension for CodeLab
@@ -13,7 +10,10 @@ import {
  * - Reference solution diff viewer
  * - Multi-language (JS/TS) curriculum switching
  */
-export function guidedLabExtension(workbench: any, options: Partial<GuidedLabExtensionOptions> = {}) {
+export function guidedLabExtension(
+  workbench: any,
+  options: Partial<GuidedLabExtensionOptions> = {}
+) {
   const parsed = GuidedLabExtensionOptionsSchema.partial().parse(options);
 
   workbench.hasGuidedLab = true;

@@ -356,7 +356,8 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
       const ide = (window as any).__codelabIde;
       ide.portTable.registerServer(3000, {
         name: 'preview-app',
-        fetch: () => new Response('<h1>Split Preview</h1>', { headers: { 'Content-Type': 'text/html' } })
+        fetch: () =>
+          new Response('<h1>Split Preview</h1>', { headers: { 'Content-Type': 'text/html' } })
       });
       ide.toggleWebPreview();
     });
@@ -417,9 +418,12 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     await expect(page.locator('aside.codelab-sidebar .codelab-file-item')).toHaveCount(0);
 
     await expect(
-      page.locator('aside.codelab-sidebar, .codelab-editor-col').filter({
-        hasText: /New File|Clone Repository/i
-      }).first()
+      page
+        .locator('aside.codelab-sidebar, .codelab-editor-col')
+        .filter({
+          hasText: /New File|Clone Repository/i
+        })
+        .first()
     ).toBeVisible();
   });
 
@@ -512,7 +516,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     try {
       await workbenchLocators.fileItem(page, 'index.js').click({ button: 'right' });
       await page
-        .locator('.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))')
+        .locator(
+          '.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))'
+        )
         .first()
         .click();
     } finally {
@@ -521,7 +527,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
 
     if (!handledNativeDialog) {
       const cancelDomBtn = page
-        .locator(':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")')
+        .locator(
+          ':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")'
+        )
         .first();
       await expect(cancelDomBtn).toBeVisible();
       await cancelDomBtn.click();
@@ -534,7 +542,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     await withAutoAcceptDialog(page, async () => {
       await workbenchLocators.fileItem(page, 'index.js').click({ button: 'right' });
       await page
-        .locator('.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))')
+        .locator(
+          '.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))'
+        )
         .first()
         .click();
     });
@@ -580,7 +590,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     try {
       await workbenchLocators.folderItem(page, 'pkg').click({ button: 'right' });
       await page
-        .locator('.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))')
+        .locator(
+          '.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))'
+        )
         .first()
         .click();
     } finally {
@@ -588,7 +600,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     }
     if (!dismissed) {
       const cancelFolderBtn = page
-        .locator(':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")')
+        .locator(
+          ':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")'
+        )
         .first();
       await expect(cancelFolderBtn).toBeVisible();
       await cancelFolderBtn.click();
@@ -599,7 +613,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     await withAutoAcceptDialog(page, async () => {
       await workbenchLocators.folderItem(page, 'pkg').click({ button: 'right' });
       await page
-        .locator('.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))')
+        .locator(
+          '.codelab-context-menu :is([data-cl-ctx="delete"], button:has-text("Delete"), [role="menuitem"]:has-text("Delete"))'
+        )
         .first()
         .click();
     });
@@ -681,9 +697,7 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
     await workbenchLocators.drawerTab(page, 'terminal').click();
     await workbenchLocators.newTerminalBtn(page).click();
 
-    await expect(
-      page.locator('button button, button [role="button"], a button')
-    ).toHaveCount(0);
+    await expect(page.locator('button button, button [role="button"], a button')).toHaveCount(0);
   });
 
   test('T2-F12-03: Dark, Light, and High-Contrast themes eliminate white-on-white / invisible states on Split-Run menu & Settings controls', async ({
@@ -705,10 +719,16 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
       expect(jsonBtnColors.fg).not.toBe(jsonBtnColors.bg);
       expect(jsonBtnColors.ratio).toBeGreaterThanOrEqual(3.5);
 
-      const splitToggle = page.locator('[data-cl-action="toggle-split-run-menu"], #cl-split-run-caret').first();
+      const splitToggle = page
+        .locator('[data-cl-action="toggle-split-run-menu"], #cl-split-run-caret')
+        .first();
       if (await splitToggle.isVisible()) {
         await splitToggle.click();
-        const menuItem = page.locator('#cl-split-run-menu .codelab-split-menu__item, #cl-split-run-menu [role="menuitem"]').first();
+        const menuItem = page
+          .locator(
+            '#cl-split-run-menu .codelab-split-menu__item, #cl-split-run-menu [role="menuitem"]'
+          )
+          .first();
         if (await menuItem.isVisible()) {
           await menuItem.hover();
           const hoverColors = await getEffectiveColors(menuItem);

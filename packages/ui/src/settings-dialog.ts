@@ -494,8 +494,8 @@ export function ensureSettingsStylesInjected(doc?: Document): void {
 function isDomHostElement(candidate: unknown): candidate is HTMLElement {
   return Boolean(
     candidate &&
-      typeof candidate === 'object' &&
-      typeof (candidate as HTMLElement).appendChild === 'function'
+    typeof candidate === 'object' &&
+    typeof (candidate as HTMLElement).appendChild === 'function'
   );
 }
 
@@ -535,7 +535,8 @@ export class SettingsDialogController implements IDisposable {
 
   private buildSurfaceInnerHtml(mode: 'dialog' | 'inline'): string {
     const titleId = mode === 'dialog' ? 'cl-settings-dialog-title' : 'cl-settings-inline-title';
-    const bodyModeClass = mode === 'dialog' ? 'cl-settings-body--dialog' : 'cl-settings-body--inline';
+    const bodyModeClass =
+      mode === 'dialog' ? 'cl-settings-body--dialog' : 'cl-settings-body--inline';
     const closeBtnHtml =
       mode === 'dialog'
         ? `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="close" aria-label="Close Settings">✕</button>`
@@ -614,7 +615,9 @@ export class SettingsDialogController implements IDisposable {
     mode: 'dialog' | 'inline',
     store: DisposableStore
   ): void {
-    const searchInput = surfaceEl.querySelector('[data-role="settings-search"]') as HTMLInputElement | null;
+    const searchInput = surfaceEl.querySelector(
+      '[data-role="settings-search"]'
+    ) as HTMLInputElement | null;
     if (searchInput) {
       const onInput = (): void => {
         this.searchQuery = searchInput.value.trim().toLowerCase();
@@ -753,7 +756,10 @@ export class SettingsDialogController implements IDisposable {
               : max !== undefined
                 ? `Value must be at most ${max}.`
                 : 'Invalid setting value.';
-        if ('setCustomValidity' in el && typeof (el as HTMLInputElement).setCustomValidity === 'function') {
+        if (
+          'setCustomValidity' in el &&
+          typeof (el as HTMLInputElement).setCustomValidity === 'function'
+        ) {
           (el as HTMLInputElement).setCustomValidity(rangeHint);
           if (typeof (el as HTMLInputElement).reportValidity === 'function') {
             (el as HTMLInputElement).reportValidity();
@@ -846,7 +852,9 @@ export class SettingsDialogController implements IDisposable {
     } else {
       this.dialogEl.setAttribute('open', '');
     }
-    const searchInput = this.dialogEl.querySelector('[data-role="settings-search"]') as HTMLInputElement | null;
+    const searchInput = this.dialogEl.querySelector(
+      '[data-role="settings-search"]'
+    ) as HTMLInputElement | null;
     searchInput?.focus();
   }
 
@@ -986,7 +994,9 @@ export class SettingsDialogController implements IDisposable {
         const insp = this.config.inspect(desc.key);
         const displayedVal =
           this.activeScope === 'workspace'
-            ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
+            ? insp.workspaceValue !== undefined
+              ? insp.workspaceValue
+              : insp.effectiveValue
             : insp.effectiveValue;
         const canReset =
           this.activeScope === 'workspace'
@@ -994,8 +1004,12 @@ export class SettingsDialogController implements IDisposable {
             : insp.effectiveSource !== 'default' || insp.userValue !== undefined;
         const badgeLabel =
           this.activeScope === 'workspace'
-            ? (insp.workspaceValue !== undefined ? 'workspace' : '')
-            : (insp.effectiveSource !== 'default' ? insp.effectiveSource : '');
+            ? insp.workspaceValue !== undefined
+              ? 'workspace'
+              : ''
+            : insp.effectiveSource !== 'default'
+              ? insp.effectiveSource
+              : '';
 
         const hasWorkspaceOverrideNotice =
           this.activeScope === 'user' && insp.workspaceValue !== undefined;

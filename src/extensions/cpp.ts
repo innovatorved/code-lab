@@ -342,7 +342,11 @@ async function getCachedAsset(key: string): Promise<Uint8Array | null> {
   if (!db) return null;
   return new Promise((resolve) => {
     const closeDb = () => {
-      try { db.close(); } catch (err) { void err; }
+      try {
+        db.close();
+      } catch (err) {
+        void err;
+      }
     };
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
@@ -379,7 +383,11 @@ async function setCachedAsset(key: string, data: Uint8Array): Promise<void> {
   if (!db) return;
   return new Promise((resolve) => {
     const closeDb = () => {
-      try { db.close(); } catch (err) { void err; }
+      try {
+        db.close();
+      } catch (err) {
+        void err;
+      }
     };
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -484,7 +492,13 @@ export function createTarArchive(files: Record<string, string | Uint8Array>): Ui
     writeField('0000000\0', 108, 8);
     writeField('0000000\0', 116, 8);
     writeField(data.byteLength.toString(8).padStart(11, '0') + '\0', 124, 12);
-    writeField(Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0', 136, 12);
+    writeField(
+      Math.floor(Date.now() / 1000)
+        .toString(8)
+        .padStart(11, '0') + '\0',
+      136,
+      12
+    );
     // Checksum placeholder (8 spaces)
     for (let i = 148; i < 156; i++) header[i] = 32;
     header[156] = 48; // '0' regular file
@@ -613,69 +627,96 @@ export function buildWasiPrintWasm(stdoutText: string, exitCode = 0, stderrText 
   const outBytes = Array.from(new TextEncoder().encode(stdoutText));
   const errBytes = Array.from(new TextEncoder().encode(stderrText));
 
-  const typeSection = _wasmSection(1, [
-    3,
-    0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f,
-    0x60, 1, 0x7f, 0,
-    0x60, 0, 0
-  ]);
+  const typeSection = _wasmSection(
+    1,
+    [3, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0, 0x60, 0, 0]
+  );
 
   const importSection = _wasmSection(2, [
     2,
     ..._encodeStr('wasi_snapshot_preview1'),
     ..._encodeStr('fd_write'),
-    0x00, 0,
+    0x00,
+    0,
     ..._encodeStr('wasi_snapshot_preview1'),
     ..._encodeStr('proc_exit'),
-    0x00, 1
+    0x00,
+    1
   ]);
 
   const funcSection = _wasmSection(3, [1, 2]);
   const memSection = _wasmSection(5, [1, 0x00, 1]);
   const exportSection = _wasmSection(7, [
     2,
-    ..._encodeStr('memory'), 0x02, 0,
-    ..._encodeStr('_start'), 0x00, 2
+    ..._encodeStr('memory'),
+    0x02,
+    0,
+    ..._encodeStr('_start'),
+    0x00,
+    2
   ]);
 
   const body = [
     0,
-    0x41, ..._sleb128(0),
-    0x41, ..._sleb128(64),
-    0x36, 2, 0,
-    0x41, ..._sleb128(4),
-    0x41, ..._sleb128(outBytes.length),
-    0x36, 2, 0,
-    0x41, ..._sleb128(1),
-    0x41, ..._sleb128(0),
-    0x41, ..._sleb128(1),
-    0x41, ..._sleb128(16),
-    0x10, 0,
+    0x41,
+    ..._sleb128(0),
+    0x41,
+    ..._sleb128(64),
+    0x36,
+    2,
+    0,
+    0x41,
+    ..._sleb128(4),
+    0x41,
+    ..._sleb128(outBytes.length),
+    0x36,
+    2,
+    0,
+    0x41,
+    ..._sleb128(1),
+    0x41,
+    ..._sleb128(0),
+    0x41,
+    ..._sleb128(1),
+    0x41,
+    ..._sleb128(16),
+    0x10,
+    0,
     0x1a
   ];
 
   if (errBytes.length > 0) {
     body.push(
-      0x41, ..._sleb128(8),
-      0x41, ..._sleb128(64 + outBytes.length),
-      0x36, 2, 0,
-      0x41, ..._sleb128(12),
-      0x41, ..._sleb128(errBytes.length),
-      0x36, 2, 0,
-      0x41, ..._sleb128(2),
-      0x41, ..._sleb128(8),
-      0x41, ..._sleb128(1),
-      0x41, ..._sleb128(16),
-      0x10, 0,
+      0x41,
+      ..._sleb128(8),
+      0x41,
+      ..._sleb128(64 + outBytes.length),
+      0x36,
+      2,
+      0,
+      0x41,
+      ..._sleb128(12),
+      0x41,
+      ..._sleb128(errBytes.length),
+      0x36,
+      2,
+      0,
+      0x41,
+      ..._sleb128(2),
+      0x41,
+      ..._sleb128(8),
+      0x41,
+      ..._sleb128(1),
+      0x41,
+      ..._sleb128(16),
+      0x10,
+      0,
       0x1a
     );
   }
 
   if (exitCode !== 0) {
-    body.push(
-      0x41, ..._sleb128(exitCode),
-      0x10, 1
-    );
+    body.push(0x41, ..._sleb128(exitCode), 0x10, 1);
   }
 
   body.push(0x0b);
@@ -685,13 +726,22 @@ export function buildWasiPrintWasm(stdoutText: string, exitCode = 0, stderrText 
   const dataSection = _wasmSection(11, [
     1,
     0x00,
-    0x41, ..._sleb128(64), 0x0b,
+    0x41,
+    ..._sleb128(64),
+    0x0b,
     ..._uleb128(combinedData.length),
     ...combinedData
   ]);
 
   return new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x00,
+    0x61,
+    0x73,
+    0x6d,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
     ...typeSection,
     ...importSection,
     ...funcSection,
@@ -794,7 +844,10 @@ export class CppToolchainManager {
         if (value) {
           chunks.push(value);
           loadedBytes += value.byteLength;
-          const percent = Math.min(99, Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100));
+          const percent = Math.min(
+            99,
+            Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
+          );
           this._emitProgress({
             stage: 'downloading',
             loadedBytes,
@@ -833,10 +886,13 @@ export class CppToolchainManager {
 
     this._loadingPromise = (async () => {
       try {
-        const base = (this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang').replace(/\/+$/, '');
+        const base = (
+          this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang'
+        ).replace(/\/+$/, '');
         const clangUrl = this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
         const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
-        const sysrootUrl = this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
+        const sysrootUrl =
+          this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
 
         if (!this.sysrootTar) {
           this.sysrootTar = await this._fetchAssetWithProgress(
@@ -915,10 +971,12 @@ export class CppToolchainManager {
       req.sourceFiles && req.sourceFiles.length > 0
         ? req.sourceFiles
         : req.entry
-        ? [req.entry]
-        : ['/workspace/src/main.cpp'];
+          ? [req.entry]
+          : ['/workspace/src/main.cpp'];
 
-    const sourceFiles = rawSources.map((s) => (s.startsWith('/') ? s : `/workspace/${s.replace(/^\/+/, '')}`));
+    const sourceFiles = rawSources.map((s) =>
+      s.startsWith('/') ? s : `/workspace/${s.replace(/^\/+/, '')}`
+    );
 
     for (const src of sourceFiles) {
       if (!vfs.existsSync(src)) {
@@ -1088,7 +1146,9 @@ export class CppToolchainManager {
 
     const wasmBuf = vfs.readFileSync(outputPath);
     const wasmBinary =
-      wasmBuf instanceof Uint8Array ? new Uint8Array(wasmBuf.buffer, wasmBuf.byteOffset, wasmBuf.byteLength) : new Uint8Array(wasmBuf);
+      wasmBuf instanceof Uint8Array
+        ? new Uint8Array(wasmBuf.buffer, wasmBuf.byteOffset, wasmBuf.byteLength)
+        : new Uint8Array(wasmBuf);
 
     this._emitProgress({
       stage: 'ready',
@@ -1125,10 +1185,13 @@ export class CppToolchainManager {
       if (req.onStderr) req.onStderr(t);
     };
 
-    const fallbackReason = this.loadError && this.loadError.message
-      ? this.loadError.message
-      : 'WASI Clang/LLD binaries not loaded';
-    handleErr(`clang++: warning: native WASI toolchain unavailable (${fallbackReason}); using limited offline C++ fallback.\n`);
+    const fallbackReason =
+      this.loadError && this.loadError.message
+        ? this.loadError.message
+        : 'WASI Clang/LLD binaries not loaded';
+    handleErr(
+      `clang++: warning: native WASI toolchain unavailable (${fallbackReason}); using limited offline C++ fallback.\n`
+    );
 
     const scanBalancedDelimiters = (code: string): { braceCount: number; parenCount: number } => {
       let braceCount = 0;
@@ -1211,7 +1274,11 @@ export class CppToolchainManager {
           return strMatch ? strMatch[1].replace(/\\n/g, '\n').replace(/\\t/g, '\t') : '';
         })
         .join('');
-      outText = extracted ? (extracted.endsWith('\n') ? extracted : extracted + '\n') : 'C++20 program executed successfully.\n';
+      outText = extracted
+        ? extracted.endsWith('\n')
+          ? extracted
+          : extracted + '\n'
+        : 'C++20 program executed successfully.\n';
     } else {
       outText = 'Compiled and executed with C++20 (Virtual WASI Runtime)!\n';
     }
@@ -1219,7 +1286,11 @@ export class CppToolchainManager {
     const wasmBinary = buildWasiPrintWasm(outText, 0);
     vfs.writeFileSync(outputPath, wasmBinary);
     if (typeof vfs.chmodSync === 'function') {
-      try { vfs.chmodSync(outputPath, 0o755); } catch (err) { if (err) void err; }
+      try {
+        vfs.chmodSync(outputPath, 0o755);
+      } catch (err) {
+        if (err) void err;
+      }
     }
 
     return {
@@ -1253,10 +1324,14 @@ export function parseCppCompilerFlags(args: string[], cwd = '/workspace') {
       showHelp = true;
     } else if (arg === '-o' && i + 1 < args.length) {
       const next = args[++i];
-      outputPath = next.startsWith('/') ? next : `${cwd.replace(/\/+$/, '')}/${next.replace(/^\.\//, '')}`;
+      outputPath = next.startsWith('/')
+        ? next
+        : `${cwd.replace(/\/+$/, '')}/${next.replace(/^\.\//, '')}`;
     } else if (arg.startsWith('-o') && arg.length > 2) {
       const next = arg.slice(2);
-      outputPath = next.startsWith('/') ? next : `${cwd.replace(/\/+$/, '')}/${next.replace(/^\.\//, '')}`;
+      outputPath = next.startsWith('/')
+        ? next
+        : `${cwd.replace(/\/+$/, '')}/${next.replace(/^\.\//, '')}`;
     } else if (arg.startsWith('-std=')) {
       const val = arg.slice(5);
       if (val === 'c++17' || val === 'c++20' || val === 'c++23') {
@@ -1273,7 +1348,9 @@ export function parseCppCompilerFlags(args: string[], cwd = '/workspace') {
     } else if (arg.startsWith('-I') || arg.startsWith('-D') || arg.startsWith('-W')) {
       extraFlags.push(arg);
     } else if (!arg.startsWith('-')) {
-      const resolved = arg.startsWith('/') ? arg : `${cwd.replace(/\/+$/, '')}/${arg.replace(/^\.\//, '')}`;
+      const resolved = arg.startsWith('/')
+        ? arg
+        : `${cwd.replace(/\/+$/, '')}/${arg.replace(/^\.\//, '')}`;
       sourceFiles.push(resolved);
     }
   }
@@ -1322,20 +1399,108 @@ export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager) {
  * Full C++20 standard library header set + built-in CodeLab headers.
  */
 export const STANDARD_CPP20_HEADERS: ReadonlySet<string> = new Set([
-  'concepts', 'coroutine', 'any', 'bitset', 'chrono', 'compare', 'csetjmp', 'csignal',
-  'cstdarg', 'cstddef', 'cstdint', 'cstdio', 'cstdlib', 'cstring', 'ctime', 'expected',
-  'functional', 'initializer_list', 'optional', 'source_location', 'tuple', 'type_traits',
-  'typeindex', 'typeinfo', 'utility', 'variant', 'version', 'memory', 'memory_resource',
-  'new', 'scoped_allocator', 'climits', 'cfloat', 'cerrno', 'exception', 'stdexcept',
-  'system_error', 'stacktrace', 'cassert', 'cctype', 'cwctype', 'cwchar', 'cuchar',
-  'string', 'string_view', 'format', 'span', 'array', 'deque', 'forward_list', 'list',
-  'vector', 'map', 'set', 'unordered_map', 'unordered_set', 'queue', 'stack', 'flat_map',
-  'flat_set', 'mdspan', 'iterator', 'ranges', 'algorithm', 'numeric', 'cmath', 'complex',
-  'valarray', 'random', 'ratio', 'cfenv', 'bit', 'numbers', 'locale', 'clocale', 'codecvt',
-  'ios', 'iosfwd', 'iostream', 'istream', 'ostream', 'sstream', 'fstream', 'syncstream',
-  'iomanip', 'streambuf', 'strstream', 'filesystem', 'regex', 'atomic', 'thread', 'stop_token',
-  'mutex', 'shared_mutex', 'condition_variable', 'future', 'semaphore', 'latch', 'barrier',
-  'bits/stdc++.h', 'codelab/dsa.hpp', 'codelab/test.hpp'
+  'concepts',
+  'coroutine',
+  'any',
+  'bitset',
+  'chrono',
+  'compare',
+  'csetjmp',
+  'csignal',
+  'cstdarg',
+  'cstddef',
+  'cstdint',
+  'cstdio',
+  'cstdlib',
+  'cstring',
+  'ctime',
+  'expected',
+  'functional',
+  'initializer_list',
+  'optional',
+  'source_location',
+  'tuple',
+  'type_traits',
+  'typeindex',
+  'typeinfo',
+  'utility',
+  'variant',
+  'version',
+  'memory',
+  'memory_resource',
+  'new',
+  'scoped_allocator',
+  'climits',
+  'cfloat',
+  'cerrno',
+  'exception',
+  'stdexcept',
+  'system_error',
+  'stacktrace',
+  'cassert',
+  'cctype',
+  'cwctype',
+  'cwchar',
+  'cuchar',
+  'string',
+  'string_view',
+  'format',
+  'span',
+  'array',
+  'deque',
+  'forward_list',
+  'list',
+  'vector',
+  'map',
+  'set',
+  'unordered_map',
+  'unordered_set',
+  'queue',
+  'stack',
+  'flat_map',
+  'flat_set',
+  'mdspan',
+  'iterator',
+  'ranges',
+  'algorithm',
+  'numeric',
+  'cmath',
+  'complex',
+  'valarray',
+  'random',
+  'ratio',
+  'cfenv',
+  'bit',
+  'numbers',
+  'locale',
+  'clocale',
+  'codecvt',
+  'ios',
+  'iosfwd',
+  'iostream',
+  'istream',
+  'ostream',
+  'sstream',
+  'fstream',
+  'syncstream',
+  'iomanip',
+  'streambuf',
+  'strstream',
+  'filesystem',
+  'regex',
+  'atomic',
+  'thread',
+  'stop_token',
+  'mutex',
+  'shared_mutex',
+  'condition_variable',
+  'future',
+  'semaphore',
+  'latch',
+  'barrier',
+  'bits/stdc++.h',
+  'codelab/dsa.hpp',
+  'codelab/test.hpp'
 ]);
 
 export interface CppSymbolDoc {
@@ -1352,7 +1517,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::vector': {
     label: 'std::vector',
     detail: 'template <typename T, typename Allocator = std::allocator<T>> class vector;',
-    documentation: 'Sequence container that encapsulates dynamic size arrays.\n\n- Header: `<vector>`\n- Indexing: $O(1)$\n- Push back: Amortized $O(1)$\n- Insert / Erase: $O(N)$',
+    documentation:
+      'Sequence container that encapsulates dynamic size arrays.\n\n- Header: `<vector>`\n- Indexing: $O(1)$\n- Push back: Amortized $O(1)$\n- Insert / Erase: $O(N)$',
     insertText: 'std::vector<${1:int}> ${2:vec};',
     header: '<vector>',
     complexity: 'O(1) access, Amortized O(1) push_back'
@@ -1360,7 +1526,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::unordered_map': {
     label: 'std::unordered_map',
     detail: 'template <typename Key, typename T> class unordered_map;',
-    documentation: 'Associative container with key-value pairs with unique keys using hash tables.\n\n- Header: `<unordered_map>`\n- Lookup: Average $O(1)$, Worst $O(N)$\n- Insert: Average $O(1)$, Worst $O(N)$',
+    documentation:
+      'Associative container with key-value pairs with unique keys using hash tables.\n\n- Header: `<unordered_map>`\n- Lookup: Average $O(1)$, Worst $O(N)$\n- Insert: Average $O(1)$, Worst $O(N)$',
     insertText: 'std::unordered_map<${1:std::string}, ${2:int}> ${3:map};',
     header: '<unordered_map>',
     complexity: 'Average O(1) lookup & insertion'
@@ -1368,7 +1535,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::map': {
     label: 'std::map',
     detail: 'template <typename Key, typename T> class map;',
-    documentation: 'Sorted associative container containing key-value pairs with unique keys (Red-Black Tree).\n\n- Header: `<map>`\n- Search/Insert/Delete: $O(\\log N)$',
+    documentation:
+      'Sorted associative container containing key-value pairs with unique keys (Red-Black Tree).\n\n- Header: `<map>`\n- Search/Insert/Delete: $O(\\log N)$',
     insertText: 'std::map<${1:std::string}, ${2:int}> ${3:map};',
     header: '<map>',
     complexity: 'O(log N)'
@@ -1376,7 +1544,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::set': {
     label: 'std::set',
     detail: 'template <typename Key> class set;',
-    documentation: 'Sorted associative container containing unique keys (Red-Black Tree).\n\n- Header: `<set>`\n- Search/Insert/Delete: $O(\\log N)$',
+    documentation:
+      'Sorted associative container containing unique keys (Red-Black Tree).\n\n- Header: `<set>`\n- Search/Insert/Delete: $O(\\log N)$',
     insertText: 'std::set<${1:int}> ${2:s};',
     header: '<set>',
     complexity: 'O(log N)'
@@ -1384,7 +1553,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::priority_queue': {
     label: 'std::priority_queue',
     detail: 'template <typename T, typename Container = std::vector<T>> class priority_queue;',
-    documentation: 'Container adaptor providing max-heap functionality (or min-heap with std::greater).\n\n- Header: `<queue>`\n- Top: $O(1)$\n- Push / Pop: $O(\\log N)$',
+    documentation:
+      'Container adaptor providing max-heap functionality (or min-heap with std::greater).\n\n- Header: `<queue>`\n- Top: $O(1)$\n- Push / Pop: $O(\\log N)$',
     insertText: 'std::priority_queue<${1:int}> ${2:pq};',
     header: '<queue>',
     complexity: 'O(1) top, O(log N) push/pop'
@@ -1392,7 +1562,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::deque': {
     label: 'std::deque',
     detail: 'template <typename T> class deque;',
-    documentation: 'Double-ended queue sequence container.\n\n- Header: `<deque>`\n- Push/Pop Front & Back: $O(1)$\n- Random Access: $O(1)$',
+    documentation:
+      'Double-ended queue sequence container.\n\n- Header: `<deque>`\n- Push/Pop Front & Back: $O(1)$\n- Random Access: $O(1)$',
     insertText: 'std::deque<${1:int}> ${2:dq};',
     header: '<deque>',
     complexity: 'O(1) front & back operations'
@@ -1400,7 +1571,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::stack': {
     label: 'std::stack',
     detail: 'template <typename T> class stack;',
-    documentation: 'LIFO stack container adaptor.\n\n- Header: `<stack>`\n- Push / Pop / Top: $O(1)$',
+    documentation:
+      'LIFO stack container adaptor.\n\n- Header: `<stack>`\n- Push / Pop / Top: $O(1)$',
     insertText: 'std::stack<${1:int}> ${2:st};',
     header: '<stack>',
     complexity: 'O(1)'
@@ -1408,7 +1580,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::queue': {
     label: 'std::queue',
     detail: 'template <typename T> class queue;',
-    documentation: 'FIFO queue container adaptor.\n\n- Header: `<queue>`\n- Push / Pop / Front: $O(1)$',
+    documentation:
+      'FIFO queue container adaptor.\n\n- Header: `<queue>`\n- Push / Pop / Front: $O(1)$',
     insertText: 'std::queue<${1:int}> ${2:q};',
     header: '<queue>',
     complexity: 'O(1)'
@@ -1416,7 +1589,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::string': {
     label: 'std::string',
     detail: 'typedef basic_string<char> string;',
-    documentation: 'Standard char sequence container with SSO (Small String Optimization).\n\n- Header: `<string>`',
+    documentation:
+      'Standard char sequence container with SSO (Small String Optimization).\n\n- Header: `<string>`',
     insertText: 'std::string ${1:str};',
     header: '<string>',
     complexity: 'O(1) size, O(1) amortized append'
@@ -1424,7 +1598,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::optional': {
     label: 'std::optional',
     detail: 'template <typename T> class optional;',
-    documentation: 'Manages an optional contained value, i.e. a value that may or may not be present.\n\n- Header: `<optional>`',
+    documentation:
+      'Manages an optional contained value, i.e. a value that may or may not be present.\n\n- Header: `<optional>`',
     insertText: 'std::optional<${1:int}> ${2:opt};',
     header: '<optional>',
     complexity: 'Zero heap allocation overhead'
@@ -1448,7 +1623,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::sort': {
     label: 'std::sort',
     detail: 'void sort(RandomIt first, RandomIt last, Compare comp = {});',
-    documentation: 'Sorts elements in range [first, last) in non-descending order (IntroSort).\n\n- Header: `<algorithm>`\n- Complexity: $O(N \\log N)$ comparisons',
+    documentation:
+      'Sorts elements in range [first, last) in non-descending order (IntroSort).\n\n- Header: `<algorithm>`\n- Complexity: $O(N \\log N)$ comparisons',
     insertText: 'std::sort(${1:vec}.begin(), ${1:vec}.end());',
     header: '<algorithm>',
     complexity: 'O(N log N)'
@@ -1456,7 +1632,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::lower_bound': {
     label: 'std::lower_bound',
     detail: 'ForwardIt lower_bound(ForwardIt first, ForwardIt last, const T& value);',
-    documentation: 'Returns iterator to the first element that is not less than (i.e. greater or equal to) value.\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$ comparisons',
+    documentation:
+      'Returns iterator to the first element that is not less than (i.e. greater or equal to) value.\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$ comparisons',
     insertText: 'std::lower_bound(${1:vec}.begin(), ${1:vec}.end(), ${2:val});',
     header: '<algorithm>',
     complexity: 'O(log N)'
@@ -1464,7 +1641,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::upper_bound': {
     label: 'std::upper_bound',
     detail: 'ForwardIt upper_bound(ForwardIt first, ForwardIt last, const T& value);',
-    documentation: 'Returns iterator to the first element that is strictly greater than value.\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$ comparisons',
+    documentation:
+      'Returns iterator to the first element that is strictly greater than value.\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$ comparisons',
     insertText: 'std::upper_bound(${1:vec}.begin(), ${1:vec}.end(), ${2:val});',
     header: '<algorithm>',
     complexity: 'O(log N)'
@@ -1472,7 +1650,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::binary_search': {
     label: 'std::binary_search',
     detail: 'bool binary_search(ForwardIt first, ForwardIt last, const T& value);',
-    documentation: 'Checks if value exists in sorted range [first, last).\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$',
+    documentation:
+      'Checks if value exists in sorted range [first, last).\n\n- Header: `<algorithm>`\n- Complexity: $O(\\log N)$',
     insertText: 'std::binary_search(${1:vec}.begin(), ${1:vec}.end(), ${2:val});',
     header: '<algorithm>',
     complexity: 'O(log N)'
@@ -1480,7 +1659,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::next_permutation': {
     label: 'std::next_permutation',
     detail: 'bool next_permutation(BidirIt first, BidirIt last);',
-    documentation: 'Rearranges elements into the lexicographically next greater permutation.\n\n- Header: `<algorithm>`\n- Complexity: $O(N)$',
+    documentation:
+      'Rearranges elements into the lexicographically next greater permutation.\n\n- Header: `<algorithm>`\n- Complexity: $O(N)$',
     insertText: 'std::next_permutation(${1:vec}.begin(), ${1:vec}.end());',
     header: '<algorithm>',
     complexity: 'O(N)'
@@ -1488,7 +1668,8 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::accumulate': {
     label: 'std::accumulate',
     detail: 'T accumulate(InputIt first, InputIt last, T init);',
-    documentation: 'Computes sum of the given value init and elements in range [first, last).\n\n- Header: `<numeric>`\n- Complexity: $O(N)$',
+    documentation:
+      'Computes sum of the given value init and elements in range [first, last).\n\n- Header: `<numeric>`\n- Complexity: $O(N)$',
     insertText: 'std::accumulate(${1:vec}.begin(), ${1:vec}.end(), ${2:0});',
     header: '<numeric>',
     complexity: 'O(N)'
@@ -1496,20 +1677,22 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
   'std::gcd': {
     label: 'std::gcd',
     detail: 'constexpr common_type_t<M, N> gcd(M m, N n);',
-    documentation: 'Computes greatest common divisor of m and n (Euclidean algorithm).\n\n- Header: `<numeric>`\n- Complexity: $O(\\log(\\min(m, n)))$',
+    documentation:
+      'Computes greatest common divisor of m and n (Euclidean algorithm).\n\n- Header: `<numeric>`\n- Complexity: $O(\\log(\\min(m, n)))$',
     insertText: 'std::gcd(${1:a}, ${2:b});',
     header: '<numeric>',
     complexity: 'O(log(min(a, b)))'
   },
-  'ListNode': {
+  ListNode: {
     label: 'ListNode',
     detail: 'struct ListNode { int val; ListNode* next; ... };',
-    documentation: 'Standard LeetCode / DSA singly linked list node.\n\n- Header: `<codelab/dsa.hpp>`',
+    documentation:
+      'Standard LeetCode / DSA singly linked list node.\n\n- Header: `<codelab/dsa.hpp>`',
     insertText: 'ListNode* ${1:head} = new ListNode(${2:0});',
     header: '<codelab/dsa.hpp>',
     complexity: 'O(1) allocation'
   },
-  'TreeNode': {
+  TreeNode: {
     label: 'TreeNode',
     detail: 'struct TreeNode { int val; TreeNode* left; TreeNode* right; ... };',
     documentation: 'Standard LeetCode / DSA binary tree node.\n\n- Header: `<codelab/dsa.hpp>`',
@@ -1517,55 +1700,62 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
     header: '<codelab/dsa.hpp>',
     complexity: 'O(1) allocation'
   },
-  'buildLinkedList': {
+  buildLinkedList: {
     label: 'buildLinkedList',
     detail: 'ListNode* buildLinkedList(const std::vector<int>& values);',
-    documentation: 'Constructs a singly linked list from a std::vector of integers.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
+    documentation:
+      'Constructs a singly linked list from a std::vector of integers.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
     insertText: 'buildLinkedList({${1:1, 2, 3}});',
     header: '<codelab/dsa.hpp>',
     complexity: 'O(N)'
   },
-  'linkedListToVector': {
+  linkedListToVector: {
     label: 'linkedListToVector',
     detail: 'std::vector<int> linkedListToVector(const ListNode* head);',
-    documentation: 'Traverses a linked list and collects node values into a std::vector.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
+    documentation:
+      'Traverses a linked list and collects node values into a std::vector.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
     insertText: 'linkedListToVector(${1:head});',
     header: '<codelab/dsa.hpp>',
     complexity: 'O(N)'
   },
-  'buildBinaryTree': {
+  buildBinaryTree: {
     label: 'buildBinaryTree',
-    detail: 'TreeNode* buildBinaryTree(const std::vector<int>& values, int nullSentinel = INT_MIN);',
-    documentation: 'Constructs a binary tree in level-order from a vector with INT_MIN sentinels for null nodes.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
+    detail:
+      'TreeNode* buildBinaryTree(const std::vector<int>& values, int nullSentinel = INT_MIN);',
+    documentation:
+      'Constructs a binary tree in level-order from a vector with INT_MIN sentinels for null nodes.\n\n- Header: `<codelab/dsa.hpp>`\n- Complexity: $O(N)$',
     insertText: 'buildBinaryTree({${1:1, 2, 3}});',
     header: '<codelab/dsa.hpp>',
     complexity: 'O(N)'
   },
-  'DESCRIBE': {
+  DESCRIBE: {
     label: 'DESCRIBE',
     detail: 'DESCRIBE(suite_name)',
-    documentation: 'Defines a named test suite in the CodeLab test harness.\n\n- Header: `<codelab/test.hpp>`',
+    documentation:
+      'Defines a named test suite in the CodeLab test harness.\n\n- Header: `<codelab/test.hpp>`',
     insertText: 'DESCRIBE("${1:Suite Name}");\n',
     header: '<codelab/test.hpp>',
     complexity: 'CodeLab Test Suite'
   },
-  'TEST': {
+  TEST: {
     label: 'TEST',
     detail: 'TEST(test_name, block)',
-    documentation: 'Defines and runs a single test case within the active suite.\n\n- Header: `<codelab/test.hpp>`',
+    documentation:
+      'Defines and runs a single test case within the active suite.\n\n- Header: `<codelab/test.hpp>`',
     insertText: 'TEST("${1:should pass}", {\n  ASSERT_EQ(${2:actual}, ${3:expected});\n});',
     header: '<codelab/test.hpp>',
     complexity: 'CodeLab Test Runner'
   },
-  'ASSERT_EQ': {
+  ASSERT_EQ: {
     label: 'ASSERT_EQ',
     detail: 'ASSERT_EQ(actual, expected)',
-    documentation: 'Asserts that actual == expected; logs failure message and stack if not.\n\n- Header: `<codelab/test.hpp>`',
+    documentation:
+      'Asserts that actual == expected; logs failure message and stack if not.\n\n- Header: `<codelab/test.hpp>`',
     insertText: 'ASSERT_EQ(${1:actual}, ${2:expected});',
     header: '<codelab/test.hpp>',
     complexity: 'Assertion'
   },
-  'ASSERT_TRUE': {
+  ASSERT_TRUE: {
     label: 'ASSERT_TRUE',
     detail: 'ASSERT_TRUE(condition)',
     documentation: 'Asserts that condition evaluates to true.\n\n- Header: `<codelab/test.hpp>`',
@@ -1573,7 +1763,7 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
     header: '<codelab/test.hpp>',
     complexity: 'Assertion'
   },
-  'ASSERT_FALSE': {
+  ASSERT_FALSE: {
     label: 'ASSERT_FALSE',
     detail: 'ASSERT_FALSE(condition)',
     documentation: 'Asserts that condition evaluates to false.\n\n- Header: `<codelab/test.hpp>`',
@@ -1581,7 +1771,7 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
     header: '<codelab/test.hpp>',
     complexity: 'Assertion'
   },
-  'ASSERT_NE': {
+  ASSERT_NE: {
     label: 'ASSERT_NE',
     detail: 'ASSERT_NE(actual, expected)',
     documentation: 'Asserts that actual != expected.\n\n- Header: `<codelab/test.hpp>`',
@@ -1589,10 +1779,11 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
     header: '<codelab/test.hpp>',
     complexity: 'Assertion'
   },
-  'CODELAB_TEST_EXIT_CODE': {
+  CODELAB_TEST_EXIT_CODE: {
     label: 'CODELAB_TEST_EXIT_CODE',
     detail: 'CODELAB_TEST_EXIT_CODE()',
-    documentation: 'Returns 0 if all tests passed, 1 if any failed.\n\n- Header: `<codelab/test.hpp>`',
+    documentation:
+      'Returns 0 if all tests passed, 1 if any failed.\n\n- Header: `<codelab/test.hpp>`',
     insertText: 'return CODELAB_TEST_EXIT_CODE();',
     header: '<codelab/test.hpp>',
     complexity: 'Exit Code'
@@ -1602,64 +1793,272 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
 let _cppWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
 const _monacoCppInstances = new WeakSet<object>();
 
-const CPP_STL_CONTAINER_MEMBERS: Record<string, Array<{ name: string; detail: string; insert?: string; doc: string }>> = {
+const CPP_STL_CONTAINER_MEMBERS: Record<
+  string,
+  Array<{ name: string; detail: string; insert?: string; doc: string }>
+> = {
   vector: [
-    { name: 'push_back', detail: 'void push_back(const T& val)', insert: 'push_back(${1:val})', doc: 'Appends an element to the end ($O(1)$ amortized).' },
-    { name: 'emplace_back', detail: 'T& emplace_back(Args&&... args)', insert: 'emplace_back(${1:args})', doc: 'Constructs an element in-place at the end.' },
-    { name: 'pop_back', detail: 'void pop_back()', insert: 'pop_back()', doc: 'Removes the last element ($O(1)$).' },
-    { name: 'size', detail: 'size_t size() const noexcept', insert: 'size()', doc: 'Returns the number of elements.' },
-    { name: 'empty', detail: 'bool empty() const noexcept', insert: 'empty()', doc: 'Checks whether the container is empty.' },
-    { name: 'clear', detail: 'void clear() noexcept', insert: 'clear()', doc: 'Clears the contents.' },
-    { name: 'begin', detail: 'iterator begin() noexcept', insert: 'begin()', doc: 'Returns an iterator to the beginning.' },
-    { name: 'end', detail: 'iterator end() noexcept', insert: 'end()', doc: 'Returns an iterator to the end.' },
+    {
+      name: 'push_back',
+      detail: 'void push_back(const T& val)',
+      insert: 'push_back(${1:val})',
+      doc: 'Appends an element to the end ($O(1)$ amortized).'
+    },
+    {
+      name: 'emplace_back',
+      detail: 'T& emplace_back(Args&&... args)',
+      insert: 'emplace_back(${1:args})',
+      doc: 'Constructs an element in-place at the end.'
+    },
+    {
+      name: 'pop_back',
+      detail: 'void pop_back()',
+      insert: 'pop_back()',
+      doc: 'Removes the last element ($O(1)$).'
+    },
+    {
+      name: 'size',
+      detail: 'size_t size() const noexcept',
+      insert: 'size()',
+      doc: 'Returns the number of elements.'
+    },
+    {
+      name: 'empty',
+      detail: 'bool empty() const noexcept',
+      insert: 'empty()',
+      doc: 'Checks whether the container is empty.'
+    },
+    {
+      name: 'clear',
+      detail: 'void clear() noexcept',
+      insert: 'clear()',
+      doc: 'Clears the contents.'
+    },
+    {
+      name: 'begin',
+      detail: 'iterator begin() noexcept',
+      insert: 'begin()',
+      doc: 'Returns an iterator to the beginning.'
+    },
+    {
+      name: 'end',
+      detail: 'iterator end() noexcept',
+      insert: 'end()',
+      doc: 'Returns an iterator to the end.'
+    },
     { name: 'front', detail: 'T& front()', insert: 'front()', doc: 'Accesses the first element.' },
     { name: 'back', detail: 'T& back()', insert: 'back()', doc: 'Accesses the last element.' },
-    { name: 'resize', detail: 'void resize(size_t count)', insert: 'resize(${1:n})', doc: 'Resizes the container to contain count elements.' },
-    { name: 'reserve', detail: 'void reserve(size_t new_cap)', insert: 'reserve(${1:cap})', doc: 'Reserves storage capacity.' }
+    {
+      name: 'resize',
+      detail: 'void resize(size_t count)',
+      insert: 'resize(${1:n})',
+      doc: 'Resizes the container to contain count elements.'
+    },
+    {
+      name: 'reserve',
+      detail: 'void reserve(size_t new_cap)',
+      insert: 'reserve(${1:cap})',
+      doc: 'Reserves storage capacity.'
+    }
   ],
   string: [
-    { name: 'size', detail: 'size_t size() const noexcept', insert: 'size()', doc: 'Returns character count.' },
-    { name: 'length', detail: 'size_t length() const noexcept', insert: 'length()', doc: 'Returns character count.' },
-    { name: 'empty', detail: 'bool empty() const noexcept', insert: 'empty()', doc: 'Returns true if string is empty.' },
-    { name: 'substr', detail: 'string substr(size_t pos = 0, size_t count = npos) const', insert: 'substr(${1:pos}, ${2:len})', doc: 'Returns a substring.' },
-    { name: 'find', detail: 'size_t find(const string& str, size_t pos = 0) const', insert: 'find(${1:str})', doc: 'Finds first occurrence of substring or `string::npos`.' },
-    { name: 'push_back', detail: 'void push_back(char ch)', insert: 'push_back(${1:ch})', doc: 'Appends a character.' },
-    { name: 'c_str', detail: 'const char* c_str() const noexcept', insert: 'c_str()', doc: 'Returns null-terminated character array.' },
-    { name: 'begin', detail: 'iterator begin() noexcept', insert: 'begin()', doc: 'Iterator to start.' },
+    {
+      name: 'size',
+      detail: 'size_t size() const noexcept',
+      insert: 'size()',
+      doc: 'Returns character count.'
+    },
+    {
+      name: 'length',
+      detail: 'size_t length() const noexcept',
+      insert: 'length()',
+      doc: 'Returns character count.'
+    },
+    {
+      name: 'empty',
+      detail: 'bool empty() const noexcept',
+      insert: 'empty()',
+      doc: 'Returns true if string is empty.'
+    },
+    {
+      name: 'substr',
+      detail: 'string substr(size_t pos = 0, size_t count = npos) const',
+      insert: 'substr(${1:pos}, ${2:len})',
+      doc: 'Returns a substring.'
+    },
+    {
+      name: 'find',
+      detail: 'size_t find(const string& str, size_t pos = 0) const',
+      insert: 'find(${1:str})',
+      doc: 'Finds first occurrence of substring or `string::npos`.'
+    },
+    {
+      name: 'push_back',
+      detail: 'void push_back(char ch)',
+      insert: 'push_back(${1:ch})',
+      doc: 'Appends a character.'
+    },
+    {
+      name: 'c_str',
+      detail: 'const char* c_str() const noexcept',
+      insert: 'c_str()',
+      doc: 'Returns null-terminated character array.'
+    },
+    {
+      name: 'begin',
+      detail: 'iterator begin() noexcept',
+      insert: 'begin()',
+      doc: 'Iterator to start.'
+    },
     { name: 'end', detail: 'iterator end() noexcept', insert: 'end()', doc: 'Iterator past end.' }
   ],
   map: [
-    { name: 'insert', detail: 'pair<iterator, bool> insert(const value_type& value)', insert: 'insert({${1:key}, ${2:val}})', doc: 'Inserts key-value pair.' },
-    { name: 'emplace', detail: 'pair<iterator, bool> emplace(Args&&... args)', insert: 'emplace(${1:key}, ${2:val})', doc: 'Constructs element in-place.' },
-    { name: 'find', detail: 'iterator find(const Key& key)', insert: 'find(${1:key})', doc: 'Finds element with specific key.' },
-    { name: 'count', detail: 'size_t count(const Key& key) const', insert: 'count(${1:key})', doc: 'Returns 1 if key exists, 0 otherwise.' },
-    { name: 'contains', detail: 'bool contains(const Key& key) const (C++20)', insert: 'contains(${1:key})', doc: 'Checks if there is an element with key (C++20).' },
-    { name: 'erase', detail: 'size_t erase(const Key& key)', insert: 'erase(${1:key})', doc: 'Removes element by key or iterator.' },
-    { name: 'size', detail: 'size_t size() const noexcept', insert: 'size()', doc: 'Returns number of entries.' },
-    { name: 'empty', detail: 'bool empty() const noexcept', insert: 'empty()', doc: 'Checks if container is empty.' },
-    { name: 'begin', detail: 'iterator begin() noexcept', insert: 'begin()', doc: 'Iterator to first entry.' },
-    { name: 'end', detail: 'iterator end() noexcept', insert: 'end()', doc: 'Iterator past last entry.' }
+    {
+      name: 'insert',
+      detail: 'pair<iterator, bool> insert(const value_type& value)',
+      insert: 'insert({${1:key}, ${2:val}})',
+      doc: 'Inserts key-value pair.'
+    },
+    {
+      name: 'emplace',
+      detail: 'pair<iterator, bool> emplace(Args&&... args)',
+      insert: 'emplace(${1:key}, ${2:val})',
+      doc: 'Constructs element in-place.'
+    },
+    {
+      name: 'find',
+      detail: 'iterator find(const Key& key)',
+      insert: 'find(${1:key})',
+      doc: 'Finds element with specific key.'
+    },
+    {
+      name: 'count',
+      detail: 'size_t count(const Key& key) const',
+      insert: 'count(${1:key})',
+      doc: 'Returns 1 if key exists, 0 otherwise.'
+    },
+    {
+      name: 'contains',
+      detail: 'bool contains(const Key& key) const (C++20)',
+      insert: 'contains(${1:key})',
+      doc: 'Checks if there is an element with key (C++20).'
+    },
+    {
+      name: 'erase',
+      detail: 'size_t erase(const Key& key)',
+      insert: 'erase(${1:key})',
+      doc: 'Removes element by key or iterator.'
+    },
+    {
+      name: 'size',
+      detail: 'size_t size() const noexcept',
+      insert: 'size()',
+      doc: 'Returns number of entries.'
+    },
+    {
+      name: 'empty',
+      detail: 'bool empty() const noexcept',
+      insert: 'empty()',
+      doc: 'Checks if container is empty.'
+    },
+    {
+      name: 'begin',
+      detail: 'iterator begin() noexcept',
+      insert: 'begin()',
+      doc: 'Iterator to first entry.'
+    },
+    {
+      name: 'end',
+      detail: 'iterator end() noexcept',
+      insert: 'end()',
+      doc: 'Iterator past last entry.'
+    }
   ],
   set: [
-    { name: 'insert', detail: 'pair<iterator, bool> insert(const Key& value)', insert: 'insert(${1:val})', doc: 'Inserts element into set.' },
-    { name: 'find', detail: 'iterator find(const Key& key)', insert: 'find(${1:val})', doc: 'Finds element matching key.' },
-    { name: 'count', detail: 'size_t count(const Key& key) const', insert: 'count(${1:val})', doc: 'Returns number of matching elements.' },
-    { name: 'contains', detail: 'bool contains(const Key& key) const (C++20)', insert: 'contains(${1:val})', doc: 'Checks if element exists (C++20).' },
-    { name: 'erase', detail: 'size_t erase(const Key& key)', insert: 'erase(${1:val})', doc: 'Erases element.' },
-    { name: 'size', detail: 'size_t size() const noexcept', insert: 'size()', doc: 'Returns size.' },
-    { name: 'empty', detail: 'bool empty() const noexcept', insert: 'empty()', doc: 'Checks if empty.' }
+    {
+      name: 'insert',
+      detail: 'pair<iterator, bool> insert(const Key& value)',
+      insert: 'insert(${1:val})',
+      doc: 'Inserts element into set.'
+    },
+    {
+      name: 'find',
+      detail: 'iterator find(const Key& key)',
+      insert: 'find(${1:val})',
+      doc: 'Finds element matching key.'
+    },
+    {
+      name: 'count',
+      detail: 'size_t count(const Key& key) const',
+      insert: 'count(${1:val})',
+      doc: 'Returns number of matching elements.'
+    },
+    {
+      name: 'contains',
+      detail: 'bool contains(const Key& key) const (C++20)',
+      insert: 'contains(${1:val})',
+      doc: 'Checks if element exists (C++20).'
+    },
+    {
+      name: 'erase',
+      detail: 'size_t erase(const Key& key)',
+      insert: 'erase(${1:val})',
+      doc: 'Erases element.'
+    },
+    {
+      name: 'size',
+      detail: 'size_t size() const noexcept',
+      insert: 'size()',
+      doc: 'Returns size.'
+    },
+    {
+      name: 'empty',
+      detail: 'bool empty() const noexcept',
+      insert: 'empty()',
+      doc: 'Checks if empty.'
+    }
   ],
   queue: [
-    { name: 'push', detail: 'void push(const T& value)', insert: 'push(${1:val})', doc: 'Inserts element at back of queue.' },
+    {
+      name: 'push',
+      detail: 'void push(const T& value)',
+      insert: 'push(${1:val})',
+      doc: 'Inserts element at back of queue.'
+    },
     { name: 'pop', detail: 'void pop()', insert: 'pop()', doc: 'Removes front/top element.' },
-    { name: 'front', detail: 'T& front()', insert: 'front()', doc: 'Accesses first element (queue).' },
-    { name: 'top', detail: 'const T& top() const', insert: 'top()', doc: 'Accesses top element (priority_queue / stack).' },
-    { name: 'empty', detail: 'bool empty() const', insert: 'empty()', doc: 'Checks whether underlying container is empty.' },
-    { name: 'size', detail: 'size_t size() const', insert: 'size()', doc: 'Returns number of elements.' }
+    {
+      name: 'front',
+      detail: 'T& front()',
+      insert: 'front()',
+      doc: 'Accesses first element (queue).'
+    },
+    {
+      name: 'top',
+      detail: 'const T& top() const',
+      insert: 'top()',
+      doc: 'Accesses top element (priority_queue / stack).'
+    },
+    {
+      name: 'empty',
+      detail: 'bool empty() const',
+      insert: 'empty()',
+      doc: 'Checks whether underlying container is empty.'
+    },
+    {
+      name: 'size',
+      detail: 'size_t size() const',
+      insert: 'size()',
+      doc: 'Returns number of elements.'
+    }
   ],
   ListNode: [
     { name: 'val', detail: 'int val', insert: 'val', doc: 'Node integer value.' },
-    { name: 'next', detail: 'ListNode* next', insert: 'next', doc: 'Pointer to next node in singly-linked list.' }
+    {
+      name: 'next',
+      detail: 'ListNode* next',
+      insert: 'next',
+      doc: 'Pointer to next node in singly-linked list.'
+    }
   ],
   TreeNode: [
     { name: 'val', detail: 'int val', insert: 'val', doc: 'Node integer value.' },
@@ -1670,7 +2069,9 @@ const CPP_STL_CONTAINER_MEMBERS: Record<string, Array<{ name: string; detail: st
 
 function inferCppLocalContainerKind(source: string, ident: string): string | null {
   const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const declRe = new RegExp(`(?:std::)?(unordered_map|map|unordered_set|set|vector|string|priority_queue|queue|stack|ListNode|TreeNode)\\s*(?:<[^;{}=]*>)?\\s*[*&]?\\s*\\b${escaped}\\b`);
+  const declRe = new RegExp(
+    `(?:std::)?(unordered_map|map|unordered_set|set|vector|string|priority_queue|queue|stack|ListNode|TreeNode)\\s*(?:<[^;{}=]*>)?\\s*[*&]?\\s*\\b${escaped}\\b`
+  );
   const m = source.match(declRe);
   if (!m) return null;
   const raw = m[1];
@@ -1681,11 +2082,25 @@ function inferCppLocalContainerKind(source: string, ident: string): string | nul
 }
 
 function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.cpp') {
-  const files: Record<string, string> = _cppWorkspaceFilesGetter ? { ...(_cppWorkspaceFilesGetter() || {}) } : {};
-  const cleanCurrent = String(currentPath || 'main.cpp').replace(/^file:\/\/\/workspace\//, '').replace(/^\/workspace\//, '').replace(/^\/+/, '') || 'main.cpp';
+  const files: Record<string, string> = _cppWorkspaceFilesGetter
+    ? { ...(_cppWorkspaceFilesGetter() || {}) }
+    : {};
+  const cleanCurrent =
+    String(currentPath || 'main.cpp')
+      .replace(/^file:\/\/\/workspace\//, '')
+      .replace(/^\/workspace\//, '')
+      .replace(/^\/+/, '') || 'main.cpp';
   if (currentSource) files[cleanCurrent] = currentSource;
 
-  const symbols: Array<{ name: string; kind: 'function' | 'struct' | 'class'; detail: string; file: string; line: number; col: number; params: string[] }> = [];
+  const symbols: Array<{
+    name: string;
+    kind: 'function' | 'struct' | 'class';
+    detail: string;
+    file: string;
+    line: number;
+    col: number;
+    params: string[];
+  }> = [];
   for (const [filePath, src] of Object.entries(files)) {
     if (!/\.(?:cpp|cc|cxx|c|h|hpp|hxx)$/i.test(filePath)) continue;
     const lines = String(src || '').split('\n');
@@ -1706,7 +2121,9 @@ function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.c
         });
         continue;
       }
-      const fnMatch = line.match(/^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/);
+      const fnMatch = line.match(
+        /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|constexpr\s+)*([A-Za-z_][A-Za-z0-9_:<>,&\s*]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?[{;]/
+      );
       if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[2])) {
         const ret = fnMatch[1].trim();
         const name = fnMatch[2];
@@ -1718,7 +2135,12 @@ function collectWorkspaceCppSymbols(currentSource: string, currentPath = 'main.c
           file: filePath,
           line: i + 1,
           col: line.indexOf(name) + 1,
-          params: rawParams ? rawParams.split(',').map((p) => p.trim()).filter(Boolean) : []
+          params: rawParams
+            ? rawParams
+                .split(',')
+                .map((p) => p.trim())
+                .filter(Boolean)
+            : []
         });
       }
     }
@@ -1755,12 +2177,15 @@ export function registerMonacoCppLanguageService(
           endColumn: wordInfo.endColumn
         };
         const fullSource = typeof model.getValue === 'function' ? model.getValue() : '';
-        const linePrefix = typeof model.getLineContent === 'function'
-          ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
-          : '';
+        const linePrefix =
+          typeof model.getLineContent === 'function'
+            ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
+            : '';
 
         // Member access `vec.` or `node->`
-        const memberMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.|->)\s*[A-Za-z0-9_]*$/);
+        const memberMatch = linePrefix.match(
+          /([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.|->)\s*[A-Za-z0-9_]*$/
+        );
         if (memberMatch) {
           const containerKind = inferCppLocalContainerKind(fullSource, memberMatch[1]);
           const members = containerKind ? CPP_STL_CONTAINER_MEMBERS[containerKind] : null;
@@ -1803,7 +2228,8 @@ export function registerMonacoCppLanguageService(
             kind: sym.kind === 'function' ? (CIK.Function ?? 1) : (CIK.Struct ?? 6),
             detail: sym.detail,
             documentation: { value: `Defined in \`${sym.file}:${sym.line}\`` },
-            insertText: sym.kind === 'function' ? `${sym.name}(${sym.params.length ? '$1' : ''})` : sym.name,
+            insertText:
+              sym.kind === 'function' ? `${sym.name}(${sym.params.length ? '$1' : ''})` : sym.name,
             insertTextRules: CITR.InsertAsSnippet,
             range
           });
@@ -1820,7 +2246,9 @@ export function registerMonacoCppLanguageService(
 
         const key = CPP_COMPLETIONS_AND_HOVERS[word.word]
           ? word.word
-          : (CPP_COMPLETIONS_AND_HOVERS['std::' + word.word] ? 'std::' + word.word : null);
+          : CPP_COMPLETIONS_AND_HOVERS['std::' + word.word]
+            ? 'std::' + word.word
+            : null;
 
         if (key) {
           const item = CPP_COMPLETIONS_AND_HOVERS[key];
@@ -1838,7 +2266,10 @@ export function registerMonacoCppLanguageService(
           };
         }
 
-        const wsSyms = collectWorkspaceCppSymbols(model.getValue?.() || '', model.uri?.path || 'main.cpp');
+        const wsSyms = collectWorkspaceCppSymbols(
+          model.getValue?.() || '',
+          model.uri?.path || 'main.cpp'
+        );
         const wsHit = wsSyms.find((s) => s.name === word.word);
         if (wsHit) {
           return {
@@ -1858,17 +2289,24 @@ export function registerMonacoCppLanguageService(
       }
     });
 
-    if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
+    if (
+      typeof monacoInstance.languages.registerDefinitionProvider === 'function' &&
+      monacoInstance.Uri
+    ) {
       monacoInstance.languages.registerDefinitionProvider('cpp', {
         provideDefinition(model: any, position: any) {
           const word = model.getWordAtPosition(position);
           if (!word) return null;
-          const wsSyms = collectWorkspaceCppSymbols(model.getValue?.() || '', model.uri?.path || 'main.cpp');
+          const wsSyms = collectWorkspaceCppSymbols(
+            model.getValue?.() || '',
+            model.uri?.path || 'main.cpp'
+          );
           const hit = wsSyms.find((s) => s.name === word.word);
           if (!hit) return null;
-          const uri = typeof monacoInstance.Uri.file === 'function'
-            ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
-            : model.uri;
+          const uri =
+            typeof monacoInstance.Uri.file === 'function'
+              ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
+              : model.uri;
           return {
             uri,
             range: {
@@ -1895,7 +2333,11 @@ export function registerMonacoCppLanguageService(
  * Real-time C++20 static AST/syntax linter.
  * Debounced on keystroke in `.cpp`, `.cc`, `.cxx`, `.hpp`, `.h` files.
  */
-export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: any): DiagnosticItem[] {
+export function analyzeCppSource(
+  source: string,
+  filename = 'main.cpp',
+  vfs?: any
+): DiagnosticItem[] {
   const diagnostics: DiagnosticItem[] = [];
   if (!source || typeof source !== 'string') return diagnostics;
 
@@ -1944,7 +2386,7 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
         continue;
       }
 
-      if (!inString && ch === '\'') {
+      if (!inString && ch === "'") {
         if (c === 0 || line[c - 1] !== '\\') {
           inChar = !inChar;
         }
@@ -2019,7 +2461,8 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
     const lineIndex = source.slice(0, incMatch.index).split('\n').length;
 
     if (isAngle) {
-      const known = STANDARD_CPP20_HEADERS.has(hdr) ||
+      const known =
+        STANDARD_CPP20_HEADERS.has(hdr) ||
         hdr.startsWith('bits/') ||
         hdr.startsWith('codelab/') ||
         (vfs && (vfs.existsSync(`/usr/include/${hdr}`) || vfs.existsSync(`/workspace/${hdr}`)));
@@ -2038,8 +2481,15 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
   }
 
   // 3. Missing #include checks for DSA utilities and Test harness
-  const hasDsaHeader = includedHeaders.has('codelab/dsa.hpp') || includedHeaders.has('bits/stdc++.h');
-  const dsaSymbols = ['ListNode', 'TreeNode', 'buildLinkedList', 'linkedListToVector', 'buildBinaryTree'];
+  const hasDsaHeader =
+    includedHeaders.has('codelab/dsa.hpp') || includedHeaders.has('bits/stdc++.h');
+  const dsaSymbols = [
+    'ListNode',
+    'TreeNode',
+    'buildLinkedList',
+    'linkedListToVector',
+    'buildBinaryTree'
+  ];
   for (const sym of dsaSymbols) {
     const symRegex = new RegExp(`\\b${sym}\\b`);
     if (symRegex.test(source) && !hasDsaHeader) {
@@ -2057,7 +2507,15 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
   }
 
   const hasTestHeader = includedHeaders.has('codelab/test.hpp');
-  const testSymbols = ['DESCRIBE', 'TEST', 'ASSERT_EQ', 'ASSERT_NE', 'ASSERT_TRUE', 'ASSERT_FALSE', 'CODELAB_TEST_EXIT_CODE'];
+  const testSymbols = [
+    'DESCRIBE',
+    'TEST',
+    'ASSERT_EQ',
+    'ASSERT_NE',
+    'ASSERT_TRUE',
+    'ASSERT_FALSE',
+    'CODELAB_TEST_EXIT_CODE'
+  ];
   for (const sym of testSymbols) {
     const symRegex = new RegExp(`\\b${sym}\\b`);
     if (symRegex.test(source) && !hasTestHeader) {
@@ -2112,16 +2570,36 @@ export function analyzeCppSource(source: string, filename = 'main.cpp', vfs?: an
           continue;
         }
         if (inBlk) {
-          if (ch === '*' && nx === '/') { inBlk = false; pos += 2; continue; }
+          if (ch === '*' && nx === '/') {
+            inBlk = false;
+            pos += 2;
+            continue;
+          }
           pos++;
           continue;
         }
         if (!inStr && !inChr) {
-          if (ch === '/' && nx === '/') { inLn = true; pos += 2; continue; }
-          if (ch === '/' && nx === '*') { inBlk = true; pos += 2; continue; }
+          if (ch === '/' && nx === '/') {
+            inLn = true;
+            pos += 2;
+            continue;
+          }
+          if (ch === '/' && nx === '*') {
+            inBlk = true;
+            pos += 2;
+            continue;
+          }
         }
-        if (!inChr && ch === '"' && source[pos - 1] !== '\\') { inStr = !inStr; pos++; continue; }
-        if (!inStr && ch === '\'' && source[pos - 1] !== '\\') { inChr = !inChr; pos++; continue; }
+        if (!inChr && ch === '"' && source[pos - 1] !== '\\') {
+          inStr = !inStr;
+          pos++;
+          continue;
+        }
+        if (!inStr && ch === "'" && source[pos - 1] !== '\\') {
+          inChr = !inChr;
+          pos++;
+          continue;
+        }
         if (!inStr && !inChr) {
           if (ch === '{') depth++;
           else if (ch === '}') depth--;
@@ -2167,7 +2645,8 @@ export function applyClangStderrDiagnostics(
     diagnosticsStore.clear('clang');
   }
 
-  const clangRegex = /(?:(?:^|\n)(?:\/workspace\/)?([^\s:\n]+)):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*([^\n]+)/g;
+  const clangRegex =
+    /(?:(?:^|\n)(?:\/workspace\/)?([^\s:\n]+)):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*([^\n]+)/g;
   let match: RegExpExecArray | null;
   let idx = 0;
 
@@ -2197,16 +2676,23 @@ export function applyClangStderrDiagnostics(
     }
   }
 
-  if (monacoInstance && activeModel && typeof monacoInstance.editor?.setModelMarkers === 'function') {
+  if (
+    monacoInstance &&
+    activeModel &&
+    typeof monacoInstance.editor?.setModelMarkers === 'function'
+  ) {
     const markers = diagnostics.map((d) => ({
       startLineNumber: d.line,
       startColumn: d.col || 1,
       endLineNumber: d.line,
       endColumn: (d.col || 1) + 20,
       message: d.message,
-      severity: d.severity === 'error'
-        ? monacoInstance.MarkerSeverity.Error
-        : (d.severity === 'warning' ? monacoInstance.MarkerSeverity.Warning : monacoInstance.MarkerSeverity.Info)
+      severity:
+        d.severity === 'error'
+          ? monacoInstance.MarkerSeverity.Error
+          : d.severity === 'warning'
+            ? monacoInstance.MarkerSeverity.Warning
+            : monacoInstance.MarkerSeverity.Info
     }));
     monacoInstance.editor.setModelMarkers(activeModel, 'clang', markers);
   }
@@ -2256,7 +2742,10 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
   if (options.files && typeof options.files === 'object') {
     workbench.cppFiles = { ...(workbench.cppFiles || {}), ...options.files };
     if (workbench.guidedConfig) {
-      workbench.guidedConfig.cppFiles = { ...(workbench.guidedConfig.cppFiles || {}), ...options.files };
+      workbench.guidedConfig.cppFiles = {
+        ...(workbench.guidedConfig.cppFiles || {}),
+        ...options.files
+      };
     }
   }
   if (options.starterFiles && typeof options.starterFiles === 'object') {
@@ -2295,7 +2784,9 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
     }
     if (typeof window !== 'undefined' && (window as any).monaco) {
       const model =
-        (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
+        (workbench.models &&
+          typeof workbench.models.get === 'function' &&
+          workbench.models.get(file)) ||
         (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
       if (model) {
         const markers = diags.map((d) => ({
@@ -2317,7 +2808,10 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
   if (options.preload) {
     toolchain.ensureLoaded().catch((err) => {
       if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[C++ Toolchain preload warning]: ${err.message || err}\n`);
+        workbench._appendTerminalOutput(
+          'stderr',
+          `[C++ Toolchain preload warning]: ${err.message || err}\n`
+        );
       }
     });
   }
@@ -2335,7 +2829,10 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
   return workbench;
 }
 
-export function cppExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedCppExtensionOptions): any {
+export function cppExtension(
+  workbenchOrOptions?: any,
+  maybeOptions?: ExtendedCppExtensionOptions
+): any {
   if (workbenchOrOptions === null) {
     const toolchain = new CppToolchainManager(maybeOptions || {});
     registerCppCompilerOnRuntime(toolchain);

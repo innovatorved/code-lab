@@ -29,7 +29,9 @@ export interface DiagnosticItem {
 export type DiagnosticListener = (items: DiagnosticItem[]) => void;
 
 export function normalizeDiagnosticFilePath(rawFile: string): string {
-  let p = String(rawFile || '').trim().replace(/\\/g, '/');
+  let p = String(rawFile || '')
+    .trim()
+    .replace(/\\/g, '/');
   while (p.startsWith('./')) {
     p = p.slice(2);
   }
@@ -54,25 +56,31 @@ export class DiagnosticsStore {
 
   private normalizeItem(item: DiagnosticItem): DiagnosticItem | null {
     if (!item || typeof item.id !== 'string' || !item.id) return null;
-    const col = typeof item.col === 'number' && Number.isFinite(item.col) && item.col > 0
-      ? Math.floor(item.col)
-      : (typeof item.column === 'number' && Number.isFinite(item.column) && item.column > 0
-        ? Math.floor(item.column)
-        : 1);
-    const endLine = typeof item.endLine === 'number' && Number.isFinite(item.endLine) && item.endLine > 0
-      ? Math.floor(item.endLine)
-      : undefined;
-    const endCol = typeof item.endCol === 'number' && Number.isFinite(item.endCol) && item.endCol > 0
-      ? Math.floor(item.endCol)
-      : (typeof item.endColumn === 'number' && Number.isFinite(item.endColumn) && item.endColumn > 0
-        ? Math.floor(item.endColumn)
-        : undefined);
+    const col =
+      typeof item.col === 'number' && Number.isFinite(item.col) && item.col > 0
+        ? Math.floor(item.col)
+        : typeof item.column === 'number' && Number.isFinite(item.column) && item.column > 0
+          ? Math.floor(item.column)
+          : 1;
+    const endLine =
+      typeof item.endLine === 'number' && Number.isFinite(item.endLine) && item.endLine > 0
+        ? Math.floor(item.endLine)
+        : undefined;
+    const endCol =
+      typeof item.endCol === 'number' && Number.isFinite(item.endCol) && item.endCol > 0
+        ? Math.floor(item.endCol)
+        : typeof item.endColumn === 'number' &&
+            Number.isFinite(item.endColumn) &&
+            item.endColumn > 0
+          ? Math.floor(item.endColumn)
+          : undefined;
     return {
       ...item,
       file: normalizeDiagnosticFilePath(item.file || ''),
-      line: typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0
-        ? Math.floor(item.line)
-        : 1,
+      line:
+        typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0
+          ? Math.floor(item.line)
+          : 1,
       col,
       ...(endLine !== undefined ? { endLine } : {}),
       ...(endCol !== undefined ? { endCol } : {}),
@@ -130,9 +138,9 @@ export class DiagnosticsStore {
       const col =
         typeof d.col === 'number' && Number.isFinite(d.col) && d.col > 0
           ? Math.floor(d.col)
-          : (typeof d.column === 'number' && Number.isFinite(d.column) && d.column > 0
+          : typeof d.column === 'number' && Number.isFinite(d.column) && d.column > 0
             ? Math.floor(d.column)
-            : 1);
+            : 1;
       const endLine =
         typeof d.endLine === 'number' && Number.isFinite(d.endLine) && d.endLine > 0
           ? Math.floor(d.endLine)
@@ -140,9 +148,9 @@ export class DiagnosticsStore {
       const rawEndCol =
         typeof d.endCol === 'number' && Number.isFinite(d.endCol) && d.endCol > 0
           ? Math.floor(d.endCol)
-          : (typeof d.endColumn === 'number' && Number.isFinite(d.endColumn) && d.endColumn > 0
+          : typeof d.endColumn === 'number' && Number.isFinite(d.endColumn) && d.endColumn > 0
             ? Math.floor(d.endColumn)
-            : undefined);
+            : undefined;
       const severity: DiagnosticSeverity =
         d.severity === 'error' ||
         d.severity === 'warning' ||

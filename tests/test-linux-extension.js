@@ -64,7 +64,10 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
       async exec(file, args = [], opts = {}) {
         vm.calls.push({ file, args, opts });
         if (file === 'sh' && args[0] === '-c' && /cat > "\$1"/.test(args[1])) {
-          const input = opts.input instanceof Uint8Array ? Buffer.from(opts.input).toString('utf8') : String(opts.input ?? '');
+          const input =
+            opts.input instanceof Uint8Array
+              ? Buffer.from(opts.input).toString('utf8')
+              : String(opts.input ?? '');
           fsMap.set(args[3], input);
           return { stdout: '', stderr: '', exitCode: 0, signal: null };
         }
@@ -76,7 +79,13 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
           for (const key of fsMap.keys()) {
             if (!key.startsWith(prefix)) continue;
             const rel = key.slice(prefix.length);
-            if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/') || rel.startsWith('.codelab/')) continue;
+            if (
+              !rel ||
+              rel.startsWith('.git/') ||
+              rel.startsWith('node_modules/') ||
+              rel.startsWith('.codelab/')
+            )
+              continue;
             const parts = rel.split('/');
             for (let i = 1; i < parts.length; i++) {
               const d = parts.slice(0, i).join('/');
@@ -87,7 +96,12 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
             }
             lines.push(`F\t${rel}`);
           }
-          return { stdout: lines.join('\n') + (lines.length ? '\n' : ''), stderr: '', exitCode: 0, signal: null };
+          return {
+            stdout: lines.join('\n') + (lines.length ? '\n' : ''),
+            stderr: '',
+            exitCode: 0,
+            signal: null
+          };
         }
         if (file === 'sh' && args[0] === '-c' && /mkdir -p "\$1"/.test(args[1])) {
           return { stdout: '', stderr: '', exitCode: 0, signal: null };
@@ -95,7 +109,12 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
         if (file === 'cat') {
           return fsMap.has(args[0])
             ? { stdout: fsMap.get(args[0]), stderr: '', exitCode: 0, signal: null }
-            : { stdout: '', stderr: `cat: ${args[0]}: No such file or directory\n`, exitCode: 1, signal: null };
+            : {
+                stdout: '',
+                stderr: `cat: ${args[0]}: No such file or directory\n`,
+                exitCode: 1,
+                signal: null
+              };
         }
         if (file === 'poweroff') return { stdout: '', stderr: '', exitCode: 0, signal: null };
         if (file === 'sh' && args[0] === '-c') {
@@ -111,13 +130,22 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
           }
           const fn = state.checks.get(script);
           const r = fn ? fn(fsMap) : { exitCode: 0, stdout: '' };
-          return { stdout: r.stdout || '', stderr: r.stderr || '', exitCode: r.exitCode, signal: null };
+          return {
+            stdout: r.stdout || '',
+            stderr: r.stderr || '',
+            exitCode: r.exitCode,
+            signal: null
+          };
         }
         return { stdout: '', stderr: `${file}: not found\n`, exitCode: 127, signal: null };
       },
       async spawn(_file, _args, opts = {}) {
         let controller;
-        const output = new ReadableStream({ start(c) { controller = c; } });
+        const output = new ReadableStream({
+          start(c) {
+            controller = c;
+          }
+        });
         let endResolve;
         let closed = false;
         const pty = {
@@ -125,12 +153,17 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
           cols: opts.cols,
           rows: opts.rows,
           written: [],
-          ended: new Promise((r) => { endResolve = r; }),
+          ended: new Promise((r) => {
+            endResolve = r;
+          }),
           async write(d) {
             pty.written.push(String(d));
             if (d === 'echo hi\r') pty.emit('hi\r\n$ ');
           },
-          resize(c, r) { pty.cols = c; pty.rows = r; },
+          resize(c, r) {
+            pty.cols = c;
+            pty.rows = r;
+          },
           kill() {},
           async close() {
             if (closed) return;
@@ -138,7 +171,9 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
             controller.close();
             endResolve();
           },
-          emit(text) { if (!closed) controller.enqueue(new TextEncoder().encode(text)); }
+          emit(text) {
+            if (!closed) controller.enqueue(new TextEncoder().encode(text));
+          }
         };
         vm.ptys.push(pty);
         setTimeout(() => pty.emit('$ '), 0);
@@ -148,14 +183,18 @@ function createFakeSdk({ supported = true, failBoot = false } = {}) {
         state.snapshots++;
         return { id: state.snapshots, files: new Map(fsMap) };
       },
-      stop() { vm.stopped = true; }
+      stop() {
+        vm.stopped = true;
+      }
     };
     return vm;
   }
 
   const sdk = {
     async checkSupport() {
-      return supported ? { ok: true } : { ok: false, problems: ['WebAssembly JSPI is not available'] };
+      return supported
+        ? { ok: true }
+        : { ok: false, problems: ['WebAssembly JSPI is not available'] };
     },
     async createKernel(opts) {
       state.createOpts.push(opts);
@@ -174,7 +213,9 @@ function fakeTerminal() {
     out: '',
     onData: null,
     xterm: { cols: 100, rows: 30 },
-    writeRaw(d) { this.out += typeof d === 'string' ? d : new TextDecoder().decode(d); }
+    writeRaw(d) {
+      this.out += typeof d === 'string' ? d : new TextDecoder().decode(d);
+    }
   };
 }
 
@@ -205,7 +246,10 @@ const DISTRO = '/linux/alpine.erofs';
     assert.equal(typeof linuxMod.createLinuxExtension, 'function');
     assert.equal(typeof linuxMod.LinuxController, 'function');
     assert.equal(typeof linuxMod.isSafeWorkspacePath, 'function');
-    assert.match(linuxMod.DEFAULT_UNKERNEL_SDK_URL, /^https:\/\/cdn\.jsdelivr\.net\/npm\/unkernel@0\.3\.0-261202-b033dc7\/dist\/web\.mjs$/);
+    assert.match(
+      linuxMod.DEFAULT_UNKERNEL_SDK_URL,
+      /^https:\/\/cdn\.jsdelivr\.net\/npm\/unkernel@0\.3\.0-261202-b033dc7\/dist\/web\.mjs$/
+    );
     const src = fs.readFileSync(path.join(DIST, 'extensions', 'linux.js'), 'utf8');
     assert.ok(!/ZodError|\$ZodType/.test(src), 'dist/extensions/linux.js must not bundle zod');
     assert.ok(!/unkernel\.wasm/.test(src), 'the unkernel SDK must be loaded lazily, not bundled');
@@ -216,15 +260,39 @@ const DISTRO = '/linux/alpine.erofs';
     assert.equal(typeof plugin, 'function');
     assert.equal(plugin.extensionName, 'linux');
     assert.equal(plugin.languageId, 'sh');
-    assert.throws(() => linuxMod.linuxExtension({ distroUrl: 'http://evil.example/a.erofs' }), /distroUrl/);
+    assert.throws(
+      () => linuxMod.linuxExtension({ distroUrl: 'http://evil.example/a.erofs' }),
+      /distroUrl/
+    );
   });
 
   await test('unsafe asset URLs are rejected (http, javascript, data, protocol-relative, whitespace)', () => {
-    for (const bad of ['http://x/a', 'javascript:alert(1)', 'data:text/plain,x', '//evil.example/x', 'https://x/a b', '/a\\b', '']) {
-      assert.throws(() => new linuxMod.LinuxController({ distroUrl: bad, sdk: {} }), /distroUrl/, bad);
-      assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, sdkUrl: bad, sdk: {} }), /sdkUrl/, bad);
+    for (const bad of [
+      'http://x/a',
+      'javascript:alert(1)',
+      'data:text/plain,x',
+      '//evil.example/x',
+      'https://x/a b',
+      '/a\\b',
+      ''
+    ]) {
+      assert.throws(
+        () => new linuxMod.LinuxController({ distroUrl: bad, sdk: {} }),
+        /distroUrl/,
+        bad
+      );
+      assert.throws(
+        () => new linuxMod.LinuxController({ distroUrl: DISTRO, sdkUrl: bad, sdk: {} }),
+        /sdkUrl/,
+        bad
+      );
     }
-    for (const good of ['/linux/alpine.erofs', './a.erofs', '../a.erofs', 'https://cdn.example.com/a.erofs']) {
+    for (const good of [
+      '/linux/alpine.erofs',
+      './a.erofs',
+      '../a.erofs',
+      'https://cdn.example.com/a.erofs'
+    ]) {
       assert.doesNotThrow(() => new linuxMod.LinuxController({ distroUrl: good, sdk: {} }), good);
     }
   });
@@ -237,32 +305,90 @@ const DISTRO = '/linux/alpine.erofs';
     assert.equal(c.options.network, false);
     assert.equal(c.options.defaultTimeoutMs, 15000);
     assert.equal(c.status, 'idle');
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, memoryMiB: 8 }), /memoryMiB/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, network: true }), /network/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: '/a/../etc' }), /workspaceDir/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: 'rel' }), /workspaceDir/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, lessonMounts: { '/lab': { '../x': 'a' } } }), /lesson file name/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, lessonMounts: { 'lab': { a: 'a' } } }), /absolute guest path/);
-    assert.throws(() => new linuxMod.LinuxController({ distroUrl: DISTRO, persist: 'disk' }), /persist/);
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, memoryMiB: 8 }),
+      /memoryMiB/
+    );
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, network: true }),
+      /network/
+    );
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: '/a/../etc' }),
+      /workspaceDir/
+    );
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, workspaceDir: 'rel' }),
+      /workspaceDir/
+    );
+    assert.throws(
+      () =>
+        new linuxMod.LinuxController({
+          distroUrl: DISTRO,
+          lessonMounts: { '/lab': { '../x': 'a' } }
+        }),
+      /lesson file name/
+    );
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, lessonMounts: { lab: { a: 'a' } } }),
+      /absolute guest path/
+    );
+    assert.throws(
+      () => new linuxMod.LinuxController({ distroUrl: DISTRO, persist: 'disk' }),
+      /persist/
+    );
   });
 
   await test('isSafeWorkspacePath blocks traversal, absolute paths, NUL and backslashes', () => {
     const ok = linuxMod.isSafeWorkspacePath;
     assert.equal(ok('script.sh'), true);
     assert.equal(ok('dir/sub/file.txt'), true);
-    for (const bad of ['', '/etc/passwd', '../x', 'a/../../x', 'a/./b', 'a//b', 'a\\b', 'a\u0000b']) {
+    for (const bad of [
+      '',
+      '/etc/passwd',
+      '../x',
+      'a/../../x',
+      'a/./b',
+      'a//b',
+      'a\\b',
+      'a\u0000b'
+    ]) {
       assert.equal(ok(bad), false, JSON.stringify(bad));
     }
   });
 
   await test('schemas: sh language, step setup/check/timeoutMs, Linux options mirror', () => {
     assert.equal(schemas.LanguageIdSchema.safeParse('sh').success, true);
-    const step = schemas.GuidedStepSchema.safeParse({ id: 's', title: 't', instructions: 'x', setup: 'touch /a', check: 'test -f /a', timeoutMs: 5000 });
+    const step = schemas.GuidedStepSchema.safeParse({
+      id: 's',
+      title: 't',
+      instructions: 'x',
+      setup: 'touch /a',
+      check: 'test -f /a',
+      timeoutMs: 5000
+    });
     assert.equal(step.success, true);
-    assert.equal(schemas.GuidedStepSchema.safeParse({ id: 's', title: 't', instructions: 'x', timeoutMs: 999999 }).success, false);
-    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO }).success, true);
-    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: 'http://x/a' }).success, false);
-    assert.equal(schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO, network: true }).success, false);
+    assert.equal(
+      schemas.GuidedStepSchema.safeParse({
+        id: 's',
+        title: 't',
+        instructions: 'x',
+        timeoutMs: 999999
+      }).success,
+      false
+    );
+    assert.equal(
+      schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO }).success,
+      true
+    );
+    assert.equal(
+      schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: 'http://x/a' }).success,
+      false
+    );
+    assert.equal(
+      schemas.LinuxExtensionOptionsSchema.safeParse({ distroUrl: DISTRO, network: true }).success,
+      false
+    );
     assert.equal(typeof schemas.parseLinuxOptions, 'function');
     assert.equal(schemas.UNKERNEL_VERSION, linuxMod.UNKERNEL_VERSION);
   });
@@ -272,7 +398,12 @@ const DISTRO = '/linux/alpine.erofs';
   await test('boot reaches ready, prepares the workspace as root and takes a base snapshot', async () => {
     const { sdk, state } = createFakeSdk();
     const statuses = [];
-    const c = linuxMod.linuxExtension(null, { distroUrl: DISTRO, sdk, autoBoot: false, onStatus: (e) => statuses.push(e.status) });
+    const c = linuxMod.linuxExtension(null, {
+      distroUrl: DISTRO,
+      sdk,
+      autoBoot: false,
+      onStatus: (e) => statuses.push(e.status)
+    });
     assert.equal(c.status, 'idle');
     assert.equal(await c.boot(), true);
     assert.equal(await c.ready, true);
@@ -311,7 +442,13 @@ const DISTRO = '/linux/alpine.erofs';
   await test('sdk loader functions are awaited (lazy SDK seam)', async () => {
     const { sdk } = createFakeSdk();
     let loads = 0;
-    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk: async () => { loads++; return sdk; } });
+    const c = new linuxMod.LinuxController({
+      distroUrl: DISTRO,
+      sdk: async () => {
+        loads++;
+        return sdk;
+      }
+    });
     assert.equal(await c.boot(), true);
     await c.reset();
     assert.equal(loads, 1);
@@ -322,14 +459,26 @@ const DISTRO = '/linux/alpine.erofs';
     const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
     await c.boot();
     const fsMap = state.kernels[0].fsMap;
-    assert.equal(await c.syncFiles({ 'run.sh': 'echo 1', 'docs/a.md': '# a', '.git/HEAD': 'ref', '.codelab/settings.json': '{}' }), 2);
+    assert.equal(
+      await c.syncFiles({
+        'run.sh': 'echo 1',
+        'docs/a.md': '# a',
+        '.git/HEAD': 'ref',
+        '.codelab/settings.json': '{}'
+      }),
+      2
+    );
     assert.equal(fsMap.get('/workspace/run.sh'), 'echo 1');
     assert.equal(fsMap.get('/workspace/docs/a.md'), '# a');
     assert.ok(!fsMap.has('/workspace/.git/HEAD'));
     assert.equal(await c.syncFiles({ 'run.sh': 'echo 1' }), 0, 'unchanged files are skipped');
     assert.equal(await c.syncFiles({ 'run.sh': 'echo 2' }), 1);
     const writeCall = state.kernels[0].calls.filter((x) => /cat > "\$1"/.test(x.args[1])).pop();
-    assert.equal(writeCall.args[3], '/workspace/run.sh', 'path is passed as a positional arg, never interpolated');
+    assert.equal(
+      writeCall.args[3],
+      '/workspace/run.sh',
+      'path is passed as a positional arg, never interpolated'
+    );
     assert.equal(writeCall.opts.user, undefined, 'workspace files are written as the default user');
     await assert.rejects(() => c.syncFiles({ '../etc/passwd': 'x' }), /unsafe workspace path/);
     await assert.rejects(() => c.syncFiles({ '/etc/passwd': 'x' }), /unsafe workspace path/);
@@ -352,7 +501,9 @@ const DISTRO = '/linux/alpine.erofs';
     assert.deepEqual(pulled.files, { 'echo.txt': '', 'sub/note.md': 'hi' });
 
     let hits = 0;
-    const unsub = c.onWorkspaceActivity(() => { hits++; });
+    const unsub = c.onWorkspaceActivity(() => {
+      hits++;
+    });
     const term = fakeTerminal();
     const id = c.attachTerminal(term);
     await new Promise((r) => setTimeout(r, 20));
@@ -378,7 +529,11 @@ const DISTRO = '/linux/alpine.erofs';
 
   await test('lessonMounts are written into the guest as root after boot', async () => {
     const { sdk, state } = createFakeSdk();
-    const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk, lessonMounts: { '/lab': { 'notes.txt': 'hello', data: { 'a.csv': '1,2' } } } });
+    const c = new linuxMod.LinuxController({
+      distroUrl: DISTRO,
+      sdk,
+      lessonMounts: { '/lab': { 'notes.txt': 'hello', data: { 'a.csv': '1,2' } } }
+    });
     await c.boot();
     const fsMap = state.kernels[0].fsMap;
     assert.equal(fsMap.get('/lab/notes.txt'), 'hello');
@@ -389,7 +544,10 @@ const DISTRO = '/linux/alpine.erofs';
 
   await test('check passes on exit 0, fails otherwise, and runs as root with the step timeout', async () => {
     const { sdk, state } = createFakeSdk();
-    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({ exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1, stdout: 'run.sh is not executable\n' }));
+    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({
+      exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1,
+      stdout: 'run.sh is not executable\n'
+    }));
     const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
     await c.boot();
     const fail = await c.check('test -x /workspace/run.sh', { files: { 'run.sh': 'echo' } });
@@ -400,7 +558,9 @@ const DISTRO = '/linux/alpine.erofs';
     const ok = await c.check('test -x /workspace/run.sh');
     assert.equal(ok.pass, true);
     assert.equal(ok.timedOut, false);
-    const call = state.kernels[0].calls.filter((x) => x.args[1] === 'test -x /workspace/run.sh').pop();
+    const call = state.kernels[0].calls
+      .filter((x) => x.args[1] === 'test -x /workspace/run.sh')
+      .pop();
     assert.equal(call.opts.user, 'root');
     assert.equal(call.opts.cwd, '/workspace');
     assert.ok(call.opts.signal, 'an AbortSignal enforces the timeout');
@@ -419,7 +579,10 @@ const DISTRO = '/linux/alpine.erofs';
 
   await test('setup snapshots the machine; reset restores that snapshot, else the fresh boot', async () => {
     const { sdk, state } = createFakeSdk();
-    state.checks.set('echo seeded > /lab-state', (fsMap) => { fsMap.set('/lab-state', 'seeded'); return { exitCode: 0 }; });
+    state.checks.set('echo seeded > /lab-state', (fsMap) => {
+      fsMap.set('/lab-state', 'seeded');
+      return { exitCode: 0 };
+    });
     const c = new linuxMod.LinuxController({ distroUrl: DISTRO, sdk });
     await c.boot();
     const r = await c.setup('echo seeded > /lab-state');
@@ -487,14 +650,26 @@ const DISTRO = '/linux/alpine.erofs';
   console.log('\n--- Suite 3: Workbench integration (language: sh) ---');
 
   const steps = [
-    { id: 'make-exec', title: 'Make run.sh executable', instructions: 'chmod +x run.sh', setup: 'echo setup-ran > /tmp/setup', check: 'test -x /workspace/run.sh' },
+    {
+      id: 'make-exec',
+      title: 'Make run.sh executable',
+      instructions: 'chmod +x run.sh',
+      setup: 'echo setup-ran > /tmp/setup',
+      check: 'test -x /workspace/run.sh'
+    },
     { id: 'second', title: 'Second step', instructions: 'next', check: 'true' }
   ];
 
   await test('workbench.use(linuxExtension) enables sh, verifies steps via check and auto-advances', async () => {
     const { sdk, state } = createFakeSdk();
-    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({ exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1, stdout: 'run.sh: not executable\n' }));
-    state.checks.set('echo setup-ran > /tmp/setup', (fsMap) => { fsMap.set('/tmp/setup', 'setup-ran'); return { exitCode: 0 }; });
+    state.checks.set('test -x /workspace/run.sh', (fsMap) => ({
+      exitCode: fsMap.get('/workspace/.x') === '1' ? 0 : 1,
+      stdout: 'run.sh: not executable\n'
+    }));
+    state.checks.set('echo setup-ran > /tmp/setup', (fsMap) => {
+      fsMap.set('/tmp/setup', 'setup-ran');
+      return { exitCode: 0 };
+    });
     const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
       labId: 'linux-test-wb',
       lang: 'sh',
@@ -510,7 +685,11 @@ const DISTRO = '/linux/alpine.erofs';
     for (let i = 0; i < 10; i++) await tick();
     const vm = () => state.kernels[state.kernels.length - 1];
     assert.equal(vm().fsMap.get('/tmp/setup'), 'setup-ran', 'the first step setup runs after boot');
-    assert.equal(vm().fsMap.get('/workspace/run.sh'), '#!/bin/sh\necho hi\n', 'workspace files are pushed to the guest');
+    assert.equal(
+      vm().fsMap.get('/workspace/run.sh'),
+      '#!/bin/sh\necho hi\n',
+      'workspace files are pushed to the guest'
+    );
 
     await wb.verifyCurrentStep();
     assert.equal(wb.lastTestResults.length, 1);
@@ -531,7 +710,12 @@ const DISTRO = '/linux/alpine.erofs';
 
   await test('without JSPI the workbench keeps the simulated shell and explains why verify cannot run', async () => {
     const { sdk } = createFakeSdk({ supported: false });
-    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), { labId: 'linux-test-unsupported', lang: 'sh', mode: 'guided', steps });
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+      labId: 'linux-test-unsupported',
+      lang: 'sh',
+      mode: 'guided',
+      steps
+    });
     wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk }));
     assert.equal(await wb.linux.ready, false);
     assert.equal(wb.linux.status, 'unsupported');
@@ -543,8 +727,18 @@ const DISTRO = '/linux/alpine.erofs';
   });
 
   await test('sh is accepted by setLanguage/configure and offered next to other languages', () => {
-    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), { labId: 'linux-test-lang', files: { 'index.js': '1', 'a.sh': 'echo' } });
-    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk: createFakeSdk().sdk, autoBoot: false, activate: false }));
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+      labId: 'linux-test-lang',
+      files: { 'index.js': '1', 'a.sh': 'echo' }
+    });
+    wb.use(
+      linuxMod.linuxExtension({
+        distroUrl: DISTRO,
+        sdk: createFakeSdk().sdk,
+        autoBoot: false,
+        activate: false
+      })
+    );
     assert.equal(wb.lang, 'js');
     assert.equal(wb.enabledLanguages.has('sh'), true);
     wb.setLanguage('sh');
@@ -559,7 +753,14 @@ const DISTRO = '/linux/alpine.erofs';
   const adapterOut = path.join(tmp, 'xterm-adapter.cjs');
   execFileSync(
     path.join(ROOT, 'node_modules', '.bin', 'esbuild'),
-    ['src/workbench/xterm-adapter.ts', '--bundle', '--format=cjs', '--platform=node', `--outfile=${adapterOut}`, '--log-level=warning'],
+    [
+      'src/workbench/xterm-adapter.ts',
+      '--bundle',
+      '--format=cjs',
+      '--platform=node',
+      `--outfile=${adapterOut}`,
+      '--log-level=warning'
+    ],
     { cwd: ROOT, stdio: 'inherit' }
   );
   const { XtermTerminalEngine } = require(adapterOut);

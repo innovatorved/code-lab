@@ -97,7 +97,7 @@ function formatDuration(ms) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const suites = opts.filter
-    ? SUITES.filter(s => s.toLowerCase().includes(opts.filter.toLowerCase()))
+    ? SUITES.filter((s) => s.toLowerCase().includes(opts.filter.toLowerCase()))
     : SUITES;
 
   if (opts.list) {
@@ -174,7 +174,7 @@ function main() {
     }
   }
 
-  const failed = results.filter(r => r.status !== 0);
+  const failed = results.filter((r) => r.status !== 0);
   const totalMs = Date.now() - startedAt;
 
   console.log('');
@@ -184,7 +184,9 @@ function main() {
   for (const r of results) {
     const mark = r.status === 0 ? '✔' : '✘';
     const reason = r.reason ? ` — ${r.reason}` : '';
-    console.log(`${mark} ${r.suite.padEnd(58)} ${formatDuration(r.durationMs).padStart(8)}${reason}`);
+    console.log(
+      `${mark} ${r.suite.padEnd(58)} ${formatDuration(r.durationMs).padStart(8)}${reason}`
+    );
   }
   console.log('-'.repeat(78));
   console.log(

@@ -155,7 +155,10 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
     const detailsToggle = searchView.locator(
       '[data-cl-action*="search-files-toggle"], button[title*="files" i], button[aria-label*="files" i]'
     );
-    if ((await detailsToggle.count()) > 0 && !(await workbenchLocators.searchIncludeInput(page).isVisible())) {
+    if (
+      (await detailsToggle.count()) > 0 &&
+      !(await workbenchLocators.searchIncludeInput(page).isVisible())
+    ) {
       await detailsToggle.first().click();
     }
 
@@ -196,7 +199,10 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
     const toggleReplace = searchView.locator(
       '[data-cl-action*="toggle-replace"], button[aria-label*="Replace" i]'
     );
-    if ((await toggleReplace.count()) > 0 && !(await workbenchLocators.replaceInput(page).isVisible())) {
+    if (
+      (await toggleReplace.count()) > 0 &&
+      !(await workbenchLocators.replaceInput(page).isVisible())
+    ) {
       await toggleReplace.first().click();
     }
 
@@ -261,7 +267,14 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
       .toContain('MODERN_API');
 
     const allFiles = await getPublicWorkbenchFiles(page);
-    for (const key of ['index.js', 'src/m1.js', 'src/m2.js', 'src/m3.js', 'src/m4.js', 'src/m5.js']) {
+    for (const key of [
+      'index.js',
+      'src/m1.js',
+      'src/m2.js',
+      'src/m3.js',
+      'src/m4.js',
+      'src/m5.js'
+    ]) {
       expect(allFiles[key]).toContain('MODERN_API');
       expect(allFiles[key]).not.toContain('LEGACY_API');
     }
@@ -282,7 +295,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     const scmView = await openScmSidebar(page);
     const initBtn = scmView
-      .locator('button:has-text("Initialize Repository"), [data-cl-action*="git-init"], [data-cl-action*="scm-init"]')
+      .locator(
+        'button:has-text("Initialize Repository"), [data-cl-action*="git-init"], [data-cl-action*="scm-init"]'
+      )
       .first();
     await expect(initBtn).toBeVisible();
     await initBtn.click();
@@ -308,7 +323,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     // Stage app.js
     const stageBtn = scmView
-      .locator('[data-cl-action="scm-stage"], button[title*="Stage" i]:not([title*="Unstage" i]):not([title*="All" i])')
+      .locator(
+        '[data-cl-action="scm-stage"], button[title*="Stage" i]:not([title*="Unstage" i]):not([title*="All" i])'
+      )
       .first();
     await expect(stageBtn).toBeVisible();
     await stageBtn.click();
@@ -325,7 +342,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     // Stage All
     const stageAllBtn = scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first();
     await expect(stageAllBtn).toBeVisible();
     await stageAllBtn.click();
@@ -370,7 +389,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
     await workbenchLocators.scmCommitBtn(page).click();
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length)
+      .poll(
+        async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length
+      )
       .toBe(0);
 
     await expect(scmView).toContainText('fix: update v2');
@@ -534,7 +555,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     const drawerBody = await openProblemsPanel(page);
     const row = drawerBody
-      .locator(':is(.codelab-problem-item, [data-cl-problem-file="src/service.py"], [data-cl-diag-file="src/service.py"])')
+      .locator(
+        ':is(.codelab-problem-item, [data-cl-problem-file="src/service.py"], [data-cl-diag-file="src/service.py"])'
+      )
       .filter({ hasText: /service\.py|SyntaxError|expected|bracket/i })
       .first();
     await expect(row).toBeVisible();
@@ -628,7 +651,10 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     // Session 2 must start in fresh /workspace cwd with clean logs
     const s2Out = await runTerminalCommand(page, 'pwd');
-    const lines = s2Out.trim().split('\n').map((l) => l.trim());
+    const lines = s2Out
+      .trim()
+      .split('\n')
+      .map((l) => l.trim());
     expect(lines).toContain('/workspace');
     expect(s2Out).not.toContain('mkdir -p sub');
 

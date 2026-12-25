@@ -17,10 +17,7 @@ const ts = require('typescript');
 const { checkBoundaries } = require('./check-boundaries');
 
 const ROOT = path.resolve(__dirname, '..');
-const SCAN_DIRS = [
-  path.join(ROOT, 'src'),
-  path.join(ROOT, 'packages')
-];
+const SCAN_DIRS = [path.join(ROOT, 'src'), path.join(ROOT, 'packages')];
 
 const TS_NOCHECK_ALLOWLIST = new Set([
   'src/runtime.ts',
@@ -51,9 +48,7 @@ function lineAndCol(sourceFile, pos) {
   return `${lc.line + 1}:${lc.character + 1}`;
 }
 
-const strictConfig = JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8')
-);
+const strictConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8'));
 const strictExplicit = new Set(
   (Array.isArray(strictConfig.include) ? strictConfig.include : []).filter((p) => !p.includes('*'))
 );
@@ -73,7 +68,9 @@ for (const absPath of files) {
 
   // 1. @ts-nocheck allowlist check
   if (/@ts-nocheck\b/.test(source) && !TS_NOCHECK_ALLOWLIST.has(rel)) {
-    violations.push(`${rel}:1:1: [no-ts-nocheck] @ts-nocheck is forbidden outside the legacy allowlist`);
+    violations.push(
+      `${rel}:1:1: [no-ts-nocheck] @ts-nocheck is forbidden outside the legacy allowlist`
+    );
   }
 
   // 2. Regex check for empty or comment-only catch blocks
@@ -94,9 +91,7 @@ for (const absPath of files) {
     rel.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS
   );
 
-  const isStrictModule =
-    strictExplicit.has(rel) ||
-    rel.startsWith('packages/');
+  const isStrictModule = strictExplicit.has(rel) || rel.startsWith('packages/');
   if (isStrictModule) strictCheckedCount++;
 
   function visit(node) {

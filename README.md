@@ -9,7 +9,6 @@ Modular browser-native IDE workbench (`v0.8.2`), Web Worker runtime for Node.js,
 
 **[Try the Live Cloud IDE →](https://code-lab.vedgupta.in/)**
 
-
 ## Highlights
 
 - **Layered Modular Core**: Four-layer workspace architecture with dependency injection, workspace settings and custom keybindings, a visual Settings dialog, Light (default), Dark, and High-Contrast themes, and lazy-loaded plugins.
@@ -19,7 +18,6 @@ Modular browser-native IDE workbench (`v0.8.2`), Web Worker runtime for Node.js,
 - **POSIX Shell & 73 Coreutils**: Multi-session terminal with pipelines, stream redirection, background servers, public GitHub repository cloning, package installation, HTTP load testing, and 73 UNIX commands.
 - **Guided Labs & Headless Grading**: Step-by-step coding and SQL challenges with progressive hints, side-by-side solution diffs, and zero-UI headless worker execution.
 - **Real Linux Terminal (opt-in, new in 0.8)**: A real Linux kernel in WebAssembly ([unkernel](https://github.com/pithings/unkernel)) boots Alpine in the browser. Terminals become real ptys (`vi`, `top`, `Ctrl+C`), `language: 'sh'` guided steps are graded by `check` scripts, and Reset machine restores each step's snapshot. ~5 KB gzipped; the kernel loads lazily.
-
 
 ## Install
 
@@ -33,11 +31,17 @@ Or load via CDN with zero build tools:
 
 ```html
 <!-- Full IDE Workbench -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab.css" />
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab.css"
+/>
 <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab.js"></script>
 
 <!-- Standalone SQL Pack (~16.5 KB gzipped JS + CSS) -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab-sql.css" />
+<link
+  rel="stylesheet"
+  href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab-sql.css"
+/>
 <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab-sql.umd.js"></script>
 ```
 
@@ -82,12 +86,14 @@ CodeLab.mount('#lab', {
   lang: 'sh',
   mode: 'guided',
   shStarterFiles: { 'run.sh': '#!/bin/sh\necho "hello from $(uname -sr)"\n' },
-  steps: [{
-    id: 'chmod',
-    title: 'Make run.sh executable',
-    instructions: 'Run `chmod +x run.sh` in the terminal, then Verify.',
-    check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
-  }],
+  steps: [
+    {
+      id: 'chmod',
+      title: 'Make run.sh executable',
+      instructions: 'Run `chmod +x run.sh` in the terminal, then Verify.',
+      check: 'test -x /workspace/run.sh || { echo "run.sh is not executable yet"; exit 1; }'
+    }
+  ],
   extensions: [linuxExtension({ distroUrl: '/linux/alpine.erofs' })]
 });
 ```
@@ -110,30 +116,28 @@ const sql = createSqlEditor(document.getElementById('sql')!, {
 });
 ```
 
-
 ## Package Entrypoints
 
-| Import Path | Purpose |
-| :--- | :--- |
-| `@innovatorved/code-lab` | Full multi-file IDE workbench, POSIX terminal, Settings UI, plugins, and Web Preview |
-| `@innovatorved/code-lab/code-lab.css` | Main workbench stylesheet |
-| `@innovatorved/code-lab/sql` | Zero-dependency PostgreSQL 18 and SQLite 3 inline and playground editor (~16.5 KB gzipped) |
-| `@innovatorved/code-lab/sql.css` | Standalone SQL editor stylesheet |
-| `@innovatorved/code-lab/runtime` | Headless Web Worker runtime for programmatic code and test execution |
-| `@innovatorved/code-lab/shell` | Pure-JavaScript POSIX shell interpreter and 73 UNIX utilities |
-| `@innovatorved/code-lab/terminal` | 256-color PTY terminal emulator engine |
-| `@innovatorved/code-lab/schemas` | Zod runtime validation schemas and TypeScript types |
-| `@innovatorved/code-lab/extensions/*` | Opt-in extensions for Guided Labs, TypeScript, C++20 WebAssembly, and Python 3.12 WebAssembly |
-| `@innovatorved/code-lab/extensions/linux` | Opt-in real Linux terminal and `sh` shell labs (unkernel, loaded lazily) |
-| `@innovatorved/code-lab/preview-sw.js` | Virtual loopback Service Worker for standalone browser preview tabs |
-
+| Import Path                               | Purpose                                                                                       |
+| :---------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| `@innovatorved/code-lab`                  | Full multi-file IDE workbench, POSIX terminal, Settings UI, plugins, and Web Preview          |
+| `@innovatorved/code-lab/code-lab.css`     | Main workbench stylesheet                                                                     |
+| `@innovatorved/code-lab/sql`              | Zero-dependency PostgreSQL 18 and SQLite 3 inline and playground editor (~16.5 KB gzipped)    |
+| `@innovatorved/code-lab/sql.css`          | Standalone SQL editor stylesheet                                                              |
+| `@innovatorved/code-lab/runtime`          | Headless Web Worker runtime for programmatic code and test execution                          |
+| `@innovatorved/code-lab/shell`            | Pure-JavaScript POSIX shell interpreter and 73 UNIX utilities                                 |
+| `@innovatorved/code-lab/terminal`         | 256-color PTY terminal emulator engine                                                        |
+| `@innovatorved/code-lab/schemas`          | Zod runtime validation schemas and TypeScript types                                           |
+| `@innovatorved/code-lab/extensions/*`     | Opt-in extensions for Guided Labs, TypeScript, C++20 WebAssembly, and Python 3.12 WebAssembly |
+| `@innovatorved/code-lab/extensions/linux` | Opt-in real Linux terminal and `sh` shell labs (unkernel, loaded lazily)                      |
+| `@innovatorved/code-lab/preview-sw.js`    | Virtual loopback Service Worker for standalone browser preview tabs                           |
 
 Full guides and API references live on the **[GitHub Wiki](https://github.com/innovatorved/code-lab/wiki)**.
-
 
 ## Embed Examples
 
 Ready-to-copy starters live in `examples/`:
+
 - [`examples/vanilla-embed.html`](./examples/vanilla-embed.html) — Zero-build CDN embed with customizable `settings`, language switcher, and Bun/TS server.
 - [`examples/react-embed.tsx`](./examples/react-embed.tsx) — Reusable React / Next.js client component wrapper.
 - [`examples/guided-lab-embed.html`](./examples/guided-lab-embed.html) — Step-by-step Guided Lab with hints, starter/solution files, and tests.

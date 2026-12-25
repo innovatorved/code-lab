@@ -34,7 +34,12 @@ const TS_MODULE_SURFACE = '// ── TypeScript module surface';
 // Resolve project binaries from node_modules so the build is hermetic: no
 // network, no dependency on whatever `npx` happens to download today.
 function localBin(name) {
-  const file = path.join(PKG_DIR, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
+  const file = path.join(
+    PKG_DIR,
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? `${name}.cmd` : name
+  );
   return fs.existsSync(file) ? file : name;
 }
 
@@ -83,17 +88,23 @@ const terminalCode = minifyClassicScript(
   stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'terminal.ts'), 'utf8')),
   'src/terminal.ts'
 );
-let workbenchRaw = stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'workbench.ts'), 'utf8'));
+let workbenchRaw = stripTypeScriptModuleSurface(
+  fs.readFileSync(path.join(SRC_DIR, 'workbench.ts'), 'utf8')
+);
 const cssPath = path.join(SRC_DIR, 'code-lab.css');
 
 // Single source of truth for the shipped SDK version. Fail the build if the
 // injection point disappears rather than silently shipping a stale version.
 const VERSION_SENTINEL = /const CODELAB_VERSION = '[^']*';/;
 if (!VERSION_SENTINEL.test(workbenchRaw)) {
-  throw new Error('src/workbench.ts must declare `const CODELAB_VERSION = ...` for the build to inject package.json.version');
+  throw new Error(
+    'src/workbench.ts must declare `const CODELAB_VERSION = ...` for the build to inject package.json.version'
+  );
 }
 workbenchRaw = workbenchRaw.replace(VERSION_SENTINEL, '');
-const workbenchCode = `const CODELAB_VERSION = '${PKG_VERSION}';\n` + minifyClassicScript(workbenchRaw, 'src/workbench.ts');
+const workbenchCode =
+  `const CODELAB_VERSION = '${PKG_VERSION}';\n` +
+  minifyClassicScript(workbenchRaw, 'src/workbench.ts');
 
 // Shared preview-CSP module. Written as real, strict TypeScript and bundled to a
 // classic script (`var CodeLabCsp`) that is embedded in BOTH the workbench
@@ -1714,7 +1725,10 @@ const SQL_DTS_CONTENT = [
 
 // Extract raw SQL CSS directly from packages/sql/src/styles.ts
 let sqlCssContent = '';
-const tmpSqlStylesPath = path.join(os.tmpdir(), `codelab-sql-styles-${process.pid}-${Date.now()}.cjs`);
+const tmpSqlStylesPath = path.join(
+  os.tmpdir(),
+  `codelab-sql-styles-${process.pid}-${Date.now()}.cjs`
+);
 try {
   execFileSync(
     localBin('esbuild'),
@@ -1797,16 +1811,32 @@ try {
   for (const [extName, globalName] of EXTENSIONS) {
     execFileSync(
       localBin('esbuild'),
-      [`src/extensions/${extName}.ts`, '--bundle', '--minify', '--format=iife', `--global-name=${globalName}`, umdFooter(globalName), `--outfile=dist/extensions/${extName}.js`],
+      [
+        `src/extensions/${extName}.ts`,
+        '--bundle',
+        '--minify',
+        '--format=iife',
+        `--global-name=${globalName}`,
+        umdFooter(globalName),
+        `--outfile=dist/extensions/${extName}.js`
+      ],
       { stdio: 'inherit', cwd: PKG_DIR }
     );
     execFileSync(
       localBin('esbuild'),
-      [`src/extensions/${extName}.ts`, '--bundle', '--minify', '--format=esm', `--outfile=dist/extensions/${extName}.esm.js`],
+      [
+        `src/extensions/${extName}.ts`,
+        '--bundle',
+        '--minify',
+        '--format=esm',
+        `--outfile=dist/extensions/${extName}.esm.js`
+      ],
       { stdio: 'inherit', cwd: PKG_DIR }
     );
   }
-  console.log('✓ Built dist/extensions/{guided-lab,javascript,typescript,cpp,python,linux}.{js,esm.js}');
+  console.log(
+    '✓ Built dist/extensions/{guided-lab,javascript,typescript,cpp,python,linux}.{js,esm.js}'
+  );
 } catch (e) {
   console.error('Failed to bundle extensions:', e.message);
   process.exit(1);
@@ -1814,8 +1844,16 @@ try {
 
 // 3b. Bundle Zod schemas (the `./schemas` subpath export)
 try {
-  execFileSync(localBin('esbuild'), ['src/schemas.ts', '--bundle', '--minify', '--format=cjs', '--outfile=dist/schemas.js'], { stdio: 'inherit', cwd: PKG_DIR });
-  execFileSync(localBin('esbuild'), ['src/schemas.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/schemas.esm.js'], { stdio: 'inherit', cwd: PKG_DIR });
+  execFileSync(
+    localBin('esbuild'),
+    ['src/schemas.ts', '--bundle', '--minify', '--format=cjs', '--outfile=dist/schemas.js'],
+    { stdio: 'inherit', cwd: PKG_DIR }
+  );
+  execFileSync(
+    localBin('esbuild'),
+    ['src/schemas.ts', '--bundle', '--minify', '--format=esm', '--outfile=dist/schemas.esm.js'],
+    { stdio: 'inherit', cwd: PKG_DIR }
+  );
   console.log('✓ Built dist/schemas.js & schemas.esm.js');
 } catch (e) {
   console.error('Failed to bundle schemas:', e.message);
@@ -1843,10 +1881,14 @@ try {
           const oldPrefix = '../'.repeat(depth + 1);
           const newPrefix = depth === 0 ? './' : '../'.repeat(depth);
           content = content
-            .split(`'${oldPrefix}packages/`).join(`'${newPrefix}packages/`)
-            .split(`"${oldPrefix}packages/`).join(`"${newPrefix}packages/`)
-            .split(`'${oldPrefix}apps/`).join(`'${newPrefix}apps/`)
-            .split(`"${oldPrefix}apps/`).join(`"${newPrefix}apps/`);
+            .split(`'${oldPrefix}packages/`)
+            .join(`'${newPrefix}packages/`)
+            .split(`"${oldPrefix}packages/`)
+            .join(`"${newPrefix}packages/`)
+            .split(`'${oldPrefix}apps/`)
+            .join(`'${newPrefix}apps/`)
+            .split(`"${oldPrefix}apps/`)
+            .join(`"${newPrefix}apps/`);
           fs.writeFileSync(dstEntry, content, 'utf8');
         } else {
           fs.copyFileSync(srcEntry, dstEntry);
@@ -1884,7 +1926,11 @@ if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
   console.log('✓ Synced runtime assets into examples/cloud-ide/public/dist/');
 }
 
-console.log('✓ Built dist/code-lab.js (UMD/IIFE, ' + ( Buffer.byteLength(IIFE_BUNDLE) / 1024 ).toFixed(1) + ' KB)');
+console.log(
+  '✓ Built dist/code-lab.js (UMD/IIFE, ' +
+    (Buffer.byteLength(IIFE_BUNDLE) / 1024).toFixed(1) +
+    ' KB)'
+);
 console.log('✓ Built dist/code-lab-sql.{umd.js,esm.js,css,d.ts}');
 console.log('✓ Built dist/code-lab.esm.js (ESM)');
 console.log('✓ Built dist/runtime.js & runtime.esm.js');
@@ -1894,5 +1940,3 @@ console.log('✓ Built dist/code-lab.d.ts');
 console.log('✓ Synced dist/code-lab.css');
 console.log('✓ Synced dist/sample.html');
 console.log('✓ Synced dist/preview-sw.js (Web Preview virtual loopback Service Worker)');
-
-

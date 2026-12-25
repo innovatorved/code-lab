@@ -1,13 +1,7 @@
 import type { JsonSchema } from './schema';
 
 export type SettingCategory =
-  | 'Editor'
-  | 'Workbench'
-  | 'Files'
-  | 'Terminal'
-  | 'Preview'
-  | 'Runtime'
-  | 'SQL';
+  'Editor' | 'Workbench' | 'Files' | 'Terminal' | 'Preview' | 'Runtime' | 'SQL';
 
 export interface SettingDescriptor<T = unknown> {
   readonly key: string;
@@ -71,7 +65,8 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'workbench.colorTheme',
     category: 'Workbench',
     title: 'Color Theme',
-    description: 'Specifies the color theme used in the workbench (`dark`, `light`, or `high-contrast`).',
+    description:
+      'Specifies the color theme used in the workbench (`dark`, `light`, or `high-contrast`).',
     defaultValue: 'light',
     schema: { type: 'string', enum: ['dark', 'light', 'high-contrast'], default: 'light' }
   },
@@ -135,7 +130,8 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'files.autoSaveDelay',
     category: 'Files',
     title: 'Auto Save Delay (ms)',
-    description: 'Controls the delay in milliseconds after which a dirty file is saved automatically.',
+    description:
+      'Controls the delay in milliseconds after which a dirty file is saved automatically.',
     defaultValue: 300,
     schema: { type: 'integer', minimum: 50, maximum: 30000, default: 300 }
   },
@@ -143,9 +139,14 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'files.exclude',
     category: 'Files',
     title: 'Excluded File Globs',
-    description: 'Configure glob patterns for excluding files and folders from the explorer and search.',
+    description:
+      'Configure glob patterns for excluding files and folders from the explorer and search.',
     defaultValue: ['**/node_modules/**', '**/.git/**'],
-    schema: { type: 'array', items: { type: 'string' }, default: ['**/node_modules/**', '**/.git/**'] }
+    schema: {
+      type: 'array',
+      items: { type: 'string' },
+      default: ['**/node_modules/**', '**/.git/**']
+    }
   },
   {
     key: 'terminal.fontSize',
@@ -175,7 +176,8 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'runtime.timeoutMs',
     category: 'Runtime',
     title: 'Execution Watchdog Timeout (ms)',
-    description: 'Maximum execution time in milliseconds before terminating runaway sandbox workers.',
+    description:
+      'Maximum execution time in milliseconds before terminating runaway sandbox workers.',
     defaultValue: 8000,
     schema: { type: 'integer', minimum: 500, maximum: 120000, default: 8000 }
   },
@@ -216,8 +218,16 @@ export const KEYBINDINGS_JSON_SCHEMA: JsonSchema = {
     type: 'object',
     required: ['key', 'command'],
     properties: {
-      key: { type: 'string', minLength: 1, description: 'Key chord such as Mod+Enter or Shift+Alt+F' },
-      command: { type: 'string', minLength: 1, description: 'Command ID (prefix with - to unbind)' },
+      key: {
+        type: 'string',
+        minLength: 1,
+        description: 'Key chord such as Mod+Enter or Shift+Alt+F'
+      },
+      command: {
+        type: 'string',
+        minLength: 1,
+        description: 'Command ID (prefix with - to unbind)'
+      },
       when: { type: 'string', description: 'Optional context-key expression' }
     },
     additionalProperties: true

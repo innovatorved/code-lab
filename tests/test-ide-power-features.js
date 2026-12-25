@@ -55,8 +55,12 @@ function makeContainer() {
           style: {},
           classList: {
             classes: new Set(),
-            add(c) { this.classes.add(c); },
-            remove(c) { this.classes.delete(c); },
+            add(c) {
+              this.classes.add(c);
+            },
+            remove(c) {
+              this.classes.delete(c);
+            },
             toggle(c, force) {
               if (force !== undefined) {
                 if (force) this.classes.add(c);
@@ -66,7 +70,9 @@ function makeContainer() {
                 else this.classes.add(c);
               }
             },
-            contains(c) { return this.classes.has(c); }
+            contains(c) {
+              return this.classes.has(c);
+            }
           },
           innerHTML: '',
           textContent: '',
@@ -117,7 +123,8 @@ function makeContainer() {
       lang: 'cpp',
       activeFile: 'main.cpp',
       files: {
-        'main.cpp': '#include <iostream>\nint main() { std::cout << "test" << std::endl; return 0; }',
+        'main.cpp':
+          '#include <iostream>\nint main() { std::cout << "test" << std::endl; return 0; }',
         'input.txt': '42\n'
       },
       stdin: '42'
@@ -155,7 +162,9 @@ function makeContainer() {
     };
 
     let toastMsg = '';
-    wb._showToast = (msg) => { toastMsg = msg; };
+    wb._showToast = (msg) => {
+      toastMsg = msg;
+    };
 
     await wb.shareSnapshot();
     assert.ok(global.window.location.hash.startsWith('codelab='));

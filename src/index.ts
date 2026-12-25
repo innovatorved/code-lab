@@ -26,11 +26,7 @@ export {
   searchInFiles,
   replaceInFiles
 } from './search';
-export {
-  type DiagnosticListener,
-  DiagnosticsStore,
-  createDiagnosticsStore
-} from './diagnostics';
+export { type DiagnosticListener, DiagnosticsStore, createDiagnosticsStore } from './diagnostics';
 export {
   type GitCommitRecord,
   type GitState,
@@ -43,19 +39,9 @@ export {
   commitChanges
 } from './scm';
 export * from './runtime';
-export {
-  createPosixShell,
-  cloneGitHubRepository,
-  parseGitHubRepoUrl,
-  CodeLabShell
-} from './shell';
+export { createPosixShell, cloneGitHubRepository, parseGitHubRepoUrl, CodeLabShell } from './shell';
 export * from './terminal';
-export {
-  CodeLabWorkbench,
-  Workbench,
-  CodeLabElement,
-  CodeLab
-} from './workbench';
+export { CodeLabWorkbench, Workbench, CodeLabElement, CodeLab } from './workbench';
 export * from './workbench/index';
 export { guidedLabExtension } from './extensions/guided-lab';
 export {
@@ -114,7 +100,8 @@ import { cppExtension } from './extensions/cpp';
 import { pythonExtension } from './extensions/python';
 
 declare const globalThis: any;
-const root = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : {});
+const root =
+  typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : {};
 
 // Attach extensions to CodeLab SDK
 if (root.CodeLab) {
@@ -126,4 +113,4 @@ if (root.CodeLab) {
   root.CodeLab.extensions.python = pythonExtension;
 }
 
-export default (root.CodeLab || {});
+export default root.CodeLab || {};

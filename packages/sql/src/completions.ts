@@ -1,4 +1,9 @@
-import { getDialectKeywords, getSqlBuiltinFunctions, tokenizeSql, type SqlToken } from './tokenizer';
+import {
+  getDialectKeywords,
+  getSqlBuiltinFunctions,
+  tokenizeSql,
+  type SqlToken
+} from './tokenizer';
 import type {
   SqlColumnSchema,
   SqlCompletionItem,
@@ -8,9 +13,31 @@ import type {
 } from './types';
 
 const NON_ALIAS_KEYWORDS = new Set([
-  'WHERE', 'JOIN', 'INNER', 'LEFT', 'RIGHT', 'FULL', 'CROSS', 'NATURAL', 'LATERAL',
-  'ON', 'USING', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'UNION', 'INTERSECT',
-  'EXCEPT', 'SET', 'VALUES', 'RETURNING', 'WINDOW', 'FETCH', 'FOR'
+  'WHERE',
+  'JOIN',
+  'INNER',
+  'LEFT',
+  'RIGHT',
+  'FULL',
+  'CROSS',
+  'NATURAL',
+  'LATERAL',
+  'ON',
+  'USING',
+  'GROUP',
+  'ORDER',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'UNION',
+  'INTERSECT',
+  'EXCEPT',
+  'SET',
+  'VALUES',
+  'RETURNING',
+  'WINDOW',
+  'FETCH',
+  'FOR'
 ]);
 
 const TABLE_CLAUSES = new Set(['FROM', 'JOIN', 'UPDATE', 'INTO', 'TABLE']);
@@ -32,7 +59,10 @@ export interface ParsedSqlContext {
   readonly cteNames: ReadonlySet<string>;
 }
 
-export function extractTableAliases(sql: string, dialect: SqlDialect = 'postgres'): ParsedSqlContext {
+export function extractTableAliases(
+  sql: string,
+  dialect: SqlDialect = 'postgres'
+): ParsedSqlContext {
   const tokens = tokenizeSql(sql, dialect).filter(
     (t) => t.type !== 'whitespace' && t.type !== 'comment'
   );
@@ -95,7 +125,8 @@ export function extractTableAliases(sql: string, dialect: SqlDialect = 'postgres
       if (
         tokens[afterTableIdx]?.value === '.' &&
         tokens[afterTableIdx + 1] &&
-        (tokens[afterTableIdx + 1].type === 'identifier' || tokens[afterTableIdx + 1].type === 'quoted-ident')
+        (tokens[afterTableIdx + 1].type === 'identifier' ||
+          tokens[afterTableIdx + 1].type === 'quoted-ident')
       ) {
         tableName = stripIdentifierQuotes(tokens[afterTableIdx + 1].value);
         afterTableIdx += 2;
@@ -170,8 +201,7 @@ export function completeSql(
     const partial = dotMatch[2];
     const partialLower = partial.toLowerCase();
     const replaceFrom = safeCursor - partial.length;
-    const resolvedTableName =
-      parsedCtx.aliases.get(rawQualifier.toLowerCase()) ?? rawQualifier;
+    const resolvedTableName = parsedCtx.aliases.get(rawQualifier.toLowerCase()) ?? rawQualifier;
     const tableSchema = findTableCaseInsensitive(schema, resolvedTableName);
     if (!tableSchema) return [];
 
@@ -209,8 +239,15 @@ export function completeSql(
     const u = nonWsTokens[i].value.toUpperCase();
     if (
       TABLE_CLAUSES.has(u) ||
-      u === 'SELECT' || u === 'WHERE' || u === 'ON' || u === 'HAVING' ||
-      u === 'GROUP' || u === 'ORDER' || u === 'SET' || u === 'RETURNING' || u === 'FILTER'
+      u === 'SELECT' ||
+      u === 'WHERE' ||
+      u === 'ON' ||
+      u === 'HAVING' ||
+      u === 'GROUP' ||
+      u === 'ORDER' ||
+      u === 'SET' ||
+      u === 'RETURNING' ||
+      u === 'FILTER'
     ) {
       activeClause = u;
       break;

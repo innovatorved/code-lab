@@ -37,13 +37,6 @@ export {
   Logger
 } from './errors';
 
-export {
-  PosixPath,
-  globToRegExp,
-  matchesGlob
-} from './path';
+export { PosixPath, globToRegExp, matchesGlob } from './path';
 
-export {
-  type ContributionChangeEvent,
-  ContributionRegistry
-} from './registry';
+export { type ContributionChangeEvent, ContributionRegistry } from './registry';

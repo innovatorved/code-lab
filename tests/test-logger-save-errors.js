@@ -18,7 +18,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { doc, localStorageMock, localStorageStore } = require('./helpers/mock-dom.js');
-const { CodeLabWorkbench, CodeLab, CodeLabError, isCodeLabError, createLogger } = require('./helpers/load').workbench;
+const { CodeLabWorkbench, CodeLab, CodeLabError, isCodeLabError, createLogger } =
+  require('./helpers/load').workbench;
 
 let passed = 0;
 const failures = [];
@@ -93,14 +94,20 @@ test('L2 a failing localStorage write warns once per key and keeps state in memo
   const wb = makeWorkbench({ labId, logger: sink });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb._saveState();
-    const firstCount = entries.filter(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')).length;
+    const firstCount = entries.filter(
+      ([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')
+    ).length;
     assert.equal(firstCount, 3, `expected one warning for each of the 3 keys, got ${firstCount}`);
 
     wb._saveState();
-    const secondCount = entries.filter(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')).length;
+    const secondCount = entries.filter(
+      ([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')
+    ).length;
     assert.equal(secondCount, firstCount, 'repeated saves must not spam the log');
   } finally {
     localStorageMock.setItem = originalSetItem;
@@ -113,7 +120,9 @@ test('L3 a failed save still restores from the in-memory fallback', () => {
   const wb = makeWorkbench({ labId, logger: silentSink });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb.files['index.js'] = 'console.log("survived");';
     wb._saveState();
@@ -129,10 +138,14 @@ test('L4 persistence failure emits one host event per workbench', () => {
   localStorageStore.clear();
   const wb = makeWorkbench({ labId: uniqueLabId('event'), logger: silentSink });
   let events = 0;
-  wb.on('persistence-error', () => { events++; });
+  wb.on('persistence-error', () => {
+    events++;
+  });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb._saveState();
     wb._saveState();
@@ -159,7 +172,9 @@ test('L6 corrupt saved state is ignored with a warning', () => {
   const wb = makeWorkbench({ labId, logger: sink });
   assert.ok(wb.files['index.js'], 'workbench must start with default files');
   assert.ok(
-    entries.some(([level, msg]) => level === 'warn' && String(msg).includes('Ignoring unreadable saved state')),
+    entries.some(
+      ([level, msg]) => level === 'warn' && String(msg).includes('Ignoring unreadable saved state')
+    ),
     'corrupt state must be reported'
   );
 });
@@ -169,14 +184,18 @@ test('L7 a throwing localStorage read warns and falls back', () => {
   const { entries, sink } = captureSink();
 
   const originalGetItem = localStorageMock.getItem;
-  localStorageMock.getItem = () => { throw new Error('SecurityError'); };
+  localStorageMock.getItem = () => {
+    throw new Error('SecurityError');
+  };
   try {
     makeWorkbench({ labId: uniqueLabId('read-fail'), logger: sink });
   } finally {
     localStorageMock.getItem = originalGetItem;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.getItem')));
+  assert.ok(
+    entries.some(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.getItem'))
+  );
 });
 
 test('L8 download failure is logged but the file content is still returned', () => {
@@ -185,7 +204,9 @@ test('L8 download failure is logged but the file content is still returned', () 
   wb.files['index.js'] = 'download me';
 
   const originalCreate = URL.createObjectURL;
-  URL.createObjectURL = () => { throw new Error('Blob blocked'); };
+  URL.createObjectURL = () => {
+    throw new Error('Blob blocked');
+  };
   try {
     const content = wb.downloadFile('index.js');
     assert.equal(content, 'download me');
@@ -193,7 +214,11 @@ test('L8 download failure is logged but the file content is still returned', () 
     URL.createObjectURL = originalCreate;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('Failed to start download')));
+  assert.ok(
+    entries.some(
+      ([level, msg]) => level === 'error' && String(msg).includes('Failed to start download')
+    )
+  );
 });
 
 test('L9 export failure is logged but the snapshot is still returned', () => {
@@ -202,7 +227,9 @@ test('L9 export failure is logged but the snapshot is still returned', () => {
   wb.files['index.js'] = 'export me';
 
   const originalCreate = URL.createObjectURL;
-  URL.createObjectURL = () => { throw new Error('Blob blocked'); };
+  URL.createObjectURL = () => {
+    throw new Error('Blob blocked');
+  };
   try {
     const snapshot = wb.exportWorkspace({ download: true });
     assert.equal(snapshot.files['index.js'], 'export me');
@@ -210,23 +237,34 @@ test('L9 export failure is logged but the snapshot is still returned', () => {
     URL.createObjectURL = originalCreate;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('Failed to download workspace export')));
+  assert.ok(
+    entries.some(
+      ([level, msg]) =>
+        level === 'error' && String(msg).includes('Failed to download workspace export')
+    )
+  );
 });
 
 test('L10 host callback exceptions are logged and do not break events', () => {
   const { entries, sink } = captureSink();
   const wb = makeWorkbench({
     logger: sink,
-    onCodeChange: () => { throw new Error('host callback exploded'); }
+    onCodeChange: () => {
+      throw new Error('host callback exploded');
+    }
   });
 
   let events = 0;
-  wb.on('codelab:change', () => { events++; });
+  wb.on('codelab:change', () => {
+    events++;
+  });
 
   wb._notifyCodeChange('index.js', 'console.log(2);');
 
   assert.equal(events, 1);
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('onCodeChange')));
+  assert.ok(
+    entries.some(([level, msg]) => level === 'error' && String(msg).includes('onCodeChange'))
+  );
 });
 
 test('L11 CodeLabError, isCodeLabError, and createLogger are exported and structured', () => {
@@ -285,7 +323,7 @@ test('L12 QuotaExceededError emits save-state:failed, error(E_SAVE), and updates
   }
 
   assert.equal(wb.saveStatusState, 'failed');
-  const failedEvent = saveEvents.find(e => e.status === 'failed' || e.state === 'failed');
+  const failedEvent = saveEvents.find((e) => e.status === 'failed' || e.state === 'failed');
   assert.ok(failedEvent, 'expected save-state event with failed status');
   assert.equal(isCodeLabError(failedEvent.error), true);
   assert.equal(failedEvent.error.code, 'E_SAVE');
@@ -306,7 +344,8 @@ test('L12 QuotaExceededError emits save-state:failed, error(E_SAVE), and updates
 
 test('L13 zero empty or comment-only catch blocks across src/', () => {
   const srcDir = path.resolve(__dirname, '..', 'src');
-  const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
+  const emptyCatchRe =
+    /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
   function walk(dir, out = []) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -323,7 +362,9 @@ test('L13 zero empty or comment-only catch blocks across src/', () => {
 });
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');
-console.log(`P0-5 Persistence & Logger Suite Complete: ${passed} passed, ${failures.length} failed`);
+console.log(
+  `P0-5 Persistence & Logger Suite Complete: ${passed} passed, ${failures.length} failed`
+);
 console.log('════════════════════════════════════════════════════════════════════════════\n');
 
 if (failures.length > 0) {

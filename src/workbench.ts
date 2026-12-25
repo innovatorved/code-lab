@@ -7,12 +7,14 @@
 (function (root) {
   'use strict';
 
-  const _sharedLoggerMod = (typeof CodeLabLogger !== 'undefined' && CodeLabLogger) ||
-    (root && root.CodeLabLogger) ||
-    null;
-  const _bootDebug = (_sharedLoggerMod && _sharedLoggerMod.DEFAULT_LOGGER && typeof _sharedLoggerMod.DEFAULT_LOGGER.debug === 'function')
-    ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
-    : () => {};
+  const _sharedLoggerMod =
+    (typeof CodeLabLogger !== 'undefined' && CodeLabLogger) || (root && root.CodeLabLogger) || null;
+  const _bootDebug =
+    _sharedLoggerMod &&
+    _sharedLoggerMod.DEFAULT_LOGGER &&
+    typeof _sharedLoggerMod.DEFAULT_LOGGER.debug === 'function'
+      ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
+      : () => {};
 
   const terminalModule = (root && root.CodeLabTerminal) || null;
   const shellModule = (root && root.CodeLabShell) || null;
@@ -42,18 +44,29 @@
   };
   const getSqlPack = () =>
     (typeof CodeLabSql !== 'undefined' && CodeLabSql) ||
-    (root && (root.CodeLabSql || (root.CodeLab && (root.CodeLab.sql || root.CodeLab.CodeLabSql)))) ||
+    (root &&
+      (root.CodeLabSql || (root.CodeLab && (root.CodeLab.sql || root.CodeLab.CodeLabSql)))) ||
     getModular() ||
     null;
-  const createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine || CodeLabTerminal.createTerminal || CodeLabTerminal.PTYTerminalEngine || (root && (root.createPTYTerminalEngine || root.PTYTerminalEngine));
-  const ansiToHtml = CodeLabTerminal.parseAnsiToHtml || CodeLabTerminal.ansiToHtml || (root && (root.parseAnsiToHtml || root.ansiToHtml));
+  const createPTYTerminalEngine =
+    CodeLabTerminal.createPTYTerminalEngine ||
+    CodeLabTerminal.createTerminal ||
+    CodeLabTerminal.PTYTerminalEngine ||
+    (root && (root.createPTYTerminalEngine || root.PTYTerminalEngine));
+  const ansiToHtml =
+    CodeLabTerminal.parseAnsiToHtml ||
+    CodeLabTerminal.ansiToHtml ||
+    (root && (root.parseAnsiToHtml || root.ansiToHtml));
   const createPosixShell = CodeLabShell.createPosixShell || (root && root.createPosixShell);
   const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl || (root && root.parseGitHubRepoUrl);
-  const cloneGitHubRepository = CodeLabShell.cloneGitHubRepository || (root && root.cloneGitHubRepository);
-  const createVirtualPortTable = (root && root.createVirtualPortTable) ||
+  const cloneGitHubRepository =
+    CodeLabShell.cloneGitHubRepository || (root && root.cloneGitHubRepository);
+  const createVirtualPortTable =
+    (root && root.createVirtualPortTable) ||
     (root && root.CodeLabRuntime && root.CodeLabRuntime.createVirtualPortTable) ||
     (shellModule && shellModule.createVirtualPortTable) ||
-    (runtimeModule && runtimeModule.createVirtualPortTable) || null;
+    (runtimeModule && runtimeModule.createVirtualPortTable) ||
+    null;
 
   function findCommonPrefix(arr) {
     if (!arr || arr.length === 0) return '';
@@ -74,7 +87,8 @@
   // the fallback in sync lets tests require src/workbench.ts directly.
   const CODELAB_VERSION = '0.8.2';
 
-  const _sharedHtmlMod = (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
+  const _sharedHtmlMod =
+    (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
   const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;
 
   // Schemes that may appear in a rendered href. Everything else
@@ -113,7 +127,11 @@
       if (stack && (!msg || stack.includes(msg))) return String(stack);
       if (msg && stack) return `${msg}\n${stack}`;
       if (msg) return String(msg);
-      try { return JSON.stringify(err, null, 2); } catch (_) { return String(err); }
+      try {
+        return JSON.stringify(err, null, 2);
+      } catch (_) {
+        return String(err);
+      }
     }
     return String(err);
   }
@@ -125,19 +143,25 @@
     }
     const headline = err.message || err.name || 'Assertion failed';
     const hasDiff = err.expected !== undefined || err.actual !== undefined;
-    const formatVal = v => {
+    const formatVal = (v) => {
       if (typeof v === 'string') return JSON.stringify(v);
-      try { return JSON.stringify(v, null, 2); } catch (_) { return String(v); }
+      try {
+        return JSON.stringify(v, null, 2);
+      } catch (_) {
+        return String(v);
+      }
     };
-    const diffHtml = hasDiff ? `
+    const diffHtml = hasDiff
+      ? `
       <div class="codelab-test-diff">
         ${err.expected !== undefined ? `<div class="codelab-test-diff__line codelab-test-diff__expected"><span class="codelab-test-diff__label">Expected ${err.operator ? `(${escapeHtml(err.operator)})` : ''}:</span> <code>${escapeHtml(formatVal(err.expected))}</code></div>` : ''}
         ${err.actual !== undefined ? `<div class="codelab-test-diff__line codelab-test-diff__actual"><span class="codelab-test-diff__label">Actual:</span> <code>${escapeHtml(formatVal(err.actual))}</code></div>` : ''}
       </div>
-    ` : '';
+    `
+      : '';
     const stackLines = String(err.stack || '')
       .split('\n')
-      .filter(l => l.trim() && !l.includes(headline))
+      .filter((l) => l.trim() && !l.includes(headline))
       .slice(0, 4)
       .join('\n');
     return `
@@ -180,12 +204,29 @@
   function highlightCode(code, lang) {
     if (!code) return '';
     const l = (lang || '').toLowerCase().trim();
-    if (!['js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'mjs', 'cjs', 'json', 'sh', 'bash', 'shell', 'zsh'].includes(l)) {
+    if (
+      ![
+        'js',
+        'javascript',
+        'ts',
+        'typescript',
+        'jsx',
+        'tsx',
+        'mjs',
+        'cjs',
+        'json',
+        'sh',
+        'bash',
+        'shell',
+        'zsh'
+      ].includes(l)
+    ) {
       return escapeHtml(code);
     }
 
     if (['js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'mjs', 'cjs'].includes(l)) {
-      const JS_RE = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)|(\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|extends|new|try|catch|finally|async|await|typeof|instanceof|switch|case|default|break|continue|interface|type|enum|as|in|of)\b)|(\b(?:true|false|null|undefined|Promise|Set|Map|Array|Object|String|Number|Boolean|Error|console|process|document|window)\b)|(\b[a-zA-Z_$][a-zA-Z0-9_$]*(?=\s*\())|(\b\d+(?:\.\d+)?\b)/g;
+      const JS_RE =
+        /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)|(\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|extends|new|try|catch|finally|async|await|typeof|instanceof|switch|case|default|break|continue|interface|type|enum|as|in|of)\b)|(\b(?:true|false|null|undefined|Promise|Set|Map|Array|Object|String|Number|Boolean|Error|console|process|document|window)\b)|(\b[a-zA-Z_$][a-zA-Z0-9_$]*(?=\s*\())|(\b\d+(?:\.\d+)?\b)/g;
       let result = '';
       let lastIndex = 0;
       let match;
@@ -206,7 +247,8 @@
     }
 
     if (l === 'json') {
-      const JSON_RE = /("(?:\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?/g;
+      const JSON_RE =
+        /("(?:\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?/g;
       let result = '';
       let lastIndex = 0;
       let match;
@@ -228,7 +270,8 @@
     }
 
     if (['sh', 'bash', 'shell', 'zsh'].includes(l)) {
-      const BASH_RE = /(#[^\n]*)|("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')|(\b(?:cd|ls|cat|mkdir|rm|cp|mv|echo|grep|find|curl|git|bun|node|npm|npx|deno|touch|chmod|chown|export)\b)|(-{1,2}[a-zA-Z0-9_-]+)/g;
+      const BASH_RE =
+        /(#[^\n]*)|("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')|(\b(?:cd|ls|cat|mkdir|rm|cp|mv|echo|grep|find|curl|git|bun|node|npm|npx|deno|touch|chmod|chown|export)\b)|(-{1,2}[a-zA-Z0-9_-]+)/g;
       let result = '';
       let lastIndex = 0;
       let match;
@@ -255,16 +298,18 @@
     const langDisplay = (lang || 'TEXT').toUpperCase();
     const encodedRaw = encodeURIComponent(rawCode);
 
-    return `<div class="codelab-code-block" data-cl-code="${encodedRaw}">` +
+    return (
+      `<div class="codelab-code-block" data-cl-code="${encodedRaw}">` +
       `<div class="codelab-code-block__header">` +
-        `<span class="codelab-code-block__lang">${escapeHtml(langDisplay)}</span>` +
-        `<button type="button" class="codelab-copy-code-btn" data-cl-action="copy-code" title="Copy code to clipboard">` +
-          `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>` +
-          `<span class="codelab-copy-code-btn__text">Copy</span>` +
-        `</button>` +
+      `<span class="codelab-code-block__lang">${escapeHtml(langDisplay)}</span>` +
+      `<button type="button" class="codelab-copy-code-btn" data-cl-action="copy-code" title="Copy code to clipboard">` +
+      `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>` +
+      `<span class="codelab-copy-code-btn__text">Copy</span>` +
+      `</button>` +
       `</div>` +
       `<pre class="codelab-code-block__pre"><code class="codelab-code-block__code lang-${escapeHtml((lang || 'text').toLowerCase())}">${highlighted}</code></pre>` +
-    `</div>`;
+      `</div>`
+    );
   }
 
   function splitTableRow(row) {
@@ -298,14 +343,19 @@
     // Markdown Links: [label](url "title") or [label](url) — stash anchors before emphasis regexes
     // so underscores/asterisks inside URLs or titles are not mangled, and use non-nested quantifiers.
     const inlineLinks = [];
-    text = text.replace(/\[([^\]]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
-      const cleanUrl = sanitizeUrl(url);
-      const titleAttr = title ? raw(` title="${escapeHtml(title)}"`) : '';
-      const formattedLabel = renderInlineFormatting(label);
-      const idx = inlineLinks.length;
-      inlineLinks.push(String(html`<a href="${cleanUrl}" class="codelab-link" target="_blank" rel="noopener noreferrer"${titleAttr}>${raw(formattedLabel)}</a>`));
-      return `\x00CLLINK${idx}\x00`;
-    });
+    text = text.replace(
+      /\[([^\]]+)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)(?:\s+"([^"]*)")?\)/g,
+      (_, label, url, title) => {
+        const cleanUrl = sanitizeUrl(url);
+        const titleAttr = title ? raw(` title="${escapeHtml(title)}"`) : '';
+        const formattedLabel = renderInlineFormatting(label);
+        const idx = inlineLinks.length;
+        // prettier-ignore
+        const anchor = html`<a href="${cleanUrl}" class="codelab-link" target="_blank" rel="noopener noreferrer"${titleAttr}>${raw(formattedLabel)}</a>`;
+        inlineLinks.push(String(anchor));
+        return `\x00CLLINK${idx}\x00`;
+      }
+    );
 
     // Strikethrough: ~~del~~
     text = text.replace(/~~([\s\S]+?)~~/g, '<del>$1</del>');
@@ -335,42 +385,64 @@
     const trimmed = (bodyMd || '').trim();
     let bodyHtml = '';
     if (trimmed) {
-      bodyHtml = trimmed.split(/\n{2,}/).map(para => {
-        const lineContent = para.trim().split('\n').map(l => renderInlineFormatting(l.trim())).join('<br>');
-        return `<p>${lineContent}</p>`;
-      }).join('');
+      bodyHtml = trimmed
+        .split(/\n{2,}/)
+        .map((para) => {
+          const lineContent = para
+            .trim()
+            .split('\n')
+            .map((l) => renderInlineFormatting(l.trim()))
+            .join('<br>');
+          return `<p>${lineContent}</p>`;
+        })
+        .join('');
     }
-    return `<div class="codelab-callout ${meta.cls}">` +
+    return (
+      `<div class="codelab-callout ${meta.cls}">` +
       `<div class="codelab-callout__header">` +
-        `<span class="codelab-callout__icon">${meta.svg}</span>` +
-        `<span class="codelab-callout__title">${escapeHtml(title)}</span>` +
+      `<span class="codelab-callout__icon">${meta.svg}</span>` +
+      `<span class="codelab-callout__title">${escapeHtml(title)}</span>` +
       `</div>` +
       `<div class="codelab-callout__content">${bodyHtml}</div>` +
-    `</div>`;
+      `</div>`
+    );
   }
 
   function renderBlockquote(rawText) {
     const trimmed = (rawText || '').trim();
     if (!trimmed) return '<blockquote class="codelab-blockquote"></blockquote>';
-    const paras = trimmed.split(/\n{2,}/).map(p => {
-      const lineContent = p.trim().split('\n').map(l => renderInlineFormatting(l.trim())).join('<br>');
-      return `<p>${lineContent}</p>`;
-    }).join('');
+    const paras = trimmed
+      .split(/\n{2,}/)
+      .map((p) => {
+        const lineContent = p
+          .trim()
+          .split('\n')
+          .map((l) => renderInlineFormatting(l.trim()))
+          .join('<br>');
+        return `<p>${lineContent}</p>`;
+      })
+      .join('');
     return `<blockquote class="codelab-blockquote">${paras}</blockquote>`;
   }
 
   function renderTable(tableText) {
-    const rows = tableText.trim().split('\n').filter(r => r.trim().length > 0);
+    const rows = tableText
+      .trim()
+      .split('\n')
+      .filter((r) => r.trim().length > 0);
     if (rows.length < 2) return tableText;
 
     const headerCells = splitTableRow(rows[0]);
     const delimCells = splitTableRow(rows[1]);
     const bodyRows = rows.slice(2);
 
-    const isDelimiter = delimCells.length === headerCells.length && delimCells.length > 0 && delimCells.every(c => /^[ \t]*:?-+:?[ \t]*$/.test(c.trim()));
+    const isDelimiter =
+      delimCells.length === headerCells.length &&
+      delimCells.length > 0 &&
+      delimCells.every((c) => /^[ \t]*:?-+:?[ \t]*$/.test(c.trim()));
     if (!isDelimiter) return tableText;
 
-    const alignments = delimCells.map(c => {
+    const alignments = delimCells.map((c) => {
       const s = c.trim();
       if (s.startsWith(':') && s.endsWith(':')) return 'center';
       if (s.endsWith(':')) return 'right';
@@ -378,29 +450,37 @@
       return 'left';
     });
 
-    const ths = headerCells.map((h, i) => {
-      const align = alignments[i] || 'left';
-      const style = align !== 'left' ? ` style="text-align:${align};"` : '';
-      return `<th${style}>${renderInlineFormatting(h)}</th>`;
-    }).join('');
-
-    const trs = bodyRows.map(row => {
-      const cells = splitTableRow(row);
-      const tds = headerCells.map((_, i) => {
-        const cellText = cells[i] !== undefined ? cells[i] : '';
+    const ths = headerCells
+      .map((h, i) => {
         const align = alignments[i] || 'left';
         const style = align !== 'left' ? ` style="text-align:${align};"` : '';
-        return `<td${style}>${renderInlineFormatting(cellText)}</td>`;
-      }).join('');
-      return `<tr>${tds}</tr>`;
-    }).join('\n');
+        return `<th${style}>${renderInlineFormatting(h)}</th>`;
+      })
+      .join('');
 
-    return `<div class="codelab-table-wrap">` +
+    const trs = bodyRows
+      .map((row) => {
+        const cells = splitTableRow(row);
+        const tds = headerCells
+          .map((_, i) => {
+            const cellText = cells[i] !== undefined ? cells[i] : '';
+            const align = alignments[i] || 'left';
+            const style = align !== 'left' ? ` style="text-align:${align};"` : '';
+            return `<td${style}>${renderInlineFormatting(cellText)}</td>`;
+          })
+          .join('');
+        return `<tr>${tds}</tr>`;
+      })
+      .join('\n');
+
+    return (
+      `<div class="codelab-table-wrap">` +
       `<table class="codelab-table">` +
-        `<thead><tr>${ths}</tr></thead>` +
-        `<tbody>${trs}</tbody>` +
+      `<thead><tr>${ths}</tr></thead>` +
+      `<tbody>${trs}</tbody>` +
       `</table>` +
-    `</div>`;
+      `</div>`
+    );
   }
 
   function renderListBlock(blockText, globalTaskCounter) {
@@ -475,7 +555,8 @@
         const taskIdx = globalTaskCounter.count++;
         const checkedAttr = item.isChecked ? ' checked' : '';
         const checkedCls = item.isChecked ? ' codelab-task-item--checked' : '';
-        html += `<li class="codelab-task-item${checkedCls}">` +
+        html +=
+          `<li class="codelab-task-item${checkedCls}">` +
           `<input type="checkbox" class="codelab-task-checkbox" data-cl-task-idx="${taskIdx}"${checkedAttr}>` +
           `<span>${renderInlineFormatting(item.text)}</span>`;
       } else {
@@ -495,7 +576,10 @@
     // Phase 0: Normalization & Array Joining
     if (md === null || md === undefined) return '';
     let text = Array.isArray(md)
-      ? md.filter(item => item !== null && item !== undefined).map(item => String(item)).join('\n\n')
+      ? md
+          .filter((item) => item !== null && item !== undefined)
+          .map((item) => String(item))
+          .join('\n\n')
       : String(md);
 
     if (!text.trim()) return '';
@@ -509,12 +593,15 @@
 
     // Phase 1: Fenced Code Block Extraction
     const codeBlocks = [];
-    text = text.replace(/(?:^|\n)(`{3,}|~{3,})([^\n`~]*)\n([\s\S]*?)\n?\1[ \t]*(?=\n|$)/g, (match, fence, info, code) => {
-      const lang = (info || '').trim().split(/\s+/)[0] || '';
-      const idx = codeBlocks.length;
-      codeBlocks.push(renderCodeBlock(code || '', lang));
-      return `\n\n\x00CLCODEBLOCK${idx}\x00\n\n`;
-    });
+    text = text.replace(
+      /(?:^|\n)(`{3,}|~{3,})([^\n`~]*)\n([\s\S]*?)\n?\1[ \t]*(?=\n|$)/g,
+      (match, fence, info, code) => {
+        const lang = (info || '').trim().split(/\s+/)[0] || '';
+        const idx = codeBlocks.length;
+        codeBlocks.push(renderCodeBlock(code || '', lang));
+        return `\n\n\x00CLCODEBLOCK${idx}\x00\n\n`;
+      }
+    );
 
     // Phase 2: Inline Code Span Extraction
     const inlineCodes = [];
@@ -550,15 +637,21 @@
     // Phase 3: GitHub Callout Alerts & Blockquotes
     const calloutBlocks = [];
     text = text.replace(/(?:^[ \t]*>.*(?:\n|$))+/gm, (match) => {
-      const lines = match.split('\n').map(l => l.replace(/^[ \t]*>[ \t]?/, ''));
+      const lines = match.split('\n').map((l) => l.replace(/^[ \t]*>[ \t]?/, ''));
       const rawBlock = lines.join('\n').trim();
       let unnested = rawBlock;
       let isNestedQuote = false;
       if (/^[ \t]*>/m.test(unnested)) {
         isNestedQuote = true;
-        unnested = unnested.split('\n').map(l => l.replace(/^[ \t]*>[ \t]?/, '')).join('\n').trim();
+        unnested = unnested
+          .split('\n')
+          .map((l) => l.replace(/^[ \t]*>[ \t]?/, ''))
+          .join('\n')
+          .trim();
       }
-      const alertMatch = unnested.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\n]*)(?:\n([\s\S]*))?$/i);
+      const alertMatch = unnested.match(
+        /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*([^\n]*)(?:\n([\s\S]*))?$/i
+      );
       let blockHtml = '';
       if (alertMatch) {
         const type = alertMatch[1].toUpperCase();
@@ -578,22 +671,28 @@
 
     // Phase 4: GFM Tables with Column Alignments
     const tableBlocks = [];
-    text = text.replace(/(?:^|\n)([ \t]*\|?[^\n]+\|[^\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*(?:\n[ \t]*\|?[^\n]+\|[^\n]*)*)(?=\n|$)/g, (match, tableText) => {
-      const rendered = renderTable(tableText);
-      if (rendered === tableText) return match;
-      const idx = tableBlocks.length;
-      tableBlocks.push(rendered);
-      return `\n\n\x00CLTABLE${idx}\x00\n\n`;
-    });
+    text = text.replace(
+      /(?:^|\n)([ \t]*\|?[^\n]+\|[^\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*(?:\n[ \t]*\|?[^\n]+\|[^\n]*)*)(?=\n|$)/g,
+      (match, tableText) => {
+        const rendered = renderTable(tableText);
+        if (rendered === tableText) return match;
+        const idx = tableBlocks.length;
+        tableBlocks.push(rendered);
+        return `\n\n\x00CLTABLE${idx}\x00\n\n`;
+      }
+    );
 
     // Phase 5: Task Lists & Nested Lists
     const listBlocks = [];
     const taskCounter = { count: 0 };
-    text = text.replace(/(?:^[ ]*(?:[-*+]|\d+\.)[ ]+[^\n]*(?:\n[ ]*(?:[-*+]|\d+\.)[ ]+[^\n]*|\n[ ]{2,}[^\n]*)*)+/gm, (match) => {
-      const idx = listBlocks.length;
-      listBlocks.push(renderListBlock(match, taskCounter));
-      return `\n\n\x00CLLIST${idx}\x00\n\n`;
-    });
+    text = text.replace(
+      /(?:^[ ]*(?:[-*+]|\d+\.)[ ]+[^\n]*(?:\n[ ]*(?:[-*+]|\d+\.)[ ]+[^\n]*|\n[ ]{2,}[^\n]*)*)+/gm,
+      (match) => {
+        const idx = listBlocks.length;
+        listBlocks.push(renderListBlock(match, taskCounter));
+        return `\n\n\x00CLLIST${idx}\x00\n\n`;
+      }
+    );
 
     // Phase 6: Headings, Horizontal Rules, Paragraphs & Inline Spans
     text = text
@@ -610,13 +709,17 @@
       .replace(/(<h[1-6]>[\s\S]*?<\/h[1-6]>)/gi, '\n\n$1\n\n')
       .replace(/(<hr[^>]*>)/gi, '\n\n$1\n\n');
 
-    const paras = text.split(/\n{2,}/).map(p => {
-      const trimmed = p.trim();
-      if (!trimmed) return '';
-      if (/^<(h[1-6]|hr|pre|div|blockquote|table|ul|ol)/i.test(trimmed)) return trimmed;
-      if (/^\x00CL(CODEBLOCK|CALLOUT|TABLE|LIST)\d+\x00$/.test(trimmed)) return trimmed;
-      return `<p>${renderInlineFormatting(trimmed).replace(/\n/g, '<br>')}</p>`;
-    }).filter(Boolean).join('\n');
+    const paras = text
+      .split(/\n{2,}/)
+      .map((p) => {
+        const trimmed = p.trim();
+        if (!trimmed) return '';
+        if (/^<(h[1-6]|hr|pre|div|blockquote|table|ul|ol)/i.test(trimmed)) return trimmed;
+        if (/^\x00CL(CODEBLOCK|CALLOUT|TABLE|LIST)\d+\x00$/.test(trimmed)) return trimmed;
+        return `<p>${renderInlineFormatting(trimmed).replace(/\n/g, '<br>')}</p>`;
+      })
+      .filter(Boolean)
+      .join('\n');
 
     // Phase 7: Placeholder Restoration (Reverse order)
     let finalHtml = paras
@@ -722,7 +825,8 @@
         });
 
         // Configure TS/JS defaults, Modern themes & ambient Node types
-        const wbComp = (root && root.CodeLabWorkbenchComponents) ||
+        const wbComp =
+          (root && root.CodeLabWorkbenchComponents) ||
           (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
           null;
         if (wbComp && typeof wbComp.registerCodeLabMonacoThemes === 'function') {
@@ -732,8 +836,12 @@
           const tsDefaults = m.languages.typescript.typescriptDefaults;
           const jsDefaults = m.languages.typescript.javascriptDefaults;
           const compilerOpts = {
-            target: m.languages.typescript.ScriptTarget.ESNext || m.languages.typescript.ScriptTarget.ES2020,
-            module: m.languages.typescript.ModuleKind.ESNext || m.languages.typescript.ModuleKind.CommonJS,
+            target:
+              m.languages.typescript.ScriptTarget.ESNext ||
+              m.languages.typescript.ScriptTarget.ES2020,
+            module:
+              m.languages.typescript.ModuleKind.ESNext ||
+              m.languages.typescript.ModuleKind.CommonJS,
             moduleResolution: m.languages.typescript.ModuleResolutionKind.NodeJs,
             allowNonTsExtensions: true,
             allowJs: true,
@@ -746,10 +854,18 @@
           };
           tsDefaults.setCompilerOptions(compilerOpts);
           jsDefaults.setCompilerOptions(compilerOpts);
-          if (typeof tsDefaults.setEagerModelSync === 'function') tsDefaults.setEagerModelSync(true);
-          if (typeof jsDefaults.setEagerModelSync === 'function') jsDefaults.setEagerModelSync(true);
-          tsDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
-          jsDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
+          if (typeof tsDefaults.setEagerModelSync === 'function')
+            tsDefaults.setEagerModelSync(true);
+          if (typeof jsDefaults.setEagerModelSync === 'function')
+            jsDefaults.setEagerModelSync(true);
+          tsDefaults.setDiagnosticsOptions({
+            noSemanticValidation: false,
+            noSyntaxValidation: false
+          });
+          jsDefaults.setDiagnosticsOptions({
+            noSemanticValidation: false,
+            noSyntaxValidation: false
+          });
         }
 
         resolve(m);
@@ -826,7 +942,15 @@ int main() {
   };
 
   // Helper to convert JS file set to TS, C++, Python, or SQL file set if explicit language files aren't provided
-  function mapFilesToLanguage(filesObj, lang, explicitTsFiles, explicitCppFiles, explicitPyFiles, explicitSqlFiles, explicitShFiles) {
+  function mapFilesToLanguage(
+    filesObj,
+    lang,
+    explicitTsFiles,
+    explicitCppFiles,
+    explicitPyFiles,
+    explicitSqlFiles,
+    explicitShFiles
+  ) {
     const preserveConfigFiles = (target) => {
       for (const [name, content] of Object.entries(filesObj || {})) {
         if (name.startsWith('.codelab/')) {
@@ -841,15 +965,20 @@ int main() {
       }
       const existingSh = {};
       for (const [name, content] of Object.entries(filesObj || {})) {
-        if (/\.(sh|bash|md|txt|conf|csv|log)$/i.test(name) || !/\.[A-Za-z0-9]+$/.test(name) || name.startsWith('.codelab/')) {
+        if (
+          /\.(sh|bash|md|txt|conf|csv|log)$/i.test(name) ||
+          !/\.[A-Za-z0-9]+$/.test(name) ||
+          name.startsWith('.codelab/')
+        ) {
           existingSh[name] = content;
         }
       }
-      if (Object.keys(existingSh).some(f => /\.(sh|bash)$/i.test(f))) {
+      if (Object.keys(existingSh).some((f) => /\.(sh|bash)$/i.test(f))) {
         return existingSh;
       }
       const outSh = {
-        'hello.sh': '#!/bin/sh\n# Run me in the terminal: sh hello.sh\necho "Hello from $(uname -s) $(uname -r)"\n'
+        'hello.sh':
+          '#!/bin/sh\n# Run me in the terminal: sh hello.sh\necho "Hello from $(uname -s) $(uname -r)"\n'
       };
       if (filesObj && filesObj['README.md']) {
         outSh['README.md'] = filesObj['README.md'];
@@ -866,7 +995,7 @@ int main() {
           existingSql[name] = content;
         }
       }
-      if (Object.keys(existingSql).some(f => /\.sql$/i.test(f))) {
+      if (Object.keys(existingSql).some((f) => /\.sql$/i.test(f))) {
         return existingSql;
       }
       const outSql = { ...DEFAULT_STANDALONE_SQL_FILES };
@@ -888,7 +1017,7 @@ int main() {
           existingCpp[name] = content;
         }
       }
-      if (Object.keys(existingCpp).some(f => /\.(cpp|cc|cxx)$/i.test(f))) {
+      if (Object.keys(existingCpp).some((f) => /\.(cpp|cc|cxx)$/i.test(f))) {
         return existingCpp;
       }
       const outCpp = { ...DEFAULT_STANDALONE_CPP_FILES };
@@ -907,7 +1036,7 @@ int main() {
           existingPy[name] = content;
         }
       }
-      if (Object.keys(existingPy).some(f => /\.py$/i.test(f))) {
+      if (Object.keys(existingPy).some((f) => /\.py$/i.test(f))) {
         return existingPy;
       }
       const outPy = { ...DEFAULT_STANDALONE_PYTHON_FILES };
@@ -921,7 +1050,10 @@ int main() {
       if (lang === 'ts' && name.endsWith('.js')) {
         const tsName = name.replace(/\.js$/, '.ts');
         // Update local require('.xyz.js') references so they resolve cleanly
-        const tsContent = String(content).replace(/require\((['"])(\.[^'"]+?)\.js\1\)/g, 'require($1$2.ts$1)');
+        const tsContent = String(content).replace(
+          /require\((['"])(\.[^'"]+?)\.js\1\)/g,
+          'require($1$2.ts$1)'
+        );
         out[tsName] = tsContent;
       } else {
         out[name] = content;
@@ -941,7 +1073,8 @@ int main() {
     'test.js': `'use strict';\nconst { describe, it } = require('node:test');\nconst assert = require('node:assert/strict');\nconst { solve } = require('./index.js');\n\ndescribe('Standalone Sandbox', () => {\n  it('returns the input payload', () => {\n    assert.deepEqual(solve({ a: 1 }), { a: 1 });\n  });\n});\n`
   };
 
-  const _wbComponents = (typeof CodeLabWorkbenchComponents !== 'undefined' && CodeLabWorkbenchComponents) ||
+  const _wbComponents =
+    (typeof CodeLabWorkbenchComponents !== 'undefined' && CodeLabWorkbenchComponents) ||
     (root && root.CodeLabWorkbenchComponents) ||
     (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
     {};
@@ -954,9 +1087,8 @@ int main() {
   // Preview CSP, storage shims and violation reporting live in src/csp.ts.
   // The build embeds that module in this bundle (and in dist/preview-sw.js), so
   // there is exactly one policy implementation shared by both sides.
-  const PreviewCsp = (typeof CodeLabCsp !== 'undefined' && CodeLabCsp) ||
-    (root && root.CodeLabCsp) ||
-    null;
+  const PreviewCsp =
+    (typeof CodeLabCsp !== 'undefined' && CodeLabCsp) || (root && root.CodeLabCsp) || null;
 
   function normalizePreviewCspOption(raw) {
     if (PreviewCsp && typeof PreviewCsp.normalizePreviewCspConfig === 'function') {
@@ -982,7 +1114,8 @@ int main() {
   }
 
   const { LOG_PREFIX, CodeLabError, isCodeLabError } = _sharedLoggerMod;
-  const createLogger = (options = {}) => _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
+  const createLogger = (options = {}) =>
+    _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
 
   const DEFAULT_LOGGER = createLogger();
 
@@ -1028,7 +1161,8 @@ int main() {
   // ── CodeLabWorkbench Instance Class ──────────────────────────────────────
   class CodeLabWorkbench {
     constructor(container, options = {}) {
-      this.container = typeof container === 'string' ? document.querySelector(container) : container;
+      this.container =
+        typeof container === 'string' ? document.querySelector(container) : container;
       if (!this.container) {
         throw new Error('CodeLabWorkbench requires a valid DOM container element.');
       }
@@ -1057,8 +1191,12 @@ int main() {
       this._applyingConfigSidebar = false;
       this._userSwitchedDrawerTab = false;
       this.outputLogs = [];
-      this.instanceId = options.instanceId || (`cl-${++_workbenchInstanceCounter}`);
-      this.labId = options.id || options.labId || options.buildId || (options.blank ? 'blank-workspace' : 'custom-lab');
+      this.instanceId = options.instanceId || `cl-${++_workbenchInstanceCounter}`;
+      this.labId =
+        options.id ||
+        options.labId ||
+        options.buildId ||
+        (options.blank ? 'blank-workspace' : 'custom-lab');
       this.title = options.title || this.labId;
       this.summary = options.summary || '';
       this.monacoUrl = options.monacoUrl || MONACO_BASE;
@@ -1069,7 +1207,7 @@ int main() {
       if (options.previewOrigin && !this.previewOrigin) {
         this.logger.warn(
           'Ignoring invalid `previewOrigin`; expected an absolute http(s) origin ' +
-          'such as "https://preview.example.com".'
+            'such as "https://preview.example.com".'
         );
       }
       this.explicitEntry = options.entry || null;
@@ -1078,8 +1216,10 @@ int main() {
       this._eventListeners = new Map();
 
       // Callbacks
-      this.onStepComplete = typeof options.onStepComplete === 'function' ? options.onStepComplete : null;
-      this.onLabComplete = typeof options.onLabComplete === 'function' ? options.onLabComplete : null;
+      this.onStepComplete =
+        typeof options.onStepComplete === 'function' ? options.onStepComplete : null;
+      this.onLabComplete =
+        typeof options.onLabComplete === 'function' ? options.onLabComplete : null;
       this.onRun = typeof options.onRun === 'function' ? options.onRun : null;
       this.onTestResult = typeof options.onTestResult === 'function' ? options.onTestResult : null;
       this.onCodeChange = typeof options.onCodeChange === 'function' ? options.onCodeChange : null;
@@ -1090,19 +1230,20 @@ int main() {
       const guidedData = root.GUIDED_LABS_DATA?.[this.labId];
 
       const initLang = options.language || options.lang || 'js';
-      const codeShorthandFile = typeof options.code === 'string'
-        ? {
-            [initLang === 'sql'
-              ? 'query.sql'
-              : initLang === 'py'
-                ? 'main.py'
-                : initLang === 'cpp'
-                  ? 'main.cpp'
-                  : initLang === 'ts'
-                    ? 'index.ts'
-                    : 'index.js']: options.code
-          }
-        : null;
+      const codeShorthandFile =
+        typeof options.code === 'string'
+          ? {
+              [initLang === 'sql'
+                ? 'query.sql'
+                : initLang === 'py'
+                  ? 'main.py'
+                  : initLang === 'cpp'
+                    ? 'main.cpp'
+                    : initLang === 'ts'
+                      ? 'index.ts'
+                      : 'index.js']: options.code
+            }
+          : null;
       const hasExplicitFilesProp = Boolean(
         options &&
         (Object.prototype.hasOwnProperty.call(options, 'files') ||
@@ -1110,44 +1251,52 @@ int main() {
       );
       this._hasExplicitFilesProp = hasExplicitFilesProp;
       const isExplicitBlank = Boolean(
-        options && (
-          options.blank === true ||
+        options &&
+        (options.blank === true ||
           (hasExplicitFilesProp &&
             !options.code &&
             !options.solutionFiles &&
             options.files &&
             typeof options.files === 'object' &&
-            Object.keys(options.files).length === 0)
-        )
+            Object.keys(options.files).length === 0))
       );
       this._isBlankBase = isExplicitBlank;
       const rawRefFiles = isExplicitBlank
         ? {}
-        : (options.solutionFiles || options.files || codeShorthandFile || implData?.files || {});
-      this.referenceFiles = (isExplicitBlank || hasExplicitFilesProp || Object.keys(rawRefFiles).length > 0)
-        ? { ...rawRefFiles }
-        : { ...DEFAULT_STANDALONE_FILES };
+        : options.solutionFiles || options.files || codeShorthandFile || implData?.files || {};
+      this.referenceFiles =
+        isExplicitBlank || hasExplicitFilesProp || Object.keys(rawRefFiles).length > 0
+          ? { ...rawRefFiles }
+          : { ...DEFAULT_STANDALONE_FILES };
 
       this.guidedConfig = {
         ...(guidedData || {}),
         ...(options.guided || {}),
         ...(options.starterFiles ? { starterFiles: options.starterFiles } : {}),
         ...(options.tsStarterFiles ? { tsStarterFiles: options.tsStarterFiles } : {}),
-        ...((options.tsSolutionFiles || options.tsFiles || options.filesTs) ? { tsSolutionFiles: options.tsSolutionFiles || options.tsFiles || options.filesTs } : {}),
+        ...(options.tsSolutionFiles || options.tsFiles || options.filesTs
+          ? { tsSolutionFiles: options.tsSolutionFiles || options.tsFiles || options.filesTs }
+          : {}),
         ...(options.cppStarterFiles ? { cppStarterFiles: options.cppStarterFiles } : {}),
-        ...((options.cppSolutionFiles || options.cppFiles || options.filesCpp) ? { cppSolutionFiles: options.cppSolutionFiles || options.cppFiles || options.filesCpp } : {}),
+        ...(options.cppSolutionFiles || options.cppFiles || options.filesCpp
+          ? { cppSolutionFiles: options.cppSolutionFiles || options.cppFiles || options.filesCpp }
+          : {}),
         ...(options.pyStarterFiles ? { pyStarterFiles: options.pyStarterFiles } : {}),
-        ...((options.pySolutionFiles || options.pyFiles || options.filesPy) ? { pySolutionFiles: options.pySolutionFiles || options.pyFiles || options.filesPy } : {}),
+        ...(options.pySolutionFiles || options.pyFiles || options.filesPy
+          ? { pySolutionFiles: options.pySolutionFiles || options.pyFiles || options.filesPy }
+          : {}),
         ...(options.sqlStarterFiles ? { sqlStarterFiles: options.sqlStarterFiles } : {}),
-        ...((options.sqlSolutionFiles || options.sqlFiles || options.filesSql) ? { sqlSolutionFiles: options.sqlSolutionFiles || options.sqlFiles || options.filesSql } : {}),
+        ...(options.sqlSolutionFiles || options.sqlFiles || options.filesSql
+          ? { sqlSolutionFiles: options.sqlSolutionFiles || options.sqlFiles || options.filesSql }
+          : {}),
         ...(options.shStarterFiles ? { shStarterFiles: options.shStarterFiles } : {}),
-        ...((options.shSolutionFiles || options.shFiles) ? { shSolutionFiles: options.shSolutionFiles || options.shFiles } : {})
+        ...(options.shSolutionFiles || options.shFiles
+          ? { shSolutionFiles: options.shSolutionFiles || options.shFiles }
+          : {})
       };
       this.steps = options.steps || this.guidedConfig?.steps || [];
       this.hasGuidedLab = Boolean(
-        options.hasGuidedLab ||
-        options.guidedLab ||
-        (this.steps && this.steps.length > 0)
+        options.hasGuidedLab || options.guidedLab || (this.steps && this.steps.length > 0)
       );
       const isPureSqlInit = Boolean(
         (options.lang === 'sql' || options.language === 'sql') &&
@@ -1178,7 +1327,8 @@ int main() {
       if (Array.isArray(options.languages)) {
         this.enabledLanguages = new Set();
         for (const l of options.languages) {
-          if (l === 'js' || l === 'ts' || l === 'cpp' || l === 'py' || l === 'sql' || l === 'sh') this.enabledLanguages.add(l);
+          if (l === 'js' || l === 'ts' || l === 'cpp' || l === 'py' || l === 'sql' || l === 'sh')
+            this.enabledLanguages.add(l);
         }
         if (this.enabledLanguages.size === 0) this.enabledLanguages.add('js');
       }
@@ -1250,19 +1400,21 @@ int main() {
       // Load saved user state from localStorage (with in-memory fallback)
       this.savedState = this._loadState();
 
-      this.mode = options.mode || this.savedState.mode || (this.hasGuidedLab ? 'guided' : 'sandbox');
+      this.mode =
+        options.mode || this.savedState.mode || (this.hasGuidedLab ? 'guided' : 'sandbox');
       this.lang = options.language || options.lang || this.savedState.lang || 'js';
       this._initialLabId = this.labId;
       this._initialReferenceFiles = { ...this.referenceFiles };
       this._initialHasGuidedLab = this.hasGuidedLab;
       this._initialMode = this.mode;
       this._initialLang = this.lang;
-      this.sqlDialect = (
+      this.sqlDialect =
         options.sqlDialect === 'sqlite' ||
         options.dialect === 'sqlite' ||
         (options.sqlSchema && options.sqlSchema.dialect === 'sqlite') ||
         (options.schema && options.schema.dialect === 'sqlite')
-      ) ? 'sqlite' : 'postgres';
+          ? 'sqlite'
+          : 'postgres';
       this.sqlSchema = options.sqlSchema || options.schema || null;
       this.sqlRunner = typeof options.sqlRunner === 'function' ? options.sqlRunner : null;
       this.lastSqlResult = null;
@@ -1272,32 +1424,47 @@ int main() {
       this._settingsDialog = null;
       this._pluginPanelDisposables = [];
 
-      this.activeStepIndex = typeof options.stepIndex === 'number' ? options.stepIndex : (this.savedState.activeStepIndex || 0);
-      if (this.activeStepIndex >= this.steps.length || this.activeStepIndex < 0) this.activeStepIndex = 0;
+      this.activeStepIndex =
+        typeof options.stepIndex === 'number'
+          ? options.stepIndex
+          : this.savedState.activeStepIndex || 0;
+      if (this.activeStepIndex >= this.steps.length || this.activeStepIndex < 0)
+        this.activeStepIndex = 0;
 
       this.completedSteps = new Set(this.savedState.completedSteps || []);
       this.folders = new Set(this.savedState?.folders || []);
       this.collapsedFolders = new Set(this.savedState?.collapsedFolders || []);
       this.explorerFolder = this.savedState?.explorerFolder || ''; // '' = workspace root, else folder path scope
-      this.explorerWidth = (typeof this.savedState?.explorerWidth === 'number' && this.savedState.explorerWidth >= 120)
-        ? this.savedState.explorerWidth
-        : 260;
-      this.activeSidebarView = (typeof this.savedState?.activeSidebarView === 'string' && this.savedState.activeSidebarView)
-        ? this.savedState.activeSidebarView
-        : 'explorer';
-      const isInitiallyGuided = Boolean(this.hasGuidedLab && this.mode === 'guided' && this.steps.length > 0);
-      this.sidebarVisible = typeof options.sidebarVisible === 'boolean'
-        ? options.sidebarVisible
-        : (typeof this.savedState?.sidebarVisible === 'boolean' ? this.savedState.sidebarVisible : !isInitiallyGuided);
-      this.panelVisible = typeof options.panelVisible === 'boolean'
-        ? options.panelVisible
-        : (typeof options.drawerCollapsed === 'boolean'
-          ? !options.drawerCollapsed
-          : (typeof this.savedState?.panelVisible === 'boolean' ? this.savedState.panelVisible : true));
+      this.explorerWidth =
+        typeof this.savedState?.explorerWidth === 'number' && this.savedState.explorerWidth >= 120
+          ? this.savedState.explorerWidth
+          : 260;
+      this.activeSidebarView =
+        typeof this.savedState?.activeSidebarView === 'string' && this.savedState.activeSidebarView
+          ? this.savedState.activeSidebarView
+          : 'explorer';
+      const isInitiallyGuided = Boolean(
+        this.hasGuidedLab && this.mode === 'guided' && this.steps.length > 0
+      );
+      this.sidebarVisible =
+        typeof options.sidebarVisible === 'boolean'
+          ? options.sidebarVisible
+          : typeof this.savedState?.sidebarVisible === 'boolean'
+            ? this.savedState.sidebarVisible
+            : !isInitiallyGuided;
+      this.panelVisible =
+        typeof options.panelVisible === 'boolean'
+          ? options.panelVisible
+          : typeof options.drawerCollapsed === 'boolean'
+            ? !options.drawerCollapsed
+            : typeof this.savedState?.panelVisible === 'boolean'
+              ? this.savedState.panelVisible
+              : true;
       this.drawerCollapsed = !this.panelVisible;
-      this.panelHeight = (typeof this.savedState?.panelHeight === 'number' && this.savedState.panelHeight >= 100)
-        ? this.savedState.panelHeight
-        : 220;
+      this.panelHeight =
+        typeof this.savedState?.panelHeight === 'number' && this.savedState.panelHeight >= 100
+          ? this.savedState.panelHeight
+          : 220;
       this.panelMaximized = Boolean(this.savedState?.panelMaximized);
       this._activeTopMenu = null;
       this._activeSubmenu = null;
@@ -1314,20 +1481,26 @@ int main() {
       };
       // 0 = use the default 44% track; otherwise a pixel width chosen by dragging
       // the preview splitter.
-      this.previewSplitWidth = (typeof this.savedState?.previewSplitWidth === 'number' && this.savedState.previewSplitWidth >= 200)
-        ? this.savedState.previewSplitWidth
-        : 0;
+      this.previewSplitWidth =
+        typeof this.savedState?.previewSplitWidth === 'number' &&
+        this.savedState.previewSplitWidth >= 200
+          ? this.savedState.previewSplitWidth
+          : 0;
       this.folderSwitcherOpen = false;
       this.creatingItem = null; // { type: 'file' | 'folder', parentFolder: string } | null
       this.renamingItem = null;
       this._draggedFile = null;
       this.guideTab = 'steps'; // 'steps' | 'readme'
-      const savedDrawerTab = typeof this.savedState?.drawerTab === 'string' ? this.savedState.drawerTab : '';
-      this.drawerTab = options.drawerTab || savedDrawerTab || (
-        this.lang === 'sql'
+      const savedDrawerTab =
+        typeof this.savedState?.drawerTab === 'string' ? this.savedState.drawerTab : '';
+      this.drawerTab =
+        options.drawerTab ||
+        savedDrawerTab ||
+        (this.lang === 'sql'
           ? 'sql-results'
-          : ((this.hasGuidedLab && this.mode === 'guided') ? 'tests' : 'terminal')
-      );
+          : this.hasGuidedLab && this.mode === 'guided'
+            ? 'tests'
+            : 'terminal');
       this.testSuiteVisible = Boolean(this.hasGuidedLab && this.mode === 'guided');
       this.lastDurationMs = null;
       this.lastPeakMemoryBytes = null;
@@ -1339,7 +1512,7 @@ int main() {
         path: '/',
         url: '',
         frameMode: 'desktop', // 'desktop' | 'tablet' | 'mobile'
-        dockMode: (options && options.previewDock === 'split') ? 'split' : 'bottom', // 'bottom' | 'split'
+        dockMode: options && options.previewDock === 'split' ? 'split' : 'bottom', // 'bottom' | 'split'
         maximized: false,
         consoleOpen: false,
         consoleLogs: [],
@@ -1370,16 +1543,17 @@ int main() {
       this.cursorPos = { lineNumber: 1, column: 1 };
       this.lastRunDurationMs = null;
       this.runtimeStatusState = 'idle';
-      this.runtimeStatusText = this.lang === 'sql'
-        ? `${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'} · Idle`
-        : 'Node.js v22 Worker · Idle';
+      this.runtimeStatusText =
+        this.lang === 'sql'
+          ? `${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'} · Idle`
+          : 'Node.js v22 Worker · Idle';
 
       // Initialize working files for current mode & language
       this.files = this._computeInitialFiles();
       this._savedSnapshot = { ...this.files };
 
       // Auto-populate folders from nested files
-      Object.keys(this.files).forEach(f => {
+      Object.keys(this.files).forEach((f) => {
         const parts = f.split('/');
         for (let i = 1; i < parts.length; i++) {
           this.folders.add(parts.slice(0, i).join('/'));
@@ -1388,15 +1562,18 @@ int main() {
 
       // Decouple openTabs from files (cap large repositories/snapshots to <= 1 tab while preserving <= 8 starter tabs)
       if (Array.isArray(this.savedState?.openTabs)) {
-        this.openTabs = this.savedState.openTabs.filter(f => this.files[f] !== undefined);
+        this.openTabs = this.savedState.openTabs.filter((f) => this.files[f] !== undefined);
       } else {
         const allOrdered = this._orderedFileNames();
-        const maxInitTabs = typeof options.maxInitialTabs === 'number'
-          ? Math.max(0, options.maxInitialTabs)
-          : (allOrdered.length > 8 ? 1 : allOrdered.length);
+        const maxInitTabs =
+          typeof options.maxInitialTabs === 'number'
+            ? Math.max(0, options.maxInitialTabs)
+            : allOrdered.length > 8
+              ? 1
+              : allOrdered.length;
         if (allOrdered.length > maxInitTabs) {
           const primary = this._pickPrimaryCloneFile(allOrdered);
-          this.openTabs = (maxInitTabs > 0 && primary) ? [primary] : allOrdered.slice(0, maxInitTabs);
+          this.openTabs = maxInitTabs > 0 && primary ? [primary] : allOrdered.slice(0, maxInitTabs);
         } else {
           this.openTabs = allOrdered;
         }
@@ -1412,7 +1589,8 @@ int main() {
           this.activeFile = this.savedState.activeFile;
         } else {
           const defaultPick = this._pickDefaultFile();
-          this.activeFile = (defaultPick && this.openTabs.includes(defaultPick)) ? defaultPick : this.openTabs[0];
+          this.activeFile =
+            defaultPick && this.openTabs.includes(defaultPick) ? defaultPick : this.openTabs[0];
         }
       } else {
         this.activeFile = null;
@@ -1427,13 +1605,18 @@ int main() {
       this.lastTestResults = [];
       this.terminalLogs = [
         { type: 'system', text: `[CodeLab] Virtual Node.js v22 Runtime ready (${this.title}).` },
-        { type: 'system', text: `Type "help", "ls", "pwd", "cat <file>", "node demo.js", "node test.js", or any JS/TS expression.` }
+        {
+          type: 'system',
+          text: `Type "help", "ls", "pwd", "cat <file>", "node demo.js", "node test.js", or any JS/TS expression.`
+        }
       ];
       this.lastFsSnapshot = [];
       this.lastHttpTrace = [];
 
       // Milestone 4: Ports, HTTP Client, Network Trace, PTY state
-      this.portTable = options.portTable || (typeof createVirtualPortTable === 'function' ? createVirtualPortTable() : null);
+      this.portTable =
+        options.portTable ||
+        (typeof createVirtualPortTable === 'function' ? createVirtualPortTable() : null);
       this.inRepl = false;
       this._ptyInputBeforeCursor = '';
       this._ptyInputAfterCursor = '';
@@ -1557,7 +1740,11 @@ int main() {
     }
 
     get entry() {
-      if (this.explicitEntry && this.files && Object.prototype.hasOwnProperty.call(this.files, this.explicitEntry)) {
+      if (
+        this.explicitEntry &&
+        this.files &&
+        Object.prototype.hasOwnProperty.call(this.files, this.explicitEntry)
+      ) {
         return this.explicitEntry;
       }
       return this._findEntryFile('demo') || null;
@@ -1581,13 +1768,22 @@ int main() {
           instanceId: this.instanceId,
           initialFiles: this.files
         });
-        if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function' && this.folders) {
+        if (
+          this.kernel &&
+          this.kernel.fs &&
+          typeof this.kernel.fs.mkdir === 'function' &&
+          this.folders
+        ) {
           try {
             this.kernel.fs.mkdir('/workspace');
             for (const folder of this.folders) {
               const cf = this._normalizeWorkspaceRelPath(folder);
               if (cf) {
-                try { this.kernel.fs.mkdir('/workspace/' + cf); } catch (_e) { void _e; }
+                try {
+                  this.kernel.fs.mkdir('/workspace/' + cf);
+                } catch (_e) {
+                  void _e;
+                }
               }
             }
           } catch (_e) {
@@ -1600,9 +1796,10 @@ int main() {
         this.themes = this.kernel.themes;
         this.plugins = this.kernel.plugins;
         this.contextKeys = this.kernel.contextKeys;
-        this._errorBoundary = (this.container && mod.WorkbenchErrorBoundary)
-          ? new mod.WorkbenchErrorBoundary(this.container, this.kernel.logger)
-          : null;
+        this._errorBoundary =
+          this.container && mod.WorkbenchErrorBoundary
+            ? new mod.WorkbenchErrorBoundary(this.container, this.kernel.logger)
+            : null;
 
         if (this.contextKeys) {
           this.contextKeys.setContext('editorLangId', this.lang);
@@ -1615,7 +1812,10 @@ int main() {
             if (!val || typeof val !== 'object' || Array.isArray(val)) return val;
             const entries = Object.entries(val);
             if (!entries.every(([, v]) => typeof v === 'boolean')) return val;
-            return entries.filter(([, enabled]) => enabled === true).map(([glob]) => glob.trim()).filter(Boolean);
+            return entries
+              .filter(([, enabled]) => enabled === true)
+              .map(([glob]) => glob.trim())
+              .filter(Boolean);
           };
           const origSetWs = this.configuration.setWorkspaceSetting.bind(this.configuration);
           this.configuration.setWorkspaceSetting = (key, val) =>
@@ -1626,18 +1826,35 @@ int main() {
           if (typeof this.configuration.setOverrides === 'function') {
             const origSetOv = this.configuration.setOverrides.bind(this.configuration);
             this.configuration.setOverrides = (ov) => {
-              if (ov && typeof ov === 'object' && Object.prototype.hasOwnProperty.call(ov, 'files.exclude')) {
+              if (
+                ov &&
+                typeof ov === 'object' &&
+                Object.prototype.hasOwnProperty.call(ov, 'files.exclude')
+              ) {
                 return origSetOv({ ...ov, 'files.exclude': coerceExcludeMap(ov['files.exclude']) });
               }
               return origSetOv(ov);
             };
           }
           if (typeof this.configuration.loadWorkspaceSettingsJson === 'function') {
-            const origLoadWsJson = this.configuration.loadWorkspaceSettingsJson.bind(this.configuration);
+            const origLoadWsJson = this.configuration.loadWorkspaceSettingsJson.bind(
+              this.configuration
+            );
             this.configuration.loadWorkspaceSettingsJson = (rawJsonc, filePath) => {
-              if (rawJsonc && typeof rawJsonc === 'string' && rawJsonc.includes('"files.exclude"') && typeof mod.parseJsonc === 'function') {
+              if (
+                rawJsonc &&
+                typeof rawJsonc === 'string' &&
+                rawJsonc.includes('"files.exclude"') &&
+                typeof mod.parseJsonc === 'function'
+              ) {
                 const parsed = mod.parseJsonc(rawJsonc);
-                if (parsed && parsed.errors.length === 0 && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+                if (
+                  parsed &&
+                  parsed.errors.length === 0 &&
+                  parsed.value &&
+                  typeof parsed.value === 'object' &&
+                  !Array.isArray(parsed.value)
+                ) {
                   const rawEx = parsed.value['files.exclude'];
                   const coerced = coerceExcludeMap(rawEx);
                   if (coerced !== rawEx) {
@@ -1659,7 +1876,10 @@ int main() {
             this.configuration.importProfile(savedUserSettings);
             try {
               const parsedSaved = JSON.parse(savedUserSettings);
-              const savedObj = parsedSaved && typeof parsedSaved.user === 'object' ? parsedSaved.user : parsedSaved;
+              const savedObj =
+                parsedSaved && typeof parsedSaved.user === 'object'
+                  ? parsedSaved.user
+                  : parsedSaved;
               if (savedObj && typeof savedObj === 'object') {
                 for (const k of Object.keys(savedObj)) persistedUserKeys.add(k);
               }
@@ -1670,7 +1890,12 @@ int main() {
         }
 
         // Apply URL ?settings= parameter if present
-        if (typeof window !== 'undefined' && window.location && window.location.search && this.configuration) {
+        if (
+          typeof window !== 'undefined' &&
+          window.location &&
+          window.location.search &&
+          this.configuration
+        ) {
           try {
             const params = new URLSearchParams(window.location.search);
             const encoded = params.get('settings');
@@ -1703,10 +1928,14 @@ int main() {
             }
           }
           const lockedOverrides = {
-            ...(this.options.lockSettings === true && this.options.settings && typeof this.options.settings === 'object'
+            ...(this.options.lockSettings === true &&
+            this.options.settings &&
+            typeof this.options.settings === 'object'
               ? this.options.settings
               : {}),
-            ...(this.options.overrides && typeof this.options.overrides === 'object' ? this.options.overrides : {})
+            ...(this.options.overrides && typeof this.options.overrides === 'object'
+              ? this.options.overrides
+              : {})
           };
           if (Object.keys(lockedOverrides).length > 0) {
             this.configuration.setOverrides(lockedOverrides);
@@ -1888,7 +2117,11 @@ int main() {
             if (!this._destroyed) {
               this._applyConfigurationChanges(e);
               if (e.source === 'user' && this.persistState) {
-                safeStorageSet(`${STORAGE_PREFIX}user-settings`, this.configuration.exportProfile(), this.logger);
+                safeStorageSet(
+                  `${STORAGE_PREFIX}user-settings`,
+                  this.configuration.exportProfile(),
+                  this.logger
+                );
               }
             }
           });
@@ -1905,7 +2138,10 @@ int main() {
           });
         }
       } catch (err) {
-        this.logger.warn('Modular kernel initialization failed; continuing in standalone mode.', err);
+        this.logger.warn(
+          'Modular kernel initialization failed; continuing in standalone mode.',
+          err
+        );
       }
     }
 
@@ -1941,9 +2177,10 @@ int main() {
     _wrapPortTable() {
       if (!this.portTable || this.portTable._clWrapped) return;
       this.portTable._clWrapped = true;
-      const origDispatch = typeof this.portTable.dispatchRequest === 'function'
-        ? this.portTable.dispatchRequest.bind(this.portTable)
-        : null;
+      const origDispatch =
+        typeof this.portTable.dispatchRequest === 'function'
+          ? this.portTable.dispatchRequest.bind(this.portTable)
+          : null;
       if (origDispatch) {
         this.portTable.dispatchRequest = async (url, init = {}) => {
           if (this._inHttpClientDispatch) {
@@ -1964,10 +2201,13 @@ int main() {
             this.logger.debug('Could not parse portTable dispatch URL.', err);
           }
           const method = String((init && init.method) || 'GET').toUpperCase();
-          const fromPort = (init && init._fromPort) ? Number(init._fromPort) : null;
+          const fromPort = init && init._fromPort ? Number(init._fromPort) : null;
           try {
             const res = await origDispatch(url, init);
-            const durationMs = Math.max(0.1, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+            const durationMs = Math.max(
+              0.1,
+              (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+            );
             let bodyText = '';
             try {
               if (res && typeof res.clone === 'function') {
@@ -1981,7 +2221,9 @@ int main() {
             const responseHeaders = {};
             if (res && res.headers) {
               if (typeof res.headers.forEach === 'function') {
-                res.headers.forEach((v, k) => { responseHeaders[k] = v; });
+                res.headers.forEach((v, k) => {
+                  responseHeaders[k] = v;
+                });
               } else {
                 Object.assign(responseHeaders, res.headers);
               }
@@ -1992,7 +2234,8 @@ int main() {
             } catch (err) {
               this.logger.debug('Response body is not JSON.', err);
             }
-            const chaosEffect = (res && res._chaosEffect) || responseHeaders['x-codelab-chaos'] || null;
+            const chaosEffect =
+              (res && res._chaosEffect) || responseHeaders['x-codelab-chaos'] || null;
             if (!Array.isArray(this.lastHttpTrace)) this.lastHttpTrace = [];
             this.lastHttpTrace.push({
               id: 'trace_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -2013,11 +2256,16 @@ int main() {
               responseBody: bodyText,
               formattedBody
             });
-            const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
+            const netPill = this.container
+              ? this.container.querySelector('#cl-network-pill')
+              : null;
             if (netPill) netPill.textContent = `${this.lastHttpTrace.length} reqs`;
             return res;
           } catch (err) {
-            const durationMs = Math.max(0.1, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+            const durationMs = Math.max(
+              0.1,
+              (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+            );
             if (!Array.isArray(this.lastHttpTrace)) this.lastHttpTrace = [];
             const errMsg = String((err && err.message) || err);
             this.lastHttpTrace.push({
@@ -2039,7 +2287,9 @@ int main() {
               responseBody: errMsg,
               formattedBody: errMsg
             });
-            const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
+            const netPill = this.container
+              ? this.container.querySelector('#cl-network-pill')
+              : null;
             if (netPill) netPill.textContent = `${this.lastHttpTrace.length} reqs`;
             throw err;
           }
@@ -2129,7 +2379,12 @@ int main() {
       if (isFolder) {
         if (typeof store.getAll === 'function') {
           const prefix = clean + '/';
-          items = store.getAll().filter((d) => d && typeof d.file === 'string' && (d.file === clean || d.file.startsWith(prefix)));
+          items = store
+            .getAll()
+            .filter(
+              (d) =>
+                d && typeof d.file === 'string' && (d.file === clean || d.file.startsWith(prefix))
+            );
         }
       } else if (typeof store.getByFile === 'function') {
         items = store.getByFile(clean);
@@ -2215,7 +2470,11 @@ int main() {
           if (slashIdx > 0 && typeof vfs.mkdirSync === 'function') {
             vfs.mkdirSync(absNew.slice(0, slashIdx), { recursive: true });
           }
-          if (typeof vfs.renameSync === 'function' && typeof vfs.existsSync === 'function' && vfs.existsSync(absOld)) {
+          if (
+            typeof vfs.renameSync === 'function' &&
+            typeof vfs.existsSync === 'function' &&
+            vfs.existsSync(absOld)
+          ) {
             vfs.renameSync(absOld, absNew);
           } else if (!isFolder) {
             if (typeof vfs.writeFileSync === 'function') {
@@ -2257,18 +2516,23 @@ int main() {
         try {
           if (typeof vfs.readdirSync === 'function' && typeof vfs.existsSync === 'function') {
             if (!vfs.existsSync('/workspace')) {
-              if (typeof vfs.mkdirSync === 'function') vfs.mkdirSync('/workspace', { recursive: true });
+              if (typeof vfs.mkdirSync === 'function')
+                vfs.mkdirSync('/workspace', { recursive: true });
             } else {
               const entries = vfs.readdirSync('/workspace') || [];
               for (const entry of entries) {
-                const name = typeof entry === 'string' ? entry : (entry && entry.name);
+                const name = typeof entry === 'string' ? entry : entry && entry.name;
                 if (!name) continue;
                 if (keepGitDir && name === '.git') continue;
                 const abs = '/workspace/' + name;
                 if (typeof vfs.rmSync === 'function') {
                   vfs.rmSync(abs, { recursive: true, force: true });
                 } else if (typeof vfs.unlinkSync === 'function') {
-                  try { vfs.unlinkSync(abs); } catch (_e) { void _e; }
+                  try {
+                    vfs.unlinkSync(abs);
+                  } catch (_e) {
+                    void _e;
+                  }
                 }
               }
             }
@@ -2286,7 +2550,7 @@ int main() {
             } else {
               const kEntries = kfs.readdir('/workspace') || [];
               for (const entry of kEntries) {
-                const name = typeof entry === 'string' ? entry : (entry && entry.name);
+                const name = typeof entry === 'string' ? entry : entry && entry.name;
                 if (!name) continue;
                 if (keepGitDir && name === '.git') continue;
                 try {
@@ -2320,23 +2584,38 @@ int main() {
     _copyVfsTree(srcVfs, dstVfs, srcDir) {
       if (!srcVfs || !dstVfs || srcVfs === dstVfs) return;
       if (typeof srcVfs.existsSync !== 'function' || !srcVfs.existsSync(srcDir)) return;
-      const statFn = typeof srcVfs.lstatSync === 'function'
-        ? (p) => srcVfs.lstatSync(p)
-        : (typeof srcVfs.statSync === 'function' ? (p) => srcVfs.statSync(p) : null);
+      const statFn =
+        typeof srcVfs.lstatSync === 'function'
+          ? (p) => srcVfs.lstatSync(p)
+          : typeof srcVfs.statSync === 'function'
+            ? (p) => srcVfs.statSync(p)
+            : null;
       if (!statFn || typeof srcVfs.readdirSync !== 'function') return;
 
       const walk = (curr) => {
         let st = null;
-        try { st = statFn(curr); } catch (_e) { return; }
+        try {
+          st = statFn(curr);
+        } catch (_e) {
+          return;
+        }
         if (!st) return;
         if (typeof st.isDirectory === 'function' && st.isDirectory()) {
           if (typeof dstVfs.mkdirSync === 'function') {
-            try { dstVfs.mkdirSync(curr, { recursive: true }); } catch (_e) { void _e; }
+            try {
+              dstVfs.mkdirSync(curr, { recursive: true });
+            } catch (_e) {
+              void _e;
+            }
           }
           let entries = [];
-          try { entries = srcVfs.readdirSync(curr) || []; } catch (_e) { entries = []; }
+          try {
+            entries = srcVfs.readdirSync(curr) || [];
+          } catch (_e) {
+            entries = [];
+          }
           for (const entry of entries) {
-            const name = typeof entry === 'string' ? entry : (entry && entry.name);
+            const name = typeof entry === 'string' ? entry : entry && entry.name;
             if (!name || name === '.' || name === '..') continue;
             const child = curr === '/' ? `/${name}` : `${curr}/${name}`;
             walk(child);
@@ -2345,25 +2624,41 @@ int main() {
         }
         const slash = curr.lastIndexOf('/');
         if (slash > 0 && typeof dstVfs.mkdirSync === 'function') {
-          try { dstVfs.mkdirSync(curr.slice(0, slash), { recursive: true }); } catch (_e) { void _e; }
+          try {
+            dstVfs.mkdirSync(curr.slice(0, slash), { recursive: true });
+          } catch (_e) {
+            void _e;
+          }
         }
-        if (typeof st.isSymbolicLink === 'function' && st.isSymbolicLink() && st.symlinkTarget && typeof dstVfs.symlinkSync === 'function') {
+        if (
+          typeof st.isSymbolicLink === 'function' &&
+          st.isSymbolicLink() &&
+          st.symlinkTarget &&
+          typeof dstVfs.symlinkSync === 'function'
+        ) {
           try {
             dstVfs.symlinkSync(st.symlinkTarget, curr);
             if (st.mode !== undefined && typeof dstVfs.chmodSync === 'function') {
               dstVfs.chmodSync(curr, st.mode);
             }
             return;
-          } catch (_e) { void _e; }
+          } catch (_e) {
+            void _e;
+          }
         }
-        if (typeof srcVfs.readFileSync === 'function' && typeof dstVfs.writeFileSync === 'function') {
+        if (
+          typeof srcVfs.readFileSync === 'function' &&
+          typeof dstVfs.writeFileSync === 'function'
+        ) {
           try {
             const raw = srcVfs.readFileSync(curr);
             dstVfs.writeFileSync(curr, raw);
             if (st.mode !== undefined && typeof dstVfs.chmodSync === 'function') {
               dstVfs.chmodSync(curr, st.mode);
             }
-          } catch (_e) { void _e; }
+          } catch (_e) {
+            void _e;
+          }
         }
       };
 
@@ -2373,19 +2668,29 @@ int main() {
 
     _collectCleanVfsFolders(vfs, rootDir = '/workspace') {
       const out = [];
-      if (!vfs || typeof vfs.readdirSync !== 'function' || typeof vfs.statSync !== 'function') return out;
+      if (!vfs || typeof vfs.readdirSync !== 'function' || typeof vfs.statSync !== 'function')
+        return out;
       const hiddenVfsSegRe = /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/;
       const walk = (dir, relPrefix) => {
         let entries = [];
-        try { entries = vfs.readdirSync(dir) || []; } catch (_e) { return; }
+        try {
+          entries = vfs.readdirSync(dir) || [];
+        } catch (_e) {
+          return;
+        }
         for (const entry of entries) {
-          const name = typeof entry === 'string' ? entry : (entry && entry.name);
-          if (!name || name === '.' || name === '..' || name === '.git' || name === 'node_modules') continue;
+          const name = typeof entry === 'string' ? entry : entry && entry.name;
+          if (!name || name === '.' || name === '..' || name === '.git' || name === 'node_modules')
+            continue;
           const full = dir === '/' ? `/${name}` : `${dir}/${name}`;
           const rel = relPrefix ? `${relPrefix}/${name}` : name;
           if (hiddenVfsSegRe.test(rel)) continue;
           let isDir = false;
-          try { isDir = vfs.statSync(full).isDirectory(); } catch (_e) { isDir = false; }
+          try {
+            isDir = vfs.statSync(full).isDirectory();
+          } catch (_e) {
+            isDir = false;
+          }
           if (isDir) {
             out.push(rel);
             walk(full, rel);
@@ -2405,7 +2710,7 @@ int main() {
         try {
           if (typeof vfs.mkdirSync === 'function') {
             vfs.mkdirSync('/workspace', { recursive: true });
-            for (const folder of (this.folders || [])) {
+            for (const folder of this.folders || []) {
               const cf = this._normalizeWorkspaceRelPath(folder);
               if (cf) vfs.mkdirSync('/workspace/' + cf, { recursive: true });
             }
@@ -2431,10 +2736,14 @@ int main() {
         try {
           if (typeof kfs.mkdir === 'function') {
             kfs.mkdir('/workspace');
-            for (const folder of (this.folders || [])) {
+            for (const folder of this.folders || []) {
               const cf = this._normalizeWorkspaceRelPath(folder);
               if (cf) {
-                try { kfs.mkdir('/workspace/' + cf); } catch (_e) { void _e; }
+                try {
+                  kfs.mkdir('/workspace/' + cf);
+                } catch (_e) {
+                  void _e;
+                }
               }
             }
           }
@@ -2444,7 +2753,11 @@ int main() {
             for (const [relPath, content] of Object.entries(this.files || {})) {
               const clean = this._normalizeWorkspaceRelPath(relPath);
               if (clean) {
-                try { kfs.writeFile('/workspace/' + clean, String(content ?? '')); } catch (_e) { void _e; }
+                try {
+                  kfs.writeFile('/workspace/' + clean, String(content ?? ''));
+                } catch (_e) {
+                  void _e;
+                }
               }
             }
           }
@@ -2462,16 +2775,24 @@ int main() {
           const handlers = this._eventListeners.get(key);
           if (handlers) {
             for (const fn of Array.from(handlers)) {
-              try { fn(detail); } catch (err) { this.logger.error(`Listener for "${key}" threw.`, err); }
+              try {
+                fn(detail);
+              } catch (err) {
+                this.logger.error(`Listener for "${key}" threw.`, err);
+              }
             }
           }
         }
       }
       if (!this.container || typeof CustomEvent === 'undefined') return;
       try {
-        this.container.dispatchEvent(new CustomEvent(fullName, { detail, bubbles: true, composed: true }));
+        this.container.dispatchEvent(
+          new CustomEvent(fullName, { detail, bubbles: true, composed: true })
+        );
         if (shortName !== fullName) {
-          this.container.dispatchEvent(new CustomEvent(shortName, { detail, bubbles: true, composed: true }));
+          this.container.dispatchEvent(
+            new CustomEvent(shortName, { detail, bubbles: true, composed: true })
+          );
         }
       } catch (err) {
         this.logger.debug(`CustomEvent dispatch for "${name}" failed.`, err);
@@ -2479,10 +2800,18 @@ int main() {
     }
 
     _resolvedTheme() {
-      if (this.themeOption === 'light' || this.themeOption === 'dark' || this.themeOption === 'high-contrast') {
+      if (
+        this.themeOption === 'light' ||
+        this.themeOption === 'dark' ||
+        this.themeOption === 'high-contrast'
+      ) {
         return this.themeOption;
       }
-      if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function') {
+      if (
+        typeof document !== 'undefined' &&
+        document.documentElement &&
+        typeof document.documentElement.getAttribute === 'function'
+      ) {
         const docTheme = document.documentElement.getAttribute('data-theme');
         if (docTheme === 'light' || docTheme === 'high-contrast') return docTheme;
         if (docTheme === 'dark') return 'dark';
@@ -2502,7 +2831,9 @@ int main() {
       if (!this.container || typeof getComputedStyle !== 'function') return false;
       try {
         const cs = getComputedStyle(this.container);
-        return Boolean(cs.getPropertyValue('--ds-canvas').trim() || cs.getPropertyValue('--ds-surface').trim());
+        return Boolean(
+          cs.getPropertyValue('--ds-canvas').trim() || cs.getPropertyValue('--ds-surface').trim()
+        );
       } catch (_err) {
         void _err;
         return false;
@@ -2511,8 +2842,17 @@ int main() {
 
     _normalizeDrawerTabId(rawTab) {
       const valid = new Set([
-        'problems', 'output', 'terminal', 'ports', 'tests',
-        'stdin', 'preview', 'network', 'inspector', 'observability', 'sql-results'
+        'problems',
+        'output',
+        'terminal',
+        'ports',
+        'tests',
+        'stdin',
+        'preview',
+        'network',
+        'inspector',
+        'observability',
+        'sql-results'
       ]);
       if (typeof rawTab === 'string' && valid.has(rawTab)) return rawTab;
       return 'terminal';
@@ -2541,9 +2881,10 @@ int main() {
     _applyInitialWorkbenchConfig() {
       if (!this.configuration) return;
       if (!this._explicitThemeOption) {
-        const themeInsp = typeof this.configuration.inspect === 'function'
-          ? this.configuration.inspect('workbench.colorTheme')
-          : null;
+        const themeInsp =
+          typeof this.configuration.inspect === 'function'
+            ? this.configuration.inspect('workbench.colorTheme')
+            : null;
         if (themeInsp && themeInsp.effectiveSource !== 'default' && themeInsp.effectiveValue) {
           const ct = themeInsp.effectiveValue;
           if (ct === 'dark' || ct === 'light' || ct === 'high-contrast') {
@@ -2551,18 +2892,23 @@ int main() {
           }
         }
       }
-      if (typeof this.options.sidebarVisible !== 'boolean' && typeof this.savedState?.sidebarVisible !== 'boolean') {
-        const sbInsp = typeof this.configuration.inspect === 'function'
-          ? this.configuration.inspect('workbench.sideBar.visible')
-          : null;
+      if (
+        typeof this.options.sidebarVisible !== 'boolean' &&
+        typeof this.savedState?.sidebarVisible !== 'boolean'
+      ) {
+        const sbInsp =
+          typeof this.configuration.inspect === 'function'
+            ? this.configuration.inspect('workbench.sideBar.visible')
+            : null;
         if (sbInsp && sbInsp.effectiveSource !== 'default') {
           this.sidebarVisible = sbInsp.effectiveValue !== false;
         }
       }
       if (!this._explicitDrawerTabOption && !this.savedState?.drawerTab) {
-        const defTabInsp = typeof this.configuration.inspect === 'function'
-          ? this.configuration.inspect('workbench.panel.defaultTab')
-          : null;
+        const defTabInsp =
+          typeof this.configuration.inspect === 'function'
+            ? this.configuration.inspect('workbench.panel.defaultTab')
+            : null;
         if (defTabInsp && defTabInsp.effectiveSource !== 'default' && defTabInsp.effectiveValue) {
           const candidate = this._normalizeDrawerTabId(String(defTabInsp.effectiveValue));
           if (candidate === 'sql-results' && this.lang !== 'sql') {
@@ -2595,7 +2941,12 @@ int main() {
     }
 
     _ensureSystemColorSchemeListener() {
-      if (this._systemSchemeMedia || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+      if (
+        this._systemSchemeMedia ||
+        typeof window === 'undefined' ||
+        typeof window.matchMedia !== 'function'
+      )
+        return;
       try {
         const mql = window.matchMedia('(prefers-color-scheme: dark)');
         if (!mql) return;
@@ -2608,12 +2959,20 @@ int main() {
         if (typeof mql.addEventListener === 'function') {
           mql.addEventListener('change', onChange);
           this._systemSchemeCleanup = () => {
-            try { mql.removeEventListener('change', onChange); } catch (_err) { void _err; }
+            try {
+              mql.removeEventListener('change', onChange);
+            } catch (_err) {
+              void _err;
+            }
           };
         } else if (typeof mql.addListener === 'function') {
           mql.addListener(onChange);
           this._systemSchemeCleanup = () => {
-            try { mql.removeListener(onChange); } catch (_err) { void _err; }
+            try {
+              mql.removeListener(onChange);
+            } catch (_err) {
+              void _err;
+            }
           };
         }
         this._systemSchemeMedia = mql;
@@ -2623,19 +2982,29 @@ int main() {
     }
 
     setTheme(nextTheme) {
-      const normalized = (nextTheme === 'light' || nextTheme === 'dark' || nextTheme === 'high-contrast' || nextTheme === 'auto')
-        ? nextTheme
-        : 'dark';
+      const normalized =
+        nextTheme === 'light' ||
+        nextTheme === 'dark' ||
+        nextTheme === 'high-contrast' ||
+        nextTheme === 'auto'
+          ? nextTheme
+          : 'dark';
       this.themeOption = normalized;
       this.theme = normalized;
       if (normalized === 'auto') {
         this._ensureSystemColorSchemeListener();
       }
       const resolved = this._resolvedTheme();
-      if (this.themes && typeof this.themes.setTheme === 'function' && !this._applyingThemeFromService) {
+      if (
+        this.themes &&
+        typeof this.themes.setTheme === 'function' &&
+        !this._applyingThemeFromService
+      ) {
         try {
           this._applyingThemeFromService = true;
-          this.themes.setTheme(resolved === 'light' ? 'light' : resolved === 'high-contrast' ? 'high-contrast' : 'dark');
+          this.themes.setTheme(
+            resolved === 'light' ? 'light' : resolved === 'high-contrast' ? 'high-contrast' : 'dark'
+          );
         } catch (err) {
           this.logger.debug('themes.setTheme failed.', err);
         } finally {
@@ -2645,9 +3014,14 @@ int main() {
       if (this.container) {
         const shellEl = this.container.querySelector('.codelab');
         if (shellEl) shellEl.classList.add('is-switching-theme');
-        this.container.classList.remove('codelab-workbench--dark', 'codelab-workbench--light', 'codelab-workbench--high-contrast');
+        this.container.classList.remove(
+          'codelab-workbench--dark',
+          'codelab-workbench--light',
+          'codelab-workbench--high-contrast'
+        );
         if (normalized === 'auto') {
-          if (typeof this.container.removeAttribute === 'function') this.container.removeAttribute('data-theme');
+          if (typeof this.container.removeAttribute === 'function')
+            this.container.removeAttribute('data-theme');
         } else {
           this.container.setAttribute('data-theme', normalized);
           this.container.classList.add(`codelab-workbench--${normalized}`);
@@ -2656,9 +3030,17 @@ int main() {
           shellEl.setAttribute('data-cl-theme', resolved);
           const shouldSyncRootHtml = Boolean(
             (this.options && (this.options.fullbleed || this.options.syncDocumentTheme)) ||
-            (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.hasAttribute === 'function' && document.documentElement.hasAttribute('data-theme'))
+            (typeof document !== 'undefined' &&
+              document.documentElement &&
+              typeof document.documentElement.hasAttribute === 'function' &&
+              document.documentElement.hasAttribute('data-theme'))
           );
-          if (shouldSyncRootHtml && typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+          if (
+            shouldSyncRootHtml &&
+            typeof document !== 'undefined' &&
+            document.documentElement &&
+            typeof document.documentElement.setAttribute === 'function'
+          ) {
             try {
               document.documentElement.setAttribute('data-theme', resolved);
             } catch (_err) {
@@ -2666,11 +3048,17 @@ int main() {
             }
           }
           if (normalized === 'auto') {
-            if (typeof shellEl.removeAttribute === 'function') shellEl.removeAttribute('data-theme');
+            if (typeof shellEl.removeAttribute === 'function')
+              shellEl.removeAttribute('data-theme');
           } else {
             shellEl.setAttribute('data-theme', normalized);
           }
-          if (this.themes && typeof this.themes.applyToElement === 'function' && shellEl.style && typeof shellEl.style.setProperty === 'function') {
+          if (
+            this.themes &&
+            typeof this.themes.applyToElement === 'function' &&
+            shellEl.style &&
+            typeof shellEl.style.setProperty === 'function'
+          ) {
             try {
               if (!this._hostProvidesDesignTokens()) this.themes.applyToElement(shellEl);
             } catch (err) {
@@ -2694,13 +3082,14 @@ int main() {
         }
       }
       if (this.monaco && this.monaco.editor && typeof this.monaco.editor.setTheme === 'function') {
-        const monacoTheme = (_wbComponents && typeof _wbComponents.getMonacoThemeName === 'function')
-          ? _wbComponents.getMonacoThemeName(resolved, this.monaco)
-          : (resolved === 'light'
-            ? 'codelab-light'
-            : resolved === 'high-contrast'
-              ? 'codelab-hc-dark'
-              : 'codelab-dark');
+        const monacoTheme =
+          _wbComponents && typeof _wbComponents.getMonacoThemeName === 'function'
+            ? _wbComponents.getMonacoThemeName(resolved, this.monaco)
+            : resolved === 'light'
+              ? 'codelab-light'
+              : resolved === 'high-contrast'
+                ? 'codelab-hc-dark'
+                : 'codelab-dark';
         try {
           this.monaco.editor.setTheme(monacoTheme);
         } catch (err) {
@@ -2710,7 +3099,11 @@ int main() {
       if (this._xtermEngines instanceof Map) {
         for (const eng of this._xtermEngines.values()) {
           if (eng && typeof eng.setTheme === 'function') {
-            try { eng.setTheme(resolved); } catch (_err) { void _err; }
+            try {
+              eng.setTheme(resolved);
+            } catch (_err) {
+              void _err;
+            }
           }
         }
       }
@@ -2748,11 +3141,20 @@ int main() {
       }
       // Relay color-scheme/theme to preview iframes explicitly (Safari does not inherit color-scheme into iframes)
       if (this.container && typeof this.container.querySelectorAll === 'function') {
-        const frames = this.container.querySelectorAll('.codelab-preview-frame, iframe[data-cl-preview-frame]');
+        const frames = this.container.querySelectorAll(
+          '.codelab-preview-frame, iframe[data-cl-preview-frame]'
+        );
         frames.forEach((frame) => {
           try {
-            if (frame && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
-              frame.contentWindow.postMessage({ type: 'codelab:theme-change', theme: resolved }, '*');
+            if (
+              frame &&
+              frame.contentWindow &&
+              typeof frame.contentWindow.postMessage === 'function'
+            ) {
+              frame.contentWindow.postMessage(
+                { type: 'codelab:theme-change', theme: resolved },
+                '*'
+              );
             }
           } catch (err) {
             this.logger.debug('Preview iframe theme postMessage skipped.', err);
@@ -2784,10 +3186,16 @@ int main() {
       const wsMod = this._getWorkspaceStorageMod();
       if (!wsMod || typeof wsMod.upsertWorkspaceMeta !== 'function') return null;
       const fileCount = Object.keys(this.files || {}).length;
-      const repoSlug = (metaOverrides && metaOverrides.repo) || this.repo || (this.options && this.options.repo) || undefined;
+      const repoSlug =
+        (metaOverrides && metaOverrides.repo) ||
+        this.repo ||
+        (this.options && this.options.repo) ||
+        undefined;
       const defaultKind = repoSlug
         ? 'repo'
-        : (this._isBlankBase || String(this.labId || '').startsWith('workspace-') || String(this.labId || '').startsWith('blank-'))
+        : this._isBlankBase ||
+            String(this.labId || '').startsWith('workspace-') ||
+            String(this.labId || '').startsWith('blank-')
           ? 'blank'
           : this.hasGuidedLab
             ? 'guided'
@@ -2823,7 +3231,9 @@ int main() {
       } else if (gs.staged && typeof gs.staged[Symbol.iterator] === 'function') {
         for (const item of gs.staged) {
           if (typeof item === 'string') {
-            const cur = Object.prototype.hasOwnProperty.call(this.files || {}, item) ? this.files[item] : null;
+            const cur = Object.prototype.hasOwnProperty.call(this.files || {}, item)
+              ? this.files[item]
+              : null;
             stagedEntries.push([item, cur]);
           } else if (Array.isArray(item) && item.length >= 2) {
             stagedEntries.push([item[0], item[1] === null ? null : String(item[1])]);
@@ -2862,9 +3272,12 @@ int main() {
       if (scmMod && typeof scmMod.syncGitHead === 'function') {
         return scmMod.syncGitHead(gs, nextSnapshot);
       }
-      const src = nextSnapshot !== undefined
-        ? (nextSnapshot && typeof nextSnapshot === 'object' ? nextSnapshot : {})
-        : (gs.headFiles || gs.headSnapshot || {});
+      const src =
+        nextSnapshot !== undefined
+          ? nextSnapshot && typeof nextSnapshot === 'object'
+            ? nextSnapshot
+            : {}
+          : gs.headFiles || gs.headSnapshot || {};
       const synced = { ...src };
       gs.headFiles = synced;
       gs.headSnapshot = synced;
@@ -2878,7 +3291,9 @@ int main() {
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
           try {
             this.shell.vfs.rmSync('/workspace/.git', { recursive: true, force: true });
-          } catch (_e) { void _e; }
+          } catch (_e) {
+            void _e;
+          }
         }
         gs.initialized = false;
         gs.branch = 'main';
@@ -2893,22 +3308,39 @@ int main() {
         return;
       }
       const branch = savedGit.branch || 'main';
-      if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function' && typeof this.shell.vfs.writeFileSync === 'function') {
+      if (
+        this.shell &&
+        this.shell.vfs &&
+        typeof this.shell.vfs.mkdirSync === 'function' &&
+        typeof this.shell.vfs.writeFileSync === 'function'
+      ) {
         try {
           this.shell.vfs.mkdirSync('/workspace/.git/refs/heads', { recursive: true });
           this.shell.vfs.writeFileSync('/workspace/.git/HEAD', `ref: refs/heads/${branch}\n`);
           if (savedGit.headCommit) {
-            this.shell.vfs.writeFileSync(`/workspace/.git/refs/heads/${branch}`, `${savedGit.headCommit}\n`);
+            this.shell.vfs.writeFileSync(
+              `/workspace/.git/refs/heads/${branch}`,
+              `${savedGit.headCommit}\n`
+            );
           }
-        } catch (_e) { void _e; }
+        } catch (_e) {
+          void _e;
+        }
       }
       gs.initialized = true;
       gs.branch = branch;
-      gs.branches = new Set(Array.isArray(savedGit.branches) && savedGit.branches.length > 0 ? savedGit.branches : [branch]);
+      gs.branches = new Set(
+        Array.isArray(savedGit.branches) && savedGit.branches.length > 0
+          ? savedGit.branches
+          : [branch]
+      );
       gs.headCommit = savedGit.headCommit || '';
-      const rawHead = (savedGit.headSnapshot && typeof savedGit.headSnapshot === 'object')
-        ? savedGit.headSnapshot
-        : ((savedGit.headFiles && typeof savedGit.headFiles === 'object') ? savedGit.headFiles : {});
+      const rawHead =
+        savedGit.headSnapshot && typeof savedGit.headSnapshot === 'object'
+          ? savedGit.headSnapshot
+          : savedGit.headFiles && typeof savedGit.headFiles === 'object'
+            ? savedGit.headFiles
+            : {};
       this._syncGitHeadState(gs, rawHead);
       if (gs.staged && typeof gs.staged.clear === 'function') gs.staged.clear();
       if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
@@ -2926,11 +3358,13 @@ int main() {
         }
       }
       gs.commits = Array.isArray(savedGit.commits) ? savedGit.commits.slice() : [];
-      gs.branchHeads = (savedGit.branchHeads && typeof savedGit.branchHeads === 'object')
-        ? JSON.parse(JSON.stringify(savedGit.branchHeads))
-        : {};
+      gs.branchHeads =
+        savedGit.branchHeads && typeof savedGit.branchHeads === 'object'
+          ? JSON.parse(JSON.stringify(savedGit.branchHeads))
+          : {};
       gs.remoteUrl = savedGit.remoteUrl || null;
-      gs.remotes = savedGit.remotes && typeof savedGit.remotes === 'object' ? { ...savedGit.remotes } : {};
+      gs.remotes =
+        savedGit.remotes && typeof savedGit.remotes === 'object' ? { ...savedGit.remotes } : {};
     }
 
     _loadState() {
@@ -2939,7 +3373,9 @@ int main() {
       }
       let parsed = {};
       try {
-        const raw = safeStorageGet(this._storageKey(), this.logger) || safeStorageGet('sd_codelab_' + this.labId, this.logger);
+        const raw =
+          safeStorageGet(this._storageKey(), this.logger) ||
+          safeStorageGet('sd_codelab_' + this.labId, this.logger);
         parsed = raw ? JSON.parse(raw) : {};
       } catch (err) {
         this.logger.warn(
@@ -2949,20 +3385,29 @@ int main() {
         return {};
       }
       try {
-        const lsUpdatedAt = (parsed && typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt))
-          ? parsed.updatedAt
-          : 0;
-        if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.getItem === 'function') {
+        const lsUpdatedAt =
+          parsed && typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+            ? parsed.updatedAt
+            : 0;
+        if (
+          typeof sessionStorage !== 'undefined' &&
+          sessionStorage &&
+          typeof sessionStorage.getItem === 'function'
+        ) {
           const ssRaw = sessionStorage.getItem(this._sessionStorageKey());
           if (ssRaw) {
             const ssParsed = JSON.parse(ssRaw);
-            const ssUpdatedAt = (ssParsed && typeof ssParsed.updatedAt === 'number' && Number.isFinite(ssParsed.updatedAt))
-              ? ssParsed.updatedAt
-              : 0;
+            const ssUpdatedAt =
+              ssParsed &&
+              typeof ssParsed.updatedAt === 'number' &&
+              Number.isFinite(ssParsed.updatedAt)
+                ? ssParsed.updatedAt
+                : 0;
             if (ssUpdatedAt > lsUpdatedAt) {
               const mirrorRaw = safeStorageGet('sd_codelab_' + this.labId, this.logger);
               const mirrorObj = mirrorRaw ? JSON.parse(mirrorRaw) : null;
-              const mirrorUpdatedAt = (mirrorObj && typeof mirrorObj.updatedAt === 'number') ? mirrorObj.updatedAt : 0;
+              const mirrorUpdatedAt =
+                mirrorObj && typeof mirrorObj.updatedAt === 'number' ? mirrorObj.updatedAt : 0;
               if (mirrorUpdatedAt > 0 && ssUpdatedAt >= mirrorUpdatedAt) {
                 return ssParsed;
               }
@@ -2986,7 +3431,12 @@ int main() {
       this.saveStatusState = 'failed';
       this.saveStatusError = error;
       this._updateStatusBar();
-      this._emitEvent('save-state', { status: 'failed', state: 'failed', labId: this.labId, error });
+      this._emitEvent('save-state', {
+        status: 'failed',
+        state: 'failed',
+        labId: this.labId,
+        error
+      });
       if (this._persistenceFailureReported) return error;
       this._persistenceFailureReported = true;
       this.logger.warn(
@@ -3002,11 +3452,11 @@ int main() {
       const autoSaveMode = this.configuration
         ? this.configuration.get('files.autoSave', 'afterDelay')
         : 'afterDelay';
-      const flushFiles = Boolean(opts && opts.flushFiles) || (
-        !(opts && opts.flushSnapshotOnly) &&
-        autoSaveMode !== 'off' &&
-        autoSaveMode !== 'onFocusChange'
-      );
+      const flushFiles =
+        Boolean(opts && opts.flushFiles) ||
+        (!(opts && opts.flushSnapshotOnly) &&
+          autoSaveMode !== 'off' &&
+          autoSaveMode !== 'onFocusChange');
       if (flushFiles || !this._savedSnapshot) {
         this._savedSnapshot = { ...(this.files || {}) };
       }
@@ -3064,7 +3514,10 @@ int main() {
       }
       this._buildSavedStateSnapshot({ flushFiles: true });
       const configuredDelay = this.configuration
-        ? Math.max(50, Math.min(30000, Number(this.configuration.get('files.autoSaveDelay', 300)) || 300))
+        ? Math.max(
+            50,
+            Math.min(30000, Number(this.configuration.get('files.autoSaveDelay', 300)) || 300)
+          )
         : 180;
       const effectiveDelay = delayMs >= 0 ? delayMs : configuredDelay;
       if (this._saveDebounceTimer) {
@@ -3107,7 +3560,8 @@ int main() {
     saveActiveFile(opts = {}) {
       const manual = !opts || opts.manual !== false;
       const saveAll = Boolean(opts && opts.all);
-      const targetFile = (!saveAll && this.activeTab !== '__settings__' && this.activeFile) ? this.activeFile : null;
+      const targetFile =
+        !saveAll && this.activeTab !== '__settings__' && this.activeFile ? this.activeFile : null;
       let formatPromise = null;
       if (manual && targetFile) {
         const formatOnSave = this.configuration
@@ -3132,7 +3586,11 @@ int main() {
         const autoSaveMode = this.configuration
           ? this.configuration.get('files.autoSave', 'afterDelay')
           : 'afterDelay';
-        if (saveAll || !targetFile || (autoSaveMode !== 'off' && autoSaveMode !== 'onFocusChange')) {
+        if (
+          saveAll ||
+          !targetFile ||
+          (autoSaveMode !== 'off' && autoSaveMode !== 'onFocusChange')
+        ) {
           this._savedSnapshot = { ...(this.files || {}) };
           this._clearFileDirty();
           this._saveState({ flushFiles: true });
@@ -3148,11 +3606,13 @@ int main() {
       };
       finalizeSave();
       if (formatPromise && typeof formatPromise.then === 'function') {
-        formatPromise.then(() => {
-          if (!this._destroyed) finalizeSave();
-        }).catch((err) => {
-          this.logger.debug('Async formatOnSave completion skipped.', err);
-        });
+        formatPromise
+          .then(() => {
+            if (!this._destroyed) finalizeSave();
+          })
+          .catch((err) => {
+            this.logger.debug('Async formatOnSave completion skipped.', err);
+          });
       }
       if (manual && typeof this._showToast === 'function' && targetFile) {
         this._showToast(`Saved ${targetFile}`);
@@ -3199,109 +3659,152 @@ int main() {
       }
       const forceHydrate = Boolean(opts && opts.force);
       const hasSavedKeys = Boolean(this.savedState && Object.keys(this.savedState).length > 0);
-      const savedUpdatedAt = (hasSavedKeys && typeof this.savedState.updatedAt === 'number' && Number.isFinite(this.savedState.updatedAt))
-        ? this.savedState.updatedAt
-        : 0;
+      const savedUpdatedAt =
+        hasSavedKeys &&
+        typeof this.savedState.updatedAt === 'number' &&
+        Number.isFinite(this.savedState.updatedAt)
+          ? this.savedState.updatedAt
+          : 0;
       const hydrationStartSeq = this._userEditSeq || 0;
       const targetLabId = this.labId;
       try {
         if (!this._idbStorage) {
           this._idbStorage = wsMod.createWorkspaceStorage();
         }
-        const loader = this._idbStorage && typeof this._idbStorage.loadProject === 'function'
-          ? this._idbStorage.loadProject(targetLabId)
-          : (this._idbStorage && typeof this._idbStorage.load === 'function' ? this._idbStorage.load(targetLabId) : null);
+        const loader =
+          this._idbStorage && typeof this._idbStorage.loadProject === 'function'
+            ? this._idbStorage.loadProject(targetLabId)
+            : this._idbStorage && typeof this._idbStorage.load === 'function'
+              ? this._idbStorage.load(targetLabId)
+              : null;
         if (!loader || typeof loader.then !== 'function') return Promise.resolve(false);
-        return Promise.resolve(loader).then((project) => {
-          if (this._destroyed || !project || this.labId !== targetLabId) return false;
-          const hydratedFiles = project.files && typeof project.files === 'object' ? project.files : null;
-          if (!hydratedFiles || Object.keys(hydratedFiles).length === 0) return false;
-          const projUpdatedAt = (typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt))
-            ? project.updatedAt
-            : 0;
-          if (!forceHydrate && hasSavedKeys) {
-            if (projUpdatedAt <= 0 || (savedUpdatedAt > 0 && projUpdatedAt <= savedUpdatedAt)) {
+        return Promise.resolve(loader)
+          .then((project) => {
+            if (this._destroyed || !project || this.labId !== targetLabId) return false;
+            const hydratedFiles =
+              project.files && typeof project.files === 'object' ? project.files : null;
+            if (!hydratedFiles || Object.keys(hydratedFiles).length === 0) return false;
+            const projUpdatedAt =
+              typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
+                ? project.updatedAt
+                : 0;
+            if (!forceHydrate && hasSavedKeys) {
+              if (projUpdatedAt <= 0 || (savedUpdatedAt > 0 && projUpdatedAt <= savedUpdatedAt)) {
+                return false;
+              }
+            }
+            // Never clobber post-mount user or programmatic content edits (T2-F11-06)
+            if (
+              !forceHydrate &&
+              ((this._userEditSeq || 0) !== hydrationStartSeq ||
+                this._saveDebounceTimer ||
+                (this._dirtyFiles && this._dirtyFiles.size > 0))
+            ) {
               return false;
             }
-          }
-          // Never clobber post-mount user or programmatic content edits (T2-F11-06)
-          if (
-            !forceHydrate && (
-              (this._userEditSeq || 0) !== hydrationStartSeq ||
-              this._saveDebounceTimer ||
-              (this._dirtyFiles && this._dirtyFiles.size > 0)
-            )
-          ) {
+            this.files =
+              hasSavedKeys || forceHydrate
+                ? { ...hydratedFiles }
+                : { ...this.files, ...hydratedFiles };
+            this._savedSnapshot = { ...this.files };
+            for (const f of Object.keys(this.files)) {
+              const parts = f.split('/');
+              for (let i = 1; i < parts.length; i++) {
+                this.folders.add(parts.slice(0, i).join('/'));
+              }
+              if (
+                (!hasSavedKeys || forceHydrate) &&
+                !this.openTabs.includes(f) &&
+                this.openTabs.length < 8
+              ) {
+                this.openTabs.push(f);
+              }
+            }
+            if (!this.activeFile && this.openTabs.length > 0) {
+              this.activeFile = this._pickDefaultFile() || this.openTabs[0];
+              if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__')
+                this.activeTab = this.activeFile;
+            }
+            this._syncFilesToShellVfs({ pruneExtraneous: forceHydrate });
+            if (
+              this.shell &&
+              this.shell.vfs &&
+              typeof this.shell.vfs.writeFileSync === 'function'
+            ) {
+              if (project.binaryFiles && typeof project.binaryFiles === 'object') {
+                for (const [relBin, bytes] of Object.entries(project.binaryFiles)) {
+                  if (!relBin || !(bytes instanceof Uint8Array)) continue;
+                  try {
+                    const absBin = '/workspace/' + String(relBin).replace(/^\/+/, '');
+                    const parentBin = absBin.split('/').slice(0, -1).join('/');
+                    if (parentBin && typeof this.shell.vfs.mkdirSync === 'function') {
+                      this.shell.vfs.mkdirSync(parentBin, { recursive: true });
+                    }
+                    this.shell.vfs.writeFileSync(absBin, bytes);
+                  } catch (_err) {
+                    void _err;
+                  }
+                }
+              }
+              if (project.gitFiles && typeof project.gitFiles === 'object') {
+                for (const [relGit, bytes] of Object.entries(project.gitFiles)) {
+                  if (!relGit) continue;
+                  try {
+                    const absGit =
+                      '/workspace/.git/' + String(relGit).replace(/^(?:\.git\/|\/)+/, '');
+                    const parentGit = absGit.split('/').slice(0, -1).join('/');
+                    if (parentGit && typeof this.shell.vfs.mkdirSync === 'function') {
+                      this.shell.vfs.mkdirSync(parentGit, { recursive: true });
+                    }
+                    this.shell.vfs.writeFileSync(
+                      absGit,
+                      bytes instanceof Uint8Array ? bytes : String(bytes)
+                    );
+                  } catch (_err) {
+                    void _err;
+                  }
+                }
+              }
+            }
+            if (
+              project.gitMeta &&
+              typeof project.gitMeta === 'object' &&
+              typeof this._restoreSavedGitState === 'function'
+            ) {
+              this._restoreSavedGitState(project.gitMeta);
+            } else if (
+              project.gitFiles &&
+              root.CodeLabScm &&
+              typeof root.CodeLabScm.hydrateFromIsoGitRepo === 'function' &&
+              this.shell &&
+              this.shell.vfs
+            ) {
+              Promise.resolve(root.CodeLabScm.hydrateFromIsoGitRepo(this.shell.vfs, '/workspace'))
+                .then((hydrated) => {
+                  if (hydrated && !this._destroyed) {
+                    this._gitState = hydrated;
+                    if (this.shell) this.shell.gitState = hydrated;
+                    if (this.activeSidebarView === 'scm') this._renderScmSidebar();
+                    this._updateStatusBar();
+                  }
+                })
+                .catch((_e) => {
+                  void _e;
+                });
+            }
+            this._buildSavedStateSnapshot({ flushFiles: true });
+            this._syncAllModels();
+            this._syncDotCodelabConfig();
+            this._lintAllWorkspaceFiles();
+            this._renderFileLists();
+            this._syncActiveFileToView();
+            this._emitEvent('hydrated', { labId: this.labId, files: Object.keys(hydratedFiles) });
+            return true;
+          })
+          .catch((err) => {
+            this.logger.debug('Async WorkspaceStorage hydration skipped.', err);
             return false;
-          }
-          this.files = (hasSavedKeys || forceHydrate) ? { ...hydratedFiles } : { ...this.files, ...hydratedFiles };
-          this._savedSnapshot = { ...this.files };
-          for (const f of Object.keys(this.files)) {
-            const parts = f.split('/');
-            for (let i = 1; i < parts.length; i++) {
-              this.folders.add(parts.slice(0, i).join('/'));
-            }
-            if ((!hasSavedKeys || forceHydrate) && !this.openTabs.includes(f) && this.openTabs.length < 8) {
-              this.openTabs.push(f);
-            }
-          }
-          if (!this.activeFile && this.openTabs.length > 0) {
-            this.activeFile = this._pickDefaultFile() || this.openTabs[0];
-            if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') this.activeTab = this.activeFile;
-          }
-          this._syncFilesToShellVfs({ pruneExtraneous: forceHydrate });
-          if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
-            if (project.binaryFiles && typeof project.binaryFiles === 'object') {
-              for (const [relBin, bytes] of Object.entries(project.binaryFiles)) {
-                if (!relBin || !(bytes instanceof Uint8Array)) continue;
-                try {
-                  const absBin = '/workspace/' + String(relBin).replace(/^\/+/, '');
-                  const parentBin = absBin.split('/').slice(0, -1).join('/');
-                  if (parentBin && typeof this.shell.vfs.mkdirSync === 'function') {
-                    this.shell.vfs.mkdirSync(parentBin, { recursive: true });
-                  }
-                  this.shell.vfs.writeFileSync(absBin, bytes);
-                } catch (_err) { void _err; }
-              }
-            }
-            if (project.gitFiles && typeof project.gitFiles === 'object') {
-              for (const [relGit, bytes] of Object.entries(project.gitFiles)) {
-                if (!relGit) continue;
-                try {
-                  const absGit = '/workspace/.git/' + String(relGit).replace(/^(?:\.git\/|\/)+/, '');
-                  const parentGit = absGit.split('/').slice(0, -1).join('/');
-                  if (parentGit && typeof this.shell.vfs.mkdirSync === 'function') {
-                    this.shell.vfs.mkdirSync(parentGit, { recursive: true });
-                  }
-                  this.shell.vfs.writeFileSync(absGit, bytes instanceof Uint8Array ? bytes : String(bytes));
-                } catch (_err) { void _err; }
-              }
-            }
-          }
-          if (project.gitMeta && typeof project.gitMeta === 'object' && typeof this._restoreSavedGitState === 'function') {
-            this._restoreSavedGitState(project.gitMeta);
-          } else if (project.gitFiles && root.CodeLabScm && typeof root.CodeLabScm.hydrateFromIsoGitRepo === 'function' && this.shell && this.shell.vfs) {
-            Promise.resolve(root.CodeLabScm.hydrateFromIsoGitRepo(this.shell.vfs, '/workspace')).then((hydrated) => {
-              if (hydrated && !this._destroyed) {
-                this._gitState = hydrated;
-                if (this.shell) this.shell.gitState = hydrated;
-                if (this.activeSidebarView === 'scm') this._renderScmSidebar();
-                this._updateStatusBar();
-              }
-            }).catch((_e) => { void _e; });
-          }
-          this._buildSavedStateSnapshot({ flushFiles: true });
-          this._syncAllModels();
-          this._syncDotCodelabConfig();
-          this._lintAllWorkspaceFiles();
-          this._renderFileLists();
-          this._syncActiveFileToView();
-          this._emitEvent('hydrated', { labId: this.labId, files: Object.keys(hydratedFiles) });
-          return true;
-        }).catch((err) => {
-          this.logger.debug('Async WorkspaceStorage hydration skipped.', err);
-          return false;
-        });
+          });
       } catch (err) {
         this.logger.debug('WorkspaceStorage hydration initialization skipped.', err);
         return Promise.resolve(false);
@@ -3317,15 +3820,15 @@ int main() {
         const autoSaveMode = this.configuration
           ? this.configuration.get('files.autoSave', 'afterDelay')
           : 'afterDelay';
-        const shouldFlushFiles = Boolean(opts && opts.flushFiles) || (
-          !(opts && opts.flushSnapshotOnly) &&
-          autoSaveMode !== 'off' &&
-          autoSaveMode !== 'onFocusChange'
-        );
+        const shouldFlushFiles =
+          Boolean(opts && opts.flushFiles) ||
+          (!(opts && opts.flushSnapshotOnly) &&
+            autoSaveMode !== 'off' &&
+            autoSaveMode !== 'onFocusChange');
         const { state, completedArr } = this._buildSavedStateSnapshot(opts);
         if (!this.persistState || (this.options && this.options.persistState === false)) {
           if (shouldFlushFiles) this._clearFileDirty();
-          this.saveStatusState = (this._dirtyFiles && this._dirtyFiles.size > 0) ? 'dirty' : 'saved';
+          this.saveStatusState = this._dirtyFiles && this._dirtyFiles.size > 0 ? 'dirty' : 'saved';
           this.saveStatusError = null;
           this._updateStatusBar();
           return;
@@ -3333,10 +3836,13 @@ int main() {
         this._emitEvent('save-state', { status: 'saving', state: 'saving', labId: this.labId });
         const serialized = JSON.stringify(state);
         safeStorageSet._lastError = null;
-        const recordErr = (err) => { safeStorageSet._lastError = err; };
-        const savedAt = (typeof state.updatedAt === 'number' && Number.isFinite(state.updatedAt))
-          ? state.updatedAt
-          : Date.now();
+        const recordErr = (err) => {
+          safeStorageSet._lastError = err;
+        };
+        const savedAt =
+          typeof state.updatedAt === 'number' && Number.isFinite(state.updatedAt)
+            ? state.updatedAt
+            : Date.now();
         const hostMirrorSummary = JSON.stringify({
           mode: state.mode,
           lang: state.lang,
@@ -3348,11 +3854,20 @@ int main() {
         const persisted = [
           safeStorageSet(this._storageKey(), serialized, this.logger, recordErr),
           // Sync lightweight step-completion progress & compact metadata with host app sidebar trackers
-          safeStorageSet('codelab_progress_' + this.labId, JSON.stringify(completedArr), this.logger, recordErr),
+          safeStorageSet(
+            'codelab_progress_' + this.labId,
+            JSON.stringify(completedArr),
+            this.logger,
+            recordErr
+          ),
           safeStorageSet('sd_codelab_' + this.labId, hostMirrorSummary, this.logger, recordErr)
         ];
         try {
-          if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.setItem === 'function') {
+          if (
+            typeof sessionStorage !== 'undefined' &&
+            sessionStorage &&
+            typeof sessionStorage.setItem === 'function'
+          ) {
             sessionStorage.setItem(this._sessionStorageKey(), serialized);
           }
         } catch (err) {
@@ -3373,9 +3888,14 @@ int main() {
             if (this.shell && this.shell.vfs && typeof this.shell.vfs.readdirSync === 'function') {
               const collectRawDir = (dirPath, isGitTree) => {
                 let entries = [];
-                try { entries = this.shell.vfs.readdirSync(dirPath) || []; } catch (_e) { void _e; return; }
+                try {
+                  entries = this.shell.vfs.readdirSync(dirPath) || [];
+                } catch (_e) {
+                  void _e;
+                  return;
+                }
                 for (const ent of entries) {
-                  const name = typeof ent === 'string' ? ent : (ent && ent.name ? ent.name : '');
+                  const name = typeof ent === 'string' ? ent : ent && ent.name ? ent.name : '';
                   if (!name || name === '.' || name === '..' || name === 'node_modules') continue;
                   const full = (dirPath === '/' ? '' : dirPath) + '/' + name;
                   if (!isGitTree && name === '.git') {
@@ -3383,7 +3903,11 @@ int main() {
                     continue;
                   }
                   let st = null;
-                  try { st = this.shell.vfs.statSync(full); } catch (_e) { void _e; }
+                  try {
+                    st = this.shell.vfs.statSync(full);
+                  } catch (_e) {
+                    void _e;
+                  }
                   if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
                     collectRawDir(full, isGitTree);
                   } else {
@@ -3391,7 +3915,9 @@ int main() {
                       const rawBuf = this.shell.vfs.readFileSync(full);
                       if (rawBuf instanceof Uint8Array) {
                         if (isGitTree) {
-                          gitFilesSnapshot[full.slice('/workspace/.git/'.length)] = new Uint8Array(rawBuf);
+                          gitFilesSnapshot[full.slice('/workspace/.git/'.length)] = new Uint8Array(
+                            rawBuf
+                          );
                         } else {
                           const rel = full.slice('/workspace/'.length);
                           if (!Object.prototype.hasOwnProperty.call(filesSnapshot, rel)) {
@@ -3399,38 +3925,52 @@ int main() {
                           }
                         }
                       }
-                    } catch (_e) { void _e; }
+                    } catch (_e) {
+                      void _e;
+                    }
                   }
                 }
               };
               collectRawDir('/workspace', false);
             }
-            this._idbSaveChain = Promise.resolve(this._idbSaveChain).then(() => {
-              if (this._idbStorage && typeof this._idbStorage.saveProject === 'function') {
-                return this._idbStorage.saveProject({
-                  id: targetLabId,
-                  name: targetTitle,
-                  files: filesSnapshot,
-                  binaryFiles: Object.keys(binaryFilesSnapshot).length > 0 ? binaryFilesSnapshot : undefined,
-                  gitFiles: Object.keys(gitFilesSnapshot).length > 0 ? gitFilesSnapshot : undefined,
-                  gitMeta: stateSnapshot && stateSnapshot.gitState ? stateSnapshot.gitState : undefined,
-                  updatedAt: savedAt
-                });
-              }
-              if (this._idbStorage && typeof this._idbStorage.save === 'function') {
-                return this._idbStorage.save(targetLabId, stateSnapshot);
-              }
-              return undefined;
-            }).catch((err) => {
-              this.logger.debug('Async WorkspaceStorage save skipped.', err);
-            });
+            this._idbSaveChain = Promise.resolve(this._idbSaveChain)
+              .then(() => {
+                if (this._idbStorage && typeof this._idbStorage.saveProject === 'function') {
+                  return this._idbStorage.saveProject({
+                    id: targetLabId,
+                    name: targetTitle,
+                    files: filesSnapshot,
+                    binaryFiles:
+                      Object.keys(binaryFilesSnapshot).length > 0 ? binaryFilesSnapshot : undefined,
+                    gitFiles:
+                      Object.keys(gitFilesSnapshot).length > 0 ? gitFilesSnapshot : undefined,
+                    gitMeta:
+                      stateSnapshot && stateSnapshot.gitState ? stateSnapshot.gitState : undefined,
+                    updatedAt: savedAt
+                  });
+                }
+                if (this._idbStorage && typeof this._idbStorage.save === 'function') {
+                  return this._idbStorage.save(targetLabId, stateSnapshot);
+                }
+                return undefined;
+              })
+              .catch((err) => {
+                this.logger.debug('Async WorkspaceStorage save skipped.', err);
+              });
           } catch (err) {
             this.logger.debug('WorkspaceStorage initialization skipped.', err);
           }
         }
         if (!persisted.includes(false)) {
           const fileCount = Object.keys(this._savedSnapshot || this.files || {}).length;
-          if (fileCount > 0 || this._isBlankBase || Boolean(this.repo) || (this.labId && (String(this.labId).startsWith('workspace-') || String(this.labId).startsWith('blank-')))) {
+          if (
+            fileCount > 0 ||
+            this._isBlankBase ||
+            Boolean(this.repo) ||
+            (this.labId &&
+              (String(this.labId).startsWith('workspace-') ||
+                String(this.labId).startsWith('blank-')))
+          ) {
             this._registerWorkspaceMetaInStorage({ updatedAt: savedAt, fileCount });
           }
         }
@@ -3440,10 +3980,14 @@ int main() {
           if (shouldFlushFiles) {
             this._clearFileDirty();
           }
-          this.saveStatusState = (this._dirtyFiles && this._dirtyFiles.size > 0) ? 'dirty' : 'saved';
+          this.saveStatusState = this._dirtyFiles && this._dirtyFiles.size > 0 ? 'dirty' : 'saved';
           this.saveStatusError = null;
           this._updateStatusBar();
-          this._emitEvent('save-state', { status: this.saveStatusState, state: this.saveStatusState, labId: this.labId });
+          this._emitEvent('save-state', {
+            status: this.saveStatusState,
+            state: this.saveStatusState,
+            labId: this.labId
+          });
         }
       } catch (err) {
         this.logger.error(
@@ -3456,11 +4000,34 @@ int main() {
 
     _detectPackages() {
       const builtins = new Set([
-        'assert', 'assert/strict', 'buffer', 'child_process', 'crypto', 'dns',
-        'events', 'fs', 'fs/promises', 'http', 'https', 'net', 'os', 'path',
-        'perf_hooks', 'process', 'querystring', 'stream', 'string_decoder',
-        'test', 'timers', 'timers/promises', 'url', 'util', 'zlib',
-        'bun', 'bun:test', 'bun:sqlite'
+        'assert',
+        'assert/strict',
+        'buffer',
+        'child_process',
+        'crypto',
+        'dns',
+        'events',
+        'fs',
+        'fs/promises',
+        'http',
+        'https',
+        'net',
+        'os',
+        'path',
+        'perf_hooks',
+        'process',
+        'querystring',
+        'stream',
+        'string_decoder',
+        'test',
+        'timers',
+        'timers/promises',
+        'url',
+        'util',
+        'zlib',
+        'bun',
+        'bun:test',
+        'bun:sqlite'
       ]);
       const npmSet = new Set();
       const builtinSet = new Set();
@@ -3471,7 +4038,11 @@ int main() {
           const parsed = JSON.parse(this.files['package.json']);
           pkgJsonDeps = { ...(parsed.dependencies || {}), ...(parsed.devDependencies || {}) };
           for (const [dep, ver] of Object.entries(pkgJsonDeps)) {
-            npmSet.add(ver && ver !== '*' && ver !== 'latest' ? `${dep}@${String(ver).replace(/^[\^~]/, '')}` : dep);
+            npmSet.add(
+              ver && ver !== '*' && ver !== 'latest'
+                ? `${dep}@${String(ver).replace(/^[\^~]/, '')}`
+                : dep
+            );
           }
         } catch (err) {
           this.logger.debug('Malformed package.json while detecting dependencies.', err);
@@ -3495,7 +4066,10 @@ int main() {
             } else if (spec === 'bun') {
               builtinSet.add('bun');
             } else {
-              const bare = spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+              const bare = spec
+                .split('/')
+                .slice(0, spec.startsWith('@') ? 2 : 1)
+                .join('/');
               if (builtins.has(spec) || builtins.has(bare)) {
                 builtinSet.add(`node:${spec}`);
               } else {
@@ -3532,21 +4106,25 @@ int main() {
       const probsTextEl = this.container.querySelector('#cl-status-problems-text');
 
       if (dotEl) {
-        dotEl.className = 'codelab-statusbar__dot' +
-          (this.runtimeStatusState === 'running' || this.runtimeStatusState === 'fetching' ? ' is-running' :
-           this.runtimeStatusState === 'error' ? ' is-error' : '');
+        dotEl.className =
+          'codelab-statusbar__dot' +
+          (this.runtimeStatusState === 'running' || this.runtimeStatusState === 'fetching'
+            ? ' is-running'
+            : this.runtimeStatusState === 'error'
+              ? ' is-error'
+              : '');
       }
       if (textEl) textEl.textContent = this.runtimeStatusText;
       if (fileEl) {
-        fileEl.textContent = this.activeTab === '__settings__'
-          ? 'Settings'
-          : (this.activeFile || 'workspace');
+        fileEl.textContent =
+          this.activeTab === '__settings__' ? 'Settings' : this.activeFile || 'workspace';
       }
       if (scmTextEl) {
-        const gs = typeof this._getGitState === 'function' ? this._getGitState() : (this.shell && this.shell.gitState);
-        const gitBranch = gs && gs.initialized
-          ? (gs.branch || 'main')
-          : 'git';
+        const gs =
+          typeof this._getGitState === 'function'
+            ? this._getGitState()
+            : this.shell && this.shell.gitState;
+        const gitBranch = gs && gs.initialized ? gs.branch || 'main' : 'git';
         scmTextEl.textContent = gitBranch;
       }
       if (typeof this._updateScmActivityBadge === 'function') {
@@ -3564,17 +4142,21 @@ int main() {
             else if (p) infos++;
           }
         }
-        probsTextEl.textContent = infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
+        probsTextEl.textContent =
+          infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
       }
-      const hasDirty = Boolean((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty');
+      const hasDirty = Boolean(
+        (this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty'
+      );
       if (saveEl) {
         if (this.saveStatusState === 'failed') {
           saveEl.style.display = 'inline-flex';
           saveEl.className = 'codelab-statusbar__item codelab-statusbar__save is-failed';
           saveEl.textContent = '⚠ Save failed (session-only)';
-          const reason = this.saveStatusError && this.saveStatusError.message
-            ? this.saveStatusError.message
-            : 'localStorage is unavailable or quota exceeded';
+          const reason =
+            this.saveStatusError && this.saveStatusError.message
+              ? this.saveStatusError.message
+              : 'localStorage is unavailable or quota exceeded';
           saveEl.setAttribute('title', `State is stored in memory only: ${reason}`);
           saveEl.setAttribute('data-save-state', 'failed');
         } else if (hasDirty) {
@@ -3592,9 +4174,10 @@ int main() {
         }
       }
       if (durEl) {
-        const ms = (typeof this.lastDurationMs === 'number' && !Number.isNaN(this.lastDurationMs))
-          ? this.lastDurationMs
-          : this.lastRunDurationMs;
+        const ms =
+          typeof this.lastDurationMs === 'number' && !Number.isNaN(this.lastDurationMs)
+            ? this.lastDurationMs
+            : this.lastRunDurationMs;
         if (typeof ms === 'number' && !Number.isNaN(ms)) {
           durEl.style.display = 'inline-flex';
           durEl.textContent = `⚡ ${ms.toFixed(1)}ms`;
@@ -3603,7 +4186,13 @@ int main() {
         }
       }
       if (curEl) {
-        const showCursor = Boolean(this.activeFile && this.openTabs && this.openTabs.length > 0 && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__');
+        const showCursor = Boolean(
+          this.activeFile &&
+          this.openTabs &&
+          this.openTabs.length > 0 &&
+          this.activeTab !== '__settings__' &&
+          this.activeTab !== '__welcome__'
+        );
         curEl.style.display = showCursor ? 'inline-flex' : 'none';
         if (showCursor && this.cursorPos) {
           curEl.textContent = `Ln ${this.cursorPos.lineNumber || 1}, Col ${this.cursorPos.column || 1}`;
@@ -3624,16 +4213,22 @@ int main() {
           langEl.textContent = this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18';
         } else if (this.lang === 'sh') {
           langEl.textContent = 'Shell Script';
-        } else if (!this.hasGuidedLab && this.activeFile && _wbComponents && typeof _wbComponents.getLanguageDisplayLabel === 'function') {
+        } else if (
+          !this.hasGuidedLab &&
+          this.activeFile &&
+          _wbComponents &&
+          typeof _wbComponents.getLanguageDisplayLabel === 'function'
+        ) {
           langEl.textContent = _wbComponents.getLanguageDisplayLabel(this.activeFile, this.lang);
         } else {
-          langEl.textContent = this.lang === 'cpp'
-            ? 'C++20 (Clang/WASI)'
-            : this.lang === 'py'
-              ? 'Python 3.12 (CPython WASI)'
-              : this.lang === 'ts'
-                ? 'TypeScript 5.x'
-                : 'JavaScript (CJS/ESM)';
+          langEl.textContent =
+            this.lang === 'cpp'
+              ? 'C++20 (Clang/WASI)'
+              : this.lang === 'py'
+                ? 'Python 3.12 (CPython WASI)'
+                : this.lang === 'ts'
+                  ? 'TypeScript 5.x'
+                  : 'JavaScript (CJS/ESM)';
         }
       }
       if (typeof this._updateScmActivityBadge === 'function') {
@@ -3668,13 +4263,22 @@ int main() {
 
     _isLinuxTerminalActive() {
       const linux = this.linux;
-      return Boolean(linux && linux.status !== 'unsupported' && linux.status !== 'error' && linux.status !== 'disposed');
+      return Boolean(
+        linux &&
+        linux.status !== 'unsupported' &&
+        linux.status !== 'error' &&
+        linux.status !== 'disposed'
+      );
     }
 
     _onLinuxStatus(status) {
       if (status === 'unsupported' || status === 'error' || status === 'disposed') {
         if (typeof this._linuxActivityUnsub === 'function') {
-          try { this._linuxActivityUnsub(); } catch (_e) { void _e; }
+          try {
+            this._linuxActivityUnsub();
+          } catch (_e) {
+            void _e;
+          }
           this._linuxActivityUnsub = null;
         }
         this._detachLinuxTerminals(status !== 'disposed');
@@ -3700,7 +4304,10 @@ int main() {
         }
       }
       if (this.lang === 'sh' && status === 'ready') {
-        this._setRuntimeStatus('ready', `Ready · ${this.linux ? this.linux.options.distroName : 'Linux'}`);
+        this._setRuntimeStatus(
+          'ready',
+          `Ready · ${this.linux ? this.linux.options.distroName : 'Linux'}`
+        );
       }
       this._updateLinuxStatusItem();
     }
@@ -3711,10 +4318,16 @@ int main() {
         if (!eng || !eng._linuxPtyId) continue;
         const id = eng._linuxPtyId;
         eng._linuxPtyId = null;
-        if (this.linux) this.linux.detachTerminal(id).catch((err) => this.logger.debug('linux detach failed', err));
+        if (this.linux)
+          this.linux
+            .detachTerminal(id)
+            .catch((err) => this.logger.debug('linux detach failed', err));
         if (typeof eng.setMode === 'function') eng.setMode('line');
         if (showFallbackNotice) {
-          eng.writeln(`[linux] ${this.linux ? this.linux.label : 'Linux unavailable'}: using the simulated shell.`, 'system');
+          eng.writeln(
+            `[linux] ${this.linux ? this.linux.label : 'Linux unavailable'}: using the simulated shell.`,
+            'system'
+          );
         }
       }
     }
@@ -3725,7 +4338,11 @@ int main() {
     }
 
     async _linuxPullWorkspace() {
-      if (!this.linux || this.linux.status !== 'ready' || typeof this.linux.pullWorkspaceFiles !== 'function') {
+      if (
+        !this.linux ||
+        this.linux.status !== 'ready' ||
+        typeof this.linux.pullWorkspaceFiles !== 'function'
+      ) {
         return false;
       }
       if (this._linuxPullInFlight) {
@@ -3745,10 +4362,18 @@ int main() {
           if (!this.folders.has(folder)) {
             this.folders.add(folder);
             if (this.shell && this.shell.vfs && typeof this.shell.vfs.mkdirSync === 'function') {
-              try { this.shell.vfs.mkdirSync('/workspace/' + folder, { recursive: true }); } catch (_e) { void _e; }
+              try {
+                this.shell.vfs.mkdirSync('/workspace/' + folder, { recursive: true });
+              } catch (_e) {
+                void _e;
+              }
             }
             if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
-              try { this.kernel.fs.mkdir('/workspace/' + folder); } catch (_e) { void _e; }
+              try {
+                this.kernel.fs.mkdir('/workspace/' + folder);
+              } catch (_e) {
+                void _e;
+              }
             }
             changed = true;
           }
@@ -3758,11 +4383,23 @@ int main() {
           if (this.files[rel] === undefined || this.files[rel] !== content) {
             this.files[rel] = content;
             if (this._savedSnapshot) this._savedSnapshot[rel] = content;
-            if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
-              try { this.shell.vfs.writeFileSync('/workspace/' + rel, content); } catch (_e) { void _e; }
+            if (
+              this.shell &&
+              this.shell.vfs &&
+              typeof this.shell.vfs.writeFileSync === 'function'
+            ) {
+              try {
+                this.shell.vfs.writeFileSync('/workspace/' + rel, content);
+              } catch (_e) {
+                void _e;
+              }
             }
             if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
-              try { this.kernel.fs.writeFile('/workspace/' + rel, content); } catch (_e) { void _e; }
+              try {
+                this.kernel.fs.writeFile('/workspace/' + rel, content);
+              } catch (_e) {
+                void _e;
+              }
             }
             const parts = rel.split('/');
             let cur = '';
@@ -3787,10 +4424,18 @@ int main() {
             if (this._dirtyFiles) this._dirtyFiles.delete(rel);
             if (this._savedSnapshot) delete this._savedSnapshot[rel];
             if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
-              try { this.shell.vfs.rmSync('/workspace/' + rel, { force: true }); } catch (_e) { void _e; }
+              try {
+                this.shell.vfs.rmSync('/workspace/' + rel, { force: true });
+              } catch (_e) {
+                void _e;
+              }
             }
             if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
-              try { this.kernel.fs.deleteFile('/workspace/' + rel); } catch (_e) { void _e; }
+              try {
+                this.kernel.fs.deleteFile('/workspace/' + rel);
+              } catch (_e) {
+                void _e;
+              }
             }
             this._clearDiagnosticsForPath(rel, false);
             const model = this.models.get(rel);
@@ -3814,14 +4459,25 @@ int main() {
 
         const remainingFiles = Object.keys(this.files);
         for (const existingFolder of Array.from(this.folders)) {
-          const hasDescendantFile = remainingFiles.some(f => f.startsWith(existingFolder + '/'));
+          const hasDescendantFile = remainingFiles.some((f) => f.startsWith(existingFolder + '/'));
           if (!pulledFolders.has(existingFolder) && !hasDescendantFile) {
             this.folders.delete(existingFolder);
             if (this.shell && this.shell.vfs && typeof this.shell.vfs.rmSync === 'function') {
-              try { this.shell.vfs.rmSync('/workspace/' + existingFolder, { recursive: true, force: true }); } catch (_e) { void _e; }
+              try {
+                this.shell.vfs.rmSync('/workspace/' + existingFolder, {
+                  recursive: true,
+                  force: true
+                });
+              } catch (_e) {
+                void _e;
+              }
             }
             if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
-              try { this.kernel.fs.deleteFile('/workspace/' + existingFolder, { recursive: true }); } catch (_e) { void _e; }
+              try {
+                this.kernel.fs.deleteFile('/workspace/' + existingFolder, { recursive: true });
+              } catch (_e) {
+                void _e;
+              }
             }
             changed = true;
           }
@@ -3850,7 +4506,9 @@ int main() {
     }
 
     async refreshExplorer() {
-      const btn = this.container ? this.container.querySelector('[data-cl-action="refresh-explorer"]') : null;
+      const btn = this.container
+        ? this.container.querySelector('[data-cl-action="refresh-explorer"]')
+        : null;
       if (btn) btn.classList.add('is-spinning');
       try {
         if (this.linux && this.linux.status === 'ready') {
@@ -3896,7 +4554,12 @@ int main() {
     }
 
     _getBaseFilesForModeAndLang(mode, lang) {
-      if (this._hasExplicitFilesProp && !this.hasGuidedLab && this.referenceFiles && Object.keys(this.referenceFiles).length > 0) {
+      if (
+        this._hasExplicitFilesProp &&
+        !this.hasGuidedLab &&
+        this.referenceFiles &&
+        Object.keys(this.referenceFiles).length > 0
+      ) {
         return { ...this.referenceFiles };
       }
       const baseJsSolution = { ...this.referenceFiles };
@@ -3906,14 +4569,12 @@ int main() {
       };
       if (
         mode === 'guided' &&
-        (
-          this.guidedConfig?.starterFiles ||
+        (this.guidedConfig?.starterFiles ||
           this.guidedConfig?.tsStarterFiles ||
           this.guidedConfig?.cppStarterFiles ||
           this.guidedConfig?.pyStarterFiles ||
           this.guidedConfig?.sqlStarterFiles ||
-          this.guidedConfig?.shStarterFiles
-        )
+          this.guidedConfig?.shStarterFiles)
       ) {
         return mapFilesToLanguage(
           baseJsStarter,
@@ -3940,7 +4601,13 @@ int main() {
       const key = `${this.mode}:${this.lang}`;
       const saved = this.savedState.customFiles?.[key];
       const base = this._getBaseFilesForModeAndLang(this.mode, this.lang);
-      if (this.savedState && this.savedState.hasSnapshot && this.savedState.hasSnapshot[key] && saved && typeof saved === 'object') {
+      if (
+        this.savedState &&
+        this.savedState.hasSnapshot &&
+        this.savedState.hasSnapshot[key] &&
+        saved &&
+        typeof saved === 'object'
+      ) {
         return { ...saved };
       }
       if (saved && Object.keys(saved).length > 0) {
@@ -3952,7 +4619,7 @@ int main() {
     _isSingleFileSqlMode() {
       if (this.lang !== 'sql' || this._forceShowExplorer) return false;
       const codeFiles = Object.keys(this.files || {}).filter(
-        f => !f.startsWith('.codelab/') && !/^readme\.md$/i.test(f)
+        (f) => !f.startsWith('.codelab/') && !/^readme\.md$/i.test(f)
       );
       return codeFiles.length <= 1;
     }
@@ -3969,8 +4636,14 @@ int main() {
         if (this.files['solution.sql']) return 'solution.sql';
         if (this.files['main.sql']) return 'main.sql';
         if (this.files['schema.sql']) return 'schema.sql';
-        const sqlImpl = names.find(f => /\.sql$/i.test(f) && !/test/i.test(f));
-        return sqlImpl || names.find(f => /\.sql$/i.test(f)) || names.find(f => !f.endsWith('.md') && !f.startsWith('.codelab/')) || names[0] || '';
+        const sqlImpl = names.find((f) => /\.sql$/i.test(f) && !/test/i.test(f));
+        return (
+          sqlImpl ||
+          names.find((f) => /\.sql$/i.test(f)) ||
+          names.find((f) => !f.endsWith('.md') && !f.startsWith('.codelab/')) ||
+          names[0] ||
+          ''
+        );
       }
       if (this.lang === 'py') {
         if (this.guidedConfig?.mainFile) {
@@ -3980,11 +4653,10 @@ int main() {
         if (this.files['main.py']) return 'main.py';
         if (this.files['solution.py']) return 'solution.py';
         if (this.files['app.py']) return 'app.py';
-        const pyImpl = names.find(f =>
-          /\.py$/i.test(f) &&
-          !/(^|\/)(demo|test.*|.*_test)\.py$/i.test(f)
+        const pyImpl = names.find(
+          (f) => /\.py$/i.test(f) && !/(^|\/)(demo|test.*|.*_test)\.py$/i.test(f)
         );
-        return pyImpl || names.find(f => !f.endsWith('.md')) || names[0] || '';
+        return pyImpl || names.find((f) => !f.endsWith('.md')) || names[0] || '';
       }
       if (this.lang === 'cpp') {
         if (this.guidedConfig?.mainFile) {
@@ -3995,28 +4667,29 @@ int main() {
         }
         if (this.files['solution.hpp']) return 'solution.hpp';
         if (this.files['main.cpp']) return 'main.cpp';
-        const cppImpl = names.find(f =>
-          /\.(cpp|cc|cxx|hpp|h)$/i.test(f) &&
-          !/(^|\/)(demo|test)\.(cpp|cc|cxx)$/i.test(f)
+        const cppImpl = names.find(
+          (f) => /\.(cpp|cc|cxx|hpp|h)$/i.test(f) && !/(^|\/)(demo|test)\.(cpp|cc|cxx)$/i.test(f)
         );
-        return cppImpl || names.find(f => !f.endsWith('.md')) || names[0] || '';
+        return cppImpl || names.find((f) => !f.endsWith('.md')) || names[0] || '';
       }
       const ext = this.lang === 'ts' ? '.ts' : '.js';
       if (this.guidedConfig?.mainFile) {
-        const mainCandidate = this.lang === 'ts'
-          ? this.guidedConfig.mainFile.replace(/\.js$/, '.ts')
-          : this.guidedConfig.mainFile;
+        const mainCandidate =
+          this.lang === 'ts'
+            ? this.guidedConfig.mainFile.replace(/\.js$/, '.ts')
+            : this.guidedConfig.mainFile;
         if (this.files[mainCandidate]) return mainCandidate;
       }
-      const implFile = names.find(f =>
-        f.endsWith(ext) &&
-        !/(^|\/)(demo|test)\.(js|ts)$/i.test(f)
+      const implFile = names.find(
+        (f) => f.endsWith(ext) && !/(^|\/)(demo|test)\.(js|ts)$/i.test(f)
       );
-      return implFile || names.find(f => !f.endsWith('.md')) || names[0] || '';
+      return implFile || names.find((f) => !f.endsWith('.md')) || names[0] || '';
     }
 
     _pickPrimaryCloneFile(filePaths) {
-      const list = Array.isArray(filePaths) ? filePaths.filter(Boolean) : Object.keys(this.files || {});
+      const list = Array.isArray(filePaths)
+        ? filePaths.filter(Boolean)
+        : Object.keys(this.files || {});
       if (list.length === 0) return '';
       const priority = [
         /^readme\.md$/i,
@@ -4025,13 +4698,13 @@ int main() {
         /^index\.(ts|tsx|js|jsx|html)$/i,
         /^main\.(ts|js|py|cpp|sql)$/i,
         /^app\.(ts|tsx|js|jsx|py)$/i,
-        /^package\.json$/i,
+        /^package\.json$/i
       ];
       for (const re of priority) {
-        const hit = list.find(p => re.test(p));
+        const hit = list.find((p) => re.test(p));
         if (hit) return hit;
       }
-      return list.find(p => !p.startsWith('.')) || list[0] || '';
+      return list.find((p) => !p.startsWith('.')) || list[0] || '';
     }
 
     _findEntryFile(kind) {
@@ -4044,19 +4717,21 @@ int main() {
             if (this.files[this.explicitTestEntry]) return this.explicitTestEntry;
           }
           if (this.files['test.sql']) return 'test.sql';
-          return names.find(f => /(^|\/)(test.*|.*_test)\.sql$/i.test(f)) || null;
+          return names.find((f) => /(^|\/)(test.*|.*_test)\.sql$/i.test(f)) || null;
         }
         if (this.explicitEntry) {
           const sqlEntry = this.explicitEntry.replace(/\.(js|ts|cpp|py)$/, '.sql');
           if (this.files[sqlEntry]) return sqlEntry;
           if (this.files[this.explicitEntry]) return this.explicitEntry;
         }
-        return (this.activeFile && /\.sql$/i.test(this.activeFile) ? this.activeFile : null) ||
+        return (
+          (this.activeFile && /\.sql$/i.test(this.activeFile) ? this.activeFile : null) ||
           (this.files['query.sql'] ? 'query.sql' : null) ||
           (this.files['solution.sql'] ? 'solution.sql' : null) ||
           (this.files['main.sql'] ? 'main.sql' : null) ||
-          names.find(f => /\.sql$/i.test(f)) ||
-          null;
+          names.find((f) => /\.sql$/i.test(f)) ||
+          null
+        );
       }
       if (this.lang === 'py') {
         if (kind === 'test') {
@@ -4067,7 +4742,7 @@ int main() {
           }
           if (this.files['test.py']) return 'test.py';
           if (this.files['test_main.py']) return 'test_main.py';
-          return names.find(f => /(^|\/)(test.*|.*_test)\.py$/i.test(f)) || null;
+          return names.find((f) => /(^|\/)(test.*|.*_test)\.py$/i.test(f)) || null;
         }
         if (this.explicitEntry) {
           const pyEntry = this.explicitEntry.replace(/\.(js|ts|cpp)$/, '.py');
@@ -4077,9 +4752,11 @@ int main() {
         if (this.files['main.py']) return 'main.py';
         if (this.files['demo.py']) return 'demo.py';
         if (this.files['app.py']) return 'app.py';
-        return names.find(f => /(^|\/)(main|demo|app)\.py$/i.test(f)) ||
-          names.find(f => /\.py$/i.test(f) && !/(^|\/)(test.*|.*_test)\.py$/i.test(f)) ||
-          null;
+        return (
+          names.find((f) => /(^|\/)(main|demo|app)\.py$/i.test(f)) ||
+          names.find((f) => /\.py$/i.test(f) && !/(^|\/)(test.*|.*_test)\.py$/i.test(f)) ||
+          null
+        );
       }
       if (this.lang === 'cpp') {
         if (kind === 'test') {
@@ -4089,7 +4766,7 @@ int main() {
             if (this.files[this.explicitTestEntry]) return this.explicitTestEntry;
           }
           if (this.files['test.cpp']) return 'test.cpp';
-          return names.find(f => /(^|\/)test\.(cpp|cc|cxx)$/i.test(f)) || null;
+          return names.find((f) => /(^|\/)test\.(cpp|cc|cxx)$/i.test(f)) || null;
         }
         if (this.explicitEntry) {
           const cppEntry = this.explicitEntry.replace(/\.(js|ts)$/, '.cpp');
@@ -4098,36 +4775,59 @@ int main() {
         }
         if (this.files['main.cpp']) return 'main.cpp';
         if (this.files['demo.cpp']) return 'demo.cpp';
-        return names.find(f => /(^|\/)(main|demo)\.(cpp|cc|cxx)$/i.test(f)) ||
-          names.find(f => /\.(cpp|cc|cxx)$/i.test(f) && !/(^|\/)test\.(cpp|cc|cxx)$/i.test(f)) ||
-          null;
+        return (
+          names.find((f) => /(^|\/)(main|demo)\.(cpp|cc|cxx)$/i.test(f)) ||
+          names.find((f) => /\.(cpp|cc|cxx)$/i.test(f) && !/(^|\/)test\.(cpp|cc|cxx)$/i.test(f)) ||
+          null
+        );
       }
       if (kind === 'test' && this.explicitTestEntry) {
-        const candidate = this.lang === 'ts' ? this.explicitTestEntry.replace(/\.js$/, '.ts') : this.explicitTestEntry;
+        const candidate =
+          this.lang === 'ts'
+            ? this.explicitTestEntry.replace(/\.js$/, '.ts')
+            : this.explicitTestEntry;
         if (this.files[candidate]) return candidate;
         if (this.files[this.explicitTestEntry]) return this.explicitTestEntry;
       }
       if (kind === 'demo' && this.explicitEntry) {
-        const candidate = this.lang === 'ts' ? this.explicitEntry.replace(/\.js$/, '.ts') : this.explicitEntry;
+        const candidate =
+          this.lang === 'ts' ? this.explicitEntry.replace(/\.js$/, '.ts') : this.explicitEntry;
         if (this.files[candidate]) return candidate;
         if (this.files[this.explicitEntry]) return this.explicitEntry;
       }
-      const pattern = kind === 'test' ? /(^|\/)test\.(js|ts|cpp|cc|cxx|py)$/i : /(^|\/)(demo|main)\.(js|ts|cpp|cc|cxx|py)$/i;
-      const found = names.find(f => pattern.test(f));
+      const pattern =
+        kind === 'test'
+          ? /(^|\/)test\.(js|ts|cpp|cc|cxx|py)$/i
+          : /(^|\/)(demo|main)\.(js|ts|cpp|cc|cxx|py)$/i;
+      const found = names.find((f) => pattern.test(f));
       if (found) return found;
       if (kind === 'demo') {
-        const isConfigOrTest = f => /(^|\/)(test|.*\.(?:test|spec|config|d))\.(js|ts|mjs|cjs|cpp|cc|cxx|py)$/i.test(f) || /(^|\/)\.[^/]+$/i.test(f);
+        const isConfigOrTest = (f) =>
+          /(^|\/)(test|.*\.(?:test|spec|config|d))\.(js|ts|mjs|cjs|cpp|cc|cxx|py)$/i.test(f) ||
+          /(^|\/)\.[^/]+$/i.test(f);
         const hasHtmlEntry = Boolean(this.files['index.html'] || this.files['public/index.html']);
         if (hasHtmlEntry) {
-          return names.find(f => /(^|\/)(server|app|demo)\.(js|ts)$/i.test(f) && !/^src\//i.test(f)) || null;
+          return (
+            names.find((f) => /(^|\/)(server|app|demo)\.(js|ts)$/i.test(f) && !/^src\//i.test(f)) ||
+            null
+          );
         }
-        return names.find(f => /\.(js|ts|cpp|cc|cxx|py)$/i.test(f) && !isConfigOrTest(f)) || null;
+        return names.find((f) => /\.(js|ts|cpp|cc|cxx|py)$/i.test(f) && !isConfigOrTest(f)) || null;
       }
       return null;
     }
 
     _orderedFileNames() {
-      const rank = f => (/readme/i.test(f) ? 3 : /package\.json$/i.test(f) ? 2.5 : /(^|\/)demo\./i.test(f) ? 1 : /(^|\/)test\./i.test(f) ? 2 : 0);
+      const rank = (f) =>
+        /readme/i.test(f)
+          ? 3
+          : /package\.json$/i.test(f)
+            ? 2.5
+            : /(^|\/)demo\./i.test(f)
+              ? 1
+              : /(^|\/)test\./i.test(f)
+                ? 2
+                : 0;
       return Object.keys(this.files).sort((a, b) => rank(a) - rank(b));
     }
 
@@ -4143,16 +4843,21 @@ int main() {
           ? 'Send Ctrl+C — interrupt the running command'
           : 'Send Ctrl+C — interrupt or cancel current input';
       }
-      this.container.querySelectorAll('[data-cl-action="run-code"], [data-cl-action="run-entry"], [data-cl-action="run-active-file"], [data-cl-action="run-demo"], [data-cl-action="run-tests"], [data-cl-action="verify-step"]').forEach(btn => {
-        btn.disabled = this.isRunning;
-      });
+      this.container
+        .querySelectorAll(
+          '[data-cl-action="run-code"], [data-cl-action="run-entry"], [data-cl-action="run-active-file"], [data-cl-action="run-demo"], [data-cl-action="run-tests"], [data-cl-action="verify-step"]'
+        )
+        .forEach((btn) => {
+          btn.disabled = this.isRunning;
+        });
       if (this._xtermEngines instanceof Map && Array.isArray(this._terminalSessions)) {
         for (const sess of this._terminalSessions) {
           const eng = this._xtermEngines.get(sess.id);
           if (eng && typeof eng.setBusy === 'function') {
-            const sessBusy = sess.id === this._activeTerminalSessionId
-              ? Boolean(sess.isRunning || this.isRunning)
-              : Boolean(sess.isRunning);
+            const sessBusy =
+              sess.id === this._activeTerminalSessionId
+                ? Boolean(sess.isRunning || this.isRunning)
+                : Boolean(sess.isRunning);
             eng.setBusy(sessBusy);
           }
         }
@@ -4163,13 +4868,25 @@ int main() {
     _hasWebContent() {
       if (this.showWebPreviewOption === true) return true;
       if (!this.files) return false;
-      if (this.files['index.html'] || this.files['src/index.html'] || this.files['public/index.html']) return true;
-      if (this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0) return true;
+      if (
+        this.files['index.html'] ||
+        this.files['src/index.html'] ||
+        this.files['public/index.html']
+      )
+        return true;
+      if (
+        this.portTable &&
+        typeof this.portTable.listServers === 'function' &&
+        this.portTable.listServers().length > 0
+      )
+        return true;
       return false;
     }
 
     _renderLanguageSwitcherHtml() {
-      const isGuided = Boolean(this.hasGuidedLab || (Array.isArray(this.steps) && this.steps.length > 0));
+      const isGuided = Boolean(
+        this.hasGuidedLab || (Array.isArray(this.steps) && this.steps.length > 0)
+      );
       if (!isGuided && !(this.options && this.options.showLanguageSelector)) {
         return '';
       }
@@ -4183,7 +4900,10 @@ int main() {
       const showTs = Boolean(
         !this.enabledLanguages ||
         this.enabledLanguages.has('ts') ||
-        (!this.enabledLanguages.has('cpp') && !this.enabledLanguages.has('py') && !this.enabledLanguages.has('sql') && !this.enabledLanguages.has('sh'))
+        (!this.enabledLanguages.has('cpp') &&
+          !this.enabledLanguages.has('py') &&
+          !this.enabledLanguages.has('sql') &&
+          !this.enabledLanguages.has('sh'))
       );
       const showCpp = Boolean(this.enabledLanguages && this.enabledLanguages.has('cpp'));
       const showPy = Boolean(this.enabledLanguages && this.enabledLanguages.has('py'));
@@ -4254,41 +4974,50 @@ int main() {
       if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
         const allDiag = this._diagnosticsStore.getAll();
         problemsCount = allDiag.length;
-        hasProblemErrors = allDiag.some(d => d && d.severity === 'error');
+        hasProblemErrors = allDiag.some((d) => d && d.severity === 'error');
       }
 
       const appendDrawerTabHtml = (parent, pos, htmlSnippet) => {
         if (parent && typeof parent.insertAdjacentHTML === 'function') {
           parent.insertAdjacentHTML(pos, htmlSnippet);
         } else if (parent && typeof parent.innerHTML === 'string') {
-          parent.innerHTML = pos === 'afterbegin' ? (htmlSnippet + parent.innerHTML) : (parent.innerHTML + htmlSnippet);
+          parent.innerHTML =
+            pos === 'afterbegin' ? htmlSnippet + parent.innerHTML : parent.innerHTML + htmlSnippet;
         }
       };
 
       let sqlTab = drawerTabs.querySelector('[data-cl-drawertab="sql-results"]');
       if (!sqlTab && showSqlTab) {
-        appendDrawerTabHtml(drawerTabs, 'afterbegin', `
+        appendDrawerTabHtml(
+          drawerTabs,
+          'afterbegin',
+          `
           <button type="button" role="tab" aria-selected="${this.drawerTab === 'sql-results'}" class="codelab-drawer__tab ${this.drawerTab === 'sql-results' ? 'active' : ''}" data-cl-drawertab="sql-results" title="SQL Query Results &amp; EXPLAIN Plan">
             ${CL_ICONS.database}
             <span>Query Results</span>
           </button>
-        `);
+        `
+        );
       } else if (sqlTab && sqlTab.style) {
         sqlTab.style.display = showSqlTab ? 'inline-flex' : 'none';
       }
 
       let probTab = drawerTabs.querySelector('[data-cl-drawertab="problems"]');
-      const probBadgeClass = problemsCount > 0 ? (hasProblemErrors ? 'has-errors' : 'has-warnings') : '';
+      const probBadgeClass =
+        problemsCount > 0 ? (hasProblemErrors ? 'has-errors' : 'has-warnings') : '';
       if (!probTab) {
         const termTab = drawerTabs.querySelector('[data-cl-drawertab="terminal"]');
         if (termTab && typeof termTab.insertAdjacentHTML === 'function') {
-          termTab.insertAdjacentHTML('beforebegin', `
+          termTab.insertAdjacentHTML(
+            'beforebegin',
+            `
             <button type="button" role="tab" aria-selected="${this.drawerTab === 'problems'}" class="codelab-drawer__tab ${this.drawerTab === 'problems' ? 'active' : ''}" data-cl-drawertab="problems" title="Compiler &amp; Runtime Problems">
               ${CL_ICONS.warning}
               <span>Problems</span>
               <span class="codelab-badge ${probBadgeClass}" id="cl-problems-count">${problemsCount}</span>
             </button>
-          `);
+          `
+          );
         }
       } else {
         const countSpan = probTab.querySelector('#cl-problems-count');
@@ -4302,37 +5031,50 @@ int main() {
       if (!outputTab) {
         const anchorProb = drawerTabs.querySelector('[data-cl-drawertab="problems"]');
         if (anchorProb && typeof anchorProb.insertAdjacentHTML === 'function') {
-          anchorProb.insertAdjacentHTML('afterend', `
+          anchorProb.insertAdjacentHTML(
+            'afterend',
+            `
             <button type="button" role="tab" aria-selected="${this.drawerTab === 'output'}" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${isSingleSql ? 'display:none' : ''}">
               ${CL_ICONS.code}
               <span>Output</span>
             </button>
-          `);
+          `
+          );
         }
       }
 
       let stdinTab = drawerTabs.querySelector('[data-cl-drawertab="stdin"]');
       if (!stdinTab) {
         const testTab = drawerTabs.querySelector('[data-cl-drawertab="tests"]');
-        const afterTab = testTab || drawerTabs.querySelector('[data-cl-drawertab="problems"]') || drawerTabs.querySelector('[data-cl-drawertab="terminal"]');
+        const afterTab =
+          testTab ||
+          drawerTabs.querySelector('[data-cl-drawertab="problems"]') ||
+          drawerTabs.querySelector('[data-cl-drawertab="terminal"]');
         if (afterTab && typeof afterTab.insertAdjacentHTML === 'function') {
-          afterTab.insertAdjacentHTML('afterend', `
+          afterTab.insertAdjacentHTML(
+            'afterend',
+            `
             <button type="button" role="tab" aria-selected="${this.drawerTab === 'stdin'}" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" title="Standard Input">
               ${CL_ICONS.keyboard}
               <span>Stdin</span>
             </button>
-          `);
+          `
+          );
         }
       }
 
       let obsTab = drawerTabs.querySelector('[data-cl-drawertab="observability"]');
       if (!obsTab && this.kernel) {
-        appendDrawerTabHtml(drawerTabs, 'beforeend', `
+        appendDrawerTabHtml(
+          drawerTabs,
+          'beforeend',
+          `
           <button type="button" role="tab" aria-selected="${this.drawerTab === 'observability'}" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" title="Services, Settings &amp; Event Telemetry">
             ${CL_ICONS.activity}
             <span>Observability</span>
           </button>
-        `);
+        `
+        );
       }
 
       const activeBottomPluginIds = new Set();
@@ -4342,17 +5084,21 @@ int main() {
           activeBottomPluginIds.add(panel.id);
           const existingPanelTab = drawerTabs.querySelector(`[data-cl-drawertab="${panel.id}"]`);
           if (!existingPanelTab) {
-            appendDrawerTabHtml(drawerTabs, 'beforeend', `
+            appendDrawerTabHtml(
+              drawerTabs,
+              'beforeend',
+              `
               <button type="button" role="tab" aria-selected="${this.drawerTab === panel.id}" class="codelab-drawer__tab ${this.drawerTab === panel.id ? 'active' : ''}" data-cl-drawertab="${escapeHtml(panel.id)}" data-cl-plugin-tab="true">
                 <span>${escapeHtml(panel.title || panel.id)}</span>
               </button>
-            `);
+            `
+            );
           }
         }
       }
 
       if (typeof drawerTabs.querySelectorAll === 'function') {
-        drawerTabs.querySelectorAll('[data-cl-plugin-tab="true"]').forEach(el => {
+        drawerTabs.querySelectorAll('[data-cl-plugin-tab="true"]').forEach((el) => {
           const id = el.getAttribute('data-cl-drawertab');
           if (id && !activeBottomPluginIds.has(id)) {
             if (typeof el.remove === 'function') el.remove();
@@ -4393,7 +5139,9 @@ int main() {
     _shouldShowDrawerTabInStrip(tabId) {
       const isSingleSql = this._isSingleFileSqlMode();
       if (tabId === 'sql-results') {
-        return Boolean(this.lang === 'sql' || this.lastSqlResult || this.drawerTab === 'sql-results');
+        return Boolean(
+          this.lang === 'sql' || this.lastSqlResult || this.drawerTab === 'sql-results'
+        );
       }
       if (tabId === 'problems') return true;
       if (tabId === 'output' || tabId === 'terminal') {
@@ -4482,7 +5230,9 @@ int main() {
         }
         if (typeof drawerTabs.querySelectorAll === 'function') {
           drawerTabs.querySelectorAll('[data-cl-plugin-tab="true"]').forEach((el) => {
-            const isActive = typeof el.getAttribute === 'function' && el.getAttribute('data-cl-drawertab') === this.drawerTab;
+            const isActive =
+              typeof el.getAttribute === 'function' &&
+              el.getAttribute('data-cl-drawertab') === this.drawerTab;
             if (!firstVisibleTab) firstVisibleTab = el;
             if (typeof el.setAttribute === 'function') {
               el.setAttribute('tabindex', isActive ? '0' : '-1');
@@ -4490,7 +5240,11 @@ int main() {
             if (isActive) hasZeroTabIndex = true;
           });
         }
-        if (!hasZeroTabIndex && firstVisibleTab && typeof firstVisibleTab.setAttribute === 'function') {
+        if (
+          !hasZeroTabIndex &&
+          firstVisibleTab &&
+          typeof firstVisibleTab.setAttribute === 'function'
+        ) {
           firstVisibleTab.setAttribute('tabindex', '0');
         }
       }
@@ -4500,9 +5254,10 @@ int main() {
       const overflowMenu = this.container.querySelector('#cl-drawer-overflow-menu');
       if (!overflowHost || !overflowBtn || !overflowMenu) return;
 
-      const openPortsCount = this.portTable && typeof this.portTable.listServers === 'function'
-        ? this.portTable.listServers().length
-        : 0;
+      const openPortsCount =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers().length
+          : 0;
       const networkReqCount = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
 
       const items = [];
@@ -4511,15 +5266,30 @@ int main() {
       }
       if (!isSingleSql) {
         items.push(
-          { id: 'ports', label: 'Ports', icon: CL_ICONS.radio || '', badge: openPortsCount > 0 ? `${openPortsCount}` : '' },
+          {
+            id: 'ports',
+            label: 'Ports',
+            icon: CL_ICONS.radio || '',
+            badge: openPortsCount > 0 ? `${openPortsCount}` : ''
+          },
           { id: 'stdin', label: 'Stdin', icon: CL_ICONS.keyboard || '', badge: '' },
           { id: 'preview', label: 'Preview', icon: CL_ICONS.globe || '', badge: '' },
-          { id: 'network', label: 'Network', icon: CL_ICONS.activity || '', badge: networkReqCount > 0 ? `${networkReqCount}` : '' },
+          {
+            id: 'network',
+            label: 'Network',
+            icon: CL_ICONS.activity || '',
+            badge: networkReqCount > 0 ? `${networkReqCount}` : ''
+          },
           { id: 'inspector', label: 'Inspector', icon: CL_ICONS.database || '', badge: '' }
         );
       }
       if (this.kernel) {
-        items.push({ id: 'observability', label: 'Observability', icon: CL_ICONS.activity || '', badge: '' });
+        items.push({
+          id: 'observability',
+          label: 'Observability',
+          icon: CL_ICONS.activity || '',
+          badge: ''
+        });
       }
 
       if (overflowHost.style) {
@@ -4529,9 +5299,10 @@ int main() {
       const hasActiveOverflow = items.some((it) => it.id === this.drawerTab);
       overflowBtn.classList.toggle('has-active', hasActiveOverflow);
 
-      overflowMenu.innerHTML = items.map((it) => {
-        const isActive = this.drawerTab === it.id;
-        return `
+      overflowMenu.innerHTML = items
+        .map((it) => {
+          const isActive = this.drawerTab === it.id;
+          return `
           <button
             type="button"
             role="menuitemradio"
@@ -4544,14 +5315,19 @@ int main() {
             ${it.badge ? `<span class="codelab-drawer__overflow-badge">${escapeHtml(it.badge)}</span>` : ''}
           </button>
         `;
-      }).join('');
+        })
+        .join('');
     }
 
     // ── Render Workbench DOM (Canonical VS Code 5-Region Shell) ────────────
     _renderShell() {
       if (this._isBooting) return;
       if (typeof this._activeSplitterCleanup === 'function') {
-        try { this._activeSplitterCleanup(); } catch (_err) { void _err; }
+        try {
+          this._activeSplitterCleanup();
+        } catch (_err) {
+          void _err;
+        }
         this._activeSplitterCleanup = null;
       }
       const resolvedTheme = this._resolvedTheme();
@@ -4559,37 +5335,48 @@ int main() {
         this.container.setAttribute('data-theme', this.themeOption);
         this.container.classList.add(`codelab-workbench--${this.themeOption}`);
       }
-      const themeAttr = this.themeOption !== 'auto'
-        ? `data-theme="${escapeHtml(this.themeOption)}" data-cl-theme="${escapeHtml(resolvedTheme)}"`
-        : `data-cl-theme="${escapeHtml(resolvedTheme)}"`;
-      const brandLabel = (this.title && this.title !== 'custom-lab' && this.title !== this.labId) ? this.title : 'code-lab';
+      const themeAttr =
+        this.themeOption !== 'auto'
+          ? `data-theme="${escapeHtml(this.themeOption)}" data-cl-theme="${escapeHtml(resolvedTheme)}"`
+          : `data-cl-theme="${escapeHtml(resolvedTheme)}"`;
+      const brandLabel =
+        this.title && this.title !== 'custom-lab' && this.title !== this.labId
+          ? this.title
+          : 'code-lab';
       const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
       const isSingleSql = this._isSingleFileSqlMode();
       const showSqlTab = Boolean(this.lang === 'sql' || this.lastSqlResult);
       const sidebarRight = Boolean(
-        this.configuration && this.configuration.get('workbench.sidebar.defaultLocation', 'left') === 'right'
+        this.configuration &&
+        this.configuration.get('workbench.sidebar.defaultLocation', 'left') === 'right'
       );
       const statusBarHidden = Boolean(
         this.configuration && this.configuration.get('workbench.statusBar.visible', true) === false
       );
-      const pluginBottomPanelsHtml = (this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function')
-        ? Array.from(this.plugins.panels.values())
-            .filter(panel => panel && panel.id && panel.location !== 'sidebar')
-            .map((panel) => `
+      const pluginBottomPanelsHtml =
+        this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function'
+          ? Array.from(this.plugins.panels.values())
+              .filter((panel) => panel && panel.id && panel.location !== 'sidebar')
+              .map(
+                (panel) => `
               <button type="button" role="tab" tabindex="${this.drawerTab === panel.id ? '0' : '-1'}" aria-selected="${this.drawerTab === panel.id}" class="codelab-drawer__tab ${this.drawerTab === panel.id ? 'active' : ''}" data-cl-drawertab="${escapeHtml(panel.id)}" data-cl-plugin-tab="true">
                 <span>${escapeHtml(panel.title || panel.id)}</span>
               </button>
-            `).join('')
-        : '';
-      const pluginSidebarBtnsHtml = (this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function')
-        ? Array.from(this.plugins.panels.values())
-            .filter(panel => panel && panel.id && panel.location === 'sidebar')
-            .map((panel) => {
-              const viewId = `plugin:${panel.id}`;
-              const isAct = Boolean(this.sidebarVisible && this.activeSidebarView === viewId);
-              return `<button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${isAct ? 'active' : ''}" data-cl-activity="${escapeHtml(viewId)}" title="${escapeHtml(panel.title || panel.id)}" aria-label="${escapeHtml(panel.title || panel.id)}" aria-pressed="${isAct}">${CL_ICONS.box}</button>`;
-            }).join('')
-        : '';
+            `
+              )
+              .join('')
+          : '';
+      const pluginSidebarBtnsHtml =
+        this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function'
+          ? Array.from(this.plugins.panels.values())
+              .filter((panel) => panel && panel.id && panel.location === 'sidebar')
+              .map((panel) => {
+                const viewId = `plugin:${panel.id}`;
+                const isAct = Boolean(this.sidebarVisible && this.activeSidebarView === viewId);
+                return `<button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${isAct ? 'active' : ''}" data-cl-activity="${escapeHtml(viewId)}" title="${escapeHtml(panel.title || panel.id)}" aria-label="${escapeHtml(panel.title || panel.id)}" aria-pressed="${isAct}">${CL_ICONS.box}</button>`;
+              })
+              .join('')
+          : '';
       if (this._hostHasExplicitHeight === undefined) {
         this._hostHasExplicitHeight = Boolean(
           this.container &&
@@ -4611,12 +5398,15 @@ int main() {
         this.panelMaximized ? 'panel-maximized' : '',
         sidebarRight ? 'sidebar-right' : '',
         statusBarHidden ? 'statusbar-hidden' : ''
-      ].filter(Boolean).join(' ');
+      ]
+        .filter(Boolean)
+        .join(' ');
       const shellVars = [
         `--cl-explorer-width:${Math.round(this.explorerWidth || 260)}px`,
         `--cl-drawer-height:${Math.round(this.panelHeight || 220)}px`
       ];
-      if (this.previewSplitWidth) shellVars.push(`--cl-preview-split-width:${Math.round(this.previewSplitWidth)}px`);
+      if (this.previewSplitWidth)
+        shellVars.push(`--cl-preview-split-width:${Math.round(this.previewSplitWidth)}px`);
       const explorerStyle = `style="${shellVars.join(';')}"`;
       const topMenus = [
         { id: 'file', label: 'File' },
@@ -4628,9 +5418,13 @@ int main() {
         { id: 'terminal', label: 'Terminal' },
         { id: 'help', label: 'Help' }
       ];
-      const menubarHtml = topMenus.map((m, idx) => `
+      const menubarHtml = topMenus
+        .map(
+          (m, idx) => `
         <button type="button" role="menuitem" tabindex="${idx === 0 ? '0' : '-1'}" aria-haspopup="menu" aria-expanded="false" class="codelab-menubar__trigger" data-cl-menu="${m.id}">${m.label}</button>
-      `).join('');
+      `
+        )
+        .join('');
       const isTermDrawer = this.drawerTab === 'terminal' && !isSingleSql;
       const tabSizeVal = this.configuration
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
@@ -4661,11 +5455,15 @@ int main() {
                   <span class="codelab-activitybar__badge" id="cl-activity-scm-badge" hidden>0</span>
                 </button>
                 <div class="codelab-activitybar__plugins" id="cl-activitybar-plugins">${pluginSidebarBtnsHtml}</div>
-                ${this.hasGuidedLab ? `
+                ${
+                  this.hasGuidedLab
+                    ? `
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${!isGuideCollapsed ? 'active' : ''}" id="cl-toggle-guide-btn" data-cl-action="toggle-guide" title="Guided Lab Steps" aria-label="Guided Lab Steps" aria-pressed="${!isGuideCollapsed}">
                   ${CL_ICONS.activityGuided || CL_ICONS.book}
                 </button>
-                ` : ''}
+                `
+                    : ''
+                }
               </div>
               <div class="codelab-activitybar__bottom">
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item" id="cl-fullscreen-btn" data-cl-action="toggle-fullscreen" title="Toggle Fullscreen IDE (Esc to exit)" aria-label="Toggle Fullscreen IDE">
@@ -4677,7 +5475,9 @@ int main() {
               </div>
             </nav>
 
-            ${this.hasGuidedLab ? `
+            ${
+              this.hasGuidedLab
+                ? `
             <!-- Optional Guided Instructions Pane -->
             <aside class="codelab-guide codelab-pane-left" id="cl-guide-pane" aria-label="Guided Lab Instructions">
               <div class="codelab-guide__bar">
@@ -4702,7 +5502,9 @@ int main() {
               <div class="codelab-guide__footer" id="cl-guide-footer"></div>
             </aside>
             <div class="codelab-splitter-v" id="cl-splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize guide panel (double-click to reset)"></div>
-            ` : ''}
+            `
+                : ''
+            }
 
             <!-- Region 3: Full-Height Primary Side Bar (Explorer / Search / Source Control / Plugins) -->
             <aside class="codelab-sidebar codelab-explorer" id="cl-sidebar" aria-label="Primary Side Bar">
@@ -4780,7 +5582,9 @@ int main() {
                     <div class="codelab-tabs-actions" id="cl-file-tabs-actions"></div>
                     <div class="codelab-editor-actions" id="cl-editor-actions">
                       <div class="codelab-editor-actions__lab">
-              ${this.hasGuidedLab ? `
+              ${
+                this.hasGuidedLab
+                  ? `
               <div class="codelab-mode-switch" role="tablist" aria-label="Lab Mode">
                 <button type="button" role="tab" tabindex="${this.mode === 'guided' ? '0' : '-1'}" aria-selected="${this.mode === 'guided'}" class="codelab-mode-btn ${this.mode === 'guided' ? 'active' : ''}" data-cl-mode="guided" title="Guided Challenge">
                   ${CL_ICONS.target}
@@ -4791,7 +5595,9 @@ int main() {
                   <span>Sandbox</span>
                 </button>
               </div>
-              ` : ''}
+              `
+                  : ''
+              }
               ${this._renderLanguageSwitcherHtml()}
                       </div>
                       <div class="codelab-editor-actions__run">
@@ -4799,7 +5605,9 @@ int main() {
                 ${CL_ICONS.stop}
                 <span>Stop</span>
               </button>
-              ${(this.hasGuidedLab && this.mode === 'guided') ? `
+              ${
+                this.hasGuidedLab && this.mode === 'guided'
+                  ? `
                 <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${this.lang === 'sql' ? 'Run Query (⌘+Shift+Enter)' : 'Run demo.js (⌘+Shift+Enter)'}">
                   ${CL_ICONS.play}
                   <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
@@ -4810,7 +5618,8 @@ int main() {
                   <span>Verify Step</span>
                   <span class="codelab-btn__kbd">⌘↵</span>
                 </button>
-              ` : `
+              `
+                  : `
                 <div class="codelab-btn-split">
                   <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${this.lang === 'sql' ? 'Run SQL Query (⌘↵)' : 'Run Code (⌘↵)'}">
                     ${CL_ICONS.play}
@@ -4827,34 +5636,47 @@ int main() {
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-active-file">
                       <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span> <kbd style="opacity:0.75">⇧⌘↵</kbd>
                     </button>
-                    ${this.lang === 'sql' ? `
+                    ${
+                      this.lang === 'sql'
+                        ? `
                     <button type="button" class="codelab-split-menu__item" data-cl-action="explain-sql">
                       <span>⚡ Explain Query Plan</span>
                     </button>
-                    ` : ''}
-                    ${this._findEntryFile('test') ? `
+                    `
+                        : ''
+                    }
+                    ${
+                      this._findEntryFile('test')
+                        ? `
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-tests">
                       <span>✓ Run Test Suite</span>
                     </button>
-                    ` : ''}
+                    `
+                        : ''
+                    }
                     <button type="button" class="codelab-split-menu__item" data-cl-action="open-stdin">
                       <span>⌨ Configure Stdin / Input...</span>
                     </button>
                   </div>
                 </div>
-              `}
+              `
+              }
               <button type="button" class="codelab-btn codelab-btn--icon" id="cl-preview-app-btn" data-cl-action="preview-app" title="Run &amp; Preview in Browser" aria-label="Run and Preview in Browser" style="display: ${this._hasWebContent() ? 'inline-flex' : 'none'}">
                 ${CL_ICONS.globe}
               </button>
               <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="share-snapshot" title="Share Snapshot Link (#codelab=...)" aria-label="Share Snapshot Link">
                 ${CL_ICONS.share}
               </button>
-              ${this.onClose ? `
+              ${
+                this.onClose
+                  ? `
                 <button type="button" class="codelab-btn codelab-btn--exit-lab codelab-btn--close-ide" id="cl-close-ide-btn" data-cl-action="close-lab" title="${escapeHtml(this.backLabel ? `Exit Lab (${this.backLabel})` : 'Exit Lab / Back to Build Guide')}" aria-label="Exit Lab">
                   <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
                   <span class="codelab-btn__label">Exit Lab</span>
                 </button>
-              ` : ''}
+              `
+                  : ''
+              }
                       </div>
                     </div>
                   </div>
@@ -4893,7 +5715,7 @@ int main() {
                     <button type="button" role="tab" tabindex="${this.drawerTab === 'problems' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'problems'}" class="codelab-drawer__tab ${this.drawerTab === 'problems' ? 'active' : ''}" data-cl-drawertab="problems" title="Compiler &amp; Runtime Problems">
                       ${CL_ICONS.warning}
                       <span>Problems</span>
-                      <span class="codelab-badge" id="cl-problems-count" style="display:${(this._diagnosticsStore && this._diagnosticsStore.getAll().length > 0) ? 'inline-flex' : 'none'}">${this._diagnosticsStore ? this._diagnosticsStore.getAll().length : 0}</span>
+                      <span class="codelab-badge" id="cl-problems-count" style="display:${this._diagnosticsStore && this._diagnosticsStore.getAll().length > 0 ? 'inline-flex' : 'none'}">${this._diagnosticsStore ? this._diagnosticsStore.getAll().length : 0}</span>
                     </button>
                     <button type="button" role="tab" tabindex="${this.drawerTab === 'output' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'output'}" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${this._shouldShowDrawerTabInStrip('output') ? '' : 'display:none'}">
                       ${CL_ICONS.code}
@@ -4911,7 +5733,7 @@ int main() {
                     <button type="button" role="tab" tabindex="${this.drawerTab === 'ports' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'ports'}" class="codelab-drawer__tab ${this.drawerTab === 'ports' ? 'active' : ''}" data-cl-drawertab="ports" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('ports') ? '' : 'display:none'}">
                       ${CL_ICONS.radio}
                       <span>Ports</span>
-                      <span class="codelab-drawer__pill" id="cl-ports-pill" style="display:${(this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0) ? 'inline-flex' : 'none'}">${this.portTable && typeof this.portTable.listServers === 'function' ? this.portTable.listServers().length : 0} open</span>
+                      <span class="codelab-drawer__pill" id="cl-ports-pill" style="display:${this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0 ? 'inline-flex' : 'none'}">${this.portTable && typeof this.portTable.listServers === 'function' ? this.portTable.listServers().length : 0} open</span>
                     </button>
                     <button type="button" role="tab" tabindex="${this.drawerTab === 'stdin' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'stdin'}" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" data-cl-overflow-tab="true" title="Standard Input" style="${this._shouldShowDrawerTabInStrip('stdin') ? '' : 'display:none'}">
                       ${CL_ICONS.keyboard}
@@ -4931,12 +5753,16 @@ int main() {
                       <span>Inspector</span>
                       <span class="codelab-drawer__pill" id="cl-vfs-pill" style="display:none">0 files</span>
                     </button>
-                    ${this.kernel ? `
+                    ${
+                      this.kernel
+                        ? `
                     <button type="button" role="tab" tabindex="${this.drawerTab === 'observability' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'observability'}" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" data-cl-overflow-tab="true" title="Services, Settings &amp; Event Telemetry" style="${this._shouldShowDrawerTabInStrip('observability') ? '' : 'display:none'}">
                       ${CL_ICONS.activity}
                       <span>Observability</span>
                     </button>
-                    ` : ''}
+                    `
+                        : ''
+                    }
                     ${pluginBottomPanelsHtml}
                   </div>
                   <div class="codelab-drawer__overflow" id="cl-drawer-overflow">
@@ -5009,7 +5835,13 @@ int main() {
         const shellEl = this.container.querySelector('.codelab');
         if (shellEl && shellEl.style && typeof shellEl.style.setProperty === 'function') {
           try {
-            this.themes.setTheme(resolvedTheme === 'light' ? 'light' : resolvedTheme === 'high-contrast' ? 'high-contrast' : 'dark');
+            this.themes.setTheme(
+              resolvedTheme === 'light'
+                ? 'light'
+                : resolvedTheme === 'high-contrast'
+                  ? 'high-contrast'
+                  : 'dark'
+            );
             if (!this._hostProvidesDesignTokens()) this.themes.applyToElement(shellEl);
           } catch (err) {
             this.logger.debug('Initial theme applyToElement skipped.', err);
@@ -5020,13 +5852,19 @@ int main() {
       this._renderStepPills();
       this._renderGuidePane();
       this._renderFileLists();
-      if (typeof this._renderSearchSidebarResults === 'function' && this.activeSidebarView === 'search') {
+      if (
+        typeof this._renderSearchSidebarResults === 'function' &&
+        this.activeSidebarView === 'search'
+      ) {
         this._renderSearchSidebarResults();
       }
       if (typeof this._renderScmSidebar === 'function' && this.activeSidebarView === 'scm') {
         this._renderScmSidebar();
       }
-      if (typeof this._renderActiveSidebarPlugin === 'function' && String(this.activeSidebarView || '').startsWith('plugin:')) {
+      if (
+        typeof this._renderActiveSidebarPlugin === 'function' &&
+        String(this.activeSidebarView || '').startsWith('plugin:')
+      ) {
         this._renderActiveSidebarPlugin();
       }
       this._renderBreadcrumbs();
@@ -5044,7 +5882,10 @@ int main() {
           if (editorDom && !liveMonacoHost.contains(editorDom)) {
             liveMonacoHost.appendChild(editorDom);
           }
-          if (this._editorResizeObserver && typeof this._editorResizeObserver.observe === 'function') {
+          if (
+            this._editorResizeObserver &&
+            typeof this._editorResizeObserver.observe === 'function'
+          ) {
             try {
               this._editorResizeObserver.disconnect();
               this._editorResizeObserver.observe(liveMonacoHost);
@@ -5101,7 +5942,7 @@ int main() {
         typeof _wbComponents.extractDocumentSymbols === 'function' &&
         typeof _wbComponents.findEnclosingSymbolAtLine === 'function'
       ) {
-        const curLine = (this.cursorPos && this.cursorPos.lineNumber) ? this.cursorPos.lineNumber : 1;
+        const curLine = this.cursorPos && this.cursorPos.lineNumber ? this.cursorPos.lineNumber : 1;
         const symbols = _wbComponents.extractDocumentSymbols(filePath, code);
         const sym = _wbComponents.findEnclosingSymbolAtLine(symbols, curLine);
         if (sym && sym.name) {
@@ -5118,7 +5959,13 @@ int main() {
     _renderBreadcrumbs() {
       const host = this.container.querySelector('#cl-breadcrumbs');
       if (!host) return;
-      if (!this.activeFile || !this.openTabs || this.openTabs.length === 0 || this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
+      if (
+        !this.activeFile ||
+        !this.openTabs ||
+        this.openTabs.length === 0 ||
+        this.activeTab === '__settings__' ||
+        this.activeTab === '__welcome__'
+      ) {
         host.innerHTML = '';
         host.hidden = true;
         if (host.style) host.style.display = 'none';
@@ -5127,28 +5974,34 @@ int main() {
       host.hidden = false;
       if (host.style) host.style.display = '';
 
-      const expandBtnHtml = this.hasGuidedLab ? `
+      const expandBtnHtml = this.hasGuidedLab
+        ? `
         <button type="button" class="codelab-guide__expand-btn" data-cl-action="toggle-guide" title="Expand sidebar" aria-label="Expand sidebar">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
           </svg>
           <span>Guide</span>
         </button>
-      ` : '';
+      `
+        : '';
 
       const folderOptions = this._listWorkspaceFolders();
       const scope = this.explorerFolder || '';
       const scopeLabel = scope ? scope.split('/').pop() : 'workspace';
-      const showFolderSwitcher = folderOptions.length > 0 || Boolean(scope) || Boolean(this.folderSwitcherOpen);
+      const showFolderSwitcher =
+        folderOptions.length > 0 || Boolean(scope) || Boolean(this.folderSwitcherOpen);
 
-      const switcherHtml = showFolderSwitcher ? `
+      const switcherHtml = showFolderSwitcher
+        ? `
         <div class="codelab-folder-switcher ${this.folderSwitcherOpen ? 'is-open' : ''}">
           <button type="button" class="codelab-folder-switcher__toggle ${scope ? 'is-scoped' : ''}" data-cl-action="toggle-folder-switcher" aria-haspopup="true" aria-expanded="${this.folderSwitcherOpen ? 'true' : 'false'}" title="Switch workspace folder">
             ${CL_ICONS.folder}
             <span class="codelab-folder-switcher__label">${escapeHtml(scopeLabel)}</span>
             ${CL_ICONS.chevronDown}
           </button>
-          ${this.folderSwitcherOpen ? `
+          ${
+            this.folderSwitcherOpen
+              ? `
             <div class="codelab-folder-switcher__menu" role="menu" aria-label="Workspace folders">
               <div class="codelab-folder-switcher__section">Switch Folder</div>
               <button type="button" role="menuitem" class="codelab-folder-switcher__option ${!scope ? 'active' : ''}" data-cl-folder-option="">
@@ -5156,22 +6009,27 @@ int main() {
                 <span class="codelab-folder-switcher__name">workspace</span>
                 <span class="codelab-folder-switcher__path">/</span>
               </button>
-              ${folderOptions.map(f => {
-                const fDepth = f.split('/').length;
-                const fName = f.split('/').pop();
-                return `
+              ${folderOptions
+                .map((f) => {
+                  const fDepth = f.split('/').length;
+                  const fName = f.split('/').pop();
+                  return `
                   <button type="button" role="menuitem" class="codelab-folder-switcher__option ${scope === f ? 'active' : ''}" data-cl-folder-option="${escapeHtml(f)}" style="padding-left:${10 + (fDepth - 1) * 12}px;">
                     <span class="codelab-folder-switcher__icon">${CL_ICONS.folder}</span>
                     <span class="codelab-folder-switcher__name">${escapeHtml(fName)}</span>
                     <span class="codelab-folder-switcher__path">${escapeHtml(f)}</span>
                   </button>
                 `;
-              }).join('')}
+                })
+                .join('')}
               ${folderOptions.length ? '' : '<div class="codelab-folder-switcher__empty">No subfolders yet</div>'}
             </div>
-          ` : ''}
+          `
+              : ''
+          }
         </div>
-      ` : '';
+      `
+        : '';
 
       let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
 
@@ -5194,19 +6052,20 @@ int main() {
       }
 
       const hasSolutions = Boolean(
-        this.hasGuidedLab && (
-          (this.referenceFiles && Object.keys(this.referenceFiles).length > 0) ||
+        this.hasGuidedLab &&
+        ((this.referenceFiles && Object.keys(this.referenceFiles).length > 0) ||
           (this.tsReferenceFiles && Object.keys(this.tsReferenceFiles).length > 0) ||
-          (this.solutionFiles && Object.keys(this.solutionFiles).length > 0)
-        )
+          (this.solutionFiles && Object.keys(this.solutionFiles).length > 0))
       );
 
-      const diffBtnHtml = hasSolutions ? `
+      const diffBtnHtml = hasSolutions
+        ? `
           <button type="button" class="codelab-breadcrumb__btn" data-action="compare-diff" data-cl-action="compare-diff" title="Compare Active File with Solution">
             ${CL_ICONS.diff}
             <span>Compare Diff</span>
           </button>
-      ` : '';
+      `
+        : '';
 
       host.innerHTML = `
         ${expandBtnHtml}
@@ -5250,14 +6109,16 @@ int main() {
       }
 
       host.innerHTML = `<div class="codelab-step-pills" role="tablist" aria-label="Guided Steps">
-        ${this.steps.map((step, idx) => {
-          const passed = this.completedSteps.has(step.id);
-          const active = idx === this.activeStepIndex;
-          return `<button type="button" role="tab" aria-selected="${active}" class="codelab-step-pill ${active ? 'active' : ''} ${passed ? 'passed' : ''}" data-cl-step="${idx}">
+        ${this.steps
+          .map((step, idx) => {
+            const passed = this.completedSteps.has(step.id);
+            const active = idx === this.activeStepIndex;
+            return `<button type="button" role="tab" aria-selected="${active}" class="codelab-step-pill ${active ? 'active' : ''} ${passed ? 'passed' : ''}" data-cl-step="${idx}">
             <span class="codelab-step-pill__num">${passed ? '✓' : idx + 1}</span>
             <span class="codelab-step-pill__label">Step ${idx + 1}</span>
           </button>`;
-        }).join('')}
+          })
+          .join('')}
       </div>`;
     }
 
@@ -5267,7 +6128,7 @@ int main() {
       if (!contentEl || !footerEl) return;
 
       // Update tab active states
-      this.container.querySelectorAll('[data-cl-guidetab]').forEach(btn => {
+      this.container.querySelectorAll('[data-cl-guidetab]').forEach((btn) => {
         const isActive = btn.dataset.clGuidetab === this.guideTab;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
@@ -5276,7 +6137,11 @@ int main() {
       this._renderStepPills();
 
       if (this.guideTab === 'readme' || !this.steps.length) {
-        const readmeContent = this.files['README.md'] || this.referenceFiles['README.md'] || this.summary || 'No architecture brief available.';
+        const readmeContent =
+          this.files['README.md'] ||
+          this.referenceFiles['README.md'] ||
+          this.summary ||
+          'No architecture brief available.';
         contentEl.innerHTML = `<div class="codelab-guide-prose">${renderSimpleMarkdown(readmeContent)}</div>`;
         footerEl.innerHTML = `
           <div class="codelab-guide__footer-row codelab-guide__footer-row--secondary">
@@ -5293,26 +6158,34 @@ int main() {
               <span>Reset</span>
             </button>
           </div>
-          ${this.steps.length ? `
+          ${
+            this.steps.length
+              ? `
             <div class="codelab-guide__footer-row">
               <button type="button" class="codelab-btn" data-cl-guidetab="steps" style="width:100%;">Back to Steps →</button>
             </div>
-          ` : `
+          `
+              : `
             <div class="codelab-guide__footer-row">
               <span class="cl-ui-muted-note">100% In-Browser Web Worker Sandbox</span>
             </div>
-          `}
+          `
+          }
         `;
         return;
       }
 
       const step = this.steps[this.activeStepIndex] || this.steps[0];
       const isStepPassed = this.completedSteps.has(step.id);
-      const targetFile = step.targetFile ? this._resolveStepTargetFile(step.targetFile) : this._pickDefaultFile();
-      const progressPct = Math.round((this.completedSteps.size / Math.max(1, this.steps.length)) * 100);
+      const targetFile = step.targetFile
+        ? this._resolveStepTargetFile(step.targetFile)
+        : this._pickDefaultFile();
+      const progressPct = Math.round(
+        (this.completedSteps.size / Math.max(1, this.steps.length)) * 100
+      );
 
       // Match step test results
-      const stepResultsMap = new Map(this.lastTestResults.map(r => [r.name, r]));
+      const stepResultsMap = new Map(this.lastTestResults.map((r) => [r.name, r]));
 
       contentEl.innerHTML = `
         <div class="codelab-step-header">
@@ -5324,44 +6197,60 @@ int main() {
             <span class="codelab-step-status ${isStepPassed ? 'passed' : ''}">${isStepPassed ? '✓ Completed' : 'In Progress'}</span>
           </div>
           <div class="codelab-step-title">${escapeHtml(step.title)}</div>
-          ${targetFile ? `
+          ${
+            targetFile
+              ? `
             <button type="button" class="codelab-step-target" data-cl-jump-file="${escapeHtml(targetFile)}" data-cl-jump-symbol="${escapeHtml(step.targetSymbol || '')}">
               ${CL_ICONS.file}
               <span>${escapeHtml(targetFile)}</span>
               ${step.targetSymbol ? `<span style="opacity:0.75">→ ${escapeHtml(step.targetSymbol)}</span>` : ''}
             </button>
-          ` : ''}
+          `
+              : ''
+          }
         </div>
 
-        ${step.concept ? `
+        ${
+          step.concept
+            ? `
           <div class="codelab-step-concept">
             <div class="codelab-step-concept__label">Architecture Concept</div>
             <div>${escapeHtml(step.concept)}</div>
           </div>
-        ` : ''}
+        `
+            : ''
+        }
 
         <div class="codelab-guide-prose">
           ${renderSimpleMarkdown(step.instructions)}
         </div>
 
-        ${Array.isArray(step.testNames) && step.testNames.length ? `
+        ${
+          Array.isArray(step.testNames) && step.testNames.length
+            ? `
           <div class="codelab-step-checks">
             <div class="codelab-step-checks__title">Step Verification Tests (${step.testNames.length})</div>
-            ${step.testNames.map(tName => {
-              const res = stepResultsMap.get(tName);
-              const statusClass = res ? (res.status === 'pass' ? 'pass' : 'fail') : '';
-              const icon = res ? (res.status === 'pass' ? '✓' : '✖') : '○';
-              return `
+            ${step.testNames
+              .map((tName) => {
+                const res = stepResultsMap.get(tName);
+                const statusClass = res ? (res.status === 'pass' ? 'pass' : 'fail') : '';
+                const icon = res ? (res.status === 'pass' ? '✓' : '✖') : '○';
+                return `
                 <div class="codelab-check-item ${statusClass}">
                   <span class="codelab-check-icon">${icon}</span>
                   <span>${escapeHtml(tName)}</span>
                 </div>
               `;
-            }).join('')}
+              })
+              .join('')}
           </div>
-        ` : ''}
+        `
+            : ''
+        }
 
-        ${step.hint ? `
+        ${
+          step.hint
+            ? `
           <div class="codelab-hint-box" id="cl-hint-box">
             <button type="button" class="codelab-hint-toggle" data-cl-action="toggle-hint">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.lightbulb}<span>Need a hint for Step ${this.activeStepIndex + 1}?</span></span>
@@ -5371,7 +6260,9 @@ int main() {
               ${renderSimpleMarkdown(step.hint)}
             </div>
           </div>
-        ` : ''}
+        `
+            : ''
+        }
       `;
 
       const hasPrev = this.activeStepIndex > 0;
@@ -5403,7 +6294,9 @@ int main() {
     }
 
     _globToRegExp(globStr) {
-      let pat = String(globStr || '').trim().replace(/^\/+/, '');
+      let pat = String(globStr || '')
+        .trim()
+        .replace(/^\/+/, '');
       if (!pat) return null;
       let regex = '^';
       let i = 0;
@@ -5584,7 +6477,9 @@ int main() {
       let treeHtml = '';
 
       const renderNode = (node, depth) => {
-        const sortedFolders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+        const sortedFolders = Array.from(node.folders.values()).sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
         for (const fNode of sortedFolders) {
           const isCollapsed = this.collapsedFolders.has(fNode.fullPath);
           const indent = depth * 14 + 10;
@@ -5621,7 +6516,11 @@ int main() {
             `;
           }
 
-          if (this.creatingItem && this.creatingItem.parentFolder === fNode.fullPath && !isCollapsed) {
+          if (
+            this.creatingItem &&
+            this.creatingItem.parentFolder === fNode.fullPath &&
+            !isCollapsed
+          ) {
             const createIndent = (depth + 1) * 14 + 10;
             treeHtml += `
               <div class="codelab-tree-create-wrap">
@@ -5642,26 +6541,64 @@ int main() {
         const gitStatusMap = new Map();
         if (typeof this.getGitStatus === 'function') {
           try {
-            for (const entry of (this.getGitStatus() || [])) {
+            for (const entry of this.getGitStatus() || []) {
               if (entry && entry.path) {
                 const rawSt = String(entry.status || '').toLowerCase();
-                const code = rawSt.includes('untracked') ? 'U'
-                  : rawSt.includes('added') ? 'A'
-                  : rawSt.includes('deleted') ? 'D'
-                  : 'M';
+                const code = rawSt.includes('untracked')
+                  ? 'U'
+                  : rawSt.includes('added')
+                    ? 'A'
+                    : rawSt.includes('deleted')
+                      ? 'D'
+                      : 'M';
                 gitStatusMap.set(entry.path, code);
               }
             }
-          } catch (_e) { void _e; }
+          } catch (_e) {
+            void _e;
+          }
         }
-        const sortedFiles = Array.from(node.files.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        const sortedFiles = Array.from(node.files.entries()).sort((a, b) =>
+          a[0].localeCompare(b[0])
+        );
         for (const [baseName, fullPath] of sortedFiles) {
           const isActive = fullPath === this.activeFile;
-          const badge = fullPath.endsWith('.md') ? 'DOC' : fullPath.endsWith('.json') ? 'PKG' : /\.sql$/i.test(fullPath) ? 'SQL' : /(^|\/)test\./i.test(fullPath) ? 'TEST' : /(^|\/)(demo|main)\./i.test(fullPath) ? 'DEMO' : /\.(hpp|h)$/i.test(fullPath) ? 'HDR' : 'SRC';
-          const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(fullPath) ? 'cpp' : /\.sql$/i.test(fullPath) ? 'sql' : fullPath.endsWith('.py') ? 'py' : fullPath.endsWith('.ts') ? 'ts' : fullPath.endsWith('.js') ? 'js' : fullPath.endsWith('.json') ? 'json' : fullPath.endsWith('.md') ? 'md' : 'txt';
-          const fileIcon = (_wbComponents && typeof _wbComponents.getFileIconSvg === 'function')
-            ? _wbComponents.getFileIconSvg(baseName)
-            : ((ext === 'json' || ext === 'sql') ? CL_ICONS.database : ext === 'md' ? CL_ICONS.book : CL_ICONS.file);
+          const badge = fullPath.endsWith('.md')
+            ? 'DOC'
+            : fullPath.endsWith('.json')
+              ? 'PKG'
+              : /\.sql$/i.test(fullPath)
+                ? 'SQL'
+                : /(^|\/)test\./i.test(fullPath)
+                  ? 'TEST'
+                  : /(^|\/)(demo|main)\./i.test(fullPath)
+                    ? 'DEMO'
+                    : /\.(hpp|h)$/i.test(fullPath)
+                      ? 'HDR'
+                      : 'SRC';
+          const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(fullPath)
+            ? 'cpp'
+            : /\.sql$/i.test(fullPath)
+              ? 'sql'
+              : fullPath.endsWith('.py')
+                ? 'py'
+                : fullPath.endsWith('.ts')
+                  ? 'ts'
+                  : fullPath.endsWith('.js')
+                    ? 'js'
+                    : fullPath.endsWith('.json')
+                      ? 'json'
+                      : fullPath.endsWith('.md')
+                        ? 'md'
+                        : 'txt';
+          const fileIcon =
+            _wbComponents && typeof _wbComponents.getFileIconSvg === 'function'
+              ? _wbComponents.getFileIconSvg(baseName)
+              : ext === 'json' || ext === 'sql'
+                ? CL_ICONS.database
+                : ext === 'md'
+                  ? CL_ICONS.book
+                  : CL_ICONS.file;
           const indent = depth * 14 + 10;
           const gitBadgeCode = gitStatusMap.get(fullPath) || '';
           const isRenamingFile = Boolean(
@@ -5718,7 +6655,14 @@ int main() {
         renderNode(renderRoot, 0);
       }
 
-      if (!this.creatingItem && !this.renamingItem && !scope && renderRoot && renderRoot.folders.size === 0 && renderRoot.files.size === 0) {
+      if (
+        !this.creatingItem &&
+        !this.renamingItem &&
+        !scope &&
+        renderRoot &&
+        renderRoot.folders.size === 0 &&
+        renderRoot.files.size === 0
+      ) {
         treeHtml = `
           <div class="codelab-explorer-empty codelab-explorer-welcome" data-cl-empty-state="explorer">
             <p class="codelab-explorer-welcome__text">No files in workspace yet.</p>
@@ -5733,8 +6677,8 @@ int main() {
       explorerEl.innerHTML = treeHtml;
 
       // Attach file drag events
-      explorerEl.querySelectorAll('.codelab-file-item').forEach(el => {
-        el.addEventListener('dragstart', ev => {
+      explorerEl.querySelectorAll('.codelab-file-item').forEach((el) => {
+        el.addEventListener('dragstart', (ev) => {
           this._draggedFile = el.dataset.clFile;
           if (ev.dataTransfer) {
             ev.dataTransfer.setData('text/plain', el.dataset.clFile || '');
@@ -5747,11 +6691,15 @@ int main() {
       });
 
       const isExternalFilesDrag = (ev) =>
-        Boolean(ev.dataTransfer && ev.dataTransfer.types && Array.from(ev.dataTransfer.types).includes('Files'));
+        Boolean(
+          ev.dataTransfer &&
+          ev.dataTransfer.types &&
+          Array.from(ev.dataTransfer.types).includes('Files')
+        );
 
       // Attach folder drop events
-      explorerEl.querySelectorAll('.codelab-folder-item').forEach(el => {
-        el.addEventListener('dragover', ev => {
+      explorerEl.querySelectorAll('.codelab-folder-item').forEach((el) => {
+        el.addEventListener('dragover', (ev) => {
           ev.preventDefault();
           if (ev.dataTransfer) {
             ev.dataTransfer.dropEffect = isExternalFilesDrag(ev) ? 'copy' : 'move';
@@ -5761,7 +6709,7 @@ int main() {
         el.addEventListener('dragleave', () => {
           el.classList.remove('drag-over');
         });
-        el.addEventListener('drop', ev => {
+        el.addEventListener('drop', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
           el.classList.remove('drag-over');
@@ -5771,7 +6719,8 @@ int main() {
             this.importDroppedFiles(ev.dataTransfer.files, folder);
             return;
           }
-          const fileToMove = this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
+          const fileToMove =
+            this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
           if (fileToMove && el.dataset.clFolder !== undefined) {
             this.moveFile(fileToMove, folder);
           }
@@ -5781,19 +6730,19 @@ int main() {
       // Explorer container drop target (for moving to workspace root or importing OS files)
       if (!explorerEl._dragBound) {
         explorerEl._dragBound = true;
-        explorerEl.addEventListener('dragover', ev => {
+        explorerEl.addEventListener('dragover', (ev) => {
           ev.preventDefault();
           if (ev.dataTransfer && isExternalFilesDrag(ev)) {
             ev.dataTransfer.dropEffect = 'copy';
             explorerEl.classList.add('drag-over');
           }
         });
-        explorerEl.addEventListener('dragleave', ev => {
+        explorerEl.addEventListener('dragleave', (ev) => {
           if (!ev.relatedTarget || !explorerEl.contains(ev.relatedTarget)) {
             explorerEl.classList.remove('drag-over');
           }
         });
-        explorerEl.addEventListener('drop', ev => {
+        explorerEl.addEventListener('drop', (ev) => {
           explorerEl.classList.remove('drag-over');
           if (ev.target.closest && ev.target.closest('.codelab-folder-item')) return;
           ev.preventDefault();
@@ -5801,7 +6750,8 @@ int main() {
             this.importDroppedFiles(ev.dataTransfer.files, '');
             return;
           }
-          const fileToMove = this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
+          const fileToMove =
+            this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
           if (fileToMove) {
             this.moveFile(fileToMove, '');
           }
@@ -5843,7 +6793,7 @@ int main() {
           hasInlineError = false;
           clearInlineTreeError(treeInput);
         });
-        treeInput.addEventListener('keydown', e => {
+        treeInput.addEventListener('keydown', (e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
             createSettled = true;
@@ -5865,7 +6815,10 @@ int main() {
             const normalized = this._normalizeWorkspaceRelPath(rawFull);
             if (!normalized) {
               hasInlineError = true;
-              showInlineTreeError(treeInput, 'Invalid path: relative traversal ("..") or empty segments are not allowed.');
+              showInlineTreeError(
+                treeInput,
+                'Invalid path: relative traversal ("..") or empty segments are not allowed.'
+              );
               return;
             }
             if (item.type === 'folder') {
@@ -5951,7 +6904,8 @@ int main() {
         if (typeof renameInput.setSelectionRange === 'function') {
           try {
             const val = renameInput.value || '';
-            const dotIdx = this.renamingItem && this.renamingItem.type === 'file' ? val.lastIndexOf('.') : -1;
+            const dotIdx =
+              this.renamingItem && this.renamingItem.type === 'file' ? val.lastIndexOf('.') : -1;
             renameInput.setSelectionRange(0, dotIdx > 0 ? dotIdx : val.length);
           } catch (err) {
             _bootDebug('renameInput.setSelectionRange failed', err);
@@ -5981,7 +6935,9 @@ int main() {
           const parentDir = lastSlash > 0 ? item.targetPath.slice(0, lastSlash) : '';
           const candidatePath = rawVal.includes('/')
             ? rawVal
-            : (parentDir ? `${parentDir}/${rawVal}` : rawVal);
+            : parentDir
+              ? `${parentDir}/${rawVal}`
+              : rawVal;
           const nextPath = this._normalizeWorkspaceRelPath(candidatePath);
           if (!nextPath) {
             if (fromBlur) {
@@ -5991,7 +6947,10 @@ int main() {
               return;
             }
             hasRenameError = true;
-            showInlineTreeError(renameInput, 'Invalid path: relative traversal ("..") is not allowed.');
+            showInlineTreeError(
+              renameInput,
+              'Invalid path: relative traversal ("..") is not allowed.'
+            );
             return;
           }
           if (nextPath === item.targetPath) {
@@ -6028,14 +6987,15 @@ int main() {
           }
           renameSettled = true;
           this.renamingItem = null;
-          const ok = item.type === 'folder'
-            ? this.renameFolder(item.targetPath, nextPath)
-            : this.renameFile(item.targetPath, nextPath);
+          const ok =
+            item.type === 'folder'
+              ? this.renameFolder(item.targetPath, nextPath)
+              : this.renameFile(item.targetPath, nextPath);
           if (!ok) {
             this._renderFileLists();
           }
         };
-        renameInput.addEventListener('keydown', e => {
+        renameInput.addEventListener('keydown', (e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
             renameSettled = true;
@@ -6055,20 +7015,40 @@ int main() {
 
       // Tabs rendering (strictly WAI-ARIA compliant: zero nested <button> inside [role="tab"]!)
       const openTabs = Array.isArray(this.openTabs) ? this.openTabs : [];
-      const effectiveActiveTab = (this.settingsTabOpen && this.activeTab === '__settings__')
-        ? '__settings__'
-        : (this.welcomeTabOpen && this.activeTab === '__welcome__')
-          ? '__welcome__'
-          : this.activeFile;
-      const hasCustomFileIcons = Boolean(_wbComponents && typeof _wbComponents.getFileIconSvg === 'function');
-      const tabsHtml = openTabs.map(f => {
-        const isActive = f === effectiveActiveTab;
-        const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
-        const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(f) ? 'cpp' : /\.sql$/i.test(f) ? 'sql' : f.endsWith('.py') ? 'py' : f.endsWith('.ts') ? 'ts' : f.endsWith('.js') ? 'js' : f.endsWith('.json') ? 'json' : f.endsWith('.md') ? 'md' : 'txt';
-        const tabIconHtml = hasCustomFileIcons
-          ? _wbComponents.getFileIconSvg(f)
-          : (ext === 'cpp' ? 'C++' : ext.toUpperCase());
-        return `
+      const effectiveActiveTab =
+        this.settingsTabOpen && this.activeTab === '__settings__'
+          ? '__settings__'
+          : this.welcomeTabOpen && this.activeTab === '__welcome__'
+            ? '__welcome__'
+            : this.activeFile;
+      const hasCustomFileIcons = Boolean(
+        _wbComponents && typeof _wbComponents.getFileIconSvg === 'function'
+      );
+      const tabsHtml = openTabs
+        .map((f) => {
+          const isActive = f === effectiveActiveTab;
+          const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
+          const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(f)
+            ? 'cpp'
+            : /\.sql$/i.test(f)
+              ? 'sql'
+              : f.endsWith('.py')
+                ? 'py'
+                : f.endsWith('.ts')
+                  ? 'ts'
+                  : f.endsWith('.js')
+                    ? 'js'
+                    : f.endsWith('.json')
+                      ? 'json'
+                      : f.endsWith('.md')
+                        ? 'md'
+                        : 'txt';
+          const tabIconHtml = hasCustomFileIcons
+            ? _wbComponents.getFileIconSvg(f)
+            : ext === 'cpp'
+              ? 'C++'
+              : ext.toUpperCase();
+          return `
           <div role="tab" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}" data-tab-file="${escapeHtml(f)}">
             <span class="codelab-tab__ext codelab-tab__ext--${ext}">${tabIconHtml}</span>
             <span class="codelab-tab__label">${escapeHtml(f)}</span>
@@ -6076,7 +7056,8 @@ int main() {
             <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</span>
           </div>
         `;
-      }).join('');
+        })
+        .join('');
       const welcomeTabHtml = this.welcomeTabOpen
         ? `
           <div role="tab" tabindex="${effectiveActiveTab === '__welcome__' ? '0' : '-1'}" aria-selected="${effectiveActiveTab === '__welcome__'}" class="codelab-tab ${effectiveActiveTab === '__welcome__' ? 'active' : ''}" data-cl-tab="__welcome__" data-tab-file="__welcome__">
@@ -6102,11 +7083,14 @@ int main() {
            </form>`
         : `<button type="button" class="codelab-tab-add" data-cl-action="new-file" title="Create New File in Workspace" aria-label="Create New File">+</button>`;
 
-      const hasJsTsFiles = Object.keys(this.files || {}).some((f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f));
+      const hasJsTsFiles = Object.keys(this.files || {}).some(
+        (f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f)
+      );
       let pkgBtnHtml = '';
       if (hasJsTsFiles) {
         const { npmPackages, builtinModules } = this._detectPackages();
-        const pkgBadge = npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
+        const pkgBadge =
+          npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
         pkgBtnHtml = `
           <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins">
             ${CL_ICONS.package}
@@ -6116,11 +7100,15 @@ int main() {
         `;
       }
 
-      const mdToggleHtml = (this.activeFile && /\.md$/i.test(this.activeFile) && effectiveActiveTab !== '__settings__' && effectiveActiveTab !== '__welcome__')
-        ? `<button type="button" class="codelab-pkg-btn ${this._mdPreviewOpen ? 'active' : ''}" data-cl-action="toggle-md-preview" aria-pressed="${Boolean(this._mdPreviewOpen)}" title="${this._mdPreviewOpen ? 'Edit Markdown Source' : 'Open Markdown Preview'}">
+      const mdToggleHtml =
+        this.activeFile &&
+        /\.md$/i.test(this.activeFile) &&
+        effectiveActiveTab !== '__settings__' &&
+        effectiveActiveTab !== '__welcome__'
+          ? `<button type="button" class="codelab-pkg-btn ${this._mdPreviewOpen ? 'active' : ''}" data-cl-action="toggle-md-preview" aria-pressed="${Boolean(this._mdPreviewOpen)}" title="${this._mdPreviewOpen ? 'Edit Markdown Source' : 'Open Markdown Preview'}">
             <span>${this._mdPreviewOpen ? 'Edit Source' : 'Preview'}</span>
           </button>`
-        : '';
+          : '';
 
       tabsEl.innerHTML = welcomeTabHtml + tabsHtml + settingsTabHtml;
       this._renderExplorerOutlineAndTimeline();
@@ -6135,7 +7123,7 @@ int main() {
         const form = actionHost.querySelector('#cl-new-file-form');
         if (input) {
           input.focus();
-          input.addEventListener('keydown', ev => {
+          input.addEventListener('keydown', (ev) => {
             if (ev.key === 'Escape') {
               ev.stopPropagation();
               this.isCreatingFile = false;
@@ -6150,7 +7138,7 @@ int main() {
           });
         }
         if (form) {
-          form.addEventListener('submit', ev => {
+          form.addEventListener('submit', (ev) => {
             ev.preventDefault();
             const rawName = (input?.value || '').trim();
             this.isCreatingFile = false;
@@ -6172,10 +7160,15 @@ int main() {
       const clean = this._normalizeWorkspaceRelPath(rawPath);
       if (!clean) return null;
       const baseOnly = clean.split('/').pop() || '';
-      const isKnownExtensionless = /^(Makefile|Dockerfile|Containerfile|LICENSE|COPYING|NOTICE|AUTHORS|Procfile|Gemfile|Rakefile|Vagrantfile|Justfile|Brewfile)$/i.test(baseOnly);
+      const isKnownExtensionless =
+        /^(Makefile|Dockerfile|Containerfile|LICENSE|COPYING|NOTICE|AUTHORS|Procfile|Gemfile|Rakefile|Vagrantfile|Justfile|Brewfile)$/i.test(
+          baseOnly
+        );
       if (
         !isKnownExtensionless &&
-        !/\.(js|ts|jsx|tsx|mjs|cjs|py|cpp|cc|cxx|hpp|h|html|css|json|md|txt|sh|sql|yaml|yml)$/i.test(clean) &&
+        !/\.(js|ts|jsx|tsx|mjs|cjs|py|cpp|cc|cxx|hpp|h|html|css|json|md|txt|sh|sql|yaml|yml)$/i.test(
+          clean
+        ) &&
         !baseOnly.includes('.')
       ) {
         return `${clean}.${this.lang}`;
@@ -6185,8 +7178,11 @@ int main() {
 
     _getAllKnownFolders(ignoreFolderPrefix = '') {
       const set = new Set();
-      const cleanIgnore = ignoreFolderPrefix ? (this._normalizeWorkspaceRelPath(ignoreFolderPrefix) || '') : '';
-      const isIgnored = (p) => Boolean(cleanIgnore && (p === cleanIgnore || p.startsWith(cleanIgnore + '/')));
+      const cleanIgnore = ignoreFolderPrefix
+        ? this._normalizeWorkspaceRelPath(ignoreFolderPrefix) || ''
+        : '';
+      const isIgnored = (p) =>
+        Boolean(cleanIgnore && (p === cleanIgnore || p.startsWith(cleanIgnore + '/')));
       if (this.folders) {
         for (const f of this.folders) {
           const cf = this._normalizeWorkspaceRelPath(f);
@@ -6200,7 +7196,8 @@ int main() {
         }
       }
       for (const filePath of Object.keys(this.files || {})) {
-        if (cleanIgnore && (filePath === cleanIgnore || filePath.startsWith(cleanIgnore + '/'))) continue;
+        if (cleanIgnore && (filePath === cleanIgnore || filePath.startsWith(cleanIgnore + '/')))
+          continue;
         const idx = filePath.lastIndexOf('/');
         if (idx <= 0) continue;
         const parts = filePath.slice(0, idx).split('/');
@@ -6212,7 +7209,10 @@ int main() {
       }
       const hasGit = Boolean(
         (this.shell && this.shell.gitState && this.shell.gitState.initialized) ||
-        (this.shell && this.shell.vfs && typeof this.shell.vfs.existsSync === 'function' && this.shell.vfs.existsSync('/workspace/.git'))
+        (this.shell &&
+          this.shell.vfs &&
+          typeof this.shell.vfs.existsSync === 'function' &&
+          this.shell.vfs.existsSync('/workspace/.git'))
       );
       if (hasGit && !isIgnored('.git')) {
         set.add('.git');
@@ -6224,14 +7224,15 @@ int main() {
       const clean = this._normalizeWorkspaceRelPath(candidatePath);
       if (!clean) return 'invalid';
       const ignoreKind = opts && opts.ignoreKind === 'folder' ? 'folder' : 'file';
-      const cleanIgnore = (opts && opts.ignorePath) ? (this._normalizeWorkspaceRelPath(opts.ignorePath) || '') : '';
+      const cleanIgnore =
+        opts && opts.ignorePath ? this._normalizeWorkspaceRelPath(opts.ignorePath) || '' : '';
       if (cleanIgnore && clean.startsWith(cleanIgnore + '/')) return 'self-subtree';
       const knownFolders = this._getAllKnownFolders(ignoreKind === 'folder' ? cleanIgnore : '');
       const filesObj = this.files || {};
       const isIgnoredFile = (fp) => {
         if (!cleanIgnore) return false;
         return ignoreKind === 'folder'
-          ? (fp === cleanIgnore || fp.startsWith(cleanIgnore + '/'))
+          ? fp === cleanIgnore || fp.startsWith(cleanIgnore + '/')
           : fp === cleanIgnore;
       };
       const segments = clean.split('/');
@@ -6283,7 +7284,9 @@ int main() {
     }
 
     toggleFolder(folderPath) {
-      const clean = String(folderPath).trim().replace(/^\/+|\/+$/g, '');
+      const clean = String(folderPath)
+        .trim()
+        .replace(/^\/+|\/+$/g, '');
       if (!clean) return;
       if (this.collapsedFolders.has(clean)) {
         this.collapsedFolders.delete(clean);
@@ -6312,13 +7315,25 @@ int main() {
       const knownFolders = this._getAllKnownFolders();
       const isDestFolder = destExact
         ? false
-        : (cleanDest === '' || this.folders.has(cleanDest) || knownFolders.has(cleanDest) || (!cleanDest.split('/').pop().includes('.') && this.files[cleanDest] === undefined));
+        : cleanDest === '' ||
+          this.folders.has(cleanDest) ||
+          knownFolders.has(cleanDest) ||
+          (!cleanDest.split('/').pop().includes('.') && this.files[cleanDest] === undefined);
       const targetPath = isDestFolder
-        ? (cleanDest ? `${cleanDest}/${baseName}` : baseName)
+        ? cleanDest
+          ? `${cleanDest}/${baseName}`
+          : baseName
         : cleanDest;
 
       if (!targetPath || targetPath === cleanSrc) return false;
-      if (this._hasPathConflict(targetPath, { kind: 'file', ignorePath: cleanSrc, ignoreKind: 'file' })) return false;
+      if (
+        this._hasPathConflict(targetPath, {
+          kind: 'file',
+          ignorePath: cleanSrc,
+          ignoreKind: 'file'
+        })
+      )
+        return false;
 
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       const parts = targetPath.split('/');
@@ -6408,7 +7423,7 @@ int main() {
 
     startInlineCreate(type = 'file', folderPrefix = '') {
       const kind = type === 'folder' ? 'folder' : 'file';
-      const cleanFolder = folderPrefix ? (this._normalizeWorkspaceRelPath(folderPrefix) || '') : '';
+      const cleanFolder = folderPrefix ? this._normalizeWorkspaceRelPath(folderPrefix) || '' : '';
       if (cleanFolder) {
         const parts = cleanFolder.split('/');
         let cur = '';
@@ -6417,7 +7432,11 @@ int main() {
           this.folders.add(cur);
           this.collapsedFolders.delete(cur);
         }
-        if (this.explorerFolder && cleanFolder !== this.explorerFolder && !cleanFolder.startsWith(this.explorerFolder + '/')) {
+        if (
+          this.explorerFolder &&
+          cleanFolder !== this.explorerFolder &&
+          !cleanFolder.startsWith(this.explorerFolder + '/')
+        ) {
           this.explorerFolder = '';
         }
       }
@@ -6425,7 +7444,7 @@ int main() {
       this.isCreatingFile = false;
       this.creatingItem = {
         type: kind,
-        parentFolder: cleanFolder || (this.explorerFolder || '')
+        parentFolder: cleanFolder || this.explorerFolder || ''
       };
       this._renderFileLists();
     }
@@ -6433,7 +7452,10 @@ int main() {
     startInlineRename(typeOrPath, maybeTargetOrIsFolder) {
       let kind = 'file';
       let rawTarget = '';
-      if ((typeOrPath === 'file' || typeOrPath === 'folder') && typeof maybeTargetOrIsFolder === 'string') {
+      if (
+        (typeOrPath === 'file' || typeOrPath === 'folder') &&
+        typeof maybeTargetOrIsFolder === 'string'
+      ) {
         kind = typeOrPath;
         rawTarget = maybeTargetOrIsFolder;
       } else {
@@ -6441,7 +7463,10 @@ int main() {
         const normalizedProbe = rawTarget.trim().replace(/^\/+|\/+$/g, '');
         if (typeof maybeTargetOrIsFolder === 'boolean') {
           kind = maybeTargetOrIsFolder ? 'folder' : 'file';
-        } else if (this._listWorkspaceFolders().includes(normalizedProbe) && this.files[normalizedProbe] === undefined) {
+        } else if (
+          this._listWorkspaceFolders().includes(normalizedProbe) &&
+          this.files[normalizedProbe] === undefined
+        ) {
           kind = 'folder';
         } else {
           kind = 'file';
@@ -6459,7 +7484,11 @@ int main() {
         cur = cur ? `${cur}/${parts[i]}` : parts[i];
         this.collapsedFolders.delete(cur);
       }
-      if (this.explorerFolder && cleanTarget !== this.explorerFolder && !cleanTarget.startsWith(this.explorerFolder + '/')) {
+      if (
+        this.explorerFolder &&
+        cleanTarget !== this.explorerFolder &&
+        !cleanTarget.startsWith(this.explorerFolder + '/')
+      ) {
         this.explorerFolder = '';
       }
 
@@ -6485,14 +7514,25 @@ int main() {
       if (newPrefix.startsWith(oldPrefix + '/')) return false;
       const knownFolders = this._getAllKnownFolders();
       if (!knownFolders.has(oldPrefix)) return false;
-      if (this._hasPathConflict(newPrefix, { kind: 'folder', ignorePath: oldPrefix, ignoreKind: 'folder' })) return false;
+      if (
+        this._hasPathConflict(newPrefix, {
+          kind: 'folder',
+          ignorePath: oldPrefix,
+          ignoreKind: 'folder'
+        })
+      )
+        return false;
 
       const fileRenames = [];
       for (const filePath of Object.keys(this.files)) {
         if (filePath.startsWith(oldPrefix + '/')) {
           const newFilePath = newPrefix + filePath.slice(oldPrefix.length);
           if (this.files[newFilePath] !== undefined) return false;
-          fileRenames.push({ oldPath: filePath, newPath: newFilePath, content: this.files[filePath] });
+          fileRenames.push({
+            oldPath: filePath,
+            newPath: newFilePath,
+            content: this.files[filePath]
+          });
         }
       }
 
@@ -6570,12 +7610,21 @@ int main() {
       for (const { newPath } of fileRenames) {
         this._lintFile(newPath);
       }
-      if (oldPrefix === '.codelab' || newPrefix === '.codelab' || oldPrefix.startsWith('.codelab/') || newPrefix.startsWith('.codelab/')) {
+      if (
+        oldPrefix === '.codelab' ||
+        newPrefix === '.codelab' ||
+        oldPrefix.startsWith('.codelab/') ||
+        newPrefix.startsWith('.codelab/')
+      ) {
         this._syncDotCodelabConfig({ isInitialMount: false });
       }
       this._saveState({ flushSnapshotOnly: true });
       this._syncActiveFileToView();
-      this._emitEvent('codelab:folder-rename', { labId: this.labId, oldFolder: oldPrefix, newFolder: newPrefix });
+      this._emitEvent('codelab:folder-rename', {
+        labId: this.labId,
+        oldFolder: oldPrefix,
+        newFolder: newPrefix
+      });
       return true;
     }
 
@@ -6584,21 +7633,22 @@ int main() {
       if (!cleanTarget) return Promise.resolve(false);
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) {
-        const ok = kind === 'folder'
-          ? this.deleteFolder(cleanTarget, { force: true })
-          : this.deleteFile(cleanTarget, { force: true });
+        const ok =
+          kind === 'folder'
+            ? this.deleteFolder(cleanTarget, { force: true })
+            : this.deleteFile(cleanTarget, { force: true });
         return Promise.resolve(Boolean(ok));
       }
       this._captureModalReturnFocus();
       const isFolder = kind === 'folder';
       const childCount = isFolder
-        ? Object.keys(this.files || {}).filter(f => f.startsWith(cleanTarget + '/')).length
+        ? Object.keys(this.files || {}).filter((f) => f.startsWith(cleanTarget + '/')).length
         : 0;
       const titleText = isFolder ? `Delete Folder "${cleanTarget}"?` : `Delete "${cleanTarget}"?`;
       const descText = isFolder
-        ? (childCount > 0
+        ? childCount > 0
           ? `Are you sure you want to permanently delete "${cleanTarget}" and its ${childCount} nested file${childCount === 1 ? '' : 's'} from the workspace?`
-          : `Are you sure you want to delete the folder "${cleanTarget}" from the workspace?`)
+          : `Are you sure you want to delete the folder "${cleanTarget}" from the workspace?`
         : `Are you sure you want to permanently delete "${cleanTarget}" from the workspace?`;
 
       return new Promise((resolve) => {
@@ -6680,8 +7730,13 @@ int main() {
       }
       const allFolders = this._listWorkspaceFolders();
       const knownFolders = this._getAllKnownFolders();
-      const matchingFiles = Object.keys(this.files).filter(f => f.startsWith(clean + '/'));
-      if (!knownFolders.has(clean) && !allFolders.includes(clean) && !this.folders.has(clean) && matchingFiles.length === 0) {
+      const matchingFiles = Object.keys(this.files).filter((f) => f.startsWith(clean + '/'));
+      if (
+        !knownFolders.has(clean) &&
+        !allFolders.includes(clean) &&
+        !this.folders.has(clean) &&
+        matchingFiles.length === 0
+      ) {
         return false;
       }
       this._userEditSeq = (this._userEditSeq || 0) + 1;
@@ -6724,7 +7779,7 @@ int main() {
         }
       }
 
-      if (clean === '.codelab' || matchingFiles.some(f => f.startsWith('.codelab/'))) {
+      if (clean === '.codelab' || matchingFiles.some((f) => f.startsWith('.codelab/'))) {
         this._syncDotCodelabConfig();
       }
 
@@ -6773,7 +7828,11 @@ int main() {
       this._saveState({ flushSnapshotOnly: true });
       this._getOrCreateModel(clean);
       this._lintFile(clean);
-      this._emitEvent('codelab:file-create', { labId: this.labId, filename: clean, content: this.files[clean] });
+      this._emitEvent('codelab:file-create', {
+        labId: this.labId,
+        filename: clean,
+        content: this.files[clean]
+      });
       this._notifyCodeChange(clean, this.files[clean]);
       this.openFile(clean);
       return clean;
@@ -6924,7 +7983,11 @@ int main() {
       const guide = this.container.querySelector('.codelab-guide');
       if (shell) shell.classList.toggle('guide-collapsed');
       if (guide) guide.classList.toggle('collapsed');
-      const isCollapsed = guide ? guide.classList.contains('collapsed') : (shell ? shell.classList.contains('guide-collapsed') : false);
+      const isCollapsed = guide
+        ? guide.classList.contains('collapsed')
+        : shell
+          ? shell.classList.contains('guide-collapsed')
+          : false;
 
       const toggleBtn = this.container.querySelector('#cl-toggle-guide-btn');
       if (toggleBtn) {
@@ -6954,7 +8017,7 @@ int main() {
       if (!bodyEl) return;
 
       // Update drawer tab active state
-      this.container.querySelectorAll('[data-cl-drawertab]').forEach(btn => {
+      this.container.querySelectorAll('[data-cl-drawertab]').forEach((btn) => {
         const isActive = btn.dataset.clDrawertab === this.drawerTab;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
@@ -6965,9 +8028,10 @@ int main() {
       // Update pills
       const problemsCountEl = this.container.querySelector('#cl-problems-count');
       if (problemsCountEl) {
-        const count = this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function'
-          ? this._diagnosticsStore.getAll().length
-          : 0;
+        const count =
+          this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function'
+            ? this._diagnosticsStore.getAll().length
+            : 0;
         problemsCountEl.textContent = String(count);
         if (problemsCountEl.style) {
           problemsCountEl.style.display = count > 0 ? 'inline-flex' : 'none';
@@ -6981,7 +8045,7 @@ int main() {
           testPill.className = 'codelab-drawer__pill';
           if (testPill.style) testPill.style.display = 'none';
         } else {
-          const passed = this.lastTestResults.filter(t => t.status === 'pass').length;
+          const passed = this.lastTestResults.filter((t) => t.status === 'pass').length;
           const total = this.lastTestResults.length;
           testPill.textContent = `${passed}/${total} Passed`;
           testPill.className = `codelab-drawer__pill ${passed === total ? 'pass' : 'fail'}`;
@@ -6989,9 +8053,10 @@ int main() {
         }
       }
       if (portsPill) {
-        const portCount = (this.portTable && typeof this.portTable.listServers === 'function')
-          ? this.portTable.listServers().length
-          : 0;
+        const portCount =
+          this.portTable && typeof this.portTable.listServers === 'function'
+            ? this.portTable.listServers().length
+            : 0;
         portsPill.textContent = `${portCount} open`;
         if (portsPill.style) portsPill.style.display = portCount > 0 ? 'inline-flex' : 'none';
       }
@@ -7003,15 +8068,25 @@ int main() {
       if (vfsPill) {
         const diskCount = this.lastFsSnapshot.length;
         const httpCount = this.lastHttpTrace.length;
-        vfsPill.textContent = httpCount > 0 ? `${diskCount} files · ${httpCount} reqs` : `${diskCount} files`;
-        if (vfsPill.style) vfsPill.style.display = (diskCount > 0 || httpCount > 0) ? 'inline-flex' : 'none';
+        vfsPill.textContent =
+          httpCount > 0 ? `${diskCount} files · ${httpCount} reqs` : `${diskCount} files`;
+        if (vfsPill.style)
+          vfsPill.style.display = diskCount > 0 || httpCount > 0 ? 'inline-flex' : 'none';
       }
 
       if (bodyEl && bodyEl.classList) {
         bodyEl.classList.toggle('is-flush-panel', this.drawerTab === 'terminal');
       }
-      if (this.drawerTab !== 'terminal' && this._xtermWrapEl && this._xtermWrapEl.parentNode === bodyEl) {
-        try { bodyEl.removeChild(this._xtermWrapEl); } catch (_err) { void _err; }
+      if (
+        this.drawerTab !== 'terminal' &&
+        this._xtermWrapEl &&
+        this._xtermWrapEl.parentNode === bodyEl
+      ) {
+        try {
+          bodyEl.removeChild(this._xtermWrapEl);
+        } catch (_err) {
+          void _err;
+        }
       }
 
       if (this.drawerTab === 'problems') {
@@ -7054,9 +8129,11 @@ int main() {
           `;
           return;
         }
-        const passed = this.lastTestResults.filter(t => t.status === 'pass').length;
+        const passed = this.lastTestResults.filter((t) => t.status === 'pass').length;
         const total = this.lastTestResults.length;
-        const totalMs = this.lastTestResults.reduce((acc, r) => acc + (r.durationMs || 0), 0).toFixed(1);
+        const totalMs = this.lastTestResults
+          .reduce((acc, r) => acc + (r.durationMs || 0), 0)
+          .toFixed(1);
 
         bodyEl.innerHTML = `
           <div class="codelab-test-summary ${passed === total ? 'all-pass' : 'has-fail'}">
@@ -7067,7 +8144,9 @@ int main() {
             <span class="cl-ui-metric">${totalMs} ms</span>
           </div>
           <div class="codelab-test-list">
-            ${this.lastTestResults.map(t => `
+            ${this.lastTestResults
+              .map(
+                (t) => `
               <div class="codelab-test-row ${t.status}">
                 <div class="codelab-test-row__head">
                   <div class="codelab-test-row__name">
@@ -7080,7 +8159,9 @@ int main() {
                 </div>
                 ${t.error ? formatTestErrorHtml(t.error) : ''}
               </div>
-            `).join('')}
+            `
+              )
+              .join('')}
           </div>
         `;
         return;
@@ -7088,18 +8169,31 @@ int main() {
 
       if (this.drawerTab === 'output') {
         this._trimTerminalLogs();
-        const outEntries = (Array.isArray(this.outputLogs) && this.outputLogs.length > 0)
-          ? this.outputLogs
-          : this.terminalLogs.filter(item => item && (item.type === 'stdout' || item.type === 'stderr' || item.type === 'system'));
+        const outEntries =
+          Array.isArray(this.outputLogs) && this.outputLogs.length > 0
+            ? this.outputLogs
+            : this.terminalLogs.filter(
+                (item) =>
+                  item &&
+                  (item.type === 'stdout' || item.type === 'stderr' || item.type === 'system')
+              );
         const termFontPx = this.configuration
-          ? Math.max(10, Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13))
+          ? Math.max(
+              10,
+              Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13)
+            )
           : 13;
-        const linesHtml = outEntries.length > 0
-          ? outEntries.map(item => {
-              const html = ansiToHtml ? ansiToHtml(item.text || '') : escapeHtml(item.text || '');
-              return `<div class="codelab-log-line ${escapeHtml(item.type || '')}">${html}</div>`;
-            }).join('')
-          : `<div class="cl-ui-muted-note">No output messages yet. Run your code or workspace tasks to inspect output logs.</div>`;
+        const linesHtml =
+          outEntries.length > 0
+            ? outEntries
+                .map((item) => {
+                  const html = ansiToHtml
+                    ? ansiToHtml(item.text || '')
+                    : escapeHtml(item.text || '');
+                  return `<div class="codelab-log-line ${escapeHtml(item.type || '')}">${html}</div>`;
+                })
+                .join('')
+            : `<div class="cl-ui-muted-note">No output messages yet. Run your code or workspace tasks to inspect output logs.</div>`;
         bodyEl.innerHTML = `<div class="codelab-output-panel" id="cl-output-surface" style="font-size:${termFontPx}px;line-height:1.5;">${linesHtml}</div>`;
         bodyEl.scrollTop = bodyEl.scrollHeight;
         return;
@@ -7109,14 +8203,17 @@ int main() {
         this._trimTerminalLogs();
         this._renderTerminalSessionsBar();
         const termFontPx = this.configuration
-          ? Math.max(10, Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13))
+          ? Math.max(
+              10,
+              Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13)
+            )
           : 13;
         if (this._shouldUseXterm()) {
           this._renderXtermTerminalBody(bodyEl, termFontPx);
           return;
         }
         const logsHtml = this.terminalLogs
-          .map(item => {
+          .map((item) => {
             const html = ansiToHtml ? ansiToHtml(item.text || '') : escapeHtml(item.text || '');
             return `<div class="codelab-log-line ${escapeHtml(item.type || '')}">${html}</div>`;
           })
@@ -7134,33 +8231,46 @@ int main() {
         const termSurface = bodyEl.querySelector('#cl-terminal-surface');
         const input = bodyEl.querySelector('#cl-repl-input');
         if (termSurface && input) {
-          termSurface.addEventListener('click', e => {
+          termSurface.addEventListener('click', (e) => {
             if (e.target === input) return;
-            const sel = typeof window !== 'undefined' && window.getSelection ? String(window.getSelection()) : '';
+            const sel =
+              typeof window !== 'undefined' && window.getSelection
+                ? String(window.getSelection())
+                : '';
             if (!sel && typeof input.focus === 'function') input.focus();
           });
         }
         if (input) {
-          input.value = this.isRunning ? '' : ((this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || ''));
+          input.value = this.isRunning
+            ? ''
+            : (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
           const syncCaretFromInput = () => {
             if (this.isRunning) {
               input.value = '';
               return;
             }
             const val = input.value || '';
-            const pos = (input.selectionStart !== undefined && input.selectionStart !== null) ? input.selectionStart : val.length;
+            const pos =
+              input.selectionStart !== undefined && input.selectionStart !== null
+                ? input.selectionStart
+                : val.length;
             this._ptyInputBeforeCursor = val.slice(0, pos);
             this._ptyInputAfterCursor = val.slice(pos);
             this._updatePtyActiveLine();
           };
           input.addEventListener('input', syncCaretFromInput);
           input.addEventListener('click', syncCaretFromInput);
-          input.addEventListener('keyup', e => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+          input.addEventListener('keyup', (e) => {
+            if (
+              e.key === 'ArrowLeft' ||
+              e.key === 'ArrowRight' ||
+              e.key === 'Home' ||
+              e.key === 'End'
+            ) {
               syncCaretFromInput();
             }
           });
-          input.addEventListener('keydown', e => {
+          input.addEventListener('keydown', (e) => {
             if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
               e.preventDefault();
               this._handleInterrupt();
@@ -7229,27 +8339,32 @@ int main() {
               this._updatePtyActiveLine();
             } else if (e.ctrlKey && e.key.toLowerCase() === 'a') {
               e.preventDefault();
-              this._ptyInputAfterCursor = (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
+              this._ptyInputAfterCursor =
+                (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
               this._ptyInputBeforeCursor = '';
-              if (input && typeof input.setSelectionRange === 'function') input.setSelectionRange(0, 0);
+              if (input && typeof input.setSelectionRange === 'function')
+                input.setSelectionRange(0, 0);
               this._updatePtyActiveLine();
             } else if (e.ctrlKey && e.key.toLowerCase() === 'e') {
               e.preventDefault();
-              this._ptyInputBeforeCursor = (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
+              this._ptyInputBeforeCursor =
+                (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
               this._ptyInputAfterCursor = '';
               const len = this._ptyInputBeforeCursor.length;
-              if (input && typeof input.setSelectionRange === 'function') input.setSelectionRange(len, len);
+              if (input && typeof input.setSelectionRange === 'function')
+                input.setSelectionRange(len, len);
               this._updatePtyActiveLine();
             }
           });
         }
         const replForm = bodyEl.querySelector('#cl-repl-form');
         if (replForm) {
-          replForm.addEventListener('submit', e => {
+          replForm.addEventListener('submit', (e) => {
             e.preventDefault();
             if (this.isRunning) return;
-            const rawCmd = (input && input.value !== undefined ? input.value : '') ||
-              ((this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || ''));
+            const rawCmd =
+              (input && input.value !== undefined ? input.value : '') ||
+              (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
             const cmd = rawCmd.trim();
             if (!cmd) return;
             if (input) input.value = '';
@@ -7282,7 +8397,7 @@ int main() {
       }
 
       if (this.drawerTab === 'inspector') {
-        const tmpFiles = this.lastFsSnapshot.filter(f => !f.isDirectory);
+        const tmpFiles = this.lastFsSnapshot.filter((f) => !f.isDirectory);
         bodyEl.innerHTML = `
           <div class="codelab-inspector-grid">
             <div class="codelab-inspector-card">
@@ -7291,7 +8406,9 @@ int main() {
                 <span>In-Memory VFS</span>
               </div>
               ${tmpFiles.length === 0 ? `<div class="cl-ui-muted-note">Run Demo or Tests to inspect virtual files (e.g. /tmp WAL segments &amp; SSTables).</div>` : ''}
-              ${tmpFiles.map(f => `
+              ${tmpFiles
+                .map(
+                  (f) => `
                 <div class="codelab-vfs-item">
                   <div class="codelab-vfs-item__head">
                     <span>${escapeHtml(f.path)}</span>
@@ -7300,7 +8417,9 @@ int main() {
                   ${f.hexPreview ? `<div class="codelab-vfs-item__hex">HEX: ${escapeHtml(f.hexPreview)}</div>` : ''}
                   ${f.preview ? `<div class="codelab-vfs-item__hex">TXT: ${escapeHtml(f.preview.slice(0, 120).replace(/\n/g, '↵'))}</div>` : ''}
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
 
             <div class="codelab-inspector-card">
@@ -7309,7 +8428,9 @@ int main() {
                 <span>127.0.0.1</span>
               </div>
               ${this.lastHttpTrace.length === 0 ? `<div class="cl-ui-muted-note">Virtual HTTP loopback requests (e.g., Layer-7 Load Balancer traffic &amp; active health probes) appear here.</div>` : ''}
-              ${this.lastHttpTrace.map(req => `
+              ${this.lastHttpTrace
+                .map(
+                  (req) => `
                 <div class="codelab-vfs-item">
                   <div class="codelab-vfs-item__head">
                     <span>${escapeHtml(req.method || 'GET')} 127.0.0.1:${escapeHtml(req.port)}${escapeHtml(req.url || '/')}</span>
@@ -7318,7 +8439,9 @@ int main() {
                     </span>
                   </div>
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
           </div>
         `;
@@ -7345,42 +8468,54 @@ int main() {
              </div>`
           : '';
         const errHtml = res.error
-          ? `<div role="alert" class="cl-ui-alert-error">${escapeHtml(typeof res.error === 'string' ? res.error : (res.error.message || String(res.error)))}</div>`
+          ? `<div role="alert" class="cl-ui-alert-error">${escapeHtml(typeof res.error === 'string' ? res.error : res.error.message || String(res.error))}</div>`
           : '';
         const cols = Array.isArray(res.columns) ? res.columns : [];
         const rows = Array.isArray(res.rows) ? res.rows : [];
         const captionId = `cl-sql-cap-${escapeHtml(this.instanceId)}`;
         const rowSummary = `${rows.length} row${rows.length === 1 ? '' : 's'}${typeof res.durationMs === 'number' ? ` · ${res.durationMs.toFixed(1)} ms` : ''}`;
-        const tableHtml = cols.length > 0
-          ? `<div tabindex="0" role="region" aria-labelledby="${captionId}" class="cl-sql-results-wrapper">
+        const tableHtml =
+          cols.length > 0
+            ? `<div tabindex="0" role="region" aria-labelledby="${captionId}" class="cl-sql-results-wrapper">
                <table class="cl-sql-results-table">
                  <caption id="${captionId}" class="cl-sql-results-caption">Query Result (${escapeHtml(rowSummary)})</caption>
                  <thead>
                    <tr>
-                     ${cols.map(c => `<th scope="col">${escapeHtml(String(c))}</th>`).join('')}
+                     ${cols.map((c) => `<th scope="col">${escapeHtml(String(c))}</th>`).join('')}
                    </tr>
                  </thead>
                  <tbody>
-                   ${rows.length === 0
-                     ? `<tr><td colspan="${cols.length}" style="color:var(--cl-fg-muted);font-style:italic;">0 rows returned</td></tr>`
-                     : rows.map(row => {
-                         const cells = Array.isArray(row)
-                           ? cols.map((_, idx) => row[idx])
-                           : cols.map(c => (row && typeof row === 'object' ? row[c] : undefined));
-                         return `<tr>${cells.map((val, idx) => {
-                           const colLabel = String(cols[idx] ?? '').replace(/['"\\]/g, '');
-                           const display = val === null || val === undefined
-                             ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
-                             : escapeHtml(typeof val === 'object' ? JSON.stringify(val) : String(val));
-                           return `<td style="--col-label: '${escapeHtml(colLabel)}'">${display}</td>`;
-                         }).join('')}</tr>`;
-                       }).join('')}
+                   ${
+                     rows.length === 0
+                       ? `<tr><td colspan="${cols.length}" style="color:var(--cl-fg-muted);font-style:italic;">0 rows returned</td></tr>`
+                       : rows
+                           .map((row) => {
+                             const cells = Array.isArray(row)
+                               ? cols.map((_, idx) => row[idx])
+                               : cols.map((c) =>
+                                   row && typeof row === 'object' ? row[c] : undefined
+                                 );
+                             return `<tr>${cells
+                               .map((val, idx) => {
+                                 const colLabel = String(cols[idx] ?? '').replace(/['"\\]/g, '');
+                                 const display =
+                                   val === null || val === undefined
+                                     ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
+                                     : escapeHtml(
+                                         typeof val === 'object' ? JSON.stringify(val) : String(val)
+                                       );
+                                 return `<td style="--col-label: '${escapeHtml(colLabel)}'">${display}</td>`;
+                               })
+                               .join('')}</tr>`;
+                           })
+                           .join('')
+                   }
                  </tbody>
                </table>
              </div>`
-          : (!res.error
+            : !res.error
               ? `<div class="cl-ui-muted-note" style="padding:8px 2px;">Statement executed (${escapeHtml(rowSummary)}).</div>`
-              : '');
+              : '';
         const planHtml = res.plan
           ? `<div style="margin-top:10px;">
                <div class="cl-ui-section-label">Query Execution Plan</div>
@@ -7414,7 +8549,11 @@ int main() {
           while (this._pluginPanelDisposables && this._pluginPanelDisposables.length > 0) {
             const d = this._pluginPanelDisposables.pop();
             if (d && typeof d.dispose === 'function') {
-              try { d.dispose(); } catch (err) { this.logger.debug('Plugin panel dispose skipped.', err); }
+              try {
+                d.dispose();
+              } catch (err) {
+                this.logger.debug('Plugin panel dispose skipped.', err);
+              }
             }
           }
           bodyEl.innerHTML = '';
@@ -7459,7 +8598,12 @@ int main() {
         } catch (err) {
           this.logger.debug('targetXterm.writeStreamChunk failed.', err);
         }
-      } else if (isTargetActive && this.ptyEngine && this.ptyEngine.container && typeof this.ptyEngine.writeStreamChunk === 'function') {
+      } else if (
+        isTargetActive &&
+        this.ptyEngine &&
+        this.ptyEngine.container &&
+        typeof this.ptyEngine.writeStreamChunk === 'function'
+      ) {
         try {
           this.ptyEngine.writeStreamChunk(rawText, type);
         } catch (err) {
@@ -7469,7 +8613,11 @@ int main() {
 
       if (!isTargetActive) {
         const targetSess = this._getTerminalSessionById(targetSessionId);
-        if (targetSess && Array.isArray(targetSess.logs) && (!targetXterm || targetXterm.logs !== targetSess.logs)) {
+        if (
+          targetSess &&
+          Array.isArray(targetSess.logs) &&
+          (!targetXterm || targetXterm.logs !== targetSess.logs)
+        ) {
           const lines = rawText.replace(/\r\n/g, '\n').split('\n');
           const maxSb = this._getTerminalScrollback();
           for (const line of lines) {
@@ -7485,11 +8633,17 @@ int main() {
 
       this._activeStreamType = type;
       const termLogEl = this.container ? this.container.querySelector('#cl-terminal-log') : null;
-      const termSurface = this.container ? this.container.querySelector('#cl-terminal-surface') : null;
-      const drawerBody = this.container ? this.container.querySelector('.codelab-drawer__body') : null;
+      const termSurface = this.container
+        ? this.container.querySelector('#cl-terminal-surface')
+        : null;
+      const drawerBody = this.container
+        ? this.container.querySelector('.codelab-drawer__body')
+        : null;
 
       // The workbench owns live terminal rendering unless xterm or an attached PTY engine owns the DOM.
-      const ptyOwnsDom = Boolean((targetXterm && targetXterm.container) || (this.ptyEngine && this.ptyEngine.container));
+      const ptyOwnsDom = Boolean(
+        (targetXterm && targetXterm.container) || (this.ptyEngine && this.ptyEngine.container)
+      );
       const canPatchDom = Boolean(termLogEl && typeof document !== 'undefined' && !ptyOwnsDom);
 
       // Write a single logical line into the live terminal DOM immediately, so output
@@ -7500,7 +8654,8 @@ int main() {
         if (!canPatchDom) return;
         const html = ansiToHtml ? ansiToHtml(text) : escapeHtml(text);
         if (this._activeStreamEl && this._activeStreamEl.parentNode === termLogEl) {
-          this._activeStreamEl.className = 'codelab-log-line ' + escapeHtml(this._activeStreamType || type);
+          this._activeStreamEl.className =
+            'codelab-log-line ' + escapeHtml(this._activeStreamType || type);
           this._activeStreamEl.innerHTML = html;
         } else {
           const newEl = document.createElement('div');
@@ -7639,7 +8794,8 @@ int main() {
       const targetSessionId = (opts && opts.sessionId) || this._activeTerminalSessionId || null;
       const isTargetActive = !targetSessionId || targetSessionId === this._activeTerminalSessionId;
       const targetSess = isTargetActive ? null : this._getTerminalSessionById(targetSessionId);
-      const targetLogs = targetSess && Array.isArray(targetSess.logs) ? targetSess.logs : this.terminalLogs;
+      const targetLogs =
+        targetSess && Array.isArray(targetSess.logs) ? targetSess.logs : this.terminalLogs;
       const targetXterm = this._getXtermEngineForSessionId(targetSessionId);
 
       if (targetXterm && targetXterm.logs === targetLogs) {
@@ -7698,9 +8854,10 @@ int main() {
       hud.style.display = 'inline-flex';
       let timeStr = '';
       if (this.lastDurationMs !== null) {
-        timeStr = this.lastDurationMs < 1000
-          ? `${this.lastDurationMs.toFixed(1)} ms`
-          : `${(this.lastDurationMs / 1000).toFixed(2)} s`;
+        timeStr =
+          this.lastDurationMs < 1000
+            ? `${this.lastDurationMs.toFixed(1)} ms`
+            : `${(this.lastDurationMs / 1000).toFixed(2)} s`;
       }
       let memStr = '';
       if (this.lastPeakMemoryBytes !== null && this.lastPeakMemoryBytes > 0) {
@@ -7743,7 +8900,9 @@ int main() {
     _handleInterrupt(opts = null) {
       const linuxEng = this._getActiveXtermEngine();
       if (this.linux && linuxEng && linuxEng._linuxPtyId) {
-        this.linux.sendInput(linuxEng._linuxPtyId, '\x03').catch((err) => this.logger.debug('linux interrupt failed', err));
+        this.linux
+          .sendInput(linuxEng._linuxPtyId, '\x03')
+          .catch((err) => this.logger.debug('linux interrupt failed', err));
         return true;
       }
       const fromXterm = Boolean(opts && opts.fromXterm);
@@ -7758,8 +8917,14 @@ int main() {
       if (typeof root.CodeLabRuntime?.cancelWorkerExecution === 'function') {
         try {
           cancelledWorker = Boolean(
-            root.CodeLabRuntime.cancelWorkerExecution('SIGINT: Interrupted by user (Ctrl+C)', this.instanceId) ||
-            root.CodeLabRuntime.cancelWorkerExecution('SIGINT: Interrupted by user (Ctrl+C)', 'default')
+            root.CodeLabRuntime.cancelWorkerExecution(
+              'SIGINT: Interrupted by user (Ctrl+C)',
+              this.instanceId
+            ) ||
+            root.CodeLabRuntime.cancelWorkerExecution(
+              'SIGINT: Interrupted by user (Ctrl+C)',
+              'default'
+            )
           );
         } catch (err) {
           this.logger.debug('cancelWorkerExecution failed.', err);
@@ -7768,8 +8933,11 @@ int main() {
       const sessionAbort = targetSession ? targetSession.abortController : null;
       const sessionRunning = Boolean(targetSession && targetSession.isRunning);
       const isActiveTarget = !targetSession || targetSession.id === this._activeTerminalSessionId;
-      const activeAbort = sessionAbort || (isActiveTarget ? this._activeCommandAbortController : null);
-      const isCommandRunning = Boolean(sessionRunning || activeAbort || (isActiveTarget && (this.isRunning || cancelledWorker)));
+      const activeAbort =
+        sessionAbort || (isActiveTarget ? this._activeCommandAbortController : null);
+      const isCommandRunning = Boolean(
+        sessionRunning || activeAbort || (isActiveTarget && (this.isRunning || cancelledWorker))
+      );
       const cwdShort = (this.cwd || '/workspace').replace(/^\/workspace\/?/, '') || '~';
       const promptLabel = this.inRepl ? '> ' : `codelab:${cwdShort}$`;
 
@@ -7805,11 +8973,18 @@ int main() {
         if (this.inRepl) {
           this.inRepl = false;
           if (!fromXterm) {
-            this._pushTerminalLog({ type: 'stdout', text: '^C\nExiting REPL...' }, { sessionId: targetSessionId });
+            this._pushTerminalLog(
+              { type: 'stdout', text: '^C\nExiting REPL...' },
+              { sessionId: targetSessionId }
+            );
           }
         } else if (!fromXterm) {
-          const currentInput = (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
-          this._pushTerminalLog({ type: 'stdout', text: `${promptLabel} ${currentInput}^C` }, { sessionId: targetSessionId });
+          const currentInput =
+            (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
+          this._pushTerminalLog(
+            { type: 'stdout', text: `${promptLabel} ${currentInput}^C` },
+            { sessionId: targetSessionId }
+          );
         }
       }
 
@@ -7869,7 +9044,10 @@ int main() {
     }
 
     _handlePtyTabCompletion(input) {
-      const currentInput = (input && input.value !== undefined) ? input.value : ((this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || ''));
+      const currentInput =
+        input && input.value !== undefined
+          ? input.value
+          : (this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || '');
       const candidates = this._getCompletionCandidates(currentInput);
       if (!candidates || candidates.length === 0) return;
 
@@ -7912,13 +9090,17 @@ int main() {
     _getFilteredProblems(allProblems) {
       const list = Array.isArray(allProblems) ? allProblems : [];
       const sevFilter = this._problemsSeverityFilter || 'all';
-      const rawQuery = String(this._problemsFilterQuery || '').trim().toLowerCase();
+      const rawQuery = String(this._problemsFilterQuery || '')
+        .trim()
+        .toLowerCase();
       return list.filter((p) => {
         if (!p) return false;
-        const sev = p.severity === 'error' ? 'error' : (p.severity === 'warning' ? 'warning' : 'info');
+        const sev =
+          p.severity === 'error' ? 'error' : p.severity === 'warning' ? 'warning' : 'info';
         if (sevFilter !== 'all' && sev !== sevFilter) return false;
         if (!rawQuery) return true;
-        const hay = `${p.file || ''} ${p.message || ''} ${p.source || ''} ${p.code || ''}`.toLowerCase();
+        const hay =
+          `${p.file || ''} ${p.message || ''} ${p.source || ''} ${p.code || ''}`.toLowerCase();
         return hay.includes(rawQuery);
       });
     }
@@ -7951,17 +9133,26 @@ int main() {
       for (const [fileKey, items] of grouped.entries()) {
         if (!items || items.length === 0) continue;
         const isCollapsed = this._collapsedProblemFiles.has(fileKey);
-        const rowsHtml = isCollapsed ? '' : items.map((p) => {
-          const sev = p.severity === 'error' ? 'error' : (p.severity === 'warning' ? 'warning' : 'info');
-          const sevLabel = sev === 'error' ? 'Error' : (sev === 'warning' ? 'Warning' : 'Info');
-          const icon = sev === 'error' ? '✖' : (sev === 'warning' ? '⚠' : 'ℹ');
-          const cls = sev === 'error'
-            ? 'codelab-problem-item--error'
-            : (sev === 'warning' ? 'codelab-problem-item--warning' : 'codelab-problem-item--info');
-          const ln = Math.max(1, Number(p.line || 1));
-          const col = Math.max(1, Number(p.col || p.column || 1));
-          const srcTag = p.source ? `<span class="codelab-problem-item__source">[${escapeHtml(String(p.source))}]</span>` : '';
-          return `
+        const rowsHtml = isCollapsed
+          ? ''
+          : items
+              .map((p) => {
+                const sev =
+                  p.severity === 'error' ? 'error' : p.severity === 'warning' ? 'warning' : 'info';
+                const sevLabel = sev === 'error' ? 'Error' : sev === 'warning' ? 'Warning' : 'Info';
+                const icon = sev === 'error' ? '✖' : sev === 'warning' ? '⚠' : 'ℹ';
+                const cls =
+                  sev === 'error'
+                    ? 'codelab-problem-item--error'
+                    : sev === 'warning'
+                      ? 'codelab-problem-item--warning'
+                      : 'codelab-problem-item--info';
+                const ln = Math.max(1, Number(p.line || 1));
+                const col = Math.max(1, Number(p.col || p.column || 1));
+                const srcTag = p.source
+                  ? `<span class="codelab-problem-item__source">[${escapeHtml(String(p.source))}]</span>`
+                  : '';
+                return `
             <div class="codelab-problem-item codelab-problem-row ${cls}" data-cl-problem-file="${escapeHtml(p.file || '')}" data-problem-file="${escapeHtml(p.file || '')}" data-cl-diag-file="${escapeHtml(p.file || '')}" data-cl-problem-line="${ln}" data-cl-problem-col="${col}" role="button" tabindex="0" aria-label="${escapeHtml(`${sevLabel} in ${p.file || 'workspace'} at line ${ln}, column ${col}: ${p.message || ''}`)}">
               <span class="codelab-problem-item__icon" aria-hidden="true">${icon}</span>
               <span class="codelab-problem-item__msg">${escapeHtml(p.message || '')}</span>
@@ -7969,7 +9160,8 @@ int main() {
               <span class="codelab-problem-item__location codelab-problem-item__loc">[Ln ${ln}, Col ${col}]</span>
             </div>
           `;
-        }).join('');
+              })
+              .join('');
         groupsHtml.push(`
           <div class="codelab-problems-group ${isCollapsed ? 'is-collapsed' : ''}" data-problem-group-file="${escapeHtml(fileKey)}">
             <button type="button" class="codelab-problems-group__header" data-cl-action="toggle-problem-group" data-problem-group="${escapeHtml(fileKey)}" aria-expanded="${!isCollapsed}" title="Toggle ${escapeHtml(fileKey)} problems">
@@ -8015,8 +9207,14 @@ int main() {
       const sevFilter = this._problemsSeverityFilter || 'all';
       const filterVal = String(this._problemsFilterQuery || '');
 
-      const existingFilter = typeof bodyEl.querySelector === 'function' ? bodyEl.querySelector('#cl-problems-filter') : null;
-      const existingList = typeof bodyEl.querySelector === 'function' ? bodyEl.querySelector('#cl-problems-list') : null;
+      const existingFilter =
+        typeof bodyEl.querySelector === 'function'
+          ? bodyEl.querySelector('#cl-problems-filter')
+          : null;
+      const existingList =
+        typeof bodyEl.querySelector === 'function'
+          ? bodyEl.querySelector('#cl-problems-list')
+          : null;
       const filterHasFocus = Boolean(
         existingFilter &&
         typeof document !== 'undefined' &&
@@ -8059,8 +9257,14 @@ int main() {
         </div>
       `;
 
-      const filterInp = typeof bodyEl.querySelector === 'function' ? bodyEl.querySelector('#cl-problems-filter') : null;
-      const listContainer = typeof bodyEl.querySelector === 'function' ? bodyEl.querySelector('#cl-problems-list') : null;
+      const filterInp =
+        typeof bodyEl.querySelector === 'function'
+          ? bodyEl.querySelector('#cl-problems-filter')
+          : null;
+      const listContainer =
+        typeof bodyEl.querySelector === 'function'
+          ? bodyEl.querySelector('#cl-problems-list')
+          : null;
       if (filterInp && listContainer) {
         filterInp.addEventListener('input', () => {
           this._problemsFilterQuery = filterInp.value || '';
@@ -8090,9 +9294,10 @@ int main() {
         }
       } else if (this.container && typeof this.container.querySelector === 'function') {
         const sqlHost = this.container.querySelector('#cl-sql-editor-host');
-        const sqlTa = (sqlHost && (!sqlHost.style || sqlHost.style.display !== 'none'))
-          ? sqlHost.querySelector('.cl-sql-textarea')
-          : null;
+        const sqlTa =
+          sqlHost && (!sqlHost.style || sqlHost.style.display !== 'none')
+            ? sqlHost.querySelector('.cl-sql-textarea')
+            : null;
         const targetTa = sqlTa || this.container.querySelector('#cl-fallback-editor');
         if (targetTa && typeof targetTa.value === 'string') {
           const lines = targetTa.value.split('\n');
@@ -8104,7 +9309,11 @@ int main() {
           const lineLen = lines[clampedIdx] ? lines[clampedIdx].length : 0;
           offset += Math.min(Math.max(0, col - 1), lineLen);
           if (typeof targetTa.setSelectionRange === 'function') {
-            try { targetTa.setSelectionRange(offset, offset); } catch (err) { void err; }
+            try {
+              targetTa.setSelectionRange(offset, offset);
+            } catch (err) {
+              void err;
+            }
           }
           if (typeof targetTa.focus === 'function') {
             targetTa.focus();
@@ -8124,13 +9333,21 @@ int main() {
       const list = this._getFilteredProblems(all);
       if (!list.length) return null;
       const len = list.length;
-      if (typeof this._problemNavIdx !== 'number' || this._problemNavIdx < 0 || this._problemNavIdx >= len) {
+      if (
+        typeof this._problemNavIdx !== 'number' ||
+        this._problemNavIdx < 0 ||
+        this._problemNavIdx >= len
+      ) {
         this._problemNavIdx = reverse ? len - 1 : 0;
       } else {
         this._problemNavIdx = (this._problemNavIdx + (reverse ? -1 : 1) + len) % len;
       }
       const target = list[this._problemNavIdx];
-      if (target && target.file && Object.prototype.hasOwnProperty.call(this.files || {}, target.file)) {
+      if (
+        target &&
+        target.file &&
+        Object.prototype.hasOwnProperty.call(this.files || {}, target.file)
+      ) {
         this.openFile(target.file);
         this._revealLineColInActiveEditor(target.line || 1, target.col || target.column || 1);
       }
@@ -8145,13 +9362,57 @@ int main() {
 
       if (isFirstToken && !token.includes('/')) {
         const commands = [
-          'ab', 'awk', 'bun', 'cat', 'cd', 'chaos', 'clang++', 'clear', 'cp', 'curl',
-          'diff', 'echo', 'env', 'export', 'find', 'g++', 'git', 'grep', 'head', 'help',
-          'hey', 'history', 'jobs', 'kill', 'ls', 'mkdir', 'mv', 'node', 'npm', 'npx',
-          'ports', 'ps', 'pwd', 'pytest', 'python3', 'redis-cli', 'rm', 'sed', 'serve',
-          'sort', 'sqlite3', 'tail', 'touch', 'tree', 'uniq', 'unset', 'wc', 'which', 'wrk'
+          'ab',
+          'awk',
+          'bun',
+          'cat',
+          'cd',
+          'chaos',
+          'clang++',
+          'clear',
+          'cp',
+          'curl',
+          'diff',
+          'echo',
+          'env',
+          'export',
+          'find',
+          'g++',
+          'git',
+          'grep',
+          'head',
+          'help',
+          'hey',
+          'history',
+          'jobs',
+          'kill',
+          'ls',
+          'mkdir',
+          'mv',
+          'node',
+          'npm',
+          'npx',
+          'ports',
+          'ps',
+          'pwd',
+          'pytest',
+          'python3',
+          'redis-cli',
+          'rm',
+          'sed',
+          'serve',
+          'sort',
+          'sqlite3',
+          'tail',
+          'touch',
+          'tree',
+          'uniq',
+          'unset',
+          'wc',
+          'which',
+          'wrk'
         ];
-        return commands.filter(c => c.startsWith(token));
+        return commands.filter((c) => c.startsWith(token));
       }
 
       const candidates = new Set();
@@ -8166,11 +9427,11 @@ int main() {
         if (!cleanAbs) return;
         let candidate = '';
         if (isAbsToken) {
-          candidate = isFolder ? (cleanAbs + '/') : cleanAbs;
+          candidate = isFolder ? cleanAbs + '/' : cleanAbs;
         } else if (cleanAbs.startsWith(normCwd)) {
           const rel = cleanAbs.slice(normCwd.length);
           if (!rel) return;
-          candidate = isFolder ? (rel + '/') : rel;
+          candidate = isFolder ? rel + '/' : rel;
         } else {
           return;
         }
@@ -8185,22 +9446,26 @@ int main() {
       };
 
       for (const p of Object.keys(this.files || {})) {
-        const absFile = p.startsWith('/') ? p : ('/workspace/' + p);
+        const absFile = p.startsWith('/') ? p : '/workspace/' + p;
         addCandidateFromAbs(absFile, false);
       }
-      for (const folder of (this.folders || [])) {
-        const absFolder = folder.startsWith('/') ? folder : ('/workspace/' + folder);
+      for (const folder of this.folders || []) {
+        const absFolder = folder.startsWith('/') ? folder : '/workspace/' + folder;
         addCandidateFromAbs(absFolder, true);
       }
       if (this.shell && this.shell.vfs && typeof this.shell.vfs.readdirSync === 'function') {
         const lookupDir = isAbsToken
-          ? (dirPrefix ? dirPrefix.replace(/\/+$/, '') || '/' : '/')
-          : (dirPrefix ? (normCwd + dirPrefix).replace(/\/+$/, '') : rawCwd);
+          ? dirPrefix
+            ? dirPrefix.replace(/\/+$/, '') || '/'
+            : '/'
+          : dirPrefix
+            ? (normCwd + dirPrefix).replace(/\/+$/, '')
+            : rawCwd;
         try {
           const entries = this.shell.vfs.readdirSync(lookupDir);
           if (Array.isArray(entries)) {
             for (const ent of entries) {
-              const name = typeof ent === 'string' ? ent : (ent && ent.name ? ent.name : '');
+              const name = typeof ent === 'string' ? ent : ent && ent.name ? ent.name : '';
               if (!name || name === '.' || name === '..') continue;
               const childAbs = (lookupDir === '/' ? '' : lookupDir) + '/' + name;
               let isDir = false;
@@ -8208,7 +9473,9 @@ int main() {
                 try {
                   const st = this.shell.vfs.statSync(childAbs);
                   isDir = Boolean(st && typeof st.isDirectory === 'function' && st.isDirectory());
-                } catch (_e) { void _e; }
+                } catch (_e) {
+                  void _e;
+                }
               }
               addCandidateFromAbs(childAbs, isDir);
             }
@@ -8222,9 +9489,10 @@ int main() {
 
     _renderPortsPanel(bodyEl) {
       if (!bodyEl) return;
-      const servers = (this.portTable && typeof this.portTable.listServers === 'function')
-        ? this.portTable.listServers()
-        : [];
+      const servers =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers()
+          : [];
       const httpState = this.httpClientState;
       const lastRes = httpState.lastResponse;
 
@@ -8253,21 +9521,40 @@ int main() {
                 </tr>
               </thead>
               <tbody>
-                ${servers.map(s => {
-                  const rule = (this.portTable && typeof this.portTable.getChaosRule === 'function')
-                    ? this.portTable.getChaosRule(s.port)
-                    : null;
-                  const isCrashed = Boolean(rule && rule.crashed);
-                  const hasLat = Boolean(rule && rule.latencyMs > 0);
-                  const hasErr = Boolean(rule && rule.errorRate > 0);
-                  const hasDrop = Boolean(rule && rule.dropRate > 0);
-                  const hasAnyChaos = isCrashed || hasLat || hasErr || hasDrop || Boolean(rule && rule.partitionFromPorts && rule.partitionFromPorts.length);
-                  const chaosPills = [];
-                  if (isCrashed) chaosPills.push(`<span class="codelab-chaos-badge codelab-chaos-badge--danger">CRASHED</span>`);
-                  if (hasLat) chaosPills.push(`<span class="codelab-chaos-badge codelab-chaos-badge--warn">+${rule.latencyMs}ms</span>`);
-                  if (hasErr) chaosPills.push(`<span class="codelab-chaos-badge codelab-chaos-badge--danger">${Math.round(rule.errorRate * 100)}% HTTP ${rule.errorStatus || 503}</span>`);
-                  if (hasDrop) chaosPills.push(`<span class="codelab-chaos-badge codelab-chaos-badge--danger">${Math.round(rule.dropRate * 100)}% DROP</span>`);
-                  return `
+                ${servers
+                  .map((s) => {
+                    const rule =
+                      this.portTable && typeof this.portTable.getChaosRule === 'function'
+                        ? this.portTable.getChaosRule(s.port)
+                        : null;
+                    const isCrashed = Boolean(rule && rule.crashed);
+                    const hasLat = Boolean(rule && rule.latencyMs > 0);
+                    const hasErr = Boolean(rule && rule.errorRate > 0);
+                    const hasDrop = Boolean(rule && rule.dropRate > 0);
+                    const hasAnyChaos =
+                      isCrashed ||
+                      hasLat ||
+                      hasErr ||
+                      hasDrop ||
+                      Boolean(rule && rule.partitionFromPorts && rule.partitionFromPorts.length);
+                    const chaosPills = [];
+                    if (isCrashed)
+                      chaosPills.push(
+                        `<span class="codelab-chaos-badge codelab-chaos-badge--danger">CRASHED</span>`
+                      );
+                    if (hasLat)
+                      chaosPills.push(
+                        `<span class="codelab-chaos-badge codelab-chaos-badge--warn">+${rule.latencyMs}ms</span>`
+                      );
+                    if (hasErr)
+                      chaosPills.push(
+                        `<span class="codelab-chaos-badge codelab-chaos-badge--danger">${Math.round(rule.errorRate * 100)}% HTTP ${rule.errorStatus || 503}</span>`
+                      );
+                    if (hasDrop)
+                      chaosPills.push(
+                        `<span class="codelab-chaos-badge codelab-chaos-badge--danger">${Math.round(rule.dropRate * 100)}% DROP</span>`
+                      );
+                    return `
                   <tr>
                     <td><span class="codelab-port-tag">${s.port}</span></td>
                     <td><a href="http://127.0.0.1:${s.port}/" target="_blank" class="codelab-port-link">http://127.0.0.1:${s.port}/</a></td>
@@ -8294,7 +9581,8 @@ int main() {
                     </td>
                   </tr>
                 `;
-                }).join('')}
+                  })
+                  .join('')}
               </tbody>
             </table>
           </div>
@@ -8302,7 +9590,11 @@ int main() {
       }
 
       const methods = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
-      const methodOptions = methods.map(m => `<option value="${m}" ${httpState.method === m ? 'selected' : ''}>${m}</option>`).join('');
+      const methodOptions = methods
+        .map(
+          (m) => `<option value="${m}" ${httpState.method === m ? 'selected' : ''}>${m}</option>`
+        )
+        .join('');
 
       let responseBodyView = '';
       if (httpState.loading) {
@@ -8310,8 +9602,18 @@ int main() {
       } else if (!lastRes) {
         responseBodyView = `<div class="codelab-response-placeholder">No response received yet. Send a request above to inspect loopback traffic.</div>`;
       } else if (httpState.activeResponseTab === 'preview') {
-        const isHtml = lastRes.headers && Object.entries(lastRes.headers).some(([k, v]) => k.toLowerCase() === 'content-type' && String(v).includes('text/html'));
-        if (isHtml || lastRes.body.includes('<html') || lastRes.body.includes('<!DOCTYPE') || lastRes.body.includes('<div') || lastRes.body.includes('<body')) {
+        const isHtml =
+          lastRes.headers &&
+          Object.entries(lastRes.headers).some(
+            ([k, v]) => k.toLowerCase() === 'content-type' && String(v).includes('text/html')
+          );
+        if (
+          isHtml ||
+          lastRes.body.includes('<html') ||
+          lastRes.body.includes('<!DOCTYPE') ||
+          lastRes.body.includes('<div') ||
+          lastRes.body.includes('<body')
+        ) {
           responseBodyView = `<iframe class="codelab-response-iframe" title="HTTP response HTML preview" sandbox="" srcdoc="${escapeHtml(lastRes.body)}"></iframe>`;
         } else {
           responseBodyView = `<pre class="codelab-response-raw"><code>${escapeHtml(lastRes.formattedBody || lastRes.body)}</code></pre>`;
@@ -8320,7 +9622,10 @@ int main() {
         responseBodyView = `<pre class="codelab-response-raw"><code>${escapeHtml(lastRes.formattedBody || lastRes.body)}</code></pre>`;
       } else if (httpState.activeResponseTab === 'headers') {
         const headerRows = Object.entries(lastRes.headers || {})
-          .map(([k, v]) => `<tr><td class="codelab-header-key">${escapeHtml(k)}:</td><td class="codelab-header-val">${escapeHtml(String(v))}</td></tr>`)
+          .map(
+            ([k, v]) =>
+              `<tr><td class="codelab-header-key">${escapeHtml(k)}:</td><td class="codelab-header-val">${escapeHtml(String(v))}</td></tr>`
+          )
           .join('');
         responseBodyView = `
           <table class="codelab-headers-table">
@@ -8333,7 +9638,14 @@ int main() {
 
       let responseHeaderMeta = '';
       if (lastRes) {
-        const statusClass = lastRes.status < 300 ? 'status-2xx' : (lastRes.status < 400 ? 'status-3xx' : (lastRes.status < 500 ? 'status-4xx' : 'status-5xx'));
+        const statusClass =
+          lastRes.status < 300
+            ? 'status-2xx'
+            : lastRes.status < 400
+              ? 'status-3xx'
+              : lastRes.status < 500
+                ? 'status-4xx'
+                : 'status-5xx';
         responseHeaderMeta = `
           <div class="codelab-response-meta">
             <span class="codelab-status-badge ${statusClass}">HTTP ${lastRes.status} ${escapeHtml(lastRes.statusText || '')}</span>
@@ -8403,25 +9715,25 @@ int main() {
       if (!bodyEl) return;
       const methodSelect = bodyEl.querySelector('#cl-http-method');
       if (methodSelect) {
-        methodSelect.addEventListener('change', e => {
+        methodSelect.addEventListener('change', (e) => {
           this.httpClientState.method = e.target.value;
         });
       }
       const urlInput = bodyEl.querySelector('#cl-http-url');
       if (urlInput) {
-        urlInput.addEventListener('input', e => {
+        urlInput.addEventListener('input', (e) => {
           this.httpClientState.url = e.target.value;
         });
       }
       const headersArea = bodyEl.querySelector('#cl-http-headers');
       if (headersArea) {
-        headersArea.addEventListener('input', e => {
+        headersArea.addEventListener('input', (e) => {
           this.httpClientState.headers = e.target.value;
         });
       }
       const bodyArea = bodyEl.querySelector('#cl-http-body');
       if (bodyArea) {
-        bodyArea.addEventListener('input', e => {
+        bodyArea.addEventListener('input', (e) => {
           this.httpClientState.body = e.target.value;
         });
       }
@@ -8437,7 +9749,7 @@ int main() {
       let count2xx = 0;
       let count429 = 0;
       let count5xxOrErr = 0;
-      const sortedDurations = traces.map(t => Number(t.durationMs || 0)).sort((a, b) => a - b);
+      const sortedDurations = traces.map((t) => Number(t.durationMs || 0)).sort((a, b) => a - b);
       for (const t of traces) {
         const st = Number(t.status || 0);
         if (st >= 200 && st < 300) count2xx++;
@@ -8446,7 +9758,10 @@ int main() {
       }
       const pctLat = (p) => {
         if (!sortedDurations.length) return '0.0';
-        const idx = Math.min(sortedDurations.length - 1, Math.floor((p / 100) * sortedDurations.length));
+        const idx = Math.min(
+          sortedDurations.length - 1,
+          Math.floor((p / 100) * sortedDurations.length)
+        );
         return sortedDurations[idx].toFixed(1);
       };
       const okPct = totalReqs > 0 ? ((count2xx / totalReqs) * 100).toFixed(1) : '100.0';
@@ -8455,15 +9770,23 @@ int main() {
       const p99Ms = pctLat(99);
 
       // Build Live Service Topology & Chaos Map
-      const servers = (this.portTable && typeof this.portTable.listServers === 'function')
-        ? this.portTable.listServers()
-        : [];
+      const servers =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers()
+          : [];
       const edgeMap = new Map();
       for (const t of traces) {
         const src = t.fromPort ? `:${t.fromPort}` : 'Client';
         const dst = `:${t.port || 3000}`;
         const key = `${src}→${dst}`;
-        const cur = edgeMap.get(key) || { src, dst, targetPort: Number(t.port || 3000), count: 0, errCount: 0, totalMs: 0 };
+        const cur = edgeMap.get(key) || {
+          src,
+          dst,
+          targetPort: Number(t.port || 3000),
+          count: 0,
+          errCount: 0,
+          totalMs: 0
+        };
         cur.count++;
         if (Number(t.status || 0) >= 500 || Number(t.status || 0) === 0) cur.errCount++;
         cur.totalMs += Number(t.durationMs || 0);
@@ -8472,27 +9795,31 @@ int main() {
 
       let topologyHtml = '';
       if (servers.length > 0 || edgeMap.size > 0) {
-        const edgePills = Array.from(edgeMap.values()).map(e => {
-          const avg = (e.totalMs / Math.max(1, e.count)).toFixed(1);
-          const hasErrors = e.errCount > 0;
-          return `
+        const edgePills = Array.from(edgeMap.values())
+          .map((e) => {
+            const avg = (e.totalMs / Math.max(1, e.count)).toFixed(1);
+            const hasErrors = e.errCount > 0;
+            return `
             <span class="codelab-topo-edge ${hasErrors ? 'codelab-topo-edge--err' : ''}">
               <strong>${escapeHtml(e.src)}</strong>
               <span class="codelab-topo-arrow">──(${e.count} req · ${avg}ms${hasErrors ? ` · ${e.errCount} err` : ''})──▶</span>
               <strong>${escapeHtml(e.dst)}</strong>
             </span>
           `;
-        }).join('');
+          })
+          .join('');
 
-        const nodePills = servers.map(s => {
-          const rule = (this.portTable && typeof this.portTable.getChaosRule === 'function')
-            ? this.portTable.getChaosRule(s.port)
-            : null;
-          const isCrashed = Boolean(rule && rule.crashed);
-          const hasLat = Boolean(rule && rule.latencyMs > 0);
-          const hasErr = Boolean(rule && rule.errorRate > 0);
-          return `
-            <span class="codelab-topo-node ${isCrashed ? 'is-crashed' : (hasLat || hasErr ? 'is-degraded' : 'is-healthy')}">
+        const nodePills = servers
+          .map((s) => {
+            const rule =
+              this.portTable && typeof this.portTable.getChaosRule === 'function'
+                ? this.portTable.getChaosRule(s.port)
+                : null;
+            const isCrashed = Boolean(rule && rule.crashed);
+            const hasLat = Boolean(rule && rule.latencyMs > 0);
+            const hasErr = Boolean(rule && rule.errorRate > 0);
+            return `
+            <span class="codelab-topo-node ${isCrashed ? 'is-crashed' : hasLat || hasErr ? 'is-degraded' : 'is-healthy'}">
               <span class="codelab-port-status-dot"></span>
               <code>:${s.port}</code>
               <span>${escapeHtml(s.service || 'node')}</span>
@@ -8501,7 +9828,8 @@ int main() {
               ${hasErr ? `<span class="codelab-chaos-badge codelab-chaos-badge--danger">${Math.round(rule.errorRate * 100)}% ${rule.errorStatus || 503}</span>` : ''}
             </span>
           `;
-        }).join('');
+          })
+          .join('');
 
         topologyHtml = `
           <div class="codelab-topo-bar">
@@ -8511,26 +9839,36 @@ int main() {
         `;
       }
 
-      const filtered = traces.filter(t => {
-        if (filter.method && filter.method !== 'ALL' && (t.method || 'GET').toUpperCase() !== filter.method) return false;
+      const filtered = traces.filter((t) => {
+        if (
+          filter.method &&
+          filter.method !== 'ALL' &&
+          (t.method || 'GET').toUpperCase() !== filter.method
+        )
+          return false;
         if (filter.status && filter.status !== 'ALL') {
           const s = Number(t.status || 0);
           if (filter.status === '2xx' && (s < 200 || s >= 300)) return false;
           if (filter.status === '3xx' && (s < 300 || s >= 400)) return false;
           if (filter.status === '4xx' && (s < 400 || s >= 500)) return false;
-          if (filter.status === '5xx' && (s < 500 && s !== 0)) return false;
+          if (filter.status === '5xx' && s < 500 && s !== 0) return false;
         }
         if (filter.search) {
           const query = filter.search.toLowerCase();
-          const urlMatch = String(t.url || '').toLowerCase().includes(query);
-          const methodMatch = String(t.method || '').toLowerCase().includes(query);
+          const urlMatch = String(t.url || '')
+            .toLowerCase()
+            .includes(query);
+          const methodMatch = String(t.method || '')
+            .toLowerCase()
+            .includes(query);
           const portMatch = String(t.port || '').includes(query);
           if (!urlMatch && !methodMatch && !portMatch) return false;
         }
         return true;
       });
 
-      const selectedTrace = traces.find(t => String(t.id) === String(filter.selectedTraceId)) || null;
+      const selectedTrace =
+        traces.find((t) => String(t.id) === String(filter.selectedTraceId)) || null;
 
       let rowsHtml = '';
       if (filtered.length === 0) {
@@ -8542,16 +9880,33 @@ int main() {
           </tr>
         `;
       } else {
-        const maxDuration = Math.max(1, ...filtered.map(t => t.durationMs || 1));
-        rowsHtml = filtered.map(t => {
-          const status = Number(t.status || 0);
-          const statusLabel = status === 0 ? (t.statusText || 'ERR') : String(status);
-          const statusClass = status === 0 ? 'status-5xx' : (status < 300 ? 'status-2xx' : (status < 400 ? 'status-3xx' : (status < 500 ? 'status-4xx' : 'status-5xx')));
-          const widthPct = Math.min(100, Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100)));
-          const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
-          const hopLabel = t.fromPort ? `:${t.fromPort}→:${t.port || 3000}` : `:${t.port || 3000}`;
-          const chaosChip = t.chaosEffect ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>` : '';
-          return `
+        const maxDuration = Math.max(1, ...filtered.map((t) => t.durationMs || 1));
+        rowsHtml = filtered
+          .map((t) => {
+            const status = Number(t.status || 0);
+            const statusLabel = status === 0 ? t.statusText || 'ERR' : String(status);
+            const statusClass =
+              status === 0
+                ? 'status-5xx'
+                : status < 300
+                  ? 'status-2xx'
+                  : status < 400
+                    ? 'status-3xx'
+                    : status < 500
+                      ? 'status-4xx'
+                      : 'status-5xx';
+            const widthPct = Math.min(
+              100,
+              Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100))
+            );
+            const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
+            const hopLabel = t.fromPort
+              ? `:${t.fromPort}→:${t.port || 3000}`
+              : `:${t.port || 3000}`;
+            const chaosChip = t.chaosEffect
+              ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>`
+              : '';
+            return `
             <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
               <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
               <td><span class="codelab-method-badge codelab-method-${(t.method || 'GET').toLowerCase()}">${escapeHtml(t.method || 'GET')}</span></td>
@@ -8566,17 +9921,20 @@ int main() {
               </td>
             </tr>
           `;
-        }).join('');
+          })
+          .join('');
       }
 
       let detailHtml = '';
       if (selectedTrace) {
-        const reqHeaders = typeof selectedTrace.requestHeaders === 'string'
-          ? selectedTrace.requestHeaders
-          : JSON.stringify(selectedTrace.requestHeaders || {}, null, 2);
-        const resHeaders = typeof selectedTrace.responseHeaders === 'string'
-          ? selectedTrace.responseHeaders
-          : JSON.stringify(selectedTrace.responseHeaders || {}, null, 2);
+        const reqHeaders =
+          typeof selectedTrace.requestHeaders === 'string'
+            ? selectedTrace.requestHeaders
+            : JSON.stringify(selectedTrace.requestHeaders || {}, null, 2);
+        const resHeaders =
+          typeof selectedTrace.responseHeaders === 'string'
+            ? selectedTrace.responseHeaders
+            : JSON.stringify(selectedTrace.responseHeaders || {}, null, 2);
         detailHtml = `
           <div class="codelab-net-detail">
             <div class="codelab-net-detail__head">
@@ -8600,12 +9958,16 @@ int main() {
                 <div class="codelab-detail-label">Request Headers</div>
                 <pre class="codelab-detail-pre"><code>${escapeHtml(reqHeaders || '(empty)')}</code></pre>
               </div>
-              ${selectedTrace.requestBody ? `
+              ${
+                selectedTrace.requestBody
+                  ? `
                 <div class="codelab-net-detail__section">
                   <div class="codelab-detail-label">Request Body</div>
                   <pre class="codelab-detail-pre"><code>${escapeHtml(selectedTrace.requestBody)}</code></pre>
                 </div>
-              ` : ''}
+              `
+                  : ''
+              }
               <div class="codelab-net-detail__section">
                 <div class="codelab-detail-label">Response Headers</div>
                 <pre class="codelab-detail-pre"><code>${escapeHtml(resHeaders || '(empty)')}</code></pre>
@@ -8709,25 +10071,31 @@ int main() {
       if (!tbody) return false;
       const traces = this.lastHttpTrace || [];
       const filter = this.networkFilter;
-      const filtered = traces.filter(t => {
-        if (filter.method !== 'ALL' && (t.method || 'GET').toUpperCase() !== filter.method) return false;
+      const filtered = traces.filter((t) => {
+        if (filter.method !== 'ALL' && (t.method || 'GET').toUpperCase() !== filter.method)
+          return false;
         if (filter.status !== 'ALL') {
           const s = Number(t.status || 0);
           if (filter.status === '2xx' && (s < 200 || s >= 300)) return false;
           if (filter.status === '3xx' && (s < 300 || s >= 400)) return false;
           if (filter.status === '4xx' && (s < 400 || s >= 500)) return false;
-          if (filter.status === '5xx' && (s < 500 && s !== 0)) return false;
+          if (filter.status === '5xx' && s < 500 && s !== 0) return false;
         }
         if (filter.search) {
           const query = filter.search.toLowerCase();
-          const urlMatch = String(t.url || '').toLowerCase().includes(query);
-          const methodMatch = String(t.method || '').toLowerCase().includes(query);
+          const urlMatch = String(t.url || '')
+            .toLowerCase()
+            .includes(query);
+          const methodMatch = String(t.method || '')
+            .toLowerCase()
+            .includes(query);
           const portMatch = String(t.port || '').includes(query);
           if (!urlMatch && !methodMatch && !portMatch) return false;
         }
         return true;
       });
-      const selectedTrace = traces.find(t => String(t.id) === String(filter.selectedTraceId)) || null;
+      const selectedTrace =
+        traces.find((t) => String(t.id) === String(filter.selectedTraceId)) || null;
       if (countEl) {
         countEl.textContent = `${filtered.length} of ${traces.length} requests`;
       }
@@ -8740,16 +10108,33 @@ int main() {
           </tr>
         `;
       } else {
-        const maxDuration = Math.max(1, ...filtered.map(t => t.durationMs || 1));
-        tbody.innerHTML = filtered.map(t => {
-          const status = Number(t.status || 0);
-          const statusLabel = status === 0 ? (t.statusText || 'ERR') : String(status);
-          const statusClass = status === 0 ? 'status-5xx' : (status < 300 ? 'status-2xx' : (status < 400 ? 'status-3xx' : (status < 500 ? 'status-4xx' : 'status-5xx')));
-          const widthPct = Math.min(100, Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100)));
-          const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
-          const hopLabel = t.fromPort ? `:${t.fromPort}→:${t.port || 3000}` : `:${t.port || 3000}`;
-          const chaosChip = t.chaosEffect ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>` : '';
-          return `
+        const maxDuration = Math.max(1, ...filtered.map((t) => t.durationMs || 1));
+        tbody.innerHTML = filtered
+          .map((t) => {
+            const status = Number(t.status || 0);
+            const statusLabel = status === 0 ? t.statusText || 'ERR' : String(status);
+            const statusClass =
+              status === 0
+                ? 'status-5xx'
+                : status < 300
+                  ? 'status-2xx'
+                  : status < 400
+                    ? 'status-3xx'
+                    : status < 500
+                      ? 'status-4xx'
+                      : 'status-5xx';
+            const widthPct = Math.min(
+              100,
+              Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100))
+            );
+            const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
+            const hopLabel = t.fromPort
+              ? `:${t.fromPort}→:${t.port || 3000}`
+              : `:${t.port || 3000}`;
+            const chaosChip = t.chaosEffect
+              ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>`
+              : '';
+            return `
             <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
               <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
               <td><span class="codelab-method-badge codelab-method-${(t.method || 'GET').toLowerCase()}">${escapeHtml(t.method || 'GET')}</span></td>
@@ -8764,7 +10149,8 @@ int main() {
               </td>
             </tr>
           `;
-        }).join('');
+          })
+          .join('');
       }
       return true;
     }
@@ -8773,7 +10159,7 @@ int main() {
       if (!bodyEl) return;
       const searchInput = bodyEl.querySelector('#cl-net-search');
       if (searchInput) {
-        searchInput.addEventListener('input', e => {
+        searchInput.addEventListener('input', (e) => {
           this.networkFilter.search = e.target.value;
           if (!this._updateNetworkRowsInPlace(bodyEl)) {
             this._renderDrawerBody();
@@ -8782,14 +10168,14 @@ int main() {
       }
       const methodSelect = bodyEl.querySelector('#cl-net-method');
       if (methodSelect) {
-        methodSelect.addEventListener('change', e => {
+        methodSelect.addEventListener('change', (e) => {
           this.networkFilter.method = e.target.value;
           this._renderDrawerBody();
         });
       }
       const statusSelect = bodyEl.querySelector('#cl-net-status');
       if (statusSelect) {
-        statusSelect.addEventListener('change', e => {
+        statusSelect.addEventListener('change', (e) => {
           this.networkFilter.status = e.target.value;
           this._renderDrawerBody();
         });
@@ -8856,7 +10242,9 @@ int main() {
         status = response.status;
         statusText = response.statusText || (status >= 200 && status < 300 ? 'OK' : 'Error');
         if (response.headers && typeof response.headers.forEach === 'function') {
-          response.headers.forEach((v, k) => { responseHeaders[k] = v; });
+          response.headers.forEach((v, k) => {
+            responseHeaders[k] = v;
+          });
         } else if (response.headers) {
           responseHeaders = { ...response.headers };
         }
@@ -8868,7 +10256,10 @@ int main() {
         responseHeaders = { 'content-type': 'text/plain' };
       }
 
-      const durationMs = Math.max(0.1, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      const durationMs = Math.max(
+        0.1,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
       const size = responseBody.length;
 
       let formattedBody = responseBody;
@@ -8927,7 +10318,11 @@ int main() {
     _shouldUseXterm() {
       const mode = (this.options && this.options.terminalEngine) || 'auto';
       if (mode === 'dom') return false;
-      if (!_wbComponents || typeof _wbComponents.canUseXtermInEnvironment !== 'function' || typeof _wbComponents.XtermTerminalEngine !== 'function') {
+      if (
+        !_wbComponents ||
+        typeof _wbComponents.canUseXtermInEnvironment !== 'function' ||
+        typeof _wbComponents.XtermTerminalEngine !== 'function'
+      ) {
         return false;
       }
       return Boolean(_wbComponents.canUseXtermInEnvironment(this.container));
@@ -8936,7 +10331,8 @@ int main() {
     _getActiveXtermEngine() {
       if (!(this._xtermEngines instanceof Map)) return null;
       const sessions = this._ensureTerminalSessions();
-      const activeId = this._activeTerminalSessionId || (sessions[0] && sessions[0].id) || 'session-1';
+      const activeId =
+        this._activeTerminalSessionId || (sessions[0] && sessions[0].id) || 'session-1';
       return this._xtermEngines.get(activeId) || null;
     }
 
@@ -8967,7 +10363,10 @@ int main() {
             this._handleInterrupt({ fromXterm: true, sessionId: session.id });
           },
           getCompletions: (buf, cur) => {
-            const slice = String(buf || '').slice(0, typeof cur === 'number' ? cur : String(buf || '').length);
+            const slice = String(buf || '').slice(
+              0,
+              typeof cur === 'number' ? cur : String(buf || '').length
+            );
             const lastSpace = slice.lastIndexOf(' ');
             const tokenStart = lastSpace === -1 ? 0 : lastSpace + 1;
             const token = slice.slice(tokenStart);
@@ -8975,7 +10374,9 @@ int main() {
             return { tokenStart, token, matches };
           },
           onOpenFileLink: (relFile, lineNum, colNum) => {
-            const clean = String(relFile || '').replace(/^\/workspace\//, '').replace(/^\/+/, '');
+            const clean = String(relFile || '')
+              .replace(/^\/workspace\//, '')
+              .replace(/^\/+/, '');
             if (clean && this.files && Object.prototype.hasOwnProperty.call(this.files, clean)) {
               this.openFile(clean);
               this._revealLineColInActiveEditor(lineNum || 1, colNum || 1);
@@ -8990,19 +10391,29 @@ int main() {
       } else {
         if (typeof eng.setTheme === 'function') eng.setTheme(resolvedTheme);
         if (typeof eng.setFontSize === 'function') eng.setFontSize(fontPx || 13);
-        if (typeof eng.setMaxScrollback === 'function') eng.setMaxScrollback(this._getTerminalScrollback());
+        if (typeof eng.setMaxScrollback === 'function')
+          eng.setMaxScrollback(this._getTerminalScrollback());
       }
       this._bindXtermEngineToLinux(eng);
       return eng;
     }
 
     _bindXtermEngineToLinux(eng) {
-      if (!eng || eng._linuxPtyId || !this._isLinuxTerminalActive() || typeof eng.setMode !== 'function') return;
+      if (
+        !eng ||
+        eng._linuxPtyId ||
+        !this._isLinuxTerminalActive() ||
+        typeof eng.setMode !== 'function'
+      )
+        return;
       eng.setMode('raw');
       eng.options.onResize = (cols, rows) => {
         if (this.linux && eng._linuxPtyId) this.linux.resizeTerminal(eng._linuxPtyId, cols, rows);
       };
-      eng._linuxPtyId = this.linux.attachTerminal(eng, eng.xterm ? { cols: eng.xterm.cols, rows: eng.xterm.rows } : undefined);
+      eng._linuxPtyId = this.linux.attachTerminal(
+        eng,
+        eng.xterm ? { cols: eng.xterm.cols, rows: eng.xterm.rows } : undefined
+      );
       if (!this._linuxActivityUnsub && typeof this.linux.onWorkspaceActivity === 'function') {
         this._linuxActivityUnsub = this.linux.onWorkspaceActivity(() => {
           void this._linuxPullWorkspace();
@@ -9014,29 +10425,42 @@ int main() {
       if (!eng || !eng._linuxPtyId) return;
       const id = eng._linuxPtyId;
       eng._linuxPtyId = null;
-      if (this.linux) this.linux.detachTerminal(id).catch((err) => this.logger.debug('linux detach failed', err));
+      if (this.linux)
+        this.linux.detachTerminal(id).catch((err) => this.logger.debug('linux detach failed', err));
     }
 
     _renderXtermTerminalBody(bodyEl, termFontPx) {
       if (!bodyEl || typeof document === 'undefined') return;
       const sessions = this._ensureTerminalSessions();
-      const activeSession = sessions.find(s => s.id === this._activeTerminalSessionId) || sessions[0];
+      const activeSession =
+        sessions.find((s) => s.id === this._activeTerminalSessionId) || sessions[0];
       if (!activeSession) return;
 
       let leftSplit = null;
       let rightSplit = null;
-      if (Array.isArray(this._splitTerminalSessionIds) && this._splitTerminalSessionIds.length >= 2) {
-        const s0 = sessions.find(s => s.id === this._splitTerminalSessionIds[0]) || null;
-        const s1 = sessions.find(s => s.id === this._splitTerminalSessionIds[1]) || null;
-        if (s0 && s1 && s0.id !== s1.id && (activeSession.id === s0.id || activeSession.id === s1.id)) {
+      if (
+        Array.isArray(this._splitTerminalSessionIds) &&
+        this._splitTerminalSessionIds.length >= 2
+      ) {
+        const s0 = sessions.find((s) => s.id === this._splitTerminalSessionIds[0]) || null;
+        const s1 = sessions.find((s) => s.id === this._splitTerminalSessionIds[1]) || null;
+        if (
+          s0 &&
+          s1 &&
+          s0.id !== s1.id &&
+          (activeSession.id === s0.id || activeSession.id === s1.id)
+        ) {
           leftSplit = s0;
           rightSplit = s1;
         } else if (!s0 || !s1 || s0.id === s1.id) {
           this._splitTerminalSessionIds = [];
           this._splitTerminalSessionId = null;
         }
-      } else if (this._splitTerminalSessionId && this._splitTerminalSessionId !== activeSession.id) {
-        const s1 = sessions.find(s => s.id === this._splitTerminalSessionId) || null;
+      } else if (
+        this._splitTerminalSessionId &&
+        this._splitTerminalSessionId !== activeSession.id
+      ) {
+        const s1 = sessions.find((s) => s.id === this._splitTerminalSessionId) || null;
         if (s1) {
           leftSplit = activeSession;
           rightSplit = s1;
@@ -9052,10 +10476,15 @@ int main() {
 
       if (!this._xtermWrapEl || this._xtermWrapLayoutKey !== layoutKey) {
         if (this._xtermWrapEl && this._xtermWrapEl.parentNode) {
-          try { this._xtermWrapEl.parentNode.removeChild(this._xtermWrapEl); } catch (_e) { void _e; }
+          try {
+            this._xtermWrapEl.parentNode.removeChild(this._xtermWrapEl);
+          } catch (_e) {
+            void _e;
+          }
         }
         const wrap = document.createElement('div');
-        wrap.className = 'codelab-terminal-split-wrap codelab-terminal-split-grid' + (isSplit ? ' is-split' : '');
+        wrap.className =
+          'codelab-terminal-split-wrap codelab-terminal-split-grid' + (isSplit ? ' is-split' : '');
         bodyEl.innerHTML = '';
         bodyEl.appendChild(wrap);
         this._xtermWrapEl = wrap;
@@ -9063,7 +10492,9 @@ int main() {
 
         for (const sess of panes) {
           const pane = document.createElement('div');
-          pane.className = 'codelab-terminal-pane codelab-terminal-split-pane' + (sess.id === activeSession.id ? ' is-focused' : '');
+          pane.className =
+            'codelab-terminal-pane codelab-terminal-split-pane' +
+            (sess.id === activeSession.id ? ' is-focused' : '');
           pane.setAttribute('data-session-id', sess.id);
           pane.addEventListener('pointerdown', () => {
             if (this._activeTerminalSessionId !== sess.id) {
@@ -9085,14 +10516,15 @@ int main() {
       }
 
       if (this._xtermWrapEl) {
-        this._xtermWrapEl.querySelectorAll('.codelab-terminal-pane').forEach(pane => {
+        this._xtermWrapEl.querySelectorAll('.codelab-terminal-pane').forEach((pane) => {
           const sid = pane.getAttribute('data-session-id') || '';
           const isPaneActive = sid === activeSession.id;
           pane.classList.toggle('is-focused', isPaneActive);
-          pane.querySelectorAll('[id]').forEach(el => {
-            const baseId = el.getAttribute('data-cl-base-id') || el.id.replace(new RegExp(`-${sid}$`), '');
+          pane.querySelectorAll('[id]').forEach((el) => {
+            const baseId =
+              el.getAttribute('data-cl-base-id') || el.id.replace(new RegExp(`-${sid}$`), '');
             el.setAttribute('data-cl-base-id', baseId);
-            el.id = (!isSplit || isPaneActive) ? baseId : `${baseId}-${sid}`;
+            el.id = !isSplit || isPaneActive ? baseId : `${baseId}-${sid}`;
           });
         });
       }
@@ -9105,7 +10537,8 @@ int main() {
         this.terminalLogs = activeEng.logs;
         activeSession.logs = activeEng.logs;
         if (typeof activeEng.setCwd === 'function') activeEng.setCwd(this.cwd || '/workspace');
-        if (typeof activeEng.setReplMode === 'function') activeEng.setReplMode(Boolean(this.inRepl), this.replLang || 'node');
+        if (typeof activeEng.setReplMode === 'function')
+          activeEng.setReplMode(Boolean(this.inRepl), this.replLang || 'node');
         if (typeof activeEng.setBusy === 'function') activeEng.setBusy(Boolean(this.isRunning));
         if (typeof activeEng.fit === 'function') activeEng.fit();
       }
@@ -9118,7 +10551,11 @@ int main() {
 
     splitActiveTerminalSession() {
       const sessions = this._ensureTerminalSessions();
-      if ((Array.isArray(this._splitTerminalSessionIds) && this._splitTerminalSessionIds.length >= 2) || this._splitTerminalSessionId) {
+      if (
+        (Array.isArray(this._splitTerminalSessionIds) &&
+          this._splitTerminalSessionIds.length >= 2) ||
+        this._splitTerminalSessionId
+      ) {
         this._splitTerminalSessionIds = [];
         this._splitTerminalSessionId = null;
         this._xtermWrapLayoutKey = '';
@@ -9126,12 +10563,12 @@ int main() {
         return null;
       }
       const primaryId = this._activeTerminalSessionId || (sessions[0] && sessions[0].id);
-      let second = sessions.find(s => s.id !== primaryId);
+      let second = sessions.find((s) => s.id !== primaryId);
       if (!second) {
         const newId = this.createTerminalSession();
-        second = this._terminalSessions.find(s => s.id === newId);
+        second = this._terminalSessions.find((s) => s.id === newId);
         if (primaryId) {
-          const orig = this._terminalSessions.find(s => s.id === primaryId);
+          const orig = this._terminalSessions.find((s) => s.id === primaryId);
           if (orig) this._applyTerminalSessionState(orig);
         }
       }
@@ -9161,7 +10598,11 @@ int main() {
         }
         return activeXterm.readLine(String(promptText ?? ''), { signal: signal || undefined });
       }
-      if (this.ptyEngine && typeof this.ptyEngine.readLine === 'function' && this.ptyEngine.container) {
+      if (
+        this.ptyEngine &&
+        typeof this.ptyEngine.readLine === 'function' &&
+        this.ptyEngine.container
+      ) {
         return this.ptyEngine.readLine(String(promptText ?? ''), { signal: signal || undefined });
       }
       return null;
@@ -9172,35 +10613,55 @@ int main() {
       const outlineBody = this.container.querySelector('#cl-explorer-outline-body');
       const timelineBody = this.container.querySelector('#cl-explorer-timeline-body');
       if (outlineBody) {
-        const activeFile = (this.activeTab === '__settings__' || this.activeTab === '__welcome__') ? null : this.activeFile;
-        const code = (activeFile && this.files && typeof this.files[activeFile] === 'string') ? this.files[activeFile] : '';
-        const symbols = (activeFile && code && _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function')
-          ? _wbComponents.extractDocumentSymbols(activeFile, code)
-          : [];
+        const activeFile =
+          this.activeTab === '__settings__' || this.activeTab === '__welcome__'
+            ? null
+            : this.activeFile;
+        const code =
+          activeFile && this.files && typeof this.files[activeFile] === 'string'
+            ? this.files[activeFile]
+            : '';
+        const symbols =
+          activeFile &&
+          code &&
+          _wbComponents &&
+          typeof _wbComponents.extractDocumentSymbols === 'function'
+            ? _wbComponents.extractDocumentSymbols(activeFile, code)
+            : [];
         if (!symbols || symbols.length === 0) {
           outlineBody.innerHTML = `<div class="codelab-explorer-section__empty">${activeFile ? 'No symbols found in active editor.' : 'Open a file to inspect symbols.'}</div>`;
         } else {
-          outlineBody.innerHTML = symbols.slice(0, 80).map(sym => `
+          outlineBody.innerHTML = symbols
+            .slice(0, 80)
+            .map(
+              (sym) => `
             <button type="button" class="codelab-outline-item" data-cl-action="reveal-symbol" data-symbol-file="${escapeHtml(sym.file || activeFile)}" data-symbol-line="${Number(sym.line || 1)}" data-symbol-col="${Number(sym.column || 1)}" title="${escapeHtml(sym.name)} (Ln ${Number(sym.line || 1)})">
               <span class="codelab-outline-item__kind codelab-outline-item__kind--${escapeHtml(sym.kind || 'variable')}">${escapeHtml((sym.kind || 'sym').slice(0, 1).toUpperCase())}</span>
               <span class="codelab-outline-item__name">${escapeHtml(sym.name)}</span>
               <span class="codelab-outline-item__line">:${Number(sym.line || 1)}</span>
             </button>
-          `).join('');
+          `
+            )
+            .join('');
         }
       }
       if (timelineBody) {
         const commits = typeof this.getGitLog === 'function' ? this.getGitLog(15) : [];
         if (!commits || commits.length === 0) {
-          timelineBody.innerHTML = '<div class="codelab-explorer-section__empty">No Git commits recorded yet.</div>';
+          timelineBody.innerHTML =
+            '<div class="codelab-explorer-section__empty">No Git commits recorded yet.</div>';
         } else {
-          timelineBody.innerHTML = commits.map(c => `
+          timelineBody.innerHTML = commits
+            .map(
+              (c) => `
             <div class="codelab-timeline-item" title="${escapeHtml(c.hash)} — ${escapeHtml(c.author || '')}">
               <span class="codelab-timeline-item__dot" aria-hidden="true"></span>
               <span class="codelab-timeline-item__msg">${escapeHtml(c.message)}</span>
               <span class="codelab-timeline-item__hash">${escapeHtml(String(c.hash || '').slice(0, 7))}</span>
             </div>
-          `).join('');
+          `
+            )
+            .join('');
         }
       }
     }
@@ -9217,7 +10678,7 @@ int main() {
       if (this.container) {
         this._closeDrawerOverflowMenu();
         this._syncDrawerOverflowMenu();
-        this.container.querySelectorAll('[data-cl-drawertab]').forEach(b => {
+        this.container.querySelectorAll('[data-cl-drawertab]').forEach((b) => {
           const active = b.dataset.clDrawertab === this.drawerTab;
           b.classList.toggle('active', active);
           b.setAttribute('aria-selected', String(active));
@@ -9348,7 +10809,12 @@ int main() {
     toggleTerminal() {
       if (this.panelVisible && this.drawerTab === 'terminal') {
         this.setPanelVisible(false);
-        if (this.editor && typeof this.editor.focus === 'function' && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        if (
+          this.editor &&
+          typeof this.editor.focus === 'function' &&
+          this.activeTab !== '__settings__' &&
+          this.activeTab !== '__welcome__'
+        ) {
           this.editor.focus();
         }
         return false;
@@ -9360,23 +10826,31 @@ int main() {
     // ── M3: Virtual port listeners, toast notifications & dual Web Preview ────
 
     _initPortListeners() {
-      if (!this.portTable || typeof this.portTable.on !== 'function' || this._portListenersBound) return;
+      if (!this.portTable || typeof this.portTable.on !== 'function' || this._portListenersBound)
+        return;
       this._portListenersBound = true;
       this._portListenerUnsubs = [];
       try {
-        this._portListenerUnsubs.push(this.portTable.on('listen', (entry) => {
-          this._updatePortsPill();
-          if (this.drawerTab === 'ports') this._renderDrawerBody();
-          if (entry && entry.port !== undefined) this._showPortToast(entry);
-        }));
-        this._portListenerUnsubs.push(this.portTable.on('close', (port) => {
-          this._updatePortsPill();
-          if (this.drawerTab === 'ports') this._renderDrawerBody();
-          this._dismissPortToast(port);
-        }));
-        this._portListenerUnsubs.push(this.portTable.on('chaos', () => {
-          if (this.drawerTab === 'ports' || this.drawerTab === 'network') this._renderDrawerBody();
-        }));
+        this._portListenerUnsubs.push(
+          this.portTable.on('listen', (entry) => {
+            this._updatePortsPill();
+            if (this.drawerTab === 'ports') this._renderDrawerBody();
+            if (entry && entry.port !== undefined) this._showPortToast(entry);
+          })
+        );
+        this._portListenerUnsubs.push(
+          this.portTable.on('close', (port) => {
+            this._updatePortsPill();
+            if (this.drawerTab === 'ports') this._renderDrawerBody();
+            this._dismissPortToast(port);
+          })
+        );
+        this._portListenerUnsubs.push(
+          this.portTable.on('chaos', () => {
+            if (this.drawerTab === 'ports' || this.drawerTab === 'network')
+              this._renderDrawerBody();
+          })
+        );
       } catch (err) {
         this.logger.warn('Failed to attach portTable event listeners.', err);
       }
@@ -9385,9 +10859,10 @@ int main() {
     _updatePortsPill() {
       const pill = this.container ? this.container.querySelector('#cl-ports-pill') : null;
       if (!pill) return;
-      const count = (this.portTable && typeof this.portTable.listServers === 'function')
-        ? this.portTable.listServers().length
-        : 0;
+      const count =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers().length
+          : 0;
       pill.textContent = `${count} open`;
     }
 
@@ -9430,7 +10905,8 @@ int main() {
       if (!toastHost || typeof document === 'undefined') return;
       const toast = document.createElement('div');
       toast.className = `codelab-toast codelab-toast--${kind === 'error' ? 'error' : 'info'}`;
-      const icon = kind === 'error' ? (CL_ICONS.x || '⚠') : (CL_ICONS.externalLink || CL_ICONS.radio || '');
+      const icon =
+        kind === 'error' ? CL_ICONS.x || '⚠' : CL_ICONS.externalLink || CL_ICONS.radio || '';
       toast.innerHTML = `
         <div class="codelab-toast__icon">${icon}</div>
         <div class="codelab-toast__body">
@@ -9449,7 +10925,12 @@ int main() {
     }
 
     _registerPreviewServiceWorker() {
-      if (typeof navigator === 'undefined' || !navigator.serviceWorker || typeof navigator.serviceWorker.register !== 'function') return;
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.serviceWorker ||
+        typeof navigator.serviceWorker.register !== 'function'
+      )
+        return;
       try {
         const onMessage = (event) => this._handleServiceWorkerMessage(event);
         this._swMessageHandler = onMessage;
@@ -9458,24 +10939,38 @@ int main() {
         } else {
           navigator.serviceWorker.onmessage = onMessage;
         }
-        if (this.options && (this.options.previewSwUrl === false || this.options.previewSw === false)) {
+        if (
+          this.options &&
+          (this.options.previewSwUrl === false || this.options.previewSw === false)
+        ) {
           this._previewSwReady = false;
           return;
         }
-        const explicitSwUrl = this.options && typeof this.options.previewSwUrl === 'string' && this.options.previewSwUrl.trim()
-          ? this.options.previewSwUrl.trim()
-          : '';
-        const pathname = (typeof location !== 'undefined' && location && typeof location.pathname === 'string')
-          ? location.pathname
-          : '/';
-        if (!explicitSwUrl && !(this.options && this.options.useServiceWorkerForIframe === true) && /^\/(apps|tests|examples)\//.test(pathname)) {
+        const explicitSwUrl =
+          this.options &&
+          typeof this.options.previewSwUrl === 'string' &&
+          this.options.previewSwUrl.trim()
+            ? this.options.previewSwUrl.trim()
+            : '';
+        const pathname =
+          typeof location !== 'undefined' && location && typeof location.pathname === 'string'
+            ? location.pathname
+            : '/';
+        if (
+          !explicitSwUrl &&
+          !(this.options && this.options.useServiceWorkerForIframe === true) &&
+          /^\/(apps|tests|examples)\//.test(pathname)
+        ) {
           this._previewSwReady = false;
           return;
         }
         const isDistPath = !explicitSwUrl && /^\/dist\//.test(pathname);
         const url = explicitSwUrl || (isDistPath ? './preview-sw.js' : '/preview-sw.js');
-        const scope = (this.options && this.options.previewSwScope) || ((explicitSwUrl || isDistPath) ? './' : '/');
-        navigator.serviceWorker.register(url, { scope })
+        const scope =
+          (this.options && this.options.previewSwScope) ||
+          (explicitSwUrl || isDistPath ? './' : '/');
+        navigator.serviceWorker
+          .register(url, { scope })
           .then((reg) => {
             this._previewSwRegistration = reg;
             this._previewSwReady = true;
@@ -9483,7 +10978,10 @@ int main() {
           })
           .catch((err) => {
             this._previewSwReady = false;
-            this.logger.warn('Preview service worker registration failed; using the srcdoc fallback.', err);
+            this.logger.warn(
+              'Preview service worker registration failed; using the srcdoc fallback.',
+              err
+            );
           });
       } catch (err) {
         this._previewSwReady = false;
@@ -9513,10 +11011,15 @@ int main() {
         send(registration.waiting);
       }
 
-      const sw = (typeof navigator !== 'undefined' && navigator.serviceWorker) ? navigator.serviceWorker : null;
+      const sw =
+        typeof navigator !== 'undefined' && navigator.serviceWorker
+          ? navigator.serviceWorker
+          : null;
       if (sw && sw.ready && typeof sw.ready.then === 'function') {
         sw.ready
-          .then((readyReg) => { if (readyReg) send(readyReg.active); })
+          .then((readyReg) => {
+            if (readyReg) send(readyReg.active);
+          })
           .catch((err) => this.logger.warn('Preview service worker never became ready.', err));
       }
     }
@@ -9528,25 +11031,33 @@ int main() {
       if (!replyPort) return;
       this._dispatchPreviewRequest(data)
         .then((res) => replyPort.postMessage(res))
-        .catch((err) => replyPort.postMessage({
-          status: 500,
-          statusText: 'Workbench Error',
-          headers: { 'Content-Type': 'text/plain' },
-          body: `Virtual dispatch failed: ${String((err && err.message) || err)}`
-        }));
+        .catch((err) =>
+          replyPort.postMessage({
+            status: 500,
+            statusText: 'Workbench Error',
+            headers: { 'Content-Type': 'text/plain' },
+            body: `Virtual dispatch failed: ${String((err && err.message) || err)}`
+          })
+        );
     }
 
     async _dispatchPreviewRequest({ port, url, method = 'GET', headers = {}, body = null }) {
       const targetUrl = url || `http://127.0.0.1:${port}/`;
       const init = { method, headers: headers || {} };
-      if (body !== null && body !== undefined && !['GET', 'HEAD'].includes(String(method).toUpperCase())) {
+      if (
+        body !== null &&
+        body !== undefined &&
+        !['GET', 'HEAD'].includes(String(method).toUpperCase())
+      ) {
         init.body = body;
       }
       const res = await this.portTable.dispatchRequest(targetUrl, init);
       const outHeaders = {};
       try {
         if (res && res.headers && typeof res.headers.forEach === 'function') {
-          res.headers.forEach((v, k) => { outHeaders[k] = v; });
+          res.headers.forEach((v, k) => {
+            outHeaders[k] = v;
+          });
         } else if (res && res.headers) {
           Object.assign(outHeaders, res.headers);
         }
@@ -9555,7 +11066,10 @@ int main() {
       }
       let bodyText = '';
       try {
-        bodyText = res && typeof res.text === 'function' ? await res.text() : String((res && res.body) || '');
+        bodyText =
+          res && typeof res.text === 'function'
+            ? await res.text()
+            : String((res && res.body) || '');
       } catch (err) {
         this.logger.debug('Could not read response body in _dispatchPreviewRequest.', err);
       }
@@ -9568,9 +11082,10 @@ int main() {
     }
 
     _firstListeningPort() {
-      const servers = (this.portTable && typeof this.portTable.listServers === 'function')
-        ? this.portTable.listServers()
-        : [];
+      const servers =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers()
+          : [];
       return servers.length ? Number(servers[0].port) : null;
     }
 
@@ -9587,13 +11102,14 @@ int main() {
       const path = rawPath.startsWith('/') ? rawPath : '/' + rawPath;
       // Same-origin loopback by default. `previewOrigin` is only honoured once a
       // relay exists on that origin; pretending otherwise yields a 503.
-      const base = (PREVIEW_RELAY_AVAILABLE && this.previewOrigin) ? this.previewOrigin : '';
+      const base = PREVIEW_RELAY_AVAILABLE && this.previewOrigin ? this.previewOrigin : '';
       return `${base}/__preview/${p}${path}`;
     }
 
     /** Resolved CSP for preview documents served by this workbench. */
     _previewPolicy() {
-      const origin = (typeof location !== 'undefined' && location && location.origin) ? location.origin : '';
+      const origin =
+        typeof location !== 'undefined' && location && location.origin ? location.origin : '';
       if (!PreviewCsp || typeof PreviewCsp.buildPreviewPolicy !== 'function') {
         return "default-src 'self'; object-src 'none'";
       }
@@ -9614,15 +11130,20 @@ int main() {
       if (PREVIEW_RELAY_AVAILABLE) return;
       this.logger.warn(
         '`previewOrigin` was ignored: cross-origin previews need the preview relay ' +
-        '(apps/preview-origin), which has not shipped yet. Previews run sandboxed on ' +
-        'the host origin: no host DOM, no host storage.'
+          '(apps/preview-origin), which has not shipped yet. Previews run sandboxed on ' +
+          'the host origin: no host DOM, no host storage.'
       );
     }
 
     _injectPreviewCsp(html, port) {
       if (typeof html !== 'string' || !html) return html;
 
-      const escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const escapeAttr = (s) =>
+        String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
       const rawPolicy = String(this._previewPolicy() || '');
       // W3C CSP3 §6.5.1: frame-ancestors, report-uri, and sandbox are ignored in <meta>
       // and trigger browser console errors if placed inside <meta content="...">.
@@ -9635,13 +11156,18 @@ int main() {
       const escapedHttpCsp = escapeAttr(rawPolicy);
       const tags = [];
       if (!/<meta[^>]+http-equiv=["']?content-security-policy/i.test(html)) {
-        tags.push(`<meta http-equiv="Content-Security-Policy" content="${escapedMetaCsp}" data-codelab-http-policy="${escapedHttpCsp}">`);
+        tags.push(
+          `<meta http-equiv="Content-Security-Policy" content="${escapedMetaCsp}" data-codelab-http-policy="${escapedHttpCsp}">`
+        );
       }
       if (!/<base\b/i.test(html)) {
         tags.push(`<base href="/__preview/${Number(port) || 3000}/">`);
       }
-      if (html.indexOf('data-codelab-preview-shims') === -1 &&
-          PreviewCsp && typeof PreviewCsp.buildPreviewShims === 'function') {
+      if (
+        html.indexOf('data-codelab-preview-shims') === -1 &&
+        PreviewCsp &&
+        typeof PreviewCsp.buildPreviewShims === 'function'
+      ) {
         tags.push(PreviewCsp.buildPreviewShims());
       }
       if (tags.length === 0) return html;
@@ -9684,7 +11210,11 @@ int main() {
             text: `[Preview ${level.toUpperCase()}] ${text}`
           });
           if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
-          this.previewState.consoleLogs.push({ level, text, timestamp: new Date().toLocaleTimeString() });
+          this.previewState.consoleLogs.push({
+            level,
+            text,
+            timestamp: new Date().toLocaleTimeString()
+          });
           if (this.previewState.consoleLogs.length > 200) this.previewState.consoleLogs.shift();
           this._updatePreviewConsoleUI();
           this._emitEvent('preview-console', { level, text, args });
@@ -9713,8 +11243,13 @@ int main() {
           this.previewState.runtimeError = null;
         } else if (data.type === 'codelab:preview-fetch') {
           const reqId = data.reqId || data.id;
-          const targetPort = Number(data.port) || this.previewState.port || this._firstListeningPort() || 3000;
-          const reqPath = data.path ? (String(data.path).startsWith('/') ? String(data.path) : '/' + String(data.path)) : '/';
+          const targetPort =
+            Number(data.port) || this.previewState.port || this._firstListeningPort() || 3000;
+          const reqPath = data.path
+            ? String(data.path).startsWith('/')
+              ? String(data.path)
+              : '/' + String(data.path)
+            : '/';
           const targetUrl = String(data.url || `http://127.0.0.1:${targetPort}${reqPath}`);
           this._dispatchPreviewRequest({
             port: targetPort,
@@ -9724,33 +11259,55 @@ int main() {
             body: data.body !== undefined ? data.body : null
           })
             .then((res) => {
-              const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
+              const netPill = this.container
+                ? this.container.querySelector('#cl-network-pill')
+                : null;
               if (netPill) netPill.textContent = `${(this.lastHttpTrace || []).length} reqs`;
               if (this.drawerTab === 'network') this._renderDrawerBody();
-              if (iframe && iframe.contentWindow && typeof iframe.contentWindow.postMessage === 'function') {
-                iframe.contentWindow.postMessage({
-                  type: 'codelab:preview-fetch-res',
-                  reqId,
-                  id: reqId,
-                  status: res.status || 200,
-                  statusText: res.statusText || 'OK',
-                  headers: res.headers || {},
-                  body: res.body || ''
-                }, '*');
+              if (
+                iframe &&
+                iframe.contentWindow &&
+                typeof iframe.contentWindow.postMessage === 'function'
+              ) {
+                iframe.contentWindow.postMessage(
+                  {
+                    type: 'codelab:preview-fetch-res',
+                    reqId,
+                    id: reqId,
+                    status: res.status || 200,
+                    statusText: res.statusText || 'OK',
+                    headers: res.headers || {},
+                    body: res.body || ''
+                  },
+                  '*'
+                );
               }
             })
             .catch((err) => {
-              if (iframe && iframe.contentWindow && typeof iframe.contentWindow.postMessage === 'function') {
-                iframe.contentWindow.postMessage({
-                  type: 'codelab:preview-fetch-res',
-                  reqId,
-                  id: reqId,
-                  error: String((err && err.message) || err)
-                }, '*');
+              if (
+                iframe &&
+                iframe.contentWindow &&
+                typeof iframe.contentWindow.postMessage === 'function'
+              ) {
+                iframe.contentWindow.postMessage(
+                  {
+                    type: 'codelab:preview-fetch-res',
+                    reqId,
+                    id: reqId,
+                    error: String((err && err.message) || err)
+                  },
+                  '*'
+                );
               }
             });
         } else if (data.type === 'codelab:preview-navigate') {
-          const navHref = data.href || (data.path ? (data.port ? `http://127.0.0.1:${data.port}${data.path}` : String(data.path)) : '');
+          const navHref =
+            data.href ||
+            (data.path
+              ? data.port
+                ? `http://127.0.0.1:${data.port}${data.path}`
+                : String(data.path)
+              : '');
           if (navHref) {
             this._previewGo(String(navHref));
           }
@@ -9758,7 +11315,9 @@ int main() {
           if (data.path && typeof data.path === 'string') {
             this.previewState.path = data.path.startsWith('/') ? data.path : '/' + data.path;
             this.previewState.url = this._previewUrl();
-            const input = this.container ? this.container.querySelector('#cl-preview-url-input') : null;
+            const input = this.container
+              ? this.container.querySelector('#cl-preview-url-input')
+              : null;
             if (input) input.value = this.previewState.url;
           }
         }
@@ -9774,8 +11333,15 @@ int main() {
       state.violations = state.violations || [];
       if (state.violations.length < 20 && !state.violations.some((v) => v.key === key)) {
         state.violations.push({ key, directive, blockedURI });
-        this._showToast(`Blocked by Content-Security-Policy: ${this._shortPreviewUrl(blockedURI)}`, 'error');
-        this._emitEvent('preview-violation', { directive, blockedURI, violations: state.violations.slice() });
+        this._showToast(
+          `Blocked by Content-Security-Policy: ${this._shortPreviewUrl(blockedURI)}`,
+          'error'
+        );
+        this._emitEvent('preview-violation', {
+          directive,
+          blockedURI,
+          violations: state.violations.slice()
+        });
       }
       this._updatePreviewCspStatus();
     }
@@ -9784,7 +11350,8 @@ int main() {
       const value = String(raw || '');
       try {
         const parsed = new URL(value);
-        const path = parsed.pathname.length > 32 ? `${parsed.pathname.slice(0, 32)}…` : parsed.pathname;
+        const path =
+          parsed.pathname.length > 32 ? `${parsed.pathname.slice(0, 32)}…` : parsed.pathname;
         return `${parsed.host}${path === '/' ? '' : path}`;
       } catch (_) {
         // Not a URL (e.g. "inline" or "eval"); show it verbatim, truncated.
@@ -9807,9 +11374,7 @@ int main() {
       const last = violations[violations.length - 1];
       chip.hidden = false;
       chip.textContent = `Blocked: ${this._shortPreviewUrl(last.blockedURI)}`;
-      chip.title = violations
-        .map((v) => `${v.directive} → ${v.blockedURI}`)
-        .join('\n');
+      chip.title = violations.map((v) => `${v.directive} → ${v.blockedURI}`).join('\n');
     }
 
     _openWebPreview(port, path = '/') {
@@ -9843,7 +11408,12 @@ int main() {
         return existing;
       }
 
-      const htmlCandidates = ['public/index.html', 'index.html', 'site/index.html', 'src/index.html'];
+      const htmlCandidates = [
+        'public/index.html',
+        'index.html',
+        'site/index.html',
+        'src/index.html'
+      ];
       if (!htmlCandidates.some((f) => this.files && this.files[f])) {
         this.drawerTab = 'terminal';
         this._pushTerminalLog({
@@ -9854,11 +11424,16 @@ int main() {
         return null;
       }
 
-      const hasSrcScripts = Boolean(this.files && Object.keys(this.files).some((f) => /^src\/.+\.(?:[cm]?jsx?|tsx?)$/i.test(f)));
-      const rootDir = this.files['index.html'] ? '/workspace'
-        : (this.files['public/index.html'] && !hasSrcScripts) ? '/workspace/public'
-        : this.files['site/index.html'] ? '/workspace/site'
-        : '/workspace';
+      const hasSrcScripts = Boolean(
+        this.files && Object.keys(this.files).some((f) => /^src\/.+\.(?:[cm]?jsx?|tsx?)$/i.test(f))
+      );
+      const rootDir = this.files['index.html']
+        ? '/workspace'
+        : this.files['public/index.html'] && !hasSrcScripts
+          ? '/workspace/public'
+          : this.files['site/index.html']
+            ? '/workspace/site'
+            : '/workspace';
 
       if (!this.shell || typeof this.shell.execute !== 'function') return null;
       this._syncFilesToShellVfs();
@@ -9869,8 +11444,10 @@ int main() {
 
       try {
         const res = await this.shell.execute(`serve ${rootDir}`, { isBackground: true });
-        if (res && res.stdout) this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
-        if (res && res.stderr) this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
+        if (res && res.stdout)
+          this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
+        if (res && res.stderr)
+          this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
       } catch (err) {
         this._pushTerminalLog({ type: 'stderr', text: String((err && err.message) || err) });
       }
@@ -9909,8 +11486,16 @@ int main() {
       try {
         const u = new URL(url);
         const host = (u.hostname || '').toLowerCase();
-        isExternal = !(host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]');
-      } catch (_) { isExternal = false; }
+        isExternal = !(
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '0.0.0.0' ||
+          host === '::1' ||
+          host === '[::1]'
+        );
+      } catch (_) {
+        isExternal = false;
+      }
 
       if (isExternal) {
         let opened = false;
@@ -9918,14 +11503,22 @@ int main() {
           try {
             const win = window.open(url, '_blank');
             if (win) {
-              try { win.opener = null; } catch (err) { this.logger.debug('Could not clear win.opener.', err); }
+              try {
+                win.opener = null;
+              } catch (err) {
+                this.logger.debug('Could not clear win.opener.', err);
+              }
               opened = true;
             }
-          } catch (_) { opened = false; }
+          } catch (_) {
+            opened = false;
+          }
         }
         if (typeof this._showToast === 'function') {
           this._showToast(
-            opened ? `Opened ${url} in a new tab` : `Could not open ${url} — allow pop-ups and try again`,
+            opened
+              ? `Opened ${url} in a new tab`
+              : `Could not open ${url} — allow pop-ups and try again`,
             opened ? 'info' : 'error'
           );
         }
@@ -10042,7 +11635,9 @@ int main() {
       if (previewEl) {
         previewEl.classList.toggle('is-maximized', Boolean(this.previewState.maximized));
       }
-      const maxBtn = this.container ? this.container.querySelector('[data-cl-action="preview-maximize"]') : null;
+      const maxBtn = this.container
+        ? this.container.querySelector('[data-cl-action="preview-maximize"]')
+        : null;
       if (maxBtn) {
         maxBtn.classList.toggle('active', Boolean(this.previewState.maximized));
       }
@@ -10064,7 +11659,9 @@ int main() {
       const consoleBody = this.container.querySelector('#cl-preview-console-body');
       const consolePill = this.container.querySelector('#cl-preview-console-pill');
       const consoleBtn = this.container.querySelector('[data-cl-action="preview-console-toggle"]');
-      const logs = Array.isArray(this.previewState.consoleLogs) ? this.previewState.consoleLogs : [];
+      const logs = Array.isArray(this.previewState.consoleLogs)
+        ? this.previewState.consoleLogs
+        : [];
       if (consolePill) {
         consolePill.textContent = String(logs.length);
       }
@@ -10078,12 +11675,16 @@ int main() {
         if (logs.length === 0) {
           consoleBody.innerHTML = `<div class="codelab-preview-console__empty">No console output from preview frame yet.</div>`;
         } else {
-          consoleBody.innerHTML = logs.map((entry) => `
+          consoleBody.innerHTML = logs
+            .map(
+              (entry) => `
             <div class="codelab-preview-console__row codelab-preview-console__row--${escapeHtml(entry.level || 'log')}">
               <span class="codelab-preview-console__time">${escapeHtml(entry.timestamp || '')}</span>
               <span class="codelab-preview-console__text">${escapeHtml(entry.text || '')}</span>
             </div>
-          `).join('');
+          `
+            )
+            .join('');
           consoleBody.scrollTop = consoleBody.scrollHeight;
         }
       }
@@ -10111,7 +11712,11 @@ int main() {
         this.logger.debug('Failed to parse popout preview URL.', err);
       }
       if (typeof window !== 'undefined' && typeof window.open === 'function') {
-        try { window.open(popout, '_blank', 'noopener'); } catch (err) { this.logger.warn('window.open failed for preview popout.', err); }
+        try {
+          window.open(popout, '_blank', 'noopener');
+        } catch (err) {
+          this.logger.warn('window.open failed for preview popout.', err);
+        }
       }
       return popout;
     }
@@ -10147,38 +11752,52 @@ int main() {
       }
 
       const renderKey = `${this.previewState.port}|${this.previewState.path}|${this.previewState.frameMode}|${this.previewState.dockMode}|${this._previewSwReady}`;
-      if (targetHost.querySelector && targetHost.querySelector('.codelab-preview') && this._previewRenderKey === renderKey) {
+      if (
+        targetHost.querySelector &&
+        targetHost.querySelector('.codelab-preview') &&
+        this._previewRenderKey === renderKey
+      ) {
         this._renderWebPreviewControls();
         return;
       }
       this._previewRenderKey = renderKey;
 
-      const servers = (this.portTable && typeof this.portTable.listServers === 'function')
-        ? this.portTable.listServers()
-        : [];
+      const servers =
+        this.portTable && typeof this.portTable.listServers === 'function'
+          ? this.portTable.listServers()
+          : [];
       if (!this.previewState.port) {
         this.previewState.port = servers.length ? Number(servers[0].port) : null;
       }
       this.previewState.url = this._previewUrl();
 
       const portOptions = servers.length
-        ? servers.map(s => `<option value="${s.port}" ${Number(s.port) === Number(this.previewState.port) ? 'selected' : ''}>Port ${s.port} · ${escapeHtml(s.name || 'server')}</option>`).join('')
+        ? servers
+            .map(
+              (s) =>
+                `<option value="${s.port}" ${Number(s.port) === Number(this.previewState.port) ? 'selected' : ''}>Port ${s.port} · ${escapeHtml(s.name || 'server')}</option>`
+            )
+            .join('')
         : `<option value="${this.previewState.port || 3000}">Port ${this.previewState.port || 3000}</option>`;
 
       const cspMode = (this.previewCsp && this.previewCsp.mode) || 'balanced';
       const cspHosts = this._previewNetworkHosts();
-      const cspBadge = cspMode === 'strict'
-        ? 'CSP: strict'
-        : !cspHosts.length
-          ? 'CSP: custom'
-          : cspHosts.length === 1
-            ? `CSP: ${cspHosts[0]}`
-            : `CSP: ${cspHosts[0]} +${cspHosts.length - 1}`;
-      const cspBadgeTitle = cspMode === 'strict'
-        ? 'Strict Content-Security-Policy: previews cannot reach any remote host.'
-        : `Previews may load scripts, fonts and data from: ${cspHosts.join(', ') || 'no remote hosts'}. Use previewCsp: 'strict' to block remote hosts.`;
+      const cspBadge =
+        cspMode === 'strict'
+          ? 'CSP: strict'
+          : !cspHosts.length
+            ? 'CSP: custom'
+            : cspHosts.length === 1
+              ? `CSP: ${cspHosts[0]}`
+              : `CSP: ${cspHosts[0]} +${cspHosts.length - 1}`;
+      const cspBadgeTitle =
+        cspMode === 'strict'
+          ? 'Strict Content-Security-Policy: previews cannot reach any remote host.'
+          : `Previews may load scripts, fonts and data from: ${cspHosts.join(', ') || 'no remote hosts'}. Use previewCsp: 'strict' to block remote hosts.`;
 
-      const logsCount = Array.isArray(this.previewState.consoleLogs) ? this.previewState.consoleLogs.length : 0;
+      const logsCount = Array.isArray(this.previewState.consoleLogs)
+        ? this.previewState.consoleLogs.length
+        : 0;
       const isSplit = this.previewState.dockMode === 'split';
 
       targetHost.innerHTML = `
@@ -10222,15 +11841,17 @@ int main() {
             </div>
             <div class="codelab-preview-console__body" id="cl-preview-console-body"></div>
           </div>
-          ${servers.length
-            ? `<div class="codelab-preview-hint">Serving from the in-browser virtual runtime. Use Pop Out for a standalone tab.</div>`
-            : `<div class="codelab-preview-empty">
+          ${
+            servers.length
+              ? `<div class="codelab-preview-hint">Serving from the in-browser virtual runtime. Use Pop Out for a standalone tab.</div>`
+              : `<div class="codelab-preview-empty">
                  <div class="codelab-preview-empty__icon">${CL_ICONS.globe || '🌐'}</div>
                  <div class="codelab-preview-empty__title">No server running</div>
                  <div class="codelab-preview-empty__text">Start the built-in preview server to render your <code>index.html</code>. TypeScript, TSX and JSX are transpiled for the browser automatically &mdash; no bundler required.</div>
                  <button type="button" class="codelab-btn codelab-btn--primary codelab-btn--sm" data-cl-action="preview-app">${CL_ICONS.play || '▶'} <span>Run &amp; Preview</span></button>
                  <div class="codelab-preview-empty__hint">or run <code>serve</code> in the terminal</div>
-               </div>`}
+               </div>`
+          }
         </div>
       `;
       this._updatePreviewCspStatus();
@@ -10264,7 +11885,10 @@ int main() {
           this.previewState.loading = false;
           return Promise.resolve();
         } catch (err) {
-          this.logger.warn('Failed to set Service Worker preview URL; falling back to srcdoc.', err);
+          this.logger.warn(
+            'Failed to set Service Worker preview URL; falling back to srcdoc.',
+            err
+          );
         }
       }
 
@@ -10306,9 +11930,14 @@ int main() {
             if (p.startsWith('/workspace/')) {
               const rel = p.slice('/workspace/'.length);
               if (rel && !hiddenVfsSegRe.test(rel)) {
-                const content = typeof fileObj.data === 'string'
-                  ? fileObj.data
-                  : (fileObj.data ? (fileObj.data.toString ? fileObj.data.toString('utf8') : String(fileObj.data)) : '');
+                const content =
+                  typeof fileObj.data === 'string'
+                    ? fileObj.data
+                    : fileObj.data
+                      ? fileObj.data.toString
+                        ? fileObj.data.toString('utf8')
+                        : String(fileObj.data)
+                      : '';
                 shellWorkspaceFiles.set(rel, content);
               }
             }
@@ -10327,15 +11956,23 @@ int main() {
           const vfs = this.shell.vfs;
           const walk = (dir, relPrefix) => {
             let entries = [];
-            try { entries = vfs.readdirSync(dir); } catch (_) { return; }
+            try {
+              entries = vfs.readdirSync(dir);
+            } catch (_) {
+              return;
+            }
             for (const entry of entries) {
-              const name = typeof entry === 'string' ? entry : (entry && entry.name);
+              const name = typeof entry === 'string' ? entry : entry && entry.name;
               if (!name || name === '.git' || name === 'node_modules') continue;
               const full = dir === '/' ? '/' + name : dir + '/' + name;
               const rel = relPrefix ? relPrefix + '/' + name : name;
               if (hiddenVfsSegRe.test(rel)) continue;
               let isDir = false;
-              try { isDir = vfs.statSync(full).isDirectory(); } catch (_) { isDir = false; }
+              try {
+                isDir = vfs.statSync(full).isDirectory();
+              } catch (_) {
+                isDir = false;
+              }
               if (isDir) {
                 shellWorkspaceFolders.add(rel);
                 walk(full, rel);
@@ -10356,7 +11993,11 @@ int main() {
           if (!this.folders.has(folder)) {
             this.folders.add(folder);
             if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
-              try { this.kernel.fs.mkdir('/workspace/' + folder); } catch (_e) { void _e; }
+              try {
+                this.kernel.fs.mkdir('/workspace/' + folder);
+              } catch (_e) {
+                void _e;
+              }
             }
             changed = true;
           }
@@ -10368,7 +12009,11 @@ int main() {
           if (this.files[rel] === undefined) newlyAddedRels.push(rel);
         }
         const newFilesCount = newlyAddedRels.length;
-        const autoOpenSingle = !suppressAuto && newFilesCount === 1 && Array.isArray(this.openTabs) && this.openTabs.length < 8;
+        const autoOpenSingle =
+          !suppressAuto &&
+          newFilesCount === 1 &&
+          Array.isArray(this.openTabs) &&
+          this.openTabs.length < 8;
         for (const [rel, content] of shellWorkspaceFiles.entries()) {
           if (this.files[rel] === undefined || this.files[rel] !== content) {
             this.files[rel] = content;
@@ -10409,11 +12054,15 @@ int main() {
             if (pick) {
               this.openTabs.push(pick);
               this.activeFile = pick;
-              this.activeTab = (this.settingsTabOpen && this.activeTab === '__settings__') ? '__settings__' : pick;
+              this.activeTab =
+                this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : pick;
             }
           } else if (newFilesCount === 1 && !this.activeFile && this.openTabs.length > 0) {
             this.activeFile = this.openTabs[0];
-            this.activeTab = (this.settingsTabOpen && this.activeTab === '__settings__') ? '__settings__' : this.activeFile;
+            this.activeTab =
+              this.settingsTabOpen && this.activeTab === '__settings__'
+                ? '__settings__'
+                : this.activeFile;
           }
         }
 
@@ -10424,8 +12073,16 @@ int main() {
               delete this.files[rel];
               if (this._dirtyFiles) this._dirtyFiles.delete(rel);
               if (this._savedSnapshot) delete this._savedSnapshot[rel];
-              if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
-                try { this.kernel.fs.deleteFile('/workspace/' + rel); } catch (_e) { void _e; }
+              if (
+                this.kernel &&
+                this.kernel.fs &&
+                typeof this.kernel.fs.deleteFile === 'function'
+              ) {
+                try {
+                  this.kernel.fs.deleteFile('/workspace/' + rel);
+                } catch (_e) {
+                  void _e;
+                }
               }
               this._clearDiagnosticsForPath(rel, false);
               changed = true;
@@ -10450,11 +12107,21 @@ int main() {
           }
           const remainingFiles = Object.keys(this.files);
           for (const existingFolder of Array.from(this.folders)) {
-            const hasDescendantFile = remainingFiles.some(f => f.startsWith(existingFolder + '/'));
+            const hasDescendantFile = remainingFiles.some((f) =>
+              f.startsWith(existingFolder + '/')
+            );
             if (!shellWorkspaceFolders.has(existingFolder) && !hasDescendantFile) {
               this.folders.delete(existingFolder);
-              if (this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
-                try { this.kernel.fs.deleteFile('/workspace/' + existingFolder, { recursive: true }); } catch (_e) { void _e; }
+              if (
+                this.kernel &&
+                this.kernel.fs &&
+                typeof this.kernel.fs.deleteFile === 'function'
+              ) {
+                try {
+                  this.kernel.fs.deleteFile('/workspace/' + existingFolder, { recursive: true });
+                } catch (_e) {
+                  void _e;
+                }
               }
               changed = true;
             }
@@ -10469,7 +12136,11 @@ int main() {
           if (!item || !item.path || !item.path.startsWith('/workspace/')) continue;
           const rel = item.path.slice('/workspace/'.length).replace(/\/+$/, '');
           if (!rel || hiddenVfsSegRe.test(rel)) continue;
-          if (!item.isDirectory && (item.content !== undefined || item.preview !== undefined) && this.files[rel] === undefined) {
+          if (
+            !item.isDirectory &&
+            (item.content !== undefined || item.preview !== undefined) &&
+            this.files[rel] === undefined
+          ) {
             snapNewFiles.push(rel);
           }
         }
@@ -10483,21 +12154,38 @@ int main() {
               if (!this.folders.has(rel)) {
                 this.folders.add(rel);
                 if (this.kernel && this.kernel.fs && typeof this.kernel.fs.mkdir === 'function') {
-                  try { this.kernel.fs.mkdir('/workspace/' + rel); } catch (_e) { void _e; }
+                  try {
+                    this.kernel.fs.mkdir('/workspace/' + rel);
+                  } catch (_e) {
+                    void _e;
+                  }
                 }
                 changed = true;
               }
             } else if (item.content !== undefined || item.preview !== undefined) {
-              const content = item.content !== undefined ? item.content : (item.preview || '');
+              const content = item.content !== undefined ? item.content : item.preview || '';
               if (this.files[rel] !== content) {
                 this.files[rel] = content;
                 if (this._savedSnapshot) {
                   this._savedSnapshot[rel] = content;
                 }
-                if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
-                  try { this.kernel.fs.writeFile('/workspace/' + rel, content); } catch (_e) { void _e; }
+                if (
+                  this.kernel &&
+                  this.kernel.fs &&
+                  typeof this.kernel.fs.writeFile === 'function'
+                ) {
+                  try {
+                    this.kernel.fs.writeFile('/workspace/' + rel, content);
+                  } catch (_e) {
+                    void _e;
+                  }
                 }
-                if (allowAutoSingle && Array.isArray(this.openTabs) && !this.openTabs.includes(rel) && this.openTabs.length < 8) {
+                if (
+                  allowAutoSingle &&
+                  Array.isArray(this.openTabs) &&
+                  !this.openTabs.includes(rel) &&
+                  this.openTabs.length < 8
+                ) {
                   this.openTabs.push(rel);
                 }
                 changed = true;
@@ -10516,12 +12204,18 @@ int main() {
             }
           }
         }
-        if (!suppressAuto && snapNewFiles.length >= 1 && Array.isArray(this.openTabs) && this.openTabs.length === 0) {
+        if (
+          !suppressAuto &&
+          snapNewFiles.length >= 1 &&
+          Array.isArray(this.openTabs) &&
+          this.openTabs.length === 0
+        ) {
           const pick = this._pickPrimaryCloneFile(snapNewFiles) || snapNewFiles[0];
           if (pick) {
             this.openTabs.push(pick);
             this.activeFile = pick;
-            this.activeTab = (this.settingsTabOpen && this.activeTab === '__settings__') ? '__settings__' : pick;
+            this.activeTab =
+              this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : pick;
           }
         }
       }
@@ -10547,7 +12241,7 @@ int main() {
       }
       if (gutterEl.style) gutterEl.style.display = '';
       const lineCount = Math.max(1, (fallbackEl.value || '').split('\n').length);
-      const curLn = (this.cursorPos && this.cursorPos.lineNumber) ? this.cursorPos.lineNumber : 1;
+      const curLn = this.cursorPos && this.cursorPos.lineNumber ? this.cursorPos.lineNumber : 1;
       const nums = [];
       for (let i = 1; i <= lineCount; i++) {
         if (lineMode === 'relative') {
@@ -10590,7 +12284,10 @@ int main() {
       if (!this._fallbackHistory) this._fallbackHistory = new Map();
       let entry = this._fallbackHistory.get(filePath);
       if (!entry) {
-        const initVal = (filePath && this.files && typeof this.files[filePath] === 'string') ? this.files[filePath] : '';
+        const initVal =
+          filePath && this.files && typeof this.files[filePath] === 'string'
+            ? this.files[filePath]
+            : '';
         entry = { undo: [], redo: [], current: initVal, selStart: 0, selEnd: 0 };
         this._fallbackHistory.set(filePath, entry);
       }
@@ -10621,8 +12318,12 @@ int main() {
       const fromStack = direction === 'redo' ? entry.redo : entry.undo;
       const toStack = direction === 'redo' ? entry.undo : entry.redo;
       if (!fromStack.length) return false;
-      const curSelStart = typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : entry.current.length;
-      const curSelEnd = typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : curSelStart;
+      const curSelStart =
+        typeof fallbackEl.selectionStart === 'number'
+          ? fallbackEl.selectionStart
+          : entry.current.length;
+      const curSelEnd =
+        typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : curSelStart;
       toStack.push({ value: entry.current, selStart: curSelStart, selEnd: curSelEnd });
       const snap = fromStack.pop();
       entry.current = snap.value;
@@ -10631,7 +12332,11 @@ int main() {
       fallbackEl.value = snap.value;
       if (typeof fallbackEl.focus === 'function') fallbackEl.focus();
       if (typeof fallbackEl.setSelectionRange === 'function') {
-        try { fallbackEl.setSelectionRange(snap.selStart, snap.selEnd); } catch (_err) { void _err; }
+        try {
+          fallbackEl.setSelectionRange(snap.selStart, snap.selEnd);
+        } catch (_err) {
+          void _err;
+        }
       } else {
         fallbackEl.selectionStart = snap.selStart;
         fallbackEl.selectionEnd = snap.selEnd;
@@ -10652,9 +12357,12 @@ int main() {
     }
 
     _bindFallbackEditorListeners() {
-      const fallbackEl = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+      const fallbackEl = this.container
+        ? this.container.querySelector('#cl-fallback-editor')
+        : null;
       if (!fallbackEl) return;
-      fallbackEl.value = (this.activeFile && this.files[this.activeFile]) ? this.files[this.activeFile] : '';
+      fallbackEl.value =
+        this.activeFile && this.files[this.activeFile] ? this.files[this.activeFile] : '';
       if (this.activeFile) {
         const hist = this._ensureFallbackHistoryEntry(this.activeFile);
         hist.current = fallbackEl.value;
@@ -10682,8 +12390,12 @@ int main() {
       const commitFallbackValue = () => {
         if (this.editor || !this.activeFile) return;
         const nextVal = fallbackEl.value;
-        const selStart = typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : nextVal.length;
-        const selEnd = typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : selStart;
+        const selStart =
+          typeof fallbackEl.selectionStart === 'number'
+            ? fallbackEl.selectionStart
+            : nextVal.length;
+        const selEnd =
+          typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : selStart;
         this._recordFallbackEdit(this.activeFile, nextVal, selStart, selEnd);
         this.files[this.activeFile] = nextVal;
         this._userEditSeq = (this._userEditSeq || 0) + 1;
@@ -10716,7 +12428,7 @@ int main() {
         commitFallbackValue();
       });
 
-      fallbackEl.addEventListener('keydown', e => {
+      fallbackEl.addEventListener('keydown', (e) => {
         const keyLower = (e.key || '').toLowerCase();
         if ((e.metaKey || e.ctrlKey) && !e.altKey && keyLower === 'z') {
           e.preventDefault();
@@ -10736,7 +12448,8 @@ int main() {
           const spaces = ' '.repeat(tabSize);
           const start = fallbackEl.selectionStart;
           const end = fallbackEl.selectionEnd;
-          fallbackEl.value = fallbackEl.value.substring(0, start) + spaces + fallbackEl.value.substring(end);
+          fallbackEl.value =
+            fallbackEl.value.substring(0, start) + spaces + fallbackEl.value.substring(end);
           fallbackEl.selectionStart = fallbackEl.selectionEnd = start + tabSize;
           commitFallbackValue();
         } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'Enter') {
@@ -10759,283 +12472,346 @@ int main() {
       this._bindFallbackEditorListeners();
       this._syncActiveFileToView();
 
-      loadMonaco(this.monacoUrl).then(m => {
-        if (this._destroyed || !this.container) return;
-        this.monaco = m;
-        const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
-        if (_wbComponents && typeof _wbComponents.initializeMonacoIntelligence === 'function') {
-          try {
-            _wbComponents.initializeMonacoIntelligence(m, () => this.files || {});
-          } catch (err) {
-            this.logger.debug('initializeMonacoIntelligence skipped.', err);
-          }
-        }
-        if (_wbComponents && typeof _wbComponents.syncTsConfigToMonaco === 'function') {
-          try {
-            _wbComponents.syncTsConfigToMonaco(m, this.files || {}, 'file://' + wsPrefix);
-          } catch (err) {
-            this.logger.debug('syncTsConfigToMonaco skipped.', err);
-          }
-        }
-        if (Array.isArray(this._monacoReadyHooks)) {
-          for (const fn of this._monacoReadyHooks) {
-            if (typeof fn === 'function') {
-              try {
-                fn(m);
-              } catch (err) {
-                this.logger.debug('Extension monacoReadyHook threw.', err);
-              }
+      loadMonaco(this.monacoUrl)
+        .then((m) => {
+          if (this._destroyed || !this.container) return;
+          this.monaco = m;
+          const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
+          if (_wbComponents && typeof _wbComponents.initializeMonacoIntelligence === 'function') {
+            try {
+              _wbComponents.initializeMonacoIntelligence(m, () => this.files || {});
+            } catch (err) {
+              this.logger.debug('initializeMonacoIntelligence skipped.', err);
             }
           }
-        }
-        if (!this._ataController && _wbComponents && typeof _wbComponents.WorkspaceAtaController === 'function') {
-          try {
-            this._ataController = new _wbComponents.WorkspaceAtaController(m);
-            this._ataController.scheduleScan(this.files || {});
-          } catch (err) {
-            this.logger.debug('WorkspaceAtaController init skipped.', err);
-          }
-        }
-        if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function' && this.files) {
-          for (const fn of Object.keys(this.files)) {
-            if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
-              this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+          if (_wbComponents && typeof _wbComponents.syncTsConfigToMonaco === 'function') {
+            try {
+              _wbComponents.syncTsConfigToMonaco(m, this.files || {}, 'file://' + wsPrefix);
+            } catch (err) {
+              this.logger.debug('syncTsConfigToMonaco skipped.', err);
             }
           }
-        }
-        const monacoHost = this.container.querySelector('#cl-monaco-host');
-        if (!monacoHost) return;
-        if (m.editor && typeof m.editor.defineTheme === 'function') {
-          try {
-            m.editor.defineTheme('codelab-hc-dark', {
-              base: 'hc-black',
-              inherit: true,
-              rules: [],
-              colors: {
-                'editor.background': '#000000',
-                'editor.foreground': '#ffffff'
-              }
-            });
-          } catch (err) {
-            this.logger.debug('defineTheme codelab-hc-dark skipped.', err);
-          }
-        }
-        const mod = getModular();
-        if (m.languages && m.languages.json && m.languages.json.jsonDefaults && typeof m.languages.json.jsonDefaults.setDiagnosticsOptions === 'function' && this.configuration && mod) {
-          try {
-            m.languages.json.jsonDefaults.setDiagnosticsOptions({
-              validate: true,
-              allowComments: true,
-              trailingCommas: 'ignore',
-              schemas: [
-                {
-                  uri: 'https://code-lab.dev/schemas/settings.json',
-                  fileMatch: ['**/.codelab/settings.json', '.codelab/settings.json'],
-                  schema: this.configuration.getJsonSchema()
-                },
-                {
-                  uri: 'https://code-lab.dev/schemas/keybindings.json',
-                  fileMatch: ['**/.codelab/keybindings.json', '.codelab/keybindings.json'],
-                  schema: mod.KEYBINDINGS_JSON_SCHEMA
-                },
-                {
-                  uri: 'https://code-lab.dev/schemas/tasks.json',
-                  fileMatch: ['**/.codelab/tasks.json', '.codelab/tasks.json'],
-                  schema: mod.TASKS_JSON_SCHEMA
-                },
-                {
-                  uri: 'https://code-lab.dev/schemas/extensions.json',
-                  fileMatch: ['**/.codelab/extensions.json', '.codelab/extensions.json'],
-                  schema: mod.EXTENSIONS_JSON_SCHEMA
+          if (Array.isArray(this._monacoReadyHooks)) {
+            for (const fn of this._monacoReadyHooks) {
+              if (typeof fn === 'function') {
+                try {
+                  fn(m);
+                } catch (err) {
+                  this.logger.debug('Extension monacoReadyHook threw.', err);
                 }
-              ]
-            });
-          } catch (err) {
-            this.logger.debug('Monaco JSON schema registration skipped.', err);
+              }
+            }
           }
-        }
-
-        const resolvedInitTheme = this._resolvedTheme();
-        const initMonacoTheme = (_wbComponents && typeof _wbComponents.getMonacoThemeName === 'function')
-          ? _wbComponents.getMonacoThemeName(resolvedInitTheme, m)
-          : (resolvedInitTheme === 'light'
-            ? 'codelab-light'
-            : resolvedInitTheme === 'high-contrast'
-              ? 'codelab-hc-dark'
-              : 'codelab-dark');
-
-        // Create models for all code files
-        this._syncAllModels();
-
-        const currentModel = this.activeFile ? this._getOrCreateModel(this.activeFile) : null;
-        this.editor = m.editor.create(monacoHost, {
-          model: currentModel,
-          theme: initMonacoTheme,
-          fontFamily: this.configuration ? this.configuration.get('editor.fontFamily', '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace') : '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
-          fontSize: this.configuration ? this.configuration.get('editor.fontSize', 13) : 13,
-          lineHeight: 20,
-          tabSize: this.configuration ? this.configuration.get('editor.tabSize', 2) : 2,
-          insertSpaces: true,
-          wordWrap: this.configuration ? this.configuration.get('editor.wordWrap', 'off') : 'off',
-          lineNumbers: this.configuration ? this.configuration.get('editor.lineNumbers', 'on') : 'on',
-          minimap: { enabled: this.configuration ? Boolean(this.configuration.get('editor.minimap.enabled', false)) : false },
-          scrollBeyondLastLine: false,
-          automaticLayout: true,
-          padding: { top: 12, bottom: 12 },
-          smoothScrolling: true,
-          cursorBlinking: 'smooth',
-          renderLineHighlight: 'all',
-          bracketPairColorization: { enabled: true },
-          glyphMargin: false,
-          folding: true
-        });
-
-        if (_wbComponents && typeof _wbComponents.registerCrossFileEditorOpener === 'function') {
-          this._editorOpenerDisposable = _wbComponents.registerCrossFileEditorOpener(m, (relFile, ln, col) => {
-            if (this.files && Object.prototype.hasOwnProperty.call(this.files, relFile)) {
-              this.openFile(relFile);
-              this._revealLineColInActiveEditor(ln || 1, col || 1);
-              return true;
+          if (
+            !this._ataController &&
+            _wbComponents &&
+            typeof _wbComponents.WorkspaceAtaController === 'function'
+          ) {
+            try {
+              this._ataController = new _wbComponents.WorkspaceAtaController(m);
+              this._ataController.scheduleScan(this.files || {});
+            } catch (err) {
+              this.logger.debug('WorkspaceAtaController init skipped.', err);
             }
-            return false;
-          }, wsPrefix);
-        }
-        if (_wbComponents && typeof _wbComponents.attachAutoCloseTagBehavior === 'function') {
-          this._autoCloseTagDisposable = _wbComponents.attachAutoCloseTagBehavior(m, this.editor);
-        }
-
-        this._applyConfigurationChanges(null);
-
-        if (typeof this.editor.onDidBlurEditorWidget === 'function') {
-          this.editor.onDidBlurEditorWidget(() => {
-            if (
-              this.configuration &&
-              this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
-              ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
-            ) {
-              this.saveActiveFile({ manual: false });
-            }
-          });
-        }
-
-        // Dynamic ResizeObserver to guarantee 100% width on layout shifts
-        if (typeof ResizeObserver !== 'undefined' && monacoHost) {
-          this._editorResizeObserver = new ResizeObserver(() => {
-            if (this.editor && typeof this.editor.layout === 'function') {
-              this.editor.layout();
-            }
-          });
-          this._editorResizeObserver.observe(monacoHost);
-        }
-
-        // Keyboard shortcuts inside Monaco
-        if (m.KeyMod && m.KeyCode && typeof this.editor.addCommand === 'function') {
-          this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
-            if (this.mode === 'guided') {
-              this.verifyCurrentStep();
-            } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
-              this.runSql('run');
-            } else {
-              this.runTests();
-            }
-          });
-          this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => {
-            this.runDemo();
-          });
-          if (m.KeyCode.Comma) {
-            this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Comma, () => {
-              this.openSettings();
-            });
           }
-          if (m.KeyCode.KeyP) {
-            this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.KeyP, () => {
-              this.openCommandPalette('commands');
-            });
-            this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyP, () => {
-              this.openCommandPalette('files');
-            });
-          }
-          if (m.KeyCode.F1) {
-            this.editor.addCommand(m.KeyCode.F1, () => {
-              this.openCommandPalette('commands');
-            });
-          }
-        }
-
-        if (typeof this.editor.onDidChangeCursorPosition === 'function') {
-          this.editor.onDidChangeCursorPosition(e => {
-            if (e && e.position) {
-              this.cursorPos = {
-                lineNumber: e.position.lineNumber,
-                column: e.position.column,
-                ln: e.position.lineNumber,
-                col: e.position.column
-              };
-              this._updateStatusBar();
-              this._scheduleBreadcrumbs();
+          if (
+            this._diagnosticsStore &&
+            typeof this._diagnosticsStore.setFileDiagnostics === 'function' &&
+            this.files
+          ) {
+            for (const fn of Object.keys(this.files)) {
+              if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
+                this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+              }
             }
-          });
-        }
+          }
+          const monacoHost = this.container.querySelector('#cl-monaco-host');
+          if (!monacoHost) return;
+          if (m.editor && typeof m.editor.defineTheme === 'function') {
+            try {
+              m.editor.defineTheme('codelab-hc-dark', {
+                base: 'hc-black',
+                inherit: true,
+                rules: [],
+                colors: {
+                  'editor.background': '#000000',
+                  'editor.foreground': '#ffffff'
+                }
+              });
+            } catch (err) {
+              this.logger.debug('defineTheme codelab-hc-dark skipped.', err);
+            }
+          }
+          const mod = getModular();
+          if (
+            m.languages &&
+            m.languages.json &&
+            m.languages.json.jsonDefaults &&
+            typeof m.languages.json.jsonDefaults.setDiagnosticsOptions === 'function' &&
+            this.configuration &&
+            mod
+          ) {
+            try {
+              m.languages.json.jsonDefaults.setDiagnosticsOptions({
+                validate: true,
+                allowComments: true,
+                trailingCommas: 'ignore',
+                schemas: [
+                  {
+                    uri: 'https://code-lab.dev/schemas/settings.json',
+                    fileMatch: ['**/.codelab/settings.json', '.codelab/settings.json'],
+                    schema: this.configuration.getJsonSchema()
+                  },
+                  {
+                    uri: 'https://code-lab.dev/schemas/keybindings.json',
+                    fileMatch: ['**/.codelab/keybindings.json', '.codelab/keybindings.json'],
+                    schema: mod.KEYBINDINGS_JSON_SCHEMA
+                  },
+                  {
+                    uri: 'https://code-lab.dev/schemas/tasks.json',
+                    fileMatch: ['**/.codelab/tasks.json', '.codelab/tasks.json'],
+                    schema: mod.TASKS_JSON_SCHEMA
+                  },
+                  {
+                    uri: 'https://code-lab.dev/schemas/extensions.json',
+                    fileMatch: ['**/.codelab/extensions.json', '.codelab/extensions.json'],
+                    schema: mod.EXTENSIONS_JSON_SCHEMA
+                  }
+                ]
+              });
+            } catch (err) {
+              this.logger.debug('Monaco JSON schema registration skipped.', err);
+            }
+          }
 
-        if (m.editor && typeof m.editor.onDidChangeMarkers === 'function') {
-          this._markerDisposable = m.editor.onDidChangeMarkers(() => {
-            this._syncMonacoMarkersToDiagnostics();
-          });
-        }
-
-        const liveFallbackWrap = this.container.querySelector('#cl-fallback-wrap');
-        if (liveFallbackWrap) liveFallbackWrap.style.display = 'none';
-        this._syncActiveFileToView();
-
-        // Watch theme changes on <html> only when document theme sync is active
-        const observeDocTheme = Boolean(
-          (this.options && (this.options.fullbleed || this.options.syncDocumentTheme)) ||
-          (typeof document !== 'undefined' && document.documentElement && document.documentElement.hasAttribute('data-theme'))
-        );
-        if (typeof MutationObserver !== 'undefined' && observeDocTheme && typeof document !== 'undefined' && document.documentElement) {
-          this._themeObserver = new MutationObserver(() => {
-            const rt = this._resolvedTheme();
-            const targetMonacoTheme = (_wbComponents && typeof _wbComponents.getMonacoThemeName === 'function')
-              ? _wbComponents.getMonacoThemeName(rt, m)
-              : (rt === 'light'
+          const resolvedInitTheme = this._resolvedTheme();
+          const initMonacoTheme =
+            _wbComponents && typeof _wbComponents.getMonacoThemeName === 'function'
+              ? _wbComponents.getMonacoThemeName(resolvedInitTheme, m)
+              : resolvedInitTheme === 'light'
                 ? 'codelab-light'
-                : rt === 'high-contrast'
+                : resolvedInitTheme === 'high-contrast'
                   ? 'codelab-hc-dark'
-                  : 'codelab-dark');
-            m.editor.setTheme(targetMonacoTheme);
+                  : 'codelab-dark';
+
+          // Create models for all code files
+          this._syncAllModels();
+
+          const currentModel = this.activeFile ? this._getOrCreateModel(this.activeFile) : null;
+          this.editor = m.editor.create(monacoHost, {
+            model: currentModel,
+            theme: initMonacoTheme,
+            fontFamily: this.configuration
+              ? this.configuration.get(
+                  'editor.fontFamily',
+                  '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace'
+                )
+              : '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+            fontSize: this.configuration ? this.configuration.get('editor.fontSize', 13) : 13,
+            lineHeight: 20,
+            tabSize: this.configuration ? this.configuration.get('editor.tabSize', 2) : 2,
+            insertSpaces: true,
+            wordWrap: this.configuration ? this.configuration.get('editor.wordWrap', 'off') : 'off',
+            lineNumbers: this.configuration
+              ? this.configuration.get('editor.lineNumbers', 'on')
+              : 'on',
+            minimap: {
+              enabled: this.configuration
+                ? Boolean(this.configuration.get('editor.minimap.enabled', false))
+                : false
+            },
+            scrollBeyondLastLine: false,
+            automaticLayout: true,
+            padding: { top: 12, bottom: 12 },
+            smoothScrolling: true,
+            cursorBlinking: 'smooth',
+            renderLineHighlight: 'all',
+            bracketPairColorization: { enabled: true },
+            glyphMargin: false,
+            folding: true
           });
-          this._themeObserver.observe(document.documentElement, {
-            attributes: true,
-            attributeFilter: ['data-theme']
-          });
-        }
-      }).catch((err) => {
-        void err;
-        if (this._destroyed || !this.container) return;
-        // Fallback editor remains visible if offline / CDN blocked
-        const liveFallbackWrap = this.container.querySelector('#cl-fallback-wrap');
-        if (liveFallbackWrap && this.activeFile && !(this.activeFile.endsWith('.md') && this._mdPreviewOpen)) {
+
+          if (_wbComponents && typeof _wbComponents.registerCrossFileEditorOpener === 'function') {
+            this._editorOpenerDisposable = _wbComponents.registerCrossFileEditorOpener(
+              m,
+              (relFile, ln, col) => {
+                if (this.files && Object.prototype.hasOwnProperty.call(this.files, relFile)) {
+                  this.openFile(relFile);
+                  this._revealLineColInActiveEditor(ln || 1, col || 1);
+                  return true;
+                }
+                return false;
+              },
+              wsPrefix
+            );
+          }
+          if (_wbComponents && typeof _wbComponents.attachAutoCloseTagBehavior === 'function') {
+            this._autoCloseTagDisposable = _wbComponents.attachAutoCloseTagBehavior(m, this.editor);
+          }
+
+          this._applyConfigurationChanges(null);
+
+          if (typeof this.editor.onDidBlurEditorWidget === 'function') {
+            this.editor.onDidBlurEditorWidget(() => {
+              if (
+                this.configuration &&
+                this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
+                ((this._dirtyFiles && this._dirtyFiles.size > 0) ||
+                  this.saveStatusState === 'dirty')
+              ) {
+                this.saveActiveFile({ manual: false });
+              }
+            });
+          }
+
+          // Dynamic ResizeObserver to guarantee 100% width on layout shifts
+          if (typeof ResizeObserver !== 'undefined' && monacoHost) {
+            this._editorResizeObserver = new ResizeObserver(() => {
+              if (this.editor && typeof this.editor.layout === 'function') {
+                this.editor.layout();
+              }
+            });
+            this._editorResizeObserver.observe(monacoHost);
+          }
+
+          // Keyboard shortcuts inside Monaco
+          if (m.KeyMod && m.KeyCode && typeof this.editor.addCommand === 'function') {
+            this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
+              if (this.mode === 'guided') {
+                this.verifyCurrentStep();
+              } else if (
+                this.lang === 'sql' ||
+                (this.activeFile && /\.sql$/i.test(this.activeFile))
+              ) {
+                this.runSql('run');
+              } else {
+                this.runTests();
+              }
+            });
+            this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => {
+              this.runDemo();
+            });
+            if (m.KeyCode.Comma) {
+              this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Comma, () => {
+                this.openSettings();
+              });
+            }
+            if (m.KeyCode.KeyP) {
+              this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.KeyP, () => {
+                this.openCommandPalette('commands');
+              });
+              this.editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyP, () => {
+                this.openCommandPalette('files');
+              });
+            }
+            if (m.KeyCode.F1) {
+              this.editor.addCommand(m.KeyCode.F1, () => {
+                this.openCommandPalette('commands');
+              });
+            }
+          }
+
+          if (typeof this.editor.onDidChangeCursorPosition === 'function') {
+            this.editor.onDidChangeCursorPosition((e) => {
+              if (e && e.position) {
+                this.cursorPos = {
+                  lineNumber: e.position.lineNumber,
+                  column: e.position.column,
+                  ln: e.position.lineNumber,
+                  col: e.position.column
+                };
+                this._updateStatusBar();
+                this._scheduleBreadcrumbs();
+              }
+            });
+          }
+
+          if (m.editor && typeof m.editor.onDidChangeMarkers === 'function') {
+            this._markerDisposable = m.editor.onDidChangeMarkers(() => {
+              this._syncMonacoMarkersToDiagnostics();
+            });
+          }
+
+          const liveFallbackWrap = this.container.querySelector('#cl-fallback-wrap');
+          if (liveFallbackWrap) liveFallbackWrap.style.display = 'none';
           this._syncActiveFileToView();
-        }
-      });
+
+          // Watch theme changes on <html> only when document theme sync is active
+          const observeDocTheme = Boolean(
+            (this.options && (this.options.fullbleed || this.options.syncDocumentTheme)) ||
+            (typeof document !== 'undefined' &&
+              document.documentElement &&
+              document.documentElement.hasAttribute('data-theme'))
+          );
+          if (
+            typeof MutationObserver !== 'undefined' &&
+            observeDocTheme &&
+            typeof document !== 'undefined' &&
+            document.documentElement
+          ) {
+            this._themeObserver = new MutationObserver(() => {
+              const rt = this._resolvedTheme();
+              const targetMonacoTheme =
+                _wbComponents && typeof _wbComponents.getMonacoThemeName === 'function'
+                  ? _wbComponents.getMonacoThemeName(rt, m)
+                  : rt === 'light'
+                    ? 'codelab-light'
+                    : rt === 'high-contrast'
+                      ? 'codelab-hc-dark'
+                      : 'codelab-dark';
+              m.editor.setTheme(targetMonacoTheme);
+            });
+            this._themeObserver.observe(document.documentElement, {
+              attributes: true,
+              attributeFilter: ['data-theme']
+            });
+          }
+        })
+        .catch((err) => {
+          void err;
+          if (this._destroyed || !this.container) return;
+          // Fallback editor remains visible if offline / CDN blocked
+          const liveFallbackWrap = this.container.querySelector('#cl-fallback-wrap');
+          if (
+            liveFallbackWrap &&
+            this.activeFile &&
+            !(this.activeFile.endsWith('.md') && this._mdPreviewOpen)
+          ) {
+            this._syncActiveFileToView();
+          }
+        });
     }
 
     _notifyCodeChange(filename, code) {
       const cleanRel = filename ? String(filename).replace(/^\/+/, '') : '';
-      if (this.shell && this.shell.vfs && cleanRel && typeof this.shell.vfs.writeFileSync === 'function') {
+      if (
+        this.shell &&
+        this.shell.vfs &&
+        cleanRel &&
+        typeof this.shell.vfs.writeFileSync === 'function'
+      ) {
         try {
           const parts = cleanRel.split('/');
           if (parts.length > 1 && typeof this.shell.vfs.mkdirSync === 'function') {
-            this.shell.vfs.mkdirSync('/workspace/' + parts.slice(0, -1).join('/'), { recursive: true });
+            this.shell.vfs.mkdirSync('/workspace/' + parts.slice(0, -1).join('/'), {
+              recursive: true
+            });
           }
           this.shell.vfs.writeFileSync('/workspace/' + cleanRel, String(code ?? ''));
         } catch (err) {
           this.logger.debug(`Could not sync "${filename}" to shell VFS on edit.`, err);
         }
       }
-      if (this.kernel && this.kernel.fs && cleanRel && typeof this.kernel.fs.writeFile === 'function') {
+      if (
+        this.kernel &&
+        this.kernel.fs &&
+        cleanRel &&
+        typeof this.kernel.fs.writeFile === 'function'
+      ) {
         try {
-          Promise.resolve(this.kernel.fs.writeFile('/workspace/' + cleanRel, String(code ?? ''))).catch((err) => {
+          Promise.resolve(
+            this.kernel.fs.writeFile('/workspace/' + cleanRel, String(code ?? ''))
+          ).catch((err) => {
             this.logger.debug(`Could not sync "${cleanRel}" to kernel VFS.`, err);
           });
         } catch (err) {
@@ -11045,14 +12821,26 @@ int main() {
       if (cleanRel.startsWith('.codelab/') && !this._syncingWorkspaceSettingsFile) {
         this._syncDotCodelabConfig({ isInitialMount: false });
       }
-      if (this.monaco && (cleanRel === 'tsconfig.json' || cleanRel === 'jsconfig.json') && _wbComponents && typeof _wbComponents.syncTsConfigToMonaco === 'function') {
+      if (
+        this.monaco &&
+        (cleanRel === 'tsconfig.json' || cleanRel === 'jsconfig.json') &&
+        _wbComponents &&
+        typeof _wbComponents.syncTsConfigToMonaco === 'function'
+      ) {
         try {
-          _wbComponents.syncTsConfigToMonaco(this.monaco, this.files || {}, 'file:///workspace-' + encodeURIComponent(this.instanceId));
+          _wbComponents.syncTsConfigToMonaco(
+            this.monaco,
+            this.files || {},
+            'file:///workspace-' + encodeURIComponent(this.instanceId)
+          );
         } catch (err) {
           this.logger.debug('Live tsconfig sync skipped.', err);
         }
       }
-      if (this._ataController && (cleanRel === 'package.json' || /\.(?:m?js|cjs|jsx|ts|tsx)$/i.test(cleanRel))) {
+      if (
+        this._ataController &&
+        (cleanRel === 'package.json' || /\.(?:m?js|cjs|jsx|ts|tsx)$/i.test(cleanRel))
+      ) {
         try {
           this._ataController.scheduleScan(this.files || {});
         } catch (err) {
@@ -11064,7 +12852,11 @@ int main() {
       }
       this._lintDebounceTimer = setTimeout(() => {
         this._lintDebounceTimer = null;
-        if (!this._destroyed && this.files && Object.prototype.hasOwnProperty.call(this.files, cleanRel)) {
+        if (
+          !this._destroyed &&
+          this.files &&
+          Object.prototype.hasOwnProperty.call(this.files, cleanRel)
+        ) {
           this._runStaticLintersForFile(cleanRel, this.files[cleanRel]);
         }
       }, 150);
@@ -11072,11 +12864,21 @@ int main() {
         this._renderScmSidebar();
       }
       this._updateEditorGitGutter();
-      if (this.activeSidebarView === 'explorer' && typeof this._renderExplorerOutlineAndTimeline === 'function') {
+      if (
+        this.activeSidebarView === 'explorer' &&
+        typeof this._renderExplorerOutlineAndTimeline === 'function'
+      ) {
         this._renderExplorerOutlineAndTimeline();
       }
-      const allowPreviewReload = !this.configuration || this.configuration.get('preview.autoReload', true) !== false;
-      if (allowPreviewReload && (this.drawerTab === 'preview' || (this.previewState && this.previewState.dockMode === 'split')) && this.previewState && this.previewState.port) {
+      const allowPreviewReload =
+        !this.configuration || this.configuration.get('preview.autoReload', true) !== false;
+      if (
+        allowPreviewReload &&
+        (this.drawerTab === 'preview' ||
+          (this.previewState && this.previewState.dockMode === 'split')) &&
+        this.previewState &&
+        this.previewState.port
+      ) {
         if (this._previewReloadTimer) {
           clearTimeout(this._previewReloadTimer);
         }
@@ -11086,7 +12888,11 @@ int main() {
         }, 300);
       }
       if (this.onCodeChange) {
-        try { this.onCodeChange(filename, code); } catch (err) { this.logger.error('onCodeChange callback threw.', err); }
+        try {
+          this.onCodeChange(filename, code);
+        } catch (err) {
+          this.logger.error('onCodeChange callback threw.', err);
+        }
       }
       const detail = { labId: this.labId, filename, path: filename, code, content: code };
       this._emitEvent('codelab:change', detail);
@@ -11110,9 +12916,18 @@ int main() {
     }
 
     _syncMonacoMarkersToDiagnostics() {
-      if (!this.monaco || !this.monaco.editor || typeof this.monaco.editor.getModelMarkers !== 'function') return;
+      if (
+        !this.monaco ||
+        !this.monaco.editor ||
+        typeof this.monaco.editor.getModelMarkers !== 'function'
+      )
+        return;
       this._ensureDiagnosticsStore();
-      if (!this._diagnosticsStore || typeof this._diagnosticsStore.setFileDiagnostics !== 'function') return;
+      if (
+        !this._diagnosticsStore ||
+        typeof this._diagnosticsStore.setFileDiagnostics !== 'function'
+      )
+        return;
       const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
       const prefix = `file://${wsPrefix}/`;
       for (const [filename, model] of this.models.entries()) {
@@ -11121,11 +12936,17 @@ int main() {
         try {
           markers = uri
             ? this.monaco.editor.getModelMarkers({ resource: uri })
-            : this.monaco.editor.getModelMarkers({}).filter(mk => String(mk.resource || '').startsWith(prefix) && String(mk.resource || '').endsWith('/' + filename));
+            : this.monaco.editor
+                .getModelMarkers({})
+                .filter(
+                  (mk) =>
+                    String(mk.resource || '').startsWith(prefix) &&
+                    String(mk.resource || '').endsWith('/' + filename)
+                );
         } catch (err) {
           this.logger.debug('getModelMarkers failed during diagnostics sync.', err);
         }
-        const mapped = (markers || []).map(mk => ({
+        const mapped = (markers || []).map((mk) => ({
           file: filename,
           line: mk.startLineNumber || 1,
           column: mk.startColumn || 1,
@@ -11157,34 +12978,37 @@ int main() {
         uri = _wbComponents.toWorkspaceModelUri(this.monaco, cleanRel, wsPrefix);
       }
       if (!uri) {
-        const uriParser = (this.monaco.Uri && typeof this.monaco.Uri.parse === 'function')
-          ? this.monaco.Uri
-          : (this.monaco.editor.Uri && typeof this.monaco.editor.Uri.parse === 'function')
-            ? this.monaco.editor.Uri
-            : null;
+        const uriParser =
+          this.monaco.Uri && typeof this.monaco.Uri.parse === 'function'
+            ? this.monaco.Uri
+            : this.monaco.editor.Uri && typeof this.monaco.editor.Uri.parse === 'function'
+              ? this.monaco.editor.Uri
+              : null;
         const rawUri = `file://${wsPrefix}/${cleanRel}`;
         uri = uriParser ? uriParser.parse(rawUri) : { toString: () => rawUri };
       }
-      let model = typeof this.monaco.editor.getModel === 'function' ? this.monaco.editor.getModel(uri) : null;
-      const lang = (_wbComponents && typeof _wbComponents.getMonacoLanguageForFile === 'function')
-        ? _wbComponents.getMonacoLanguageForFile(filename, this.lang)
-        : (/\.(cpp|cc|cxx|hpp|h)$/i.test(filename)
-          ? 'cpp'
-          : /\.py$/i.test(filename)
-            ? 'python'
-            : /\.sql$/i.test(filename)
-              ? 'sql'
-              : /\.(?:ts|tsx|mts|cts)$/i.test(filename)
-                ? 'typescript'
-                : filename.endsWith('.json')
-                  ? 'json'
-                  : filename.endsWith('.html')
-                    ? 'html'
-                    : filename.endsWith('.css')
-                      ? 'css'
-                      : filename.endsWith('.md')
-                        ? 'markdown'
-                        : 'javascript');
+      let model =
+        typeof this.monaco.editor.getModel === 'function' ? this.monaco.editor.getModel(uri) : null;
+      const lang =
+        _wbComponents && typeof _wbComponents.getMonacoLanguageForFile === 'function'
+          ? _wbComponents.getMonacoLanguageForFile(filename, this.lang)
+          : /\.(cpp|cc|cxx|hpp|h)$/i.test(filename)
+            ? 'cpp'
+            : /\.py$/i.test(filename)
+              ? 'python'
+              : /\.sql$/i.test(filename)
+                ? 'sql'
+                : /\.(?:ts|tsx|mts|cts)$/i.test(filename)
+                  ? 'typescript'
+                  : filename.endsWith('.json')
+                    ? 'json'
+                    : filename.endsWith('.html')
+                      ? 'html'
+                      : filename.endsWith('.css')
+                        ? 'css'
+                        : filename.endsWith('.md')
+                          ? 'markdown'
+                          : 'javascript';
       const configuredTabSize = this.configuration
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
         : 2;
@@ -11236,7 +13060,11 @@ int main() {
       for (const [filename, model] of Array.from(this.models.entries())) {
         if (!activeSet.has(filename)) {
           if (model && typeof model.dispose === 'function') {
-            try { model.dispose(); } catch (err) { this.logger.debug('Stale model dispose skipped.', err); }
+            try {
+              model.dispose();
+            } catch (err) {
+              this.logger.debug('Stale model dispose skipped.', err);
+            }
           }
           this.models.delete(filename);
         }
@@ -11247,9 +13075,17 @@ int main() {
           this._getOrCreateModel(filename);
         }
       }
-      if (this.monaco && _wbComponents && typeof _wbComponents.syncTsConfigToMonaco === 'function') {
+      if (
+        this.monaco &&
+        _wbComponents &&
+        typeof _wbComponents.syncTsConfigToMonaco === 'function'
+      ) {
         try {
-          _wbComponents.syncTsConfigToMonaco(this.monaco, this.files || {}, 'file:///workspace-' + encodeURIComponent(this.instanceId));
+          _wbComponents.syncTsConfigToMonaco(
+            this.monaco,
+            this.files || {},
+            'file:///workspace-' + encodeURIComponent(this.instanceId)
+          );
         } catch (err) {
           this.logger.debug('syncTsConfigToMonaco after syncAllModels skipped.', err);
         }
@@ -11264,14 +13100,29 @@ int main() {
     }
 
     _updateEditorGitGutter() {
-      if (!this.editor || !this.monaco || !this.activeFile || this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
+      if (
+        !this.editor ||
+        !this.monaco ||
+        !this.activeFile ||
+        this.activeTab === '__settings__' ||
+        this.activeTab === '__welcome__'
+      ) {
         return;
       }
       const scmMod = root.CodeLabScm;
       const gs = this._getGitState();
-      if (!scmMod || typeof scmMod.computeGitGutterChanges !== 'function' || !gs || !gs.initialized) {
+      if (
+        !scmMod ||
+        typeof scmMod.computeGitGutterChanges !== 'function' ||
+        !gs ||
+        !gs.initialized
+      ) {
         if (this._gitGutterDecorations && typeof this._gitGutterDecorations.clear === 'function') {
-          try { this._gitGutterDecorations.clear(); } catch (_err) { void _err; }
+          try {
+            this._gitGutterDecorations.clear();
+          } catch (_err) {
+            void _err;
+          }
         }
         return;
       }
@@ -11281,15 +13132,18 @@ int main() {
       const curText = String(this.files[this.activeFile] ?? '');
       const changes = hasHead
         ? scmMod.computeGitGutterChanges(headText, curText)
-        : (curText.length > 0 ? [{ type: 'added', startLine: 1, endLine: Math.max(1, curText.split('\n').length) }] : []);
+        : curText.length > 0
+          ? [{ type: 'added', startLine: 1, endLine: Math.max(1, curText.split('\n').length) }]
+          : [];
       const RangeCtor = this.monaco.Range;
       if (typeof RangeCtor !== 'function') return;
       const decorations = (changes || []).map((ch) => {
-        const cls = ch.type === 'added'
-          ? 'codelab-git-gutter-added'
-          : ch.type === 'deleted'
-            ? 'codelab-git-gutter-deleted'
-            : 'codelab-git-gutter-modified';
+        const cls =
+          ch.type === 'added'
+            ? 'codelab-git-gutter-added'
+            : ch.type === 'deleted'
+              ? 'codelab-git-gutter-deleted'
+              : 'codelab-git-gutter-modified';
         const sLine = Math.max(1, Number(ch.startLine || 1));
         const eLine = Math.max(sLine, Number(ch.endLine || sLine));
         return {
@@ -11307,7 +13161,10 @@ int main() {
           this._gitGutterDecorations.set(decorations);
         }
       } else if (typeof this.editor.deltaDecorations === 'function') {
-        this._gitGutterDecorationIds = this.editor.deltaDecorations(this._gitGutterDecorationIds || [], decorations);
+        this._gitGutterDecorationIds = this.editor.deltaDecorations(
+          this._gitGutterDecorationIds || [],
+          decorations
+        );
       }
     }
 
@@ -11321,9 +13178,12 @@ int main() {
     closeWelcomeTab() {
       if (!this.welcomeTabOpen && this.activeTab !== '__welcome__') return;
       this.welcomeTabOpen = false;
-      const nextFile = (this.activeFile && Array.isArray(this.openTabs) && this.openTabs.includes(this.activeFile))
-        ? this.activeFile
-        : (Array.isArray(this.openTabs) && this.openTabs.length > 0 ? this.openTabs[0] : null);
+      const nextFile =
+        this.activeFile && Array.isArray(this.openTabs) && this.openTabs.includes(this.activeFile)
+          ? this.activeFile
+          : Array.isArray(this.openTabs) && this.openTabs.length > 0
+            ? this.openTabs[0]
+            : null;
       this.activeFile = nextFile;
       this.activeTab = this.settingsTabOpen ? '__settings__' : nextFile;
       this._syncActiveFileToView();
@@ -11332,34 +13192,48 @@ int main() {
     _renderWelcomeHost(welcomeHost) {
       if (!welcomeHost) return;
       const wsMod = this._getWorkspaceStorageMod();
-      const recentList = (wsMod && typeof wsMod.listWorkspaces === 'function') ? wsMod.listWorkspaces().slice(0, 5) : [];
-      const templates = (this.options && Array.isArray(this.options.welcomeTemplates))
-        ? this.options.welcomeTemplates
-        : [];
-      const templatesHtml = templates.length > 0
-        ? `
+      const recentList =
+        wsMod && typeof wsMod.listWorkspaces === 'function'
+          ? wsMod.listWorkspaces().slice(0, 5)
+          : [];
+      const templates =
+        this.options && Array.isArray(this.options.welcomeTemplates)
+          ? this.options.welcomeTemplates
+          : [];
+      const templatesHtml =
+        templates.length > 0
+          ? `
           <div class="codelab-welcome__section">
             <h3 class="codelab-welcome__heading">Start with a Template</h3>
             <div class="codelab-welcome__templates">
-              ${templates.map((tpl) => `
+              ${templates
+                .map(
+                  (tpl) => `
                 <button type="button" class="codelab-welcome__card" data-cl-action="welcome-load-template" data-demo="${escapeHtml(tpl.id || '')}">
                   <span class="codelab-welcome__card-badge">${escapeHtml(tpl.badge || 'Stack')}</span>
                   <strong class="codelab-welcome__card-title">${escapeHtml(tpl.title || tpl.id || 'Template')}</strong>
                   <span class="codelab-welcome__card-desc">${escapeHtml(tpl.description || '')}</span>
                 </button>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
           </div>
         `
-        : '';
-      const recentHtml = recentList.length > 0
-        ? recentList.map((ws) => `
+          : '';
+      const recentHtml =
+        recentList.length > 0
+          ? recentList
+              .map(
+                (ws) => `
             <button type="button" class="codelab-welcome__link" data-cl-action="welcome-open-recent" data-workspace-id="${escapeHtml(ws.labId)}">
               <span>${escapeHtml(ws.title || ws.labId)}</span>
               <span class="codelab-welcome__link-meta">${escapeHtml(ws.repo || ws.labId)}</span>
             </button>
-          `).join('')
-        : '<div class="codelab-welcome__muted">No recent workspaces yet.</div>';
+          `
+              )
+              .join('')
+          : '<div class="codelab-welcome__muted">No recent workspaces yet.</div>';
 
       welcomeHost.innerHTML = `
         <div class="codelab-welcome__inner">
@@ -11404,7 +13278,9 @@ int main() {
               </div>
             </div>
             <div class="codelab-welcome__col">
-              ${templatesHtml || `
+              ${
+                templatesHtml ||
+                `
                 <div class="codelab-welcome__section">
                   <h3 class="codelab-welcome__heading">Walkthroughs</h3>
                   <div class="codelab-welcome__walkthroughs">
@@ -11422,7 +13298,8 @@ int main() {
                     </div>
                   </div>
                 </div>
-              `}
+              `
+              }
             </div>
           </div>
         </div>
@@ -11507,7 +13384,11 @@ int main() {
             this._mountSettingsInline(settingsHost);
           }
           const listEl = settingsHost.querySelector('[data-role="settings-list"]');
-          if (listEl && typeof this._savedSettingsScrollTop === 'number' && this._savedSettingsScrollTop > 0) {
+          if (
+            listEl &&
+            typeof this._savedSettingsScrollTop === 'number' &&
+            this._savedSettingsScrollTop > 0
+          ) {
             listEl.scrollTop = this._savedSettingsScrollTop;
           }
         }
@@ -11523,7 +13404,10 @@ int main() {
       }
 
       if (settingsHost) {
-        if (!settingsHost.hidden && (!settingsHost.style || settingsHost.style.display !== 'none')) {
+        if (
+          !settingsHost.hidden &&
+          (!settingsHost.style || settingsHost.style.display !== 'none')
+        ) {
           const listEl = settingsHost.querySelector('[data-role="settings-list"]');
           if (listEl) this._savedSettingsScrollTop = listEl.scrollTop;
         }
@@ -11552,7 +13436,11 @@ int main() {
         return;
       }
       if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
-        try { this._scmDiffManager.closeInlineDiff(); } catch (_err) { void _err; }
+        try {
+          this._scmDiffManager.closeInlineDiff();
+        } catch (_err) {
+          void _err;
+        }
       }
       if (inlineDiffHost) {
         inlineDiffHost.hidden = true;
@@ -11565,7 +13453,11 @@ int main() {
         if (fallbackWrap) fallbackWrap.style.display = 'none';
         if (mdPreview) mdPreview.style.display = 'none';
         if (this.editor) {
-          try { this.editor.setModel(null); } catch (err) { this.logger.debug('editor.setModel(null) failed.', err); }
+          try {
+            this.editor.setModel(null);
+          } catch (err) {
+            this.logger.debug('editor.setModel(null) failed.', err);
+          }
         }
         if (emptyEl) {
           emptyEl.style.display = 'flex';
@@ -11578,15 +13470,24 @@ int main() {
       }
 
       const activeContent = String(this.files[this.activeFile] ?? '');
-      const isBinaryContent = activeContent.includes('\x00') || /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|wasm|pdf|zip)$/i.test(this.activeFile);
+      const isBinaryContent =
+        activeContent.includes('\x00') ||
+        /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|wasm|pdf|zip)$/i.test(this.activeFile);
       const isHugeContent = activeContent.length > 2 * 1024 * 1024;
-      if ((isBinaryContent || isHugeContent) && !(this._forceOpenedLargeFiles && this._forceOpenedLargeFiles.has(this.activeFile))) {
+      if (
+        (isBinaryContent || isHugeContent) &&
+        !(this._forceOpenedLargeFiles && this._forceOpenedLargeFiles.has(this.activeFile))
+      ) {
         if (monacoHost) monacoHost.style.display = 'none';
         if (sqlHost) sqlHost.style.display = 'none';
         if (fallbackWrap) fallbackWrap.style.display = 'none';
         if (mdPreview) mdPreview.style.display = 'none';
         if (this.editor) {
-          try { this.editor.setModel(null); } catch (err) { this.logger.debug('editor.setModel(null) failed.', err); }
+          try {
+            this.editor.setModel(null);
+          } catch (err) {
+            this.logger.debug('editor.setModel(null) failed.', err);
+          }
         }
         if (emptyEl) {
           emptyEl.style.display = 'flex';
@@ -11594,12 +13495,16 @@ int main() {
           emptyEl.innerHTML = `
             <div class="codelab-file-guard" role="status">
               <strong>${escapeHtml(this.activeFile)}</strong>
-              <span>${isBinaryContent
-                ? `Binary file (${sizeKb} KB) cannot be displayed as plain text.`
-                : `Large file (${sizeKb} KB) paused before rendering to keep the editor responsive.`}</span>
-              ${!isBinaryContent
-                ? `<button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="open-large-file-anyway" data-cl-file="${escapeHtml(this.activeFile)}">Open File Anyway</button>`
-                : ''}
+              <span>${
+                isBinaryContent
+                  ? `Binary file (${sizeKb} KB) cannot be displayed as plain text.`
+                  : `Large file (${sizeKb} KB) paused before rendering to keep the editor responsive.`
+              }</span>
+              ${
+                !isBinaryContent
+                  ? `<button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="open-large-file-anyway" data-cl-file="${escapeHtml(this.activeFile)}">Open File Anyway</button>`
+                  : ''
+              }
             </div>
           `;
         }
@@ -11621,7 +13526,9 @@ int main() {
         sqlHost &&
         sqlPack &&
         typeof sqlPack.createSqlEditor === 'function' &&
-        (this._isSingleFileSqlMode() || !this.editor || (this.options && this.options.editorEngine === 'sql'))
+        (this._isSingleFileSqlMode() ||
+          !this.editor ||
+          (this.options && this.options.editorEngine === 'sql'))
       );
 
       if (isMd && this._mdPreviewOpen) {
@@ -11644,7 +13551,11 @@ int main() {
         );
         if (!hasLiveSqlDom) {
           if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.destroy === 'function') {
-            try { this._sqlWorkbenchEditor.destroy(); } catch (_err) { void _err; }
+            try {
+              this._sqlWorkbenchEditor.destroy();
+            } catch (_err) {
+              void _err;
+            }
           }
           this._sqlWorkbenchEditor = null;
           sqlHost.innerHTML = '';
@@ -11705,7 +13616,8 @@ int main() {
             this.editor.setModel(model);
           }
           this._updateEditorGitGutter();
-          const pos = typeof this.editor.getPosition === 'function' ? this.editor.getPosition() : null;
+          const pos =
+            typeof this.editor.getPosition === 'function' ? this.editor.getPosition() : null;
           if (pos) {
             this.cursorPos = {
               lineNumber: pos.lineNumber,
@@ -11757,9 +13669,17 @@ int main() {
     _bindEvents() {
       if (this._isBooting || this._eventsBound) return;
       this._eventsBound = true;
-      if (Array.isArray(this._containerListeners) && this.container && typeof this.container.removeEventListener === 'function') {
+      if (
+        Array.isArray(this._containerListeners) &&
+        this.container &&
+        typeof this.container.removeEventListener === 'function'
+      ) {
         for (const [evType, evFn, evOpts] of this._containerListeners) {
-          try { this.container.removeEventListener(evType, evFn, evOpts); } catch (_err) { void _err; }
+          try {
+            this.container.removeEventListener(evType, evFn, evOpts);
+          } catch (_err) {
+            void _err;
+          }
         }
       }
       this._containerListeners = [];
@@ -11771,14 +13691,20 @@ int main() {
 
       this._bindSplitters();
 
-      this._escHandler = e => {
+      this._escHandler = (e) => {
         if (!e || e.defaultPrevented) return;
         if (e.key === 'Escape') {
           if (this._activeTopMenu) {
-            const openSub = e.target && typeof e.target.closest === 'function'
-              ? e.target.closest('.codelab-topbar-submenu.open')
-              : null;
-            if (openSub && this.container && typeof this.container.contains === 'function' && this.container.contains(openSub)) {
+            const openSub =
+              e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.codelab-topbar-submenu.open')
+                : null;
+            if (
+              openSub &&
+              this.container &&
+              typeof this.container.contains === 'function' &&
+              this.container.contains(openSub)
+            ) {
               e.preventDefault();
               openSub.classList.remove('open');
               const parentWrap = openSub.closest('.codelab-topbar-menu__has-sub');
@@ -11840,19 +13766,32 @@ int main() {
         this._topbarMenuOutsideHandler = (ev) => {
           const t = ev && ev.target;
           if (this._isAppMenuOpen() && !this._activeTopMenu) {
-            const insideAppMenu = t && typeof t.closest === 'function' && t.closest('#cl-menubar, #cl-app-menu-btn, #cl-topbar-menu-slot');
+            const insideAppMenu =
+              t &&
+              typeof t.closest === 'function' &&
+              t.closest('#cl-menubar, #cl-app-menu-btn, #cl-topbar-menu-slot');
             if (!insideAppMenu) this._setAppMenuOpen(false);
             return;
           }
           if (!this._activeTopMenu) return;
           if (t && typeof t.closest === 'function' && t.closest('#cl-app-menu-btn')) return;
-          const insideMenuTrigger = t && typeof t.closest === 'function' && t.closest('.codelab-menubar__trigger[data-cl-menu]');
-          const insideSlot = t && typeof t.closest === 'function' && t.closest('#cl-topbar-menu-slot');
+          const insideMenuTrigger =
+            t &&
+            typeof t.closest === 'function' &&
+            t.closest('.codelab-menubar__trigger[data-cl-menu]');
+          const insideSlot =
+            t && typeof t.closest === 'function' && t.closest('#cl-topbar-menu-slot');
           if (!insideMenuTrigger && !insideSlot) {
             const prior = this._menuReturnFocusEl || null;
             const clickedOtherCodelab = Boolean(
-              t && typeof t.closest === 'function' && t.closest('.codelab') &&
-              !(this.container && typeof this.container.contains === 'function' && this.container.contains(t))
+              t &&
+              typeof t.closest === 'function' &&
+              t.closest('.codelab') &&
+              !(
+                this.container &&
+                typeof this.container.contains === 'function' &&
+                this.container.contains(t)
+              )
             );
             this._closeTopbarMenu({ restoreFocus: false });
             if (!clickedOtherCodelab && typeof document !== 'undefined') {
@@ -11896,7 +13835,7 @@ int main() {
       }
 
       // Capture-phase keydown handler so Monaco / inputs do not swallow core VS Code workbench shortcuts
-      this._captureKeydownHandler = e => {
+      this._captureKeydownHandler = (e) => {
         if (!e) return;
         const keyLower = (e.key || '').toLowerCase();
         const mod = Boolean(e.metaKey || e.ctrlKey);
@@ -11908,7 +13847,8 @@ int main() {
         );
         const inCustomContentEditable = Boolean(
           tgt &&
-          (tgt.isContentEditable || (typeof tgt.closest === 'function' && tgt.closest('[contenteditable="true"]'))) &&
+          (tgt.isContentEditable ||
+            (typeof tgt.closest === 'function' && tgt.closest('[contenteditable="true"]'))) &&
           !(typeof tgt.closest === 'function' && tgt.closest('#cl-monaco-host, .monaco-editor'))
         );
         if (inCustomContentEditable && mod && !e.shiftKey && !e.altKey && keyLower === 'b') {
@@ -11947,7 +13887,12 @@ int main() {
           this.togglePanel();
           return;
         }
-        if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote' || (e.shiftKey && e.key === '~'))) {
+        if (
+          e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          (e.key === '`' || e.code === 'Backquote' || (e.shiftKey && e.key === '~'))
+        ) {
           e.preventDefault();
           e.stopPropagation();
           if (e.shiftKey) {
@@ -11958,7 +13903,9 @@ int main() {
             if (activeXt && typeof activeXt.focus === 'function') {
               activeXt.focus();
             } else {
-              const termInp = this.container ? this.container.querySelector('#cl-repl-input') : null;
+              const termInp = this.container
+                ? this.container.querySelector('#cl-repl-input')
+                : null;
               if (termInp && typeof termInp.focus === 'function') termInp.focus();
             }
           } else {
@@ -11996,7 +13943,10 @@ int main() {
           this.openProblemsPanel();
           return;
         }
-        if ((!mod && !e.shiftKey && !e.altKey && e.key === 'F1') || (mod && e.shiftKey && !e.altKey && keyLower === 'p')) {
+        if (
+          (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
+          (mod && e.shiftKey && !e.altKey && keyLower === 'p')
+        ) {
           e.preventDefault();
           e.stopPropagation();
           this.openCommandPalette('commands');
@@ -12011,30 +13961,43 @@ int main() {
       };
       onContainer('keydown', this._captureKeydownHandler, true);
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-        this._documentKeydownHandler = e => {
+        this._documentKeydownHandler = (e) => {
           if (!e || e.defaultPrevented || this._destroyed) return;
           const t = e.target;
           if (t && typeof t.closest === 'function' && t.closest('.codelab')) {
             return;
           }
-          if (t && (
-            t.tagName === 'INPUT' ||
-            t.tagName === 'TEXTAREA' ||
-            t.tagName === 'SELECT' ||
-            t.isContentEditable ||
-            (typeof t.closest === 'function' && t.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]'))
-          )) {
+          if (
+            t &&
+            (t.tagName === 'INPUT' ||
+              t.tagName === 'TEXTAREA' ||
+              t.tagName === 'SELECT' ||
+              t.isContentEditable ||
+              (typeof t.closest === 'function' &&
+                t.closest(
+                  'input, textarea, select, [contenteditable="true"], [contenteditable=""]'
+                )))
+          ) {
             return;
           }
           if (!CodeLabWorkbench._isInstanceVisible(this)) return;
           let targetWb = CodeLabWorkbench._isInstanceVisible(CodeLabWorkbench._lastActiveInstance)
             ? CodeLabWorkbench._lastActiveInstance
             : null;
-          if (!targetWb && typeof document.querySelectorAll === 'function' && CodeLabWorkbench._instances) {
+          if (
+            !targetWb &&
+            typeof document.querySelectorAll === 'function' &&
+            CodeLabWorkbench._instances
+          ) {
             const shells = Array.from(document.querySelectorAll('.codelab'));
             for (const sh of shells) {
               for (const inst of CodeLabWorkbench._instances) {
-                if (inst && inst.container && inst.container.querySelector('.codelab') === sh && CodeLabWorkbench._isInstanceVisible(inst)) {
+                if (
+                  inst &&
+                  inst.container &&
+                  inst.container.querySelector('.codelab') === sh &&
+                  CodeLabWorkbench._isInstanceVisible(inst)
+                ) {
                   targetWb = inst;
                   break;
                 }
@@ -12058,24 +14021,43 @@ int main() {
         document.addEventListener('keydown', this._documentKeydownHandler);
       }
 
-      onContainer('pointerdown', e => {
-        if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#cl-activitybar [data-cl-activity]')) {
-          const ae = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
-          const focusInOtherRegion = Boolean(
-            ae &&
-            typeof ae.closest === 'function' &&
-            (ae.closest('#cl-drawer') || ae.closest('.codelab-editor-col') || ae.closest('#cl-statusbar'))
-          );
-          this._sidebarHadFocusOnPointerDown = !focusInOtherRegion;
-        } else {
-          this._sidebarHadFocusOnPointerDown = undefined;
-        }
-      }, true);
+      onContainer(
+        'pointerdown',
+        (e) => {
+          if (
+            e &&
+            e.target &&
+            typeof e.target.closest === 'function' &&
+            e.target.closest('#cl-activitybar [data-cl-activity]')
+          ) {
+            const ae =
+              typeof document !== 'undefined' && document.activeElement
+                ? document.activeElement
+                : null;
+            const focusInOtherRegion = Boolean(
+              ae &&
+              typeof ae.closest === 'function' &&
+              (ae.closest('#cl-drawer') ||
+                ae.closest('.codelab-editor-col') ||
+                ae.closest('#cl-statusbar'))
+            );
+            this._sidebarHadFocusOnPointerDown = !focusInOtherRegion;
+          } else {
+            this._sidebarHadFocusOnPointerDown = undefined;
+          }
+        },
+        true
+      );
 
-      onContainer('pointerdown', e => {
+      onContainer('pointerdown', (e) => {
         CodeLabWorkbench._lastActiveInstance = this;
-        this._lastBackdropPointerDownTarget = (e && e.target) ? e.target : null;
-        if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('.codelab-menubar__trigger[data-cl-menu]')) {
+        this._lastBackdropPointerDownTarget = e && e.target ? e.target : null;
+        if (
+          e &&
+          e.target &&
+          typeof e.target.closest === 'function' &&
+          e.target.closest('.codelab-menubar__trigger[data-cl-menu]')
+        ) {
           this._menuOpenBeforePointerDown = this._activeTopMenu;
         } else {
           this._menuOpenBeforePointerDown = undefined;
@@ -12085,7 +14067,7 @@ int main() {
         CodeLabWorkbench._lastActiveInstance = this;
       });
 
-      onContainer('mouseover', e => {
+      onContainer('mouseover', (e) => {
         if (!e || !e.target || typeof e.target.closest !== 'function') return;
         if (this._activeTopMenu) {
           const trigger = e.target.closest('.codelab-menubar__trigger[data-cl-menu]');
@@ -12099,9 +14081,10 @@ int main() {
             this._closeSiblingSubmenus(subMenu);
             if (subMenu) {
               if (!subMenu.classList.contains('open')) {
-                subMenu._openedViaHoverAt = (typeof performance !== 'undefined' && typeof performance.now === 'function')
-                  ? performance.now()
-                  : Date.now();
+                subMenu._openedViaHoverAt =
+                  typeof performance !== 'undefined' && typeof performance.now === 'function'
+                    ? performance.now()
+                    : Date.now();
               }
               subMenu.classList.add('open');
               const subBtn = subWrap.querySelector('[data-cl-submenu]');
@@ -12111,18 +14094,30 @@ int main() {
             return;
           }
           const plainItem = e.target.closest('.codelab-topbar-menu__item');
-          if (plainItem && !plainItem.closest('.codelab-topbar-submenu') && !plainItem.hasAttribute('data-cl-submenu')) {
+          if (
+            plainItem &&
+            !plainItem.closest('.codelab-topbar-submenu') &&
+            !plainItem.hasAttribute('data-cl-submenu')
+          ) {
             this._closeSiblingSubmenus(null);
           }
         }
       });
 
-      onContainer('input', e => {
+      onContainer('input', (e) => {
         if (!e || !e.target) return;
         const t = e.target;
         if (t.id === 'cl-search-input') {
           if (!this._searchState) {
-            this._searchState = { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+            this._searchState = {
+              query: '',
+              replaceText: '',
+              include: '',
+              exclude: '',
+              regex: false,
+              caseSensitive: false,
+              wholeWord: false
+            };
           }
           this._searchState.query = t.value || '';
           this._renderSearchSidebarResults();
@@ -12136,7 +14131,15 @@ int main() {
         }
         if (t.id === 'cl-search-include') {
           if (!this._searchState) {
-            this._searchState = { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+            this._searchState = {
+              query: '',
+              replaceText: '',
+              include: '',
+              exclude: '',
+              regex: false,
+              caseSensitive: false,
+              wholeWord: false
+            };
           }
           this._searchState.include = t.value || '';
           this._renderSearchSidebarResults();
@@ -12144,22 +14147,34 @@ int main() {
         }
         if (t.id === 'cl-search-exclude') {
           if (!this._searchState) {
-            this._searchState = { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+            this._searchState = {
+              query: '',
+              replaceText: '',
+              include: '',
+              exclude: '',
+              regex: false,
+              caseSensitive: false,
+              wholeWord: false
+            };
           }
           this._searchState.exclude = t.value || '';
           this._renderSearchSidebarResults();
           return;
         }
-        if (t.id === 'cl-scm-commit-input' && typeof t.closest === 'function' && t.closest('#cl-sidebar-scm')) {
+        if (
+          t.id === 'cl-scm-commit-input' &&
+          typeof t.closest === 'function' &&
+          t.closest('#cl-sidebar-scm')
+        ) {
           const commitBtn = this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-btn');
           if (commitBtn) {
-            const hasStaged = this.getGitStatus().some(s => s && s.staged);
+            const hasStaged = this.getGitStatus().some((s) => s && s.staged);
             commitBtn.disabled = !(hasStaged && String(t.value || '').trim().length > 0);
           }
         }
       });
 
-      onContainer('change', e => {
+      onContainer('change', (e) => {
         if (!e || !e.target) return;
         const t = e.target;
         if (t.id === 'cl-scm-branch-select' && typeof t.value === 'string' && t.value) {
@@ -12169,7 +14184,7 @@ int main() {
         }
       });
 
-      onContainer('keydown', e => {
+      onContainer('keydown', (e) => {
         const keyLower = (e.key || '').toLowerCase();
         const target = e.target;
         const hasClosest = Boolean(target && typeof target.closest === 'function');
@@ -12177,19 +14192,25 @@ int main() {
         // WAI-ARIA Menubar keyboard navigation
         if (hasClosest && target.closest('#cl-menubar')) {
           const menubar = this.container.querySelector('#cl-menubar');
-          const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
+          const triggers = menubar
+            ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'))
+            : [];
           if (triggers.length > 0) {
             const curTrigger = target.closest('.codelab-menubar__trigger') || triggers[0];
             const idx = Math.max(0, triggers.indexOf(curTrigger));
             const moveTriggerFocus = (nextIdx) => {
-              triggers.forEach((btn, i) => btn.setAttribute('tabindex', i === nextIdx ? '0' : '-1'));
+              triggers.forEach((btn, i) =>
+                btn.setAttribute('tabindex', i === nextIdx ? '0' : '-1')
+              );
               const nextBtn = triggers[nextIdx];
               if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
               if (this._activeTopMenu && nextBtn && nextBtn.dataset.clMenu) {
                 this._openTopbarMenu(nextBtn.dataset.clMenu, { focusFirstItem: false });
               }
             };
-            const vertical = Boolean(menubar && menubar.getAttribute('aria-orientation') === 'vertical');
+            const vertical = Boolean(
+              menubar && menubar.getAttribute('aria-orientation') === 'vertical'
+            );
             const nextKey = vertical ? 'ArrowDown' : 'ArrowRight';
             const prevKey = vertical ? 'ArrowUp' : 'ArrowLeft';
             const openKey = vertical ? 'ArrowRight' : 'ArrowDown';
@@ -12203,7 +14224,11 @@ int main() {
               moveTriggerFocus((idx - 1 + triggers.length) % triggers.length);
               return;
             }
-            if (vertical && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'Tab') && !this._activeTopMenu) {
+            if (
+              vertical &&
+              (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'Tab') &&
+              !this._activeTopMenu
+            ) {
               if (e.key !== 'Tab') e.preventDefault();
               this._setAppMenuOpen(false, { restoreFocus: e.key !== 'Tab' });
               return;
@@ -12260,7 +14285,7 @@ int main() {
           }
           const menuScope = inSubmenu || (slot && slot.querySelector('.codelab-topbar-menu'));
           const allItems = menuScope
-            ? Array.from(menuScope.querySelectorAll('.codelab-topbar-menu__item')).filter(el => {
+            ? Array.from(menuScope.querySelectorAll('.codelab-topbar-menu__item')).filter((el) => {
                 if (el.disabled) return false;
                 if (!inSubmenu && el.closest('.codelab-topbar-submenu')) return false;
                 return true;
@@ -12277,7 +14302,7 @@ int main() {
           }
           if (e.key === 'ArrowUp' && allItems.length > 0) {
             e.preventDefault();
-            const prev = allItems[(curIdx <= 0 ? allItems.length - 1 : curIdx - 1)];
+            const prev = allItems[curIdx <= 0 ? allItems.length - 1 : curIdx - 1];
             if (prev && typeof prev.focus === 'function') prev.focus();
             return;
           }
@@ -12309,8 +14334,12 @@ int main() {
             }
             const menubar = this.container.querySelector('#cl-menubar');
             if (menubar && menubar.getAttribute('aria-orientation') === 'vertical') return;
-            const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
-            const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
+            const triggers = menubar
+              ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'))
+              : [];
+            const activeTriggerIdx = triggers.findIndex(
+              (b) => b.dataset.clMenu === this._activeTopMenu
+            );
             if (triggers.length > 0) {
               const nextTrigger = triggers[(activeTriggerIdx + 1) % triggers.length];
               if (nextTrigger && nextTrigger.dataset.clMenu) {
@@ -12336,10 +14365,15 @@ int main() {
               this._closeTopbarMenu({ restoreFocus: true });
               return;
             }
-            const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
-            const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
+            const triggers = menubar
+              ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'))
+              : [];
+            const activeTriggerIdx = triggers.findIndex(
+              (b) => b.dataset.clMenu === this._activeTopMenu
+            );
             if (triggers.length > 0) {
-              const prevTrigger = triggers[(activeTriggerIdx - 1 + triggers.length) % triggers.length];
+              const prevTrigger =
+                triggers[(activeTriggerIdx - 1 + triggers.length) % triggers.length];
               if (prevTrigger && prevTrigger.dataset.clMenu) {
                 this._openTopbarMenu(prevTrigger.dataset.clMenu, { focusFirstItem: true });
               }
@@ -12383,7 +14417,9 @@ int main() {
             e.preventDefault();
             e.stopPropagation();
             const ownerTab = closeSpan.closest('.codelab-tab');
-            const beforeTabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
+            const beforeTabs = tabStrip
+              ? Array.from(tabStrip.querySelectorAll('.codelab-tab'))
+              : [];
             const closedIdx = ownerTab ? Math.max(0, beforeTabs.indexOf(ownerTab)) : 0;
             const tabKey = closeSpan.dataset.clCloseTab || (ownerTab && ownerTab.dataset.clTab);
             if (tabKey === '__settings__') {
@@ -12393,7 +14429,9 @@ int main() {
               if (fname) this.closeTab(fname);
             }
             const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-            const afterTabs = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
+            const afterTabs = afterStrip
+              ? Array.from(afterStrip.querySelectorAll('.codelab-tab'))
+              : [];
             const nextTab = afterTabs[Math.min(closedIdx, afterTabs.length - 1)];
             if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
             else this._restoreWorkbenchFocus(null);
@@ -12413,7 +14451,9 @@ int main() {
                 this.openFile(nextEl.dataset.clFile);
               }
               const refreshedStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const refreshedTabs = refreshedStrip ? Array.from(refreshedStrip.querySelectorAll('.codelab-tab')) : [];
+              const refreshedTabs = refreshedStrip
+                ? Array.from(refreshedStrip.querySelectorAll('.codelab-tab'))
+                : [];
               const matchEl = refreshedTabs[nextIdx] || refreshedTabs[0];
               if (matchEl && typeof matchEl.focus === 'function') matchEl.focus();
             };
@@ -12445,7 +14485,9 @@ int main() {
                 this.closeTab(tabEl.dataset.clFile);
               }
               const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const afterTabs = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
+              const afterTabs = afterStrip
+                ? Array.from(afterStrip.querySelectorAll('.codelab-tab'))
+                : [];
               const nextTab = afterTabs[Math.min(idx, afterTabs.length - 1)];
               if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
               else this._restoreWorkbenchFocus(null);
@@ -12463,18 +14505,23 @@ int main() {
         if (hasClosest && target.closest('.codelab-drawer__tabs')) {
           const drawerStrip = target.closest('.codelab-drawer__tabs');
           const visibleDrawerTabs = drawerStrip
-            ? Array.from(drawerStrip.querySelectorAll('[role="tab"][data-cl-drawertab]')).filter(btn => {
-                if (btn.hidden || btn.disabled) return false;
-                if (btn.style && btn.style.display === 'none') return false;
-                if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-                  try {
-                    if (window.getComputedStyle(btn).display === 'none') return false;
-                  } catch (err) {
-                    void err;
+            ? Array.from(drawerStrip.querySelectorAll('[role="tab"][data-cl-drawertab]')).filter(
+                (btn) => {
+                  if (btn.hidden || btn.disabled) return false;
+                  if (btn.style && btn.style.display === 'none') return false;
+                  if (
+                    typeof window !== 'undefined' &&
+                    typeof window.getComputedStyle === 'function'
+                  ) {
+                    try {
+                      if (window.getComputedStyle(btn).display === 'none') return false;
+                    } catch (err) {
+                      void err;
+                    }
                   }
+                  return true;
                 }
-                return true;
-              })
+              )
             : [];
           const curDrawerBtn = target.closest('[role="tab"][data-cl-drawertab]');
           if (curDrawerBtn && visibleDrawerTabs.length > 0) {
@@ -12509,9 +14556,17 @@ int main() {
         }
 
         // WAI-ARIA Guided Lab Tab Strip & Mode Switch keyboard navigation
-        if (hasClosest && (target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch'))) {
-          const strip = target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch');
-          const roleTabs = strip ? Array.from(strip.querySelectorAll('[role="tab"]')).filter(btn => !btn.hidden && !btn.disabled) : [];
+        if (
+          hasClosest &&
+          (target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch'))
+        ) {
+          const strip =
+            target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch');
+          const roleTabs = strip
+            ? Array.from(strip.querySelectorAll('[role="tab"]')).filter(
+                (btn) => !btn.hidden && !btn.disabled
+              )
+            : [];
           const curBtn = target.closest('[role="tab"]');
           if (curBtn && roleTabs.length > 0) {
             const idx = Math.max(0, roleTabs.indexOf(curBtn));
@@ -12523,7 +14578,11 @@ int main() {
               const liveStrip = strip.classList.contains('codelab-guide__tabs')
                 ? this.container.querySelector('.codelab-guide__tabs')
                 : this.container.querySelector('.codelab-mode-switch');
-              const liveTabs = liveStrip ? Array.from(liveStrip.querySelectorAll('[role="tab"]')).filter(b => !b.hidden && !b.disabled) : [];
+              const liveTabs = liveStrip
+                ? Array.from(liveStrip.querySelectorAll('[role="tab"]')).filter(
+                    (b) => !b.hidden && !b.disabled
+                  )
+                : [];
               const liveBtn = liveTabs[nextIdx] || nextBtn;
               if (liveBtn && typeof liveBtn.focus === 'function') liveBtn.focus();
             };
@@ -12551,19 +14610,38 @@ int main() {
         }
 
         // Sidebar Search & SCM input Enter shortcuts
-        if (target && (target.id === 'cl-search-input' || target.id === 'cl-search-include' || target.id === 'cl-search-exclude') && e.key === 'Enter' && hasClosest && target.closest('#cl-sidebar-search')) {
+        if (
+          target &&
+          (target.id === 'cl-search-input' ||
+            target.id === 'cl-search-include' ||
+            target.id === 'cl-search-exclude') &&
+          e.key === 'Enter' &&
+          hasClosest &&
+          target.closest('#cl-sidebar-search')
+        ) {
           if (e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           this._renderSearchSidebarResults();
           return;
         }
-        if (target && target.id === 'cl-search-replace-input' && e.key === 'Enter' && hasClosest && target.closest('#cl-sidebar-search')) {
+        if (
+          target &&
+          target.id === 'cl-search-replace-input' &&
+          e.key === 'Enter' &&
+          hasClosest &&
+          target.closest('#cl-sidebar-search')
+        ) {
           if (e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
           this._executeSidebarReplaceAll();
           return;
         }
-        if (target && target.id === 'cl-scm-new-branch-input' && hasClosest && target.closest('#cl-sidebar-scm')) {
+        if (
+          target &&
+          target.id === 'cl-scm-new-branch-input' &&
+          hasClosest &&
+          target.closest('#cl-sidebar-scm')
+        ) {
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
@@ -12583,7 +14661,12 @@ int main() {
             return;
           }
         }
-        if (target && (e.key === 'Enter' || e.key === ' ') && hasClosest && target.closest('.codelab-session-pill')) {
+        if (
+          target &&
+          (e.key === 'Enter' || e.key === ' ') &&
+          hasClosest &&
+          target.closest('.codelab-session-pill')
+        ) {
           const pillAct = target.closest('[data-cl-action]');
           if (pillAct && typeof pillAct.click === 'function') {
             e.preventDefault();
@@ -12591,7 +14674,14 @@ int main() {
             return;
           }
         }
-        if (target && target.id === 'cl-scm-commit-input' && e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey) && hasClosest && target.closest('#cl-sidebar-scm')) {
+        if (
+          target &&
+          target.id === 'cl-scm-commit-input' &&
+          e.key === 'Enter' &&
+          (e.metaKey || e.ctrlKey || !e.shiftKey) &&
+          hasClosest &&
+          target.closest('#cl-sidebar-scm')
+        ) {
           if (e.isComposing || e.keyCode === 229) return;
           const msg = String(target.value || '').trim();
           if (msg) {
@@ -12606,9 +14696,7 @@ int main() {
           return;
         }
 
-        const previewInput = hasClosest
-          ? target.closest('#cl-preview-url-input')
-          : null;
+        const previewInput = hasClosest ? target.closest('#cl-preview-url-input') : null;
         if (previewInput && e.key === 'Enter') {
           if (e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
@@ -12623,11 +14711,18 @@ int main() {
         if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
           const kbRule = this.keybindings.resolve(e);
           if (kbRule && this.commands.hasCommand(kbRule.command)) {
-            const activeTag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-            const hasMod = Boolean(e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key || ''));
+            const activeTag =
+              e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+            const hasMod = Boolean(
+              e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key || '')
+            );
             if (hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
               e.preventDefault();
-              const cmdArgs = Array.isArray(kbRule.args) ? kbRule.args : (kbRule.args !== undefined ? [kbRule.args] : []);
+              const cmdArgs = Array.isArray(kbRule.args)
+                ? kbRule.args
+                : kbRule.args !== undefined
+                  ? [kbRule.args]
+                  : [];
               this.commands.executeCommand(kbRule.command, ...cmdArgs).catch((err) => {
                 this.logger.warn(`Keybinding command "${kbRule.command}" failed.`, err);
               });
@@ -12636,7 +14731,8 @@ int main() {
           }
         }
         if (e.key === 'Escape') {
-          const drawerOverflowMenu = this.container && this.container.querySelector('#cl-drawer-overflow-menu');
+          const drawerOverflowMenu =
+            this.container && this.container.querySelector('#cl-drawer-overflow-menu');
           if (drawerOverflowMenu && !drawerOverflowMenu.hidden) {
             e.preventDefault();
             this._closeDrawerOverflowMenu();
@@ -12654,20 +14750,26 @@ int main() {
           return;
         }
         if (e.key === 'F2' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-          const activeTag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-          const inMonaco = e.target && typeof e.target.closest === 'function' && Boolean(e.target.closest('.monaco-editor'));
+          const activeTag =
+            e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+          const inMonaco =
+            e.target &&
+            typeof e.target.closest === 'function' &&
+            Boolean(e.target.closest('.monaco-editor'));
           if (!inMonaco && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
-            const focusedFolderEl = e.target && typeof e.target.closest === 'function'
-              ? e.target.closest('.codelab-folder-item[data-cl-folder]')
-              : null;
+            const focusedFolderEl =
+              e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.codelab-folder-item[data-cl-folder]')
+                : null;
             if (focusedFolderEl && focusedFolderEl.dataset.clFolder) {
               e.preventDefault();
               this.startInlineRename('folder', focusedFolderEl.dataset.clFolder);
               return;
             }
-            const focusedFileEl = e.target && typeof e.target.closest === 'function'
-              ? e.target.closest('.codelab-file-item[data-cl-file]')
-              : null;
+            const focusedFileEl =
+              e.target && typeof e.target.closest === 'function'
+                ? e.target.closest('.codelab-file-item[data-cl-file]')
+                : null;
             if (focusedFileEl && focusedFileEl.dataset.clFile) {
               e.preventDefault();
               this.startInlineRename('file', focusedFileEl.dataset.clFile);
@@ -12681,8 +14783,12 @@ int main() {
           }
         }
         if ((e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey)) && !e.altKey) {
-          const activeTag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-          const inExplorer = e.target && typeof e.target.closest === 'function' && Boolean(e.target.closest('#cl-explorer-list'));
+          const activeTag =
+            e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+          const inExplorer =
+            e.target &&
+            typeof e.target.closest === 'function' &&
+            Boolean(e.target.closest('#cl-explorer-list'));
           if (inExplorer && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
             const focusedFolderEl = e.target.closest('.codelab-folder-item[data-cl-folder]');
             if (focusedFolderEl && focusedFolderEl.dataset.clFolder) {
@@ -12714,7 +14820,10 @@ int main() {
           return;
         }
         if (e.ctrlKey && !e.metaKey && keyLower === 'c') {
-          const hasSelection = typeof window !== 'undefined' && window.getSelection && window.getSelection().toString().length > 0;
+          const hasSelection =
+            typeof window !== 'undefined' &&
+            window.getSelection &&
+            window.getSelection().toString().length > 0;
           if (!hasSelection && (this.isRunning || this._activeCommandAbortController)) {
             e.preventDefault();
             this._handleInterrupt();
@@ -12722,7 +14831,12 @@ int main() {
           }
         }
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-          if (e.defaultPrevented || (e.target && typeof e.target.closest === 'function' && e.target.closest('#cl-sql-editor-host'))) {
+          if (
+            e.defaultPrevented ||
+            (e.target &&
+              typeof e.target.closest === 'function' &&
+              e.target.closest('#cl-sql-editor-host'))
+          ) {
             return;
           }
           e.preventDefault();
@@ -12740,7 +14854,7 @@ int main() {
         }
       });
 
-      onContainer('contextmenu', e => {
+      onContainer('contextmenu', (e) => {
         const tabEl = e.target.closest('.codelab-tab');
         if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
           e.preventDefault();
@@ -12766,14 +14880,26 @@ int main() {
           const y = e.clientY || 120;
           this.openContextMenu(x, y, [
             { label: 'Open File', action: 'open-file', target: fname },
-            { label: 'Rename...', shortcut: 'F2', action: 'rename-file', ctx: 'rename', target: fname },
+            {
+              label: 'Rename...',
+              shortcut: 'F2',
+              action: 'rename-file',
+              ctx: 'rename',
+              target: fname
+            },
             { label: 'Duplicate File', action: 'duplicate-file', target: fname },
             { divider: true },
             { label: 'Compare with Solution', action: 'compare-solution', target: fname },
             { label: 'Compare with Starter', action: 'compare-starter', target: fname },
             { divider: true },
             { label: 'Download File', action: 'download-file', target: fname },
-            { label: 'Delete File', action: 'delete-file', ctx: 'delete', target: fname, danger: true }
+            {
+              label: 'Delete File',
+              action: 'delete-file',
+              ctx: 'delete',
+              target: fname,
+              danger: true
+            }
           ]);
           return;
         }
@@ -12788,13 +14914,25 @@ int main() {
             { label: 'New File in Folder...', action: 'new-file-in-folder', target: folder },
             { label: 'New Subfolder...', action: 'new-subfolder', target: folder },
             { divider: true },
-            { label: 'Rename Folder...', shortcut: 'F2', action: 'rename-folder-ctx', ctx: 'rename', target: folder },
-            { label: 'Delete Folder', action: 'delete-folder-ctx', ctx: 'delete', target: folder, danger: true }
+            {
+              label: 'Rename Folder...',
+              shortcut: 'F2',
+              action: 'rename-folder-ctx',
+              ctx: 'rename',
+              target: folder
+            },
+            {
+              label: 'Delete Folder',
+              action: 'delete-folder-ctx',
+              ctx: 'delete',
+              target: folder,
+              danger: true
+            }
           ]);
         }
       });
 
-      const handleTabMiddleClick = e => {
+      const handleTabMiddleClick = (e) => {
         if (e.button === 1) {
           const tabEl = e.target.closest('.codelab-tab');
           if (tabEl && tabEl.dataset.clTab === '__settings__') {
@@ -12811,7 +14949,7 @@ int main() {
       onContainer('auxclick', handleTabMiddleClick);
       onContainer('mousedown', handleTabMiddleClick);
 
-      onContainer('click', e => {
+      onContainer('click', (e) => {
         const menuCmdBtn = e.target.closest('[data-cl-menu-cmd]');
         if (menuCmdBtn) {
           e.stopPropagation();
@@ -12828,10 +14966,14 @@ int main() {
           const wrap = subTrigger.closest('.codelab-topbar-menu__has-sub');
           const sm = wrap ? wrap.querySelector('.codelab-topbar-submenu') : null;
           if (sm) {
-            const now = (typeof performance !== 'undefined' && typeof performance.now === 'function')
-              ? performance.now()
-              : Date.now();
-            const justHoverOpened = sm.classList.contains('open') && sm._openedViaHoverAt && (now - sm._openedViaHoverAt < 500);
+            const now =
+              typeof performance !== 'undefined' && typeof performance.now === 'function'
+                ? performance.now()
+                : Date.now();
+            const justHoverOpened =
+              sm.classList.contains('open') &&
+              sm._openedViaHoverAt &&
+              now - sm._openedViaHoverAt < 500;
             sm._openedViaHoverAt = 0;
             const willOpen = justHoverOpened ? true : !sm.classList.contains('open');
             this._closeSiblingSubmenus(willOpen ? sm : null);
@@ -12846,12 +14988,17 @@ int main() {
         if (menuTrigger) {
           e.stopPropagation();
           const menuId = menuTrigger.dataset.clMenu;
-          const now = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
-          const justHoverSwitched = this._activeTopMenu === menuId
-            && this._activeTopMenuOpenedViaHover
-            && (now - (this._activeTopMenuOpenedAt || 0) < 500);
-          const openedDuringPress = this._menuOpenBeforePointerDown !== undefined
-            && this._menuOpenBeforePointerDown !== menuId;
+          const now =
+            typeof performance !== 'undefined' && typeof performance.now === 'function'
+              ? performance.now()
+              : Date.now();
+          const justHoverSwitched =
+            this._activeTopMenu === menuId &&
+            this._activeTopMenuOpenedViaHover &&
+            now - (this._activeTopMenuOpenedAt || 0) < 500;
+          const openedDuringPress =
+            this._menuOpenBeforePointerDown !== undefined &&
+            this._menuOpenBeforePointerDown !== menuId;
           this._menuOpenBeforePointerDown = undefined;
           if (this._activeTopMenu === menuId && !justHoverSwitched && !openedDuringPress) {
             this._closeTopbarMenu({ restoreFocus: true });
@@ -12860,7 +15007,9 @@ int main() {
             if (this._activeTopMenu !== menuId) {
               this._openTopbarMenu(menuId, { focusFirstItem: true, viaHover: false });
             } else {
-              const firstBtn = this.container.querySelector('#cl-topbar-menu-slot .codelab-topbar-menu > .codelab-topbar-menu__item, #cl-topbar-menu-slot .codelab-topbar-menu__item');
+              const firstBtn = this.container.querySelector(
+                '#cl-topbar-menu-slot .codelab-topbar-menu > .codelab-topbar-menu__item, #cl-topbar-menu-slot .codelab-topbar-menu__item'
+              );
               if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
             }
           }
@@ -12907,7 +15056,11 @@ int main() {
 
         // Dismiss context menu on outside click
         const ctxSlot = this.container.querySelector('#cl-context-menu-slot');
-        if (ctxSlot && ctxSlot.innerHTML.trim() !== '' && !e.target.closest('.codelab-context-menu')) {
+        if (
+          ctxSlot &&
+          ctxSlot.innerHTML.trim() !== '' &&
+          !e.target.closest('.codelab-context-menu')
+        ) {
           this.closeContextMenu();
         }
 
@@ -12919,7 +15072,11 @@ int main() {
           return;
         }
 
-        if (e.target.classList && (e.target.classList.contains('codelab-palette-backdrop') || e.target.classList.contains('codelab-modal-backdrop'))) {
+        if (
+          e.target.classList &&
+          (e.target.classList.contains('codelab-palette-backdrop') ||
+            e.target.classList.contains('codelab-modal-backdrop'))
+        ) {
           const pointerDownTarget = this._lastBackdropPointerDownTarget;
           this._lastBackdropPointerDownTarget = null;
           if (pointerDownTarget && pointerDownTarget !== e.target) return;
@@ -12975,11 +15132,18 @@ int main() {
             }
           };
 
-          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(rawCode).then(doSuccessFeedback).catch(() => {
-              copyFallback(rawCode);
-              doSuccessFeedback();
-            });
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.clipboard &&
+            typeof navigator.clipboard.writeText === 'function'
+          ) {
+            navigator.clipboard
+              .writeText(rawCode)
+              .then(doSuccessFeedback)
+              .catch(() => {
+                copyFallback(rawCode);
+                doSuccessFeedback();
+              });
           } else {
             copyFallback(rawCode);
             doSuccessFeedback();
@@ -13035,7 +15199,8 @@ int main() {
         if (closeBtn) {
           e.stopPropagation();
           const tabEl = closeBtn.closest('.codelab-tab') || closeBtn;
-          const tabKey = closeBtn.dataset.clCloseTab || closeBtn.dataset.clTab || tabEl.dataset.clTab;
+          const tabKey =
+            closeBtn.dataset.clCloseTab || closeBtn.dataset.clTab || tabEl.dataset.clTab;
           if (tabKey === '__settings__') {
             this.closeSettings();
             return;
@@ -13044,7 +15209,8 @@ int main() {
             this.closeWelcomeTab();
             return;
           }
-          const fname = closeBtn.dataset.clCloseFile || closeBtn.dataset.clFile || tabEl.dataset.clFile;
+          const fname =
+            closeBtn.dataset.clCloseFile || closeBtn.dataset.clFile || tabEl.dataset.clFile;
           if (fname) this.closeTab(fname);
           return;
         }
@@ -13073,9 +15239,17 @@ int main() {
             return;
           }
           if (actId) {
-            const hadSidebarFocus = this._sidebarHadFocusOnPointerDown !== undefined
-              ? this._sidebarHadFocusOnPointerDown
-              : !(typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.closest === 'function' && (document.activeElement.closest('#cl-drawer') || document.activeElement.closest('.codelab-editor-col') || document.activeElement.closest('#cl-statusbar')));
+            const hadSidebarFocus =
+              this._sidebarHadFocusOnPointerDown !== undefined
+                ? this._sidebarHadFocusOnPointerDown
+                : !(
+                    typeof document !== 'undefined' &&
+                    document.activeElement &&
+                    typeof document.activeElement.closest === 'function' &&
+                    (document.activeElement.closest('#cl-drawer') ||
+                      document.activeElement.closest('.codelab-editor-col') ||
+                      document.activeElement.closest('#cl-statusbar'))
+                  );
             this._sidebarHadFocusOnPointerDown = undefined;
             if (this.sidebarVisible && this.activeSidebarView === actId && hadSidebarFocus) {
               this.setSidebarVisible(false);
@@ -13109,7 +15283,11 @@ int main() {
         const searchOptBtn = e.target.closest('[data-cl-search-opt]');
         if (searchOptBtn) {
           const opt = searchOptBtn.dataset.clSearchOpt;
-          if (opt && this._searchState && Object.prototype.hasOwnProperty.call(this._searchState, opt)) {
+          if (
+            opt &&
+            this._searchState &&
+            Object.prototype.hasOwnProperty.call(this._searchState, opt)
+          ) {
             this._searchState[opt] = !this._searchState[opt];
             const active = Boolean(this._searchState[opt]);
             searchOptBtn.classList.toggle('active', active);
@@ -13192,7 +15370,12 @@ int main() {
             const isOpen = !(menu.classList.contains('active') || menu.classList.contains('open'));
             menu.classList.toggle('active', isOpen);
             menu.classList.toggle('open', isOpen);
-            if (isOpen && typeof menu.getBoundingClientRect === 'function' && typeof window !== 'undefined' && menu.style) {
+            if (
+              isOpen &&
+              typeof menu.getBoundingClientRect === 'function' &&
+              typeof window !== 'undefined' &&
+              menu.style
+            ) {
               menu.style.right = '0';
               menu.style.left = 'auto';
               const r = menu.getBoundingClientRect();
@@ -13206,7 +15389,11 @@ int main() {
         }
 
         const splitMenu = this.container.querySelector('#cl-split-run-menu');
-        if (splitMenu && (splitMenu.classList.contains('active') || splitMenu.classList.contains('open')) && !e.target.closest('.codelab-btn-split')) {
+        if (
+          splitMenu &&
+          (splitMenu.classList.contains('active') || splitMenu.classList.contains('open')) &&
+          !e.target.closest('.codelab-btn-split')
+        ) {
           splitMenu.classList.remove('active');
           splitMenu.classList.remove('open');
         }
@@ -13235,8 +15422,12 @@ int main() {
         if (problemItem) {
           e.stopPropagation();
           const pFile = problemItem.dataset.clProblemFile || problemItem.dataset.problemFile;
-          const pLine = Number(problemItem.dataset.clProblemLine || problemItem.dataset.problemLine || 1);
-          const pCol = Number(problemItem.dataset.clProblemCol || problemItem.dataset.problemCol || 1);
+          const pLine = Number(
+            problemItem.dataset.clProblemLine || problemItem.dataset.problemLine || 1
+          );
+          const pCol = Number(
+            problemItem.dataset.clProblemCol || problemItem.dataset.problemCol || 1
+          );
           if (problemItem.closest('#cl-modal-slot')) {
             this.closeModal();
           }
@@ -13255,7 +15446,10 @@ int main() {
 
         const actionBtn = e.target.closest('[data-cl-action], [data-action]');
         if (actionBtn) {
-          if (splitMenu && (splitMenu.classList.contains('active') || splitMenu.classList.contains('open'))) {
+          if (
+            splitMenu &&
+            (splitMenu.classList.contains('active') || splitMenu.classList.contains('open'))
+          ) {
             splitMenu.classList.remove('active');
             splitMenu.classList.remove('open');
           }
@@ -13281,7 +15475,11 @@ int main() {
           } else if (action === 'diff-mode') {
             this.diffViewMode = actionBtn.dataset.diffMode === 'split' ? 'split' : 'unified';
             const target = actionBtn.dataset.diffTarget || this._lastDiffTarget || 'solution';
-            const file = actionBtn.dataset.diffFile || this._lastDiffFile || this.activeFile || this._pickDefaultFile();
+            const file =
+              actionBtn.dataset.diffFile ||
+              this._lastDiffFile ||
+              this.activeFile ||
+              this._pickDefaultFile();
             this.showDiffModal(file, target);
           } else if (action === 'apply-diff-solution') {
             this.applyReferenceSolution();
@@ -13292,7 +15490,8 @@ int main() {
           } else if (action === 'export-workspace') {
             this.exportWorkspace({ download: true });
           } else if (action === 'open-packages') this.showPackagesModal();
-          else if (action === 'open-clone-repo' || action === 'open-clone-modal') this.openCloneDialog();
+          else if (action === 'open-clone-repo' || action === 'open-clone-modal')
+            this.openCloneDialog();
           else if (action === 'cancel-clone') {
             this.cancelClone();
             this.closeModal();
@@ -13316,7 +15515,9 @@ int main() {
           } else if (action === 'open-package-json') {
             this.closeModal();
             if (!this.files['package.json']) {
-              this.files['package.json'] = JSON.stringify({ name: this.labId, version: '1.0.0', dependencies: {} }, null, 2) + '\n';
+              this.files['package.json'] =
+                JSON.stringify({ name: this.labId, version: '1.0.0', dependencies: {} }, null, 2) +
+                '\n';
               this._saveState();
               this._syncAllModels();
             }
@@ -13326,14 +15527,19 @@ int main() {
               this.cancelClone();
             }
             this.closeModal();
-          }
-          else if (action === 'apply-solution') this.applyReferenceSolution();
+          } else if (action === 'apply-solution') this.applyReferenceSolution();
           else if (action === 'reset-lab') this.resetLab({ ui: true });
           else if (action === 'linux-reset') this.resetLinuxMachine();
           else if (action === 'toggle-fullscreen') this.toggleFullscreen();
           else if (action === 'close-lab') {
-            if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
-              document.exitFullscreen().catch((err) => this.logger.debug('exitFullscreen failed on close-lab', err));
+            if (
+              typeof document !== 'undefined' &&
+              document.fullscreenElement &&
+              document.exitFullscreen
+            ) {
+              document
+                .exitFullscreen()
+                .catch((err) => this.logger.debug('exitFullscreen failed on close-lab', err));
             }
             if (typeof this.onClose === 'function') this.onClose();
             else if (this.isFullscreen) this.toggleFullscreen();
@@ -13366,7 +15572,8 @@ int main() {
             const file = actionBtn.dataset.clFile || this.activeFile;
             if (file) this.startInlineRename('file', file);
           } else if (action === 'toggle-folder') {
-            const folder = actionBtn.dataset.clFolder || (actionBtn.closest('[data-cl-folder]')?.dataset.clFolder);
+            const folder =
+              actionBtn.dataset.clFolder || actionBtn.closest('[data-cl-folder]')?.dataset.clFolder;
             if (folder) this.toggleFolder(folder);
           } else if (action === 'toggle-app-menu') {
             this._setAppMenuOpen(!this._isAppMenuOpen());
@@ -13473,7 +15680,8 @@ int main() {
                 if (tpl.title) this.title = tpl.title;
                 this.setFiles(tpl.files);
                 this._updateTopbarBrandTitle();
-                const firstFile = tpl.entry && tpl.files[tpl.entry] ? tpl.entry : Object.keys(tpl.files)[0];
+                const firstFile =
+                  tpl.entry && tpl.files[tpl.entry] ? tpl.entry : Object.keys(tpl.files)[0];
                 if (firstFile) this.openFile(firstFile);
               }
             }
@@ -13484,7 +15692,8 @@ int main() {
             this._initGitRepoInScm();
           } else if (action === 'scm-stage-file' || action === 'scm-stage') {
             e.stopPropagation();
-            const p = actionBtn.dataset.scmPath || (actionBtn.closest('[data-scm-path]')?.dataset.scmPath);
+            const p =
+              actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
             if (p) {
               this.stageGitFile(p);
               this._renderScmSidebar();
@@ -13492,7 +15701,8 @@ int main() {
             }
           } else if (action === 'scm-unstage-file' || action === 'scm-unstage') {
             e.stopPropagation();
-            const p = actionBtn.dataset.scmPath || (actionBtn.closest('[data-scm-path]')?.dataset.scmPath);
+            const p =
+              actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
             if (p) {
               this.unstageGitFile(p);
               this._renderScmSidebar();
@@ -13500,7 +15710,8 @@ int main() {
             }
           } else if (action === 'scm-discard-file' || action === 'scm-discard') {
             e.stopPropagation();
-            const p = actionBtn.dataset.scmPath || (actionBtn.closest('[data-scm-path]')?.dataset.scmPath);
+            const p =
+              actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
             if (p) {
               this._confirmDiscardGitFile(p, actionBtn);
             }
@@ -13523,7 +15734,8 @@ int main() {
             }
           } else if (action === 'scm-open-file') {
             e.stopPropagation();
-            const p = actionBtn.dataset.scmPath || (actionBtn.closest('[data-scm-path]')?.dataset.scmPath);
+            const p =
+              actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
             const row = actionBtn.closest('[data-scm-staged]');
             const staged = Boolean(row && row.dataset.scmStaged === 'true');
             if (actionBtn.closest('#cl-modal-slot')) {
@@ -13601,16 +15813,26 @@ int main() {
               if (this.portTable && typeof this.portTable.closeServer === 'function') {
                 this.portTable.closeServer(port);
               }
-              if (this.shell && this.shell.portTable && typeof this.shell.portTable.unregister === 'function') {
+              if (
+                this.shell &&
+                this.shell.portTable &&
+                typeof this.shell.portTable.unregister === 'function'
+              ) {
                 this.shell.portTable.unregister(port);
               }
-              this.activePorts = (this.activePorts || []).filter(p => Number(typeof p === 'object' ? p.port : p) !== port);
+              this.activePorts = (this.activePorts || []).filter(
+                (p) => Number(typeof p === 'object' ? p.port : p) !== port
+              );
               this._renderDrawerBody();
             }
           } else if (action === 'http-send') {
             this._sendHttpClientRequest();
           } else if (action === 'http-tab') {
-            const nextTab = actionBtn.dataset.tab || actionBtn.dataset.clHttpTab || actionBtn.dataset.httpTab || 'preview';
+            const nextTab =
+              actionBtn.dataset.tab ||
+              actionBtn.dataset.clHttpTab ||
+              actionBtn.dataset.httpTab ||
+              'preview';
             this.httpActiveTab = nextTab;
             if (this.httpClientState) {
               this.httpClientState.activeResponseTab = nextTab;
@@ -13637,22 +15859,48 @@ int main() {
               this.networkFilter.selectedTraceId = null;
             }
             this._renderDrawerBody();
-          } else if (action === 'chaos-latency' || action === 'chaos-error' || action === 'chaos-crash' || action === 'chaos-heal') {
+          } else if (
+            action === 'chaos-latency' ||
+            action === 'chaos-error' ||
+            action === 'chaos-crash' ||
+            action === 'chaos-heal'
+          ) {
             const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
             if (port && this.portTable && typeof this.portTable.setChaosRule === 'function') {
-              const cur = (typeof this.portTable.getChaosRule === 'function' ? this.portTable.getChaosRule(port) : null) || {};
+              const cur =
+                (typeof this.portTable.getChaosRule === 'function'
+                  ? this.portTable.getChaosRule(port)
+                  : null) || {};
               if (action === 'chaos-latency') {
                 const nextLat = cur.latencyMs > 0 ? 0 : 200;
-                this.portTable.setChaosRule(port, { latencyMs: nextLat, jitterMs: nextLat ? 40 : 0 });
-                this._showToast(nextLat ? `Injected +200ms latency (±40ms jitter) on :${port}` : `Removed latency injection on :${port}`, 'info');
+                this.portTable.setChaosRule(port, {
+                  latencyMs: nextLat,
+                  jitterMs: nextLat ? 40 : 0
+                });
+                this._showToast(
+                  nextLat
+                    ? `Injected +200ms latency (±40ms jitter) on :${port}`
+                    : `Removed latency injection on :${port}`,
+                  'info'
+                );
               } else if (action === 'chaos-error') {
                 const nextErr = cur.errorRate > 0 ? 0 : 0.25;
                 this.portTable.setChaosRule(port, { errorRate: nextErr, errorStatus: 503 });
-                this._showToast(nextErr ? `Injected 25% HTTP 503 error rate on :${port}` : `Removed HTTP 503 fault injection on :${port}`, nextErr ? 'error' : 'info');
+                this._showToast(
+                  nextErr
+                    ? `Injected 25% HTTP 503 error rate on :${port}`
+                    : `Removed HTTP 503 fault injection on :${port}`,
+                  nextErr ? 'error' : 'info'
+                );
               } else if (action === 'chaos-crash') {
                 const nextCrash = !cur.crashed;
                 this.portTable.setChaosRule(port, { crashed: nextCrash });
-                this._showToast(nextCrash ? `Port :${port} marked CRASHED (ECONNREFUSED)` : `Port :${port} recovered`, nextCrash ? 'error' : 'info');
+                this._showToast(
+                  nextCrash
+                    ? `Port :${port} marked CRASHED (ECONNREFUSED)`
+                    : `Port :${port} recovered`,
+                  nextCrash ? 'error' : 'info'
+                );
               } else if (action === 'chaos-heal') {
                 this.portTable.clearChaosRules(port);
                 this._showToast(`Port :${port} healed (all fault rules cleared)`, 'info');
@@ -13664,15 +15912,21 @@ int main() {
             const targetUrl = `http://127.0.0.1:${targetPort}/`;
             if (this.shell && typeof this.shell.execute === 'function') {
               this._showToast(`Running load test: hey -n 50 -c 10 ${targetUrl}`, 'info');
-              this.shell.execute(`hey -n 50 -c 10 ${targetUrl}`, {}).then((res) => {
-                if (res && res.stdout) {
-                  this._pushTerminalLog({ type: 'system', text: `\n$ hey -n 50 -c 10 ${targetUrl}` });
-                  this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
-                }
-                this._renderDrawerBody();
-              }).catch((err) => {
-                this.logger.debug('Quick load test failed.', err);
-              });
+              this.shell
+                .execute(`hey -n 50 -c 10 ${targetUrl}`, {})
+                .then((res) => {
+                  if (res && res.stdout) {
+                    this._pushTerminalLog({
+                      type: 'system',
+                      text: `\n$ hey -n 50 -c 10 ${targetUrl}`
+                    });
+                    this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
+                  }
+                  this._renderDrawerBody();
+                })
+                .catch((err) => {
+                  this.logger.debug('Quick load test failed.', err);
+                });
             }
           } else if (action === 'open-large-file-anyway') {
             const targetFile = actionBtn.dataset.clFile || this.activeFile;
@@ -13694,10 +15948,11 @@ int main() {
         }
       });
 
-      onContainer('change', e => {
-        const previewPortSelect = e.target && typeof e.target.closest === 'function'
-          ? e.target.closest('[data-cl-action="preview-port-change"]')
-          : null;
+      onContainer('change', (e) => {
+        const previewPortSelect =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-cl-action="preview-port-change"]')
+            : null;
         if (previewPortSelect) {
           this._openWebPreview(Number(previewPortSelect.value));
           return;
@@ -13710,7 +15965,11 @@ int main() {
             taskItem.classList.toggle('codelab-task-item--checked', isChecked);
           }
 
-          if (this.activeFile && this.activeFile.endsWith('.md') && checkbox.closest('#cl-md-preview')) {
+          if (
+            this.activeFile &&
+            this.activeFile.endsWith('.md') &&
+            checkbox.closest('#cl-md-preview')
+          ) {
             const taskIdx = Number(checkbox.dataset.clTaskIdx);
             if (!Number.isNaN(taskIdx)) {
               this._toggleMarkdownTask(this.activeFile, taskIdx, isChecked);
@@ -13744,7 +16003,7 @@ int main() {
       if (!this.container) return;
       const slot = this.container.querySelector('#cl-topbar-menu-slot');
       if (!slot) return;
-      slot.querySelectorAll('.codelab-topbar-submenu.open').forEach(sm => {
+      slot.querySelectorAll('.codelab-topbar-submenu.open').forEach((sm) => {
         if (sm !== exceptSubMenu) {
           sm.classList.remove('open');
           const wrap = sm.closest('.codelab-topbar-menu__has-sub');
@@ -13817,11 +16076,16 @@ int main() {
         (typeof preferredEl.isConnected !== 'boolean' || preferredEl.isConnected) &&
         typeof this.container.contains === 'function' &&
         this.container.contains(preferredEl) &&
-        (!preferredEl.closest || !preferredEl.closest('#cl-modal-slot, #cl-context-menu-slot, #cl-topbar-menu-slot'))
+        (!preferredEl.closest ||
+          !preferredEl.closest('#cl-modal-slot, #cl-context-menu-slot, #cl-topbar-menu-slot'))
       ) {
         try {
           preferredEl.focus();
-          if (typeof document !== 'undefined' && document.activeElement && this.container.contains(document.activeElement)) {
+          if (
+            typeof document !== 'undefined' &&
+            document.activeElement &&
+            this.container.contains(document.activeElement)
+          ) {
             return;
           }
         } catch (err) {
@@ -13829,7 +16093,9 @@ int main() {
         }
       }
       if (this.activeTab === '__settings__') {
-        const settingsInput = this.container.querySelector('#cl-settings-host input, #cl-settings-host select, #cl-settings-host button');
+        const settingsInput = this.container.querySelector(
+          '#cl-settings-host input, #cl-settings-host select, #cl-settings-host button'
+        );
         if (settingsInput && typeof settingsInput.focus === 'function') {
           try {
             settingsInput.focus({ preventScroll: true });
@@ -13846,7 +16112,11 @@ int main() {
         if (monacoHost && (!monacoHost.style || monacoHost.style.display !== 'none')) {
           try {
             this.editor.focus();
-            if (typeof document !== 'undefined' && document.activeElement && this.container.contains(document.activeElement)) {
+            if (
+              typeof document !== 'undefined' &&
+              document.activeElement &&
+              this.container.contains(document.activeElement)
+            ) {
               return;
             }
           } catch (err) {
@@ -13856,7 +16126,13 @@ int main() {
       }
       const fbWrap = this.container.querySelector('#cl-fallback-wrap');
       const fb = this.container.querySelector('#cl-fallback-editor');
-      if (fb && fbWrap && fbWrap.style && fbWrap.style.display !== 'none' && typeof fb.focus === 'function') {
+      if (
+        fb &&
+        fbWrap &&
+        fbWrap.style &&
+        fbWrap.style.display !== 'none' &&
+        typeof fb.focus === 'function'
+      ) {
         fb.focus();
         return;
       }
@@ -13868,8 +16144,10 @@ int main() {
           return;
         }
       }
-      const fallbackTarget = this.container.querySelector('#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active') ||
-        this.container.querySelector('#cl-app-menu-btn, .codelab-activitybar__btn');
+      const fallbackTarget =
+        this.container.querySelector(
+          '#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active'
+        ) || this.container.querySelector('#cl-app-menu-btn, .codelab-activitybar__btn');
       if (fallbackTarget && typeof fallbackTarget.focus === 'function') {
         fallbackTarget.focus();
         return;
@@ -13887,7 +16165,14 @@ int main() {
       if (!slot) return;
       if (typeof document !== 'undefined') {
         const ae = document.activeElement;
-        if (ae && ae !== document.body && ae !== document.documentElement && typeof this.container.contains === 'function' && this.container.contains(ae) && (!ae.closest || !ae.closest('#cl-context-menu-slot'))) {
+        if (
+          ae &&
+          ae !== document.body &&
+          ae !== document.documentElement &&
+          typeof this.container.contains === 'function' &&
+          this.container.contains(ae) &&
+          (!ae.closest || !ae.closest('#cl-context-menu-slot'))
+        ) {
           this._contextMenuReturnFocusEl = ae;
         }
       }
@@ -13895,17 +16180,19 @@ int main() {
       const safeY = Math.max(8, Number(y) || 80);
       this._contextMenuItems = items;
 
-      const itemsHtml = items.map(item => {
-        if (item.divider) {
-          return '<div class="codelab-context-menu__divider" role="separator"></div>';
-        }
-        return `
+      const itemsHtml = items
+        .map((item) => {
+          if (item.divider) {
+            return '<div class="codelab-context-menu__divider" role="separator"></div>';
+          }
+          return `
           <button type="button" class="codelab-context-menu__item ${item.danger ? 'is-danger' : ''}" role="menuitem" data-ctx-action="${escapeHtml(item.action || '')}"${item.ctx ? ` data-cl-ctx="${escapeHtml(item.ctx)}"` : ''} data-ctx-target="${escapeHtml(item.target || '')}">
             <span class="codelab-context-menu__label">${escapeHtml(item.label || '')}</span>
             ${item.shortcut ? `<span class="codelab-context-menu__kbd">${escapeHtml(item.shortcut)}</span>` : ''}
           </button>
         `;
-      }).join('');
+        })
+        .join('');
 
       slot.innerHTML = `
         <div class="codelab-context-menu" role="menu" aria-label="Context Menu" style="left:${safeX}px;top:${safeY}px;">
@@ -13936,59 +16223,266 @@ int main() {
     // ── VS Code Command Palette & Quick Open ────────────────────────────────
     _getPaletteCommands() {
       const builtin = [
-        { id: 'run-code', label: 'CodeLab: Run Code (Entry or Active File)', shortcut: '⌘↵', action: () => this.runCode() },
-        { id: 'run-active', label: 'CodeLab: Run Active File', shortcut: '⇧⌘↵', action: () => this.runActiveFile() },
-        { id: 'run-demo', label: 'CodeLab: Run Demo Script', shortcut: '⇧⌘↵', action: () => this.runDemo() },
-        { id: 'run-tests', label: 'CodeLab: Run Unit Tests', shortcut: '⌘↵', action: () => this.runTests() },
-        { id: 'verify-step', label: 'CodeLab: Verify Current Guided Step', shortcut: '⌘↵', action: () => this.verifyCurrentStep() },
-        { id: 'sql-run', label: 'SQL: Run Query', shortcut: '⌘↵', action: () => this.runSql('run') },
-        { id: 'sql-explain', label: 'SQL: Explain Query Plan', action: () => this.runSql('explain') },
-        { id: 'format-document', label: 'Editor: Format Document', shortcut: '⇧⌥F', action: () => this.formatActiveDocument() },
-        { id: 'open-settings', label: 'Preferences: Open Settings (UI)', shortcut: '⌘,', action: () => this.openSettings() },
-        { id: 'open-settings-json', label: 'Preferences: Open Workspace Settings (.codelab/settings.json)', action: () => this.openWorkspaceSettingsJson() },
-        { id: 'theme-dark', label: 'Preferences: Color Theme — Dark', action: () => this.setTheme('dark') },
-        { id: 'theme-light', label: 'Preferences: Color Theme — Light', action: () => this.setTheme('light') },
-        { id: 'theme-hc', label: 'Preferences: Color Theme — High Contrast', action: () => this.setTheme('high-contrast') },
-        { id: 'open-observability', label: 'Developer: Open Observability & Services Inspector', action: () => this.switchDrawerTab('observability') },
-        { id: 'share-snapshot', label: 'CodeLab: Share Snapshot Link (#codelab=...)', action: () => this.shareSnapshot() },
-        { id: 'open-stdin', label: 'View: Open Stdin / Custom Input Panel', action: () => this.switchDrawerTab('stdin') },
-        { id: 'view-problems-tab', label: 'View: Focus Problems Drawer Tab', action: () => this.switchDrawerTab('problems') },
-        { id: 'compare-solution', label: 'CodeLab: Compare Active File with Reference Solution (Diff)', action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution') },
-        { id: 'compare-starter', label: 'CodeLab: Compare Active File with Starter Template (Diff)', action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter') },
-        { id: 'apply-solution', label: 'CodeLab: Apply Reference Solution to Active File', action: () => this.applyReferenceSolution() },
-        { id: 'new-file', label: 'File: New File...', action: () => this.startInlineCreate('file', '') },
-        { id: 'new-folder', label: 'File: New Folder...', action: () => this.startInlineCreate('folder', '') },
-        { id: 'rename-active', label: 'File: Rename Active File...', shortcut: 'F2', action: () => { if (this.activeFile) this.startInlineRename('file', this.activeFile); } },
-        { id: 'delete-active', label: 'File: Delete Active File', action: () => { if (this.activeFile) this._confirmDeletePath('file', this.activeFile); } },
-        { id: 'new-blank-workspace', label: 'File: New Blank Workspace...', action: () => this.openBlankWorkspace() },
-        { id: 'open-recent-workspace', label: 'File: Open Recent Workspace...', action: () => this.showOpenRecentWorkspaceModal() },
-        { id: 'export-workspace', label: 'Workspace: Export Workspace as JSON', action: () => this.exportWorkspace({ download: true }) },
-        { id: 'export-workspace-zip', label: 'Workspace: Export Project as ZIP Archive', action: () => this.exportProjectZip({ download: true }) },
-        { id: 'reset-workspace', label: 'Workspace: Reset Workspace to Clean State', action: () => this.resetLab({ ui: true }) },
-        ...(this.linux ? [{ id: 'linux-reset', label: 'Linux: Reset Machine', action: () => { this.resetLinuxMachine(); } }] : []),
-        { id: 'switch-lang', label: 'Language: Switch JavaScript / TypeScript / C++ / Python / SQL / Shell', action: () => {
-          const order = ['js', 'ts'];
-          if (this.enabledLanguages && this.enabledLanguages.has('cpp')) order.push('cpp');
-          if (this.enabledLanguages && this.enabledLanguages.has('py')) order.push('py');
-          if (this.enabledLanguages && this.enabledLanguages.has('sql')) order.push('sql');
-          if (this.enabledLanguages && this.enabledLanguages.has('sh')) order.push('sh');
-          const next = order[(order.indexOf(this.lang) + 1) % order.length] || 'js';
-          this.setLanguage(next);
-        } },
-        { id: 'switch-mode', label: 'Mode: Switch Guided / Sandbox Mode', action: () => this.setMode(this.mode === 'guided' ? 'sandbox' : 'guided') },
-        { id: 'toggle-sidebar', label: 'View: Toggle Primary Side Bar Visibility', shortcut: '⌘B', action: () => this.toggleSidebar() },
-        { id: 'toggle-guide', label: 'View: Toggle Guide Sidebar', action: () => this.toggleGuide() },
-        { id: 'toggle-drawer', label: 'View: Toggle Panel Visibility', shortcut: '⌘J', action: () => this.togglePanel() },
-        { id: 'toggle-terminal', label: 'View: Toggle Terminal', shortcut: '⌃`', action: () => this.toggleTerminal() },
-        { id: 'toggle-zen-mode', label: 'View: Toggle Zen Mode', action: () => this.toggleZenMode() },
-        { id: 'toggle-fullscreen', label: 'View: Toggle Fullscreen Workbench', action: () => this.toggleFullscreen() },
-        { id: 'search-workspace', label: 'Search: Find & Replace Across Files...', shortcut: '⇧⌘F', action: () => this.openSearchView() },
-        { id: 'open-scm', label: 'Git: Source Control (Status, Stage & Commit)...', shortcut: '⌃⇧G', action: () => this.openScmView() },
-        { id: 'open-problems', label: 'View: Show Problems & Diagnostics...', shortcut: '⇧⌘M', action: () => this.openProblemsPanel() },
-        { id: 'next-problem', label: 'Go: Next Problem (Error, Warning, Info)', shortcut: 'F8', action: () => this.goToNextProblem(false) },
-        { id: 'prev-problem', label: 'Go: Previous Problem (Error, Warning, Info)', shortcut: '⇧F8', action: () => this.goToNextProblem(true) },
-        { id: 'open-packages', label: 'Packages: Manage NPM Dependencies & Runtime', action: () => this.showPackagesModal() },
-        { id: 'git-clone', label: 'Git: Clone Public GitHub Repository...', action: () => this.openCloneDialog() }
+        {
+          id: 'run-code',
+          label: 'CodeLab: Run Code (Entry or Active File)',
+          shortcut: '⌘↵',
+          action: () => this.runCode()
+        },
+        {
+          id: 'run-active',
+          label: 'CodeLab: Run Active File',
+          shortcut: '⇧⌘↵',
+          action: () => this.runActiveFile()
+        },
+        {
+          id: 'run-demo',
+          label: 'CodeLab: Run Demo Script',
+          shortcut: '⇧⌘↵',
+          action: () => this.runDemo()
+        },
+        {
+          id: 'run-tests',
+          label: 'CodeLab: Run Unit Tests',
+          shortcut: '⌘↵',
+          action: () => this.runTests()
+        },
+        {
+          id: 'verify-step',
+          label: 'CodeLab: Verify Current Guided Step',
+          shortcut: '⌘↵',
+          action: () => this.verifyCurrentStep()
+        },
+        {
+          id: 'sql-run',
+          label: 'SQL: Run Query',
+          shortcut: '⌘↵',
+          action: () => this.runSql('run')
+        },
+        {
+          id: 'sql-explain',
+          label: 'SQL: Explain Query Plan',
+          action: () => this.runSql('explain')
+        },
+        {
+          id: 'format-document',
+          label: 'Editor: Format Document',
+          shortcut: '⇧⌥F',
+          action: () => this.formatActiveDocument()
+        },
+        {
+          id: 'open-settings',
+          label: 'Preferences: Open Settings (UI)',
+          shortcut: '⌘,',
+          action: () => this.openSettings()
+        },
+        {
+          id: 'open-settings-json',
+          label: 'Preferences: Open Workspace Settings (.codelab/settings.json)',
+          action: () => this.openWorkspaceSettingsJson()
+        },
+        {
+          id: 'theme-dark',
+          label: 'Preferences: Color Theme — Dark',
+          action: () => this.setTheme('dark')
+        },
+        {
+          id: 'theme-light',
+          label: 'Preferences: Color Theme — Light',
+          action: () => this.setTheme('light')
+        },
+        {
+          id: 'theme-hc',
+          label: 'Preferences: Color Theme — High Contrast',
+          action: () => this.setTheme('high-contrast')
+        },
+        {
+          id: 'open-observability',
+          label: 'Developer: Open Observability & Services Inspector',
+          action: () => this.switchDrawerTab('observability')
+        },
+        {
+          id: 'share-snapshot',
+          label: 'CodeLab: Share Snapshot Link (#codelab=...)',
+          action: () => this.shareSnapshot()
+        },
+        {
+          id: 'open-stdin',
+          label: 'View: Open Stdin / Custom Input Panel',
+          action: () => this.switchDrawerTab('stdin')
+        },
+        {
+          id: 'view-problems-tab',
+          label: 'View: Focus Problems Drawer Tab',
+          action: () => this.switchDrawerTab('problems')
+        },
+        {
+          id: 'compare-solution',
+          label: 'CodeLab: Compare Active File with Reference Solution (Diff)',
+          action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution')
+        },
+        {
+          id: 'compare-starter',
+          label: 'CodeLab: Compare Active File with Starter Template (Diff)',
+          action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter')
+        },
+        {
+          id: 'apply-solution',
+          label: 'CodeLab: Apply Reference Solution to Active File',
+          action: () => this.applyReferenceSolution()
+        },
+        {
+          id: 'new-file',
+          label: 'File: New File...',
+          action: () => this.startInlineCreate('file', '')
+        },
+        {
+          id: 'new-folder',
+          label: 'File: New Folder...',
+          action: () => this.startInlineCreate('folder', '')
+        },
+        {
+          id: 'rename-active',
+          label: 'File: Rename Active File...',
+          shortcut: 'F2',
+          action: () => {
+            if (this.activeFile) this.startInlineRename('file', this.activeFile);
+          }
+        },
+        {
+          id: 'delete-active',
+          label: 'File: Delete Active File',
+          action: () => {
+            if (this.activeFile) this._confirmDeletePath('file', this.activeFile);
+          }
+        },
+        {
+          id: 'new-blank-workspace',
+          label: 'File: New Blank Workspace...',
+          action: () => this.openBlankWorkspace()
+        },
+        {
+          id: 'open-recent-workspace',
+          label: 'File: Open Recent Workspace...',
+          action: () => this.showOpenRecentWorkspaceModal()
+        },
+        {
+          id: 'export-workspace',
+          label: 'Workspace: Export Workspace as JSON',
+          action: () => this.exportWorkspace({ download: true })
+        },
+        {
+          id: 'export-workspace-zip',
+          label: 'Workspace: Export Project as ZIP Archive',
+          action: () => this.exportProjectZip({ download: true })
+        },
+        {
+          id: 'reset-workspace',
+          label: 'Workspace: Reset Workspace to Clean State',
+          action: () => this.resetLab({ ui: true })
+        },
+        ...(this.linux
+          ? [
+              {
+                id: 'linux-reset',
+                label: 'Linux: Reset Machine',
+                action: () => {
+                  this.resetLinuxMachine();
+                }
+              }
+            ]
+          : []),
+        {
+          id: 'switch-lang',
+          label: 'Language: Switch JavaScript / TypeScript / C++ / Python / SQL / Shell',
+          action: () => {
+            const order = ['js', 'ts'];
+            if (this.enabledLanguages && this.enabledLanguages.has('cpp')) order.push('cpp');
+            if (this.enabledLanguages && this.enabledLanguages.has('py')) order.push('py');
+            if (this.enabledLanguages && this.enabledLanguages.has('sql')) order.push('sql');
+            if (this.enabledLanguages && this.enabledLanguages.has('sh')) order.push('sh');
+            const next = order[(order.indexOf(this.lang) + 1) % order.length] || 'js';
+            this.setLanguage(next);
+          }
+        },
+        {
+          id: 'switch-mode',
+          label: 'Mode: Switch Guided / Sandbox Mode',
+          action: () => this.setMode(this.mode === 'guided' ? 'sandbox' : 'guided')
+        },
+        {
+          id: 'toggle-sidebar',
+          label: 'View: Toggle Primary Side Bar Visibility',
+          shortcut: '⌘B',
+          action: () => this.toggleSidebar()
+        },
+        {
+          id: 'toggle-guide',
+          label: 'View: Toggle Guide Sidebar',
+          action: () => this.toggleGuide()
+        },
+        {
+          id: 'toggle-drawer',
+          label: 'View: Toggle Panel Visibility',
+          shortcut: '⌘J',
+          action: () => this.togglePanel()
+        },
+        {
+          id: 'toggle-terminal',
+          label: 'View: Toggle Terminal',
+          shortcut: '⌃`',
+          action: () => this.toggleTerminal()
+        },
+        {
+          id: 'toggle-zen-mode',
+          label: 'View: Toggle Zen Mode',
+          action: () => this.toggleZenMode()
+        },
+        {
+          id: 'toggle-fullscreen',
+          label: 'View: Toggle Fullscreen Workbench',
+          action: () => this.toggleFullscreen()
+        },
+        {
+          id: 'search-workspace',
+          label: 'Search: Find & Replace Across Files...',
+          shortcut: '⇧⌘F',
+          action: () => this.openSearchView()
+        },
+        {
+          id: 'open-scm',
+          label: 'Git: Source Control (Status, Stage & Commit)...',
+          shortcut: '⌃⇧G',
+          action: () => this.openScmView()
+        },
+        {
+          id: 'open-problems',
+          label: 'View: Show Problems & Diagnostics...',
+          shortcut: '⇧⌘M',
+          action: () => this.openProblemsPanel()
+        },
+        {
+          id: 'next-problem',
+          label: 'Go: Next Problem (Error, Warning, Info)',
+          shortcut: 'F8',
+          action: () => this.goToNextProblem(false)
+        },
+        {
+          id: 'prev-problem',
+          label: 'Go: Previous Problem (Error, Warning, Info)',
+          shortcut: '⇧F8',
+          action: () => this.goToNextProblem(true)
+        },
+        {
+          id: 'open-packages',
+          label: 'Packages: Manage NPM Dependencies & Runtime',
+          action: () => this.showPackagesModal()
+        },
+        {
+          id: 'git-clone',
+          label: 'Git: Clone Public GitHub Repository...',
+          action: () => this.openCloneDialog()
+        }
       ];
 
       if (Array.isArray(this._workspaceTasks)) {
@@ -14022,9 +16516,10 @@ int main() {
         for (const cmd of contributed) {
           if (builtinIds.has(cmd.id)) continue;
           const kbRaw = this.keybindings ? this.keybindings.lookupKeybinding(cmd.id) : undefined;
-          const shortcut = kbRaw && mod && typeof mod.formatShortcutBadge === 'function'
-            ? mod.formatShortcutBadge(kbRaw, true)
-            : (kbRaw || '');
+          const shortcut =
+            kbRaw && mod && typeof mod.formatShortcutBadge === 'function'
+              ? mod.formatShortcutBadge(kbRaw, true)
+              : kbRaw || '';
           builtin.push({
             id: cmd.id,
             label: cmd.category ? `${cmd.category}: ${cmd.title}` : cmd.title,
@@ -14042,7 +16537,9 @@ int main() {
     }
 
     toggleCommandPalette(open, mode = 'commands') {
-      const isOpen = Boolean(this.container && this.container.querySelector('#cl-modal-slot .codelab-palette'));
+      const isOpen = Boolean(
+        this.container && this.container.querySelector('#cl-modal-slot .codelab-palette')
+      );
       if (open === false || (open === undefined && isOpen)) {
         this.closeCommandPalette();
       } else {
@@ -14088,7 +16585,7 @@ int main() {
           this._renderPaletteList(input.value);
         });
 
-        input.addEventListener('keydown', e => {
+        input.addEventListener('keydown', (e) => {
           const items = this._currentPaletteItems || [];
           if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -14099,7 +16596,8 @@ int main() {
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             if (items.length > 0) {
-              this.paletteSelectedIndex = (this.paletteSelectedIndex - 1 + items.length) % items.length;
+              this.paletteSelectedIndex =
+                (this.paletteSelectedIndex - 1 + items.length) % items.length;
               this._renderPaletteList(input.value);
             }
           } else if (e.key === 'Enter') {
@@ -14118,19 +16616,28 @@ int main() {
       const listEl = this.container.querySelector('#cl-palette-list');
       if (!listEl) return;
       const trimmed = String(rawValue || '').trim();
-      const isCommandQuery = trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>'));
+      const isCommandQuery =
+        trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>'));
       const isDocSymbolQuery = !isCommandQuery && trimmed.startsWith('@');
       const isWsSymbolQuery = !isCommandQuery && trimmed.startsWith('#');
       const rawQuery = isCommandQuery
         ? trimmed.replace(/^>\s*/, '')
-        : (isDocSymbolQuery || isWsSymbolQuery ? trimmed.slice(1).trim() : trimmed);
+        : isDocSymbolQuery || isWsSymbolQuery
+          ? trimmed.slice(1).trim()
+          : trimmed;
       const query = rawQuery.toLowerCase();
-      const fuzzyScore = (_wbComponents && (typeof _wbComponents.fuzzyScoreText === 'function' || typeof _wbComponents.scoreFuzzyMatch === 'function'))
-        ? (_wbComponents.fuzzyScoreText || _wbComponents.scoreFuzzyMatch)
-        : null;
-      const fuzzyHl = (_wbComponents && (typeof _wbComponents.renderHighlightedText === 'function' || typeof _wbComponents.highlightFuzzyMatches === 'function'))
-        ? (_wbComponents.renderHighlightedText || _wbComponents.highlightFuzzyMatches)
-        : null;
+      const fuzzyScore =
+        _wbComponents &&
+        (typeof _wbComponents.fuzzyScoreText === 'function' ||
+          typeof _wbComponents.scoreFuzzyMatch === 'function')
+          ? _wbComponents.fuzzyScoreText || _wbComponents.scoreFuzzyMatch
+          : null;
+      const fuzzyHl =
+        _wbComponents &&
+        (typeof _wbComponents.renderHighlightedText === 'function' ||
+          typeof _wbComponents.highlightFuzzyMatches === 'function')
+          ? _wbComponents.renderHighlightedText || _wbComponents.highlightFuzzyMatches
+          : null;
 
       let items = [];
       if (isCommandQuery) {
@@ -14154,14 +16661,20 @@ int main() {
             type: 'command',
             id: c.id,
             label: c.label,
-            labelHtml: fuzzyHl && indices.length > 0 ? fuzzyHl(c.label, indices) : escapeHtml(c.label),
+            labelHtml:
+              fuzzyHl && indices.length > 0 ? fuzzyHl(c.label, indices) : escapeHtml(c.label),
             shortcut: c.shortcut || '',
             action: c.action
           }));
         } else {
           items = cmds
-            .filter(c => !query || c.label.toLowerCase().includes(query) || c.id.toLowerCase().includes(query))
-            .map(c => ({
+            .filter(
+              (c) =>
+                !query ||
+                c.label.toLowerCase().includes(query) ||
+                c.id.toLowerCase().includes(query)
+            )
+            .map((c) => ({
               type: 'command',
               id: c.id,
               label: c.label,
@@ -14171,15 +16684,22 @@ int main() {
             }));
         }
       } else if (isDocSymbolQuery) {
-        const activeTarget = (this.activeFile && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__')
-          ? this.activeFile
-          : this._pickDefaultFile();
-        const symbols = (activeTarget && _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function')
-          ? _wbComponents.extractDocumentSymbols(activeTarget, String(this.files[activeTarget] ?? ''))
-          : [];
+        const activeTarget =
+          this.activeFile && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__'
+            ? this.activeFile
+            : this._pickDefaultFile();
+        const symbols =
+          activeTarget &&
+          _wbComponents &&
+          typeof _wbComponents.extractDocumentSymbols === 'function'
+            ? _wbComponents.extractDocumentSymbols(
+                activeTarget,
+                String(this.files[activeTarget] ?? '')
+              )
+            : [];
         items = symbols
-          .filter(sym => !query || sym.name.toLowerCase().includes(query))
-          .map(sym => ({
+          .filter((sym) => !query || sym.name.toLowerCase().includes(query))
+          .map((sym) => ({
             type: 'symbol',
             id: `${activeTarget}:${sym.line}:${sym.name}`,
             label: `${sym.name} (${sym.kind})`,
@@ -14197,14 +16717,20 @@ int main() {
         if (_wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function') {
           for (const fname of this._orderedFileNames()) {
             if (this._isPathExcluded(fname)) continue;
-            const syms = _wbComponents.extractDocumentSymbols(fname, String(this.files[fname] ?? ''));
+            const syms = _wbComponents.extractDocumentSymbols(
+              fname,
+              String(this.files[fname] ?? '')
+            );
             for (const sym of syms) {
               allSymbols.push({ file: fname, sym });
             }
           }
         }
         items = allSymbols
-          .filter(({ sym, file }) => !query || sym.name.toLowerCase().includes(query) || file.toLowerCase().includes(query))
+          .filter(
+            ({ sym, file }) =>
+              !query || sym.name.toLowerCase().includes(query) || file.toLowerCase().includes(query)
+          )
           .slice(0, 80)
           .map(({ sym, file }) => ({
             type: 'symbol',
@@ -14218,7 +16744,7 @@ int main() {
             }
           }));
       } else {
-        const files = this._orderedFileNames().filter(f => !this._isPathExcluded(f));
+        const files = this._orderedFileNames().filter((f) => !this._isPathExcluded(f));
         const mod = getModular();
         const searchExcl = this.configuration ? this.configuration.get('search.exclude', []) : [];
         const excludePatterns = [
@@ -14229,7 +16755,12 @@ int main() {
           const scored = [];
           for (const f of files) {
             const m = fuzzyScore(rawQuery, f);
-            if (m) scored.push({ file: f, score: m.score + (f === this.activeFile ? 3 : 0), indices: m.indices });
+            if (m)
+              scored.push({
+                file: f,
+                score: m.score + (f === this.activeFile ? 3 : 0),
+                indices: m.indices
+              });
           }
           scored.sort((a, b) => b.score - a.score);
           items = scored.map(({ file: f, indices }) => ({
@@ -14241,18 +16772,18 @@ int main() {
             action: () => this.openFile(f)
           }));
         } else {
-          const ranked = (mod && typeof mod.rankWorkspaceFiles === 'function')
-            ? mod.rankWorkspaceFiles(files, query, excludePatterns)
-            : files.filter(f => !query || f.toLowerCase().includes(query));
-          items = ranked
-            .map(f => ({
-              type: 'file',
-              id: f,
-              label: f,
-              labelHtml: escapeHtml(f),
-              shortcut: f === this.activeFile ? 'Active' : '',
-              action: () => this.openFile(f)
-            }));
+          const ranked =
+            mod && typeof mod.rankWorkspaceFiles === 'function'
+              ? mod.rankWorkspaceFiles(files, query, excludePatterns)
+              : files.filter((f) => !query || f.toLowerCase().includes(query));
+          items = ranked.map((f) => ({
+            type: 'file',
+            id: f,
+            label: f,
+            labelHtml: escapeHtml(f),
+            shortcut: f === this.activeFile ? 'Active' : '',
+            action: () => this.openFile(f)
+          }));
         }
       }
 
@@ -14262,17 +16793,25 @@ int main() {
       }
 
       if (items.length === 0) {
-        const kindLabel = isCommandQuery ? 'commands' : (isDocSymbolQuery || isWsSymbolQuery ? 'symbols' : 'files');
+        const kindLabel = isCommandQuery
+          ? 'commands'
+          : isDocSymbolQuery || isWsSymbolQuery
+            ? 'symbols'
+            : 'files';
         listEl.innerHTML = `<div class="codelab-palette__empty">No matching ${kindLabel} found</div>`;
         return;
       }
 
-      listEl.innerHTML = items.map((item, idx) => `
+      listEl.innerHTML = items
+        .map(
+          (item, idx) => `
         <button type="button" class="codelab-palette__item ${idx === this.paletteSelectedIndex ? 'is-selected' : ''}" role="option" aria-selected="${idx === this.paletteSelectedIndex}" data-palette-idx="${idx}" data-palette-id="${escapeHtml(item.id)}">
           <span class="codelab-palette__item-label">${item.labelHtml || escapeHtml(item.label)}</span>
           ${item.shortcut ? `<span class="codelab-palette__item-kbd">${escapeHtml(item.shortcut)}</span>` : ''}
         </button>
-      `).join('');
+      `
+        )
+        .join('');
     }
 
     _executePaletteSelection(index) {
@@ -14314,7 +16853,12 @@ int main() {
 
       while (i < m && j < n) {
         if (oldLines[i] === newLines[j]) {
-          hunks.push({ type: 'same', text: oldLines[i], oldLine: oldLineNum++, newLine: newLineNum++ });
+          hunks.push({
+            type: 'same',
+            text: oldLines[i],
+            oldLine: oldLineNum++,
+            newLine: newLineNum++
+          });
           i++;
           j++;
         } else if (dp[i + 1][j] >= dp[i][j + 1]) {
@@ -14342,8 +16886,13 @@ int main() {
     showDiffModal(targetFile = null, compareTarget = 'solution') {
       const file = targetFile || this.activeFile || this._pickDefaultFile();
       if (!this._diffManager) {
-        let DiffManagerCls = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
-          (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
+        let DiffManagerCls =
+          (root &&
+            root.CodeLabWorkbenchComponents &&
+            root.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
+          (typeof globalThis !== 'undefined' &&
+            globalThis.CodeLabWorkbenchComponents &&
+            globalThis.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
           null;
         if (!DiffManagerCls && typeof require === 'function') {
           try {
@@ -14357,7 +16906,13 @@ int main() {
           this._diffManager = new DiffManagerCls(this);
         }
       }
-      if (this._diffManager && typeof window !== 'undefined' && window.monaco && window.monaco.editor && typeof window.monaco.editor.createDiffEditor === 'function') {
+      if (
+        this._diffManager &&
+        typeof window !== 'undefined' &&
+        window.monaco &&
+        window.monaco.editor &&
+        typeof window.monaco.editor.createDiffEditor === 'function'
+      ) {
         const ok = this._diffManager.openInlineDiff(file, compareTarget);
         if (ok) return;
       }
@@ -14371,7 +16926,10 @@ int main() {
 
       const file = targetFile || this.activeFile || this._pickDefaultFile();
       const isStarter = compareTarget === 'starter';
-      const baseFiles = this._getBaseFilesForModeAndLang(isStarter ? 'guided' : 'sandbox', this.lang);
+      const baseFiles = this._getBaseFilesForModeAndLang(
+        isStarter ? 'guided' : 'sandbox',
+        this.lang
+      );
       const refCode = baseFiles[file] !== undefined ? baseFiles[file] : '';
       const currentCode = this.files[file] !== undefined ? this.files[file] : '';
 
@@ -14391,10 +16949,16 @@ int main() {
       if (viewMode === 'unified') {
         diffBodyHtml = `
           <div class="codelab-diff-unified">
-            ${diff.hunks.map(h => {
-              const cls = h.type === 'add' ? 'codelab-diff-line--add' : h.type === 'del' ? 'codelab-diff-line--del' : 'codelab-diff-line--same';
-              const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
-              return `
+            ${diff.hunks
+              .map((h) => {
+                const cls =
+                  h.type === 'add'
+                    ? 'codelab-diff-line--add'
+                    : h.type === 'del'
+                      ? 'codelab-diff-line--del'
+                      : 'codelab-diff-line--same';
+                const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
+                return `
                 <div class="codelab-diff-line ${cls}">
                   <span class="codelab-diff-gutter">${h.oldLine || ''}</span>
                   <span class="codelab-diff-gutter">${h.newLine || ''}</span>
@@ -14402,33 +16966,42 @@ int main() {
                   <span class="codelab-diff-code">${escapeHtml(h.text)}</span>
                 </div>
               `;
-            }).join('')}
+              })
+              .join('')}
           </div>
         `;
       } else {
-        const leftRows = diff.hunks.filter(h => h.type !== 'add');
-        const rightRows = diff.hunks.filter(h => h.type !== 'del');
+        const leftRows = diff.hunks.filter((h) => h.type !== 'add');
+        const rightRows = diff.hunks.filter((h) => h.type !== 'del');
         diffBodyHtml = `
           <div class="codelab-diff-split">
             <div class="codelab-diff-pane">
               <div class="codelab-diff-pane__title">${escapeHtml(leftLabel)}</div>
-              ${leftRows.map(h => `
+              ${leftRows
+                .map(
+                  (h) => `
                 <div class="codelab-diff-line ${h.type === 'del' ? 'codelab-diff-line--del' : 'codelab-diff-line--same'}">
                   <span class="codelab-diff-gutter">${h.oldLine || ''}</span>
                   <span class="codelab-diff-prefix">${h.type === 'del' ? '-' : ' '}</span>
                   <span class="codelab-diff-code">${escapeHtml(h.text)}</span>
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
             <div class="codelab-diff-pane">
               <div class="codelab-diff-pane__title">${escapeHtml(rightLabel)}</div>
-              ${rightRows.map(h => `
+              ${rightRows
+                .map(
+                  (h) => `
                 <div class="codelab-diff-line ${h.type === 'add' ? 'codelab-diff-line--add' : 'codelab-diff-line--same'}">
                   <span class="codelab-diff-gutter">${h.newLine || ''}</span>
                   <span class="codelab-diff-prefix">${h.type === 'add' ? '+' : ' '}</span>
                   <span class="codelab-diff-code">${escapeHtml(h.text)}</span>
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
           </div>
         `;
@@ -14481,9 +17054,13 @@ int main() {
       if (!splitterEl || splitterEl._clSplitterBound) return;
       splitterEl._clSplitterBound = true;
 
-      splitterEl.addEventListener('pointerdown', e => {
+      splitterEl.addEventListener('pointerdown', (e) => {
         if (typeof this._activeSplitterCleanup === 'function') {
-          try { this._activeSplitterCleanup(); } catch (_err) { void _err; }
+          try {
+            this._activeSplitterCleanup();
+          } catch (_err) {
+            void _err;
+          }
           this._activeSplitterCleanup = null;
         }
         const shell = this.container ? this.container.querySelector('.codelab') : null;
@@ -14501,23 +17078,30 @@ int main() {
           this.logger.debug('setPointerCapture failed.', err);
         }
 
-        const moveTarget = (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
-          ? window
-          : (typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : splitterEl);
+        const moveTarget =
+          typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+            ? window
+            : typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+              ? document
+              : splitterEl;
         let ended = false;
 
-        const handleMove = ev => {
+        const handleMove = (ev) => {
           if (ended) return;
           onMove(ev, shell);
         };
 
-        const cleanup = ev => {
+        const cleanup = (ev) => {
           if (ended) return;
           ended = true;
           splitterEl.classList.remove('is-dragging');
           if (resizeClass) shell.classList.remove(resizeClass);
           try {
-            if (ev && ev.pointerId !== undefined && typeof splitterEl.releasePointerCapture === 'function') {
+            if (
+              ev &&
+              ev.pointerId !== undefined &&
+              typeof splitterEl.releasePointerCapture === 'function'
+            ) {
               splitterEl.releasePointerCapture(ev.pointerId);
             }
           } catch (err) {
@@ -14638,7 +17222,8 @@ int main() {
       const fSplitter = this.container.querySelector('#cl-splitter-files');
       const applyExplorerWidth = (w, curShell) => {
         this.explorerWidth = Math.round(w);
-        if (curShell) this._setShellCssVar(curShell, '--cl-explorer-width', `${this.explorerWidth}px`);
+        if (curShell)
+          this._setShellCssVar(curShell, '--cl-explorer-width', `${this.explorerWidth}px`);
         if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
       };
       if (fSplitter && !fSplitter._clDblBound) {
@@ -14655,9 +17240,12 @@ int main() {
           const bodyEl = this.container.querySelector('.codelab-body');
           const sidebarEl = this.container.querySelector('#cl-sidebar, .codelab-sidebar');
           const bodyRect = (bodyEl || curShell).getBoundingClientRect();
-          const sbRect = sidebarEl && this.sidebarVisible ? sidebarEl.getBoundingClientRect() : bodyRect;
+          const sbRect =
+            sidebarEl && this.sidebarVisible ? sidebarEl.getBoundingClientRect() : bodyRect;
           const isRight = curShell.classList.contains('sidebar-right');
-          const rawW = isRight ? (bodyRect.right - 48 - ev.clientX) : (ev.clientX - (this.sidebarVisible ? sbRect.left : bodyRect.left + 48));
+          const rawW = isRight
+            ? bodyRect.right - 48 - ev.clientX
+            : ev.clientX - (this.sidebarVisible ? sbRect.left : bodyRect.left + 48);
           if (rawW < 72) {
             if (this.sidebarVisible) {
               this.setSidebarVisible(false);
@@ -14713,7 +17301,9 @@ int main() {
       if (stepChanged && this.linux && this.lang === 'sh') {
         const setupStep = this.steps[idx];
         this._linuxSetupDoneFor = setupStep ? setupStep.id : null;
-        this._runLinuxStepSetup(setupStep).catch((err) => this.logger.debug('linux step setup failed', err));
+        this._runLinuxStepSetup(setupStep).catch((err) =>
+          this.logger.debug('linux step setup failed', err)
+        );
       }
       this.guideTab = 'steps';
       this._saveState();
@@ -14724,7 +17314,9 @@ int main() {
         const step = this.steps[idx];
         if (step) {
           const rawTarget = step.targetFile || this._pickDefaultFile();
-          const targetFile = rawTarget ? this._resolveStepTargetFile(rawTarget) : this._pickDefaultFile();
+          const targetFile = rawTarget
+            ? this._resolveStepTargetFile(rawTarget)
+            : this._pickDefaultFile();
           this.openFile(targetFile, step.targetSymbol || `TODO (Step ${idx + 1})`);
         }
       }
@@ -14757,10 +17349,7 @@ int main() {
       if (symbolToFind && this.editor && this.monaco) {
         const model = this.editor.getModel();
         if (model) {
-          const candidates = [
-            `TODO (Step ${this.activeStepIndex + 1})`,
-            symbolToFind
-          ];
+          const candidates = [`TODO (Step ${this.activeStepIndex + 1})`, symbolToFind];
           const firstPart = symbolToFind.split('/')[0].trim();
           if (firstPart && firstPart !== symbolToFind) candidates.push(firstPart);
           if (firstPart.includes('.')) candidates.push(firstPart.split('.').pop().trim());
@@ -14770,7 +17359,10 @@ int main() {
             if (matches && matches.length > 0) {
               const range = matches[0].range;
               this.editor.revealLineInCenter(range.startLineNumber);
-              this.editor.setPosition({ lineNumber: range.startLineNumber, column: range.startColumn });
+              this.editor.setPosition({
+                lineNumber: range.startLineNumber,
+                column: range.startColumn
+              });
               this._stepDecorations = this.editor.deltaDecorations(this._stepDecorations || [], [
                 {
                   range: new this.monaco.Range(range.startLineNumber, 1, range.startLineNumber, 1),
@@ -14816,13 +17408,19 @@ int main() {
           }
         }
         for (const baseKey of Object.keys(prevBase)) {
-          if (!Object.prototype.hasOwnProperty.call(prevFiles, baseKey) && merged[baseKey] === prevBase[baseKey]) {
+          if (
+            !Object.prototype.hasOwnProperty.call(prevFiles, baseKey) &&
+            merged[baseKey] === prevBase[baseKey]
+          ) {
             delete merged[baseKey];
           }
         }
       } else {
         for (const [fPath, fContent] of Object.entries(prevFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(prevBase, fPath) && merged[fPath] === undefined) {
+          if (
+            !Object.prototype.hasOwnProperty.call(prevBase, fPath) &&
+            merged[fPath] === undefined
+          ) {
             merged[fPath] = fContent;
           }
         }
@@ -14841,18 +17439,29 @@ int main() {
         }
       }
       const ordered = this._orderedFileNames();
-      const preservedTabs = prevTabs.filter(t => this.files[t] !== undefined);
-      this.openTabs = ordered.length === 0 ? [] : (ordered.length > 8 ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean) : (preservedTabs.length > 0 ? Array.from(new Set([...preservedTabs, ...ordered])) : ordered));
-      this.activeFile = (!this.hasGuidedLab && prevActive && this.files[prevActive] !== undefined)
-        ? prevActive
-        : (this._pickDefaultFile() || (this.openTabs[0] || null));
-      this.activeTab = this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : this.activeFile;
+      const preservedTabs = prevTabs.filter((t) => this.files[t] !== undefined);
+      this.openTabs =
+        ordered.length === 0
+          ? []
+          : ordered.length > 8
+            ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean)
+            : preservedTabs.length > 0
+              ? Array.from(new Set([...preservedTabs, ...ordered]))
+              : ordered;
+      this.activeFile =
+        !this.hasGuidedLab && prevActive && this.files[prevActive] !== undefined
+          ? prevActive
+          : this._pickDefaultFile() || this.openTabs[0] || null;
+      this.activeTab =
+        this.settingsTabOpen && this.activeTab === '__settings__'
+          ? '__settings__'
+          : this.activeFile;
       this._saveState({ flushSnapshotOnly: true });
       this._syncFilesToShellVfs({ pruneExtraneous: true, keepGitDir: true });
       this._syncDotCodelabConfig({ isInitialMount: false });
       this._lintAllWorkspaceFiles();
 
-      this.container.querySelectorAll('[data-cl-mode]').forEach(btn => {
+      this.container.querySelectorAll('[data-cl-mode]').forEach((btn) => {
         const isActive = btn.dataset.clMode === this.mode;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
@@ -14881,7 +17490,8 @@ int main() {
 
       const shell = this.container.querySelector('.codelab');
       if (shell) {
-        const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
+        const isGuideCollapsed =
+          !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
         shell.classList.toggle('guide-collapsed', isGuideCollapsed);
         const toggleBtn = this.container.querySelector('#cl-toggle-guide-btn');
         if (toggleBtn) {
@@ -14911,7 +17521,15 @@ int main() {
     }
 
     setLanguage(newLang) {
-      if (newLang !== 'js' && newLang !== 'ts' && newLang !== 'cpp' && newLang !== 'py' && newLang !== 'sql' && newLang !== 'sh') return;
+      if (
+        newLang !== 'js' &&
+        newLang !== 'ts' &&
+        newLang !== 'cpp' &&
+        newLang !== 'py' &&
+        newLang !== 'sql' &&
+        newLang !== 'sh'
+      )
+        return;
       if (this.lang === newLang) return;
       const prevLang = this.lang;
       const prevFiles = { ...(this.files || {}) };
@@ -14927,7 +17545,9 @@ int main() {
         this.contextKeys.setContext('editorLangId', this.lang);
       }
       if (this.plugins && typeof this.plugins.fireActivationEvent === 'function') {
-        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
+        this.plugins
+          .fireActivationEvent(`onLanguage:${this.lang}`)
+          .catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
       }
       const computed = this._computeInitialFiles();
       const merged = { ...computed };
@@ -14940,7 +17560,8 @@ int main() {
       } else {
         for (const [fPath, fContent] of Object.entries(prevFiles)) {
           const wasCustom = !Object.prototype.hasOwnProperty.call(prevBase, fPath);
-          const wasModified = Object.prototype.hasOwnProperty.call(prevBase, fPath) && prevBase[fPath] !== fContent;
+          const wasModified =
+            Object.prototype.hasOwnProperty.call(prevBase, fPath) && prevBase[fPath] !== fContent;
           if ((wasCustom || wasModified) && merged[fPath] === undefined) {
             merged[fPath] = fContent;
           }
@@ -14960,7 +17581,7 @@ int main() {
         }
       }
       const defaultNext = this._pickDefaultFile();
-      const validPrevTabs = prevTabs.filter(t => this.files[t] !== undefined);
+      const validPrevTabs = prevTabs.filter((t) => this.files[t] !== undefined);
       if (Object.keys(this.files).length === 0) {
         this.openTabs = [];
         this.activeFile = null;
@@ -14971,15 +17592,20 @@ int main() {
         }
         if (nextTabs.length === 0) {
           const ordered = this._orderedFileNames();
-          this.openTabs = ordered.length > 8 ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean) : ordered;
+          this.openTabs =
+            ordered.length > 8 ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean) : ordered;
         } else {
           this.openTabs = nextTabs;
         }
-        this.activeFile = (this._isBlankBase && prevActive && this.files[prevActive] !== undefined)
-          ? prevActive
-          : (defaultNext || this.openTabs[0] || null);
+        this.activeFile =
+          this._isBlankBase && prevActive && this.files[prevActive] !== undefined
+            ? prevActive
+            : defaultNext || this.openTabs[0] || null;
       }
-      this.activeTab = this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : this.activeFile;
+      this.activeTab =
+        this.settingsTabOpen && this.activeTab === '__settings__'
+          ? '__settings__'
+          : this.activeFile;
       if (this.lang === 'sql') {
         this.drawerTab = 'sql-results';
       }
@@ -14994,7 +17620,7 @@ int main() {
         this._refreshLanguageSwitcher();
       }
       this._refreshDrawerTabs();
-      this.container.querySelectorAll('[data-cl-lang]').forEach(btn => {
+      this.container.querySelectorAll('[data-cl-lang]').forEach((btn) => {
         const isActive = btn.dataset.clLang === this.lang;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-pressed', String(isActive));
@@ -15025,16 +17651,26 @@ int main() {
           btn.className = 'codelab-btn codelab-btn--exit-lab codelab-btn--close-ide';
           btn.id = 'cl-close-ide-btn';
           btn.setAttribute('data-cl-action', 'close-lab');
-          btn.title = this.backLabel ? `Exit Lab (${this.backLabel})` : 'Exit Lab / Back to Build Guide';
+          btn.title = this.backLabel
+            ? `Exit Lab (${this.backLabel})`
+            : 'Exit Lab / Back to Build Guide';
           btn.setAttribute('aria-label', 'Exit Lab');
-          btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span class="codelab-btn__label">Exit Lab</span>';
+          btn.innerHTML =
+            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span class="codelab-btn__label">Exit Lab</span>';
           rightBar.appendChild(btn);
         }
       }
       if (mode === 'guided' || mode === 'sandbox') {
         this.setMode(mode);
       }
-      if (lang === 'js' || lang === 'ts' || lang === 'cpp' || lang === 'py' || lang === 'sql' || lang === 'sh') {
+      if (
+        lang === 'js' ||
+        lang === 'ts' ||
+        lang === 'cpp' ||
+        lang === 'py' ||
+        lang === 'sql' ||
+        lang === 'sh'
+      ) {
         this.setLanguage(lang);
       }
       if (typeof stepIndex === 'number' && !Number.isNaN(stepIndex)) {
@@ -15042,7 +17678,8 @@ int main() {
       }
       const shell = this.container.querySelector('.codelab');
       if (shell) {
-        const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
+        const isGuideCollapsed =
+          !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
         shell.classList.toggle('guide-collapsed', isGuideCollapsed);
         const toggleBtn = this.container.querySelector('#cl-toggle-guide-btn');
         if (toggleBtn) {
@@ -15075,9 +17712,20 @@ int main() {
       }
       if (typeof document !== 'undefined') {
         const target = this.container.closest('.build-lab-overlay') || shell;
-        if (this.isFullscreen && !document.fullscreenElement && target && typeof target.requestFullscreen === 'function') {
-          target.requestFullscreen().catch((err) => this.logger.debug('requestFullscreen failed', err));
-        } else if (!this.isFullscreen && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        if (
+          this.isFullscreen &&
+          !document.fullscreenElement &&
+          target &&
+          typeof target.requestFullscreen === 'function'
+        ) {
+          target
+            .requestFullscreen()
+            .catch((err) => this.logger.debug('requestFullscreen failed', err));
+        } else if (
+          !this.isFullscreen &&
+          document.fullscreenElement &&
+          typeof document.exitFullscreen === 'function'
+        ) {
           document.exitFullscreen().catch((err) => this.logger.debug('exitFullscreen failed', err));
         }
       }
@@ -15102,7 +17750,8 @@ int main() {
           skipped++;
           continue;
         }
-        const rawRel = (file.webkitRelativePath && String(file.webkitRelativePath).trim()) || file.name;
+        const rawRel =
+          (file.webkitRelativePath && String(file.webkitRelativePath).trim()) || file.name;
         const cleanRel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
         const fullRel = prefix ? `${prefix}/${cleanRel}` : cleanRel;
         const normalized = this._normalizeWorkspaceRelPath(fullRel);
@@ -15111,7 +17760,8 @@ int main() {
           continue;
         }
         try {
-          const text = typeof file.text === 'function' ? await file.text() : String(file.content ?? '');
+          const text =
+            typeof file.text === 'function' ? await file.text() : String(file.content ?? '');
           this.files[normalized] = text;
           this._vfsWriteFile(normalized, text);
           imported.push(normalized);
@@ -15131,10 +17781,16 @@ int main() {
         this._updateStatusBar();
         if (typeof this._showToast === 'function') {
           const extra = skipped > 0 ? ` (${skipped} skipped)` : '';
-          this._showToast(`Imported ${imported.length} file${imported.length === 1 ? '' : 's'}${extra}`, 'success');
+          this._showToast(
+            `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}${extra}`,
+            'success'
+          );
         }
       } else if (skipped > 0 && typeof this._showToast === 'function') {
-        this._showToast(`Skipped ${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} (> 2 MB).`, 'warning');
+        this._showToast(
+          `Skipped ${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} (> 2 MB).`,
+          'warning'
+        );
       }
       return imported;
     }
@@ -15189,7 +17845,8 @@ int main() {
         this.switchDrawerTab('terminal');
         return;
       }
-      const existingPort = (this.previewState && this.previewState.port) || this._firstListeningPort();
+      const existingPort =
+        (this.previewState && this.previewState.port) || this._firstListeningPort();
       if (existingPort) {
         this._openWebPreview(existingPort);
       } else if (this._hasWebContent()) {
@@ -15201,10 +17858,19 @@ int main() {
 
     _isRealBrowserDom() {
       if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-      if (typeof process !== 'undefined' && process && process.versions && (process.versions.node || process.versions.bun)) {
+      if (
+        typeof process !== 'undefined' &&
+        process &&
+        process.versions &&
+        (process.versions.node || process.versions.bun)
+      ) {
         return false;
       }
-      return Boolean(this.container && typeof this.container.querySelector === 'function' && this.container.querySelector('#cl-modal-slot'));
+      return Boolean(
+        this.container &&
+        typeof this.container.querySelector === 'function' &&
+        this.container.querySelector('#cl-modal-slot')
+      );
     }
 
     _hasModifiedOrCustomFiles() {
@@ -15267,7 +17933,11 @@ int main() {
       if (this._dirtyFiles) this._dirtyFiles.clear();
       if (this._fallbackHistory) this._fallbackHistory.clear();
       if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-        try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }
+        try {
+          this._diagnosticsStore.clear();
+        } catch (_err) {
+          void _err;
+        }
       }
       this._mdPreviewOpen = false;
       this.completedSteps = new Set();
@@ -15282,8 +17952,14 @@ int main() {
         }
       }
       const ordered = this._orderedFileNames();
-      this.openTabs = ordered.length === 0 ? [] : (ordered.length > 8 ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean) : ordered);
-      this.activeFile = ordered.length === 0 ? null : (this._pickDefaultFile() || this.openTabs[0] || null);
+      this.openTabs =
+        ordered.length === 0
+          ? []
+          : ordered.length > 8
+            ? [this._pickPrimaryCloneFile(ordered)].filter(Boolean)
+            : ordered;
+      this.activeFile =
+        ordered.length === 0 ? null : this._pickDefaultFile() || this.openTabs[0] || null;
       this.activeTab = this.activeFile;
       const key = `${this.mode}:${this.lang}`;
       if (this.savedState.customFiles) {
@@ -15299,7 +17975,10 @@ int main() {
       this._lintAllWorkspaceFiles();
       this._syncActiveFileToView();
       this._renderStepPills();
-      this._pushTerminalLog({ type: 'system', text: `↺ Reset workspace files to clean ${this.mode} (${this.lang.toUpperCase()}) state.` });
+      this._pushTerminalLog({
+        type: 'system',
+        text: `↺ Reset workspace files to clean ${this.mode} (${this.lang.toUpperCase()}) state.`
+      });
       this._renderDrawerBody();
       return true;
     }
@@ -15311,20 +17990,35 @@ int main() {
       const rawDetected = this._detectPackages();
       const rawPkgs = Array.isArray(rawDetected)
         ? rawDetected
-        : (rawDetected && Array.isArray(rawDetected.npmPackages) ? rawDetected.npmPackages : []);
-      const pkgs = rawPkgs.map(p => {
+        : rawDetected && Array.isArray(rawDetected.npmPackages)
+          ? rawDetected.npmPackages
+          : [];
+      const pkgs = rawPkgs.map((p) => {
         if (typeof p === 'string') {
           const atIdx = p.lastIndexOf('@');
           if (atIdx > 0) {
             return { name: p.slice(0, atIdx), version: p.slice(atIdx + 1) || 'latest' };
           }
-          return { name: p, version: (rawDetected && rawDetected.pkgJsonDeps && rawDetected.pkgJsonDeps[p]) || 'latest' };
+          return {
+            name: p,
+            version:
+              (rawDetected && rawDetected.pkgJsonDeps && rawDetected.pkgJsonDeps[p]) || 'latest'
+          };
         }
         return p;
       });
       const builtins = [
-        'node:fs', 'node:path', 'node:crypto', 'node:events', 'node:http',
-        'node:net', 'node:stream', 'node:buffer', 'node:util', 'node:test', 'node:assert'
+        'node:fs',
+        'node:path',
+        'node:crypto',
+        'node:events',
+        'node:http',
+        'node:net',
+        'node:stream',
+        'node:buffer',
+        'node:util',
+        'node:test',
+        'node:assert'
       ];
 
       slot.innerHTML = `
@@ -15346,29 +18040,41 @@ int main() {
                 <div class="cl-ui-section-label">
                   External NPM Packages (${pkgs.length})
                 </div>
-                ${pkgs.length === 0 ? `
+                ${
+                  pkgs.length === 0
+                    ? `
                   <div class="cl-ui-card-note">
                     No external npm packages imported yet. Any <code>import ... from 'pkg'</code> or <code>require('pkg')</code> in your code is automatically resolved via <strong>jsDelivr</strong> when you run or test.
                   </div>
-                ` : `
+                `
+                    : `
                   <div class="cl-ui-stack-xs">
-                    ${pkgs.map(p => `
+                    ${pkgs
+                      .map(
+                        (p) => `
                       <div class="cl-ui-pkg-row">
                         <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
                         <span class="cl-ui-pkg-row__meta">${escapeHtml(p.version)} · jsDelivr</span>
                       </div>
-                    `).join('')}
+                    `
+                      )
+                      .join('')}
                   </div>
-                `}
+                `
+                }
               </div>
               <div>
                 <div class="cl-ui-section-label">
                   Built-in Virtual Node.js Modules (Zero-Latency In-Memory VFS)
                 </div>
                 <div class="cl-ui-chip-wrap">
-                  ${builtins.map(b => `
+                  ${builtins
+                    .map(
+                      (b) => `
                     <span class="cl-ui-chip">${b}</span>
-                  `).join('')}
+                  `
+                    )
+                    .join('')}
                 </div>
               </div>
             </div>
@@ -15379,7 +18085,7 @@ int main() {
       const input = slot.querySelector('#cl-pkg-input');
       if (input) {
         input.focus();
-        input.addEventListener('keydown', e => {
+        input.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' && input.value.trim()) {
             if (e.isComposing || e.keyCode === 229) return;
             e.preventDefault();
@@ -15468,17 +18174,19 @@ int main() {
         ev.preventDefault();
         this.closeModal();
       });
-      if (typeof HTMLDialogElement === 'undefined' || !('closedBy' in HTMLDialogElement.prototype)) {
+      if (
+        typeof HTMLDialogElement === 'undefined' ||
+        !('closedBy' in HTMLDialogElement.prototype)
+      ) {
         dlg.addEventListener('click', (ev) => {
           if (!ev || typeof dlg.getBoundingClientRect !== 'function') return;
           const rect = dlg.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return;
-          const clickedInDialog = (
+          const clickedInDialog =
             rect.top <= ev.clientY &&
             ev.clientY <= rect.top + rect.height &&
             rect.left <= ev.clientX &&
-            ev.clientX <= rect.left + rect.width
-          );
+            ev.clientX <= rect.left + rect.width;
           if (!clickedInDialog) {
             this.closeModal();
           }
@@ -15496,14 +18204,25 @@ int main() {
       const onCloseCb = this._onModalClosedCallback || null;
       this._onModalClosedCallback = null;
       if (slot) {
-        const openDlg = typeof slot.querySelector === 'function' ? slot.querySelector('dialog.codelab-dialog[open]') : null;
+        const openDlg =
+          typeof slot.querySelector === 'function'
+            ? slot.querySelector('dialog.codelab-dialog[open]')
+            : null;
         if (openDlg && typeof openDlg.close === 'function') {
-          try { openDlg.close(); } catch (_err) { void _err; }
+          try {
+            openDlg.close();
+          } catch (_err) {
+            void _err;
+          }
         }
         slot.innerHTML = '';
       }
       if (typeof onCloseCb === 'function') {
-        try { onCloseCb(); } catch (_err) { void _err; }
+        try {
+          onCloseCb();
+        } catch (_err) {
+          void _err;
+        }
       }
       if (hadModal && (!opts || opts.restoreFocus !== false)) {
         this._restoreWorkbenchFocus(prior);
@@ -15537,43 +18256,81 @@ int main() {
     async _executeRuntime(execOptions) {
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const configuredTimeoutMs = this.configuration
-        ? Math.max(500, Math.min(120000, Number(this.configuration.get('runtime.timeoutMs', 8000)) || 8000))
+        ? Math.max(
+            500,
+            Math.min(120000, Number(this.configuration.get('runtime.timeoutMs', 8000)) || 8000)
+          )
         : 8000;
       const activeSignal = execOptions.signal || this._activeCommandAbortController?.signal;
       const payload = {
         ...execOptions,
-        timeoutMs: execOptions && execOptions.timeoutMs !== undefined ? execOptions.timeoutMs : configuredTimeoutMs,
+        timeoutMs:
+          execOptions && execOptions.timeoutMs !== undefined
+            ? execOptions.timeoutMs
+            : configuredTimeoutMs,
         instanceId: this.instanceId,
-        stdin: execOptions.stdin !== undefined ? execOptions.stdin : (this.customStdin || ''),
+        stdin: execOptions.stdin !== undefined ? execOptions.stdin : this.customStdin || '',
         cppCompiler: execOptions.cppCompiler || this.cppCompiler,
         onStdout: execOptions.onStdout || ((chunk) => this._appendTerminalStream('stdout', chunk)),
         onStderr: execOptions.onStderr || ((chunk) => this._appendTerminalStream('stderr', chunk)),
-        onRequestStdin: execOptions.onRequestStdin || ((promptText) => this._requestInteractiveTerminalStdin(promptText, activeSignal)),
+        onRequestStdin:
+          execOptions.onRequestStdin ||
+          ((promptText) => this._requestInteractiveTerminalStdin(promptText, activeSignal)),
         signal: activeSignal
       };
       try {
-        const isCppEntry = Boolean(payload && typeof payload.entry === 'string' && /\.(cpp|cc|cxx|wasm)$/i.test(payload.entry));
-        const isPyEntry = Boolean(payload && typeof payload.entry === 'string' && /\.py$/i.test(payload.entry));
-        if (!isCppEntry && !isPyEntry && typeof root.CodeLabRuntime?.preloadNpmPackages === 'function' && payload && payload.files) {
+        const isCppEntry = Boolean(
+          payload &&
+          typeof payload.entry === 'string' &&
+          /\.(cpp|cc|cxx|wasm)$/i.test(payload.entry)
+        );
+        const isPyEntry = Boolean(
+          payload && typeof payload.entry === 'string' && /\.py$/i.test(payload.entry)
+        );
+        if (
+          !isCppEntry &&
+          !isPyEntry &&
+          typeof root.CodeLabRuntime?.preloadNpmPackages === 'function' &&
+          payload &&
+          payload.files
+        ) {
           const rawDetected = this._detectPackages();
           const detectedList = Array.isArray(rawDetected)
             ? rawDetected
-            : (rawDetected && Array.isArray(rawDetected.npmPackages) ? rawDetected.npmPackages : []);
+            : rawDetected && Array.isArray(rawDetected.npmPackages)
+              ? rawDetected.npmPackages
+              : [];
           if (detectedList.length > 0) {
-            this._setRuntimeStatus('fetching', `Fetching ${detectedList.map(d => typeof d === 'string' ? d : d.name).join(', ')}...`);
+            this._setRuntimeStatus(
+              'fetching',
+              `Fetching ${detectedList.map((d) => (typeof d === 'string' ? d : d.name)).join(', ')}...`
+            );
           }
-          const preloaded = await root.CodeLabRuntime.preloadNpmPackages(payload.files, pkgName => {
-            this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
-          });
+          const preloaded = await root.CodeLabRuntime.preloadNpmPackages(
+            payload.files,
+            (pkgName) => {
+              this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
+            }
+          );
           // Hand the fetched module sources to the runtime so the Web Worker
           // (which has an isolated module cache) can resolve them from node_modules.
           if (preloaded && typeof preloaded === 'object' && Object.keys(preloaded).length > 0) {
             payload.packages = Object.assign({}, preloaded, payload.packages || {});
           }
         }
-        this._setRuntimeStatus('running', isCppEntry ? `Compiling & Running ${payload.entry}...` : isPyEntry ? `Running Python 3.12: ${payload.entry}...` : `Running ${payload.entry || payload.mode || 'script'}...`);
+        this._setRuntimeStatus(
+          'running',
+          isCppEntry
+            ? `Compiling & Running ${payload.entry}...`
+            : isPyEntry
+              ? `Running Python 3.12: ${payload.entry}...`
+              : `Running ${payload.entry || payload.mode || 'script'}...`
+        );
         let res;
-        const pyRunner = this.pythonCompiler || (typeof globalThis !== 'undefined' && globalThis.__codelabPythonCompiler) || (typeof root !== 'undefined' && root.__codelabPythonCompiler);
+        const pyRunner =
+          this.pythonCompiler ||
+          (typeof globalThis !== 'undefined' && globalThis.__codelabPythonCompiler) ||
+          (typeof root !== 'undefined' && root.__codelabPythonCompiler);
         if ((isPyEntry || this.lang === 'py') && pyRunner) {
           res = await pyRunner(payload);
         } else if (isPyEntry || this.lang === 'py') {
@@ -15582,11 +18339,15 @@ int main() {
             ok: false,
             exitCode: 1,
             stdout: '',
-            stderr: 'Python WebAssembly toolchain is not registered. Enable pythonExtension from "@innovatorved/code-lab/extensions/python" to run Python files.\n',
+            stderr:
+              'Python WebAssembly toolchain is not registered. Enable pythonExtension from "@innovatorved/code-lab/extensions/python" to run Python files.\n',
             durationMs: 0,
             peakMemoryBytes: 0
           };
-        } else if (isCppEntry && typeof root.CodeLabRuntime?.executeInVirtualRuntime === 'function') {
+        } else if (
+          isCppEntry &&
+          typeof root.CodeLabRuntime?.executeInVirtualRuntime === 'function'
+        ) {
           res = await root.CodeLabRuntime.executeInVirtualRuntime(payload);
         } else if (typeof root.CodeLabRuntime?.executeInWorker === 'function') {
           res = await root.CodeLabRuntime.executeInWorker(payload);
@@ -15595,10 +18356,14 @@ int main() {
         } else {
           throw new Error('CodeLabRuntime is not loaded.');
         }
-        const elapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
-        this.lastRunDurationMs = res && typeof res.durationMs === 'number' ? res.durationMs : elapsed;
+        const elapsed = Math.round(
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+        );
+        this.lastRunDurationMs =
+          res && typeof res.durationMs === 'number' ? res.durationMs : elapsed;
         this.lastDurationMs = this.lastRunDurationMs;
-        this.lastPeakMemoryBytes = res && typeof res.peakMemoryBytes === 'number' ? res.peakMemoryBytes : null;
+        this.lastPeakMemoryBytes =
+          res && typeof res.peakMemoryBytes === 'number' ? res.peakMemoryBytes : null;
         if (res && res.vfsChanges) {
           this._applyWorkerVfsDiffToWorkspace(res.vfsChanges);
         }
@@ -15642,7 +18407,8 @@ int main() {
       }
 
       if (modifiedFiles && typeof modifiedFiles === 'object') {
-        const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
+        const decoder =
+          typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
         for (const [absPath, rawData] of Object.entries(modifiedFiles)) {
           if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
             try {
@@ -15663,9 +18429,10 @@ int main() {
             if (typeof rawData === 'string') {
               textVal = rawData;
             } else if (rawData instanceof Uint8Array || ArrayBuffer.isView(rawData)) {
-              const bytes = rawData instanceof Uint8Array
-                ? rawData
-                : new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+              const bytes =
+                rawData instanceof Uint8Array
+                  ? rawData
+                  : new Uint8Array(rawData.buffer, rawData.byteOffset, rawData.byteLength);
               const probeLen = Math.min(bytes.length, 512);
               for (let i = 0; i < probeLen; i++) {
                 if (bytes[i] === 0) {
@@ -15737,10 +18504,16 @@ int main() {
         return this.runSql('run');
       }
       if (this.lang === 'sh' && this.linux && this.linux.status === 'ready') {
-        const shEntry = (this.activeFile && /\.(sh|bash)$/i.test(this.activeFile))
-          ? this.activeFile
-          : Object.keys(this.files || {}).find(f => /\.(sh|bash)$/i.test(f));
-        if (shEntry && /^[A-Za-z0-9._/-]+$/.test(shEntry) && this._runInLinuxTerminal(`sh ./${shEntry}`)) return null;
+        const shEntry =
+          this.activeFile && /\.(sh|bash)$/i.test(this.activeFile)
+            ? this.activeFile
+            : Object.keys(this.files || {}).find((f) => /\.(sh|bash)$/i.test(f));
+        if (
+          shEntry &&
+          /^[A-Za-z0-9._/-]+$/.test(shEntry) &&
+          this._runInLinuxTerminal(`sh ./${shEntry}`)
+        )
+          return null;
       }
       const entry = this._findEntryFile('demo') || this.activeFile || this._pickDefaultFile();
       if (!entry) {
@@ -15769,17 +18542,24 @@ int main() {
     async runSelectedCode() {
       if (this.isRunning) return null;
       if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
-        const fullSql = (this.activeFile && typeof this.files[this.activeFile] === 'string') ? this.files[this.activeFile] : '';
+        const fullSql =
+          this.activeFile && typeof this.files[this.activeFile] === 'string'
+            ? this.files[this.activeFile]
+            : '';
         const selectedSql = this._sqlWorkbenchEditor ? this._sqlWorkbenchEditor.getSelection() : '';
         return this.runSql('run', {
           sql: fullSql,
           selectedSql,
-          effectiveSql: (selectedSql && selectedSql.trim()) ? selectedSql : fullSql,
+          effectiveSql: selectedSql && selectedSql.trim() ? selectedSql : fullSql,
           dialect: this.sqlDialect
         });
       }
       let selectedText = '';
-      if (this.editor && typeof this.editor.getSelection === 'function' && typeof this.editor.getModel === 'function') {
+      if (
+        this.editor &&
+        typeof this.editor.getSelection === 'function' &&
+        typeof this.editor.getModel === 'function'
+      ) {
         const sel = this.editor.getSelection();
         const model = this.editor.getModel();
         if (sel && model && typeof model.getValueInRange === 'function') {
@@ -15788,8 +18568,15 @@ int main() {
       }
       if (!selectedText && this.container) {
         const fallback = this.container.querySelector('#cl-fallback-editor');
-        if (fallback && typeof fallback.selectionStart === 'number' && typeof fallback.selectionEnd === 'number') {
-          selectedText = String(fallback.value || '').slice(fallback.selectionStart, fallback.selectionEnd);
+        if (
+          fallback &&
+          typeof fallback.selectionStart === 'number' &&
+          typeof fallback.selectionEnd === 'number'
+        ) {
+          selectedText = String(fallback.value || '').slice(
+            fallback.selectionStart,
+            fallback.selectionEnd
+          );
         }
       }
       if (!selectedText && this.activeFile && typeof this.files[this.activeFile] === 'string') {
@@ -15814,8 +18601,14 @@ int main() {
           mode: 'repl',
           replCode: trimmed,
           signal: abortCtrl.signal,
-          onStdout: (c) => { streamedStdout = true; this._appendTerminalStream('stdout', c); },
-          onStderr: (c) => { streamedStderr = true; this._appendTerminalStream('stderr', c); }
+          onStdout: (c) => {
+            streamedStdout = true;
+            this._appendTerminalStream('stdout', c);
+          },
+          onStderr: (c) => {
+            streamedStderr = true;
+            this._appendTerminalStream('stderr', c);
+          }
         });
         this._flushTerminalStream();
         if (!streamedStdout && res && res.stdout) {
@@ -15873,8 +18666,8 @@ int main() {
       const cmdText = isCpp
         ? `\n$ g++ -std=c++20 ${entry} -o a.out && ./a.out`
         : isPy
-        ? `\n$ python3 ${entry}`
-        : `\n$ node ${entry}`;
+          ? `\n$ python3 ${entry}`
+          : `\n$ node ${entry}`;
       this._pushTerminalLog({ type: 'system', text: cmdText });
       this._renderDrawerBody();
 
@@ -15922,13 +18715,20 @@ int main() {
         }
 
         if (this.onRun) {
-          try { this.onRun(res); } catch (err) { this.logger.error('onRun callback threw.', err); }
+          try {
+            this.onRun(res);
+          } catch (err) {
+            this.logger.error('onRun callback threw.', err);
+          }
         }
         this._emitEvent('codelab:run', { labId: this.labId, mode: 'run', entry, result: res });
       } catch (err) {
         this._flushTerminalStream();
         if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
-          this._pushTerminalLog({ type: 'stderr', text: `Execution error: ${formatErrorText(err)}` });
+          this._pushTerminalLog({
+            type: 'stderr',
+            text: `Execution error: ${formatErrorText(err)}`
+          });
         }
       } finally {
         if (this._activeCommandAbortController === abortCtrl) {
@@ -15949,10 +18749,16 @@ int main() {
       }
       const entry = this._findEntryFile('demo') || this._findEntryFile('entry') || this.activeFile;
       if (!entry) {
-        if ((this.files['index.html'] || this.files['public/index.html']) && typeof this.previewApp === 'function') {
+        if (
+          (this.files['index.html'] || this.files['public/index.html']) &&
+          typeof this.previewApp === 'function'
+        ) {
           return this.previewApp();
         }
-        this._pushTerminalLog({ type: 'stderr', text: 'No entry or demo file found in this workspace.' });
+        this._pushTerminalLog({
+          type: 'stderr',
+          text: 'No entry or demo file found in this workspace.'
+        });
         this.drawerTab = 'terminal';
         this._renderDrawerBody();
         return;
@@ -15975,8 +18781,15 @@ int main() {
         if (this.editor && this.editor.getModel()) {
           this.editor.setValue(formatted);
         }
-        if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.setValue === 'function' && /\.sql$/i.test(file)) {
-          if (typeof this._sqlWorkbenchEditor.getValue !== 'function' || this._sqlWorkbenchEditor.getValue() !== formatted) {
+        if (
+          this._sqlWorkbenchEditor &&
+          typeof this._sqlWorkbenchEditor.setValue === 'function' &&
+          /\.sql$/i.test(file)
+        ) {
+          if (
+            typeof this._sqlWorkbenchEditor.getValue !== 'function' ||
+            this._sqlWorkbenchEditor.getValue() !== formatted
+          ) {
             this._sqlWorkbenchEditor.setValue(formatted);
           }
         }
@@ -16010,14 +18823,23 @@ int main() {
         const tabSize = this.configuration ? this.configuration.get('editor.tabSize', 2) : 2;
         const formatted = this._sqlWorkbenchEditor
           ? this._sqlWorkbenchEditor.format()
-          : (sqlPack && typeof sqlPack.formatSql === 'function'
-              ? sqlPack.formatSql(code, { dialect: this.sqlDialect, indent: Number(tabSize) || 2, keywordCase: 'upper' })
-              : code);
+          : sqlPack && typeof sqlPack.formatSql === 'function'
+            ? sqlPack.formatSql(code, {
+                dialect: this.sqlDialect,
+                indent: Number(tabSize) || 2,
+                keywordCase: 'upper'
+              })
+            : code;
         syncFormattedToEditors(formatted);
         return;
       }
 
-      if (file.endsWith('.js') || file.endsWith('.ts') || file.endsWith('.jsx') || file.endsWith('.tsx')) {
+      if (
+        file.endsWith('.js') ||
+        file.endsWith('.ts') ||
+        file.endsWith('.jsx') ||
+        file.endsWith('.tsx')
+      ) {
         if (this.editor && typeof this.editor.getAction === 'function') {
           const action = this.editor.getAction('editor.action.formatDocument');
           if (action && typeof action.run === 'function') {
@@ -16028,11 +18850,24 @@ int main() {
           }
         }
         // Lightweight indentation/trailing-whitespace normalization fallback when Monaco formatter is unavailable
-        const normalized = code.split('\n').map(line => line.replace(/[ \t]+$/, '')).join('\n');
-        syncFormattedToEditors(normalized.endsWith('\n') ? normalized : (normalized + '\n'));
-      } else if (file.endsWith('.cpp') || file.endsWith('.hpp') || file.endsWith('.cc') || file.endsWith('.h')) {
-        let formatter = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.formatCppSource) ||
-          (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.formatCppSource) ||
+        const normalized = code
+          .split('\n')
+          .map((line) => line.replace(/[ \t]+$/, ''))
+          .join('\n');
+        syncFormattedToEditors(normalized.endsWith('\n') ? normalized : normalized + '\n');
+      } else if (
+        file.endsWith('.cpp') ||
+        file.endsWith('.hpp') ||
+        file.endsWith('.cc') ||
+        file.endsWith('.h')
+      ) {
+        let formatter =
+          (root &&
+            root.CodeLabWorkbenchComponents &&
+            root.CodeLabWorkbenchComponents.formatCppSource) ||
+          (typeof globalThis !== 'undefined' &&
+            globalThis.CodeLabWorkbenchComponents &&
+            globalThis.CodeLabWorkbenchComponents.formatCppSource) ||
           null;
         if (!formatter && typeof require === 'function') {
           try {
@@ -16046,8 +18881,11 @@ int main() {
           syncFormattedToEditors(formatter(code));
         }
       } else if (file.endsWith('.py')) {
-        let formatter = (root && root.CodeLabPython && root.CodeLabPython.formatPythonSource) ||
-          (typeof globalThis !== 'undefined' && globalThis.CodeLabPython && globalThis.CodeLabPython.formatPythonSource) ||
+        let formatter =
+          (root && root.CodeLabPython && root.CodeLabPython.formatPythonSource) ||
+          (typeof globalThis !== 'undefined' &&
+            globalThis.CodeLabPython &&
+            globalThis.CodeLabPython.formatPythonSource) ||
           null;
         if (!formatter && typeof require === 'function') {
           try {
@@ -16064,8 +18902,13 @@ int main() {
     }
 
     async shareSnapshot() {
-      let compressor = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
-        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
+      let compressor =
+        (root &&
+          root.CodeLabWorkbenchComponents &&
+          root.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
+        (typeof globalThis !== 'undefined' &&
+          globalThis.CodeLabWorkbenchComponents &&
+          globalThis.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
         null;
       if (!compressor && typeof require === 'function') {
         try {
@@ -16094,7 +18937,11 @@ int main() {
           } else {
             window.location.hash = `codelab=${token}`;
           }
-          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.clipboard &&
+            typeof navigator.clipboard.writeText === 'function'
+          ) {
             await navigator.clipboard.writeText(newUrl);
             this._showToast('Snapshot link copied to clipboard! (#codelab=...)', 'success');
           } else {
@@ -16113,8 +18960,13 @@ int main() {
       const match = hash.match(/#(?:codelab|snapshot)=([A-Za-z0-9_-]+)/);
       if (!match) return;
       const token = match[1];
-      let decompressor = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
-        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
+      let decompressor =
+        (root &&
+          root.CodeLabWorkbenchComponents &&
+          root.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
+        (typeof globalThis !== 'undefined' &&
+          globalThis.CodeLabWorkbenchComponents &&
+          globalThis.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
         null;
       if (!decompressor && typeof require === 'function') {
         try {
@@ -16129,7 +18981,15 @@ int main() {
         const snapshot = await decompressor(token);
         if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
           this.files = { ...snapshot.files };
-          if (snapshot.lang && (snapshot.lang === 'js' || snapshot.lang === 'ts' || snapshot.lang === 'cpp' || snapshot.lang === 'py' || snapshot.lang === 'sql' || snapshot.lang === 'sh')) {
+          if (
+            snapshot.lang &&
+            (snapshot.lang === 'js' ||
+              snapshot.lang === 'ts' ||
+              snapshot.lang === 'cpp' ||
+              snapshot.lang === 'py' ||
+              snapshot.lang === 'sql' ||
+              snapshot.lang === 'sh')
+          ) {
             this.lang = snapshot.lang;
           }
           if (snapshot.stdin) {
@@ -16164,7 +19024,10 @@ int main() {
         return this.runSql('verify');
       }
       if (!entry) {
-        this._pushTerminalLog({ type: 'stderr', text: 'No test file (test.js, test.ts, test.cpp, test.py) found in this workspace.' });
+        this._pushTerminalLog({
+          type: 'stderr',
+          text: 'No test file (test.js, test.ts, test.cpp, test.py) found in this workspace.'
+        });
         this.drawerTab = 'terminal';
         this._renderDrawerBody();
         return;
@@ -16182,8 +19045,8 @@ int main() {
         text: isCppTest
           ? `\n$ g++ -std=c++20 ${entry} -o a.out && ./a.out`
           : isPyTest
-          ? `\n$ pytest ${entry}`
-          : `\n$ node ${entry}`
+            ? `\n$ pytest ${entry}`
+            : `\n$ node ${entry}`
       });
 
       let abortCtrl = new AbortController();
@@ -16233,24 +19096,36 @@ int main() {
         }
 
         if (this.onTestResult) {
-          try { this.onTestResult(res); } catch (err) { this.logger.error('onTestResult callback threw.', err); }
+          try {
+            this.onTestResult(res);
+          } catch (err) {
+            this.logger.error('onTestResult callback threw.', err);
+          }
         }
         if (this.onRun) {
-          try { this.onRun(res); } catch (err) { this.logger.error('onRun callback threw.', err); }
+          try {
+            this.onRun(res);
+          } catch (err) {
+            this.logger.error('onRun callback threw.', err);
+          }
         }
         this._emitEvent('codelab:run', { labId: this.labId, mode: 'test', entry, result: res });
 
         // Check guided step completion
-        const resultMap = new Map(this.lastTestResults.map(r => [r.name, r.status === 'pass']));
+        const resultMap = new Map(this.lastTestResults.map((r) => [r.name, r.status === 'pass']));
         let newlyCompleted = false;
         this.steps.forEach((step, sIdx) => {
           if (Array.isArray(step.testNames) && step.testNames.length > 0) {
-            const allStepPass = step.testNames.every(tName => resultMap.get(tName) === true);
+            const allStepPass = step.testNames.every((tName) => resultMap.get(tName) === true);
             if (allStepPass && !this.completedSteps.has(step.id)) {
               this.completedSteps.add(step.id);
               newlyCompleted = true;
               if (this.onStepComplete) {
-                try { this.onStepComplete(step, sIdx); } catch (err) { this.logger.error('onStepComplete callback threw.', err); }
+                try {
+                  this.onStepComplete(step, sIdx);
+                } catch (err) {
+                  this.logger.error('onStepComplete callback threw.', err);
+                }
               }
               const stepDetail = {
                 labId: this.labId,
@@ -16269,7 +19144,11 @@ int main() {
           this._saveState();
           if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
             if (this.onLabComplete) {
-              try { this.onLabComplete(this.labId); } catch (err) { this.logger.error('onLabComplete callback threw.', err); }
+              try {
+                this.onLabComplete(this.labId);
+              } catch (err) {
+                this.logger.error('onLabComplete callback threw.', err);
+              }
             }
             this._emitEvent('codelab:lab-complete', {
               labId: this.labId,
@@ -16280,7 +19159,10 @@ int main() {
       } catch (err) {
         this._flushTerminalStream();
         if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
-          this._pushTerminalLog({ type: 'stderr', text: `Test runner error: ${formatErrorText(err)}` });
+          this._pushTerminalLog({
+            type: 'stderr',
+            text: `Test runner error: ${formatErrorText(err)}`
+          });
         }
       } finally {
         if (this._activeCommandAbortController === abortCtrl) {
@@ -16298,7 +19180,12 @@ int main() {
 
     async verifyCurrentStep(payloadOverride = null) {
       const currentStep = this.steps[this.activeStepIndex];
-      if (this.lang === 'sh' && currentStep && typeof currentStep.check === 'string' && currentStep.check.trim()) {
+      if (
+        this.lang === 'sh' &&
+        currentStep &&
+        typeof currentStep.check === 'string' &&
+        currentStep.check.trim()
+      ) {
         await this._verifyLinuxStep(currentStep, this.activeStepIndex);
       } else if (this.lang === 'sql' && !this._findEntryFile('test')) {
         await this.runSql('verify', payloadOverride);
@@ -16306,7 +19193,11 @@ int main() {
         await this.runTests();
       }
       const step = this.steps[this.activeStepIndex];
-      if (step && this.completedSteps.has(step.id) && this.activeStepIndex < this.steps.length - 1) {
+      if (
+        step &&
+        this.completedSteps.has(step.id) &&
+        this.activeStepIndex < this.steps.length - 1
+      ) {
         // Advance to next step and jump to its target symbol/TODO
         this.selectStep(this.activeStepIndex + 1, true);
       }
@@ -16327,7 +19218,8 @@ int main() {
         if (!this.linux) {
           errText = 'This step needs the Linux extension (linuxExtension) to verify.';
         } else if (!(await this.linux.boot())) {
-          errText = `Linux is unavailable: ${this.linux.label}. ${(this.linux.problems || []).join('; ')}`.trim();
+          errText =
+            `Linux is unavailable: ${this.linux.label}. ${(this.linux.problems || []).join('; ')}`.trim();
         } else {
           result = await this.linux.check(step.check, {
             files: { ...(this.files || {}) },
@@ -16336,7 +19228,8 @@ int main() {
           if (!result.pass) {
             errText = result.timedOut
               ? result.stderr.trim()
-              : (result.stdout + result.stderr).trim() || `check exited with status ${result.exitCode}`;
+              : (result.stdout + result.stderr).trim() ||
+                `check exited with status ${result.exitCode}`;
           }
         }
       } catch (err) {
@@ -16346,33 +19239,71 @@ int main() {
         this._updateRunStateUI();
       }
       const passed = Boolean(result && result.pass);
-      this.lastTestResults = [{
-        name,
-        status: passed ? 'pass' : 'fail',
-        durationMs: result ? result.durationMs : 0,
-        ...(errText ? { error: errText } : {})
-      }];
+      this.lastTestResults = [
+        {
+          name,
+          status: passed ? 'pass' : 'fail',
+          durationMs: result ? result.durationMs : 0,
+          ...(errText ? { error: errText } : {})
+        }
+      ];
       this.lastDurationMs = result ? result.durationMs : 0;
-      this._setRuntimeStatus(passed ? 'ready' : 'error', passed ? 'Step check passed' : 'Step check failed');
-      const res = { mode: 'test', testResults: this.lastTestResults, exitCode: result ? result.exitCode : null, stdout: result ? result.stdout : '', stderr: result ? result.stderr : errText };
+      this._setRuntimeStatus(
+        passed ? 'ready' : 'error',
+        passed ? 'Step check passed' : 'Step check failed'
+      );
+      const res = {
+        mode: 'test',
+        testResults: this.lastTestResults,
+        exitCode: result ? result.exitCode : null,
+        stdout: result ? result.stdout : '',
+        stderr: result ? result.stderr : errText
+      };
       if (this.onTestResult) {
-        try { this.onTestResult(res); } catch (err) { this.logger.error('onTestResult callback threw.', err); }
+        try {
+          this.onTestResult(res);
+        } catch (err) {
+          this.logger.error('onTestResult callback threw.', err);
+        }
       }
-      this._emitEvent('codelab:run', { labId: this.labId, mode: 'test', entry: 'check', result: res });
+      this._emitEvent('codelab:run', {
+        labId: this.labId,
+        mode: 'test',
+        entry: 'check',
+        result: res
+      });
       if (passed && !this.completedSteps.has(step.id)) {
         this.completedSteps.add(step.id);
         this._saveState();
         if (this.onStepComplete) {
-          try { this.onStepComplete(step, stepIndex); } catch (err) { this.logger.error('onStepComplete callback threw.', err); }
+          try {
+            this.onStepComplete(step, stepIndex);
+          } catch (err) {
+            this.logger.error('onStepComplete callback threw.', err);
+          }
         }
-        const stepDetail = { labId: this.labId, step, stepId: step.id, stepIndex, index: stepIndex, completedSteps: Array.from(this.completedSteps) };
+        const stepDetail = {
+          labId: this.labId,
+          step,
+          stepId: step.id,
+          stepIndex,
+          index: stepIndex,
+          completedSteps: Array.from(this.completedSteps)
+        };
         this._emitEvent('codelab:step-complete', stepDetail);
         this._emitEvent('codelab:step:pass', stepDetail);
         if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
           if (this.onLabComplete) {
-            try { this.onLabComplete(this.labId); } catch (err) { this.logger.error('onLabComplete callback threw.', err); }
+            try {
+              this.onLabComplete(this.labId);
+            } catch (err) {
+              this.logger.error('onLabComplete callback threw.', err);
+            }
           }
-          this._emitEvent('codelab:lab-complete', { labId: this.labId, completedSteps: Array.from(this.completedSteps) });
+          this._emitEvent('codelab:lab-complete', {
+            labId: this.labId,
+            completedSteps: Array.from(this.completedSteps)
+          });
         }
       }
       this._renderStepPills();
@@ -16414,30 +19345,41 @@ int main() {
 
     async runSql(modeOverride = 'run', payloadOverride = null) {
       if (this.isRunning) return null;
-      const runMode = (modeOverride === 'verify' || modeOverride === 'explain') ? modeOverride : 'run';
-      const targetFile = (this.activeFile && /\.sql$/i.test(this.activeFile))
-        ? this.activeFile
-        : (this._findEntryFile('demo') || this._pickDefaultFile() || 'query.sql');
-      const fullSql = (payloadOverride && typeof payloadOverride.sql === 'string')
-        ? payloadOverride.sql
-        : String(this.files[targetFile] ?? '');
-      const selectedSql = (payloadOverride && typeof payloadOverride.selectedSql === 'string')
-        ? payloadOverride.selectedSql
-        : (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.getSelection === 'function'
+      const runMode =
+        modeOverride === 'verify' || modeOverride === 'explain' ? modeOverride : 'run';
+      const targetFile =
+        this.activeFile && /\.sql$/i.test(this.activeFile)
+          ? this.activeFile
+          : this._findEntryFile('demo') || this._pickDefaultFile() || 'query.sql';
+      const fullSql =
+        payloadOverride && typeof payloadOverride.sql === 'string'
+          ? payloadOverride.sql
+          : String(this.files[targetFile] ?? '');
+      const selectedSql =
+        payloadOverride && typeof payloadOverride.selectedSql === 'string'
+          ? payloadOverride.selectedSql
+          : this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.getSelection === 'function'
             ? this._sqlWorkbenchEditor.getSelection()
-            : '');
-      const effectiveSql = (payloadOverride && typeof payloadOverride.effectiveSql === 'string')
-        ? payloadOverride.effectiveSql
-        : ((selectedSql && selectedSql.trim()) ? selectedSql : fullSql);
+            : '';
+      const effectiveSql =
+        payloadOverride && typeof payloadOverride.effectiveSql === 'string'
+          ? payloadOverride.effectiveSql
+          : selectedSql && selectedSql.trim()
+            ? selectedSql
+            : fullSql;
 
-      const stepObj = (this.steps && this.steps[this.activeStepIndex]) ? this.steps[this.activeStepIndex] : null;
+      const stepObj =
+        this.steps && this.steps[this.activeStepIndex] ? this.steps[this.activeStepIndex] : null;
       const stepInfo = stepObj
         ? { index: this.activeStepIndex, id: stepObj.id, title: stepObj.title }
         : null;
 
       this.isRunning = true;
       this._updateRunStateUI();
-      this._setRuntimeStatus('running', runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...');
+      this._setRuntimeStatus(
+        'running',
+        runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...'
+      );
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const sqlPack = getSqlPack();
 
@@ -16453,8 +19395,14 @@ int main() {
             mode: runMode,
             step: stepInfo
           });
-        } else if (root.CodeLabRuntime && typeof root.CodeLabRuntime.createSqliteDatabase === 'function') {
-          const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(this.shell ? this.shell.vfs : null, () => this.cwd || '/workspace');
+        } else if (
+          root.CodeLabRuntime &&
+          typeof root.CodeLabRuntime.createSqliteDatabase === 'function'
+        ) {
+          const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(
+            this.shell ? this.shell.vfs : null,
+            () => this.cwd || '/workspace'
+          );
           const db = new SqliteDb(':memory:');
           if (this.files['schema.sql'] && targetFile !== 'schema.sql') {
             db.exec(this.files['schema.sql']);
@@ -16466,7 +19414,10 @@ int main() {
           if (!trimmedSql) {
             res = { columns: [], rows: [], rowCount: 0, execMs: 0 };
           } else if (runMode === 'explain') {
-            const innerSql = trimmedSql.replace(/^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+/i, '').replace(/;\s*$/, '').trim();
+            const innerSql = trimmedSql
+              .replace(/^EXPLAIN(?:\s+QUERY\s+PLAN)?\s+/i, '')
+              .replace(/;\s*$/, '')
+              .trim();
             if (innerSql) {
               this._validateSqlStatement(innerSql, db);
             }
@@ -16510,52 +19461,84 @@ int main() {
         this._updateRunStateUI();
       }
 
-      const elapsed = Math.max(0, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
+      const elapsed = Math.max(
+        0,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
+      );
       const rawError = caughtErr || (res && res.error ? res.error : null);
 
       this._ensureDiagnosticsStore();
 
       if (rawError) {
-        const parsedDiag = (sqlPack && typeof sqlPack.parseSqlEngineError === 'function')
-          ? sqlPack.parseSqlEngineError(rawError, effectiveSql, this.sqlDialect)
-          : {
-              severity: 'error',
-              message: rawError && rawError.message ? String(rawError.message) : String(rawError),
-              line: 1,
-              column: 1
-            };
-        if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.setDiagnostics === 'function') {
+        const parsedDiag =
+          sqlPack && typeof sqlPack.parseSqlEngineError === 'function'
+            ? sqlPack.parseSqlEngineError(rawError, effectiveSql, this.sqlDialect)
+            : {
+                severity: 'error',
+                message: rawError && rawError.message ? String(rawError.message) : String(rawError),
+                line: 1,
+                column: 1
+              };
+        if (
+          this._sqlWorkbenchEditor &&
+          typeof this._sqlWorkbenchEditor.setDiagnostics === 'function'
+        ) {
           this._sqlWorkbenchEditor.setDiagnostics([parsedDiag]);
         }
-        if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function') {
-          this._diagnosticsStore.setFileDiagnostics(targetFile, [{
-            file: targetFile,
-            line: parsedDiag.line || 1,
-            column: parsedDiag.column || 1,
-            severity: 'error',
-            message: parsedDiag.hint ? `${parsedDiag.message} (Hint: ${parsedDiag.hint})` : parsedDiag.message,
-            source: 'sql'
-          }], 'sql');
+        if (
+          this._diagnosticsStore &&
+          typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+        ) {
+          this._diagnosticsStore.setFileDiagnostics(
+            targetFile,
+            [
+              {
+                file: targetFile,
+                line: parsedDiag.line || 1,
+                column: parsedDiag.column || 1,
+                severity: 'error',
+                message: parsedDiag.hint
+                  ? `${parsedDiag.message} (Hint: ${parsedDiag.hint})`
+                  : parsedDiag.message,
+                source: 'sql'
+              }
+            ],
+            'sql'
+          );
         }
         this.lastSqlResult = {
           columns: [],
           rows: [],
           rowCount: 0,
-          execMs: (res && typeof res.execMs === 'number') ? res.execMs : elapsed,
-          error: parsedDiag.hint ? `${parsedDiag.message}\nHint: ${parsedDiag.hint}` : parsedDiag.message,
+          execMs: res && typeof res.execMs === 'number' ? res.execMs : elapsed,
+          error: parsedDiag.hint
+            ? `${parsedDiag.message}\nHint: ${parsedDiag.hint}`
+            : parsedDiag.message,
           verification: res && res.verification ? res.verification : undefined
         };
         this._setRuntimeStatus('error', 'SQL query error');
       } else {
-        if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.clearDiagnostics === 'function') {
+        if (
+          this._sqlWorkbenchEditor &&
+          typeof this._sqlWorkbenchEditor.clearDiagnostics === 'function'
+        ) {
           this._sqlWorkbenchEditor.clearDiagnostics();
         }
-        if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function') {
+        if (
+          this._diagnosticsStore &&
+          typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+        ) {
           this._diagnosticsStore.setFileDiagnostics(targetFile, [], 'sql');
         }
-        const rows = (res && Array.isArray(res.rows)) ? res.rows : [];
-        let cols = (res && Array.isArray(res.columns)) ? [...res.columns] : [];
-        if (cols.length === 0 && rows.length > 0 && rows[0] && typeof rows[0] === 'object' && !Array.isArray(rows[0])) {
+        const rows = res && Array.isArray(res.rows) ? res.rows : [];
+        let cols = res && Array.isArray(res.columns) ? [...res.columns] : [];
+        if (
+          cols.length === 0 &&
+          rows.length > 0 &&
+          rows[0] &&
+          typeof rows[0] === 'object' &&
+          !Array.isArray(rows[0])
+        ) {
           cols = Object.keys(rows[0]);
         }
         const normalizedRows = rows.map((r) => {
@@ -16566,15 +19549,21 @@ int main() {
         this.lastSqlResult = {
           columns: cols,
           rows: normalizedRows,
-          rowCount: (res && typeof res.rowCount === 'number') ? res.rowCount : normalizedRows.length,
-          execMs: (res && typeof res.execMs === 'number') ? res.execMs : elapsed,
-          plan: res && res.plan !== undefined
-            ? (typeof res.plan === 'string' ? res.plan : JSON.stringify(res.plan, null, 2))
-            : undefined,
+          rowCount: res && typeof res.rowCount === 'number' ? res.rowCount : normalizedRows.length,
+          execMs: res && typeof res.execMs === 'number' ? res.execMs : elapsed,
+          plan:
+            res && res.plan !== undefined
+              ? typeof res.plan === 'string'
+                ? res.plan
+                : JSON.stringify(res.plan, null, 2)
+              : undefined,
           verification: res && res.verification ? res.verification : undefined,
           error: null
         };
-        this._setRuntimeStatus('idle', `Ready · ${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}`);
+        this._setRuntimeStatus(
+          'idle',
+          `Ready · ${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}`
+        );
       }
 
       this.lastRunDurationMs = this.lastSqlResult.execMs;
@@ -16593,7 +19582,11 @@ int main() {
           this.completedSteps.add(stepObj.id);
           this._saveState();
           if (this.onStepComplete) {
-            try { this.onStepComplete(stepObj, this.activeStepIndex); } catch (cbErr) { this.logger.error('onStepComplete callback threw.', cbErr); }
+            try {
+              this.onStepComplete(stepObj, this.activeStepIndex);
+            } catch (cbErr) {
+              this.logger.error('onStepComplete callback threw.', cbErr);
+            }
           }
           const stepDetail = {
             labId: this.labId,
@@ -16607,7 +19600,11 @@ int main() {
           this._emitEvent('codelab:step:pass', stepDetail);
           if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
             if (this.onLabComplete) {
-              try { this.onLabComplete(this.labId); } catch (cbErr) { this.logger.error('onLabComplete callback threw.', cbErr); }
+              try {
+                this.onLabComplete(this.labId);
+              } catch (cbErr) {
+                this.logger.error('onLabComplete callback threw.', cbErr);
+              }
             }
             this._emitEvent('codelab:lab-complete', {
               labId: this.labId,
@@ -16623,10 +19620,23 @@ int main() {
       this._updateStatusBar();
 
       if (this.onRun) {
-        try { this.onRun(this.lastSqlResult); } catch (cbErr) { this.logger.error('onRun callback threw.', cbErr); }
+        try {
+          this.onRun(this.lastSqlResult);
+        } catch (cbErr) {
+          this.logger.error('onRun callback threw.', cbErr);
+        }
       }
-      this._emitEvent('codelab:sql-run', { labId: this.labId, mode: runMode, result: this.lastSqlResult });
-      this._emitEvent('codelab:run', { labId: this.labId, mode: runMode, entry: targetFile, result: this.lastSqlResult });
+      this._emitEvent('codelab:sql-run', {
+        labId: this.labId,
+        mode: runMode,
+        result: this.lastSqlResult
+      });
+      this._emitEvent('codelab:run', {
+        labId: this.labId,
+        mode: runMode,
+        entry: targetFile,
+        result: this.lastSqlResult
+      });
       return this.lastSqlResult;
     }
 
@@ -16721,21 +19731,42 @@ int main() {
         const ch = stmt[i];
         const next = stmt[i + 1] || '';
         if (inSingle) {
-          if (ch === "'" && next === "'") { i++; continue; }
-          if (ch === "'") { inSingle = false; masked += "'s'"; }
+          if (ch === "'" && next === "'") {
+            i++;
+            continue;
+          }
+          if (ch === "'") {
+            inSingle = false;
+            masked += "'s'";
+          }
           continue;
         }
         if (inDouble) {
-          if (ch === '"' && next === '"') { i++; continue; }
-          if (ch === '"') { inDouble = false; } else { masked += ch; }
+          if (ch === '"' && next === '"') {
+            i++;
+            continue;
+          }
+          if (ch === '"') {
+            inDouble = false;
+          } else {
+            masked += ch;
+          }
           continue;
         }
         if (inBacktick) {
-          if (ch === '`') { inBacktick = false; } else { masked += ch; }
+          if (ch === '`') {
+            inBacktick = false;
+          } else {
+            masked += ch;
+          }
           continue;
         }
         if (inBracket) {
-          if (ch === ']') { inBracket = false; } else { masked += ch; }
+          if (ch === ']') {
+            inBracket = false;
+          } else {
+            masked += ch;
+          }
           continue;
         }
         if (ch === '-' && next === '-') {
@@ -16750,10 +19781,22 @@ int main() {
           masked += ' ';
           continue;
         }
-        if (ch === "'") { inSingle = true; continue; }
-        if (ch === '"') { inDouble = true; continue; }
-        if (ch === '`') { inBacktick = true; continue; }
-        if (ch === '[') { inBracket = true; continue; }
+        if (ch === "'") {
+          inSingle = true;
+          continue;
+        }
+        if (ch === '"') {
+          inDouble = true;
+          continue;
+        }
+        if (ch === '`') {
+          inBacktick = true;
+          continue;
+        }
+        if (ch === '[') {
+          inBracket = true;
+          continue;
+        }
         if (ch === '(') parenDepth++;
         else if (ch === ')') {
           parenDepth--;
@@ -16776,12 +19819,34 @@ int main() {
       const verbMatch = norm.match(/^([A-Za-z_]\w*)/);
       const verb = verbMatch ? verbMatch[1].toUpperCase() : '';
       const validVerbs = new Set([
-        'SELECT', 'WITH', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER',
-        'PRAGMA', 'EXPLAIN', 'BEGIN', 'COMMIT', 'END', 'ROLLBACK', 'SAVEPOINT',
-        'RELEASE', 'VACUUM', 'ANALYZE', 'REINDEX', 'ATTACH', 'DETACH', 'REPLACE', 'VALUES'
+        'SELECT',
+        'WITH',
+        'INSERT',
+        'UPDATE',
+        'DELETE',
+        'CREATE',
+        'DROP',
+        'ALTER',
+        'PRAGMA',
+        'EXPLAIN',
+        'BEGIN',
+        'COMMIT',
+        'END',
+        'ROLLBACK',
+        'SAVEPOINT',
+        'RELEASE',
+        'VACUUM',
+        'ANALYZE',
+        'REINDEX',
+        'ATTACH',
+        'DETACH',
+        'REPLACE',
+        'VALUES'
       ]);
       if (!verb || !validVerbs.has(verb)) {
-        throw new Error(`SQL syntax error near "${verb || stmt.slice(0, 16)}": unrecognized SQL statement`);
+        throw new Error(
+          `SQL syntax error near "${verb || stmt.slice(0, 16)}": unrecognized SQL statement`
+        );
       }
 
       // Common clause typos outside strings
@@ -16797,7 +19862,11 @@ int main() {
 
       const hasTableInDb = (rawTbl) => {
         if (!db || !(db.tables instanceof Map)) return true;
-        const cleanTbl = String(rawTbl || '').replace(/^["`[]|["`\]]$/g, '').split('.').pop() || '';
+        const cleanTbl =
+          String(rawTbl || '')
+            .replace(/^["`[]|["`\]]$/g, '')
+            .split('.')
+            .pop() || '';
         if (!cleanTbl) return true;
         const lower = cleanTbl.toLowerCase();
         if (
@@ -16830,14 +19899,20 @@ int main() {
       if (verb === 'SELECT' || verb === 'WITH') {
         const selectIdx = verb === 'SELECT' ? 0 : norm.toUpperCase().lastIndexOf('SELECT ');
         if (selectIdx === -1 && !/\b(?:INSERT|UPDATE|DELETE)\b/i.test(norm)) {
-          throw new Error('SQL syntax error: WITH clause must be followed by SELECT, INSERT, UPDATE, or DELETE');
+          throw new Error(
+            'SQL syntax error: WITH clause must be followed by SELECT, INSERT, UPDATE, or DELETE'
+          );
         }
         if (selectIdx !== -1) {
           const selTail = norm.slice(selectIdx);
           if (/^SELECT\s*(?:$|FROM\b)/i.test(selTail)) {
             throw new Error('SQL syntax error near "FROM": missing SELECT column list');
           }
-          if (/^SELECT\s+(?:DISTINCT\s+|ALL\s+)?\*\s+(?!FROM\b|WHERE\b|GROUP\b|HAVING\b|ORDER\b|LIMIT\b|OFFSET\b|UNION\b|INTERSECT\b|EXCEPT\b|,)[A-Za-z_]\w*/i.test(selTail)) {
+          if (
+            /^SELECT\s+(?:DISTINCT\s+|ALL\s+)?\*\s+(?!FROM\b|WHERE\b|GROUP\b|HAVING\b|ORDER\b|LIMIT\b|OFFSET\b|UNION\b|INTERSECT\b|EXCEPT\b|,)[A-Za-z_]\w*/i.test(
+              selTail
+            )
+          ) {
             throw new Error('SQL syntax error: missing FROM keyword');
           }
         }
@@ -16880,15 +19955,29 @@ int main() {
           throw new Error(`SQL error: no such table: ${dm[1]}`);
         }
       } else if (verb === 'CREATE') {
-        if (!/^CREATE\s+(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(?:TABLE|VIEW|INDEX|TRIGGER)\b/i.test(norm)) {
-          throw new Error('SQL syntax error near "CREATE": expected TABLE, VIEW, INDEX, or TRIGGER');
+        if (
+          !/^CREATE\s+(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(?:TABLE|VIEW|INDEX|TRIGGER)\b/i.test(
+            norm
+          )
+        ) {
+          throw new Error(
+            'SQL syntax error near "CREATE": expected TABLE, VIEW, INDEX, or TRIGGER'
+          );
         }
       } else if (verb === 'DROP') {
-        const dropMatch = norm.match(/^DROP\s+(TABLE|VIEW|INDEX|TRIGGER)(\s+IF\s+EXISTS)?\s+([A-Za-z_][\w.]*)/i);
+        const dropMatch = norm.match(
+          /^DROP\s+(TABLE|VIEW|INDEX|TRIGGER)(\s+IF\s+EXISTS)?\s+([A-Za-z_][\w.]*)/i
+        );
         if (!dropMatch) {
-          throw new Error('SQL syntax error near "DROP": expected DROP TABLE|VIEW|INDEX|TRIGGER <name>');
+          throw new Error(
+            'SQL syntax error near "DROP": expected DROP TABLE|VIEW|INDEX|TRIGGER <name>'
+          );
         }
-        if (dropMatch[1].toUpperCase() === 'TABLE' && !dropMatch[2] && !hasTableInDb(dropMatch[3])) {
+        if (
+          dropMatch[1].toUpperCase() === 'TABLE' &&
+          !dropMatch[2] &&
+          !hasTableInDb(dropMatch[3])
+        ) {
           throw new Error(`SQL error: no such table: ${dropMatch[3]}`);
         }
       }
@@ -16902,7 +19991,9 @@ int main() {
         store.setFileDiagnostics(cleanPath, [], 'json');
         return;
       }
-      const allowComments = /(?:^|\/)(?:tsconfig|jsconfig).*\.json$/i.test(cleanPath) || cleanPath.startsWith('.codelab/');
+      const allowComments =
+        /(?:^|\/)(?:tsconfig|jsconfig).*\.json$/i.test(cleanPath) ||
+        cleanPath.startsWith('.codelab/');
       const mod = getModular();
       if (allowComments && mod && typeof mod.parseJsonc === 'function') {
         const res = mod.parseJsonc(raw);
@@ -16973,8 +20064,20 @@ int main() {
       let canStartRegex = true;
       const len = text.length;
       const regexKeywords = new Set([
-        'return', 'throw', 'case', 'typeof', 'void', 'delete',
-        'in', 'instanceof', 'new', 'yield', 'await', 'of', 'else', 'do'
+        'return',
+        'throw',
+        'case',
+        'typeof',
+        'void',
+        'delete',
+        'in',
+        'instanceof',
+        'new',
+        'yield',
+        'await',
+        'of',
+        'else',
+        'do'
       ]);
 
       const advance = (ch) => {
@@ -17028,13 +20131,20 @@ int main() {
             advance(text[i++]);
           }
           if (!closed) {
-            diags.push({ file: cleanPath, line: startLine, column: startCol, severity: 'error', message: 'Unterminated block comment', source: srcTag });
+            diags.push({
+              file: cleanPath,
+              line: startLine,
+              column: startCol,
+              severity: 'error',
+              message: 'Unterminated block comment',
+              source: srcTag
+            });
             break;
           }
           continue;
         }
 
-        if (ch === '\'' || ch === '"') {
+        if (ch === "'" || ch === '"') {
           const quote = ch;
           const startLine = line;
           const startCol = col;
@@ -17057,7 +20167,14 @@ int main() {
             }
           }
           if (!closed) {
-            diags.push({ file: cleanPath, line: startLine, column: startCol, severity: 'error', message: 'Unterminated string literal', source: srcTag });
+            diags.push({
+              file: cleanPath,
+              line: startLine,
+              column: startCol,
+              severity: 'error',
+              message: 'Unterminated string literal',
+              source: srcTag
+            });
             break;
           }
           canStartRegex = false;
@@ -17083,7 +20200,13 @@ int main() {
                 const exprCol = col;
                 advance(text[i++]);
                 advance(text[i++]);
-                stack.push({ ch: '{', expected: '}', line: exprLine, col: exprCol, isTemplateExpr: true });
+                stack.push({
+                  ch: '{',
+                  expected: '}',
+                  line: exprLine,
+                  col: exprCol,
+                  isTemplateExpr: true
+                });
                 templateBraceDepths.push(stack.length);
                 canStartRegex = true;
                 return 'expr';
@@ -17097,7 +20220,14 @@ int main() {
           advance(text[i++]);
           const state = consumeTemplateBody();
           if (state === 'unterminated') {
-            diags.push({ file: cleanPath, line: startLine, column: startCol, severity: 'error', message: 'Unterminated template literal', source: srcTag });
+            diags.push({
+              file: cleanPath,
+              line: startLine,
+              column: startCol,
+              severity: 'error',
+              message: 'Unterminated template literal',
+              source: srcTag
+            });
             break;
           }
           continue;
@@ -17134,7 +20264,7 @@ int main() {
         }
 
         if (ch === '(' || ch === '[' || ch === '{') {
-          const expected = ch === '(' ? ')' : (ch === '[' ? ']' : '}');
+          const expected = ch === '(' ? ')' : ch === '[' ? ']' : '}';
           stack.push({ ch, expected, line, col, isTemplateExpr: false });
           advance(text[i++]);
           canStartRegex = true;
@@ -17146,12 +20276,26 @@ int main() {
           const curCol = col;
           advance(text[i++]);
           if (stack.length === 0) {
-            diags.push({ file: cleanPath, line: curLine, column: curCol, severity: 'error', message: `Unexpected closing '${ch}'`, source: srcTag });
+            diags.push({
+              file: cleanPath,
+              line: curLine,
+              column: curCol,
+              severity: 'error',
+              message: `Unexpected closing '${ch}'`,
+              source: srcTag
+            });
             break;
           }
           const top = stack.pop();
           if (top.expected !== ch) {
-            diags.push({ file: cleanPath, line: curLine, column: curCol, severity: 'error', message: `Expected '${top.expected}' to match '${top.ch}' at line ${top.line}, found '${ch}'`, source: srcTag });
+            diags.push({
+              file: cleanPath,
+              line: curLine,
+              column: curCol,
+              severity: 'error',
+              message: `Expected '${top.expected}' to match '${top.ch}' at line ${top.line}, found '${ch}'`,
+              source: srcTag
+            });
             break;
           }
           if (ch === '}' && top.isTemplateExpr && templateBraceDepths.length > 0) {
@@ -17177,7 +20321,13 @@ int main() {
                 const exprCol = col;
                 advance(text[i++]);
                 advance(text[i++]);
-                stack.push({ ch: '{', expected: '}', line: exprLine, col: exprCol, isTemplateExpr: true });
+                stack.push({
+                  ch: '{',
+                  expected: '}',
+                  line: exprLine,
+                  col: exprCol,
+                  isTemplateExpr: true
+                });
                 templateBraceDepths.push(stack.length);
                 canStartRegex = true;
                 closedTpl = true;
@@ -17186,7 +20336,14 @@ int main() {
               advance(text[i++]);
             }
             if (!closedTpl) {
-              diags.push({ file: cleanPath, line: resumeLine, column: resumeCol, severity: 'error', message: 'Unterminated template literal', source: srcTag });
+              diags.push({
+                file: cleanPath,
+                line: resumeLine,
+                column: resumeCol,
+                severity: 'error',
+                message: 'Unterminated template literal',
+                source: srcTag
+              });
               break;
             }
             continue;
@@ -17244,10 +20401,17 @@ int main() {
       if (/\.py$/i.test(clean) && typeof this._pyLintHandler === 'function') {
         this._ensureDiagnosticsStore();
         this._pyLintHandler(clean, String(code ?? ''));
-      } else if (/\.(cpp|cc|cxx|c|hpp|h)$/i.test(clean) && typeof this._cppLintHandler === 'function') {
+      } else if (
+        /\.(cpp|cc|cxx|c|hpp|h)$/i.test(clean) &&
+        typeof this._cppLintHandler === 'function'
+      ) {
         this._ensureDiagnosticsStore();
         this._cppLintHandler(clean, String(code ?? ''));
-      } else if (/\.json$/i.test(clean) && clean !== '.codelab/settings.json' && clean !== '.codelab/tasks.json') {
+      } else if (
+        /\.json$/i.test(clean) &&
+        clean !== '.codelab/settings.json' &&
+        clean !== '.codelab/tasks.json'
+      ) {
         this._lintJsonFile(clean, code);
       } else if (/\.(?:m?js|cjs|ts)$/i.test(clean) && !this.monaco) {
         this._lintLexicalJsTs(clean, code);
@@ -17261,13 +20425,15 @@ int main() {
 
     _updateProblemsBadge() {
       if (this._destroyed || !this.container) return;
-      const badgeEl = typeof this.container.querySelector === 'function'
-        ? this.container.querySelector('#cl-problems-count')
-        : null;
+      const badgeEl =
+        typeof this.container.querySelector === 'function'
+          ? this.container.querySelector('#cl-problems-count')
+          : null;
       if (badgeEl) {
-        const total = (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function')
-          ? this._diagnosticsStore.getAll().length
-          : 0;
+        const total =
+          this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function'
+            ? this._diagnosticsStore.getAll().length
+            : 0;
         badgeEl.textContent = String(total);
         if (badgeEl.style) badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
       }
@@ -17300,7 +20466,11 @@ int main() {
 
     _ensureDiagnosticsStore() {
       const diagMod = root.CodeLabDiagnostics;
-      if (!this._diagnosticsStore && diagMod && typeof diagMod.createDiagnosticsStore === 'function') {
+      if (
+        !this._diagnosticsStore &&
+        diagMod &&
+        typeof diagMod.createDiagnosticsStore === 'function'
+      ) {
         this._diagnosticsStore = diagMod.createDiagnosticsStore();
         if (typeof this._diagnosticsStore.subscribe === 'function') {
           this._diagnosticsUnsub = this._diagnosticsStore.subscribe(() => {
@@ -17328,9 +20498,17 @@ int main() {
       this._ensureDiagnosticsStore();
 
       // 1. .codelab/settings.json
-      const hasSettingsFile = Object.prototype.hasOwnProperty.call(this.files, '.codelab/settings.json');
+      const hasSettingsFile = Object.prototype.hasOwnProperty.call(
+        this.files,
+        '.codelab/settings.json'
+      );
       const rawSettings = hasSettingsFile ? this.files['.codelab/settings.json'] : '';
-      if (!hasSettingsFile && this.kernel && this.kernel.fs && typeof this.kernel.fs.deleteFile === 'function') {
+      if (
+        !hasSettingsFile &&
+        this.kernel &&
+        this.kernel.fs &&
+        typeof this.kernel.fs.deleteFile === 'function'
+      ) {
         try {
           const kPath = '/workspace/.codelab/settings.json';
           if (typeof this.kernel.fs.exists !== 'function' || this.kernel.fs.exists(kPath)) {
@@ -17340,8 +20518,14 @@ int main() {
           void err;
         }
       }
-      const settingsDiags = this.configuration.loadWorkspaceSettingsJson(rawSettings || '', '.codelab/settings.json');
-      if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function') {
+      const settingsDiags = this.configuration.loadWorkspaceSettingsJson(
+        rawSettings || '',
+        '.codelab/settings.json'
+      );
+      if (
+        this._diagnosticsStore &&
+        typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+      ) {
         this._diagnosticsStore.setFileDiagnostics(
           '.codelab/settings.json',
           settingsDiags.map((d) => ({
@@ -17365,7 +20549,11 @@ int main() {
           const parsedKb = mod.parseJsonc(rawKb);
           if (Array.isArray(parsedKb.value)) {
             const validRules = parsedKb.value.filter(
-              (r) => r && typeof r === 'object' && typeof r.key === 'string' && typeof r.command === 'string'
+              (r) =>
+                r &&
+                typeof r === 'object' &&
+                typeof r.key === 'string' &&
+                typeof r.command === 'string'
             );
             this.keybindings.setUserKeybindings(validRules);
           }
@@ -17381,7 +20569,10 @@ int main() {
       if (rawTasks && rawTasks.trim() && typeof mod.parseTasksConfig === 'function') {
         const parsedTasks = mod.parseTasksConfig(rawTasks, '.codelab/tasks.json');
         this._workspaceTasks = parsedTasks.tasks || [];
-        if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function') {
+        if (
+          this._diagnosticsStore &&
+          typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+        ) {
           this._diagnosticsStore.setFileDiagnostics(
             '.codelab/tasks.json',
             (parsedTasks.diagnostics || []).map((d) => ({
@@ -17398,15 +20589,20 @@ int main() {
         if (isInitialMount) {
           for (const task of this._workspaceTasks) {
             if (task.runOn === 'folderOpen' && task.command) {
-              Promise.resolve().then(() => this.runTask(task.id)).catch((err) => {
-                this.logger.warn(`Auto-task "${task.label}" failed on folderOpen.`, err);
-              });
+              Promise.resolve()
+                .then(() => this.runTask(task.id))
+                .catch((err) => {
+                  this.logger.warn(`Auto-task "${task.label}" failed on folderOpen.`, err);
+                });
             }
           }
         }
       } else {
         this._workspaceTasks = [];
-        if (this._diagnosticsStore && typeof this._diagnosticsStore.setFileDiagnostics === 'function') {
+        if (
+          this._diagnosticsStore &&
+          typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+        ) {
           this._diagnosticsStore.setFileDiagnostics('.codelab/tasks.json', [], 'tasks');
         }
       }
@@ -17415,20 +20611,31 @@ int main() {
       const rawExt = Object.prototype.hasOwnProperty.call(this.files, '.codelab/extensions.json')
         ? this.files['.codelab/extensions.json']
         : '';
-      if (rawExt && rawExt.trim() && typeof mod.parseExtensionsConfig === 'function' && this.plugins) {
+      if (
+        rawExt &&
+        rawExt.trim() &&
+        typeof mod.parseExtensionsConfig === 'function' &&
+        this.plugins
+      ) {
         const parsedExt = mod.parseExtensionsConfig(rawExt, '.codelab/extensions.json');
         const toActivate = [
           ...(parsedExt.config.autoActivate || []),
           ...(parsedExt.config.recommendations || [])
         ];
         for (const pluginId of toActivate) {
-          this.plugins.activatePlugin(pluginId).catch((err) => { void err; });
+          this.plugins.activatePlugin(pluginId).catch((err) => {
+            void err;
+          });
         }
       }
 
       if (this.container && !this._isBooting) {
         const badgeEl = this.container.querySelector('#cl-problems-count');
-        if (badgeEl && this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
+        if (
+          badgeEl &&
+          this._diagnosticsStore &&
+          typeof this._diagnosticsStore.getAll === 'function'
+        ) {
           const total = this._diagnosticsStore.getAll().length;
           badgeEl.textContent = String(total);
           badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
@@ -17442,7 +20649,10 @@ int main() {
 
     _applyConfigurationChanges(changeEvent) {
       if (!this.configuration) return;
-      const affects = (key) => !changeEvent || typeof changeEvent.affectsConfiguration !== 'function' || changeEvent.affectsConfiguration(key);
+      const affects = (key) =>
+        !changeEvent ||
+        typeof changeEvent.affectsConfiguration !== 'function' ||
+        changeEvent.affectsConfiguration(key);
 
       const safeSetStyleVar = (el, name, val) => {
         if (!el || !el.style) return;
@@ -17455,11 +20665,16 @@ int main() {
 
       if (affects('workbench.colorTheme') && changeEvent && !this._applyingConfigTheme) {
         const rawTheme = String(this.configuration.get('workbench.colorTheme', 'light'));
-        const mapped = (rawTheme === 'light' || rawTheme === 'codelab-light')
-          ? 'light'
-          : (rawTheme === 'high-contrast' || rawTheme === 'hc-dark' || rawTheme === 'codelab-hc-dark')
-            ? 'high-contrast'
-            : (rawTheme === 'auto' ? 'auto' : 'dark');
+        const mapped =
+          rawTheme === 'light' || rawTheme === 'codelab-light'
+            ? 'light'
+            : rawTheme === 'high-contrast' ||
+                rawTheme === 'hc-dark' ||
+                rawTheme === 'codelab-hc-dark'
+              ? 'high-contrast'
+              : rawTheme === 'auto'
+                ? 'auto'
+                : 'dark';
         this._applyingConfigTheme = true;
         try {
           this.setTheme(mapped);
@@ -17500,15 +20715,35 @@ int main() {
       }
 
       if (affects('workbench.panel.defaultTab')) {
-        const rawTab = String(this.configuration.get('workbench.panel.defaultTab', 'terminal') || 'terminal');
-        const validTabs = new Set(['terminal', 'problems', 'output', 'ports', 'tests', 'stdin', 'preview', 'network', 'inspector', 'observability', 'sql-results']);
+        const rawTab = String(
+          this.configuration.get('workbench.panel.defaultTab', 'terminal') || 'terminal'
+        );
+        const validTabs = new Set([
+          'terminal',
+          'problems',
+          'output',
+          'ports',
+          'tests',
+          'stdin',
+          'preview',
+          'network',
+          'inspector',
+          'observability',
+          'sql-results'
+        ]);
         const normTab = validTabs.has(rawTab) ? rawTab : 'terminal';
         if (changeEvent) {
           this.switchDrawerTab(normTab, { fromConfig: true, ensureVisible: this.panelVisible });
-        } else if (!this._userSwitchedDrawerTab && !this._explicitDrawerTabOption && !this.savedState?.drawerTab && !this._isSingleFileSqlMode()) {
-          const defTabInsp = typeof this.configuration.inspect === 'function'
-            ? this.configuration.inspect('workbench.panel.defaultTab')
-            : null;
+        } else if (
+          !this._userSwitchedDrawerTab &&
+          !this._explicitDrawerTabOption &&
+          !this.savedState?.drawerTab &&
+          !this._isSingleFileSqlMode()
+        ) {
+          const defTabInsp =
+            typeof this.configuration.inspect === 'function'
+              ? this.configuration.inspect('workbench.panel.defaultTab')
+              : null;
           if (defTabInsp && defTabInsp.effectiveSource !== 'default') {
             this.switchDrawerTab(normTab, { fromConfig: true, ensureVisible: false });
           }
@@ -17516,9 +20751,15 @@ int main() {
       }
 
       if (affects('editor')) {
-        const fontSize = Math.max(8, Math.min(36, Number(this.configuration.get('editor.fontSize', 13)) || 13));
+        const fontSize = Math.max(
+          8,
+          Math.min(36, Number(this.configuration.get('editor.fontSize', 13)) || 13)
+        );
         const fontFamily = String(this.configuration.get('editor.fontFamily', '') || '');
-        const tabSize = Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2));
+        const tabSize = Math.max(
+          1,
+          Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2)
+        );
         const wordWrap = String(this.configuration.get('editor.wordWrap', 'off'));
         const lineNumbers = String(this.configuration.get('editor.lineNumbers', 'on'));
         const minimapEnabled = Boolean(this.configuration.get('editor.minimap.enabled', false));
@@ -17558,12 +20799,17 @@ int main() {
       }
 
       if (affects('terminal.fontSize') || affects('terminal.scrollback')) {
-        const termFontSize = Math.max(10, Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13));
+        const termFontSize = Math.max(
+          10,
+          Math.min(28, Number(this.configuration.get('terminal.fontSize', 13)) || 13)
+        );
         const shellEl = this.container ? this.container.querySelector('.codelab') : null;
         if (shellEl) {
           safeSetStyleVar(shellEl, '--cl-terminal-font-size', `${termFontSize}px`);
         }
-        const termSurface = this.container ? this.container.querySelector('#cl-terminal-surface') : null;
+        const termSurface = this.container
+          ? this.container.querySelector('#cl-terminal-surface')
+          : null;
         if (termSurface && termSurface.style) {
           termSurface.style.fontSize = `${termFontSize}px`;
         }
@@ -17575,7 +20821,9 @@ int main() {
         if (replInput && replInput.style) {
           replInput.style.fontSize = `${termFontSize}px`;
         }
-        const outSurface = this.container ? this.container.querySelector('#cl-output-surface') : null;
+        const outSurface = this.container
+          ? this.container.querySelector('#cl-output-surface')
+          : null;
         if (outSurface && outSurface.style) {
           outSurface.style.fontSize = `${termFontSize}px`;
         }
@@ -17612,8 +20860,9 @@ int main() {
       }
 
       if ((affects('sql.defaultDialect') || affects('sql.dialect')) && changeEvent) {
-        const cfgDialect = this._resolveConfiguredSqlDialect()
-          || (this._explicitSqlDialectOption ? this.sqlDialect : 'postgres');
+        const cfgDialect =
+          this._resolveConfiguredSqlDialect() ||
+          (this._explicitSqlDialectOption ? this.sqlDialect : 'postgres');
         if (cfgDialect === 'postgres' || cfgDialect === 'sqlite') {
           this.setSqlDialect(cfgDialect);
         }
@@ -17624,11 +20873,12 @@ int main() {
       if (this._syncingWorkspaceSettingsFile) return;
       this._syncingWorkspaceSettingsFile = true;
       try {
-        const sourceRecord = nextWsRecord !== undefined
-          ? nextWsRecord
-          : (this.configuration && typeof this.configuration.getWorkspaceSettings === 'function'
-            ? this.configuration.getWorkspaceSettings()
-            : null);
+        const sourceRecord =
+          nextWsRecord !== undefined
+            ? nextWsRecord
+            : this.configuration && typeof this.configuration.getWorkspaceSettings === 'function'
+              ? this.configuration.getWorkspaceSettings()
+              : null;
         const cleanObj = {};
         if (sourceRecord && typeof sourceRecord === 'object') {
           for (const [k, v] of Object.entries(sourceRecord)) {
@@ -17647,7 +20897,11 @@ int main() {
         this.folders.add('.codelab');
         this.files['.codelab/settings.json'] = jsonStr;
         const existingModel = this.models && this.models.get('.codelab/settings.json');
-        if (existingModel && typeof existingModel.getValue === 'function' && existingModel.getValue() !== jsonStr) {
+        if (
+          existingModel &&
+          typeof existingModel.getValue === 'function' &&
+          existingModel.getValue() !== jsonStr
+        ) {
           this._syncingModelFromFiles = true;
           try {
             existingModel.setValue(jsonStr);
@@ -17656,7 +20910,11 @@ int main() {
           }
         }
         const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
-        if (fb && this.activeFile === '.codelab/settings.json' && this.activeTab !== '__settings__') {
+        if (
+          fb &&
+          this.activeFile === '.codelab/settings.json' &&
+          this.activeTab !== '__settings__'
+        ) {
           fb.value = jsonStr;
           const hist = this._ensureFallbackHistoryEntry('.codelab/settings.json');
           hist.current = jsonStr;
@@ -17674,7 +20932,9 @@ int main() {
         }
         if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
           try {
-            Promise.resolve(this.kernel.fs.writeFile('/workspace/.codelab/settings.json', jsonStr)).catch((err) => {
+            Promise.resolve(
+              this.kernel.fs.writeFile('/workspace/.codelab/settings.json', jsonStr)
+            ).catch((err) => {
               void err;
             });
           } catch (err) {
@@ -17701,7 +20961,11 @@ int main() {
           onOpenSettingsJson: () => this.openWorkspaceSettingsJson(),
           onWorkspaceSettingsMutated: (wsRecord) => this._persistWorkspaceSettingsFromUi(wsRecord),
           onExportSettings: (jsonStr) => {
-            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            if (
+              typeof navigator !== 'undefined' &&
+              navigator.clipboard &&
+              typeof navigator.clipboard.writeText === 'function'
+            ) {
               navigator.clipboard.writeText(jsonStr).catch((err) => {
                 void err;
               });
@@ -17711,17 +20975,26 @@ int main() {
         });
       }
       if (typeof this._settingsDialog.mountInline === 'function') {
-        const existingRoot = settingsHost.querySelector('[data-role="settings-inline-root"], .cl-settings-inline');
+        const existingRoot = settingsHost.querySelector(
+          '[data-role="settings-inline-root"], .cl-settings-inline'
+        );
         if (!this._settingsDialog.isInlineMounted || !existingRoot) {
           this._settingsDialog.mountInline(settingsHost);
           const listEl = settingsHost.querySelector('[data-role="settings-list"]');
           if (listEl && !listEl._clScrollBound) {
             listEl._clScrollBound = true;
-            listEl.addEventListener('scroll', () => {
-              if (this.activeTab === '__settings__' && (!settingsHost.style || settingsHost.style.display !== 'none')) {
-                this._savedSettingsScrollTop = listEl.scrollTop;
-              }
-            }, { passive: true });
+            listEl.addEventListener(
+              'scroll',
+              () => {
+                if (
+                  this.activeTab === '__settings__' &&
+                  (!settingsHost.style || settingsHost.style.display !== 'none')
+                ) {
+                  this._savedSettingsScrollTop = listEl.scrollTop;
+                }
+              },
+              { passive: true }
+            );
           }
         }
       }
@@ -17736,7 +21009,9 @@ int main() {
       this.settingsTabOpen = true;
       this.activeTab = '__settings__';
       this._syncActiveFileToView();
-      const settingsHost = this.container ? this.container.querySelector('#cl-settings-host') : null;
+      const settingsHost = this.container
+        ? this.container.querySelector('#cl-settings-host')
+        : null;
       if (settingsHost) {
         const searchInput = settingsHost.querySelector('[data-role="settings-search"]');
         if (searchInput) {
@@ -17771,9 +21046,12 @@ int main() {
       if (this._settingsDialog && typeof this._settingsDialog.unmountInline === 'function') {
         this._settingsDialog.unmountInline();
       }
-      const nextFile = (this.activeFile && Array.isArray(this.openTabs) && this.openTabs.includes(this.activeFile))
-        ? this.activeFile
-        : (Array.isArray(this.openTabs) && this.openTabs.length > 0 ? this.openTabs[0] : null);
+      const nextFile =
+        this.activeFile && Array.isArray(this.openTabs) && this.openTabs.includes(this.activeFile)
+          ? this.activeFile
+          : Array.isArray(this.openTabs) && this.openTabs.length > 0
+            ? this.openTabs[0]
+            : null;
       this.activeFile = nextFile;
       this.activeTab = nextFile;
       this._syncActiveFileToView();
@@ -17785,8 +21063,10 @@ int main() {
         }
       } else if (this.container) {
         const fb = this.container.querySelector('#cl-fallback-editor');
-        const activeTabEl = this.container.querySelector('#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active');
-        const focusTarget = (fb && (!fb.style || fb.style.display !== 'none')) ? fb : activeTabEl;
+        const activeTabEl = this.container.querySelector(
+          '#cl-tabs .codelab-tab.active, #cl-file-tabs .codelab-tab.active'
+        );
+        const focusTarget = fb && (!fb.style || fb.style.display !== 'none') ? fb : activeTabEl;
         if (focusTarget && typeof focusTarget.focus === 'function') {
           focusTarget.focus();
         }
@@ -17795,9 +21075,10 @@ int main() {
 
     openWorkspaceSettingsJson() {
       if (!Object.prototype.hasOwnProperty.call(this.files, '.codelab/settings.json')) {
-        const defaultContent = this.configuration && typeof this.configuration.toWorkspaceJsonString === 'function'
-          ? this.configuration.toWorkspaceJsonString()
-          : '{\n}\n';
+        const defaultContent =
+          this.configuration && typeof this.configuration.toWorkspaceJsonString === 'function'
+            ? this.configuration.toWorkspaceJsonString()
+            : '{\n}\n';
         this.setFile('.codelab/settings.json', defaultContent, { open: true });
       } else {
         this.openFile('.codelab/settings.json');
@@ -17807,7 +21088,7 @@ int main() {
     async runTask(idOrLabel) {
       const tasks = Array.isArray(this._workspaceTasks) ? this._workspaceTasks : [];
       const found = tasks.find((t) => t.id === idOrLabel || t.label === idOrLabel);
-      const commandStr = found ? found.command : (typeof idOrLabel === 'string' ? idOrLabel : '');
+      const commandStr = found ? found.command : typeof idOrLabel === 'string' ? idOrLabel : '';
       if (!commandStr) return null;
       this.switchDrawerTab('terminal');
       return this._handleReplCommand(commandStr);
@@ -17872,7 +21153,9 @@ int main() {
           this.terminalLogs.splice(0, this.terminalLogs.length - maxSbEcho);
         }
         const termLogEl = this.container ? this.container.querySelector('#cl-terminal-log') : null;
-        const ptyOwnsDom = Boolean((this.ptyEngine && this.ptyEngine.container) || this._getActiveXtermEngine());
+        const ptyOwnsDom = Boolean(
+          (this.ptyEngine && this.ptyEngine.container) || this._getActiveXtermEngine()
+        );
         if (termLogEl && typeof document !== 'undefined' && !ptyOwnsDom) {
           const echoEl = document.createElement('div');
           echoEl.className = 'codelab-log-line system';
@@ -17914,18 +21197,27 @@ int main() {
             replCode: trimmed,
             replSessionId: this._activeTerminalSessionId || 'default',
             signal: abortCtrl.signal,
-            onStdout: (c) => { streamedStdout = true; this._appendTerminalStream('stdout', c); },
-            onStderr: (c) => { streamedStderr = true; this._appendTerminalStream('stderr', c); }
+            onStdout: (c) => {
+              streamedStdout = true;
+              this._appendTerminalStream('stdout', c);
+            },
+            onStderr: (c) => {
+              streamedStderr = true;
+              this._appendTerminalStream('stderr', c);
+            }
           });
           this._flushTerminalStream();
           const aborted = this._isAbortResult(res, abortCtrl.signal);
           const cleanStdout = res.stdout ? res.stdout.replace(/\n$/, '') : '';
-          if (!aborted && !streamedStdout && cleanStdout) this._pushTerminalLog({ type: 'stdout', text: cleanStdout });
-          if (!aborted && !streamedStderr && res.stderr) this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
+          if (!aborted && !streamedStdout && cleanStdout)
+            this._pushTerminalLog({ type: 'stdout', text: cleanStdout });
+          if (!aborted && !streamedStderr && res.stderr)
+            this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
           if (!aborted && res.replValue !== undefined && cleanStdout !== String(res.replValue)) {
             this._pushTerminalLog({ type: 'success', text: `→ ${res.replValue}` });
           }
-          if (!aborted && res.error) this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
+          if (!aborted && res.error)
+            this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
         } catch (err) {
           this._flushTerminalStream();
           if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
@@ -17949,16 +21241,26 @@ int main() {
       }
       if (trimmed === 'node' || trimmed === 'node -i' || trimmed === 'node --interactive') {
         this.inRepl = true;
-        this._pushTerminalLog({ type: 'stdout', text: 'Welcome to Node.js v22.0.0.\nType ".help" for more information, or ".exit" to return to POSIX shell.' });
+        this._pushTerminalLog({
+          type: 'stdout',
+          text: 'Welcome to Node.js v22.0.0.\nType ".help" for more information, or ".exit" to return to POSIX shell.'
+        });
         this._renderDrawerBody();
         return;
       }
       const hasPkgJson = Boolean(this.files && this.files['package.json']);
-      if (trimmed === 'run' || ((this.hasGuidedLab || !hasPkgJson) && (trimmed === 'npm start' || trimmed === 'npm run demo'))) {
+      if (
+        trimmed === 'run' ||
+        ((this.hasGuidedLab || !hasPkgJson) &&
+          (trimmed === 'npm start' || trimmed === 'npm run demo'))
+      ) {
         await this.runDemo();
         return;
       }
-      if (trimmed === 'test' || ((this.hasGuidedLab || !hasPkgJson) && (trimmed === 'npm test' || trimmed === 'npm t'))) {
+      if (
+        trimmed === 'test' ||
+        ((this.hasGuidedLab || !hasPkgJson) && (trimmed === 'npm test' || trimmed === 'npm t'))
+      ) {
         await this.runTests();
         return;
       }
@@ -17971,17 +21273,20 @@ int main() {
         trimmed.startsWith('../') ||
         trimmed.startsWith('/') ||
         (firstWord &&
-        this.shell &&
-        typeof this.shell.hasCommand === 'function' &&
-        this.shell.hasCommand(firstWord))
+          this.shell &&
+          typeof this.shell.hasCommand === 'function' &&
+          this.shell.hasCommand(firstWord))
       );
-      const looksLikeJsExpr = !shellKnowsCommand && (
-        /^(const|let|var|function|class|await|return|typeof|instanceof|new\s+|Math\.|JSON\.|Object\.|Array\.|Promise\.|console\.|process\.|Buffer\.|require\s*\(|import\s*\(|[0-9]+\s*[\+\-\*\/\%]|['"`\[{])/.test(trimmed)
-        || /^[a-zA-Z_$][\w$]*\s*(\.|===|!==|==|!=|<=|>=|\+=|-=|\*=|\(|\+\+|--)/.test(trimmed)
-      );
+      const looksLikeJsExpr =
+        !shellKnowsCommand &&
+        (/^(const|let|var|function|class|await|return|typeof|instanceof|new\s+|Math\.|JSON\.|Object\.|Array\.|Promise\.|console\.|process\.|Buffer\.|require\s*\(|import\s*\(|[0-9]+\s*[\+\-\*\/\%]|['"`\[{])/.test(
+          trimmed
+        ) ||
+          /^[a-zA-Z_$][\w$]*\s*(\.|===|!==|==|!=|<=|>=|\+=|-=|\*=|\(|\+\+|--)/.test(trimmed));
 
       if (this.shell && typeof this.shell.execute === 'function' && !looksLikeJsExpr) {
-        const targetSessionId = (opts && opts.sessionId) || this._activeTerminalSessionId || 'session-1';
+        const targetSessionId =
+          (opts && opts.sessionId) || this._activeTerminalSessionId || 'session-1';
         const targetSession = this._getTerminalSessionById(targetSessionId);
         const abortCtrl = new AbortController();
         if (targetSession) {
@@ -18014,7 +21319,8 @@ int main() {
               streamedStderr = true;
               this._appendTerminalStream('stderr', c, targetSessionId);
             },
-            onRequestStdin: (promptText) => this._requestInteractiveTerminalStdin(promptText, abortCtrl.signal),
+            onRequestStdin: (promptText) =>
+              this._requestInteractiveTerminalStdin(promptText, abortCtrl.signal),
             signal: abortCtrl.signal
           });
           if (targetSessionId === this._activeTerminalSessionId) {
@@ -18032,7 +21338,10 @@ int main() {
             this.cwd = nextCwd;
           }
           this._syncVfsSnapshot(null, true);
-          if (/^\s*git\b/.test(trimmed) || (this.shell && this.shell.gitState && this.shell.gitState.initialized)) {
+          if (
+            /^\s*git\b/.test(trimmed) ||
+            (this.shell && this.shell.gitState && this.shell.gitState.initialized)
+          ) {
             this._saveState();
             this._updateEditorGitGutter();
             this._renderFileLists();
@@ -18057,17 +21366,26 @@ int main() {
               this.inRepl = true;
             }
             if (shellRes.stdout && !streamedStdout) {
-              this._pushTerminalLog({ type: 'stdout', text: shellRes.stdout.replace(/\n$/, '') }, { sessionId: targetSessionId });
+              this._pushTerminalLog(
+                { type: 'stdout', text: shellRes.stdout.replace(/\n$/, '') },
+                { sessionId: targetSessionId }
+              );
             }
             this._renderDrawerBody();
             return;
           }
 
           if (!aborted && shellRes && shellRes.stdout && !streamedStdout) {
-            this._pushTerminalLog({ type: 'stdout', text: shellRes.stdout.replace(/\n$/, '') }, { sessionId: targetSessionId });
+            this._pushTerminalLog(
+              { type: 'stdout', text: shellRes.stdout.replace(/\n$/, '') },
+              { sessionId: targetSessionId }
+            );
           }
           if (!aborted && shellRes && shellRes.stderr && !streamedStderr) {
-            this._pushTerminalLog({ type: 'stderr', text: shellRes.stderr.replace(/\n$/, '') }, { sessionId: targetSessionId });
+            this._pushTerminalLog(
+              { type: 'stderr', text: shellRes.stderr.replace(/\n$/, '') },
+              { sessionId: targetSessionId }
+            );
           }
           this._renderDrawerBody();
           return;
@@ -18076,7 +21394,10 @@ int main() {
             this._flushTerminalStream();
           }
           if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
-            this._pushTerminalLog({ type: 'stderr', text: formatErrorText(err) }, { sessionId: targetSessionId });
+            this._pushTerminalLog(
+              { type: 'stderr', text: formatErrorText(err) },
+              { sessionId: targetSessionId }
+            );
           }
           this._renderDrawerBody();
           return;
@@ -18134,8 +21455,14 @@ int main() {
         }
         if (!aborted && res.error) {
           const errStr = formatErrorText(res.error);
-          if (/^[a-zA-Z0-9_-]+$/.test(trimmed) && errStr.includes(`ReferenceError: ${trimmed} is not defined`)) {
-            this._pushTerminalLog({ type: 'stderr', text: `codelab: ${trimmed}: command not found (type "help" for commands or enter a JS/TS expression)` });
+          if (
+            /^[a-zA-Z0-9_-]+$/.test(trimmed) &&
+            errStr.includes(`ReferenceError: ${trimmed} is not defined`)
+          ) {
+            this._pushTerminalLog({
+              type: 'stderr',
+              text: `codelab: ${trimmed}: command not found (type "help" for commands or enter a JS/TS expression)`
+            });
           } else {
             this._pushTerminalLog({ type: 'stderr', text: errStr });
           }
@@ -18160,7 +21487,12 @@ int main() {
       if (!filename || this.files[filename] === undefined) return false;
       const content = this.files[filename];
       try {
-        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
+        if (
+          typeof Blob !== 'undefined' &&
+          typeof URL !== 'undefined' &&
+          typeof URL.createObjectURL === 'function' &&
+          typeof document !== 'undefined'
+        ) {
           const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -18193,8 +21525,15 @@ int main() {
       };
       if (options && options.download) {
         try {
-          if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
-            const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json;charset=utf-8' });
+          if (
+            typeof Blob !== 'undefined' &&
+            typeof URL !== 'undefined' &&
+            typeof URL.createObjectURL === 'function' &&
+            typeof document !== 'undefined'
+          ) {
+            const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+              type: 'application/json;charset=utf-8'
+            });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -18218,7 +21557,14 @@ int main() {
       if (data.mode === 'guided' || data.mode === 'sandbox') {
         this.mode = data.mode;
       }
-      if (data.language === 'js' || data.language === 'ts' || data.language === 'cpp' || data.language === 'py' || data.language === 'sql' || data.language === 'sh') {
+      if (
+        data.language === 'js' ||
+        data.language === 'ts' ||
+        data.language === 'cpp' ||
+        data.language === 'py' ||
+        data.language === 'sql' ||
+        data.language === 'sh'
+      ) {
         this.lang = data.language;
       }
       if (data.files && typeof data.files === 'object') {
@@ -18230,7 +21576,7 @@ int main() {
         }
       }
       if (Array.isArray(data.openTabs)) {
-        this.openTabs = data.openTabs.filter(f => this.files[f] !== undefined);
+        this.openTabs = data.openTabs.filter((f) => this.files[f] !== undefined);
       }
       if (data.activeFile && this.files[data.activeFile] !== undefined) {
         this.activeFile = data.activeFile;
@@ -18249,7 +21595,12 @@ int main() {
       const bytes = zipMod.createZip(this.files || {});
       if (options && options.download) {
         try {
-          if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
+          if (
+            typeof Blob !== 'undefined' &&
+            typeof URL !== 'undefined' &&
+            typeof URL.createObjectURL === 'function' &&
+            typeof document !== 'undefined'
+          ) {
             const blob = new Blob([bytes], { type: 'application/zip' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -18294,7 +21645,10 @@ int main() {
     }
 
     async saveProjectToStorage(id) {
-      if (!root.CodeLabStorage || typeof root.CodeLabStorage.createWorkspaceStorage !== 'function') {
+      if (
+        !root.CodeLabStorage ||
+        typeof root.CodeLabStorage.createWorkspaceStorage !== 'function'
+      ) {
         return false;
       }
       if (!this._idbStorage) {
@@ -18310,7 +21664,10 @@ int main() {
     }
 
     async loadProjectFromStorage(id) {
-      if (!root.CodeLabStorage || typeof root.CodeLabStorage.createWorkspaceStorage !== 'function') {
+      if (
+        !root.CodeLabStorage ||
+        typeof root.CodeLabStorage.createWorkspaceStorage !== 'function'
+      ) {
         return null;
       }
       if (!this._idbStorage) {
@@ -18330,11 +21687,18 @@ int main() {
       if (!searchMod || typeof searchMod.searchInFiles !== 'function') {
         throw new Error('CodeLabSearch engine is not loaded');
       }
-      const cfgExclude = typeof this._getExcludePatterns === 'function' ? this._getExcludePatterns() : [];
-      const optObj = options && typeof options === 'object' ? { ...options } : { query: String(options || '') };
+      const cfgExclude =
+        typeof this._getExcludePatterns === 'function' ? this._getExcludePatterns() : [];
+      const optObj =
+        options && typeof options === 'object' ? { ...options } : { query: String(options || '') };
       if (cfgExclude.length > 0) {
         const existingEx = optObj.exclude
-          ? (Array.isArray(optObj.exclude) ? optObj.exclude : String(optObj.exclude).split(',').map(s => s.trim()).filter(Boolean))
+          ? Array.isArray(optObj.exclude)
+            ? optObj.exclude
+            : String(optObj.exclude)
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
           : [];
         optObj.exclude = Array.from(new Set([...existingEx, ...cfgExclude]));
       }
@@ -18343,9 +21707,10 @@ int main() {
 
     _applyInPlaceWorkspaceUpdates(nextFiles, affectedList) {
       if (!nextFiles || typeof nextFiles !== 'object') return;
-      const changed = Array.isArray(affectedList) && affectedList.length > 0
-        ? affectedList
-        : Object.keys(nextFiles).filter((k) => nextFiles[k] !== this.files[k]);
+      const changed =
+        Array.isArray(affectedList) && affectedList.length > 0
+          ? affectedList
+          : Object.keys(nextFiles).filter((k) => nextFiles[k] !== this.files[k]);
       if (changed.length === 0) return;
 
       for (const relPath of changed) {
@@ -18421,17 +21786,29 @@ int main() {
       if (!searchMod || typeof searchMod.replaceInFiles !== 'function') {
         throw new Error('CodeLabSearch engine is not loaded');
       }
-      const cfgExclude = typeof this._getExcludePatterns === 'function' ? this._getExcludePatterns() : [];
+      const cfgExclude =
+        typeof this._getExcludePatterns === 'function' ? this._getExcludePatterns() : [];
       const optObj = options && typeof options === 'object' ? { ...options } : { query: '' };
       if (cfgExclude.length > 0) {
         const existingEx = optObj.exclude
-          ? (Array.isArray(optObj.exclude) ? optObj.exclude : String(optObj.exclude).split(',').map(s => s.trim()).filter(Boolean))
+          ? Array.isArray(optObj.exclude)
+            ? optObj.exclude
+            : String(optObj.exclude)
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean)
           : [];
         optObj.exclude = Array.from(new Set([...existingEx, ...cfgExclude]));
       }
       const res = searchMod.replaceInFiles(this.files || {}, optObj, optObj.replacement);
       const nextFiles = res && (res.updatedFiles || res.files);
-      const modifiedCount = res && (typeof res.filesModified === 'number' ? res.filesModified : (Array.isArray(res.filesAffected) ? res.filesAffected.length : 0));
+      const modifiedCount =
+        res &&
+        (typeof res.filesModified === 'number'
+          ? res.filesModified
+          : Array.isArray(res.filesAffected)
+            ? res.filesAffected.length
+            : 0);
       if (nextFiles && modifiedCount > 0) {
         this._applyInPlaceWorkspaceUpdates(nextFiles, res.filesAffected);
       }
@@ -18456,7 +21833,7 @@ int main() {
       }
       const gs = this._getGitState() || scmMod.createGitState(this.files || {});
       const res = scmMod.computeGitStatus(this.files || {}, '/workspace', gs);
-      return res && Array.isArray(res.entries) ? res.entries : (Array.isArray(res) ? res : []);
+      return res && Array.isArray(res.entries) ? res.entries : Array.isArray(res) ? res : [];
     }
 
     stageGitFile(relPath) {
@@ -18464,8 +21841,16 @@ int main() {
       const gs = this._getGitState();
       if (!gs) return false;
       const scmMod = root.CodeLabScm;
-      if (scmMod && typeof scmMod.stageFile === 'function' && (gs.stagedFiles instanceof Map || gs.staged instanceof Map || (this.shell && this.shell.gitState === gs))) {
-        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
+      if (
+        scmMod &&
+        typeof scmMod.stageFile === 'function' &&
+        (gs.stagedFiles instanceof Map ||
+          gs.staged instanceof Map ||
+          (this.shell && this.shell.gitState === gs))
+      ) {
+        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath)
+          ? this.files[relPath]
+          : null;
         scmMod.stageFile(gs, relPath, currentContent);
         this._saveState();
         return true;
@@ -18473,7 +21858,9 @@ int main() {
       if (gs.staged instanceof Set) {
         gs.staged.add(relPath);
       } else if (scmMod && typeof scmMod.stageFile === 'function') {
-        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
+        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath)
+          ? this.files[relPath]
+          : null;
         scmMod.stageFile(gs, relPath, currentContent);
       }
       this._saveState();
@@ -18527,7 +21914,11 @@ int main() {
       const scmMod = root.CodeLabScm;
       let ok = false;
       if (scmMod && typeof scmMod.discardChanges === 'function') {
-        ok = scmMod.discardChanges(this.shell || { gitState: gs, cwd: '/workspace' }, cleanRel, this.files);
+        ok = scmMod.discardChanges(
+          this.shell || { gitState: gs, cwd: '/workspace' },
+          cleanRel,
+          this.files
+        );
       } else if (gs) {
         const headMap = gs.headFiles || gs.headSnapshot || {};
         if (Object.prototype.hasOwnProperty.call(headMap, cleanRel)) {
@@ -18542,14 +21933,18 @@ int main() {
       if (ok) {
         if (!Object.prototype.hasOwnProperty.call(this.files, cleanRel)) {
           if (Array.isArray(this.openTabs)) {
-            this.openTabs = this.openTabs.filter(t => t !== cleanRel);
+            this.openTabs = this.openTabs.filter((t) => t !== cleanRel);
           }
           if (this._dirtyFiles) this._dirtyFiles.delete(cleanRel);
           if (this._savedSnapshot) delete this._savedSnapshot[cleanRel];
           if (this.models && this.models.has(cleanRel)) {
             const m = this.models.get(cleanRel);
             if (m && typeof m.dispose === 'function') {
-              try { m.dispose(); } catch (_err) { void _err; }
+              try {
+                m.dispose();
+              } catch (_err) {
+                void _err;
+              }
             }
             this.models.delete(cleanRel);
           }
@@ -18583,7 +21978,12 @@ int main() {
         }
         this._syncFilesToShellVfs({ pruneExtraneous: true, keepGitDir: true });
         this._syncAllModels();
-        if (this.activeFile === cleanRel && this.container && !this.editor && Object.prototype.hasOwnProperty.call(this.files, cleanRel)) {
+        if (
+          this.activeFile === cleanRel &&
+          this.container &&
+          !this.editor &&
+          Object.prototype.hasOwnProperty.call(this.files, cleanRel)
+        ) {
           const fb = this.container.querySelector('#cl-fallback-editor');
           if (fb) fb.value = this.files[cleanRel];
           const sqlTa = this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea');
@@ -18645,7 +22045,9 @@ int main() {
         confirmBtn.addEventListener('click', () => {
           this.discardGitFile(cleanRel);
           this.closeModal();
-          const scmRoot = this.container ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm') : null;
+          const scmRoot = this.container
+            ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm')
+            : null;
           if (scmRoot && typeof scmRoot.focus === 'function') {
             scmRoot.focus();
           }
@@ -18660,7 +22062,13 @@ int main() {
       if (!gs) return null;
       const scmMod = root.CodeLabScm;
       let committedHash = null;
-      if (scmMod && typeof scmMod.commitChanges === 'function' && (gs.stagedFiles instanceof Map || gs.staged instanceof Map || (this.shell && this.shell.gitState === gs))) {
+      if (
+        scmMod &&
+        typeof scmMod.commitChanges === 'function' &&
+        (gs.stagedFiles instanceof Map ||
+          gs.staged instanceof Map ||
+          (this.shell && this.shell.gitState === gs))
+      ) {
         try {
           committedHash = scmMod.commitChanges(gs, msg);
           this._syncGitHeadState(gs);
@@ -18679,9 +22087,10 @@ int main() {
           }
         }
         const synced = this._syncGitHeadState(gs, nextHead);
-        const hash = scmMod && typeof scmMod.computeShortCommitHash === 'function'
-          ? scmMod.computeShortCommitHash(`${gs.branch || 'main'}:${msg}:${Date.now()}`)
-          : Math.random().toString(16).slice(2, 9);
+        const hash =
+          scmMod && typeof scmMod.computeShortCommitHash === 'function'
+            ? scmMod.computeShortCommitHash(`${gs.branch || 'main'}:${msg}:${Date.now()}`)
+            : Math.random().toString(16).slice(2, 9);
         if (!Array.isArray(gs.commits)) gs.commits = [];
         gs.commits.unshift({
           hash,
@@ -18716,14 +22125,19 @@ int main() {
             if (typeof this.shell.vfs.mkdirSync === 'function') {
               this.shell.vfs.mkdirSync('/workspace/.git/refs/heads', { recursive: true });
             }
-            this.shell.vfs.writeFileSync(`/workspace/.git/refs/heads/${curBranch}`, `${committedHash}\n`);
+            this.shell.vfs.writeFileSync(
+              `/workspace/.git/refs/heads/${curBranch}`,
+              `${committedHash}\n`
+            );
           } catch (_err) {
             void _err;
           }
           if (scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
-            Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch((_e) => {
-              void _e;
-            });
+            Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch(
+              (_e) => {
+                void _e;
+              }
+            );
           }
         }
         if (this._activeScmDiffFile) {
@@ -18758,7 +22172,9 @@ int main() {
     }
 
     createGitBranch(name, checkout = true) {
-      const cleanName = String(name || '').trim().replace(/\s+/g, '-');
+      const cleanName = String(name || '')
+        .trim()
+        .replace(/\s+/g, '-');
       if (!cleanName || cleanName.startsWith('-') || cleanName.includes('..')) return false;
       const gs = this._getGitState();
       if (!gs) return false;
@@ -18787,7 +22203,10 @@ int main() {
             this.shell.vfs.mkdirSync('/workspace/.git/refs/heads', { recursive: true });
           }
           if (gs.headCommit) {
-            this.shell.vfs.writeFileSync(`/workspace/.git/refs/heads/${cleanName}`, `${gs.headCommit}\n`);
+            this.shell.vfs.writeFileSync(
+              `/workspace/.git/refs/heads/${cleanName}`,
+              `${gs.headCommit}\n`
+            );
           }
         } catch (_err) {
           void _err;
@@ -18820,7 +22239,11 @@ int main() {
 
       let switchedViaScm = false;
       if (scmMod && typeof scmMod.checkoutBranch === 'function') {
-        const res = scmMod.checkoutBranch(this.shell || { gitState: gs, cwd: '/workspace' }, cleanName, this.files);
+        const res = scmMod.checkoutBranch(
+          this.shell || { gitState: gs, cwd: '/workspace' },
+          cleanName,
+          this.files
+        );
         if (res && res.ok) {
           switchedViaScm = true;
         } else if (res && !res.ok && res.error) {
@@ -18864,7 +22287,9 @@ int main() {
         }
       }
       if (Array.isArray(this.openTabs)) {
-        this.openTabs = this.openTabs.filter((t) => Object.prototype.hasOwnProperty.call(this.files, t));
+        this.openTabs = this.openTabs.filter((t) =>
+          Object.prototype.hasOwnProperty.call(this.files, t)
+        );
       }
       if (this.activeFile && !Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
         this.activeFile = this.openTabs[0] || this._pickDefaultFile() || null;
@@ -18898,7 +22323,9 @@ int main() {
     }
 
     openScmDiff(relPath, opts = {}) {
-      const cleanRel = String(relPath || '').trim().replace(/^\/+/, '');
+      const cleanRel = String(relPath || '')
+        .trim()
+        .replace(/^\/+/, '');
       if (!cleanRel) return false;
       if (this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
         this.activeTab = this.activeFile || null;
@@ -18914,7 +22341,11 @@ int main() {
       this._activeScmDiffFile = null;
       this._activeScmDiffStaged = false;
       if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
-        try { this._scmDiffManager.closeInlineDiff(); } catch (_err) { void _err; }
+        try {
+          this._scmDiffManager.closeInlineDiff();
+        } catch (_err) {
+          void _err;
+        }
       }
       this._syncActiveFileToView();
       return true;
@@ -18926,7 +22357,9 @@ int main() {
       const isStaged = Boolean(this._activeScmDiffStaged);
       const gs = this._getGitState();
       const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
-      const leftText = Object.prototype.hasOwnProperty.call(headMap, relPath) ? String(headMap[relPath] ?? '') : '';
+      const leftText = Object.prototype.hasOwnProperty.call(headMap, relPath)
+        ? String(headMap[relPath] ?? '')
+        : '';
       let rightText = '';
       if (isStaged && gs && (gs.staged instanceof Map || gs.stagedFiles instanceof Map)) {
         const sMap = gs.staged instanceof Map ? gs.staged : gs.stagedFiles;
@@ -18934,12 +22367,18 @@ int main() {
           const val = sMap.get(relPath);
           rightText = val === null || val === undefined ? '' : String(val);
         } else {
-          rightText = Object.prototype.hasOwnProperty.call(this.files, relPath) ? String(this.files[relPath] ?? '') : '';
+          rightText = Object.prototype.hasOwnProperty.call(this.files, relPath)
+            ? String(this.files[relPath] ?? '')
+            : '';
         }
       } else {
-        rightText = Object.prototype.hasOwnProperty.call(this.files, relPath) ? String(this.files[relPath] ?? '') : '';
+        rightText = Object.prototype.hasOwnProperty.call(this.files, relPath)
+          ? String(this.files[relPath] ?? '')
+          : '';
       }
-      const leftLabel = Object.prototype.hasOwnProperty.call(headMap, relPath) ? `HEAD:${relPath}` : `${relPath} (Untracked)`;
+      const leftLabel = Object.prototype.hasOwnProperty.call(headMap, relPath)
+        ? `HEAD:${relPath}`
+        : `${relPath} (Untracked)`;
       const rightLabel = isStaged ? `Index (Staged): ${relPath}` : `Working Tree: ${relPath}`;
       const diff = this._computeLineDiff(leftText, rightText);
       const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
@@ -18953,7 +22392,11 @@ int main() {
       );
 
       if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
-        try { this._scmDiffManager.closeInlineDiff(); } catch (_err) { void _err; }
+        try {
+          this._scmDiffManager.closeInlineDiff();
+        } catch (_err) {
+          void _err;
+        }
       }
 
       const headerHtml = `
@@ -18967,9 +22410,13 @@ int main() {
             </span>
           </div>
           <div class="codelab-scm-diff-header__actions">
-            ${this.monaco && this.monaco.editor && typeof this.monaco.editor.createDiffEditor === 'function'
-              ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff">${this._scmForceUnifiedDiff ? 'Side-by-Side' : 'Inline'}</button>`
-              : ''}
+            ${
+              this.monaco &&
+              this.monaco.editor &&
+              typeof this.monaco.editor.createDiffEditor === 'function'
+                ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff">${this._scmForceUnifiedDiff ? 'Side-by-Side' : 'Inline'}</button>`
+                : ''
+            }
             ${hasFileInWorktree ? `<button type="button" class="codelab-btn" data-cl-action="scm-diff-open-editor" data-scm-path="${escapeHtml(relPath)}" title="Open File in Editor">Open File</button>` : ''}
             <button type="button" class="codelab-btn" data-cl-action="scm-close-diff" title="Close Diff View" aria-label="Close Diff">Close Diff</button>
           </div>
@@ -18983,25 +22430,30 @@ int main() {
           if (!this._scmDiffManager) {
             this._scmDiffManager = new _wbComponents.CodeLabDiffEditorManager(this);
           }
-          const mounted = typeof this._scmDiffManager.mountMonacoDiffIntoSlot === 'function'
-            ? this._scmDiffManager.mountMonacoDiffIntoSlot(monacoDiffSlot, {
-                relPath,
-                originalContent: leftText,
-                modifiedContent: rightText,
-                sideBySide: true,
-                readOnly: true
-              })
-            : false;
+          const mounted =
+            typeof this._scmDiffManager.mountMonacoDiffIntoSlot === 'function'
+              ? this._scmDiffManager.mountMonacoDiffIntoSlot(monacoDiffSlot, {
+                  relPath,
+                  originalContent: leftText,
+                  modifiedContent: rightText,
+                  sideBySide: true,
+                  readOnly: true
+                })
+              : false;
           if (mounted) return;
         }
       }
 
-      const linesHtml = diff.hunks.map((h) => {
-        const cls = h.type === 'add'
-          ? 'codelab-diff-line--add codelab-scm-diff-line--add'
-          : (h.type === 'del' ? 'codelab-diff-line--del codelab-scm-diff-line--del' : 'codelab-diff-line--same');
-        const prefix = h.type === 'add' ? '+' : (h.type === 'del' ? '-' : ' ');
-        return `
+      const linesHtml = diff.hunks
+        .map((h) => {
+          const cls =
+            h.type === 'add'
+              ? 'codelab-diff-line--add codelab-scm-diff-line--add'
+              : h.type === 'del'
+                ? 'codelab-diff-line--del codelab-scm-diff-line--del'
+                : 'codelab-diff-line--same';
+          const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
+          return `
           <div class="codelab-diff-line ${cls}" data-diff-type="${h.type}">
             <span class="codelab-diff-gutter">${h.oldLine || ''}</span>
             <span class="codelab-diff-gutter">${h.newLine || ''}</span>
@@ -19009,7 +22461,8 @@ int main() {
             <span class="codelab-diff-code">${escapeHtml(h.text)}</span>
           </div>
         `;
-      }).join('');
+        })
+        .join('');
 
       hostEl.innerHTML = `
         ${headerHtml}
@@ -19036,7 +22489,9 @@ int main() {
         shellEl.classList.toggle('sidebar-collapsed', !next);
         shellEl.classList.toggle('files-collapsed', !next);
       }
-      const toggleBtn = this.container ? this.container.querySelector('#cl-toggle-sidebar-btn') : null;
+      const toggleBtn = this.container
+        ? this.container.querySelector('#cl-toggle-sidebar-btn')
+        : null;
       if (toggleBtn) {
         toggleBtn.classList.toggle('active', next);
         toggleBtn.setAttribute('aria-pressed', String(next));
@@ -19049,7 +22504,8 @@ int main() {
             if (Boolean(curCfg) !== next) {
               const hadWs =
                 typeof this.configuration.inspect === 'function' &&
-                this.configuration.inspect('workbench.sideBar.visible').workspaceValue !== undefined;
+                this.configuration.inspect('workbench.sideBar.visible').workspaceValue !==
+                  undefined;
               this.configuration.setUserSetting('workbench.sideBar.visible', next);
               if (hadWs && typeof this.configuration.setWorkspaceSetting === 'function') {
                 this.configuration.setWorkspaceSetting('workbench.sideBar.visible', next);
@@ -19091,7 +22547,11 @@ int main() {
       } else if (target === 'scm') {
         this._renderScmSidebar();
         if (opts && opts.focus !== false) {
-          const inp = this.container ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm #cl-scm-init-btn') : null;
+          const inp = this.container
+            ? this.container.querySelector(
+                '#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm #cl-scm-init-btn'
+              )
+            : null;
           if (inp && typeof inp.focus === 'function') inp.focus();
         }
       } else if (target.startsWith('plugin:')) {
@@ -19100,7 +22560,9 @@ int main() {
         this._renderFileLists();
         if (opts && opts.focus) {
           const firstItem = this.container
-            ? this.container.querySelector('#cl-explorer-list .codelab-file-item, #cl-explorer-list .codelab-folder-item, #cl-sidebar-explorer [data-cl-action="new-file-root"]')
+            ? this.container.querySelector(
+                '#cl-explorer-list .codelab-file-item, #cl-explorer-list .codelab-folder-item, #cl-sidebar-explorer [data-cl-action="new-file-root"]'
+              )
             : null;
           if (firstItem && typeof firstItem.focus === 'function') firstItem.focus();
         }
@@ -19126,7 +22588,7 @@ int main() {
       setHidden(scmEl, view !== 'scm');
       setHidden(pluginEl, !isPlugin);
 
-      this.container.querySelectorAll('#cl-activitybar [data-cl-activity]').forEach(btn => {
+      this.container.querySelectorAll('#cl-activitybar [data-cl-activity]').forEach((btn) => {
         const id = btn.dataset.clActivity;
         if (id === 'settings') {
           const sAct = Boolean(this.settingsTabOpen && this.activeTab === '__settings__');
@@ -19166,15 +22628,17 @@ int main() {
         }
       }
       if (slot) {
-        slot.innerHTML = activeSidebarPanels.map((panel) => {
-          const viewId = `plugin:${panel.id}`;
-          const isAct = Boolean(this.sidebarVisible && this.activeSidebarView === viewId);
-          return `<button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${isAct ? 'active' : ''}" data-cl-activity="${escapeHtml(viewId)}" title="${escapeHtml(panel.title || panel.id)}" aria-label="${escapeHtml(panel.title || panel.id)}" aria-pressed="${isAct}">${CL_ICONS.box}</button>`;
-        }).join('');
+        slot.innerHTML = activeSidebarPanels
+          .map((panel) => {
+            const viewId = `plugin:${panel.id}`;
+            const isAct = Boolean(this.sidebarVisible && this.activeSidebarView === viewId);
+            return `<button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${isAct ? 'active' : ''}" data-cl-activity="${escapeHtml(viewId)}" title="${escapeHtml(panel.title || panel.id)}" aria-label="${escapeHtml(panel.title || panel.id)}" aria-pressed="${isAct}">${CL_ICONS.box}</button>`;
+          })
+          .join('');
       }
       if (String(this.activeSidebarView || '').startsWith('plugin:')) {
         const activeId = String(this.activeSidebarView).slice('plugin:'.length);
-        const stillExists = activeSidebarPanels.some(p => p.id === activeId);
+        const stillExists = activeSidebarPanels.some((p) => p.id === activeId);
         if (!stillExists) {
           const hostEl = this.container.querySelector('#cl-sidebar-plugin-host');
           if (hostEl) hostEl.innerHTML = '';
@@ -19192,9 +22656,10 @@ int main() {
       const view = String(this.activeSidebarView || '');
       if (!view.startsWith('plugin:')) return;
       const panelId = view.slice('plugin:'.length);
-      const panel = (this.plugins && this.plugins.panels && typeof this.plugins.panels.get === 'function')
-        ? this.plugins.panels.get(panelId)
-        : null;
+      const panel =
+        this.plugins && this.plugins.panels && typeof this.plugins.panels.get === 'function'
+          ? this.plugins.panels.get(panelId)
+          : null;
       if (!panel) return;
       hostEl.innerHTML = `
         <div class="codelab-explorer__header">
@@ -19220,7 +22685,12 @@ int main() {
       const badgeEl = this.container.querySelector('#cl-activity-scm-badge');
       if (!badgeEl) return;
       const gs = this._getGitState();
-      const isInit = Boolean(gs && (gs.initialized || (gs.commits && gs.commits.length > 0) || (gs.staged && gs.staged.size > 0)));
+      const isInit = Boolean(
+        gs &&
+        (gs.initialized ||
+          (gs.commits && gs.commits.length > 0) ||
+          (gs.staged && gs.staged.size > 0))
+      );
       const count = isInit ? this.getGitStatus().length : 0;
       badgeEl.textContent = String(count);
       badgeEl.hidden = count <= 0;
@@ -19233,10 +22703,19 @@ int main() {
       if (!this.container) return;
       const resultsEl = this.container.querySelector('#cl-search-results');
       if (!resultsEl) return;
-      const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+      const state = this._searchState || {
+        query: '',
+        replaceText: '',
+        include: '',
+        exclude: '',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false
+      };
       const queryText = String(state.query || '');
       if (!queryText) {
-        resultsEl.innerHTML = '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
+        resultsEl.innerHTML =
+          '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
         return;
       }
       let res;
@@ -19257,35 +22736,52 @@ int main() {
         resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(res.error))}</div>`;
         return;
       }
-      const groups = (res && Array.isArray(res.matches)) ? res.matches : [];
+      const groups = res && Array.isArray(res.matches) ? res.matches : [];
       if (groups.length === 0) {
         resultsEl.innerHTML = '<div class="codelab-sidebar-empty">No results found.</div>';
         return;
       }
-      const totalMatches = typeof res.totalMatches === 'number' ? res.totalMatches : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
-      const filesCount = typeof res.filesMatched === 'number'
-        ? res.filesMatched
-        : (typeof res.fileCount === 'number' ? res.fileCount : groups.length);
+      const totalMatches =
+        typeof res.totalMatches === 'number'
+          ? res.totalMatches
+          : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
+      const filesCount =
+        typeof res.filesMatched === 'number'
+          ? res.filesMatched
+          : typeof res.fileCount === 'number'
+            ? res.fileCount
+            : groups.length;
       const summaryHtml = `<div class="codelab-search-summary">${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</div>`;
 
-      const groupsHtml = groups.map((group) => {
-        const fileName = String(group.file || '');
-        const innerMatches = Array.isArray(group.matches)
-          ? group.matches
-          : [{ line: group.line || 1, col: group.col || group.column || 1, length: group.length || 0, lineText: group.lineText || '' }];
-        const rowsHtml = innerMatches.map((m) => {
-          const ln = Number(m.line || 1);
-          const col = Number(m.col || m.column || 1);
-          const lineStr = String(m.lineText !== undefined && m.lineText !== null ? m.lineText : '');
-          const matchLen = Math.max(0, Number(m.length || 0));
-          let snippetHtml = escapeHtml(lineStr.trim());
-          if (matchLen > 0 && col >= 1 && col - 1 + matchLen <= lineStr.length) {
-            const before = lineStr.slice(0, col - 1).trimStart();
-            const mid = lineStr.slice(col - 1, col - 1 + matchLen);
-            const after = lineStr.slice(col - 1 + matchLen).trimEnd();
-            snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
-          }
-          return `
+      const groupsHtml = groups
+        .map((group) => {
+          const fileName = String(group.file || '');
+          const innerMatches = Array.isArray(group.matches)
+            ? group.matches
+            : [
+                {
+                  line: group.line || 1,
+                  col: group.col || group.column || 1,
+                  length: group.length || 0,
+                  lineText: group.lineText || ''
+                }
+              ];
+          const rowsHtml = innerMatches
+            .map((m) => {
+              const ln = Number(m.line || 1);
+              const col = Number(m.col || m.column || 1);
+              const lineStr = String(
+                m.lineText !== undefined && m.lineText !== null ? m.lineText : ''
+              );
+              const matchLen = Math.max(0, Number(m.length || 0));
+              let snippetHtml = escapeHtml(lineStr.trim());
+              if (matchLen > 0 && col >= 1 && col - 1 + matchLen <= lineStr.length) {
+                const before = lineStr.slice(0, col - 1).trimStart();
+                const mid = lineStr.slice(col - 1, col - 1 + matchLen);
+                const after = lineStr.slice(col - 1 + matchLen).trimEnd();
+                snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
+              }
+              return `
             <div class="codelab-search-match" role="listitem">
               <button type="button" class="codelab-search-match__jump" data-cl-search-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" title="${escapeHtml(fileName)}:${ln}:${col}">
                 <span class="codelab-search-match__loc">${ln}:${col}</span>
@@ -19294,8 +22790,9 @@ int main() {
               <button type="button" class="codelab-explorer__btn codelab-search-match__replace" data-cl-action="replace-match" data-cl-search-target-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" data-cl-search-len="${matchLen}" title="Replace Match" aria-label="Replace match in ${escapeHtml(fileName)} at line ${ln}">⇄</button>
             </div>
           `;
-        }).join('');
-        return `
+            })
+            .join('');
+          return `
           <div class="codelab-search-group" data-search-group-file="${escapeHtml(fileName)}">
             <div class="codelab-search-group__header">
               <span class="codelab-search-group__file">${escapeHtml(fileName)}</span>
@@ -19307,13 +22804,22 @@ int main() {
             <div class="codelab-search-group__items" role="list">${rowsHtml}</div>
           </div>
         `;
-      }).join('');
+        })
+        .join('');
 
       resultsEl.innerHTML = summaryHtml + groupsHtml;
     }
 
     _executeSidebarReplaceAll() {
-      const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+      const state = this._searchState || {
+        query: '',
+        replaceText: '',
+        include: '',
+        exclude: '',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false
+      };
       const q = String(state.query || '');
       if (!q) return null;
       const res = this.replaceInWorkspace({
@@ -19331,7 +22837,15 @@ int main() {
 
     _executeSidebarReplaceFile(targetFile) {
       if (!targetFile) return null;
-      const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+      const state = this._searchState || {
+        query: '',
+        replaceText: '',
+        include: '',
+        exclude: '',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false
+      };
       const q = String(state.query || '');
       if (!q) return null;
       const res = this.replaceInWorkspace({
@@ -19347,10 +22861,22 @@ int main() {
     }
 
     _executeSidebarReplaceMatch(targetFile, line, col, matchLen) {
-      if (!targetFile || !this.files || !Object.prototype.hasOwnProperty.call(this.files, targetFile)) {
+      if (
+        !targetFile ||
+        !this.files ||
+        !Object.prototype.hasOwnProperty.call(this.files, targetFile)
+      ) {
         return false;
       }
-      const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+      const state = this._searchState || {
+        query: '',
+        replaceText: '',
+        include: '',
+        exclude: '',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false
+      };
       const q = String(state.query || '');
       if (!q) return false;
       const raw = String(this.files[targetFile] ?? '');
@@ -19367,9 +22893,10 @@ int main() {
       if (state.regex) {
         try {
           const searchMod = root.CodeLabSearch;
-          const escFn = searchMod && typeof searchMod.escapeRegex === 'function'
-            ? searchMod.escapeRegex
-            : (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const escFn =
+            searchMod && typeof searchMod.escapeRegex === 'function'
+              ? searchMod.escapeRegex
+              : (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           void escFn;
           const pat = state.wholeWord ? `\\b${q}\\b` : q;
           const rx = new RegExp(pat, state.caseSensitive ? '' : 'i');
@@ -19379,15 +22906,26 @@ int main() {
           return false;
         }
       }
-      lines[lineIdx] = lineStr.slice(0, startColIdx) + computedRep + lineStr.slice(startColIdx + sliceLen);
+      lines[lineIdx] =
+        lineStr.slice(0, startColIdx) + computedRep + lineStr.slice(startColIdx + sliceLen);
       const nextContent = lines.join('\n');
-      this._applyInPlaceWorkspaceUpdates({ ...this.files, [targetFile]: nextContent }, [targetFile]);
+      this._applyInPlaceWorkspaceUpdates({ ...this.files, [targetFile]: nextContent }, [
+        targetFile
+      ]);
       this._renderSearchSidebarResults();
       return true;
     }
 
     _executeSidebarReplaceOne() {
-      const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+      const state = this._searchState || {
+        query: '',
+        replaceText: '',
+        include: '',
+        exclude: '',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false
+      };
       const q = String(state.query || '');
       if (!q) return false;
       let res;
@@ -19408,7 +22946,8 @@ int main() {
         return false;
       }
       const firstGroup = res.matches[0];
-      const firstMatch = firstGroup && Array.isArray(firstGroup.matches) ? firstGroup.matches[0] : null;
+      const firstMatch =
+        firstGroup && Array.isArray(firstGroup.matches) ? firstGroup.matches[0] : null;
       if (!firstGroup || !firstMatch) return false;
       return this._executeSidebarReplaceMatch(
         firstGroup.file,
@@ -19422,7 +22961,15 @@ int main() {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (slot && slot.innerHTML) slot.innerHTML = '';
       if (!this._searchState) {
-        this._searchState = { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
+        this._searchState = {
+          query: '',
+          replaceText: '',
+          include: '',
+          exclude: '',
+          regex: false,
+          caseSensitive: false,
+          wholeWord: false
+        };
       }
       if (typeof opts === 'string') {
         this._searchState.query = opts;
@@ -19440,8 +22987,11 @@ int main() {
       }
       const inp = this.container ? this.container.querySelector('#cl-search-input') : null;
       if (inp) inp.value = this._searchState.query || '';
-      const repInp = this.container ? this.container.querySelector('#cl-search-replace-input') : null;
-      if (repInp && opts && typeof opts.replaceText === 'string') repInp.value = this._searchState.replaceText;
+      const repInp = this.container
+        ? this.container.querySelector('#cl-search-replace-input')
+        : null;
+      if (repInp && opts && typeof opts.replaceText === 'string')
+        repInp.value = this._searchState.replaceText;
       const incInp = this.container ? this.container.querySelector('#cl-search-include') : null;
       if (incInp) incInp.value = this._searchState.include || '';
       const excInp = this.container ? this.container.querySelector('#cl-search-exclude') : null;
@@ -19478,7 +23028,10 @@ int main() {
       if (!bodyEl) return;
       const gs = this._getGitState();
       const isInitialized = Boolean(
-        gs && (gs.initialized || (Array.isArray(gs.commits) && gs.commits.length > 0) || (gs.staged && gs.staged.size > 0))
+        gs &&
+        (gs.initialized ||
+          (Array.isArray(gs.commits) && gs.commits.length > 0) ||
+          (gs.staged && gs.staged.size > 0))
       );
 
       if (!isInitialized) {
@@ -19497,35 +23050,45 @@ int main() {
         return;
       }
 
-      const branch = (gs && gs.branch) ? gs.branch : 'main';
+      const branch = gs && gs.branch ? gs.branch : 'main';
       const branches = this.listGitBranches();
       const statusList = this.getGitStatus();
-      const stagedEntries = statusList.filter(e => e && e.staged);
-      const unstagedEntries = statusList.filter(e => e && !e.staged);
+      const stagedEntries = statusList.filter((e) => e && e.staged);
+      const unstagedEntries = statusList.filter((e) => e && !e.staged);
       const existingInput = bodyEl.querySelector('#cl-scm-commit-input');
       const hadCommitFocus = Boolean(
-        existingInput &&
-        typeof document !== 'undefined' &&
-        document.activeElement === existingInput
+        existingInput && typeof document !== 'undefined' && document.activeElement === existingInput
       );
-      const selStart = existingInput && typeof existingInput.selectionStart === 'number' ? existingInput.selectionStart : null;
-      const selEnd = existingInput && typeof existingInput.selectionEnd === 'number' ? existingInput.selectionEnd : null;
+      const selStart =
+        existingInput && typeof existingInput.selectionStart === 'number'
+          ? existingInput.selectionStart
+          : null;
+      const selEnd =
+        existingInput && typeof existingInput.selectionEnd === 'number'
+          ? existingInput.selectionEnd
+          : null;
       const draftMsg = existingInput ? existingInput.value : '';
 
       const renderEntryRow = (entry, isStaged) => {
         const codeChar = isStaged
-          ? (entry.index && entry.index !== ' ' ? entry.index : 'M')
-          : (entry.worktree && entry.worktree !== ' ' ? entry.worktree : (entry.index || 'U'));
+          ? entry.index && entry.index !== ' '
+            ? entry.index
+            : 'M'
+          : entry.worktree && entry.worktree !== ' '
+            ? entry.worktree
+            : entry.index || 'U';
         return `
           <div class="codelab-scm-entry codelab-scm-item" role="listitem" data-cl-scm-file="${escapeHtml(entry.path)}" data-scm-path="${escapeHtml(entry.path)}" data-scm-staged="${isStaged}">
             <button type="button" class="codelab-scm-entry__file" data-cl-action="scm-open-file" data-scm-path="${escapeHtml(entry.path)}" title="View Diff for ${escapeHtml(entry.path)}">
               <span>${escapeHtml(entry.path)}</span>
             </button>
             <span class="codelab-scm-entry__actions">
-              ${isStaged
-                ? `<button type="button" class="codelab-explorer__btn" data-cl-action="scm-unstage-file" data-scm-path="${escapeHtml(entry.path)}" title="Unstage Changes" aria-label="Unstage ${escapeHtml(entry.path)}">&minus;</button>`
-                : `<button type="button" class="codelab-explorer__btn" data-cl-action="scm-discard-file" data-scm-path="${escapeHtml(entry.path)}" title="Discard Changes" aria-label="Discard ${escapeHtml(entry.path)}">&#x21BA;</button>
-                   <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stage-file" data-scm-path="${escapeHtml(entry.path)}" title="Stage Changes" aria-label="Stage ${escapeHtml(entry.path)}">+</button>`}
+              ${
+                isStaged
+                  ? `<button type="button" class="codelab-explorer__btn" data-cl-action="scm-unstage-file" data-scm-path="${escapeHtml(entry.path)}" title="Unstage Changes" aria-label="Unstage ${escapeHtml(entry.path)}">&minus;</button>`
+                  : `<button type="button" class="codelab-explorer__btn" data-cl-action="scm-discard-file" data-scm-path="${escapeHtml(entry.path)}" title="Discard Changes" aria-label="Discard ${escapeHtml(entry.path)}">&#x21BA;</button>
+                   <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stage-file" data-scm-path="${escapeHtml(entry.path)}" title="Stage Changes" aria-label="Stage ${escapeHtml(entry.path)}">+</button>`
+              }
               <span class="codelab-scm-entry__status" title="${escapeHtml(entry.status || '')}">${escapeHtml(codeChar)}</span>
             </span>
           </div>
@@ -19533,28 +23096,36 @@ int main() {
       };
 
       const commits = this.getGitLog(10);
-      const totalCommits = (gs && Array.isArray(gs.commits)) ? gs.commits.length : commits.length;
-      const commitsHtml = commits.length > 0
-        ? `
+      const totalCommits = gs && Array.isArray(gs.commits) ? gs.commits.length : commits.length;
+      const commitsHtml =
+        commits.length > 0
+          ? `
           <div class="codelab-scm-section" data-scm-section="commits">
             <div class="codelab-scm-section__header">
               <span>Commit History (${totalCommits})</span>
             </div>
             <div class="codelab-scm-commits" role="list">
-              ${commits.map(c => `
+              ${commits
+                .map(
+                  (c) => `
                 <div class="codelab-scm-commit-row" role="listitem">
                   <code>${escapeHtml(String(c.hash || '').slice(0, 7))}</code>
                   <span>${escapeHtml(c.message || '')}</span>
                 </div>
-              `).join('')}
+              `
+                )
+                .join('')}
             </div>
           </div>
         `
-        : '';
+          : '';
 
-      const branchOptionsHtml = branches.map(b =>
-        `<option value="${escapeHtml(b.name)}"${b.current ? ' selected' : ''}>${escapeHtml(b.name)}</option>`
-      ).join('');
+      const branchOptionsHtml = branches
+        .map(
+          (b) =>
+            `<option value="${escapeHtml(b.name)}"${b.current ? ' selected' : ''}>${escapeHtml(b.name)}</option>`
+        )
+        .join('');
 
       const newBranchFormHtml = this._scmCreatingBranch
         ? `
@@ -19581,24 +23152,32 @@ int main() {
             Commit
           </button>
         </div>
-        ${stagedEntries.length > 0 ? `
+        ${
+          stagedEntries.length > 0
+            ? `
           <div class="codelab-scm-section" data-scm-section="staged">
             <div class="codelab-scm-section__header">
               <span>Staged Changes (${stagedEntries.length})</span>
               <button type="button" class="codelab-explorer__btn" data-cl-action="scm-unstage-all" title="Unstage All Changes" aria-label="Unstage All Changes">&minus;</button>
             </div>
-            <div class="codelab-scm-list" id="cl-scm-staged-list" role="list">${stagedEntries.map(e => renderEntryRow(e, true)).join('')}</div>
+            <div class="codelab-scm-list" id="cl-scm-staged-list" role="list">${stagedEntries.map((e) => renderEntryRow(e, true)).join('')}</div>
           </div>
-        ` : ''}
+        `
+            : ''
+        }
         <div class="codelab-scm-section" data-scm-section="unstaged">
           <div class="codelab-scm-section__header">
             <span>Changes (${unstagedEntries.length})</span>
             ${unstagedEntries.length > 0 ? `<button type="button" class="codelab-explorer__btn" data-cl-action="scm-stage-all" title="Stage All Changes" aria-label="Stage All Changes">+</button>` : ''}
           </div>
           <div class="codelab-scm-list" id="cl-scm-status-list" role="list">
-            ${unstagedEntries.length > 0
-              ? unstagedEntries.map(e => renderEntryRow(e, false)).join('')
-              : (stagedEntries.length === 0 ? '<div class="codelab-sidebar-empty">Working tree clean.</div>' : '<div class="codelab-sidebar-empty">No unstaged changes.</div>')}
+            ${
+              unstagedEntries.length > 0
+                ? unstagedEntries.map((e) => renderEntryRow(e, false)).join('')
+                : stagedEntries.length === 0
+                  ? '<div class="codelab-sidebar-empty">Working tree clean.</div>'
+                  : '<div class="codelab-sidebar-empty">No unstaged changes.</div>'
+            }
           </div>
         </div>
         ${commitsHtml}
@@ -19610,8 +23189,16 @@ int main() {
         }
         if (hadCommitFocus && typeof restoredInput.focus === 'function') {
           restoredInput.focus();
-          if (selStart !== null && selEnd !== null && typeof restoredInput.setSelectionRange === 'function') {
-            try { restoredInput.setSelectionRange(selStart, selEnd); } catch (_err) { void _err; }
+          if (
+            selStart !== null &&
+            selEnd !== null &&
+            typeof restoredInput.setSelectionRange === 'function'
+          ) {
+            try {
+              restoredInput.setSelectionRange(selStart, selEnd);
+            } catch (_err) {
+              void _err;
+            }
           }
         }
       }
@@ -19655,17 +23242,18 @@ int main() {
           void err;
         }
       }
-      const recentSubmenu = recentWorkspaces.length > 0
-        ? [
-            ...recentWorkspaces.map(ws => ({
-              label: `${ws.title || ws.labId}${ws.labId === this.labId ? ' (Current)' : ''}`,
-              cmd: `workspace:open:${ws.labId}`,
-              workspaceId: ws.labId
-            })),
-            { divider: true },
-            { label: 'More Recent Workspaces...', cmd: 'file:open-recent-picker' }
-          ]
-        : [{ label: 'No Recent Workspaces', disabled: true }];
+      const recentSubmenu =
+        recentWorkspaces.length > 0
+          ? [
+              ...recentWorkspaces.map((ws) => ({
+                label: `${ws.title || ws.labId}${ws.labId === this.labId ? ' (Current)' : ''}`,
+                cmd: `workspace:open:${ws.labId}`,
+                workspaceId: ws.labId
+              })),
+              { divider: true },
+              { label: 'More Recent Workspaces...', cmd: 'file:open-recent-picker' }
+            ]
+          : [{ label: 'No Recent Workspaces', disabled: true }];
 
       const autoSaveMode = this.configuration
         ? String(this.configuration.get('files.autoSave', 'afterDelay'))
@@ -19709,9 +23297,7 @@ int main() {
           { label: 'Find in Files', shortcut: '⇧⌘F', cmd: 'edit:find-in-files' },
           { label: 'Format Document', shortcut: '⇧⌥F', cmd: 'edit:format' }
         ],
-        selection: [
-          { label: 'Select All', shortcut: '⌘A', cmd: 'selection:select-all' }
-        ],
+        selection: [{ label: 'Select All', shortcut: '⌘A', cmd: 'selection:select-all' }],
         view: [
           { label: 'Command Palette...', shortcut: '⇧⌘P', cmd: 'view:command-palette' },
           { divider: true },
@@ -19792,12 +23378,13 @@ int main() {
       }
       this._activeTopMenu = menuId;
       this._activeTopMenuOpenedViaHover = Boolean(opts && opts.viaHover);
-      this._activeTopMenuOpenedAt = (typeof performance !== 'undefined' && typeof performance.now === 'function')
-        ? performance.now()
-        : Date.now();
+      this._activeTopMenuOpenedAt =
+        typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now();
       const triggers = Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'));
       let activeTrigger = null;
-      triggers.forEach(btn => {
+      triggers.forEach((btn) => {
         const isTarget = btn.dataset.clMenu === menuId;
         btn.classList.toggle('active', isTarget);
         btn.setAttribute('aria-expanded', String(isTarget));
@@ -19809,15 +23396,18 @@ int main() {
         }
       });
 
-      const renderMenuItems = (list) => list.map(entry => {
-        if (entry.divider) {
-          return '<div class="codelab-topbar-menu__sep" role="separator"></div>';
-        }
-        if (Array.isArray(entry.submenu)) {
-          return `<div class="codelab-topbar-menu__has-sub"><button type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" class="codelab-topbar-menu__item" data-cl-submenu="true"><span class="codelab-topbar-menu__label">${escapeHtml(entry.label)}</span> <span class="codelab-topbar-menu__arrow" aria-hidden="true">▸</span></button><div class="codelab-topbar-submenu" role="menu" aria-label="${escapeHtml(entry.label)}">${renderMenuItems(entry.submenu)}</div></div>`;
-        }
-        return `<button type="button" role="menuitem" class="codelab-topbar-menu__item" data-cl-menu-cmd="${escapeHtml(entry.cmd || '')}"${entry.workspaceId ? ` data-cl-workspace="${escapeHtml(entry.workspaceId)}"` : ''} ${entry.disabled ? 'disabled' : ''}><span class="codelab-topbar-menu__label">${escapeHtml(entry.label)}</span>${entry.shortcut ? ` <span class="codelab-topbar-menu__kbd" aria-hidden="true">${escapeHtml(entry.shortcut)}</span>` : ''}</button>`;
-      }).join('');
+      const renderMenuItems = (list) =>
+        list
+          .map((entry) => {
+            if (entry.divider) {
+              return '<div class="codelab-topbar-menu__sep" role="separator"></div>';
+            }
+            if (Array.isArray(entry.submenu)) {
+              return `<div class="codelab-topbar-menu__has-sub"><button type="button" role="menuitem" aria-haspopup="menu" aria-expanded="false" class="codelab-topbar-menu__item" data-cl-submenu="true"><span class="codelab-topbar-menu__label">${escapeHtml(entry.label)}</span> <span class="codelab-topbar-menu__arrow" aria-hidden="true">▸</span></button><div class="codelab-topbar-submenu" role="menu" aria-label="${escapeHtml(entry.label)}">${renderMenuItems(entry.submenu)}</div></div>`;
+            }
+            return `<button type="button" role="menuitem" class="codelab-topbar-menu__item" data-cl-menu-cmd="${escapeHtml(entry.cmd || '')}"${entry.workspaceId ? ` data-cl-workspace="${escapeHtml(entry.workspaceId)}"` : ''} ${entry.disabled ? 'disabled' : ''}><span class="codelab-topbar-menu__label">${escapeHtml(entry.label)}</span>${entry.shortcut ? ` <span class="codelab-topbar-menu__kbd" aria-hidden="true">${escapeHtml(entry.shortcut)}</span>` : ''}</button>`;
+          })
+          .join('');
 
       let prefX = 48;
       let prefY = 38;
@@ -19852,7 +23442,9 @@ int main() {
     }
 
     _isAppMenuOpen() {
-      const menubar = this.container ? this.container.querySelector('#cl-menubar.codelab-menubar--compact') : null;
+      const menubar = this.container
+        ? this.container.querySelector('#cl-menubar.codelab-menubar--compact')
+        : null;
       return Boolean(menubar && menubar.classList.contains('is-open'));
     }
 
@@ -19861,14 +23453,18 @@ int main() {
       const menubar = this.container.querySelector('#cl-menubar.codelab-menubar--compact');
       const btn = this.container.querySelector('#cl-app-menu-btn');
       if (!menubar) return;
-      if (!open && this._activeTopMenu) this._closeTopbarMenu({ restoreFocus: false, keepAppMenu: true });
+      if (!open && this._activeTopMenu)
+        this._closeTopbarMenu({ restoreFocus: false, keepAppMenu: true });
       menubar.classList.toggle('is-open', Boolean(open));
       if (btn) {
         btn.setAttribute('aria-expanded', String(Boolean(open)));
         btn.classList.toggle('active', Boolean(open));
       }
       if (open) {
-        const btnRect = btn && typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        const btnRect =
+          btn && typeof btn.getBoundingClientRect === 'function'
+            ? btn.getBoundingClientRect()
+            : null;
         if (btnRect && menubar.style) {
           menubar.style.top = `${Math.round(btnRect.top)}px`;
           menubar.style.left = `${Math.round(btnRect.right + 4)}px`;
@@ -19894,14 +23490,19 @@ int main() {
       const menubar = this.container.querySelector('#cl-menubar');
       if (menubar) {
         let triggerToFocus = null;
-        menubar.querySelectorAll('.codelab-menubar__trigger').forEach(btn => {
+        menubar.querySelectorAll('.codelab-menubar__trigger').forEach((btn) => {
           btn.classList.remove('active');
           btn.setAttribute('aria-expanded', 'false');
           if (prevMenu && btn.dataset.clMenu === prevMenu) {
             triggerToFocus = btn;
           }
         });
-        if (opts && opts.restoreFocus && triggerToFocus && typeof triggerToFocus.focus === 'function') {
+        if (
+          opts &&
+          opts.restoreFocus &&
+          triggerToFocus &&
+          typeof triggerToFocus.focus === 'function'
+        ) {
           triggerToFocus.focus();
         }
       }
@@ -19935,7 +23536,10 @@ int main() {
           const cur = String(this.configuration.get('files.autoSave', 'afterDelay'));
           const next = cur === 'off' ? 'afterDelay' : 'off';
           this.configuration.setUserSetting('files.autoSave', next);
-          if (next !== 'off' && ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')) {
+          if (
+            next !== 'off' &&
+            ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
+          ) {
             this.saveActiveFile({ manual: false, all: true });
           }
           this._updateStatusBar();
@@ -19953,16 +23557,28 @@ int main() {
           this.editor.focus();
           this.editor.trigger('menubar', 'undo', null);
         } else {
-          const sqlTa = this.container ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea') : null;
-          const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
+          const sqlTa = this.container
+            ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea')
+            : null;
+          const sqlHost = this.container
+            ? this.container.querySelector('#cl-sql-editor-host')
+            : null;
           if (sqlTa && sqlHost && sqlHost.style && sqlHost.style.display !== 'none') {
             if (typeof sqlTa.focus === 'function') sqlTa.focus();
-            try { document.execCommand('undo'); } catch (_err) { void _err; }
+            try {
+              document.execCommand('undo');
+            } catch (_err) {
+              void _err;
+            }
           } else if (!this._applyFallbackHistoryStep('undo') && this.container) {
             const fb = this.container.querySelector('#cl-fallback-editor');
             if (fb && typeof fb.focus === 'function') {
               fb.focus();
-              try { document.execCommand('undo'); } catch (_err) { void _err; }
+              try {
+                document.execCommand('undo');
+              } catch (_err) {
+                void _err;
+              }
             }
           }
         }
@@ -19971,16 +23587,28 @@ int main() {
           this.editor.focus();
           this.editor.trigger('menubar', 'redo', null);
         } else {
-          const sqlTa = this.container ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea') : null;
-          const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
+          const sqlTa = this.container
+            ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea')
+            : null;
+          const sqlHost = this.container
+            ? this.container.querySelector('#cl-sql-editor-host')
+            : null;
           if (sqlTa && sqlHost && sqlHost.style && sqlHost.style.display !== 'none') {
             if (typeof sqlTa.focus === 'function') sqlTa.focus();
-            try { document.execCommand('redo'); } catch (_err) { void _err; }
+            try {
+              document.execCommand('redo');
+            } catch (_err) {
+              void _err;
+            }
           } else if (!this._applyFallbackHistoryStep('redo') && this.container) {
             const fb = this.container.querySelector('#cl-fallback-editor');
             if (fb && typeof fb.focus === 'function') {
               fb.focus();
-              try { document.execCommand('redo'); } catch (_err) { void _err; }
+              try {
+                document.execCommand('redo');
+              } catch (_err) {
+                void _err;
+              }
             }
           }
         }
@@ -20049,7 +23677,8 @@ int main() {
           const nextLoc = cur === 'right' ? 'left' : 'right';
           const hadWs =
             typeof this.configuration.inspect === 'function' &&
-            this.configuration.inspect('workbench.sidebar.defaultLocation').workspaceValue !== undefined;
+            this.configuration.inspect('workbench.sidebar.defaultLocation').workspaceValue !==
+              undefined;
           this.configuration.setUserSetting('workbench.sidebar.defaultLocation', nextLoc);
           if (hadWs && typeof this.configuration.setWorkspaceSetting === 'function') {
             this.configuration.setWorkspaceSetting('workbench.sidebar.defaultLocation', nextLoc);
@@ -20121,7 +23750,9 @@ int main() {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) return Promise.resolve('isolated');
       const titleText = opts.title || 'Open New Workspace';
-      const descText = opts.message || 'Your current workspace contains files or unsaved changes. Would you like to open a new isolated workspace (preserving your current work in Recent Workspaces) or replace the current workspace?';
+      const descText =
+        opts.message ||
+        'Your current workspace contains files or unsaved changes. Would you like to open a new isolated workspace (preserving your current work in Recent Workspaces) or replace the current workspace?';
       const isolateLabel = opts.isolateLabel || 'New Isolated Workspace';
       const replaceLabel = opts.replaceLabel || 'Replace Current Workspace';
       this._captureModalReturnFocus();
@@ -20192,10 +23823,14 @@ int main() {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) return;
       const wsMod = this._getWorkspaceStorageMod();
-      const list = (wsMod && typeof wsMod.listWorkspaces === 'function') ? wsMod.listWorkspaces() : [];
+      const list =
+        wsMod && typeof wsMod.listWorkspaces === 'function' ? wsMod.listWorkspaces() : [];
       this._captureModalReturnFocus();
-      const rowsHtml = list.length > 0
-        ? list.map((ws) => `
+      const rowsHtml =
+        list.length > 0
+          ? list
+              .map(
+                (ws) => `
             <button type="button" class="codelab-recent-ws-item" data-cl-workspace="${escapeHtml(ws.labId)}">
               <span>
                 <strong>${escapeHtml(ws.title || ws.labId)}</strong>
@@ -20203,8 +23838,10 @@ int main() {
               </span>
               <code class="cl-ui-chip">${escapeHtml(ws.labId)}</code>
             </button>
-          `).join('')
-        : '<p style="margin:0;color:var(--cl-fg-muted);">No saved workspaces found yet.</p>';
+          `
+              )
+              .join('')
+          : '<p style="margin:0;color:var(--cl-fg-muted);">No saved workspaces found yet.</p>';
       slot.innerHTML = `
         <div class="codelab-modal-backdrop">
           <div class="codelab-modal" data-cl-modal="recent-workspaces" role="dialog" aria-modal="true" aria-labelledby="cl-recent-ws-title" style="max-width:480px;">
@@ -20230,7 +23867,12 @@ int main() {
     }
 
     _updateWorkspaceUrlParam(workspaceId) {
-      if (typeof window !== 'undefined' && window.location && window.history && typeof window.history.replaceState === 'function') {
+      if (
+        typeof window !== 'undefined' &&
+        window.location &&
+        window.history &&
+        typeof window.history.replaceState === 'function'
+      ) {
         try {
           const url = new URL(window.location.href);
           url.searchParams.set('workspace', workspaceId);
@@ -20244,7 +23886,10 @@ int main() {
     _updateTopbarBrandTitle() {
       const menuBtn = this.container ? this.container.querySelector('#cl-app-menu-btn') : null;
       if (menuBtn) {
-        const label = (this.title && this.title !== 'custom-lab' && this.title !== this.labId) ? this.title : 'code-lab';
+        const label =
+          this.title && this.title !== 'custom-lab' && this.title !== this.labId
+            ? this.title
+            : 'code-lab';
         menuBtn.setAttribute('title', `${label} — Application Menu`);
       }
     }
@@ -20252,11 +23897,15 @@ int main() {
     _createIsolatedBlankWorkspace(titleOverride) {
       this._saveState({ flushFiles: true });
       const wsMod = this._getWorkspaceStorageMod();
-      const nextId = (wsMod && typeof wsMod.createBlankWorkspaceId === 'function')
-        ? wsMod.createBlankWorkspaceId()
-        : `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const nextId =
+        wsMod && typeof wsMod.createBlankWorkspaceId === 'function'
+          ? wsMod.createBlankWorkspaceId()
+          : `workspace-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       this.labId = nextId;
-      this.title = (typeof titleOverride === 'string' && titleOverride.trim()) ? titleOverride.trim() : 'Blank Workspace';
+      this.title =
+        typeof titleOverride === 'string' && titleOverride.trim()
+          ? titleOverride.trim()
+          : 'Blank Workspace';
       this.repo = null;
       if (this.options && typeof this.options === 'object') {
         delete this.options.repo;
@@ -20271,7 +23920,11 @@ int main() {
       this.activeTab = null;
       if (this._dirtyFiles) this._dirtyFiles.clear();
       if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-        try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }
+        try {
+          this._diagnosticsStore.clear();
+        } catch (_err) {
+          void _err;
+        }
       }
       this.openTabs = [];
       this.activeFile = null;
@@ -20307,7 +23960,11 @@ int main() {
       this.activeTab = null;
       if (this._dirtyFiles) this._dirtyFiles.clear();
       if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-        try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }
+        try {
+          this._diagnosticsStore.clear();
+        } catch (_err) {
+          void _err;
+        }
       }
       this.openTabs = [];
       this.activeFile = null;
@@ -20315,7 +23972,11 @@ int main() {
       this._restoreSavedGitState({ initialized: false });
       this._renderScmSidebar();
       this._updateTopbarBrandTitle();
-      this._registerWorkspaceMetaInStorage({ kind: 'blank', title: this.title || this.labId, fileCount: 0 });
+      this._registerWorkspaceMetaInStorage({
+        kind: 'blank',
+        title: this.title || this.labId,
+        fileCount: 0
+      });
       this._saveState({ flushFiles: true });
       this._emitEvent('workspace:switched', { labId: this.labId, kind: 'blank', replaced: true });
       this._showToast('Replaced workspace with empty workspace', 'info');
@@ -20328,7 +23989,8 @@ int main() {
       if (!force && isInteractiveBrowser && this._needsWorkspaceConfirm()) {
         const choice = await this._showWorkspaceConfirmModal({
           title: 'New Blank Workspace',
-          message: 'Your current workspace contains files or unsaved edits. Create a new isolated blank workspace (preserving your current work in Recent Workspaces) or replace the current workspace?',
+          message:
+            'Your current workspace contains files or unsaved edits. Create a new isolated blank workspace (preserving your current work in Recent Workspaces) or replace the current workspace?',
           isolateLabel: 'New Isolated Workspace',
           replaceLabel: 'Replace Current Workspace'
         });
@@ -20353,23 +24015,32 @@ int main() {
       if (cleanId === this.labId && !(opts && opts.forceReload)) return true;
       this._saveState({ flushFiles: true });
       if (this._idbSaveChain) {
-        try { await Promise.resolve(this._idbSaveChain); } catch (_err) { void _err; }
+        try {
+          await Promise.resolve(this._idbSaveChain);
+        } catch (_err) {
+          void _err;
+        }
       }
       if (this._destroyed) return false;
 
       const wsMod = this._getWorkspaceStorageMod();
-      const meta = (wsMod && typeof wsMod.getWorkspaceMeta === 'function')
-        ? wsMod.getWorkspaceMeta(cleanId)
-        : null;
+      const meta =
+        wsMod && typeof wsMod.getWorkspaceMeta === 'function'
+          ? wsMod.getWorkspaceMeta(cleanId)
+          : null;
       this.labId = cleanId;
       this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
-      this.title = (meta && meta.title) ? meta.title : cleanId;
-      this.repo = (meta && meta.repo) ? meta.repo : null;
+      this.title = meta && meta.title ? meta.title : cleanId;
+      this.repo = meta && meta.repo ? meta.repo : null;
       this.settingsTabOpen = false;
       this.activeTab = null;
       if (this._dirtyFiles) this._dirtyFiles.clear();
       if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-        try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }
+        try {
+          this._diagnosticsStore.clear();
+        } catch (_err) {
+          void _err;
+        }
       }
 
       const snap = this._loadState();
@@ -20385,20 +24056,26 @@ int main() {
         );
       }
       const guidedForTarget = root.GUIDED_LABS_DATA && root.GUIDED_LABS_DATA[cleanId];
-      this.hasGuidedLab = (!this._isBlankBase && !this.repo)
-        ? (cleanId === this._initialLabId
+      this.hasGuidedLab =
+        !this._isBlankBase && !this.repo
+          ? cleanId === this._initialLabId
             ? Boolean(this._initialHasGuidedLab)
-            : Boolean(guidedForTarget && Array.isArray(guidedForTarget.steps) && guidedForTarget.steps.length > 0))
-        : false;
+            : Boolean(
+                guidedForTarget &&
+                Array.isArray(guidedForTarget.steps) &&
+                guidedForTarget.steps.length > 0
+              )
+          : false;
       if (this._isBlankBase || this.repo) {
         this.referenceFiles = {};
       } else if (cleanId === this._initialLabId && this._initialReferenceFiles) {
         this.referenceFiles = { ...this._initialReferenceFiles };
       } else {
         const implForTarget = root.IMPLEMENTATIONS_DATA && root.IMPLEMENTATIONS_DATA[cleanId];
-        this.referenceFiles = (implForTarget && implForTarget.files && Object.keys(implForTarget.files).length > 0)
-          ? { ...implForTarget.files }
-          : { ...DEFAULT_STANDALONE_FILES };
+        this.referenceFiles =
+          implForTarget && implForTarget.files && Object.keys(implForTarget.files).length > 0
+            ? { ...implForTarget.files }
+            : { ...DEFAULT_STANDALONE_FILES };
       }
 
       if (snap && (snap.mode === 'guided' || snap.mode === 'sandbox')) {
@@ -20406,10 +24083,23 @@ int main() {
       } else {
         this.mode = this.hasGuidedLab ? 'guided' : 'sandbox';
       }
-      const snapLang = (snap && (snap.lang === 'js' || snap.lang === 'ts' || snap.lang === 'cpp' || snap.lang === 'py' || snap.lang === 'sql' || snap.lang === 'sh'))
-        ? snap.lang
-        : null;
-      this.lang = snapLang || ((meta && meta.kind === 'sql') ? 'sql' : ((cleanId === this._initialLabId && this._initialLang) ? this._initialLang : 'js'));
+      const snapLang =
+        snap &&
+        (snap.lang === 'js' ||
+          snap.lang === 'ts' ||
+          snap.lang === 'cpp' ||
+          snap.lang === 'py' ||
+          snap.lang === 'sql' ||
+          snap.lang === 'sh')
+          ? snap.lang
+          : null;
+      this.lang =
+        snapLang ||
+        (meta && meta.kind === 'sql'
+          ? 'sql'
+          : cleanId === this._initialLabId && this._initialLang
+            ? this._initialLang
+            : 'js');
       if (this.enabledLanguages instanceof Set) {
         this.enabledLanguages.add(this.lang);
       }
@@ -20419,19 +24109,30 @@ int main() {
         this.contextKeys.setContext('isGuidedLab', this.hasGuidedLab);
       }
       if (this.plugins && typeof this.plugins.fireActivationEvent === 'function') {
-        this.plugins.fireActivationEvent(`onLanguage:${this.lang}`).catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
+        this.plugins
+          .fireActivationEvent(`onLanguage:${this.lang}`)
+          .catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
       }
 
       const slotKey = `${this.mode}:${this.lang}`;
       let targetFiles = null;
       if (snap && snap.customFiles && typeof snap.customFiles === 'object') {
-        if (snap.hasSnapshot && snap.hasSnapshot[slotKey] && snap.customFiles[slotKey] && typeof snap.customFiles[slotKey] === 'object') {
+        if (
+          snap.hasSnapshot &&
+          snap.hasSnapshot[slotKey] &&
+          snap.customFiles[slotKey] &&
+          typeof snap.customFiles[slotKey] === 'object'
+        ) {
           targetFiles = { ...snap.customFiles[slotKey] };
         } else if (snap.customFiles[slotKey] && Object.keys(snap.customFiles[slotKey]).length > 0) {
           targetFiles = { ...snap.customFiles[slotKey] };
         } else {
           for (const [k, filesObj] of Object.entries(snap.customFiles)) {
-            if (filesObj && typeof filesObj === 'object' && (Object.keys(filesObj).length > 0 || (snap.hasSnapshot && snap.hasSnapshot[k]))) {
+            if (
+              filesObj &&
+              typeof filesObj === 'object' &&
+              (Object.keys(filesObj).length > 0 || (snap.hasSnapshot && snap.hasSnapshot[k]))
+            ) {
               targetFiles = { ...filesObj };
               break;
             }
@@ -20442,9 +24143,10 @@ int main() {
         targetFiles = { ...snap.files };
       }
       const loadedFromSnap = targetFiles !== null;
-      const snapUpdatedAt = (snap && typeof snap.updatedAt === 'number' && Number.isFinite(snap.updatedAt))
-        ? snap.updatedAt
-        : 0;
+      const snapUpdatedAt =
+        snap && typeof snap.updatedAt === 'number' && Number.isFinite(snap.updatedAt)
+          ? snap.updatedAt
+          : 0;
 
       let loadedFromIdb = false;
       let idbLoadFailed = false;
@@ -20456,10 +24158,12 @@ int main() {
           if (this._idbStorage && typeof this._idbStorage.loadProject === 'function') {
             const proj = await this._idbStorage.loadProject(cleanId);
             if (this._destroyed || this.labId !== cleanId) return false;
-            const projFiles = (proj && proj.files && typeof proj.files === 'object') ? proj.files : null;
-            const projUpdatedAt = (proj && typeof proj.updatedAt === 'number' && Number.isFinite(proj.updatedAt))
-              ? proj.updatedAt
-              : 0;
+            const projFiles =
+              proj && proj.files && typeof proj.files === 'object' ? proj.files : null;
+            const projUpdatedAt =
+              proj && typeof proj.updatedAt === 'number' && Number.isFinite(proj.updatedAt)
+                ? proj.updatedAt
+                : 0;
             if (projFiles) {
               const projHasFiles = Object.keys(projFiles).length > 0;
               if (!targetFiles && (projHasFiles || this._isBlankBase)) {
@@ -20477,21 +24181,27 @@ int main() {
         }
       }
       if (!targetFiles) {
-        targetFiles = this._isBlankBase ? {} : this._getBaseFilesForModeAndLang(this.mode, this.lang);
+        targetFiles = this._isBlankBase
+          ? {}
+          : this._getBaseFilesForModeAndLang(this.mode, this.lang);
       }
 
       this.setFiles(targetFiles, {
         preserveBlankFlag: true,
         skipSave: true,
-        folders: (snap && Array.isArray(snap.folders)) ? snap.folders : undefined
+        folders: snap && Array.isArray(snap.folders) ? snap.folders : undefined
       });
       if (snap && Array.isArray(snap.openTabs)) {
-        const validSavedTabs = snap.openTabs.filter(f => this.files[f] !== undefined);
+        const validSavedTabs = snap.openTabs.filter((f) => this.files[f] !== undefined);
         if (validSavedTabs.length > 0 || Object.keys(this.files).length === 0) {
           this.openTabs = validSavedTabs;
         }
       }
-      if (snap && typeof snap.activeFile === 'string' && this.files[snap.activeFile] !== undefined) {
+      if (
+        snap &&
+        typeof snap.activeFile === 'string' &&
+        this.files[snap.activeFile] !== undefined
+      ) {
         this.activeFile = snap.activeFile;
         this.activeTab = snap.activeFile;
       } else if (Object.keys(this.files).length === 0) {
@@ -20506,19 +24216,20 @@ int main() {
         this._refreshLanguageSwitcher();
       }
       if (this.container) {
-        this.container.querySelectorAll('[data-cl-lang]').forEach(btn => {
+        this.container.querySelectorAll('[data-cl-lang]').forEach((btn) => {
           const isActive = btn.dataset.clLang === this.lang;
           btn.classList.toggle('active', isActive);
           btn.setAttribute('aria-pressed', String(isActive));
         });
-        this.container.querySelectorAll('[data-cl-mode]').forEach(btn => {
+        this.container.querySelectorAll('[data-cl-mode]').forEach((btn) => {
           const isActive = btn.dataset.clMode === this.mode;
           btn.classList.toggle('active', isActive);
           btn.setAttribute('aria-selected', String(isActive));
         });
         const shell = this.container.querySelector('.codelab');
         if (shell) {
-          const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
+          const isGuideCollapsed =
+            !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
           shell.classList.toggle('guide-collapsed', isGuideCollapsed);
         }
       }
@@ -20528,12 +24239,18 @@ int main() {
       this._syncActiveFileToView();
       this._updateWorkspaceUrlParam(cleanId);
       this._updateTopbarBrandTitle();
-      this._registerWorkspaceMetaInStorage({ updatedAt: Date.now(), fileCount: Object.keys(this.files).length });
+      this._registerWorkspaceMetaInStorage({
+        updatedAt: Date.now(),
+        fileCount: Object.keys(this.files).length
+      });
 
       const hadExpectedSavedData = Boolean(
         meta && (meta.kind === 'repo' || (typeof meta.fileCount === 'number' && meta.fileCount > 0))
       );
-      if ((loadedFromIdb && !loadedFromSnap) || (!loadedFromSnap && !loadedFromIdb && (idbLoadFailed || hadExpectedSavedData))) {
+      if (
+        (loadedFromIdb && !loadedFromSnap) ||
+        (!loadedFromSnap && !loadedFromIdb && (idbLoadFailed || hadExpectedSavedData))
+      ) {
         this._buildSavedStateSnapshot({ flushSnapshotOnly: true });
         this.saveStatusState = 'saved';
         this.saveStatusError = null;
@@ -20600,9 +24317,10 @@ int main() {
             this.editor.focus();
           } else if (this.container) {
             const sqlHost = this.container.querySelector('#cl-sql-editor-host');
-            const sqlTa = (sqlHost && sqlHost.style && sqlHost.style.display !== 'none')
-              ? sqlHost.querySelector('.cl-sql-textarea')
-              : null;
+            const sqlTa =
+              sqlHost && sqlHost.style && sqlHost.style.display !== 'none'
+                ? sqlHost.querySelector('.cl-sql-textarea')
+                : null;
             const fb = sqlTa || this.container.querySelector('#cl-fallback-editor');
             if (fb && typeof fb.value === 'string') {
               const lines = fb.value.split('\n');
@@ -20614,10 +24332,19 @@ int main() {
               const lineText = lines[clampedLn - 1] || '';
               const clampedCol = Math.min(Math.max(1, col), lineText.length + 1);
               const pos = offset + (clampedCol - 1);
-              this.cursorPos = { lineNumber: clampedLn, column: clampedCol, ln: clampedLn, col: clampedCol };
+              this.cursorPos = {
+                lineNumber: clampedLn,
+                column: clampedCol,
+                ln: clampedLn,
+                col: clampedCol
+              };
               if (typeof fb.focus === 'function') fb.focus();
               if (typeof fb.setSelectionRange === 'function') {
-                try { fb.setSelectionRange(pos, pos); } catch (_err) { void _err; }
+                try {
+                  fb.setSelectionRange(pos, pos);
+                } catch (_err) {
+                  void _err;
+                }
               } else {
                 fb.selectionStart = pos;
                 fb.selectionEnd = pos;
@@ -20711,7 +24438,11 @@ int main() {
       }
       const activeXt = this._getActiveXtermEngine();
       if (activeXt && typeof activeXt.clear === 'function') {
-        try { activeXt.clear(); } catch (_err) { void _err; }
+        try {
+          activeXt.clear();
+        } catch (_err) {
+          void _err;
+        }
       }
     }
 
@@ -20724,19 +24455,26 @@ int main() {
         bar.innerHTML = '';
         return;
       }
-      bar.innerHTML = sessions.map((s) => {
-        const isActive = s.id === this._activeTerminalSessionId;
-        return `
+      bar.innerHTML = sessions
+        .map((s) => {
+          const isActive = s.id === this._activeTerminalSessionId;
+          return `
           <span class="codelab-session-pill ${isActive ? 'active' : ''}" data-cl-action="switch-terminal-session" data-session-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-pressed="${isActive}" title="Switch to ${escapeHtml(s.name)}">
             <span>${escapeHtml(s.name)}</span>
             <span data-cl-action="close-terminal-session" data-session-id="${escapeHtml(s.id)}" role="button" tabindex="0" title="Close ${escapeHtml(s.name)}" aria-label="Close ${escapeHtml(s.name)}" style="margin-left:2px;opacity:0.75;">&times;</span>
           </span>
         `;
-      }).join('');
+        })
+        .join('');
     }
 
     _getBaseShellEnv() {
-      if (!this._baseShellEnv && this.shell && this.shell.env && typeof this.shell.env === 'object') {
+      if (
+        !this._baseShellEnv &&
+        this.shell &&
+        this.shell.env &&
+        typeof this.shell.env === 'object'
+      ) {
         this._baseShellEnv = { ...this.shell.env };
       }
       return this._baseShellEnv
@@ -20875,14 +24613,22 @@ int main() {
 
       if (sessions.length === 1) {
         if (this._activeCommandAbortController) {
-          try { this._activeCommandAbortController.abort(); } catch (_err) { void _err; }
+          try {
+            this._activeCommandAbortController.abort();
+          } catch (_err) {
+            void _err;
+          }
           this._activeCommandAbortController = null;
         }
         if (this._xtermEngines instanceof Map) {
           const oldEng = this._xtermEngines.get(sessions[0].id);
           this._unbindXtermEngineFromLinux(oldEng);
           if (oldEng && typeof oldEng.destroy === 'function') {
-            try { oldEng.destroy(); } catch (_err) { void _err; }
+            try {
+              oldEng.destroy();
+            } catch (_err) {
+              void _err;
+            }
           }
           this._xtermEngines.delete(sessions[0].id);
         }
@@ -20914,7 +24660,11 @@ int main() {
       this._saveActiveTerminalSessionState();
       const removed = sessions.splice(idx, 1)[0];
       if (removed && removed.abortController) {
-        try { removed.abortController.abort('SIGINT'); } catch (_err) { void _err; }
+        try {
+          removed.abortController.abort('SIGINT');
+        } catch (_err) {
+          void _err;
+        }
         removed.abortController = null;
         removed.isRunning = false;
       }
@@ -20922,7 +24672,11 @@ int main() {
         const oldEng = this._xtermEngines.get(removed.id);
         this._unbindXtermEngineFromLinux(oldEng);
         if (oldEng && typeof oldEng.destroy === 'function') {
-          try { oldEng.destroy(); } catch (_err) { void _err; }
+          try {
+            oldEng.destroy();
+          } catch (_err) {
+            void _err;
+          }
         }
         this._xtermEngines.delete(removed.id);
       }
@@ -20931,14 +24685,20 @@ int main() {
       }
       this._xtermWrapLayoutKey = '';
       if (Array.isArray(this._splitTerminalSessionIds) && removed) {
-        this._splitTerminalSessionIds = this._splitTerminalSessionIds.filter((sid) => sid !== removed.id);
+        this._splitTerminalSessionIds = this._splitTerminalSessionIds.filter(
+          (sid) => sid !== removed.id
+        );
         if (this._splitTerminalSessionIds.length < 2) {
           this._splitTerminalSessionIds = [];
         }
       }
       if (this._activeTerminalSessionId === removed.id) {
         if (this._activeCommandAbortController) {
-          try { this._activeCommandAbortController.abort(); } catch (_err) { void _err; }
+          try {
+            this._activeCommandAbortController.abort();
+          } catch (_err) {
+            void _err;
+          }
           this._activeCommandAbortController = null;
           this.isRunning = false;
           if (typeof this._updateRunStateUI === 'function') {
@@ -20961,7 +24721,11 @@ int main() {
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       if (this._fallbackHistory) this._fallbackHistory.clear();
       for (const model of this.models.values()) {
-        try { model.dispose(); } catch (err) { this.logger.debug('model.dispose failed during setFiles.', err); }
+        try {
+          model.dispose();
+        } catch (err) {
+          this.logger.debug('model.dispose failed during setFiles.', err);
+        }
       }
       this.models.clear();
       this.files = {};
@@ -20997,27 +24761,47 @@ int main() {
       if (ordered.length === 0) {
         this.openTabs = [];
         this.activeFile = null;
-        this.activeTab = this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : null;
+        this.activeTab =
+          this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : null;
       } else if (ordered.length > 8) {
         const primary = this._pickPrimaryCloneFile(ordered);
         this.openTabs = primary ? [primary] : [ordered[0]];
-        if (!this.activeFile || this.files[this.activeFile] === undefined || !this.openTabs.includes(this.activeFile)) {
+        if (
+          !this.activeFile ||
+          this.files[this.activeFile] === undefined ||
+          !this.openTabs.includes(this.activeFile)
+        ) {
           this.activeFile = this.openTabs[0] || null;
         }
-        this.activeTab = this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : this.activeFile;
+        this.activeTab =
+          this.settingsTabOpen && this.activeTab === '__settings__'
+            ? '__settings__'
+            : this.activeFile;
       } else {
         this.openTabs = ordered;
         if (!this.activeFile || this.files[this.activeFile] === undefined) {
           this.activeFile = this._pickDefaultFile() || ordered[0] || null;
         }
-        this.activeTab = this.settingsTabOpen && this.activeTab === '__settings__' ? '__settings__' : this.activeFile;
+        this.activeTab =
+          this.settingsTabOpen && this.activeTab === '__settings__'
+            ? '__settings__'
+            : this.activeFile;
       }
-      this._syncFilesToShellVfs({ pruneExtraneous: true, keepGitDir: Boolean(opts && opts.keepGitDir) });
+      this._syncFilesToShellVfs({
+        pruneExtraneous: true,
+        keepGitDir: Boolean(opts && opts.keepGitDir)
+      });
       if (!(opts && opts.skipSave)) {
         this._saveState({ flushFiles: true });
       }
-      if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function' && typeof this._diagnosticsStore.remove === 'function') {
-        const stale = this._diagnosticsStore.getAll().filter((d) => d && d.file && !Object.prototype.hasOwnProperty.call(this.files, d.file));
+      if (
+        this._diagnosticsStore &&
+        typeof this._diagnosticsStore.getAll === 'function' &&
+        typeof this._diagnosticsStore.remove === 'function'
+      ) {
+        const stale = this._diagnosticsStore
+          .getAll()
+          .filter((d) => d && d.file && !Object.prototype.hasOwnProperty.call(this.files, d.file));
         if (stale.length > 0) {
           const pruneFn = () => {
             for (const d of stale) {
@@ -21038,12 +24822,16 @@ int main() {
     }
 
     getFile(path) {
-      const clean = String(path || '').trim().replace(/^\/+/, '');
+      const clean = String(path || '')
+        .trim()
+        .replace(/^\/+/, '');
       return this.files ? this.files[clean] : undefined;
     }
 
     setFile(path, content, options = {}) {
-      const clean = String(path || '').trim().replace(/^\/+/, '');
+      const clean = String(path || '')
+        .trim()
+        .replace(/^\/+/, '');
       if (!clean) return;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       const isNew = this.files[clean] === undefined;
@@ -21052,7 +24840,11 @@ int main() {
         this.folders.add(parts.slice(0, i).join('/'));
       }
       this.files[clean] = String(content ?? '');
-      if (options.open !== false && Array.isArray(this.openTabs) && !this.openTabs.includes(clean)) {
+      if (
+        options.open !== false &&
+        Array.isArray(this.openTabs) &&
+        !this.openTabs.includes(clean)
+      ) {
         this.openTabs.push(clean);
       }
       if (options.open === true) {
@@ -21062,7 +24854,11 @@ int main() {
       this._saveState();
       this._getOrCreateModel(clean);
       if (isNew) {
-        this._emitEvent('codelab:file-create', { labId: this.labId, filename: clean, content: this.files[clean] });
+        this._emitEvent('codelab:file-create', {
+          labId: this.labId,
+          filename: clean,
+          content: this.files[clean]
+        });
       }
       this._notifyCodeChange(clean, this.files[clean]);
       this._syncActiveFileToView();
@@ -21083,28 +24879,39 @@ int main() {
     }
 
     _toggleMarkdownTask(filename, targetTaskIdx, newCheckedState) {
-      const clean = String(filename || '').trim().replace(/^\/+/, '');
+      const clean = String(filename || '')
+        .trim()
+        .replace(/^\/+/, '');
       let content = this.files[clean] || '';
 
       // Mask fenced code blocks so code snippets don't falsely increment task index
       const codeFenceBlocks = [];
-      const maskedContent = content.replace(/(?:^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n?\1[ \t]*(?=\n|$)/g, (m) => {
-        const id = codeFenceBlocks.length;
-        codeFenceBlocks.push(m);
-        return `\x00MASKED_CODE_${id}\x00`;
-      });
+      const maskedContent = content.replace(
+        /(?:^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n?\1[ \t]*(?=\n|$)/g,
+        (m) => {
+          const id = codeFenceBlocks.length;
+          codeFenceBlocks.push(m);
+          return `\x00MASKED_CODE_${id}\x00`;
+        }
+      );
 
       let currentIdx = 0;
-      const updatedMasked = maskedContent.replace(/^([ \t]*(?:[-*+]|\d+\.)[ \t]+\[)([ xX])(\][ \t]+.*)$/gm, (match, prefix, state, suffix) => {
-        if (currentIdx === targetTaskIdx) {
+      const updatedMasked = maskedContent.replace(
+        /^([ \t]*(?:[-*+]|\d+\.)[ \t]+\[)([ xX])(\][ \t]+.*)$/gm,
+        (match, prefix, state, suffix) => {
+          if (currentIdx === targetTaskIdx) {
+            currentIdx++;
+            return `${prefix}${newCheckedState ? 'x' : ' '}${suffix}`;
+          }
           currentIdx++;
-          return `${prefix}${newCheckedState ? 'x' : ' '}${suffix}`;
+          return match;
         }
-        currentIdx++;
-        return match;
-      });
+      );
 
-      const updated = updatedMasked.replace(/\x00MASKED_CODE_(\d+)\x00/g, (_, i) => codeFenceBlocks[Number(i)]);
+      const updated = updatedMasked.replace(
+        /\x00MASKED_CODE_(\d+)\x00/g,
+        (_, i) => codeFenceBlocks[Number(i)]
+      );
 
       if (updated !== content) {
         this.files[clean] = updated;
@@ -21113,11 +24920,18 @@ int main() {
         if (model && typeof model.setValue === 'function' && model.getValue() !== updated) {
           model.setValue(updated);
         }
-        const fallbackEl = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+        const fallbackEl = this.container
+          ? this.container.querySelector('#cl-fallback-editor')
+          : null;
         if (fallbackEl && this.activeFile === clean) {
           fallbackEl.value = updated;
         }
-        if (this.shell && this.shell.vfs && (typeof this.shell.vfs.writeFileSync === 'function' || typeof this.shell.vfs.writeFile === 'function')) {
+        if (
+          this.shell &&
+          this.shell.vfs &&
+          (typeof this.shell.vfs.writeFileSync === 'function' ||
+            typeof this.shell.vfs.writeFile === 'function')
+        ) {
           try {
             if (typeof this.shell.vfs.writeFileSync === 'function') {
               this.shell.vfs.writeFileSync('/workspace/' + clean, updated);
@@ -21163,13 +24977,15 @@ int main() {
       }
 
       const parsed = parseGitHubRepoUrl(raw);
-      if (!parsed || typeof parsed.owner !== 'string' || typeof parsed.repo !== 'string') return null;
+      if (!parsed || typeof parsed.owner !== 'string' || typeof parsed.repo !== 'string')
+        return null;
 
       const isValidSlug = (s, isOwner) => {
         if (!s || s.length > 100) return false;
         if (s === '.' || s === '..' || s.startsWith('.') || s.endsWith('.')) return false;
         if (isOwner && (s.startsWith('-') || s.endsWith('-'))) return false;
-        if (s.includes('..') || s.includes('/') || s.includes('\\') || s.includes('\0')) return false;
+        if (s.includes('..') || s.includes('/') || s.includes('\\') || s.includes('\0'))
+          return false;
         return /^[A-Za-z0-9_.-]+$/.test(s);
       };
       if (!isValidSlug(parsed.owner, true) || !isValidSlug(parsed.repo, false)) return null;
@@ -21180,8 +24996,16 @@ int main() {
         const t = val.trim();
         if (!t) return true;
         if (/[\x00-\x1f\x7f\\]/.test(t) || /%(?:2e|2f|5c|00)/i.test(t)) return false;
-        if (t.includes('..') || t.startsWith('/') || t.endsWith('/') || t.includes('//')) return false;
-        if (isRef && (t.startsWith('-') || t.startsWith('.') || t.endsWith('.') || t.endsWith('.lock') || /\s|[~^:?*[\]@{]/.test(t))) {
+        if (t.includes('..') || t.startsWith('/') || t.endsWith('/') || t.includes('//'))
+          return false;
+        if (
+          isRef &&
+          (t.startsWith('-') ||
+            t.startsWith('.') ||
+            t.endsWith('.') ||
+            t.endsWith('.lock') ||
+            /\s|[~^:?*[\]@{]/.test(t))
+        ) {
           return false;
         }
         for (const seg of t.split('/')) {
@@ -21204,8 +25028,10 @@ int main() {
       } else if (!initialOpts || !initialOpts.skipReturnFocusCapture) {
         this._captureModalReturnFocus();
       }
-      const presetRepo = (initialOpts && typeof initialOpts.repo === 'string') ? initialOpts.repo : '';
-      const presetBranch = (initialOpts && typeof initialOpts.branch === 'string') ? initialOpts.branch : '';
+      const presetRepo =
+        initialOpts && typeof initialOpts.repo === 'string' ? initialOpts.repo : '';
+      const presetBranch =
+        initialOpts && typeof initialOpts.branch === 'string' ? initialOpts.branch : '';
 
       slot.innerHTML = `
         <div class="codelab-modal-backdrop" data-cl-backdrop="clone-repo">
@@ -21317,14 +25143,17 @@ int main() {
               if (!progWrap || progWrap.hidden) return;
               const done = Number((info && (info.completed ?? info.done ?? info.loaded)) || 0);
               const total = Number((info && (info.total ?? info.count)) || 0);
-              const pct = total > 0 ? Math.min(98, Math.max(10, Math.round((done / total) * 100))) : 35;
+              const pct =
+                total > 0 ? Math.min(98, Math.max(10, Math.round((done / total) * 100))) : 35;
               progWrap.setAttribute('aria-valuenow', String(pct));
               if (progFill) progFill.style.width = `${pct}%`;
               if (progText) {
-                const fileLabel = (info && (info.path || info.file)) ? ` — ${info.path || info.file}` : '';
-                progText.textContent = total > 0
-                  ? `Downloading files (${done}/${total})${fileLabel}`
-                  : `Fetching repository tree${fileLabel}...`;
+                const fileLabel =
+                  info && (info.path || info.file) ? ` — ${info.path || info.file}` : '';
+                progText.textContent =
+                  total > 0
+                    ? `Downloading files (${done}/${total})${fileLabel}`
+                    : `Fetching repository tree${fileLabel}...`;
               }
             }
           });
@@ -21349,13 +25178,19 @@ int main() {
         const repoVal = repoInputEl ? repoInputEl.value.trim() : '';
         const branchVal = branchInputEl ? branchInputEl.value.trim() : '';
         if (!repoVal) {
-          setError('Please enter a GitHub repository URL or owner/repo slug (for example, octocat/Hello-World).');
+          setError(
+            'Please enter a GitHub repository URL or owner/repo slug (for example, octocat/Hello-World).'
+          );
           if (repoInputEl) repoInputEl.focus();
           return;
         }
         const parsed = this._parseSafeGitHubRepo(repoVal, branchVal);
         if (!parsed) {
-          const badBranchOnly = Boolean(branchVal && this._parseSafeGitHubRepo(repoVal, '') && !this._parseSafeGitHubRepo(repoVal, branchVal));
+          const badBranchOnly = Boolean(
+            branchVal &&
+            this._parseSafeGitHubRepo(repoVal, '') &&
+            !this._parseSafeGitHubRepo(repoVal, branchVal)
+          );
           const targetInput = badBranchOnly && branchInputEl ? branchInputEl : repoInputEl;
           setError(
             badBranchOnly
@@ -21377,11 +25212,21 @@ int main() {
             replaceLabel: 'Replace Current Workspace'
           });
           if (choice === 'cancel') {
-            this.showCloneRepoModal({ repo: repoVal, branch: branchVal, skipReturnFocusCapture: true, returnFocusEl: savedReturnFocus });
+            this.showCloneRepoModal({
+              repo: repoVal,
+              branch: branchVal,
+              skipReturnFocusCapture: true,
+              returnFocusEl: savedReturnFocus
+            });
             return;
           }
           resolution = choice;
-          this.showCloneRepoModal({ repo: repoVal, branch: branchVal, skipReturnFocusCapture: true, returnFocusEl: savedReturnFocus });
+          this.showCloneRepoModal({
+            repo: repoVal,
+            branch: branchVal,
+            skipReturnFocusCapture: true,
+            returnFocusEl: savedReturnFocus
+          });
           const nextSubmit = this._activeCloneModalExecute;
           if (typeof nextSubmit === 'function') {
             await nextSubmit(repoVal, branchVal, resolution);
@@ -21436,7 +25281,10 @@ int main() {
         throw new Error('CodeLabShell GitHub clone engine is not loaded');
       }
       const cleanInput = String(repoInput || '').trim();
-      const branchOpt = (options && options.branch !== undefined && options.branch !== null) ? String(options.branch) : '';
+      const branchOpt =
+        options && options.branch !== undefined && options.branch !== null
+          ? String(options.branch)
+          : '';
       const parsed = this._parseSafeGitHubRepo(cleanInput, branchOpt);
       if (!parsed) {
         const errMsg = `fatal: repository '${cleanInput}' does not exist or is not a valid GitHub repository URL`;
@@ -21488,75 +25336,108 @@ int main() {
           this._cloneCancelledByUser = true;
           abortCtrl.abort();
         } else {
-          options.signal.addEventListener('abort', () => {
-            this._cloneCancelledByUser = true;
-            abortCtrl.abort();
-          }, { once: true });
+          options.signal.addEventListener(
+            'abort',
+            () => {
+              this._cloneCancelledByUser = true;
+              abortCtrl.abort();
+            },
+            { once: true }
+          );
         }
       }
       this._renderDrawerBody();
       this._updateRunStateUI();
 
       // Transactional Staging VFS: NEVER mutate live workspace files/VFS/gitState until clone succeeds 100%
-      const stagingShell = typeof createPosixShell === 'function'
-        ? createPosixShell({ cwd: '/workspace', files: {} })
-        : null;
-      const stagingVfs = (stagingShell && stagingShell.vfs) ? stagingShell.vfs : this.shell.vfs;
+      const stagingShell =
+        typeof createPosixShell === 'function'
+          ? createPosixShell({ cwd: '/workspace', files: {} })
+          : null;
+      const stagingVfs = stagingShell && stagingShell.vfs ? stagingShell.vfs : this.shell.vfs;
 
-      const baseFetch = options.fetchImpl
-        || (this.shell && this.shell.options && this.shell.options.fetchImpl)
-        || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+      const baseFetch =
+        options.fetchImpl ||
+        (this.shell && this.shell.options && this.shell.options.fetchImpl) ||
+        (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
 
       let failedBlobs = 0;
       let blobAbortError = null;
-      const wrappedFetch = baseFetch ? async (url, init = {}) => {
-        const urlStr = String(url || '');
-        const isJsDelivrFallback = urlStr.includes('cdn.jsdelivr.net/gh/');
-        try {
-          const res = await baseFetch(url, { ...init, signal: abortCtrl.signal });
-          if (isJsDelivrFallback && (!res || !res.ok)) {
-            failedBlobs++;
-            blobAbortError = new Error(`Network error while downloading repository blob (${res ? res.status : 'failed'}). Workspace rolled back cleanly.`);
-            try { abortCtrl.abort(); } catch (_e) { void _e; }
-            return res;
-          }
-          if (isJsDelivrFallback && res && res.ok && typeof res.text === 'function') {
-            const origText = res.text.bind(res);
-            const guardedText = async () => {
-              try {
-                return await origText();
-              } catch (streamErr) {
-                if (!this._cloneCancelledByUser) {
-                  failedBlobs++;
-                  blobAbortError = new Error(`Network stream interrupted while downloading repository blob: ${(streamErr && streamErr.message) || streamErr}. Workspace rolled back cleanly.`);
-                  try { abortCtrl.abort(); } catch (_e) { void _e; }
-                }
-                throw streamErr;
-              }
-            };
+      const wrappedFetch = baseFetch
+        ? async (url, init = {}) => {
+            const urlStr = String(url || '');
+            const isJsDelivrFallback = urlStr.includes('cdn.jsdelivr.net/gh/');
             try {
-              Object.defineProperty(res, 'text', { value: guardedText, configurable: true, writable: true });
-              return res;
-            } catch (_defErr) {
-              return new Proxy({}, {
-                get(_target, prop) {
-                  if (prop === 'text') return guardedText;
-                  const val = Reflect.get(res, prop, res);
-                  return typeof val === 'function' ? val.bind(res) : val;
+              const res = await baseFetch(url, { ...init, signal: abortCtrl.signal });
+              if (isJsDelivrFallback && (!res || !res.ok)) {
+                failedBlobs++;
+                blobAbortError = new Error(
+                  `Network error while downloading repository blob (${res ? res.status : 'failed'}). Workspace rolled back cleanly.`
+                );
+                try {
+                  abortCtrl.abort();
+                } catch (_e) {
+                  void _e;
                 }
-              });
+                return res;
+              }
+              if (isJsDelivrFallback && res && res.ok && typeof res.text === 'function') {
+                const origText = res.text.bind(res);
+                const guardedText = async () => {
+                  try {
+                    return await origText();
+                  } catch (streamErr) {
+                    if (!this._cloneCancelledByUser) {
+                      failedBlobs++;
+                      blobAbortError = new Error(
+                        `Network stream interrupted while downloading repository blob: ${(streamErr && streamErr.message) || streamErr}. Workspace rolled back cleanly.`
+                      );
+                      try {
+                        abortCtrl.abort();
+                      } catch (_e) {
+                        void _e;
+                      }
+                    }
+                    throw streamErr;
+                  }
+                };
+                try {
+                  Object.defineProperty(res, 'text', {
+                    value: guardedText,
+                    configurable: true,
+                    writable: true
+                  });
+                  return res;
+                } catch (_defErr) {
+                  return new Proxy(
+                    {},
+                    {
+                      get(_target, prop) {
+                        if (prop === 'text') return guardedText;
+                        const val = Reflect.get(res, prop, res);
+                        return typeof val === 'function' ? val.bind(res) : val;
+                      }
+                    }
+                  );
+                }
+              }
+              return res;
+            } catch (fetchErr) {
+              if (isJsDelivrFallback && !this._cloneCancelledByUser) {
+                failedBlobs++;
+                blobAbortError = new Error(
+                  `Network connection interrupted while cloning repository: ${(fetchErr && fetchErr.message) || fetchErr}. Workspace rolled back cleanly.`
+                );
+                try {
+                  abortCtrl.abort();
+                } catch (_e) {
+                  void _e;
+                }
+              }
+              throw fetchErr;
             }
           }
-          return res;
-        } catch (fetchErr) {
-          if (isJsDelivrFallback && !this._cloneCancelledByUser) {
-            failedBlobs++;
-            blobAbortError = new Error(`Network connection interrupted while cloning repository: ${(fetchErr && fetchErr.message) || fetchErr}. Workspace rolled back cleanly.`);
-            try { abortCtrl.abort(); } catch (_e) { void _e; }
-          }
-          throw fetchErr;
-        }
-      } : undefined;
+        : undefined;
 
       try {
         const result = await cloneGitHubRepository(cleanInput, stagingVfs, {
@@ -21570,7 +25451,10 @@ int main() {
         });
 
         if (failedBlobs > 0) {
-          throw blobAbortError || new Error('Repository clone failed mid-transfer. Workspace rolled back cleanly.');
+          throw (
+            blobAbortError ||
+            new Error('Repository clone failed mid-transfer. Workspace rolled back cleanly.')
+          );
         }
         if (this._cloneCancelledByUser || abortCtrl.signal.aborted) {
           const abortErr = new Error('Clone cancelled by user');
@@ -21588,7 +25472,9 @@ int main() {
 
         if (shouldIsolate && intoRoot) {
           this._saveState({ flushFiles: true });
-          const slugSafe = `${parsed.owner}-${parsed.repo}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+          const slugSafe = `${parsed.owner}-${parsed.repo}`
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, '-');
           const nextId = `repo-${slugSafe}-${Date.now().toString(36)}`;
           this.labId = nextId;
           this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
@@ -21609,7 +25495,11 @@ int main() {
           }
           if (this._dirtyFiles) this._dirtyFiles.clear();
           if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
-            try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }
+            try {
+              this._diagnosticsStore.clear();
+            } catch (_err) {
+              void _err;
+            }
           }
 
           const stagedCleanFolders = this._collectCleanVfsFolders(stagingVfs, '/workspace');
@@ -21637,14 +25527,25 @@ int main() {
             gs.remoteUrl = result.url;
             gs.remotes = { origin: result.url };
             gs.repoRoot = targetDir;
-            gs.headCommit = (Array.isArray(result.commits) && result.commits[0] && result.commits[0].hash) ? result.commits[0].hash : '';
+            gs.headCommit =
+              Array.isArray(result.commits) && result.commits[0] && result.commits[0].hash
+                ? result.commits[0].hash
+                : '';
             this._syncGitHeadState(gs, cleanSnapshot);
             if (gs.staged && typeof gs.staged.clear === 'function') gs.staged.clear();
             else gs.staged = new Map();
-            if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
+            if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function')
+              gs.stagedFiles.clear();
             gs.commits = Array.isArray(result.commits) ? result.commits : [];
-            if (root.CodeLabScm && typeof root.CodeLabScm.syncToIsoGitRepo === 'function' && this.shell && this.shell.vfs) {
-              Promise.resolve(root.CodeLabScm.syncToIsoGitRepo(this.shell.vfs, gs, targetDir)).catch((_e) => {
+            if (
+              root.CodeLabScm &&
+              typeof root.CodeLabScm.syncToIsoGitRepo === 'function' &&
+              this.shell &&
+              this.shell.vfs
+            ) {
+              Promise.resolve(
+                root.CodeLabScm.syncToIsoGitRepo(this.shell.vfs, gs, targetDir)
+              ).catch((_e) => {
                 void _e;
               });
             }
@@ -21672,7 +25573,11 @@ int main() {
               this.shell.vfs.existsSync(targetDir) &&
               typeof this.shell.vfs.rmSync === 'function'
             ) {
-              try { this.shell.vfs.rmSync(targetDir, { recursive: true, force: true }); } catch (_e) { void _e; }
+              try {
+                this.shell.vfs.rmSync(targetDir, { recursive: true, force: true });
+              } catch (_e) {
+                void _e;
+              }
             }
             this._copyVfsTree(stagingVfs, this.shell.vfs, targetDir);
           }
@@ -21682,10 +25587,13 @@ int main() {
             const subRels = Object.keys(this.files).filter((f) => f.startsWith(subPrefix));
             const stripped = subRels.map((f) => f.slice(subPrefix.length));
             const primaryRel = this._pickPrimaryCloneFile(stripped);
-            const pick = primaryRel ? `${subPrefix}${primaryRel}` : (subRels[0] || null);
+            const pick = primaryRel ? `${subPrefix}${primaryRel}` : subRels[0] || null;
             this.openTabs = pick ? [pick] : [];
             this.activeFile = pick || null;
-            this.activeTab = (this.settingsTabOpen && this.activeTab === '__settings__') ? '__settings__' : this.activeFile;
+            this.activeTab =
+              this.settingsTabOpen && this.activeTab === '__settings__'
+                ? '__settings__'
+                : this.activeFile;
             this._renderTabs();
             this._syncActiveFileToView();
           }
@@ -21724,10 +25632,18 @@ int main() {
           this._renderDrawerBody();
           throw blobAbortError;
         }
-        if (this._cloneCancelledByUser || abortCtrl.signal.aborted || (err && err.name === 'AbortError')) {
-          this._pushTerminalLog({ type: 'stderr', text: '^C Clone cancelled. Previous workspace preserved.' });
+        if (
+          this._cloneCancelledByUser ||
+          abortCtrl.signal.aborted ||
+          (err && err.name === 'AbortError')
+        ) {
+          this._pushTerminalLog({
+            type: 'stderr',
+            text: '^C Clone cancelled. Previous workspace preserved.'
+          });
           this._renderDrawerBody();
-          const abortErr = err && err.name === 'AbortError' ? err : new Error('Clone cancelled by user');
+          const abortErr =
+            err && err.name === 'AbortError' ? err : new Error('Clone cancelled by user');
           abortErr.name = 'AbortError';
           throw abortErr;
         }
@@ -21778,7 +25694,11 @@ int main() {
         plugin(this, pluginOptions);
       } else if (typeof plugin === 'object' && typeof plugin.install === 'function') {
         plugin.install(this, pluginOptions);
-      } else if (typeof plugin === 'object' && typeof plugin.id === 'string' && typeof plugin.name === 'string') {
+      } else if (
+        typeof plugin === 'object' &&
+        typeof plugin.id === 'string' &&
+        typeof plugin.name === 'string'
+      ) {
         this.registerPlugin(plugin);
       }
       if (this.enabledLanguages instanceof Set && this.enabledLanguages.size > 1) {
@@ -21798,7 +25718,11 @@ int main() {
     destroy() {
       this._destroyed = true;
       if (typeof this._activeSplitterCleanup === 'function') {
-        try { this._activeSplitterCleanup(); } catch (_err) { void _err; }
+        try {
+          this._activeSplitterCleanup();
+        } catch (_err) {
+          void _err;
+        }
         this._activeSplitterCleanup = null;
       }
       this.flushState();
@@ -21809,17 +25733,29 @@ int main() {
         linux.dispose().catch((err) => this.logger.debug('linux dispose skipped.', err));
       }
       if (this._settingsDialog && typeof this._settingsDialog.dispose === 'function') {
-        try { this._settingsDialog.dispose(); } catch (err) { this.logger.debug('settingsDialog dispose skipped.', err); }
+        try {
+          this._settingsDialog.dispose();
+        } catch (err) {
+          this.logger.debug('settingsDialog dispose skipped.', err);
+        }
         this._settingsDialog = null;
       }
       if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.destroy === 'function') {
-        try { this._sqlWorkbenchEditor.destroy(); } catch (err) { this.logger.debug('sqlWorkbenchEditor destroy skipped.', err); }
+        try {
+          this._sqlWorkbenchEditor.destroy();
+        } catch (err) {
+          this.logger.debug('sqlWorkbenchEditor destroy skipped.', err);
+        }
         this._sqlWorkbenchEditor = null;
       }
       if (Array.isArray(this._pluginPanelDisposables)) {
         for (const d of this._pluginPanelDisposables) {
           if (d && typeof d.dispose === 'function') {
-            try { d.dispose(); } catch (_err) { void _err; }
+            try {
+              d.dispose();
+            } catch (_err) {
+              void _err;
+            }
           }
         }
         this._pluginPanelDisposables = [];
@@ -21829,7 +25765,11 @@ int main() {
         this._errorBoundary = null;
       }
       if (this.kernel && typeof this.kernel.dispose === 'function') {
-        try { this.kernel.dispose(); } catch (err) { this.logger.debug('kernel dispose skipped.', err); }
+        try {
+          this.kernel.dispose();
+        } catch (err) {
+          this.logger.debug('kernel dispose skipped.', err);
+        }
         this.kernel = null;
       }
       if (this._saveDebounceTimer) {
@@ -21855,7 +25795,11 @@ int main() {
       if (Array.isArray(this._portListenerUnsubs)) {
         for (const unsub of this._portListenerUnsubs) {
           if (typeof unsub === 'function') {
-            try { unsub(); } catch (err) { this.logger.debug('portTable listener unsubscribe skipped.', err); }
+            try {
+              unsub();
+            } catch (err) {
+              this.logger.debug('portTable listener unsubscribe skipped.', err);
+            }
           }
         }
         this._portListenerUnsubs = [];
@@ -21869,17 +25813,33 @@ int main() {
         this._portToasts.clear();
       }
       if (typeof this._diagnosticsUnsub === 'function') {
-        try { this._diagnosticsUnsub(); } catch (_err) { void _err; }
+        try {
+          this._diagnosticsUnsub();
+        } catch (_err) {
+          void _err;
+        }
         this._diagnosticsUnsub = null;
       }
-      if (Array.isArray(this._containerListeners) && this.container && typeof this.container.removeEventListener === 'function') {
+      if (
+        Array.isArray(this._containerListeners) &&
+        this.container &&
+        typeof this.container.removeEventListener === 'function'
+      ) {
         for (const [evType, evFn, evOpts] of this._containerListeners) {
-          try { this.container.removeEventListener(evType, evFn, evOpts); } catch (_err) { void _err; }
+          try {
+            this.container.removeEventListener(evType, evFn, evOpts);
+          } catch (_err) {
+            void _err;
+          }
         }
         this._containerListeners = [];
       }
       if (this._markerDisposable && typeof this._markerDisposable.dispose === 'function') {
-        try { this._markerDisposable.dispose(); } catch (err) { this.logger.debug('markerDisposable dispose skipped.', err); }
+        try {
+          this._markerDisposable.dispose();
+        } catch (err) {
+          this.logger.debug('markerDisposable dispose skipped.', err);
+        }
         this._markerDisposable = null;
       }
       if (this._escHandler && typeof document !== 'undefined') {
@@ -21889,11 +25849,19 @@ int main() {
         document.removeEventListener('pointerdown', this._topbarMenuOutsideHandler);
         this._topbarMenuOutsideHandler = null;
       }
-      if (this._captureKeydownHandler && this.container && typeof this.container.removeEventListener === 'function') {
+      if (
+        this._captureKeydownHandler &&
+        this.container &&
+        typeof this.container.removeEventListener === 'function'
+      ) {
         this.container.removeEventListener('keydown', this._captureKeydownHandler, true);
         this._captureKeydownHandler = null;
       }
-      if (this._documentKeydownHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      if (
+        this._documentKeydownHandler &&
+        typeof document !== 'undefined' &&
+        typeof document.removeEventListener === 'function'
+      ) {
         document.removeEventListener('keydown', this._documentKeydownHandler);
         this._documentKeydownHandler = null;
       }
@@ -21901,12 +25869,20 @@ int main() {
         document.removeEventListener('visibilitychange', this._beforeUnloadHandler);
       }
       this._beforeUnloadHandler = null;
-      if (this._previewViolationHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      if (
+        this._previewViolationHandler &&
+        typeof window !== 'undefined' &&
+        typeof window.removeEventListener === 'function'
+      ) {
         window.removeEventListener('message', this._previewViolationHandler);
       }
       this._previewViolationHandler = null;
-      if (this._swMessageHandler && typeof navigator !== 'undefined' && navigator.serviceWorker &&
-          typeof navigator.serviceWorker.removeEventListener === 'function') {
+      if (
+        this._swMessageHandler &&
+        typeof navigator !== 'undefined' &&
+        navigator.serviceWorker &&
+        typeof navigator.serviceWorker.removeEventListener === 'function'
+      ) {
         navigator.serviceWorker.removeEventListener('message', this._swMessageHandler);
       }
       this._swMessageHandler = null;
@@ -21918,31 +25894,61 @@ int main() {
         this._editorResizeObserver = null;
       }
       if (typeof this._systemSchemeCleanup === 'function') {
-        try { this._systemSchemeCleanup(); } catch (_err) { void _err; }
+        try {
+          this._systemSchemeCleanup();
+        } catch (_err) {
+          void _err;
+        }
         this._systemSchemeCleanup = null;
       }
       if (this._ataController && typeof this._ataController.dispose === 'function') {
-        try { this._ataController.dispose(); } catch (_err) { void _err; }
+        try {
+          this._ataController.dispose();
+        } catch (_err) {
+          void _err;
+        }
         this._ataController = null;
       }
-      if (this._editorOpenerDisposable && typeof this._editorOpenerDisposable.dispose === 'function') {
-        try { this._editorOpenerDisposable.dispose(); } catch (_err) { void _err; }
+      if (
+        this._editorOpenerDisposable &&
+        typeof this._editorOpenerDisposable.dispose === 'function'
+      ) {
+        try {
+          this._editorOpenerDisposable.dispose();
+        } catch (_err) {
+          void _err;
+        }
         this._editorOpenerDisposable = null;
       }
-      if (this._autoCloseTagDisposable && typeof this._autoCloseTagDisposable.dispose === 'function') {
-        try { this._autoCloseTagDisposable.dispose(); } catch (_err) { void _err; }
+      if (
+        this._autoCloseTagDisposable &&
+        typeof this._autoCloseTagDisposable.dispose === 'function'
+      ) {
+        try {
+          this._autoCloseTagDisposable.dispose();
+        } catch (_err) {
+          void _err;
+        }
         this._autoCloseTagDisposable = null;
       }
       if (this._xtermEngines instanceof Map) {
         for (const eng of this._xtermEngines.values()) {
           if (eng && typeof eng.destroy === 'function') {
-            try { eng.destroy(); } catch (_err) { void _err; }
+            try {
+              eng.destroy();
+            } catch (_err) {
+              void _err;
+            }
           }
         }
         this._xtermEngines.clear();
       }
       if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
-        try { this._scmDiffManager.closeInlineDiff(); } catch (_err) { void _err; }
+        try {
+          this._scmDiffManager.closeInlineDiff();
+        } catch (_err) {
+          void _err;
+        }
         this._scmDiffManager = null;
       }
       if (this._diffManager && typeof this._diffManager.closeInlineDiff === 'function') {
@@ -21970,7 +25976,10 @@ int main() {
         CodeLabWorkbench._lastActiveInstance = null;
       }
       if (this.container) {
-        const shellEl = typeof this.container.querySelector === 'function' ? this.container.querySelector('.codelab') : null;
+        const shellEl =
+          typeof this.container.querySelector === 'function'
+            ? this.container.querySelector('.codelab')
+            : null;
         if (shellEl && typeof shellEl.remove === 'function') {
           shellEl.remove();
         } else if ('innerHTML' in this.container) {
@@ -21987,7 +25996,10 @@ int main() {
   CodeLabWorkbench._lastActiveInstance = null;
   CodeLabWorkbench._isInstanceVisible = (wb) => {
     if (!wb || wb._destroyed || !wb.container) return false;
-    const shell = typeof wb.container.querySelector === 'function' ? wb.container.querySelector('.codelab') : null;
+    const shell =
+      typeof wb.container.querySelector === 'function'
+        ? wb.container.querySelector('.codelab')
+        : null;
     if (!shell) return false;
     if (typeof shell.isConnected === 'boolean' && !shell.isConnected) return false;
     if (typeof shell.offsetParent !== 'undefined' && shell.offsetParent === null) {
@@ -22027,7 +26039,15 @@ int main() {
           this._instance.setTheme(newVal || 'auto');
         } else if (name === 'mode' && (newVal === 'guided' || newVal === 'sandbox')) {
           this._instance.switchMode(newVal);
-        } else if ((name === 'language' || name === 'lang') && (newVal === 'js' || newVal === 'ts' || newVal === 'cpp' || newVal === 'py' || newVal === 'sql' || newVal === 'sh')) {
+        } else if (
+          (name === 'language' || name === 'lang') &&
+          (newVal === 'js' ||
+            newVal === 'ts' ||
+            newVal === 'cpp' ||
+            newVal === 'py' ||
+            newVal === 'sql' ||
+            newVal === 'sh')
+        ) {
           this._instance.switchLang(newVal);
         } else if (name === 'title' && newVal) {
           this._instance.title = newVal;
@@ -22044,7 +26064,12 @@ int main() {
         if (this._instance) return;
 
         // Prevent recursive initialization if a <code-lab> tag appears inside markdown previews or prose of another CodeLab instance
-        if (typeof this.closest === 'function' && (this.closest('.codelab') || this.closest('.codelab-workbench') || this.closest('#cl-md-preview'))) {
+        if (
+          typeof this.closest === 'function' &&
+          (this.closest('.codelab') ||
+            this.closest('.codelab-workbench') ||
+            this.closest('#cl-md-preview'))
+        ) {
           return;
         }
 
@@ -22055,7 +26080,10 @@ int main() {
           try {
             inlineConfig = JSON.parse(jsonScript.textContent);
           } catch (err) {
-            DEFAULT_LOGGER.warn('Failed to parse <script type="application/json"> inside <code-lab>.', err);
+            DEFAULT_LOGGER.warn(
+              'Failed to parse <script type="application/json"> inside <code-lab>.',
+              err
+            );
           }
         }
 
@@ -22070,14 +26098,25 @@ int main() {
           }
         }
 
-        const labId = this.getAttribute('lab-id') || this.getAttribute('build-id') || this.dataset.labId || this.dataset.buildId || inlineConfig.id || inlineConfig.labId || 'custom-lab';
+        const labId =
+          this.getAttribute('lab-id') ||
+          this.getAttribute('build-id') ||
+          this.dataset.labId ||
+          this.dataset.buildId ||
+          inlineConfig.id ||
+          inlineConfig.labId ||
+          'custom-lab';
 
         this._instance = new CodeLabWorkbench(this, {
           ...inlineConfig,
           labId,
           title: this.getAttribute('title') || inlineConfig.title || undefined,
           mode: this.getAttribute('mode') || inlineConfig.mode || undefined,
-          language: this.getAttribute('language') || this.getAttribute('lang') || inlineConfig.language || undefined,
+          language:
+            this.getAttribute('language') ||
+            this.getAttribute('lang') ||
+            inlineConfig.language ||
+            undefined,
           theme: this.getAttribute('theme') || inlineConfig.theme || undefined,
           entry: this.getAttribute('entry') || inlineConfig.entry || undefined,
           testEntry: this.getAttribute('test-entry') || inlineConfig.testEntry || undefined,
@@ -22088,119 +26127,352 @@ int main() {
         });
       }
 
-      get vfs() { return this._instance ? this._instance.vfs : null; }
-      get shell() { return this._instance ? this._instance.shell : null; }
-      getFiles() { return this._instance ? this._instance.getFiles() : {}; }
-      setFiles(filesMap, opts) { return this._instance ? this._instance.setFiles(filesMap, opts) : undefined; }
-      getFile(path) { return this._instance ? this._instance.getFile(path) : null; }
-      setFile(path, content, opts) { return this._instance ? this._instance.setFile(path, content, opts) : undefined; }
-      createFile(path, content) { return this._instance ? this._instance.createFile(path, content) : null; }
-      deleteFile(path, opts) { return this._instance ? this._instance.deleteFile(path, opts) : false; }
-      renameFile(oldPath, newPath) { return this._instance ? this._instance.renameFile(oldPath, newPath) : false; }
-      createFolder(path) { return this._instance ? this._instance.createFolder(path) : false; }
-      deleteFolder(path, opts) { return this._instance ? this._instance.deleteFolder(path, opts) : false; }
-      renameFolder(oldPath, newPath) { return this._instance ? this._instance.renameFolder(oldPath, newPath) : false; }
-      moveFile(oldPath, newPath) { return this._instance ? this._instance.moveFile(oldPath, newPath) : false; }
-      movePath(sourcePath, targetFolder) { return this._instance ? this._instance.movePath(sourcePath, targetFolder) : false; }
-      startInlineCreate(type, folderPrefix) { if (this._instance) this._instance.startInlineCreate(type, folderPrefix); }
-      startInlineRename(typeOrPath, maybeTarget) { if (this._instance) this._instance.startInlineRename(typeOrPath, maybeTarget); }
-      promptNewFile(folderPrefix) { if (this._instance) this._instance.promptNewFile(folderPrefix); }
-      promptNewFolder(folderPrefix) { if (this._instance) this._instance.promptNewFolder(folderPrefix); }
-      openFile(path, sym) { if (this._instance) this._instance.openFile(path, sym); }
-      closeTab(path) { if (this._instance) this._instance.closeTab(path); }
-      getOpenTabs() { return this._instance ? this._instance.getOpenTabs() : []; }
-      setTheme(theme) { return this._instance ? this._instance.setTheme(theme) : undefined; }
-      getTheme() { return this._instance ? this._instance.getTheme() : 'auto'; }
-      setLanguage(lang) { if (this._instance) this._instance.setLanguage(lang); }
-      setMode(mode) { if (this._instance) this._instance.setMode(mode); }
-      switchDrawerTab(tab) { if (this._instance) this._instance.switchDrawerTab(tab); }
-      toggleWebPreview() { if (this._instance) this._instance.toggleWebPreview(); }
-      openCommandPalette(mode) { if (this._instance) this._instance.openCommandPalette(mode); }
-      closeCommandPalette() { if (this._instance) this._instance.closeCommandPalette(); }
-      showDiffModal(file, target) { if (this._instance) this._instance.showDiffModal(file, target); }
-      openCloneDialog(opts) { if (this._instance) this._instance.openCloneDialog(opts); }
-      showCloneRepoModal(opts) { if (this._instance) this._instance.showCloneRepoModal(opts); }
-      cancelClone() { return this._instance ? this._instance.cancelClone() : false; }
-      cloneRepo(repoInput, opts) { return this._instance ? this._instance.cloneRepo(repoInput, opts) : Promise.reject(new Error('Workbench not mounted')); }
-      runCode() { return this._instance ? this._instance.runCode() : Promise.resolve(); }
-      runProject() { return this._instance ? this._instance.runProject() : Promise.resolve(); }
-      runEntry() { return this._instance ? this._instance.runEntry() : Promise.resolve(); }
-      runActiveFile() { return this._instance ? this._instance.runActiveFile() : Promise.resolve(); }
-      runSelectedCode() { return this._instance ? this._instance.runSelectedCode() : Promise.resolve(null); }
-      runDemo() { return this._instance ? this._instance.runDemo() : Promise.resolve(); }
-      runTests(filter) { return this._instance ? this._instance.runTests(filter) : Promise.resolve(); }
-      formatActiveDocument() { return this._instance ? this._instance.formatActiveDocument() : Promise.resolve(); }
-      shareSnapshot() { return this._instance ? this._instance.shareSnapshot() : Promise.resolve(); }
-      previewApp() { return this._instance ? this._instance.previewApp() : Promise.resolve(null); }
-      stopExecution() { if (this._instance) this._instance.stopExecution(); }
-      cancelExecution() { if (this._instance) this._instance.cancelExecution(); }
-      reset(opts) { return this._instance ? this._instance.reset(opts) : undefined; }
-      resetLab(opts) { return this._instance ? this._instance.resetLab(opts) : undefined; }
-      exportWorkspace(opts) { return this._instance ? this._instance.exportWorkspace(opts) : null; }
-      importWorkspace(snap) { return this._instance ? this._instance.importWorkspace(snap) : false; }
-      exportProjectZip(opts) { return this._instance ? this._instance.exportProjectZip(opts) : null; }
-      importProjectZip(bytes, opts) { return this._instance ? this._instance.importProjectZip(bytes, opts) : false; }
-      exportZip(opts) { return this._instance ? this._instance.exportZip(opts) : null; }
-      importZip(bytes, opts) { return this._instance ? this._instance.importZip(bytes, opts) : 0; }
-      searchWorkspace(opts) { return this._instance ? this._instance.searchWorkspace(opts) : null; }
-      replaceInWorkspace(opts) { return this._instance ? this._instance.replaceInWorkspace(opts) : null; }
-      getGitStatus() { return this._instance ? this._instance.getGitStatus() : []; }
-      stageGitFile(p) { return this._instance ? this._instance.stageGitFile(p) : false; }
-      unstageGitFile(p) { return this._instance ? this._instance.unstageGitFile(p) : false; }
-      stageAllGitFiles() { return this._instance ? this._instance.stageAllGitFiles() : false; }
-      unstageAllGitFiles() { return this._instance ? this._instance.unstageAllGitFiles() : false; }
-      discardGitFile(p) { return this._instance ? this._instance.discardGitFile(p) : false; }
-      commitGitChanges(msg) { return this._instance ? this._instance.commitGitChanges(msg) : null; }
-      listGitBranches() { return this._instance ? this._instance.listGitBranches() : []; }
-      createGitBranch(name, checkout) { return this._instance ? this._instance.createGitBranch(name, checkout) : false; }
-      checkoutGitBranch(name) { return this._instance ? this._instance.checkoutGitBranch(name) : false; }
-      getGitLog(limit) { return this._instance ? this._instance.getGitLog(limit) : []; }
-      openScmDiff(p, opts) { return this._instance ? this._instance.openScmDiff(p, opts) : false; }
-      closeScmDiff() { return this._instance ? this._instance.closeScmDiff() : false; }
-      getDiagnostics() { return this._instance ? this._instance.getDiagnostics() : []; }
-      goToNextProblem(rev) { return this._instance ? this._instance.goToNextProblem(rev) : false; }
-      openSearchView(opts) { if (this._instance) this._instance.openSearchView(opts); }
-      openScmView() { if (this._instance) this._instance.openScmView(); }
-      openProblemsPanel() { if (this._instance) this._instance.openProblemsPanel(); }
-      showSearchModal(q) { if (this._instance) this._instance.showSearchModal(q); }
-      showScmModal() { if (this._instance) this._instance.showScmModal(); }
-      showProblemsModal() { if (this._instance) this._instance.showProblemsModal(); }
-      setSidebarVisible(vis) { if (this._instance) this._instance.setSidebarVisible(vis); }
-      toggleSidebar() { if (this._instance) this._instance.toggleSidebar(); }
-      setSidebarView(viewId, opts) { if (this._instance) this._instance.setSidebarView(viewId, opts); }
-      setPanelVisible(vis) { if (this._instance) this._instance.setPanelVisible(vis); }
-      togglePanel() { if (this._instance) this._instance.togglePanel(); }
-      toggleDrawer() { if (this._instance) this._instance.toggleDrawer(); }
-      setPanelMaximized(max) { if (this._instance) this._instance.setPanelMaximized(max); }
-      toggleTerminal() { if (this._instance) this._instance.toggleTerminal(); }
-      listTerminalSessions() { return this._instance ? this._instance.listTerminalSessions() : []; }
-      createTerminalSession(name) { return this._instance ? this._instance.createTerminalSession(name) : null; }
-      splitActiveTerminalSession() { return this._instance ? this._instance.splitActiveTerminalSession() : null; }
-      switchTerminalSession(id) { return this._instance ? this._instance.switchTerminalSession(id) : false; }
-      closeTerminalSession(id) { return this._instance ? this._instance.closeTerminalSession(id) : false; }
-      killActiveTerminalSession() { return this._instance ? this._instance.killActiveTerminalSession() : false; }
-      saveActiveFile(opts) { return this._instance ? this._instance.saveActiveFile(opts) : Promise.resolve(false); }
-      saveFile(path) { return this._instance ? this._instance.saveFile(path) : false; }
-      saveAllFiles() { return this._instance ? this._instance.saveAllFiles() : false; }
-      saveWorkspace() { return this._instance ? this._instance.saveWorkspace() : Promise.resolve(false); }
-      openBlankWorkspace(opts) { return this._instance ? this._instance.openBlankWorkspace(opts) : Promise.resolve(null); }
-      newBlankWorkspace(title) { return this._instance ? this._instance.newBlankWorkspace(title) : null; }
-      switchWorkspace(id, opts) { return this._instance ? this._instance.switchWorkspace(id, opts) : Promise.resolve(false); }
-      openWelcomeTab() { if (this._instance) this._instance.openWelcomeTab(); }
-      closeWelcomeTab() { if (this._instance) this._instance.closeWelcomeTab(); }
-      openSettings(opts) { if (this._instance) this._instance.openSettings(opts); }
-      closeSettings() { if (this._instance) this._instance.closeSettings(); }
-      openWorkspaceSettingsJson() { if (this._instance) this._instance.openWorkspaceSettingsJson(); }
-      toggleZenMode() { return this._instance ? this._instance.toggleZenMode() : false; }
-      importDroppedFiles(fileList, targetFolder = '') { return this._instance ? this._instance.importDroppedFiles(fileList, targetFolder) : Promise.resolve([]); }
-      runSql(mode, payload) { return this._instance ? this._instance.runSql(mode, payload) : Promise.resolve(null); }
-      setSqlSchema(schema) { if (this._instance) this._instance.setSqlSchema(schema); return this; }
-      setSqlDialect(dialect) { if (this._instance) this._instance.setSqlDialect(dialect); return this; }
-      runTask(idOrLabel) { return this._instance ? this._instance.runTask(idOrLabel) : Promise.resolve(null); }
-      registerPlugin(manifest) { return this._instance ? this._instance.registerPlugin(manifest) : { dispose() {} }; }
-      on(ev, fn) { return this._instance ? this._instance.on(ev, fn) : () => {}; }
-      off(ev, fn) { if (this._instance) this._instance.off(ev, fn); }
-      use(plugin, opts) { if (this._instance) this._instance.use(plugin, opts); return this; }
+      get vfs() {
+        return this._instance ? this._instance.vfs : null;
+      }
+      get shell() {
+        return this._instance ? this._instance.shell : null;
+      }
+      getFiles() {
+        return this._instance ? this._instance.getFiles() : {};
+      }
+      setFiles(filesMap, opts) {
+        return this._instance ? this._instance.setFiles(filesMap, opts) : undefined;
+      }
+      getFile(path) {
+        return this._instance ? this._instance.getFile(path) : null;
+      }
+      setFile(path, content, opts) {
+        return this._instance ? this._instance.setFile(path, content, opts) : undefined;
+      }
+      createFile(path, content) {
+        return this._instance ? this._instance.createFile(path, content) : null;
+      }
+      deleteFile(path, opts) {
+        return this._instance ? this._instance.deleteFile(path, opts) : false;
+      }
+      renameFile(oldPath, newPath) {
+        return this._instance ? this._instance.renameFile(oldPath, newPath) : false;
+      }
+      createFolder(path) {
+        return this._instance ? this._instance.createFolder(path) : false;
+      }
+      deleteFolder(path, opts) {
+        return this._instance ? this._instance.deleteFolder(path, opts) : false;
+      }
+      renameFolder(oldPath, newPath) {
+        return this._instance ? this._instance.renameFolder(oldPath, newPath) : false;
+      }
+      moveFile(oldPath, newPath) {
+        return this._instance ? this._instance.moveFile(oldPath, newPath) : false;
+      }
+      movePath(sourcePath, targetFolder) {
+        return this._instance ? this._instance.movePath(sourcePath, targetFolder) : false;
+      }
+      startInlineCreate(type, folderPrefix) {
+        if (this._instance) this._instance.startInlineCreate(type, folderPrefix);
+      }
+      startInlineRename(typeOrPath, maybeTarget) {
+        if (this._instance) this._instance.startInlineRename(typeOrPath, maybeTarget);
+      }
+      promptNewFile(folderPrefix) {
+        if (this._instance) this._instance.promptNewFile(folderPrefix);
+      }
+      promptNewFolder(folderPrefix) {
+        if (this._instance) this._instance.promptNewFolder(folderPrefix);
+      }
+      openFile(path, sym) {
+        if (this._instance) this._instance.openFile(path, sym);
+      }
+      closeTab(path) {
+        if (this._instance) this._instance.closeTab(path);
+      }
+      getOpenTabs() {
+        return this._instance ? this._instance.getOpenTabs() : [];
+      }
+      setTheme(theme) {
+        return this._instance ? this._instance.setTheme(theme) : undefined;
+      }
+      getTheme() {
+        return this._instance ? this._instance.getTheme() : 'auto';
+      }
+      setLanguage(lang) {
+        if (this._instance) this._instance.setLanguage(lang);
+      }
+      setMode(mode) {
+        if (this._instance) this._instance.setMode(mode);
+      }
+      switchDrawerTab(tab) {
+        if (this._instance) this._instance.switchDrawerTab(tab);
+      }
+      toggleWebPreview() {
+        if (this._instance) this._instance.toggleWebPreview();
+      }
+      openCommandPalette(mode) {
+        if (this._instance) this._instance.openCommandPalette(mode);
+      }
+      closeCommandPalette() {
+        if (this._instance) this._instance.closeCommandPalette();
+      }
+      showDiffModal(file, target) {
+        if (this._instance) this._instance.showDiffModal(file, target);
+      }
+      openCloneDialog(opts) {
+        if (this._instance) this._instance.openCloneDialog(opts);
+      }
+      showCloneRepoModal(opts) {
+        if (this._instance) this._instance.showCloneRepoModal(opts);
+      }
+      cancelClone() {
+        return this._instance ? this._instance.cancelClone() : false;
+      }
+      cloneRepo(repoInput, opts) {
+        return this._instance
+          ? this._instance.cloneRepo(repoInput, opts)
+          : Promise.reject(new Error('Workbench not mounted'));
+      }
+      runCode() {
+        return this._instance ? this._instance.runCode() : Promise.resolve();
+      }
+      runProject() {
+        return this._instance ? this._instance.runProject() : Promise.resolve();
+      }
+      runEntry() {
+        return this._instance ? this._instance.runEntry() : Promise.resolve();
+      }
+      runActiveFile() {
+        return this._instance ? this._instance.runActiveFile() : Promise.resolve();
+      }
+      runSelectedCode() {
+        return this._instance ? this._instance.runSelectedCode() : Promise.resolve(null);
+      }
+      runDemo() {
+        return this._instance ? this._instance.runDemo() : Promise.resolve();
+      }
+      runTests(filter) {
+        return this._instance ? this._instance.runTests(filter) : Promise.resolve();
+      }
+      formatActiveDocument() {
+        return this._instance ? this._instance.formatActiveDocument() : Promise.resolve();
+      }
+      shareSnapshot() {
+        return this._instance ? this._instance.shareSnapshot() : Promise.resolve();
+      }
+      previewApp() {
+        return this._instance ? this._instance.previewApp() : Promise.resolve(null);
+      }
+      stopExecution() {
+        if (this._instance) this._instance.stopExecution();
+      }
+      cancelExecution() {
+        if (this._instance) this._instance.cancelExecution();
+      }
+      reset(opts) {
+        return this._instance ? this._instance.reset(opts) : undefined;
+      }
+      resetLab(opts) {
+        return this._instance ? this._instance.resetLab(opts) : undefined;
+      }
+      exportWorkspace(opts) {
+        return this._instance ? this._instance.exportWorkspace(opts) : null;
+      }
+      importWorkspace(snap) {
+        return this._instance ? this._instance.importWorkspace(snap) : false;
+      }
+      exportProjectZip(opts) {
+        return this._instance ? this._instance.exportProjectZip(opts) : null;
+      }
+      importProjectZip(bytes, opts) {
+        return this._instance ? this._instance.importProjectZip(bytes, opts) : false;
+      }
+      exportZip(opts) {
+        return this._instance ? this._instance.exportZip(opts) : null;
+      }
+      importZip(bytes, opts) {
+        return this._instance ? this._instance.importZip(bytes, opts) : 0;
+      }
+      searchWorkspace(opts) {
+        return this._instance ? this._instance.searchWorkspace(opts) : null;
+      }
+      replaceInWorkspace(opts) {
+        return this._instance ? this._instance.replaceInWorkspace(opts) : null;
+      }
+      getGitStatus() {
+        return this._instance ? this._instance.getGitStatus() : [];
+      }
+      stageGitFile(p) {
+        return this._instance ? this._instance.stageGitFile(p) : false;
+      }
+      unstageGitFile(p) {
+        return this._instance ? this._instance.unstageGitFile(p) : false;
+      }
+      stageAllGitFiles() {
+        return this._instance ? this._instance.stageAllGitFiles() : false;
+      }
+      unstageAllGitFiles() {
+        return this._instance ? this._instance.unstageAllGitFiles() : false;
+      }
+      discardGitFile(p) {
+        return this._instance ? this._instance.discardGitFile(p) : false;
+      }
+      commitGitChanges(msg) {
+        return this._instance ? this._instance.commitGitChanges(msg) : null;
+      }
+      listGitBranches() {
+        return this._instance ? this._instance.listGitBranches() : [];
+      }
+      createGitBranch(name, checkout) {
+        return this._instance ? this._instance.createGitBranch(name, checkout) : false;
+      }
+      checkoutGitBranch(name) {
+        return this._instance ? this._instance.checkoutGitBranch(name) : false;
+      }
+      getGitLog(limit) {
+        return this._instance ? this._instance.getGitLog(limit) : [];
+      }
+      openScmDiff(p, opts) {
+        return this._instance ? this._instance.openScmDiff(p, opts) : false;
+      }
+      closeScmDiff() {
+        return this._instance ? this._instance.closeScmDiff() : false;
+      }
+      getDiagnostics() {
+        return this._instance ? this._instance.getDiagnostics() : [];
+      }
+      goToNextProblem(rev) {
+        return this._instance ? this._instance.goToNextProblem(rev) : false;
+      }
+      openSearchView(opts) {
+        if (this._instance) this._instance.openSearchView(opts);
+      }
+      openScmView() {
+        if (this._instance) this._instance.openScmView();
+      }
+      openProblemsPanel() {
+        if (this._instance) this._instance.openProblemsPanel();
+      }
+      showSearchModal(q) {
+        if (this._instance) this._instance.showSearchModal(q);
+      }
+      showScmModal() {
+        if (this._instance) this._instance.showScmModal();
+      }
+      showProblemsModal() {
+        if (this._instance) this._instance.showProblemsModal();
+      }
+      setSidebarVisible(vis) {
+        if (this._instance) this._instance.setSidebarVisible(vis);
+      }
+      toggleSidebar() {
+        if (this._instance) this._instance.toggleSidebar();
+      }
+      setSidebarView(viewId, opts) {
+        if (this._instance) this._instance.setSidebarView(viewId, opts);
+      }
+      setPanelVisible(vis) {
+        if (this._instance) this._instance.setPanelVisible(vis);
+      }
+      togglePanel() {
+        if (this._instance) this._instance.togglePanel();
+      }
+      toggleDrawer() {
+        if (this._instance) this._instance.toggleDrawer();
+      }
+      setPanelMaximized(max) {
+        if (this._instance) this._instance.setPanelMaximized(max);
+      }
+      toggleTerminal() {
+        if (this._instance) this._instance.toggleTerminal();
+      }
+      listTerminalSessions() {
+        return this._instance ? this._instance.listTerminalSessions() : [];
+      }
+      createTerminalSession(name) {
+        return this._instance ? this._instance.createTerminalSession(name) : null;
+      }
+      splitActiveTerminalSession() {
+        return this._instance ? this._instance.splitActiveTerminalSession() : null;
+      }
+      switchTerminalSession(id) {
+        return this._instance ? this._instance.switchTerminalSession(id) : false;
+      }
+      closeTerminalSession(id) {
+        return this._instance ? this._instance.closeTerminalSession(id) : false;
+      }
+      killActiveTerminalSession() {
+        return this._instance ? this._instance.killActiveTerminalSession() : false;
+      }
+      saveActiveFile(opts) {
+        return this._instance ? this._instance.saveActiveFile(opts) : Promise.resolve(false);
+      }
+      saveFile(path) {
+        return this._instance ? this._instance.saveFile(path) : false;
+      }
+      saveAllFiles() {
+        return this._instance ? this._instance.saveAllFiles() : false;
+      }
+      saveWorkspace() {
+        return this._instance ? this._instance.saveWorkspace() : Promise.resolve(false);
+      }
+      openBlankWorkspace(opts) {
+        return this._instance ? this._instance.openBlankWorkspace(opts) : Promise.resolve(null);
+      }
+      newBlankWorkspace(title) {
+        return this._instance ? this._instance.newBlankWorkspace(title) : null;
+      }
+      switchWorkspace(id, opts) {
+        return this._instance ? this._instance.switchWorkspace(id, opts) : Promise.resolve(false);
+      }
+      openWelcomeTab() {
+        if (this._instance) this._instance.openWelcomeTab();
+      }
+      closeWelcomeTab() {
+        if (this._instance) this._instance.closeWelcomeTab();
+      }
+      openSettings(opts) {
+        if (this._instance) this._instance.openSettings(opts);
+      }
+      closeSettings() {
+        if (this._instance) this._instance.closeSettings();
+      }
+      openWorkspaceSettingsJson() {
+        if (this._instance) this._instance.openWorkspaceSettingsJson();
+      }
+      toggleZenMode() {
+        return this._instance ? this._instance.toggleZenMode() : false;
+      }
+      importDroppedFiles(fileList, targetFolder = '') {
+        return this._instance
+          ? this._instance.importDroppedFiles(fileList, targetFolder)
+          : Promise.resolve([]);
+      }
+      runSql(mode, payload) {
+        return this._instance ? this._instance.runSql(mode, payload) : Promise.resolve(null);
+      }
+      setSqlSchema(schema) {
+        if (this._instance) this._instance.setSqlSchema(schema);
+        return this;
+      }
+      setSqlDialect(dialect) {
+        if (this._instance) this._instance.setSqlDialect(dialect);
+        return this;
+      }
+      runTask(idOrLabel) {
+        return this._instance ? this._instance.runTask(idOrLabel) : Promise.resolve(null);
+      }
+      registerPlugin(manifest) {
+        return this._instance ? this._instance.registerPlugin(manifest) : { dispose() {} };
+      }
+      on(ev, fn) {
+        return this._instance ? this._instance.on(ev, fn) : () => {};
+      }
+      off(ev, fn) {
+        if (this._instance) this._instance.off(ev, fn);
+      }
+      use(plugin, opts) {
+        if (this._instance) this._instance.use(plugin, opts);
+        return this;
+      }
 
       disconnectedCallback() {
         if (this._instance) {
@@ -22235,7 +26507,13 @@ int main() {
     CodeLabError,
     isCodeLabError,
     createLogger,
-    Logger: _sharedLoggerMod || { LOG_PREFIX, CodeLabError, isCodeLabError, createLogger, DEFAULT_LOGGER },
+    Logger: _sharedLoggerMod || {
+      LOG_PREFIX,
+      CodeLabError,
+      isCodeLabError,
+      createLogger,
+      DEFAULT_LOGGER
+    },
     html,
     raw,
     isSafeHtml,
@@ -22264,7 +26542,9 @@ int main() {
     normalizeSearchPath: root.CodeLabSearch ? root.CodeLabSearch.normalizeSearchPath : null,
     diagnostics: root.CodeLabDiagnostics || null,
     DiagnosticsStore: root.CodeLabDiagnostics ? root.CodeLabDiagnostics.DiagnosticsStore : null,
-    createDiagnosticsStore: root.CodeLabDiagnostics ? root.CodeLabDiagnostics.createDiagnosticsStore : null,
+    createDiagnosticsStore: root.CodeLabDiagnostics
+      ? root.CodeLabDiagnostics.createDiagnosticsStore
+      : null,
     scm: root.CodeLabScm || null,
     createGitState: root.CodeLabScm ? root.CodeLabScm.createGitState : null,
     computeGitStatus: root.CodeLabScm ? root.CodeLabScm.computeGitStatus : null,
@@ -22312,17 +26592,24 @@ int main() {
 })(typeof window !== 'undefined' ? window : globalThis);
 
 // ── TypeScript module surface (stripped from browser bundles) ──────────────
-const _hostWorkbench: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabWorkbench : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLabWorkbench : undefined)
-  || (typeof module !== 'undefined' && module.exports && (module.exports.CodeLabWorkbench || module.exports) ? (module.exports.CodeLabWorkbench || module.exports) : undefined);
+const _hostWorkbench: any =
+  (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabWorkbench : undefined) ||
+  (typeof window !== 'undefined' ? (window as any).CodeLabWorkbench : undefined) ||
+  (typeof module !== 'undefined' &&
+  module.exports &&
+  (module.exports.CodeLabWorkbench || module.exports)
+    ? module.exports.CodeLabWorkbench || module.exports
+    : undefined);
 
-const _hostElement: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabElement : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLabElement : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports.CodeLabElement : undefined);
+const _hostElement: any =
+  (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabElement : undefined) ||
+  (typeof window !== 'undefined' ? (window as any).CodeLabElement : undefined) ||
+  (typeof module !== 'undefined' && module.exports ? module.exports.CodeLabElement : undefined);
 
-const _hostSDK: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLab : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLab : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
+const _hostSDK: any =
+  (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLab : undefined) ||
+  (typeof window !== 'undefined' ? (window as any).CodeLab : undefined) ||
+  (typeof module !== 'undefined' && module.exports ? module.exports : {});
 
 export const CodeLabWorkbench: any = _hostWorkbench;
 export const Workbench: any = _hostWorkbench;

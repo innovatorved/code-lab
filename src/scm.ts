@@ -363,7 +363,9 @@ function cleanFileMap(
   for (const [k, v] of Object.entries(rawFiles)) {
     const rel = normalizeScmRelPath(k, repoRoot);
     if (!rel || isIgnoredScmPath(rel)) continue;
-    const isTracked = Boolean(trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel));
+    const isTracked = Boolean(
+      trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel)
+    );
     if (!isTracked && gitignoreRules && isIgnoredScmPath(rel, gitignoreRules)) {
       continue;
     }
@@ -374,8 +376,7 @@ function cleanFileMap(
 
 export function isUnbornGitHead(gitState: GitState | null | undefined): boolean {
   return (
-    (!Array.isArray(gitState?.commits) || gitState.commits.length === 0) &&
-    !gitState?.headCommit
+    (!Array.isArray(gitState?.commits) || gitState.commits.length === 0) && !gitState?.headCommit
   );
 }
 
@@ -388,7 +389,8 @@ export function isEffectiveStagedChange(
   if (!relPath || isIgnoredScmPath(relPath)) return false;
   const repoRoot = gitState?.repoRoot || '/workspace';
   const headFiles =
-    resolvedHeadFiles ?? cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
+    resolvedHeadFiles ??
+    cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
   const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
@@ -426,7 +428,8 @@ function pruneStagedMapInPlace(
 ): void {
   const repoRoot = gitState?.repoRoot || '/workspace';
   const headFiles =
-    resolvedHeadFiles ?? cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
+    resolvedHeadFiles ??
+    cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
   for (const [rawK, rawV] of Array.from(map.entries())) {
     const rel = normalizeScmRelPath(rawK, repoRoot);
     if (rel !== rawK) {
@@ -480,7 +483,7 @@ export function syncGitHead(
 ): Record<string, string> {
   const repoRoot = gitState.repoRoot || '/workspace';
   const source =
-    nextHead !== undefined ? nextHead : (gitState.headFiles || gitState.headSnapshot || {});
+    nextHead !== undefined ? nextHead : gitState.headFiles || gitState.headSnapshot || {};
   const synced = cleanFileMap(source, repoRoot);
   gitState.headFiles = synced;
   gitState.headSnapshot = synced;
@@ -994,10 +997,7 @@ export function computeGitStatus(
   }
 
   for (const filePath of Object.keys(headFiles)) {
-    if (
-      !Object.prototype.hasOwnProperty.call(vfsFiles, filePath) &&
-      !currentStaged.has(filePath)
-    ) {
+    if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath) && !currentStaged.has(filePath)) {
       deleted.push({
         path: filePath,
         status: 'deleted',
@@ -1011,10 +1011,7 @@ export function computeGitStatus(
   const deletedPaths = new Set(deleted.map((d) => d.path));
   const stagedIndexByPath = new Map<string, string>();
   for (const s of staged) {
-    stagedIndexByPath.set(
-      s.path,
-      s.status === 'added' ? 'A' : s.status === 'deleted' ? 'D' : 'M'
-    );
+    stagedIndexByPath.set(s.path, s.status === 'added' ? 'A' : s.status === 'deleted' ? 'D' : 'M');
   }
 
   const unstaged: GitFileStatus[] = [...modified, ...deleted];
@@ -1054,10 +1051,7 @@ export function computeGitStatus(
   ];
 
   const isClean =
-    untracked.length === 0 &&
-    modified.length === 0 &&
-    deleted.length === 0 &&
-    staged.length === 0;
+    untracked.length === 0 && modified.length === 0 && deleted.length === 0 && staged.length === 0;
 
   return {
     branch: state.branch || 'main',
@@ -1245,11 +1239,7 @@ function writeVfsFileSafe(
   shell?._emitVfsMutation?.('change', absPath);
 }
 
-function deleteVfsFileSafe(
-  vfs: GitVfsLike | null,
-  absPath: string,
-  shell?: GitShellLike
-): void {
+function deleteVfsFileSafe(vfs: GitVfsLike | null, absPath: string, shell?: GitShellLike): void {
   if (!vfs) return;
   if (typeof vfs.rmSync === 'function') {
     vfs.rmSync(absPath, { force: true });
@@ -1321,7 +1311,9 @@ export function discardChanges(
     return true;
   }
 
-  const existsInVfs = Boolean(vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath));
+  const existsInVfs = Boolean(
+    vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath)
+  );
   const existsInMapVfs = Boolean(vfs && vfs.files instanceof Map && vfs.files.has(absPath));
   const existsInWs = Boolean(
     workspaceFiles && Object.prototype.hasOwnProperty.call(workspaceFiles, relPath)
@@ -1599,7 +1591,11 @@ export function checkoutBranch(
   }
 
   if (!hasBranch && !(gs.branchHeads && gs.branchHeads[trimmed])) {
-    return { ok: false, created: false, error: `pathspec '${trimmed}' did not match any file(s) known to git` };
+    return {
+      ok: false,
+      created: false,
+      error: `pathspec '${trimmed}' did not match any file(s) known to git`
+    };
   }
 
   const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
@@ -1905,9 +1901,16 @@ export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
   workspaceFiles?: Record<string, string>
-): { ok: boolean; fastForward: boolean; conflicts: string[]; commitHash?: string; message: string } {
+): {
+  ok: boolean;
+  fastForward: boolean;
+  conflicts: string[];
+  commitHash?: string;
+  message: string;
+} {
   const gs = shell.gitState ?? null;
-  if (!gs) return { ok: false, fastForward: false, conflicts: [], message: 'fatal: not a git repository' };
+  if (!gs)
+    return { ok: false, fastForward: false, conflicts: [], message: 'fatal: not a git repository' };
   const srcName = sourceBranch.trim();
   const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
   const vfs = shell.vfs ?? null;
@@ -1946,7 +1949,10 @@ export function mergeBranch(
       writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
       if (workspaceFiles) workspaceFiles[rel] = text;
     }
-    gs.commits = srcTip.commits.map((c) => ({ ...c, ...(c.files ? { files: { ...c.files } } : {}) }));
+    gs.commits = srcTip.commits.map((c) => ({
+      ...c,
+      ...(c.files ? { files: { ...c.files } } : {})
+    }));
     gs.headCommit = srcTip.headCommit;
     syncGitHead(gs, nextHead);
     saveBranchTip(gs, gs.branch);
@@ -2157,12 +2163,13 @@ export function blameFile(
     content
   }));
 
-  const output = entries
-    .map((e) => {
-      const dateIso = new Date(e.timestamp).toISOString().slice(0, 10);
-      return `${e.hash.slice(0, 7)} (${e.author.padEnd(18).slice(0, 18)} ${dateIso} ${String(e.lineNumber).padStart(3)}) ${e.content}`;
-    })
-    .join('\n') + (entries.length > 0 ? '\n' : '');
+  const output =
+    entries
+      .map((e) => {
+        const dateIso = new Date(e.timestamp).toISOString().slice(0, 10);
+        return `${e.hash.slice(0, 7)} (${e.author.padEnd(18).slice(0, 18)} ${dateIso} ${String(e.lineNumber).padStart(3)}) ${e.content}`;
+      })
+      .join('\n') + (entries.length > 0 ? '\n' : '');
 
   return { ok: true, entries, output };
 }
@@ -2366,7 +2373,8 @@ export async function hydrateFromIsoGitRepo(
   if (!vfs || !vfs.existsSync?.(headPath)) return null;
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
-    const currentBranch = (await isoCurrentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
+    const currentBranch =
+      (await isoCurrentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
     const branches = await isoListBranches({ fs: fsAdapter, dir });
     const logEntries = await isoLog({ fs: fsAdapter, dir, depth: 50 }).catch(() => []);
     const commits: GitCommitRecord[] = [];

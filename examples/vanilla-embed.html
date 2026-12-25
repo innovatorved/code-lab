@@ -4,9 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CodeLab — Vanilla HTML Embed</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab.css"
+    />
     <style>
-      html, body, #ide { margin: 0; padding: 0; width: 100%; height: 100vh; }
+      html,
+      body,
+      #ide {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100vh;
+      }
     </style>
   </head>
   <body>
@@ -39,7 +49,8 @@
             'console.log(`Listening on http://127.0.0.1:${server.port}/`);',
             ''
           ].join('\n'),
-          'README.md': '# Vanilla Embed\n\nRun `bun run server.ts` in the terminal (press `Ctrl+C` to stop), or open a second terminal tab (`+`) to run `curl http://localhost:3000/hello`.\n'
+          'README.md':
+            '# Vanilla Embed\n\nRun `bun run server.ts` in the terminal (press `Ctrl+C` to stop), or open a second terminal tab (`+`) to run `curl http://localhost:3000/hello`.\n'
         }
       });
     </script>

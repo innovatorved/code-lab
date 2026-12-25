@@ -1,9 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
-  HAPPY_PATH_FILES,
-  buildLargeRepoFiles,
-  installGitHubMock
-} from './helpers/github-mock';
+import { HAPPY_PATH_FILES, buildLargeRepoFiles, installGitHubMock } from './helpers/github-mock';
 import {
   attachZeroErrorTracker,
   clickMenuItem,
@@ -135,7 +131,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
 
     if (!dismissedNative) {
       const cancelModalBtn = page
-        .locator(':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")')
+        .locator(
+          ':is(#cl-modal-slot, [role="dialog"], [role="alertdialog"]) button:has-text("Cancel")'
+        )
         .first();
       await cancelModalBtn.waitFor({ state: 'visible', timeout: 300 }).catch(() => {});
       if (await cancelModalBtn.isVisible().catch(() => false)) {
@@ -143,9 +141,7 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
       }
     }
 
-    expect((await getPublicWorkbenchFiles(page))['orphan.js']).toBe(
-      'console.log("user file");\n'
-    );
+    expect((await getPublicWorkbenchFiles(page))['orphan.js']).toBe('console.log("user file");\n');
 
     // 2. Confirm Reset removes orphan.js from both ide.getFiles() and shell.vfs
     await withAutoAcceptDialog(page, async () => {
@@ -230,7 +226,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     // 1. Open & dismiss via Escape
     await openCloneRepoUi(page);
     const cloneModalOrOverlay = page
-      .locator('#landing-overlay:not(.hidden), [data-cl-modal*="clone"], #cl-modal-slot [role="dialog"]')
+      .locator(
+        '#landing-overlay:not(.hidden), [data-cl-modal*="clone"], #cl-modal-slot [role="dialog"]'
+      )
       .first();
     await expect(cloneModalOrOverlay).toBeVisible();
     await page.keyboard.press('Escape');
@@ -265,7 +263,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
 
     await clickMenuItem(page, 'File', /Clone/i);
     const input = page
-      .locator('#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]')
+      .locator(
+        '#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]'
+      )
       .first();
     await expect(input).toBeVisible();
 
@@ -407,7 +407,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
 
     await clickMenuItem(page, 'File', /Clone/i);
     const input = page
-      .locator('#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]')
+      .locator(
+        '#cl-clone-repo-input, input[placeholder*="github" i], input[placeholder*="owner/repo" i]'
+      )
       .first();
     await expect(input).toBeVisible();
     await input.fill('acme/slow-repo');
@@ -469,12 +471,10 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
 
     await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 10_000 });
     expect((await getPublicWorkbenchFiles(page))['src/utils.ts']).toContain('export function add');
-    expect(
-      mock.requests.some((r) => r.host === 'data.jsdelivr.com' && r.status === 200)
-    ).toBe(true);
-    expect(
-      mock.requests.some((r) => r.host === 'cdn.jsdelivr.net' && r.status === 200)
-    ).toBe(true);
+    expect(mock.requests.some((r) => r.host === 'data.jsdelivr.com' && r.status === 200)).toBe(
+      true
+    );
+    expect(mock.requests.some((r) => r.host === 'cdn.jsdelivr.net' && r.status === 200)).toBe(true);
   });
 
   test('T2-F6-06: Re-cloning acme/edited-repo when saved user edits already exist in storage (forceClone guard) prompts before overwriting', async ({
@@ -575,7 +575,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await expect(searchView).toContainText(/No results|No matches|0 results|0 matches/i);
 
     const replaceAllBtn = searchView
-      .locator('[data-cl-action="search-replace-all"], [data-cl-action="replace-all"], button[title*="Replace All" i]')
+      .locator(
+        '[data-cl-action="search-replace-all"], [data-cl-action="replace-all"], button[title*="Replace All" i]'
+      )
       .first();
     if ((await replaceAllBtn.isVisible()) && (await replaceAllBtn.isEnabled())) {
       await replaceAllBtn.click();
@@ -733,7 +735,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await setActiveEditorText(page, 'const step = 2;\n');
     const scmView = await openScmSidebar(page);
     await scmView
-      .locator('[data-cl-action="scm-stage"], button[title*="Stage" i]:not([title*="Unstage" i]):not([title*="All" i])')
+      .locator(
+        '[data-cl-action="scm-stage"], button[title*="Stage" i]:not([title*="Unstage" i]):not([title*="All" i])'
+      )
       .first()
       .click();
 
@@ -766,14 +770,18 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await expect(scmView).toContainText('old.js');
 
     const stageAllBtn = scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first();
     await stageAllBtn.click();
     await workbenchLocators.scmCommitInput(page).fill('chore: remove old.js');
     await workbenchLocators.scmCommitBtn(page).click();
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length)
+      .poll(
+        async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length
+      )
       .toBe(0);
   });
 
@@ -803,7 +811,10 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await setActiveEditorText(page, '{\n  "version": "2.0.0",\n  "tasks": []\n}\n');
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
   });
 
@@ -813,8 +824,8 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await page.goto('/workbench?labId=t2-f9-02');
     await openOrCreateCodeFile(page, 'broken.py', 'def syntax_err(\n    return 1\n');
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -824,7 +835,10 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await page.evaluate(() => (window as any).__codelabIde.deleteFile('broken.py'));
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
     await expect(drawerBody).not.toContainText('broken.py');
   });
@@ -853,13 +867,13 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     // 2. Live opaque-box UI verification via real file edits on app.py
     await openOrCreateCodeFile(page, 'app.py', 'def err_one(\n    return 1\n');
     await expect
-      .poll(async () =>
-        await page.evaluate(
-          () =>
-            (window as any).__codelabIde
-              .getDiagnostics()
-              .filter((d: any) => d.file === 'app.py').length
-        )
+      .poll(
+        async () =>
+          await page.evaluate(
+            () =>
+              (window as any).__codelabIde.getDiagnostics().filter((d: any) => d.file === 'app.py')
+                .length
+          )
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -867,9 +881,7 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await expect
       .poll(async () => {
         const diags = await page.evaluate(() =>
-          (window as any).__codelabIde
-            .getDiagnostics()
-            .filter((d: any) => d.file === 'app.py')
+          (window as any).__codelabIde.getDiagnostics().filter((d: any) => d.file === 'app.py')
         );
         return diags.map((d: any) => d.line);
       })
@@ -920,8 +932,8 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
       '# 1\n# 2\ndef missing_colon()\n    return 0\n'
     );
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -932,7 +944,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
 
     const drawerBody = await openProblemsPanel(page);
     const problemRow = drawerBody
-      .locator(':is(.codelab-problem-item, [data-cl-problem-file="closed-broken.py"], [data-cl-diag-file="closed-broken.py"])')
+      .locator(
+        ':is(.codelab-problem-item, [data-cl-problem-file="closed-broken.py"], [data-cl-diag-file="closed-broken.py"])'
+      )
       .first();
     await expect(problemRow).toBeVisible();
     await problemRow.click();
@@ -1016,7 +1030,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await runTerminalCommand(page, 'node');
 
     // Send Ctrl+C interrupt
-    const ctrlCBtn = page.locator('#cl-drawer [data-cl-action="interrupt"], #cl-drawer #cl-ctrl-c-btn').first();
+    const ctrlCBtn = page
+      .locator('#cl-drawer [data-cl-action="interrupt"], #cl-drawer #cl-ctrl-c-btn')
+      .first();
     if (await ctrlCBtn.isVisible()) {
       await ctrlCBtn.click();
     } else {

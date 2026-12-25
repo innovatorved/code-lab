@@ -28,7 +28,7 @@ class DOMNode {
   }
 
   get children() {
-    return this.childNodes.filter(n => n.nodeType === 1);
+    return this.childNodes.filter((n) => n.nodeType === 1);
   }
 
   appendChild(child) {
@@ -74,8 +74,12 @@ class DOMTextNode extends DOMNode {
     this.nodeType = 3;
     this.nodeValue = String(text);
   }
-  get textContent() { return this.nodeValue; }
-  set textContent(v) { this.nodeValue = String(v); }
+  get textContent() {
+    return this.nodeValue;
+  }
+  set textContent(v) {
+    this.nodeValue = String(v);
+  }
 }
 
 class DOMCommentNode extends DOMNode {
@@ -122,7 +126,8 @@ function matchesCompound(el, sel) {
     if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
     rem = rem.slice(tagMatch[0].length);
   }
-  const tokenRegex = /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
+  const tokenRegex =
+    /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
   let m;
   let parsedLen = 0;
   while ((m = tokenRegex.exec(rem)) !== null) {
@@ -150,7 +155,10 @@ function matchesCompound(el, sel) {
 
 function matchesSelector(el, selector) {
   if (el.nodeType !== 1) return false;
-  const branches = selector.split(',').map(s => s.trim()).filter(Boolean);
+  const branches = selector
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   for (const branch of branches) {
     const tokens = splitBranch(branch);
     if (!tokens.length) continue;
@@ -214,7 +222,7 @@ class DOMClassList {
   }
   remove(...classes) {
     let list = this._getClasses();
-    list = list.filter(c => !classes.includes(c));
+    list = list.filter((c) => !classes.includes(c));
     this._setClasses(list);
   }
   toggle(cls, force) {
@@ -248,20 +256,41 @@ class DOMElement extends DOMNode {
     this._value = '';
   }
 
-  get id() { return this.getAttribute('id') || ''; }
-  set id(v) { this.setAttribute('id', v); }
+  get id() {
+    return this.getAttribute('id') || '';
+  }
+  set id(v) {
+    this.setAttribute('id', v);
+  }
 
-  get className() { return this.getAttribute('class') || ''; }
-  set className(v) { this.setAttribute('class', v); }
+  get className() {
+    return this.getAttribute('class') || '';
+  }
+  set className(v) {
+    this.setAttribute('class', v);
+  }
 
-  get value() { return this._value; }
-  set value(v) { this._value = String(v); }
+  get value() {
+    return this._value;
+  }
+  set value(v) {
+    this._value = String(v);
+  }
 
-  get disabled() { return this.hasAttribute('disabled'); }
-  set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
+  get disabled() {
+    return this.hasAttribute('disabled');
+  }
+  set disabled(v) {
+    if (v) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
+  }
 
-  get draggable() { return this.getAttribute('draggable') === 'true'; }
-  set draggable(v) { this.setAttribute('draggable', String(v)); }
+  get draggable() {
+    return this.getAttribute('draggable') === 'true';
+  }
+  set draggable(v) {
+    this.setAttribute('draggable', String(v));
+  }
 
   getAttribute(name) {
     return this.attributes.get(name.toLowerCase()) ?? null;
@@ -278,17 +307,28 @@ class DOMElement extends DOMNode {
 
   get dataset() {
     const self = this;
-    return new Proxy({}, {
-      get(_, prop) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        return self.getAttribute(attrName);
-      },
-      set(_, prop, val) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        self.setAttribute(attrName, val);
-        return true;
+    return new Proxy(
+      {},
+      {
+        get(_, prop) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          return self.getAttribute(attrName);
+        },
+        set(_, prop, val) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          self.setAttribute(attrName, val);
+          return true;
+        }
       }
-    });
+    );
   }
 
   get textContent() {
@@ -312,7 +352,9 @@ class DOMElement extends DOMNode {
     parseHTMLTo(html, this, this.ownerDocument);
   }
 
-  matches(sel) { return matchesSelector(this, sel); }
+  matches(sel) {
+    return matchesSelector(this, sel);
+  }
   closest(sel) {
     let cur = this;
     while (cur && cur.nodeType === 1) {
@@ -363,7 +405,10 @@ class DOMElement extends DOMNode {
   removeEventListener(type, fn) {
     const list = this.listeners.get(type);
     if (!list) return;
-    this.listeners.set(type, list.filter(l => l.fn !== fn));
+    this.listeners.set(
+      type,
+      list.filter((l) => l.fn !== fn)
+    );
   }
 
   dispatchEvent(event) {
@@ -414,15 +459,25 @@ class DOMEvent {
     this.detail = opts.detail || null;
     this.dataTransfer = opts.dataTransfer || {
       data: {},
-      setData(k, v) { this.data[k] = String(v); },
-      getData(k) { return this.data[k] || ''; },
+      setData(k, v) {
+        this.data[k] = String(v);
+      },
+      getData(k) {
+        return this.data[k] || '';
+      },
       effectAllowed: 'none',
       dropEffect: 'none'
     };
   }
-  preventDefault() { this.defaultPrevented = true; }
-  stopPropagation() { this._stopped = true; }
-  stopImmediatePropagation() { this._stopped = true; }
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+  stopPropagation() {
+    this._stopped = true;
+  }
+  stopImmediatePropagation() {
+    this._stopped = true;
+  }
 }
 
 function nodeToHTML(node) {
@@ -434,17 +489,56 @@ function nodeToHTML(node) {
   for (const [k, v] of node.attributes) {
     attrs += ` ${k}="${String(v).replace(/"/g, '&quot;')}"`;
   }
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
   if (voidTags.has(tag)) return `<${tag}${attrs}>`;
   return `<${tag}${attrs}>${node.childNodes.map(nodeToHTML).join('')}</${tag}>`;
 }
 
 function parseHTMLTo(html, parent, ownerDoc) {
-  const tagRegex = /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
+  const tagRegex =
+    /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
   let match;
   const stack = [parent];
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-  const svgSelfClosing = new Set(['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
+  const svgSelfClosing = new Set([
+    'path',
+    'circle',
+    'rect',
+    'line',
+    'polyline',
+    'polygon',
+    'ellipse'
+  ]);
 
   while ((match = tagRegex.exec(html)) !== null) {
     const [full, comment, isClosing, tagName, attrStr, isSelfClosingTag, text] = match;
@@ -473,14 +567,22 @@ function parseHTMLTo(html, parent, ownerDoc) {
         let attrMatch;
         while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
           const attrName = attrMatch[1];
-          const attrVal = attrMatch[2] !== undefined ? attrMatch[2] :
-                          attrMatch[3] !== undefined ? attrMatch[3] :
-                          attrMatch[4] !== undefined ? attrMatch[4] : '';
+          const attrVal =
+            attrMatch[2] !== undefined
+              ? attrMatch[2]
+              : attrMatch[3] !== undefined
+                ? attrMatch[3]
+                : attrMatch[4] !== undefined
+                  ? attrMatch[4]
+                  : '';
           el.setAttribute(attrName, attrVal);
         }
       }
       stack[stack.length - 1].appendChild(el);
-      const isVoid = voidTags.has(lowerTag) || isSelfClosingTag === '/' || (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
+      const isVoid =
+        voidTags.has(lowerTag) ||
+        isSelfClosingTag === '/' ||
+        (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
       if (!isVoid) {
         stack.push(el);
       }
@@ -508,10 +610,18 @@ class DOMDocument extends DOMElement {
 const doc = new DOMDocument();
 const localStorageStore = new Map();
 const localStorageMock = {
-  getItem(k) { return localStorageStore.has(k) ? localStorageStore.get(k) : null; },
-  setItem(k, v) { localStorageStore.set(k, String(v)); },
-  removeItem(k) { localStorageStore.delete(k); },
-  clear() { localStorageStore.clear(); }
+  getItem(k) {
+    return localStorageStore.has(k) ? localStorageStore.get(k) : null;
+  },
+  setItem(k, v) {
+    localStorageStore.set(k, String(v));
+  },
+  removeItem(k) {
+    localStorageStore.delete(k);
+  },
+  clear() {
+    localStorageStore.clear();
+  }
 };
 
 globalThis.window = globalThis;
@@ -533,10 +643,14 @@ const mockMonaco = {
       let currentModel = null;
       return {
         layout: () => {},
-        setModel: (m) => { currentModel = m; },
+        setModel: (m) => {
+          currentModel = m;
+        },
         getModel: () => currentModel,
-        setValue: (v) => { if (currentModel) currentModel.setValue(v); },
-        getValue: () => currentModel ? currentModel.getValue() : '',
+        setValue: (v) => {
+          if (currentModel) currentModel.setValue(v);
+        },
+        getValue: () => (currentModel ? currentModel.getValue() : ''),
         dispose: () => {},
         onDidChangeModelContent: () => ({ dispose: () => {} }),
         onDidChangeCursorPosition: () => ({ dispose: () => {} }),
@@ -552,8 +666,12 @@ const mockMonaco = {
         _uri: uriStr,
         isDisposed: false,
         getValue: () => model._value,
-        setValue: (v) => { model._value = v; },
-        dispose: () => { model.isDisposed = true; },
+        setValue: (v) => {
+          model._value = v;
+        },
+        dispose: () => {
+          model.isDisposed = true;
+        },
         uri: uri || { toString: () => uriStr }
       };
       createdMonacoModels.set(uriStr, model);
@@ -624,10 +742,30 @@ function createTestLab(opts = {}) {
   };
 
   const defaultSteps = [
-    { id: 'step-1', title: 'Step 1: Node & Doubly Linked List', targetFile: 'lru.js', symbol: 'TODO (Step 1)' },
-    { id: 'step-2', title: 'Step 2: Get and Put Operations', targetFile: 'lru.js', symbol: 'TODO (Step 2)' },
-    { id: 'step-3', title: 'Step 3: Eviction Policy', targetFile: 'lru.js', symbol: 'TODO (Step 3)' },
-    { id: 'step-4', title: 'Step 4: Concurrency & TTL', targetFile: 'lru.js', symbol: 'TODO (Step 4)' }
+    {
+      id: 'step-1',
+      title: 'Step 1: Node & Doubly Linked List',
+      targetFile: 'lru.js',
+      symbol: 'TODO (Step 1)'
+    },
+    {
+      id: 'step-2',
+      title: 'Step 2: Get and Put Operations',
+      targetFile: 'lru.js',
+      symbol: 'TODO (Step 2)'
+    },
+    {
+      id: 'step-3',
+      title: 'Step 3: Eviction Policy',
+      targetFile: 'lru.js',
+      symbol: 'TODO (Step 3)'
+    },
+    {
+      id: 'step-4',
+      title: 'Step 4: Concurrency & TTL',
+      targetFile: 'lru.js',
+      symbol: 'TODO (Step 4)'
+    }
   ];
 
   const workbench = new CodeLabWorkbench(container, {
@@ -653,403 +791,797 @@ async function runTier1() {
   console.log('\n=== Running Tier 1: Feature Coverage (F1–F8) ===\n');
 
   // ── F1: Decluttered Top Toolbar (R1) ─────────────────────────────────────────
-  await registerTest('tier1', 'T1.F1.1', 'R1: Topbar contains ZERO .codelab-step-pill elements', () => {
-    const { container } = createTestLab();
-    const pillsInTopbar = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
-    assert.equal(pillsInTopbar.length, 0, 'Found step pills inside editor actions; R1 requires zero pills there');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F1.1',
+    'R1: Topbar contains ZERO .codelab-step-pill elements',
+    () => {
+      const { container } = createTestLab();
+      const pillsInTopbar = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
+      assert.equal(
+        pillsInTopbar.length,
+        0,
+        'Found step pills inside editor actions; R1 requires zero pills there'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F1.2', 'R1: Topbar displays Back button when onClose is provided', () => {
-    let closed = false;
-    const { container } = createTestLab({ onClose: () => { closed = true; } });
-    const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
-    assert.ok(backBtn, 'Expected Exit Lab button in editor actions when onClose is configured');
-    backBtn.click();
-    assert.equal(closed, true, 'Clicking Back button must invoke onClose handler');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F1.2',
+    'R1: Topbar displays Back button when onClose is provided',
+    () => {
+      let closed = false;
+      const { container } = createTestLab({
+        onClose: () => {
+          closed = true;
+        }
+      });
+      const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
+      assert.ok(backBtn, 'Expected Exit Lab button in editor actions when onClose is configured');
+      backBtn.click();
+      assert.equal(closed, true, 'Clicking Back button must invoke onClose handler');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F1.3', 'R1: Topbar contains Lab Title, Mode switcher, and Language selector', () => {
-    const { container } = createTestLab();
-    const brand = container.querySelector('#cl-app-menu-btn');
-    const modeSwitch = container.querySelector('#cl-editor-actions .codelab-mode-switch');
-    const langSwitch = container.querySelector('#cl-editor-actions .codelab-lang-switch');
-    assert.ok(brand, 'App menu button must carry the lab title');
-    assert.ok(modeSwitch, 'Editor actions must render mode switcher');
-    assert.ok(langSwitch, 'Editor actions must render language switcher');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F1.3',
+    'R1: Topbar contains Lab Title, Mode switcher, and Language selector',
+    () => {
+      const { container } = createTestLab();
+      const brand = container.querySelector('#cl-app-menu-btn');
+      const modeSwitch = container.querySelector('#cl-editor-actions .codelab-mode-switch');
+      const langSwitch = container.querySelector('#cl-editor-actions .codelab-lang-switch');
+      assert.ok(brand, 'App menu button must carry the lab title');
+      assert.ok(modeSwitch, 'Editor actions must render mode switcher');
+      assert.ok(langSwitch, 'Editor actions must render language switcher');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F1.4', 'R1: Primary execution button reflects Verify Step in guided mode and Run Tests in sandbox', () => {
-    const { container, workbench } = createTestLab({ mode: 'guided' });
-    const guidedBtn = container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
-                     container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
-    assert.ok(guidedBtn, 'Editor actions must have primary Verify Step action in guided mode');
+  await registerTest(
+    'tier1',
+    'T1.F1.4',
+    'R1: Primary execution button reflects Verify Step in guided mode and Run Tests in sandbox',
+    () => {
+      const { container, workbench } = createTestLab({ mode: 'guided' });
+      const guidedBtn =
+        container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
+        container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
+      assert.ok(guidedBtn, 'Editor actions must have primary Verify Step action in guided mode');
 
-    workbench.setMode('sandbox');
-    const sandboxBtn = container.querySelector('#cl-editor-actions [data-cl-action="run-tests"]') ||
-                      container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
-    assert.ok(sandboxBtn, 'Editor actions must have primary Run Tests action in sandbox mode');
-  });
+      workbench.setMode('sandbox');
+      const sandboxBtn =
+        container.querySelector('#cl-editor-actions [data-cl-action="run-tests"]') ||
+        container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
+      assert.ok(sandboxBtn, 'Editor actions must have primary Run Tests action in sandbox mode');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F1.5', 'R1: Secondary actions (Reset, Solution) are absent from primary topbar', () => {
-    const { container } = createTestLab();
-    const resetInTopbar = container.querySelectorAll('#cl-editor-actions [data-cl-action="reset-lab"]');
-    const solutionInTopbar = container.querySelectorAll('#cl-editor-actions [data-cl-action="show-diff"]');
-    assert.equal(resetInTopbar.length, 0, 'Reset button must not be rendered in primary topbar');
-    assert.equal(solutionInTopbar.length, 0, 'Solution button must not be rendered in primary topbar');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F1.5',
+    'R1: Secondary actions (Reset, Solution) are absent from primary topbar',
+    () => {
+      const { container } = createTestLab();
+      const resetInTopbar = container.querySelectorAll(
+        '#cl-editor-actions [data-cl-action="reset-lab"]'
+      );
+      const solutionInTopbar = container.querySelectorAll(
+        '#cl-editor-actions [data-cl-action="show-diff"]'
+      );
+      assert.equal(resetInTopbar.length, 0, 'Reset button must not be rendered in primary topbar');
+      assert.equal(
+        solutionInTopbar.length,
+        0,
+        'Solution button must not be rendered in primary topbar'
+      );
+    }
+  );
 
   // ── F2: Guided Stepper in Guide Pane (R1) ─────────────────────────────────────
-  await registerTest('tier1', 'T1.F2.1', 'R1: Step progress stepper renders inside .codelab-guide pane', () => {
-    const { container } = createTestLab();
-    const stepperInGuide = container.querySelector('.codelab-guide #cl-step-pills, .codelab-guide .codelab-guide__stepper');
-    assert.ok(stepperInGuide, 'Step stepper host must be inside .codelab-guide');
-    const pills = container.querySelectorAll('.codelab-guide .codelab-step-pill');
-    assert.equal(pills.length, 4, 'Expected 4 step pills inside .codelab-guide');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F2.1',
+    'R1: Step progress stepper renders inside .codelab-guide pane',
+    () => {
+      const { container } = createTestLab();
+      const stepperInGuide = container.querySelector(
+        '.codelab-guide #cl-step-pills, .codelab-guide .codelab-guide__stepper'
+      );
+      assert.ok(stepperInGuide, 'Step stepper host must be inside .codelab-guide');
+      const pills = container.querySelectorAll('.codelab-guide .codelab-step-pill');
+      assert.equal(pills.length, 4, 'Expected 4 step pills inside .codelab-guide');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F2.2', 'R1: Active step pill reflects current activeStepIndex with .active class', () => {
-    const { container, workbench } = createTestLab();
-    workbench.selectStep(1, true);
-    const pill1 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="1"]');
-    assert.ok(pill1 && pill1.classList.contains('active'), 'Step 2 pill must have active class when selected');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F2.2',
+    'R1: Active step pill reflects current activeStepIndex with .active class',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.selectStep(1, true);
+      const pill1 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="1"]');
+      assert.ok(
+        pill1 && pill1.classList.contains('active'),
+        'Step 2 pill must have active class when selected'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F2.3', 'R1: Completed steps reflect passed state with .passed class and checkmark', () => {
-    const { container, workbench } = createTestLab();
-    workbench.completedSteps.add('step-1');
-    workbench._renderStepPills?.() || workbench._renderGuidePane?.();
-    const pill0 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="0"]');
-    assert.ok(pill0, 'Step pill 0 must exist');
-    assert.ok(pill0.classList.contains('passed'), 'Completed step must have .passed class');
-    assert.ok(pill0.textContent.includes('✓'), 'Completed step pill must show checkmark indicator');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F2.3',
+    'R1: Completed steps reflect passed state with .passed class and checkmark',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.completedSteps.add('step-1');
+      workbench._renderStepPills?.() || workbench._renderGuidePane?.();
+      const pill0 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="0"]');
+      assert.ok(pill0, 'Step pill 0 must exist');
+      assert.ok(pill0.classList.contains('passed'), 'Completed step must have .passed class');
+      assert.ok(
+        pill0.textContent.includes('✓'),
+        'Completed step pill must show checkmark indicator'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F2.4', 'R1: Clicking a step pill inside .codelab-guide triggers step navigation', () => {
-    const { container, workbench } = createTestLab();
-    const pill2 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="2"]');
-    assert.ok(pill2, 'Step pill 2 must exist');
-    pill2.click();
-    assert.equal(workbench.activeStepIndex, 2, 'Clicking step pill 2 must update workbench.activeStepIndex to 2');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F2.4',
+    'R1: Clicking a step pill inside .codelab-guide triggers step navigation',
+    () => {
+      const { container, workbench } = createTestLab();
+      const pill2 = container.querySelector('.codelab-guide .codelab-step-pill[data-cl-step="2"]');
+      assert.ok(pill2, 'Step pill 2 must exist');
+      pill2.click();
+      assert.equal(
+        workbench.activeStepIndex,
+        2,
+        'Clicking step pill 2 must update workbench.activeStepIndex to 2'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F2.5', 'R1: Secondary actions (All Tests, Solution, Reset) are placed in guide footer', () => {
-    const { container } = createTestLab();
-    const allTestsBtn = container.querySelector('.codelab-guide__footer [data-cl-action="run-tests"]');
-    const solutionBtn = container.querySelector('.codelab-guide__footer [data-cl-action="show-diff"]');
-    const resetBtn = container.querySelector('.codelab-guide__footer [data-cl-action="reset-lab"]');
-    assert.ok(allTestsBtn, 'Guide footer must contain All Tests action');
-    assert.ok(solutionBtn, 'Guide footer must contain Solution action');
-    assert.ok(resetBtn, 'Guide footer must contain Reset action');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F2.5',
+    'R1: Secondary actions (All Tests, Solution, Reset) are placed in guide footer',
+    () => {
+      const { container } = createTestLab();
+      const allTestsBtn = container.querySelector(
+        '.codelab-guide__footer [data-cl-action="run-tests"]'
+      );
+      const solutionBtn = container.querySelector(
+        '.codelab-guide__footer [data-cl-action="show-diff"]'
+      );
+      const resetBtn = container.querySelector(
+        '.codelab-guide__footer [data-cl-action="reset-lab"]'
+      );
+      assert.ok(allTestsBtn, 'Guide footer must contain All Tests action');
+      assert.ok(solutionBtn, 'Guide footer must contain Solution action');
+      assert.ok(resetBtn, 'Guide footer must contain Reset action');
+    }
+  );
 
   // ── F3: VS Code-Style Editor Tab Lifecycle (R2) ──────────────────────────────
-  await registerTest('tier1', 'T1.F3.1', 'R2: Workbench state maintains openTabs array decoupled from files', () => {
-    const { workbench } = createTestLab();
-    assert.ok(Array.isArray(workbench.openTabs), 'workbench.openTabs must be an Array');
-    assert.ok(workbench.openTabs.length > 0, 'workbench.openTabs must contain initially open tabs');
-    assert.ok(workbench.openTabs.includes('lru.js'), 'Starter file lru.js should be in openTabs initially');
-  });
-
-  await registerTest('tier1', 'T1.F3.2', 'R2: Universal close button (×) is rendered on all tabs including starter files', () => {
-    const { container } = createTestLab();
-    const lruTab = container.querySelector('.codelab-tab[data-cl-file="lru.js"]');
-    assert.ok(lruTab, 'Tab for lru.js must be rendered');
-    const closeBtn = lruTab.querySelector('[data-action="close-tab"], .codelab-tab__close');
-    assert.ok(closeBtn, 'Starter file lru.js must have a clickable close button');
-  });
-
-  await registerTest('tier1', 'T1.F3.3', 'R2: Closing a tab removes it from openTabs while files[filename] remains intact', () => {
-    const { workbench } = createTestLab();
-    const initialContent = workbench.files['demo.js'];
-    assert.ok(initialContent, 'demo.js must exist in files');
-    workbench.closeTab('demo.js');
-    assert.equal(workbench.openTabs.includes('demo.js'), false, 'demo.js must be removed from openTabs');
-    assert.equal(workbench.files['demo.js'], initialContent, 'files[demo.js] must remain untouched in virtual filesystem');
-  });
-
-  await registerTest('tier1', 'T1.F3.4', 'R2: Closing a tab preserves its cached Monaco model without disposal', () => {
-    const { workbench } = createTestLab();
-    workbench.openFile('lru.js');
-    const modelBefore = workbench.models.get('lru.js');
-    workbench.closeTab('lru.js');
-    if (modelBefore) {
-      assert.equal(modelBefore.isDisposed, false, 'Monaco model must not be disposed on tab close');
+  await registerTest(
+    'tier1',
+    'T1.F3.1',
+    'R2: Workbench state maintains openTabs array decoupled from files',
+    () => {
+      const { workbench } = createTestLab();
+      assert.ok(Array.isArray(workbench.openTabs), 'workbench.openTabs must be an Array');
+      assert.ok(
+        workbench.openTabs.length > 0,
+        'workbench.openTabs must contain initially open tabs'
+      );
+      assert.ok(
+        workbench.openTabs.includes('lru.js'),
+        'Starter file lru.js should be in openTabs initially'
+      );
     }
-  });
+  );
 
-  await registerTest('tier1', 'T1.F3.5', 'R2: Middle-click on tab triggers closeTab without deleting file', () => {
-    const { container, workbench } = createTestLab();
-    const testTab = container.querySelector('.codelab-tab[data-cl-file="test.js"]');
-    assert.ok(testTab, 'test.js tab must exist');
-    const middleClickEv = new DOMEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
-    testTab.dispatchEvent(middleClickEv);
-    assert.equal(workbench.openTabs.includes('test.js'), false, 'Middle-click must close test.js tab');
-    assert.ok(workbench.files['test.js'], 'test.js must remain in files after middle-click tab close');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F3.2',
+    'R2: Universal close button (×) is rendered on all tabs including starter files',
+    () => {
+      const { container } = createTestLab();
+      const lruTab = container.querySelector('.codelab-tab[data-cl-file="lru.js"]');
+      assert.ok(lruTab, 'Tab for lru.js must be rendered');
+      const closeBtn = lruTab.querySelector('[data-action="close-tab"], .codelab-tab__close');
+      assert.ok(closeBtn, 'Starter file lru.js must have a clickable close button');
+    }
+  );
+
+  await registerTest(
+    'tier1',
+    'T1.F3.3',
+    'R2: Closing a tab removes it from openTabs while files[filename] remains intact',
+    () => {
+      const { workbench } = createTestLab();
+      const initialContent = workbench.files['demo.js'];
+      assert.ok(initialContent, 'demo.js must exist in files');
+      workbench.closeTab('demo.js');
+      assert.equal(
+        workbench.openTabs.includes('demo.js'),
+        false,
+        'demo.js must be removed from openTabs'
+      );
+      assert.equal(
+        workbench.files['demo.js'],
+        initialContent,
+        'files[demo.js] must remain untouched in virtual filesystem'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier1',
+    'T1.F3.4',
+    'R2: Closing a tab preserves its cached Monaco model without disposal',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openFile('lru.js');
+      const modelBefore = workbench.models.get('lru.js');
+      workbench.closeTab('lru.js');
+      if (modelBefore) {
+        assert.equal(
+          modelBefore.isDisposed,
+          false,
+          'Monaco model must not be disposed on tab close'
+        );
+      }
+    }
+  );
+
+  await registerTest(
+    'tier1',
+    'T1.F3.5',
+    'R2: Middle-click on tab triggers closeTab without deleting file',
+    () => {
+      const { container, workbench } = createTestLab();
+      const testTab = container.querySelector('.codelab-tab[data-cl-file="test.js"]');
+      assert.ok(testTab, 'test.js tab must exist');
+      const middleClickEv = new DOMEvent('auxclick', {
+        bubbles: true,
+        cancelable: true,
+        button: 1
+      });
+      testTab.dispatchEvent(middleClickEv);
+      assert.equal(
+        workbench.openTabs.includes('test.js'),
+        false,
+        'Middle-click must close test.js tab'
+      );
+      assert.ok(
+        workbench.files['test.js'],
+        'test.js must remain in files after middle-click tab close'
+      );
+    }
+  );
 
   // ── F4: Monochrome Empty Editor State (R2) ──────────────────────────────────
-  await registerTest('tier1', 'T1.F4.1', 'R2: Closing all tabs sets activeFile to null and displays .codelab-empty-editor', () => {
-    const { container, workbench } = createTestLab();
-    const allTabs = [...workbench.openTabs];
-    for (const tab of allTabs) {
-      workbench.closeTab(tab);
+  await registerTest(
+    'tier1',
+    'T1.F4.1',
+    'R2: Closing all tabs sets activeFile to null and displays .codelab-empty-editor',
+    () => {
+      const { container, workbench } = createTestLab();
+      const allTabs = [...workbench.openTabs];
+      for (const tab of allTabs) {
+        workbench.closeTab(tab);
+      }
+      assert.equal(workbench.openTabs.length, 0, 'openTabs should be empty');
+      assert.equal(
+        workbench.activeFile,
+        null,
+        'activeFile should be null when all tabs are closed'
+      );
+      const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
+      assert.ok(emptyEditor, '.codelab-empty-editor element must exist');
+      assert.notEqual(emptyEditor.style.display, 'none', 'Empty editor state must be visible');
     }
-    assert.equal(workbench.openTabs.length, 0, 'openTabs should be empty');
-    assert.equal(workbench.activeFile, null, 'activeFile should be null when all tabs are closed');
-    const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
-    assert.ok(emptyEditor, '.codelab-empty-editor element must exist');
-    assert.notEqual(emptyEditor.style.display, 'none', 'Empty editor state must be visible');
-  });
+  );
 
-  await registerTest('tier1', 'T1.F4.2', 'R2: In empty editor state, Monaco host and fallback textarea are hidden', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) {
-      workbench.closeTab(workbench.openTabs[0]);
+  await registerTest(
+    'tier1',
+    'T1.F4.2',
+    'R2: In empty editor state, Monaco host and fallback textarea are hidden',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) {
+        workbench.closeTab(workbench.openTabs[0]);
+      }
+      const monacoHost = container.querySelector('#cl-monaco-host');
+      const fallbackWrap = container.querySelector('#cl-fallback-wrap');
+      if (monacoHost)
+        assert.equal(monacoHost.style.display, 'none', 'Monaco host must be hidden in empty state');
+      if (fallbackWrap)
+        assert.equal(
+          fallbackWrap.style.display,
+          'none',
+          'Fallback wrap must be hidden in empty state'
+        );
     }
-    const monacoHost = container.querySelector('#cl-monaco-host');
-    const fallbackWrap = container.querySelector('#cl-fallback-wrap');
-    if (monacoHost) assert.equal(monacoHost.style.display, 'none', 'Monaco host must be hidden in empty state');
-    if (fallbackWrap) assert.equal(fallbackWrap.style.display, 'none', 'Fallback wrap must be hidden in empty state');
-  });
+  );
 
-  await registerTest('tier1', 'T1.F4.3', 'R2: .codelab-empty-editor renders a minimal VS Code-style watermark without file quick-links', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
-    assert.ok(emptyEditor, '.codelab-empty-editor element must exist');
-    const quickLinks = container.querySelectorAll('.codelab-empty-editor [data-cl-file], .codelab-empty-file-btn');
-    assert.equal(quickLinks.length, 0, 'Empty editor must not list files (matches VS Code watermark)');
-    assert.ok(emptyEditor.querySelector('.codelab-empty-editor__watermark'), 'Watermark wordmark must render');
-    assert.ok(emptyEditor.querySelector('.codelab-empty-shortcut'), 'Watermark shortcut links must render');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F4.3',
+    'R2: .codelab-empty-editor renders a minimal VS Code-style watermark without file quick-links',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
+      assert.ok(emptyEditor, '.codelab-empty-editor element must exist');
+      const quickLinks = container.querySelectorAll(
+        '.codelab-empty-editor [data-cl-file], .codelab-empty-file-btn'
+      );
+      assert.equal(
+        quickLinks.length,
+        0,
+        'Empty editor must not list files (matches VS Code watermark)'
+      );
+      assert.ok(
+        emptyEditor.querySelector('.codelab-empty-editor__watermark'),
+        'Watermark wordmark must render'
+      );
+      assert.ok(
+        emptyEditor.querySelector('.codelab-empty-shortcut'),
+        'Watermark shortcut links must render'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F4.4', 'R2: Watermark "Go to File" shortcut opens the file command palette', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    const shortcut = container.querySelector('.codelab-empty-editor [data-cl-action="command-palette-files"]');
-    assert.ok(shortcut, 'Watermark must expose a Go to File shortcut');
-    shortcut.click();
-    assert.equal(workbench.paletteMode, 'files', 'Clicking the shortcut must open the file palette');
-    assert.ok(container.querySelector('.codelab-palette'), 'Command palette must render in the modal slot');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F4.4',
+    'R2: Watermark "Go to File" shortcut opens the file command palette',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      const shortcut = container.querySelector(
+        '.codelab-empty-editor [data-cl-action="command-palette-files"]'
+      );
+      assert.ok(shortcut, 'Watermark must expose a Go to File shortcut');
+      shortcut.click();
+      assert.equal(
+        workbench.paletteMode,
+        'files',
+        'Clicking the shortcut must open the file palette'
+      );
+      assert.ok(
+        container.querySelector('.codelab-palette'),
+        'Command palette must render in the modal slot'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F4.5', 'R2: Clicking file in explorer tree while in empty state mounts tab and dismisses empty state', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    const fileItem = container.querySelector('.codelab-explorer [data-cl-file="test.js"], #cl-explorer-list [data-cl-file="test.js"]');
-    assert.ok(fileItem, 'Explorer file item for test.js must exist');
-    fileItem.click();
-    assert.ok(workbench.openTabs.includes('test.js'), 'test.js must be open in tabs');
-    const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
-    assert.equal(emptyEditor.style.display, 'none', 'Empty editor state must be dismissed once a file opens');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F4.5',
+    'R2: Clicking file in explorer tree while in empty state mounts tab and dismisses empty state',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      const fileItem = container.querySelector(
+        '.codelab-explorer [data-cl-file="test.js"], #cl-explorer-list [data-cl-file="test.js"]'
+      );
+      assert.ok(fileItem, 'Explorer file item for test.js must exist');
+      fileItem.click();
+      assert.ok(workbench.openTabs.includes('test.js'), 'test.js must be open in tabs');
+      const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
+      assert.equal(
+        emptyEditor.style.display,
+        'none',
+        'Empty editor state must be dismissed once a file opens'
+      );
+    }
+  );
 
   // ── F5: Hierarchical Folder & File Tree (R3) ─────────────────────────────────
-  await registerTest('tier1', 'T1.F5.1', 'R3: Nested paths (e.g. src/engine.js) render as hierarchical tree nodes', () => {
-    const { container } = createTestLab({
-      files: {
-        'src/engine.js': '// engine',
-        'src/utils/math.js': '// math',
-        'README.md': '# Readme'
-      }
-    });
-    const folderNodes = container.querySelectorAll('.codelab-explorer .codelab-folder-item, .codelab-explorer [data-cl-folder]');
-    assert.ok(folderNodes.length > 0, 'Explorer must render nested folder nodes for paths containing slashes');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F5.1',
+    'R3: Nested paths (e.g. src/engine.js) render as hierarchical tree nodes',
+    () => {
+      const { container } = createTestLab({
+        files: {
+          'src/engine.js': '// engine',
+          'src/utils/math.js': '// math',
+          'README.md': '# Readme'
+        }
+      });
+      const folderNodes = container.querySelectorAll(
+        '.codelab-explorer .codelab-folder-item, .codelab-explorer [data-cl-folder]'
+      );
+      assert.ok(
+        folderNodes.length > 0,
+        'Explorer must render nested folder nodes for paths containing slashes'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F5.2', 'R3: Folder nodes display chevron toggle indicators and folder icons', () => {
-    const { container } = createTestLab({
-      files: { 'src/core.js': '// core' }
-    });
-    const folderItem = container.querySelector('.codelab-explorer [data-cl-folder="src"], .codelab-folder-item');
-    assert.ok(folderItem, 'Folder src must be rendered');
-    const chevron = folderItem.querySelector('.codelab-chevron, [data-cl-action="toggle-folder"]') || folderItem;
-    assert.ok(chevron, 'Folder must have chevron toggle indicator');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F5.2',
+    'R3: Folder nodes display chevron toggle indicators and folder icons',
+    () => {
+      const { container } = createTestLab({
+        files: { 'src/core.js': '// core' }
+      });
+      const folderItem = container.querySelector(
+        '.codelab-explorer [data-cl-folder="src"], .codelab-folder-item'
+      );
+      assert.ok(folderItem, 'Folder src must be rendered');
+      const chevron =
+        folderItem.querySelector('.codelab-chevron, [data-cl-action="toggle-folder"]') ||
+        folderItem;
+      assert.ok(chevron, 'Folder must have chevron toggle indicator');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F5.3', 'R3: Toggling folder collapse updates workbench.collapsedFolders set', () => {
-    const { workbench } = createTestLab({
-      files: { 'src/index.js': '// index' }
-    });
-    assert.equal(workbench.collapsedFolders.has('src'), false, 'Folder src should initially be expanded');
-    workbench.toggleFolder('src');
-    assert.equal(workbench.collapsedFolders.has('src'), true, 'Folder src must be in collapsedFolders after toggle');
-    workbench.toggleFolder('src');
-    assert.equal(workbench.collapsedFolders.has('src'), false, 'Folder src must be removed from collapsedFolders on second toggle');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F5.3',
+    'R3: Toggling folder collapse updates workbench.collapsedFolders set',
+    () => {
+      const { workbench } = createTestLab({
+        files: { 'src/index.js': '// index' }
+      });
+      assert.equal(
+        workbench.collapsedFolders.has('src'),
+        false,
+        'Folder src should initially be expanded'
+      );
+      workbench.toggleFolder('src');
+      assert.equal(
+        workbench.collapsedFolders.has('src'),
+        true,
+        'Folder src must be in collapsedFolders after toggle'
+      );
+      workbench.toggleFolder('src');
+      assert.equal(
+        workbench.collapsedFolders.has('src'),
+        false,
+        'Folder src must be removed from collapsedFolders on second toggle'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F5.4', 'R3: Collapsed folder state is persisted in localStorage', () => {
-    const { workbench } = createTestLab({
-      files: { 'lib/store.js': '// store' }
-    });
-    workbench.toggleFolder('lib');
-    const saved = JSON.parse(localStorageMock.getItem('sd-codelab-v1:lru-cache-test') || '{}');
-    assert.ok(saved.collapsedFolders && saved.collapsedFolders.includes('lib'), 'collapsedFolders must be saved in localStorage');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F5.4',
+    'R3: Collapsed folder state is persisted in localStorage',
+    () => {
+      const { workbench } = createTestLab({
+        files: { 'lib/store.js': '// store' }
+      });
+      workbench.toggleFolder('lib');
+      const saved = JSON.parse(localStorageMock.getItem('sd-codelab-v1:lru-cache-test') || '{}');
+      assert.ok(
+        saved.collapsedFolders && saved.collapsedFolders.includes('lib'),
+        'collapsedFolders must be saved in localStorage'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F5.5', 'R3: Tree nodes reflect visual indentation proportional to nesting depth', () => {
-    const { container } = createTestLab({
-      files: { 'a/b/c/deep.js': '// deep' }
-    });
-    const deepItem = container.querySelector('.codelab-explorer [data-cl-file="a/b/c/deep.js"]');
-    assert.ok(deepItem, 'Deeply nested file item must exist');
-    const padding = deepItem.style.paddingLeft || deepItem.getAttribute('data-depth') || deepItem.style['--depth'];
-    assert.ok(padding, 'Deeply nested item must have depth indentation styling');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F5.5',
+    'R3: Tree nodes reflect visual indentation proportional to nesting depth',
+    () => {
+      const { container } = createTestLab({
+        files: { 'a/b/c/deep.js': '// deep' }
+      });
+      const deepItem = container.querySelector('.codelab-explorer [data-cl-file="a/b/c/deep.js"]');
+      assert.ok(deepItem, 'Deeply nested file item must exist');
+      const padding =
+        deepItem.style.paddingLeft ||
+        deepItem.getAttribute('data-depth') ||
+        deepItem.style['--depth'];
+      assert.ok(padding, 'Deeply nested item must have depth indentation styling');
+    }
+  );
 
   // ── F6: Workspace Tree Operations (R3) ───────────────────────────────────────
-  await registerTest('tier1', 'T1.F6.1', 'R3: Explorer header provides root inline creation triggers for new files and folders', () => {
-    const { container } = createTestLab();
-    const newFileBtn = container.querySelector('.codelab-explorer [data-cl-action="new-file-root"]');
-    const newFolderBtn = container.querySelector('.codelab-explorer [data-cl-action="new-folder-root"]');
-    assert.ok(newFileBtn, 'Explorer header must have new file root button');
-    assert.ok(newFolderBtn, 'Explorer header must have new folder root button');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F6.1',
+    'R3: Explorer header provides root inline creation triggers for new files and folders',
+    () => {
+      const { container } = createTestLab();
+      const newFileBtn = container.querySelector(
+        '.codelab-explorer [data-cl-action="new-file-root"]'
+      );
+      const newFolderBtn = container.querySelector(
+        '.codelab-explorer [data-cl-action="new-folder-root"]'
+      );
+      assert.ok(newFileBtn, 'Explorer header must have new file root button');
+      assert.ok(newFolderBtn, 'Explorer header must have new folder root button');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F6.2', 'R3: Creating a file via createFile adds it to files and openTabs and sets activeFile', () => {
-    const { workbench } = createTestLab();
-    workbench.createFile('src/logger.js', '// logger');
-    assert.equal(workbench.files['src/logger.js'], '// logger', 'New file must be present in files');
-    assert.ok(workbench.openTabs.includes('src/logger.js'), 'New file must be added to openTabs');
-    assert.equal(workbench.activeFile, 'src/logger.js', 'New file must become activeFile');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F6.2',
+    'R3: Creating a file via createFile adds it to files and openTabs and sets activeFile',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.createFile('src/logger.js', '// logger');
+      assert.equal(
+        workbench.files['src/logger.js'],
+        '// logger',
+        'New file must be present in files'
+      );
+      assert.ok(workbench.openTabs.includes('src/logger.js'), 'New file must be added to openTabs');
+      assert.equal(workbench.activeFile, 'src/logger.js', 'New file must become activeFile');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F6.3', 'R3: Creating a folder via createFolder registers it in workbench.folders and renders node', () => {
-    const { container, workbench } = createTestLab();
-    workbench.createFolder('components');
-    assert.ok(workbench.folders.has('components'), 'Folder must be tracked in workbench.folders Set');
-    const folderNode = container.querySelector('.codelab-explorer [data-cl-folder="components"]');
-    assert.ok(folderNode, 'Folder components must be rendered in workspace tree');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F6.3',
+    'R3: Creating a folder via createFolder registers it in workbench.folders and renders node',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.createFolder('components');
+      assert.ok(
+        workbench.folders.has('components'),
+        'Folder must be tracked in workbench.folders Set'
+      );
+      const folderNode = container.querySelector('.codelab-explorer [data-cl-folder="components"]');
+      assert.ok(folderNode, 'Folder components must be rendered in workspace tree');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F6.4', 'R3: Renaming a file updates files key, openTabs, activeFile, and Monaco URI', () => {
-    const { workbench } = createTestLab();
-    workbench.createFile('old-name.js', '// old');
-    workbench.renameFile('old-name.js', 'new-name.js');
-    assert.equal(workbench.files['old-name.js'], undefined, 'Old path must be removed from files');
-    assert.equal(workbench.files['new-name.js'], '// old', 'New path must exist in files');
-    assert.ok(workbench.openTabs.includes('new-name.js'), 'new-name.js must be present in openTabs');
-    assert.equal(workbench.openTabs.includes('old-name.js'), false, 'old-name.js must not be present in openTabs');
-    assert.equal(workbench.activeFile, 'new-name.js', 'activeFile must point to new-name.js');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F6.4',
+    'R3: Renaming a file updates files key, openTabs, activeFile, and Monaco URI',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.createFile('old-name.js', '// old');
+      workbench.renameFile('old-name.js', 'new-name.js');
+      assert.equal(
+        workbench.files['old-name.js'],
+        undefined,
+        'Old path must be removed from files'
+      );
+      assert.equal(workbench.files['new-name.js'], '// old', 'New path must exist in files');
+      assert.ok(
+        workbench.openTabs.includes('new-name.js'),
+        'new-name.js must be present in openTabs'
+      );
+      assert.equal(
+        workbench.openTabs.includes('old-name.js'),
+        false,
+        'old-name.js must not be present in openTabs'
+      );
+      assert.equal(workbench.activeFile, 'new-name.js', 'activeFile must point to new-name.js');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F6.5', 'R3: Deleting a file removes it from files and openTabs and disposes Monaco model', () => {
-    const { workbench } = createTestLab();
-    workbench.createFile('temp-delete.js', '// temp');
-    const model = workbench.models.get('temp-delete.js');
-    workbench.deleteFile('temp-delete.js');
-    assert.equal(workbench.files['temp-delete.js'], undefined, 'Deleted file must be removed from files');
-    assert.equal(workbench.openTabs.includes('temp-delete.js'), false, 'Deleted file must be removed from openTabs');
-    if (model) assert.equal(model.isDisposed, true, 'Monaco model of deleted file must be disposed');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F6.5',
+    'R3: Deleting a file removes it from files and openTabs and disposes Monaco model',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.createFile('temp-delete.js', '// temp');
+      const model = workbench.models.get('temp-delete.js');
+      workbench.deleteFile('temp-delete.js');
+      assert.equal(
+        workbench.files['temp-delete.js'],
+        undefined,
+        'Deleted file must be removed from files'
+      );
+      assert.equal(
+        workbench.openTabs.includes('temp-delete.js'),
+        false,
+        'Deleted file must be removed from openTabs'
+      );
+      if (model)
+        assert.equal(model.isDisposed, true, 'Monaco model of deleted file must be disposed');
+    }
+  );
 
   // ── F7: Drag-and-Drop File Movement (R3) ─────────────────────────────────────
-  await registerTest('tier1', 'T1.F7.1', 'R3: File items in tree have draggable="true" attribute', () => {
-    const { container } = createTestLab();
-    const fileItem = container.querySelector('.codelab-explorer [data-cl-file="lru.js"]');
-    assert.ok(fileItem, 'lru.js item must exist in tree');
-    assert.equal(fileItem.getAttribute('draggable'), 'true', 'File item must have draggable="true"');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F7.1',
+    'R3: File items in tree have draggable="true" attribute',
+    () => {
+      const { container } = createTestLab();
+      const fileItem = container.querySelector('.codelab-explorer [data-cl-file="lru.js"]');
+      assert.ok(fileItem, 'lru.js item must exist in tree');
+      assert.equal(
+        fileItem.getAttribute('draggable'),
+        'true',
+        'File item must have draggable="true"'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F7.2', 'R3: Folder nodes expose drop target listeners/attributes', () => {
-    const { container } = createTestLab({
-      files: { 'pkg/index.js': '//' }
-    });
-    const folderItem = container.querySelector('.codelab-explorer [data-cl-folder="pkg"]');
-    assert.ok(folderItem, 'Folder pkg must exist');
-    assert.ok(
-      folderItem.hasAttribute('data-cl-drop-folder') || folderItem.listeners.has('dragover') || folderItem.listeners.has('drop'),
-      'Folder item must register drop target support'
-    );
-  });
+  await registerTest(
+    'tier1',
+    'T1.F7.2',
+    'R3: Folder nodes expose drop target listeners/attributes',
+    () => {
+      const { container } = createTestLab({
+        files: { 'pkg/index.js': '//' }
+      });
+      const folderItem = container.querySelector('.codelab-explorer [data-cl-folder="pkg"]');
+      assert.ok(folderItem, 'Folder pkg must exist');
+      assert.ok(
+        folderItem.hasAttribute('data-cl-drop-folder') ||
+          folderItem.listeners.has('dragover') ||
+          folderItem.listeners.has('drop'),
+        'Folder item must register drop target support'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F7.3', 'R3: Calling moveFile moves path in files and updates openTabs', () => {
-    const { workbench } = createTestLab();
-    workbench.createFolder('src');
-    workbench.moveFile('lru.js', 'src/lru.js');
-    assert.equal(workbench.files['lru.js'], undefined, 'lru.js at root must be removed');
-    assert.ok(workbench.files['src/lru.js'], 'src/lru.js must exist in files');
-    assert.ok(workbench.openTabs.includes('src/lru.js'), 'src/lru.js must be in openTabs');
-    assert.equal(workbench.openTabs.includes('lru.js'), false, 'old path lru.js must be removed from openTabs');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F7.3',
+    'R3: Calling moveFile moves path in files and updates openTabs',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.createFolder('src');
+      workbench.moveFile('lru.js', 'src/lru.js');
+      assert.equal(workbench.files['lru.js'], undefined, 'lru.js at root must be removed');
+      assert.ok(workbench.files['src/lru.js'], 'src/lru.js must exist in files');
+      assert.ok(workbench.openTabs.includes('src/lru.js'), 'src/lru.js must be in openTabs');
+      assert.equal(
+        workbench.openTabs.includes('lru.js'),
+        false,
+        'old path lru.js must be removed from openTabs'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F7.4', 'R3: Moving active file updates activeFile to new destination path', () => {
-    const { workbench } = createTestLab();
-    workbench.openFile('demo.js');
-    assert.equal(workbench.activeFile, 'demo.js');
-    workbench.createFolder('examples');
-    workbench.moveFile('demo.js', 'examples/demo.js');
-    assert.equal(workbench.activeFile, 'examples/demo.js', 'activeFile must update to new path after move');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F7.4',
+    'R3: Moving active file updates activeFile to new destination path',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openFile('demo.js');
+      assert.equal(workbench.activeFile, 'demo.js');
+      workbench.createFolder('examples');
+      workbench.moveFile('demo.js', 'examples/demo.js');
+      assert.equal(
+        workbench.activeFile,
+        'examples/demo.js',
+        'activeFile must update to new path after move'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F7.5', 'R3: Moving nested file back to workspace root updates paths', () => {
-    const { workbench } = createTestLab({
-      files: { 'src/engine.js': '// engine' }
-    });
-    workbench.moveFile('src/engine.js', 'engine.js');
-    assert.equal(workbench.files['src/engine.js'], undefined);
-    assert.ok(workbench.files['engine.js']);
-    assert.ok(workbench.openTabs.includes('engine.js'));
-  });
+  await registerTest(
+    'tier1',
+    'T1.F7.5',
+    'R3: Moving nested file back to workspace root updates paths',
+    () => {
+      const { workbench } = createTestLab({
+        files: { 'src/engine.js': '// engine' }
+      });
+      workbench.moveFile('src/engine.js', 'engine.js');
+      assert.equal(workbench.files['src/engine.js'], undefined);
+      assert.ok(workbench.files['engine.js']);
+      assert.ok(workbench.openTabs.includes('engine.js'));
+    }
+  );
 
   // ── F8: Geist Monochrome Styling & System Validation (R4) ───────────────────
-  const resolveCssPath = () => [
-    path.resolve(__dirname, '../dist/code-lab.css'),
-    path.resolve(__dirname, '../src/styles.css'),
-    path.resolve(__dirname, '../../../css/code-lab.css')
-  ].find(p => fs.existsSync(p)) || path.resolve(__dirname, '../dist/code-lab.css');
+  const resolveCssPath = () =>
+    [
+      path.resolve(__dirname, '../dist/code-lab.css'),
+      path.resolve(__dirname, '../src/styles.css'),
+      path.resolve(__dirname, '../../../css/code-lab.css')
+    ].find((p) => fs.existsSync(p)) || path.resolve(__dirname, '../dist/code-lab.css');
 
-  await registerTest('tier1', 'T1.F8.1', 'R4: Stylesheet css/code-lab.css defines Charcoal Ink dark design system tokens', () => {
-    const cssPath = resolveCssPath();
-    const css = fs.readFileSync(cssPath, 'utf8');
-    assert.match(css, /--cl-bg:\s*var\(--ds-canvas,\s*var\(--bg,\s*#0f0f10\)\)/i, 'Dark editor background must default to #0f0f10 with host fallback');
-    assert.match(css, /#141415/i, 'Dark chrome surface must default to #141415');
-    assert.match(css, /#27272a/i, 'Dark border must default to #27272a');
-    assert.match(css, /#f4f4f5/i, 'Dark foreground must default to #f4f4f5');
-    assert.match(css, /"Geist"/, 'Sans font stack must prioritize Geist');
-    assert.match(css, /"Geist Mono"/, 'Mono font stack must prioritize Geist Mono');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F8.1',
+    'R4: Stylesheet css/code-lab.css defines Charcoal Ink dark design system tokens',
+    () => {
+      const cssPath = resolveCssPath();
+      const css = fs.readFileSync(cssPath, 'utf8');
+      assert.match(
+        css,
+        /--cl-bg:\s*var\(--ds-canvas,\s*var\(--bg,\s*#0f0f10\)\)/i,
+        'Dark editor background must default to #0f0f10 with host fallback'
+      );
+      assert.match(css, /#141415/i, 'Dark chrome surface must default to #141415');
+      assert.match(css, /#27272a/i, 'Dark border must default to #27272a');
+      assert.match(css, /#f4f4f5/i, 'Dark foreground must default to #f4f4f5');
+      assert.match(css, /"Geist"/, 'Sans font stack must prioritize Geist');
+      assert.match(css, /"Geist Mono"/, 'Mono font stack must prioritize Geist Mono');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F8.2', 'R4: Stylesheet css/code-lab.css defines Cursor Light design system tokens', () => {
-    const cssPath = resolveCssPath();
-    const css = fs.readFileSync(cssPath, 'utf8');
-    assert.match(css, /#fff(?:fff)?\b/i, 'Light editor background must default to #ffffff');
-    assert.match(css, /#f7f7f7/i, 'Light chrome surface must default to #f7f7f7');
-    assert.match(css, /#e5e5e5/i, 'Light border must default to #e5e5e5');
-    assert.match(css, /#171717/i, 'Light foreground must default to #171717');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F8.2',
+    'R4: Stylesheet css/code-lab.css defines Cursor Light design system tokens',
+    () => {
+      const cssPath = resolveCssPath();
+      const css = fs.readFileSync(cssPath, 'utf8');
+      assert.match(css, /#fff(?:fff)?\b/i, 'Light editor background must default to #ffffff');
+      assert.match(css, /#f7f7f7/i, 'Light chrome surface must default to #f7f7f7');
+      assert.match(css, /#e5e5e5/i, 'Light border must default to #e5e5e5');
+      assert.match(css, /#171717/i, 'Light foreground must default to #171717');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F8.3', 'R4: Monochrome Ink & Cursor Light accent button tokens contain zero VS Code blue', () => {
-    const cssPath = resolveCssPath();
-    const css = fs.readFileSync(cssPath, 'utf8');
-    assert.match(css, /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#f4f4f5\)\)/i, 'Dark primary button must default to #f4f4f5');
-    assert.match(css, /--cl-btn-primary-fg:\s*var\(--brand-accent-ink,\s*var\(--accent-fg,\s*#0f0f10\)\)/i, 'Dark primary button text must default to #0f0f10');
-    assert.match(css, /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#171717\)\)/i, 'Light primary button must default to #171717');
-    assert.ok(!/#0078d4|#005fb8|#04395e/i.test(css), 'Stylesheet must not contain copied VS Code blue accents');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F8.3',
+    'R4: Monochrome Ink & Cursor Light accent button tokens contain zero VS Code blue',
+    () => {
+      const cssPath = resolveCssPath();
+      const css = fs.readFileSync(cssPath, 'utf8');
+      assert.match(
+        css,
+        /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#f4f4f5\)\)/i,
+        'Dark primary button must default to #f4f4f5'
+      );
+      assert.match(
+        css,
+        /--cl-btn-primary-fg:\s*var\(--brand-accent-ink,\s*var\(--accent-fg,\s*#0f0f10\)\)/i,
+        'Dark primary button text must default to #0f0f10'
+      );
+      assert.match(
+        css,
+        /--cl-btn-primary-bg:\s*var\(--brand-accent,\s*var\(--accent,\s*#171717\)\)/i,
+        'Light primary button must default to #171717'
+      );
+      assert.ok(
+        !/#0078d4|#005fb8|#04395e/i.test(css),
+        'Stylesheet must not contain copied VS Code blue accents'
+      );
+    }
+  );
 
-  await registerTest('tier1', 'T1.F8.4', 'R4: Status colors (success, error) are defined for test outputs and badges', () => {
-    const cssPath = resolveCssPath();
-    const css = fs.readFileSync(cssPath, 'utf8');
-    assert.match(css, /#34d399/i, 'Green token defined for success');
-    assert.match(css, /#f87171/i, 'Red token defined for error');
-  });
+  await registerTest(
+    'tier1',
+    'T1.F8.4',
+    'R4: Status colors (success, error) are defined for test outputs and badges',
+    () => {
+      const cssPath = resolveCssPath();
+      const css = fs.readFileSync(cssPath, 'utf8');
+      assert.match(css, /#34d399/i, 'Green token defined for success');
+      assert.match(css, /#f87171/i, 'Red token defined for error');
+    }
+  );
 
-  await registerTest('tier1', 'T1.F8.5', 'R4: Container receives data-theme or class reflecting theme option', () => {
-    const { container: darkContainer } = createTestLab({ theme: 'dark' });
-    assert.ok(
-      darkContainer.classList.contains('codelab-workbench--dark') ||
-      darkContainer.getAttribute('data-theme') === 'dark',
-      'Container must reflect dark theme'
-    );
+  await registerTest(
+    'tier1',
+    'T1.F8.5',
+    'R4: Container receives data-theme or class reflecting theme option',
+    () => {
+      const { container: darkContainer } = createTestLab({ theme: 'dark' });
+      assert.ok(
+        darkContainer.classList.contains('codelab-workbench--dark') ||
+          darkContainer.getAttribute('data-theme') === 'dark',
+        'Container must reflect dark theme'
+      );
 
-    const { container: lightContainer } = createTestLab({ theme: 'light' });
-    assert.ok(
-      lightContainer.classList.contains('codelab-workbench--light') ||
-      lightContainer.getAttribute('data-theme') === 'light',
-      'Container must reflect light theme'
-    );
-  });
+      const { container: lightContainer } = createTestLab({ theme: 'light' });
+      assert.ok(
+        lightContainer.classList.contains('codelab-workbench--light') ||
+          lightContainer.getAttribute('data-theme') === 'light',
+        'Container must reflect light theme'
+      );
+    }
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1060,442 +1592,762 @@ async function runTier2() {
   console.log('\n=== Running Tier 2: Boundary & Corner Cases (F1–F8) ===\n');
 
   // ── F1 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F1.1', 'Boundary: Topbar without onClose suppresses Back button', () => {
-    const { container } = createTestLab({ onClose: null });
-    const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
-    assert.equal(backBtn, null, 'Back button must not be rendered when onClose is null');
-  });
-
-  await registerTest('tier2', 'T2.F1.2', 'Boundary: Extremely long lab title truncates gracefully without overflowing', () => {
-    const longTitle = 'Super Long Architecture Lab Title '.repeat(10);
-    const { container } = createTestLab({ title: longTitle });
-    const brand = container.querySelector('#cl-app-menu-btn');
-    assert.ok(brand, 'Brand element must exist');
-    assert.ok(brand.getAttribute('title').startsWith(longTitle), 'Title attribute must contain full lab title for tooltip');
-  });
-
-  await registerTest('tier2', 'T2.F1.3', 'Boundary: Sandbox mode with 0 steps hides stepper container and shows Run Tests', () => {
-    const { container } = createTestLab({ mode: 'sandbox', steps: [] });
-    const stepper = container.querySelector('.codelab-guide__stepper, #cl-step-pills');
-    if (stepper) {
-      assert.equal(stepper.children.length, 0, 'Stepper should be empty when steps array is empty');
+  await registerTest(
+    'tier2',
+    'T2.F1.1',
+    'Boundary: Topbar without onClose suppresses Back button',
+    () => {
+      const { container } = createTestLab({ onClose: null });
+      const backBtn = container.querySelector('#cl-editor-actions [data-cl-action="close-lab"]');
+      assert.equal(backBtn, null, 'Back button must not be rendered when onClose is null');
     }
-    const runTestsBtn = container.querySelector('#cl-editor-actions [data-cl-action="run-tests"]');
-    assert.ok(runTestsBtn, 'Primary button must be Run Tests in sandbox mode');
-  });
+  );
 
-  await registerTest('tier2', 'T2.F1.4', 'Boundary: Rapid toggling between Guided and Sandbox updates primary button reliably', () => {
-    const { container, workbench } = createTestLab();
-    for (let i = 0; i < 5; i++) {
-      workbench.setMode('sandbox');
-      assert.equal(workbench.mode, 'sandbox');
-      workbench.setMode('guided');
-      assert.equal(workbench.mode, 'guided');
+  await registerTest(
+    'tier2',
+    'T2.F1.2',
+    'Boundary: Extremely long lab title truncates gracefully without overflowing',
+    () => {
+      const longTitle = 'Super Long Architecture Lab Title '.repeat(10);
+      const { container } = createTestLab({ title: longTitle });
+      const brand = container.querySelector('#cl-app-menu-btn');
+      assert.ok(brand, 'Brand element must exist');
+      assert.ok(
+        brand.getAttribute('title').startsWith(longTitle),
+        'Title attribute must contain full lab title for tooltip'
+      );
     }
-    const primaryBtn = container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
-                       container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
-    assert.ok(primaryBtn, 'Primary button should be Verify Step after toggling back to guided');
-  });
+  );
 
-  await registerTest('tier2', 'T2.F1.5', 'Boundary: Stop button is hidden when idle and shown during execution', () => {
-    const { container, workbench } = createTestLab();
-    const stopBtn = container.querySelector('#cl-stop-btn');
-    if (stopBtn) {
-      assert.equal(stopBtn.style.display, 'none', 'Stop button must be hidden when idle');
+  await registerTest(
+    'tier2',
+    'T2.F1.3',
+    'Boundary: Sandbox mode with 0 steps hides stepper container and shows Run Tests',
+    () => {
+      const { container } = createTestLab({ mode: 'sandbox', steps: [] });
+      const stepper = container.querySelector('.codelab-guide__stepper, #cl-step-pills');
+      if (stepper) {
+        assert.equal(
+          stepper.children.length,
+          0,
+          'Stepper should be empty when steps array is empty'
+        );
+      }
+      const runTestsBtn = container.querySelector(
+        '#cl-editor-actions [data-cl-action="run-tests"]'
+      );
+      assert.ok(runTestsBtn, 'Primary button must be Run Tests in sandbox mode');
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F1.4',
+    'Boundary: Rapid toggling between Guided and Sandbox updates primary button reliably',
+    () => {
+      const { container, workbench } = createTestLab();
+      for (let i = 0; i < 5; i++) {
+        workbench.setMode('sandbox');
+        assert.equal(workbench.mode, 'sandbox');
+        workbench.setMode('guided');
+        assert.equal(workbench.mode, 'guided');
+      }
+      const primaryBtn =
+        container.querySelector('#cl-editor-actions [data-cl-action="verify-step"]') ||
+        container.querySelector('#cl-editor-actions #cl-primary-exec-btn');
+      assert.ok(primaryBtn, 'Primary button should be Verify Step after toggling back to guided');
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F1.5',
+    'Boundary: Stop button is hidden when idle and shown during execution',
+    () => {
+      const { container, workbench } = createTestLab();
+      const stopBtn = container.querySelector('#cl-stop-btn');
+      if (stopBtn) {
+        assert.equal(stopBtn.style.display, 'none', 'Stop button must be hidden when idle');
+        workbench.isRunning = true;
+        workbench._updateRunStateUI?.();
+        assert.notEqual(
+          stopBtn.style.display,
+          'none',
+          'Stop button must be visible when isRunning is true'
+        );
+      }
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F1.6',
+    'Boundary: Terminal Ctrl+C control is always present and triggers interrupt',
+    () => {
+      const { container, workbench } = createTestLab();
+      const ctrlCBtn = container.querySelector('#cl-ctrl-c-btn');
+      assert.ok(ctrlCBtn, 'Ctrl+C control must exist in the terminal drawer header');
+      assert.equal(
+        ctrlCBtn.getAttribute('data-cl-action'),
+        'interrupt',
+        'Ctrl+C control must dispatch the interrupt action'
+      );
+
+      // Idle: the control must remain clickable (unlike the top-bar Stop button).
+      assert.equal(
+        ctrlCBtn.classList.contains('is-running'),
+        false,
+        'Ctrl+C must not be highlighted while idle'
+      );
+
+      let interrupted = 0;
+      const original = workbench._handleInterrupt;
+      workbench._handleInterrupt = () => {
+        interrupted += 1;
+      };
+      ctrlCBtn.click();
+      workbench._handleInterrupt = original;
+      assert.equal(interrupted, 1, 'Clicking Ctrl+C must invoke _handleInterrupt()');
+
+      // Running: the control reflects the active state.
       workbench.isRunning = true;
-      workbench._updateRunStateUI?.();
-      assert.notEqual(stopBtn.style.display, 'none', 'Stop button must be visible when isRunning is true');
+      workbench._updateRunStateUI();
+      assert.equal(
+        ctrlCBtn.classList.contains('is-running'),
+        true,
+        'Ctrl+C must be highlighted while running'
+      );
     }
-  });
+  );
 
-  await registerTest('tier2', 'T2.F1.6', 'Boundary: Terminal Ctrl+C control is always present and triggers interrupt', () => {
-    const { container, workbench } = createTestLab();
-    const ctrlCBtn = container.querySelector('#cl-ctrl-c-btn');
-    assert.ok(ctrlCBtn, 'Ctrl+C control must exist in the terminal drawer header');
-    assert.equal(ctrlCBtn.getAttribute('data-cl-action'), 'interrupt', 'Ctrl+C control must dispatch the interrupt action');
-
-    // Idle: the control must remain clickable (unlike the top-bar Stop button).
-    assert.equal(ctrlCBtn.classList.contains('is-running'), false, 'Ctrl+C must not be highlighted while idle');
-
-    let interrupted = 0;
-    const original = workbench._handleInterrupt;
-    workbench._handleInterrupt = () => { interrupted += 1; };
-    ctrlCBtn.click();
-    workbench._handleInterrupt = original;
-    assert.equal(interrupted, 1, 'Clicking Ctrl+C must invoke _handleInterrupt()');
-
-    // Running: the control reflects the active state.
-    workbench.isRunning = true;
-    workbench._updateRunStateUI();
-    assert.equal(ctrlCBtn.classList.contains('is-running'), true, 'Ctrl+C must be highlighted while running');
-  });
-
-  await registerTest('tier2', 'T2.F1.7', 'Boundary: flag-style shell commands (node --version) route to the shell, not the JS evaluator', async () => {
-    const { workbench } = createTestLab();
-    await workbench._handleReplCommand('node --version');
-    const stream = workbench.terminalLogs.map(l => `${l.type}:${l.text}`).join('\n');
-    assert.match(stream, /v22\.0\.0/, 'node --version must resolve through the POSIX shell and print the Node version');
-    assert.doesNotMatch(stream, /SyntaxError|is not a function|ReferenceError/, 'flag-style commands must not be hijacked by the JS/TS expression evaluator');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F1.7',
+    'Boundary: flag-style shell commands (node --version) route to the shell, not the JS evaluator',
+    async () => {
+      const { workbench } = createTestLab();
+      await workbench._handleReplCommand('node --version');
+      const stream = workbench.terminalLogs.map((l) => `${l.type}:${l.text}`).join('\n');
+      assert.match(
+        stream,
+        /v22\.0\.0/,
+        'node --version must resolve through the POSIX shell and print the Node version'
+      );
+      assert.doesNotMatch(
+        stream,
+        /SyntaxError|is not a function|ReferenceError/,
+        'flag-style commands must not be hijacked by the JS/TS expression evaluator'
+      );
+    }
+  );
 
   // ── F2 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F2.1', 'Boundary: Empty steps array (steps: []) initializes cleanly without exception', () => {
-    const { workbench } = createTestLab({ steps: [] });
-    assert.equal(workbench.steps.length, 0);
-    assert.equal(workbench.activeStepIndex, 0);
-  });
-
-  await registerTest('tier2', 'T2.F2.2', 'Boundary: Single step lab (steps: [1]) disables both Prev and Next buttons in footer', () => {
-    const { container } = createTestLab({
-      steps: [{ id: 'single', title: 'Only Step', targetFile: 'lru.js' }]
-    });
-    const prevBtn = container.querySelector('.codelab-guide__footer [data-cl-step="-1"]') ||
-                    container.querySelector('.codelab-guide__footer button:first-child');
-    const nextBtn = container.querySelector('.codelab-guide__footer [data-cl-step="1"]') ||
-                    container.querySelector('.codelab-guide__footer button:last-child');
-    if (prevBtn) assert.ok(prevBtn.disabled || prevBtn.hasAttribute('disabled'), 'Prev button must be disabled');
-    if (nextBtn) assert.ok(nextBtn.disabled || nextBtn.hasAttribute('disabled'), 'Next button must be disabled');
-  });
-
-  await registerTest('tier2', 'T2.F2.3', 'Boundary: First step disables Prev button; Last step disables Next button', () => {
-    const { container, workbench } = createTestLab();
-    workbench.selectStep(0, true);
-    const prevBtn = container.querySelector('.codelab-guide__footer [data-cl-step="-1"]');
-    if (prevBtn) assert.ok(prevBtn.disabled || prevBtn.hasAttribute('disabled'), 'Prev must be disabled on step 0');
-
-    workbench.selectStep(workbench.steps.length - 1, true);
-    const nextBtn = container.querySelector(`.codelab-guide__footer [data-cl-step="${workbench.steps.length}"]`);
-    if (nextBtn) assert.ok(nextBtn.disabled || nextBtn.hasAttribute('disabled'), 'Next must be disabled on last step');
-  });
-
-  await registerTest('tier2', 'T2.F2.4', 'Boundary: Switching guide tab from steps to readme hides stepper pills cleanly', () => {
-    const { container, workbench } = createTestLab();
-    workbench.guideTab = 'readme';
-    workbench._renderStepPills?.() || workbench._renderGuidePane?.();
-    const pillsHost = container.querySelector('#cl-step-pills');
-    if (pillsHost) {
-      assert.ok(pillsHost.children.length === 0 || pillsHost.style.display === 'none', 'Pills should be hidden in readme view');
+  await registerTest(
+    'tier2',
+    'T2.F2.1',
+    'Boundary: Empty steps array (steps: []) initializes cleanly without exception',
+    () => {
+      const { workbench } = createTestLab({ steps: [] });
+      assert.equal(workbench.steps.length, 0);
+      assert.equal(workbench.activeStepIndex, 0);
     }
-  });
+  );
 
-  await registerTest('tier2', 'T2.F2.5', 'Boundary: Rapid consecutive selectStep calls resolve to the final target step', () => {
-    const { workbench } = createTestLab();
-    workbench.selectStep(0, false);
-    workbench.selectStep(2, false);
-    workbench.selectStep(1, false);
-    assert.equal(workbench.activeStepIndex, 1, 'Final activeStepIndex should be 1');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F2.2',
+    'Boundary: Single step lab (steps: [1]) disables both Prev and Next buttons in footer',
+    () => {
+      const { container } = createTestLab({
+        steps: [{ id: 'single', title: 'Only Step', targetFile: 'lru.js' }]
+      });
+      const prevBtn =
+        container.querySelector('.codelab-guide__footer [data-cl-step="-1"]') ||
+        container.querySelector('.codelab-guide__footer button:first-child');
+      const nextBtn =
+        container.querySelector('.codelab-guide__footer [data-cl-step="1"]') ||
+        container.querySelector('.codelab-guide__footer button:last-child');
+      if (prevBtn)
+        assert.ok(
+          prevBtn.disabled || prevBtn.hasAttribute('disabled'),
+          'Prev button must be disabled'
+        );
+      if (nextBtn)
+        assert.ok(
+          nextBtn.disabled || nextBtn.hasAttribute('disabled'),
+          'Next button must be disabled'
+        );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F2.3',
+    'Boundary: First step disables Prev button; Last step disables Next button',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.selectStep(0, true);
+      const prevBtn = container.querySelector('.codelab-guide__footer [data-cl-step="-1"]');
+      if (prevBtn)
+        assert.ok(
+          prevBtn.disabled || prevBtn.hasAttribute('disabled'),
+          'Prev must be disabled on step 0'
+        );
+
+      workbench.selectStep(workbench.steps.length - 1, true);
+      const nextBtn = container.querySelector(
+        `.codelab-guide__footer [data-cl-step="${workbench.steps.length}"]`
+      );
+      if (nextBtn)
+        assert.ok(
+          nextBtn.disabled || nextBtn.hasAttribute('disabled'),
+          'Next must be disabled on last step'
+        );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F2.4',
+    'Boundary: Switching guide tab from steps to readme hides stepper pills cleanly',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.guideTab = 'readme';
+      workbench._renderStepPills?.() || workbench._renderGuidePane?.();
+      const pillsHost = container.querySelector('#cl-step-pills');
+      if (pillsHost) {
+        assert.ok(
+          pillsHost.children.length === 0 || pillsHost.style.display === 'none',
+          'Pills should be hidden in readme view'
+        );
+      }
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F2.5',
+    'Boundary: Rapid consecutive selectStep calls resolve to the final target step',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.selectStep(0, false);
+      workbench.selectStep(2, false);
+      workbench.selectStep(1, false);
+      assert.equal(workbench.activeStepIndex, 1, 'Final activeStepIndex should be 1');
+    }
+  );
 
   // ── F3 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F3.1', 'Boundary: Closing active first tab shifts focus to adjacent tab (index 0)', () => {
-    const { workbench } = createTestLab();
-    workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
-    workbench.activeFile = 'lru.js';
-    workbench.closeTab('lru.js');
-    assert.equal(workbench.openTabs[0], 'demo.js');
-    assert.equal(workbench.activeFile, 'demo.js', 'Next remaining tab must be activated');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F3.1',
+    'Boundary: Closing active first tab shifts focus to adjacent tab (index 0)',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
+      workbench.activeFile = 'lru.js';
+      workbench.closeTab('lru.js');
+      assert.equal(workbench.openTabs[0], 'demo.js');
+      assert.equal(workbench.activeFile, 'demo.js', 'Next remaining tab must be activated');
+    }
+  );
 
-  await registerTest('tier2', 'T2.F3.2', 'Boundary: Closing active last tab shifts focus to preceding tab', () => {
-    const { workbench } = createTestLab();
-    workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
-    workbench.activeFile = 'test.js';
-    workbench.closeTab('test.js');
-    assert.equal(workbench.openTabs[workbench.openTabs.length - 1], 'demo.js');
-    assert.equal(workbench.activeFile, 'demo.js', 'Preceding tab must be activated when closing last tab');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F3.2',
+    'Boundary: Closing active last tab shifts focus to preceding tab',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
+      workbench.activeFile = 'test.js';
+      workbench.closeTab('test.js');
+      assert.equal(workbench.openTabs[workbench.openTabs.length - 1], 'demo.js');
+      assert.equal(
+        workbench.activeFile,
+        'demo.js',
+        'Preceding tab must be activated when closing last tab'
+      );
+    }
+  );
 
-  await registerTest('tier2', 'T2.F3.3', 'Boundary: Closing an inactive tab does not alter activeFile', () => {
-    const { workbench } = createTestLab();
-    workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
-    workbench.activeFile = 'lru.js';
-    workbench.closeTab('demo.js');
-    assert.equal(workbench.activeFile, 'lru.js', 'activeFile must remain unchanged when closing inactive tab');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F3.3',
+    'Boundary: Closing an inactive tab does not alter activeFile',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openTabs = ['lru.js', 'demo.js', 'test.js'];
+      workbench.activeFile = 'lru.js';
+      workbench.closeTab('demo.js');
+      assert.equal(
+        workbench.activeFile,
+        'lru.js',
+        'activeFile must remain unchanged when closing inactive tab'
+      );
+    }
+  );
 
-  await registerTest('tier2', 'T2.F3.4', 'Boundary: Closing non-existent or already closed tab is safe no-op', () => {
-    const { workbench } = createTestLab();
-    const lenBefore = workbench.openTabs.length;
-    workbench.closeTab('ghost-file-not-found.js');
-    assert.equal(workbench.openTabs.length, lenBefore, 'Length must be unchanged on closing non-existent tab');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F3.4',
+    'Boundary: Closing non-existent or already closed tab is safe no-op',
+    () => {
+      const { workbench } = createTestLab();
+      const lenBefore = workbench.openTabs.length;
+      workbench.closeTab('ghost-file-not-found.js');
+      assert.equal(
+        workbench.openTabs.length,
+        lenBefore,
+        'Length must be unchanged on closing non-existent tab'
+      );
+    }
+  );
 
-  await registerTest('tier2', 'T2.F3.5', 'Boundary: Calling openFile on an already open tab focuses it without duplication', () => {
-    const { workbench } = createTestLab();
-    workbench.openFile('lru.js');
-    const countBefore = workbench.openTabs.filter(f => f === 'lru.js').length;
-    workbench.openFile('lru.js');
-    const countAfter = workbench.openTabs.filter(f => f === 'lru.js').length;
-    assert.equal(countBefore, 1);
-    assert.equal(countAfter, 1, 'lru.js must not be duplicated in openTabs');
-    assert.equal(workbench.activeFile, 'lru.js');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F3.5',
+    'Boundary: Calling openFile on an already open tab focuses it without duplication',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openFile('lru.js');
+      const countBefore = workbench.openTabs.filter((f) => f === 'lru.js').length;
+      workbench.openFile('lru.js');
+      const countAfter = workbench.openTabs.filter((f) => f === 'lru.js').length;
+      assert.equal(countBefore, 1);
+      assert.equal(countAfter, 1, 'lru.js must not be duplicated in openTabs');
+      assert.equal(workbench.activeFile, 'lru.js');
+    }
+  );
 
   // ── F4 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F4.1', 'Boundary: Initializing workbench with savedState openTabs: [] boots cleanly into empty state', () => {
-    localStorageMock.setItem('sd-codelab-v1:lru-cache-test', JSON.stringify({ openTabs: [], activeFile: null }));
-    const { container, workbench } = createTestLab();
-    assert.equal(workbench.openTabs.length, 0);
-    assert.equal(workbench.activeFile, null);
-    const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
-    assert.ok(emptyEditor);
-  });
-
-  await registerTest('tier2', 'T2.F4.2', 'Boundary: Keyboard shortcuts (Cmd+Enter) in empty editor do not throw null errors', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    const ev = new DOMEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
-    container.dispatchEvent(ev);
-    assert.equal(workbench.activeFile, null, 'Shortcut in empty editor must execute without error');
-  });
-
-  await registerTest('tier2', 'T2.F4.3', 'Boundary: Watermark omits duplicate Run Demo (top toolbar owns run actions)', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    assert.equal(container.querySelector('.codelab-empty-editor [data-cl-action="run-demo"]'), null, 'Watermark must not duplicate Run Demo');
-    assert.ok(container.querySelector('#cl-editor-actions [data-cl-action="run-demo"]'), 'Editor actions must still own Run Demo');
-  });
-
-  await registerTest('tier2', 'T2.F4.4', 'Boundary: Watermark omits duplicate Run Tests (workbench chrome owns run actions)', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    assert.equal(container.querySelector('.codelab-empty-editor [data-cl-action="run-tests"]'), null, 'Watermark must not duplicate Run Tests');
-    assert.ok(container.querySelector('[data-cl-action="run-tests"]'), 'Workbench chrome must still expose Run Tests');
-  });
-
-  await registerTest('tier2', 'T2.F4.5', 'Boundary: Markdown preview pane is hidden when empty editor state is active', () => {
-    const { container, workbench } = createTestLab();
-    workbench.openFile('README.md');
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    const mdPreview = container.querySelector('#cl-md-preview');
-    if (mdPreview) {
-      assert.equal(mdPreview.style.display, 'none', 'Markdown preview must be hidden in empty state');
+  await registerTest(
+    'tier2',
+    'T2.F4.1',
+    'Boundary: Initializing workbench with savedState openTabs: [] boots cleanly into empty state',
+    () => {
+      localStorageMock.setItem(
+        'sd-codelab-v1:lru-cache-test',
+        JSON.stringify({ openTabs: [], activeFile: null })
+      );
+      const { container, workbench } = createTestLab();
+      assert.equal(workbench.openTabs.length, 0);
+      assert.equal(workbench.activeFile, null);
+      const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
+      assert.ok(emptyEditor);
     }
-  });
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F4.2',
+    'Boundary: Keyboard shortcuts (Cmd+Enter) in empty editor do not throw null errors',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      const ev = new DOMEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
+      container.dispatchEvent(ev);
+      assert.equal(
+        workbench.activeFile,
+        null,
+        'Shortcut in empty editor must execute without error'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F4.3',
+    'Boundary: Watermark omits duplicate Run Demo (top toolbar owns run actions)',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      assert.equal(
+        container.querySelector('.codelab-empty-editor [data-cl-action="run-demo"]'),
+        null,
+        'Watermark must not duplicate Run Demo'
+      );
+      assert.ok(
+        container.querySelector('#cl-editor-actions [data-cl-action="run-demo"]'),
+        'Editor actions must still own Run Demo'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F4.4',
+    'Boundary: Watermark omits duplicate Run Tests (workbench chrome owns run actions)',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      assert.equal(
+        container.querySelector('.codelab-empty-editor [data-cl-action="run-tests"]'),
+        null,
+        'Watermark must not duplicate Run Tests'
+      );
+      assert.ok(
+        container.querySelector('[data-cl-action="run-tests"]'),
+        'Workbench chrome must still expose Run Tests'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F4.5',
+    'Boundary: Markdown preview pane is hidden when empty editor state is active',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.openFile('README.md');
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      const mdPreview = container.querySelector('#cl-md-preview');
+      if (mdPreview) {
+        assert.equal(
+          mdPreview.style.display,
+          'none',
+          'Markdown preview must be hidden in empty state'
+        );
+      }
+    }
+  );
 
   // ── F5 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F5.1', 'Boundary: Deeply nested paths (a/b/c/d/e/file.js) generate all intermediate folder nodes', () => {
-    const { workbench } = createTestLab({
-      files: { 'a/b/c/d/e/file.js': '// deep' }
-    });
-    const tree = workbench._buildFileTree ? workbench._buildFileTree() : null;
-    if (tree) {
-      assert.ok(tree.folders.has('a'), 'Tree must have root folder a');
-      assert.ok(tree.folders.get('a').folders.has('b'), 'Folder a must have subfolder b');
+  await registerTest(
+    'tier2',
+    'T2.F5.1',
+    'Boundary: Deeply nested paths (a/b/c/d/e/file.js) generate all intermediate folder nodes',
+    () => {
+      const { workbench } = createTestLab({
+        files: { 'a/b/c/d/e/file.js': '// deep' }
+      });
+      const tree = workbench._buildFileTree ? workbench._buildFileTree() : null;
+      if (tree) {
+        assert.ok(tree.folders.has('a'), 'Tree must have root folder a');
+        assert.ok(tree.folders.get('a').folders.has('b'), 'Folder a must have subfolder b');
+      }
     }
-  });
+  );
 
-  await registerTest('tier2', 'T2.F5.2', 'Boundary: Files with identical names in different directories render as distinct tree nodes', () => {
-    const { container } = createTestLab({
-      files: {
-        'src/index.js': '// src index',
-        'test/index.js': '// test index'
-      }
-    });
-    const srcIndex = container.querySelector('.codelab-explorer [data-cl-file="src/index.js"]');
-    const testIndex = container.querySelector('.codelab-explorer [data-cl-file="test/index.js"]');
-    assert.ok(srcIndex, 'src/index.js must be rendered');
-    assert.ok(testIndex, 'test/index.js must be rendered');
-    assert.notEqual(srcIndex, testIndex, 'Two index.js files in different directories must be separate nodes');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F5.2',
+    'Boundary: Files with identical names in different directories render as distinct tree nodes',
+    () => {
+      const { container } = createTestLab({
+        files: {
+          'src/index.js': '// src index',
+          'test/index.js': '// test index'
+        }
+      });
+      const srcIndex = container.querySelector('.codelab-explorer [data-cl-file="src/index.js"]');
+      const testIndex = container.querySelector('.codelab-explorer [data-cl-file="test/index.js"]');
+      assert.ok(srcIndex, 'src/index.js must be rendered');
+      assert.ok(testIndex, 'test/index.js must be rendered');
+      assert.notEqual(
+        srcIndex,
+        testIndex,
+        'Two index.js files in different directories must be separate nodes'
+      );
+    }
+  );
 
-  await registerTest('tier2', 'T2.F5.3', 'Boundary: Empty folders created without files render as collapsible folder nodes', () => {
-    const { container, workbench } = createTestLab();
-    workbench.createFolder('empty-dir');
-    const folderItem = container.querySelector('.codelab-explorer [data-cl-folder="empty-dir"]');
-    assert.ok(folderItem, 'Empty folder empty-dir must render in tree');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F5.3',
+    'Boundary: Empty folders created without files render as collapsible folder nodes',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.createFolder('empty-dir');
+      const folderItem = container.querySelector('.codelab-explorer [data-cl-folder="empty-dir"]');
+      assert.ok(folderItem, 'Empty folder empty-dir must render in tree');
+    }
+  );
 
-  await registerTest('tier2', 'T2.F5.4', 'Boundary: Special characters in file/folder names (@types, .env, _util.js) parse safely', () => {
-    const { container } = createTestLab({
-      files: {
-        '@config.json': '{"a":1}',
-        'src/_internal.js': '// internal',
-        '.env.example': 'KEY=VAL'
-      }
-    });
-    const configItem = container.querySelector('.codelab-explorer [data-cl-file="@config.json"]');
-    const internalItem = container.querySelector('.codelab-explorer [data-cl-file="src/_internal.js"]');
-    const envItem = container.querySelector('.codelab-explorer [data-cl-file=".env.example"]');
-    assert.ok(configItem, '@config.json must render safely');
-    assert.ok(internalItem, 'src/_internal.js must render safely');
-    assert.ok(envItem, '.env.example must render safely');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F5.4',
+    'Boundary: Special characters in file/folder names (@types, .env, _util.js) parse safely',
+    () => {
+      const { container } = createTestLab({
+        files: {
+          '@config.json': '{"a":1}',
+          'src/_internal.js': '// internal',
+          '.env.example': 'KEY=VAL'
+        }
+      });
+      const configItem = container.querySelector('.codelab-explorer [data-cl-file="@config.json"]');
+      const internalItem = container.querySelector(
+        '.codelab-explorer [data-cl-file="src/_internal.js"]'
+      );
+      const envItem = container.querySelector('.codelab-explorer [data-cl-file=".env.example"]');
+      assert.ok(configItem, '@config.json must render safely');
+      assert.ok(internalItem, 'src/_internal.js must render safely');
+      assert.ok(envItem, '.env.example must render safely');
+    }
+  );
 
-  await registerTest('tier2', 'T2.F5.5', 'Boundary: Collapsing parent folder hides all nested subfolders and descendant files', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'src/core/math/vector.js': '// vector'
-      }
-    });
-    workbench.toggleFolder('src');
-    assert.ok(workbench.collapsedFolders.has('src'), 'src must be marked collapsed');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F5.5',
+    'Boundary: Collapsing parent folder hides all nested subfolders and descendant files',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'src/core/math/vector.js': '// vector'
+        }
+      });
+      workbench.toggleFolder('src');
+      assert.ok(workbench.collapsedFolders.has('src'), 'src must be marked collapsed');
+    }
+  );
 
   // ── F6 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F6.1', 'Boundary: Creating file with existing path does not overwrite content silently', () => {
-    const { workbench } = createTestLab();
-    const original = workbench.files['lru.js'];
-    try {
-      workbench.createFile('lru.js', '// overwritten content');
-    } catch (_) {}
-    assert.equal(workbench.files['lru.js'], original, 'Existing file content should not be wiped');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F6.1',
+    'Boundary: Creating file with existing path does not overwrite content silently',
+    () => {
+      const { workbench } = createTestLab();
+      const original = workbench.files['lru.js'];
+      try {
+        workbench.createFile('lru.js', '// overwritten content');
+      } catch (_) {}
+      assert.equal(
+        workbench.files['lru.js'],
+        original,
+        'Existing file content should not be wiped'
+      );
+    }
+  );
 
-  await registerTest('tier2', 'T2.F6.2', 'Boundary: Renaming folder batch-renames all child files and updates openTabs', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'src/a.js': '// a',
-        'src/b.js': '// b'
-      }
-    });
-    workbench.openFile('src/a.js');
-    workbench.openFile('src/b.js');
-    workbench.renameFolder('src', 'lib');
-    assert.equal(workbench.files['src/a.js'], undefined);
-    assert.equal(workbench.files['src/b.js'], undefined);
-    assert.equal(workbench.files['lib/a.js'], '// a');
-    assert.equal(workbench.files['lib/b.js'], '// b');
-    assert.ok(workbench.openTabs.includes('lib/a.js'));
-    assert.ok(workbench.openTabs.includes('lib/b.js'));
-  });
+  await registerTest(
+    'tier2',
+    'T2.F6.2',
+    'Boundary: Renaming folder batch-renames all child files and updates openTabs',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'src/a.js': '// a',
+          'src/b.js': '// b'
+        }
+      });
+      workbench.openFile('src/a.js');
+      workbench.openFile('src/b.js');
+      workbench.renameFolder('src', 'lib');
+      assert.equal(workbench.files['src/a.js'], undefined);
+      assert.equal(workbench.files['src/b.js'], undefined);
+      assert.equal(workbench.files['lib/a.js'], '// a');
+      assert.equal(workbench.files['lib/b.js'], '// b');
+      assert.ok(workbench.openTabs.includes('lib/a.js'));
+      assert.ok(workbench.openTabs.includes('lib/b.js'));
+    }
+  );
 
-  await registerTest('tier2', 'T2.F6.3', 'Boundary: Renaming file to an existing file name is safely rejected', () => {
-    const { workbench } = createTestLab();
-    try {
-      workbench.renameFile('demo.js', 'lru.js');
-    } catch (_) {}
-    assert.ok(workbench.files['demo.js'], 'demo.js should still exist');
-    assert.ok(workbench.files['lru.js'], 'lru.js should still exist');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F6.3',
+    'Boundary: Renaming file to an existing file name is safely rejected',
+    () => {
+      const { workbench } = createTestLab();
+      try {
+        workbench.renameFile('demo.js', 'lru.js');
+      } catch (_) {}
+      assert.ok(workbench.files['demo.js'], 'demo.js should still exist');
+      assert.ok(workbench.files['lru.js'], 'lru.js should still exist');
+    }
+  );
 
-  await registerTest('tier2', 'T2.F6.4', 'Boundary: Deleting folder deletes all descendant files and closes open tabs', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'temp/one.js': '// one',
-        'temp/two.js': '// two',
-        'keep.js': '// keep'
-      }
-    });
-    workbench.openFile('temp/one.js');
-    workbench.openFile('keep.js');
-    workbench.deleteFolder('temp');
-    assert.equal(workbench.files['temp/one.js'], undefined);
-    assert.equal(workbench.files['temp/two.js'], undefined);
-    assert.ok(workbench.files['keep.js']);
-    assert.equal(workbench.openTabs.includes('temp/one.js'), false);
-    assert.ok(workbench.openTabs.includes('keep.js'));
-  });
+  await registerTest(
+    'tier2',
+    'T2.F6.4',
+    'Boundary: Deleting folder deletes all descendant files and closes open tabs',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'temp/one.js': '// one',
+          'temp/two.js': '// two',
+          'keep.js': '// keep'
+        }
+      });
+      workbench.openFile('temp/one.js');
+      workbench.openFile('keep.js');
+      workbench.deleteFolder('temp');
+      assert.equal(workbench.files['temp/one.js'], undefined);
+      assert.equal(workbench.files['temp/two.js'], undefined);
+      assert.ok(workbench.files['keep.js']);
+      assert.equal(workbench.openTabs.includes('temp/one.js'), false);
+      assert.ok(workbench.openTabs.includes('keep.js'));
+    }
+  );
 
-  await registerTest('tier2', 'T2.F6.5', 'Boundary: Canceling inline creation via Escape resets creatingItem state', () => {
-    const { workbench } = createTestLab();
-    workbench.creatingItem = { type: 'file', parentFolder: '' };
-    const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
-    doc.dispatchEvent(escEv);
-    if (workbench._escHandler) workbench._escHandler(escEv);
-    assert.equal(workbench.creatingItem, null, 'Escape must cancel inline creation');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F6.5',
+    'Boundary: Canceling inline creation via Escape resets creatingItem state',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.creatingItem = { type: 'file', parentFolder: '' };
+      const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
+      doc.dispatchEvent(escEv);
+      if (workbench._escHandler) workbench._escHandler(escEv);
+      assert.equal(workbench.creatingItem, null, 'Escape must cancel inline creation');
+    }
+  );
 
   // ── F7 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F7.1', 'Boundary: Dragging file onto its own parent directory is a safe no-op', () => {
-    const { workbench } = createTestLab({
-      files: { 'src/util.js': '// util' }
-    });
-    workbench.moveFile('src/util.js', 'src/util.js');
-    assert.ok(workbench.files['src/util.js']);
-  });
-
-  await registerTest('tier2', 'T2.F7.2', 'Boundary: Moving file when destination has same name handles collision safely', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'index.js': '// root',
-        'src/index.js': '// src'
-      }
-    });
-    try {
-      workbench.moveFile('index.js', 'src/index.js');
-    } catch (_) {}
-    assert.ok(workbench.files['src/index.js']);
-  });
-
-  await registerTest('tier2', 'T2.F7.3', 'Boundary: Moving active file updates active editor tab label and model URI', () => {
-    const { container, workbench } = createTestLab();
-    workbench.openFile('lru.js');
-    workbench.moveFile('lru.js', 'lib/lru.js');
-    const tab = container.querySelector('.codelab-tab[data-cl-file="lib/lru.js"]');
-    assert.ok(tab, 'New tab for lib/lru.js must be rendered');
-    assert.equal(workbench.activeFile, 'lib/lru.js');
-  });
-
-  await registerTest('tier2', 'T2.F7.4', 'Boundary: Dragging file into collapsed folder automatically expands it', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'target/existing.js': '// exist',
-        'file.js': '// file'
-      }
-    });
-    workbench.collapsedFolders.add('target');
-    workbench.moveFile('file.js', 'target/file.js');
-    assert.equal(workbench.collapsedFolders.has('target'), false, 'Destination folder should expand on drop');
-  });
-
-  await registerTest('tier2', 'T2.F7.5', 'Boundary: Dragover and dragleave correctly toggle drag-over CSS class', () => {
-    const { container } = createTestLab({
-      files: { 'folder/a.js': '//' }
-    });
-    const folderEl = container.querySelector('.codelab-explorer [data-cl-folder="folder"]');
-    if (folderEl) {
-      folderEl.dispatchEvent(new DOMEvent('dragover', { bubbles: true }));
-      folderEl.dispatchEvent(new DOMEvent('dragleave', { bubbles: true }));
-      assert.equal(folderEl.classList.contains('drag-over'), false);
+  await registerTest(
+    'tier2',
+    'T2.F7.1',
+    'Boundary: Dragging file onto its own parent directory is a safe no-op',
+    () => {
+      const { workbench } = createTestLab({
+        files: { 'src/util.js': '// util' }
+      });
+      workbench.moveFile('src/util.js', 'src/util.js');
+      assert.ok(workbench.files['src/util.js']);
     }
-  });
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F7.2',
+    'Boundary: Moving file when destination has same name handles collision safely',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'index.js': '// root',
+          'src/index.js': '// src'
+        }
+      });
+      try {
+        workbench.moveFile('index.js', 'src/index.js');
+      } catch (_) {}
+      assert.ok(workbench.files['src/index.js']);
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F7.3',
+    'Boundary: Moving active file updates active editor tab label and model URI',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.openFile('lru.js');
+      workbench.moveFile('lru.js', 'lib/lru.js');
+      const tab = container.querySelector('.codelab-tab[data-cl-file="lib/lru.js"]');
+      assert.ok(tab, 'New tab for lib/lru.js must be rendered');
+      assert.equal(workbench.activeFile, 'lib/lru.js');
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F7.4',
+    'Boundary: Dragging file into collapsed folder automatically expands it',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'target/existing.js': '// exist',
+          'file.js': '// file'
+        }
+      });
+      workbench.collapsedFolders.add('target');
+      workbench.moveFile('file.js', 'target/file.js');
+      assert.equal(
+        workbench.collapsedFolders.has('target'),
+        false,
+        'Destination folder should expand on drop'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F7.5',
+    'Boundary: Dragover and dragleave correctly toggle drag-over CSS class',
+    () => {
+      const { container } = createTestLab({
+        files: { 'folder/a.js': '//' }
+      });
+      const folderEl = container.querySelector('.codelab-explorer [data-cl-folder="folder"]');
+      if (folderEl) {
+        folderEl.dispatchEvent(new DOMEvent('dragover', { bubbles: true }));
+        folderEl.dispatchEvent(new DOMEvent('dragleave', { bubbles: true }));
+        assert.equal(folderEl.classList.contains('drag-over'), false);
+      }
+    }
+  );
 
   // ── F8 Boundaries ────────────────────────────────────────────────────────────
-  await registerTest('tier2', 'T2.F8.1', 'Boundary: Escape key closes open modal dialogs and exits fullscreen', () => {
-    const { container, workbench } = createTestLab();
-    workbench.isFullscreen = true;
-    const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
-    doc.dispatchEvent(escEv);
-    if (workbench._escHandler) workbench._escHandler(escEv);
-    assert.equal(workbench.isFullscreen, false, 'Escape must exit fullscreen');
-  });
-
-  await registerTest('tier2', 'T2.F8.2', 'Boundary: Tab bar has accessible role="tablist" and tabs have role="tab"', () => {
-    const { container } = createTestLab();
-    const tabList = container.querySelector('#cl-file-tabs, .codelab-file-tabs');
-    assert.ok(tabList, 'Tab bar element must exist');
-    assert.equal(tabList.getAttribute('role'), 'tablist');
-    const tabs = tabList.querySelectorAll('.codelab-tab');
-    for (const tab of tabs) {
-      assert.equal(tab.getAttribute('role'), 'tab');
-      assert.ok(tab.hasAttribute('aria-selected'));
+  await registerTest(
+    'tier2',
+    'T2.F8.1',
+    'Boundary: Escape key closes open modal dialogs and exits fullscreen',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.isFullscreen = true;
+      const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
+      doc.dispatchEvent(escEv);
+      if (workbench._escHandler) workbench._escHandler(escEv);
+      assert.equal(workbench.isFullscreen, false, 'Escape must exit fullscreen');
     }
-  });
+  );
 
-  await registerTest('tier2', 'T2.F8.3', 'Boundary: Stepper pills have role="tab" and container has role="tablist"', () => {
-    const { container } = createTestLab();
-    const pills = container.querySelectorAll('.codelab-guide .codelab-step-pill');
-    for (const pill of pills) {
-      assert.equal(pill.getAttribute('role'), 'tab');
+  await registerTest(
+    'tier2',
+    'T2.F8.2',
+    'Boundary: Tab bar has accessible role="tablist" and tabs have role="tab"',
+    () => {
+      const { container } = createTestLab();
+      const tabList = container.querySelector('#cl-file-tabs, .codelab-file-tabs');
+      assert.ok(tabList, 'Tab bar element must exist');
+      assert.equal(tabList.getAttribute('role'), 'tablist');
+      const tabs = tabList.querySelectorAll('.codelab-tab');
+      for (const tab of tabs) {
+        assert.equal(tab.getAttribute('role'), 'tab');
+        assert.ok(tab.hasAttribute('aria-selected'));
+      }
     }
-  });
+  );
 
-  await registerTest('tier2', 'T2.F8.4', 'Boundary: Mode buttons have role="tab" with aria-selected matching active mode', () => {
-    const { container } = createTestLab({ mode: 'guided' });
-    const guidedBtn = container.querySelector('.codelab-mode-btn[data-cl-mode="guided"]');
-    const sandboxBtn = container.querySelector('.codelab-mode-btn[data-cl-mode="sandbox"]');
-    assert.equal(guidedBtn.getAttribute('aria-selected'), 'true');
-    assert.equal(sandboxBtn.getAttribute('aria-selected'), 'false');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F8.3',
+    'Boundary: Stepper pills have role="tab" and container has role="tablist"',
+    () => {
+      const { container } = createTestLab();
+      const pills = container.querySelectorAll('.codelab-guide .codelab-step-pill');
+      for (const pill of pills) {
+        assert.equal(pill.getAttribute('role'), 'tab');
+      }
+    }
+  );
 
-  await registerTest('tier2', 'T2.F8.5', 'Boundary: Language toggle buttons have aria-pressed matching active language', () => {
-    const { container } = createTestLab({ lang: 'js' });
-    const jsBtn = container.querySelector('.codelab-lang-btn[data-cl-lang="js"]');
-    const tsBtn = container.querySelector('.codelab-lang-btn[data-cl-lang="ts"]');
-    assert.equal(jsBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(tsBtn.getAttribute('aria-pressed'), 'false');
-  });
+  await registerTest(
+    'tier2',
+    'T2.F8.4',
+    'Boundary: Mode buttons have role="tab" with aria-selected matching active mode',
+    () => {
+      const { container } = createTestLab({ mode: 'guided' });
+      const guidedBtn = container.querySelector('.codelab-mode-btn[data-cl-mode="guided"]');
+      const sandboxBtn = container.querySelector('.codelab-mode-btn[data-cl-mode="sandbox"]');
+      assert.equal(guidedBtn.getAttribute('aria-selected'), 'true');
+      assert.equal(sandboxBtn.getAttribute('aria-selected'), 'false');
+    }
+  );
+
+  await registerTest(
+    'tier2',
+    'T2.F8.5',
+    'Boundary: Language toggle buttons have aria-pressed matching active language',
+    () => {
+      const { container } = createTestLab({ lang: 'js' });
+      const jsBtn = container.querySelector('.codelab-lang-btn[data-cl-lang="js"]');
+      const tsBtn = container.querySelector('.codelab-lang-btn[data-cl-lang="ts"]');
+      assert.equal(jsBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(tsBtn.getAttribute('aria-pressed'), 'false');
+    }
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1505,115 +2357,172 @@ async function runTier2() {
 async function runTier3() {
   console.log('\n=== Running Tier 3: Cross-Feature Interactions ===\n');
 
-  await registerTest('tier3', 'T3.1', '[F3 + F6] Tab Close + File Rename: Closed tab file renamed in tree reopens with new path', () => {
-    const { workbench } = createTestLab();
-    workbench.openFile('demo.js');
-    workbench.closeTab('demo.js');
-    workbench.renameFile('demo.js', 'walkthrough.js');
-    assert.equal(workbench.openTabs.includes('demo.js'), false);
-    workbench.openFile('walkthrough.js');
-    assert.ok(workbench.openTabs.includes('walkthrough.js'));
-    assert.equal(workbench.activeFile, 'walkthrough.js');
-  });
+  await registerTest(
+    'tier3',
+    'T3.1',
+    '[F3 + F6] Tab Close + File Rename: Closed tab file renamed in tree reopens with new path',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openFile('demo.js');
+      workbench.closeTab('demo.js');
+      workbench.renameFile('demo.js', 'walkthrough.js');
+      assert.equal(workbench.openTabs.includes('demo.js'), false);
+      workbench.openFile('walkthrough.js');
+      assert.ok(workbench.openTabs.includes('walkthrough.js'));
+      assert.equal(workbench.activeFile, 'walkthrough.js');
+    }
+  );
 
-  await registerTest('tier3', 'T3.2', '[F3 + F6] Active Tab + File Rename: Renaming currently active file updates tab title & model', () => {
-    const { container, workbench } = createTestLab();
-    workbench.openFile('lru.js');
-    assert.equal(workbench.activeFile, 'lru.js');
-    workbench.renameFile('lru.js', 'lru-cache.js');
-    assert.equal(workbench.activeFile, 'lru-cache.js');
-    assert.ok(workbench.openTabs.includes('lru-cache.js'));
-    assert.equal(workbench.openTabs.includes('lru.js'), false);
-    const tab = container.querySelector('.codelab-tab[data-cl-file="lru-cache.js"]');
-    assert.ok(tab, 'Renamed tab must exist in DOM');
-  });
+  await registerTest(
+    'tier3',
+    'T3.2',
+    '[F3 + F6] Active Tab + File Rename: Renaming currently active file updates tab title & model',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.openFile('lru.js');
+      assert.equal(workbench.activeFile, 'lru.js');
+      workbench.renameFile('lru.js', 'lru-cache.js');
+      assert.equal(workbench.activeFile, 'lru-cache.js');
+      assert.ok(workbench.openTabs.includes('lru-cache.js'));
+      assert.equal(workbench.openTabs.includes('lru.js'), false);
+      const tab = container.querySelector('.codelab-tab[data-cl-file="lru-cache.js"]');
+      assert.ok(tab, 'Renamed tab must exist in DOM');
+    }
+  );
 
-  await registerTest('tier3', 'T3.3', '[F3 + F6] Open Tabs + Folder Delete: Deleting folder closes only its child tabs', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'src/a.js': '// a',
-        'src/b.js': '// b',
-        'root.js': '// root'
-      }
-    });
-    workbench.openTabs = ['src/a.js', 'root.js', 'src/b.js'];
-    workbench.activeFile = 'src/a.js';
-    workbench.deleteFolder('src');
-    assert.deepEqual(workbench.openTabs, ['root.js']);
-    assert.equal(workbench.activeFile, 'root.js');
-  });
+  await registerTest(
+    'tier3',
+    'T3.3',
+    '[F3 + F6] Open Tabs + Folder Delete: Deleting folder closes only its child tabs',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'src/a.js': '// a',
+          'src/b.js': '// b',
+          'root.js': '// root'
+        }
+      });
+      workbench.openTabs = ['src/a.js', 'root.js', 'src/b.js'];
+      workbench.activeFile = 'src/a.js';
+      workbench.deleteFolder('src');
+      assert.deepEqual(workbench.openTabs, ['root.js']);
+      assert.equal(workbench.activeFile, 'root.js');
+    }
+  );
 
-  await registerTest('tier3', 'T3.4', '[F3 + F7] Drag-and-Drop + Active Tab: Moving active file updates activeFile and openTabs', () => {
-    const { workbench } = createTestLab();
-    workbench.openFile('test.js');
-    workbench.createFolder('tests');
-    workbench.moveFile('test.js', 'tests/test.js');
-    assert.equal(workbench.activeFile, 'tests/test.js');
-    assert.ok(workbench.openTabs.includes('tests/test.js'));
-    assert.equal(workbench.openTabs.includes('test.js'), false);
-  });
+  await registerTest(
+    'tier3',
+    'T3.4',
+    '[F3 + F7] Drag-and-Drop + Active Tab: Moving active file updates activeFile and openTabs',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openFile('test.js');
+      workbench.createFolder('tests');
+      workbench.moveFile('test.js', 'tests/test.js');
+      assert.equal(workbench.activeFile, 'tests/test.js');
+      assert.ok(workbench.openTabs.includes('tests/test.js'));
+      assert.equal(workbench.openTabs.includes('test.js'), false);
+    }
+  );
 
-  await registerTest('tier3', 'T3.5', '[F4 + F6] Empty Editor + Inline Create: Creating file from empty state dismisses empty view', () => {
-    const { container, workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    assert.equal(workbench.activeFile, null);
-    workbench.createFile('notes.txt', 'quick note');
-    assert.equal(workbench.activeFile, 'notes.txt');
-    assert.ok(workbench.openTabs.includes('notes.txt'));
-    const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
-    assert.equal(emptyEditor.style.display, 'none');
-  });
+  await registerTest(
+    'tier3',
+    'T3.5',
+    '[F4 + F6] Empty Editor + Inline Create: Creating file from empty state dismisses empty view',
+    () => {
+      const { container, workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      assert.equal(workbench.activeFile, null);
+      workbench.createFile('notes.txt', 'quick note');
+      assert.equal(workbench.activeFile, 'notes.txt');
+      assert.ok(workbench.openTabs.includes('notes.txt'));
+      const emptyEditor = container.querySelector('.codelab-empty-editor, #cl-empty-editor');
+      assert.equal(emptyEditor.style.display, 'none');
+    }
+  );
 
-  await registerTest('tier3', 'T3.6', '[F2 + F3] Stepper Navigation + Tab Open: Selecting step opens targetFile in tabs if closed', () => {
-    const { workbench } = createTestLab();
-    workbench.closeTab('lru.js');
-    assert.equal(workbench.openTabs.includes('lru.js'), false);
-    workbench.selectStep(0, true);
-    assert.ok(workbench.openTabs.includes('lru.js'), 'Target file must be opened in tabs on step select');
-    assert.equal(workbench.activeFile, 'lru.js');
-  });
+  await registerTest(
+    'tier3',
+    'T3.6',
+    '[F2 + F3] Stepper Navigation + Tab Open: Selecting step opens targetFile in tabs if closed',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.closeTab('lru.js');
+      assert.equal(workbench.openTabs.includes('lru.js'), false);
+      workbench.selectStep(0, true);
+      assert.ok(
+        workbench.openTabs.includes('lru.js'),
+        'Target file must be opened in tabs on step select'
+      );
+      assert.equal(workbench.activeFile, 'lru.js');
+    }
+  );
 
-  await registerTest('tier3', 'T3.7', '[F1 + F2] Mode Switch + Stepper Visibility: Switching to sandbox hides stepper; guided restores it', () => {
-    const { container, workbench } = createTestLab();
-    workbench.setMode('sandbox');
-    const pillsSandbox = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
-    assert.equal(pillsSandbox.length, 0);
-    const stepperHost = container.querySelector('#cl-step-pills');
-    if (stepperHost) assert.equal(stepperHost.children.length, 0);
+  await registerTest(
+    'tier3',
+    'T3.7',
+    '[F1 + F2] Mode Switch + Stepper Visibility: Switching to sandbox hides stepper; guided restores it',
+    () => {
+      const { container, workbench } = createTestLab();
+      workbench.setMode('sandbox');
+      const pillsSandbox = container.querySelectorAll('#cl-editor-actions .codelab-step-pill');
+      assert.equal(pillsSandbox.length, 0);
+      const stepperHost = container.querySelector('#cl-step-pills');
+      if (stepperHost) assert.equal(stepperHost.children.length, 0);
 
-    workbench.setMode('guided');
-    const pillsGuided = container.querySelectorAll('.codelab-guide .codelab-step-pill');
-    assert.equal(pillsGuided.length, workbench.steps.length);
-  });
+      workbench.setMode('guided');
+      const pillsGuided = container.querySelectorAll('.codelab-guide .codelab-step-pill');
+      assert.equal(pillsGuided.length, workbench.steps.length);
+    }
+  );
 
-  await registerTest('tier3', 'T3.8', '[F5 + F7] Folder Collapse + Drag-and-Drop: Moving file expands destination collapsed folder', () => {
-    const { workbench } = createTestLab({
-      files: {
-        'dest/a.js': '// a',
-        'src.js': '// src'
-      }
-    });
-    workbench.collapsedFolders.add('dest');
-    workbench.moveFile('src.js', 'dest/src.js');
-    assert.equal(workbench.collapsedFolders.has('dest'), false, 'Collapsed dest folder must auto-expand');
-  });
+  await registerTest(
+    'tier3',
+    'T3.8',
+    '[F5 + F7] Folder Collapse + Drag-and-Drop: Moving file expands destination collapsed folder',
+    () => {
+      const { workbench } = createTestLab({
+        files: {
+          'dest/a.js': '// a',
+          'src.js': '// src'
+        }
+      });
+      workbench.collapsedFolders.add('dest');
+      workbench.moveFile('src.js', 'dest/src.js');
+      assert.equal(
+        workbench.collapsedFolders.has('dest'),
+        false,
+        'Collapsed dest folder must auto-expand'
+      );
+    }
+  );
 
-  await registerTest('tier3', 'T3.9', '[F1 + F4] Empty Editor + Run Demo: Triggering Run Demo from empty editor updates terminal logs', () => {
-    const { workbench } = createTestLab();
-    while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
-    assert.equal(workbench.activeFile, null);
-    workbench.runDemo();
-    assert.ok(workbench.terminalLogs.length > 0);
-  });
+  await registerTest(
+    'tier3',
+    'T3.9',
+    '[F1 + F4] Empty Editor + Run Demo: Triggering Run Demo from empty editor updates terminal logs',
+    () => {
+      const { workbench } = createTestLab();
+      while (workbench.openTabs.length) workbench.closeTab(workbench.openTabs[0]);
+      assert.equal(workbench.activeFile, null);
+      workbench.runDemo();
+      assert.ok(workbench.terminalLogs.length > 0);
+    }
+  );
 
-  await registerTest('tier3', 'T3.10', '[F1 + F5] Language Switch + File List: Switching language switches active files appropriately', () => {
-    const { workbench } = createTestLab({
-      lang: 'js',
-      tsStarterFiles: { 'lru.ts': '// ts lru', 'test.ts': '// ts test' }
-    });
-    workbench.setLanguage('ts');
-    assert.equal(workbench.lang, 'ts');
-  });
+  await registerTest(
+    'tier3',
+    'T3.10',
+    '[F1 + F5] Language Switch + File List: Switching language switches active files appropriately',
+    () => {
+      const { workbench } = createTestLab({
+        lang: 'js',
+        tsStarterFiles: { 'lru.ts': '// ts lru', 'test.ts': '// ts test' }
+      });
+      workbench.setLanguage('ts');
+      assert.equal(workbench.lang, 'ts');
+    }
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1638,7 +2547,8 @@ async function runTier4() {
 
     // 3. User clicks Next Step in guide footer
     const nextBtn = container.querySelector('.codelab-guide__footer [data-cl-step="1"]');
-    if (nextBtn) nextBtn.click(); else workbench.selectStep(1, true);
+    if (nextBtn) nextBtn.click();
+    else workbench.selectStep(1, true);
 
     // 4. Verify Step 2 is now active
     assert.equal(workbench.activeStepIndex, 1);
@@ -1677,199 +2587,286 @@ async function runTier4() {
     assert.ok(workbench.openTabs.includes('engine/lru.js'));
   });
 
-  await registerTest('tier4', 'T4.3', 'Workload: LocalStorage Session Persistence & Restoration', () => {
-    // 1. First session modifies state
-    const { workbench: wb1 } = createTestLab();
-    wb1.closeTab('demo.js');
-    wb1.createFolder('src');
-    wb1.toggleFolder('src');
-    wb1.selectStep(2, false);
-    wb1._saveState();
+  await registerTest(
+    'tier4',
+    'T4.3',
+    'Workload: LocalStorage Session Persistence & Restoration',
+    () => {
+      // 1. First session modifies state
+      const { workbench: wb1 } = createTestLab();
+      wb1.closeTab('demo.js');
+      wb1.createFolder('src');
+      wb1.toggleFolder('src');
+      wb1.selectStep(2, false);
+      wb1._saveState();
 
-    // 2. Second session boots with same labId
-    const { workbench: wb2 } = createTestLab();
-    assert.equal(wb2.openTabs.includes('demo.js'), false, 'Restored session must preserve closed tabs');
-    assert.ok(wb2.collapsedFolders.has('src'), 'Restored session must preserve collapsed folder state');
-    assert.equal(wb2.activeStepIndex, 2, 'Restored session must preserve active step');
-  });
+      // 2. Second session boots with same labId
+      const { workbench: wb2 } = createTestLab();
+      assert.equal(
+        wb2.openTabs.includes('demo.js'),
+        false,
+        'Restored session must preserve closed tabs'
+      );
+      assert.ok(
+        wb2.collapsedFolders.has('src'),
+        'Restored session must preserve collapsed folder state'
+      );
+      assert.equal(wb2.activeStepIndex, 2, 'Restored session must preserve active step');
+    }
+  );
 
-  await registerTest('tier4', 'T4.4', 'Workload: Workspace Reset and State Restoration Workflow', () => {
-    const { workbench } = createTestLab();
+  await registerTest(
+    'tier4',
+    'T4.4',
+    'Workload: Workspace Reset and State Restoration Workflow',
+    () => {
+      const { workbench } = createTestLab();
 
-    // 1. User adds custom files and folders
-    workbench.createFile('scratch.js', '// scratch');
-    workbench.createFolder('temp');
-    workbench.files['lru.js'] = '// modified user code';
-    workbench.completedSteps.add('step-1');
+      // 1. User adds custom files and folders
+      workbench.createFile('scratch.js', '// scratch');
+      workbench.createFolder('temp');
+      workbench.files['lru.js'] = '// modified user code';
+      workbench.completedSteps.add('step-1');
 
-    // 2. User triggers Reset Lab
-    workbench.resetLab();
+      // 2. User triggers Reset Lab
+      workbench.resetLab();
 
-    // 3. Custom files wiped, starter files restored, progress reset
-    assert.equal(workbench.files['scratch.js'], undefined, 'Custom file must be wiped on reset');
-    assert.notEqual(workbench.files['lru.js'], '// modified user code', 'Core file must be restored to starter state');
-    assert.equal(workbench.completedSteps.size, 0, 'Completed steps must be cleared on reset');
-  });
+      // 3. Custom files wiped, starter files restored, progress reset
+      assert.equal(workbench.files['scratch.js'], undefined, 'Custom file must be wiped on reset');
+      assert.notEqual(
+        workbench.files['lru.js'],
+        '// modified user code',
+        'Core file must be restored to starter state'
+      );
+      assert.equal(workbench.completedSteps.size, 0, 'Completed steps must be cleared on reset');
+    }
+  );
 
-  await registerTest('tier4', 'T4.5', 'Workload: Sandbox Exploration & Layout Control Workflow', () => {
-    const { container, workbench } = createTestLab();
+  await registerTest(
+    'tier4',
+    'T4.5',
+    'Workload: Sandbox Exploration & Layout Control Workflow',
+    () => {
+      const { container, workbench } = createTestLab();
 
-    // 1. Switch to sandbox
-    workbench.setMode('sandbox');
-    assert.equal(workbench.mode, 'sandbox');
+      // 1. Switch to sandbox
+      workbench.setMode('sandbox');
+      assert.equal(workbench.mode, 'sandbox');
 
-    // 2. Toggle guide pane closed
-    const guideToggle = container.querySelector('[data-cl-action="toggle-guide"]');
-    if (guideToggle) guideToggle.click(); else workbench.toggleGuide?.();
-    const guidePane = container.querySelector('.codelab-guide');
-    if (guidePane) assert.ok(guidePane.classList.contains('collapsed') || guidePane.style.display === 'none');
+      // 2. Toggle guide pane closed
+      const guideToggle = container.querySelector('[data-cl-action="toggle-guide"]');
+      if (guideToggle) guideToggle.click();
+      else workbench.toggleGuide?.();
+      const guidePane = container.querySelector('.codelab-guide');
+      if (guidePane)
+        assert.ok(guidePane.classList.contains('collapsed') || guidePane.style.display === 'none');
 
-    // 3. Toggle fullscreen
-    const fsToggle = container.querySelector('[data-cl-action="toggle-fullscreen"]');
-    if (fsToggle) fsToggle.click(); else workbench.toggleFullscreen?.();
-    assert.equal(workbench.isFullscreen, true);
+      // 3. Toggle fullscreen
+      const fsToggle = container.querySelector('[data-cl-action="toggle-fullscreen"]');
+      if (fsToggle) fsToggle.click();
+      else workbench.toggleFullscreen?.();
+      assert.equal(workbench.isFullscreen, true);
 
-    // 4. Press Escape to exit fullscreen
-    const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
-    doc.dispatchEvent(escEv);
-    if (workbench._escHandler) workbench._escHandler(escEv);
-    assert.equal(workbench.isFullscreen, false);
-  });
+      // 4. Press Escape to exit fullscreen
+      const escEv = new DOMEvent('keydown', { key: 'Escape', bubbles: true });
+      doc.dispatchEvent(escEv);
+      if (workbench._escHandler) workbench._escHandler(escEv);
+      assert.equal(workbench.isFullscreen, false);
+    }
+  );
 
-  await registerTest('tier4', 'T4.6', 'Workload: Complex Nested Tree Restructuring & Model Caching', () => {
-    const { workbench } = createTestLab();
+  await registerTest(
+    'tier4',
+    'T4.6',
+    'Workload: Complex Nested Tree Restructuring & Model Caching',
+    () => {
+      const { workbench } = createTestLab();
 
-    // 1. Build nested hierarchy
-    workbench.createFolder('lib');
-    workbench.createFolder('lib/algorithms');
-    workbench.createFile('lib/algorithms/lru.js', '// deep lru');
+      // 1. Build nested hierarchy
+      workbench.createFolder('lib');
+      workbench.createFolder('lib/algorithms');
+      workbench.createFile('lib/algorithms/lru.js', '// deep lru');
 
-    // 2. Mount and verify model
-    workbench.openFile('lib/algorithms/lru.js');
-    assert.equal(workbench.activeFile, 'lib/algorithms/lru.js');
-    const model = workbench.models.get('lib/algorithms/lru.js');
-    if (model) assert.equal(model.isDisposed, false);
+      // 2. Mount and verify model
+      workbench.openFile('lib/algorithms/lru.js');
+      assert.equal(workbench.activeFile, 'lib/algorithms/lru.js');
+      const model = workbench.models.get('lib/algorithms/lru.js');
+      if (model) assert.equal(model.isDisposed, false);
 
-    // 3. Rename intermediate folder
-    workbench.renameFolder('lib/algorithms', 'lib/structures');
-    assert.ok(workbench.files['lib/structures/lru.js']);
-    assert.equal(workbench.activeFile, 'lib/structures/lru.js');
-    assert.ok(workbench.openTabs.includes('lib/structures/lru.js'));
+      // 3. Rename intermediate folder
+      workbench.renameFolder('lib/algorithms', 'lib/structures');
+      assert.ok(workbench.files['lib/structures/lru.js']);
+      assert.equal(workbench.activeFile, 'lib/structures/lru.js');
+      assert.ok(workbench.openTabs.includes('lib/structures/lru.js'));
 
-    // 4. Delete parent folder
-    workbench.deleteFolder('lib');
-    assert.equal(workbench.files['lib/structures/lru.js'], undefined);
-    assert.equal(workbench.openTabs.includes('lib/structures/lru.js'), false);
-  });
+      // 4. Delete parent folder
+      workbench.deleteFolder('lib');
+      assert.equal(workbench.files['lib/structures/lru.js'], undefined);
+      assert.equal(workbench.openTabs.includes('lib/structures/lru.js'), false);
+    }
+  );
 
   // ── VS Code IDE & Third-Party SDK Capabilities Verification ─────────────
-  await registerTest('tier4', 'T4.7', 'VSCode-1: Command Palette (> commands & Quick Open files)', () => {
-    const { workbench } = createTestLab();
-    workbench.openCommandPalette('commands');
-    const slot = workbench.container.querySelector('#cl-modal-slot');
-    assert.ok(slot.innerHTML.includes('codelab-palette'), 'Palette modal should render');
-    assert.ok(workbench._currentPaletteItems.length >= 10, 'Should list IDE commands');
+  await registerTest(
+    'tier4',
+    'T4.7',
+    'VSCode-1: Command Palette (> commands & Quick Open files)',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openCommandPalette('commands');
+      const slot = workbench.container.querySelector('#cl-modal-slot');
+      assert.ok(slot.innerHTML.includes('codelab-palette'), 'Palette modal should render');
+      assert.ok(workbench._currentPaletteItems.length >= 10, 'Should list IDE commands');
 
-    // Filter commands
-    workbench._renderPaletteList('> Diff');
-    assert.ok(workbench._currentPaletteItems.some(i => i.id === 'compare-solution'), 'Should filter Diff commands');
+      // Filter commands
+      workbench._renderPaletteList('> Diff');
+      assert.ok(
+        workbench._currentPaletteItems.some((i) => i.id === 'compare-solution'),
+        'Should filter Diff commands'
+      );
 
-    // Quick Open files mode
-    workbench.openCommandPalette('files');
-    workbench._renderPaletteList('test');
-    assert.ok(workbench._currentPaletteItems.some(i => i.id === 'test.js'), 'Should filter workspace files');
-    workbench._executePaletteSelection(0);
-    assert.equal(workbench.activeFile, 'test.js', 'Selecting file in Quick Open should activate it');
-  });
+      // Quick Open files mode
+      workbench.openCommandPalette('files');
+      workbench._renderPaletteList('test');
+      assert.ok(
+        workbench._currentPaletteItems.some((i) => i.id === 'test.js'),
+        'Should filter workspace files'
+      );
+      workbench._executePaletteSelection(0);
+      assert.equal(
+        workbench.activeFile,
+        'test.js',
+        'Selecting file in Quick Open should activate it'
+      );
+    }
+  );
 
-  await registerTest('tier4', 'T4.8', 'VSCode-2: Right-Click Context Menus on Explorer & Tabs + Duplicate/Close Others', () => {
-    const { workbench } = createTestLab();
-    workbench.openContextMenu(100, 120, [
-      { label: 'Duplicate File', action: 'duplicate-file', target: 'lru.js' },
-      { divider: true },
-      { label: 'Delete File', action: 'delete-file', target: 'lru.js', danger: true }
-    ]);
-    const ctxSlot = workbench.container.querySelector('#cl-context-menu-slot');
-    assert.ok(ctxSlot.innerHTML.includes('codelab-context-menu'), 'Context menu should render');
+  await registerTest(
+    'tier4',
+    'T4.8',
+    'VSCode-2: Right-Click Context Menus on Explorer & Tabs + Duplicate/Close Others',
+    () => {
+      const { workbench } = createTestLab();
+      workbench.openContextMenu(100, 120, [
+        { label: 'Duplicate File', action: 'duplicate-file', target: 'lru.js' },
+        { divider: true },
+        { label: 'Delete File', action: 'delete-file', target: 'lru.js', danger: true }
+      ]);
+      const ctxSlot = workbench.container.querySelector('#cl-context-menu-slot');
+      assert.ok(ctxSlot.innerHTML.includes('codelab-context-menu'), 'Context menu should render');
 
-    const dupName = workbench.duplicateFile('lru.js');
-    assert.equal(dupName, 'lru.copy.js');
-    assert.ok(workbench.files['lru.copy.js'], 'Duplicate file should exist in VFS');
+      const dupName = workbench.duplicateFile('lru.js');
+      assert.equal(dupName, 'lru.copy.js');
+      assert.ok(workbench.files['lru.copy.js'], 'Duplicate file should exist in VFS');
 
-    workbench.closeOtherTabs('lru.copy.js');
-    assert.deepEqual(workbench.getOpenTabs(), ['lru.copy.js']);
+      workbench.closeOtherTabs('lru.copy.js');
+      assert.deepEqual(workbench.getOpenTabs(), ['lru.copy.js']);
 
-    workbench.closeAllTabs();
-    assert.deepEqual(workbench.getOpenTabs(), []);
-    workbench.closeContextMenu();
-    assert.equal(ctxSlot.innerHTML, '');
-  });
+      workbench.closeAllTabs();
+      assert.deepEqual(workbench.getOpenTabs(), []);
+      workbench.closeContextMenu();
+      assert.equal(ctxSlot.innerHTML, '');
+    }
+  );
 
-  await registerTest('tier4', 'T4.9', 'VSCode-3: Editor Breadcrumbs Bar (workspace › folder › file › symbol)', () => {
-    const { workbench } = createTestLab({ mode: 'guided' });
-    workbench.createFile('src/engine/storage.js', 'class StorageEngine {\n  put(k, v) {}\n}\n');
-    const bc = workbench.container.querySelector('#cl-breadcrumbs');
-    assert.ok(bc, 'Breadcrumbs bar should exist');
-    assert.ok(bc.innerHTML.includes('src'), 'Breadcrumbs should include folder segment');
-    assert.ok(bc.innerHTML.includes('storage.js'), 'Breadcrumbs should include file segment');
-    assert.ok(bc.innerHTML.includes('StorageEngine'), 'Breadcrumbs should detect class symbol');
-  });
+  await registerTest(
+    'tier4',
+    'T4.9',
+    'VSCode-3: Editor Breadcrumbs Bar (workspace › folder › file › symbol)',
+    () => {
+      const { workbench } = createTestLab({ mode: 'guided' });
+      workbench.createFile('src/engine/storage.js', 'class StorageEngine {\n  put(k, v) {}\n}\n');
+      const bc = workbench.container.querySelector('#cl-breadcrumbs');
+      assert.ok(bc, 'Breadcrumbs bar should exist');
+      assert.ok(bc.innerHTML.includes('src'), 'Breadcrumbs should include folder segment');
+      assert.ok(bc.innerHTML.includes('storage.js'), 'Breadcrumbs should include file segment');
+      assert.ok(bc.innerHTML.includes('StorageEngine'), 'Breadcrumbs should detect class symbol');
+    }
+  );
 
-  await registerTest('tier4', 'T4.14', 'VSCode-3b: Workspace Folder Switcher scopes the explorer (dropdown + breadcrumb)', () => {
-    const { workbench } = createTestLab({ mode: 'guided' });
-    workbench.createFile('src/index.js', 'const x = 1;\n');
-    workbench.createFile('src/engine/storage.js', 'class StorageEngine {}\n');
+  await registerTest(
+    'tier4',
+    'T4.14',
+    'VSCode-3b: Workspace Folder Switcher scopes the explorer (dropdown + breadcrumb)',
+    () => {
+      const { workbench } = createTestLab({ mode: 'guided' });
+      workbench.createFile('src/index.js', 'const x = 1;\n');
+      workbench.createFile('src/engine/storage.js', 'class StorageEngine {}\n');
 
-    // Breadcrumb path items must use the styled (plural) class names.
-    workbench.openFile('src/index.js');
-    workbench._renderBreadcrumbs();
-    const bc = workbench.container.querySelector('#cl-breadcrumbs');
-    assert.ok(bc.querySelector('.codelab-breadcrumbs__item--root'), 'root breadcrumb uses styled class');
-    assert.ok(bc.querySelector('.codelab-breadcrumbs__item--file'), 'file breadcrumb uses styled class');
-    assert.ok(bc.querySelector('[data-cl-breadcrumb-folder="src"]'), 'folder breadcrumb is clickable for scoping');
+      // Breadcrumb path items must use the styled (plural) class names.
+      workbench.openFile('src/index.js');
+      workbench._renderBreadcrumbs();
+      const bc = workbench.container.querySelector('#cl-breadcrumbs');
+      assert.ok(
+        bc.querySelector('.codelab-breadcrumbs__item--root'),
+        'root breadcrumb uses styled class'
+      );
+      assert.ok(
+        bc.querySelector('.codelab-breadcrumbs__item--file'),
+        'file breadcrumb uses styled class'
+      );
+      assert.ok(
+        bc.querySelector('[data-cl-breadcrumb-folder="src"]'),
+        'folder breadcrumb is clickable for scoping'
+      );
 
-    // Folder switcher enumerates explicit and file-derived (nested) folders.
-    const folders = workbench._listWorkspaceFolders();
-    assert.ok(folders.includes('src'), 'src folder listed');
-    assert.ok(folders.includes('src/engine'), 'nested src/engine folder listed');
+      // Folder switcher enumerates explicit and file-derived (nested) folders.
+      const folders = workbench._listWorkspaceFolders();
+      assert.ok(folders.includes('src'), 'src folder listed');
+      assert.ok(folders.includes('src/engine'), 'nested src/engine folder listed');
 
-    // Opening the dropdown renders its options.
-    workbench.folderSwitcherOpen = true;
-    workbench._renderBreadcrumbs();
-    const menu = workbench.container.querySelector('.codelab-folder-switcher__menu');
-    assert.ok(menu, 'dropdown menu renders when open');
-    assert.ok(menu.querySelector('[data-cl-folder-option="src"]'), 'menu offers the src scope');
+      // Opening the dropdown renders its options.
+      workbench.folderSwitcherOpen = true;
+      workbench._renderBreadcrumbs();
+      const menu = workbench.container.querySelector('.codelab-folder-switcher__menu');
+      assert.ok(menu, 'dropdown menu renders when open');
+      assert.ok(menu.querySelector('[data-cl-folder-option="src"]'), 'menu offers the src scope');
 
-    // Scoping hides root-level files and adds a "back to workspace" row.
-    workbench.explorerFolder = 'src';
-    workbench.folderSwitcherOpen = false;
-    workbench._renderFileLists();
-    let html = workbench.container.querySelector('#cl-explorer-list').innerHTML;
-    assert.ok(html.includes('index.js'), 'scoped explorer shows files inside src');
-    assert.ok(!html.includes('README.md'), 'scoped explorer hides workspace-root files');
-    assert.ok(workbench.container.querySelector('.codelab-scope-up'), 'scope-up row returns to workspace');
+      // Scoping hides root-level files and adds a "back to workspace" row.
+      workbench.explorerFolder = 'src';
+      workbench.folderSwitcherOpen = false;
+      workbench._renderFileLists();
+      let html = workbench.container.querySelector('#cl-explorer-list').innerHTML;
+      assert.ok(html.includes('index.js'), 'scoped explorer shows files inside src');
+      assert.ok(!html.includes('README.md'), 'scoped explorer hides workspace-root files');
+      assert.ok(
+        workbench.container.querySelector('.codelab-scope-up'),
+        'scope-up row returns to workspace'
+      );
 
-    // Returning to the workspace root restores everything.
-    workbench.explorerFolder = '';
-    workbench._renderFileLists();
-    html = workbench.container.querySelector('#cl-explorer-list').innerHTML;
-    assert.ok(html.includes('README.md'), 'workspace root shows all files again');
-    assert.ok(!workbench.container.querySelector('.codelab-scope-up'), 'scope-up row removed at root');
-  });
+      // Returning to the workspace root restores everything.
+      workbench.explorerFolder = '';
+      workbench._renderFileLists();
+      html = workbench.container.querySelector('#cl-explorer-list').innerHTML;
+      assert.ok(html.includes('README.md'), 'workspace root shows all files again');
+      assert.ok(
+        !workbench.container.querySelector('.codelab-scope-up'),
+        'scope-up row removed at root'
+      );
+    }
+  );
 
-  await registerTest('tier4', 'T4.10', 'VSCode-4: Inline & Side-by-Side Diff Viewer (Compare with Solution & Starter)', () => {
-    const { workbench } = createTestLab({ mode: 'guided' });
-    workbench.showDiffModal('lru.js', 'solution');
-    const slot = workbench.container.querySelector('#cl-modal-slot');
-    assert.ok(slot.innerHTML.includes('codelab-diff-modal'), 'Diff modal should render');
-    assert.ok(slot.innerHTML.includes('codelab-diff-unified'), 'Default unified diff view should render');
+  await registerTest(
+    'tier4',
+    'T4.10',
+    'VSCode-4: Inline & Side-by-Side Diff Viewer (Compare with Solution & Starter)',
+    () => {
+      const { workbench } = createTestLab({ mode: 'guided' });
+      workbench.showDiffModal('lru.js', 'solution');
+      const slot = workbench.container.querySelector('#cl-modal-slot');
+      assert.ok(slot.innerHTML.includes('codelab-diff-modal'), 'Diff modal should render');
+      assert.ok(
+        slot.innerHTML.includes('codelab-diff-unified'),
+        'Default unified diff view should render'
+      );
 
-    // Switch to split view
-    workbench.diffViewMode = 'split';
-    workbench.showDiffModal('lru.js', 'starter');
-    assert.ok(slot.innerHTML.includes('codelab-diff-split'), 'Split diff view should render');
-    workbench.closeModal();
-  });
+      // Switch to split view
+      workbench.diffViewMode = 'split';
+      workbench.showDiffModal('lru.js', 'starter');
+      assert.ok(slot.innerHTML.includes('codelab-diff-split'), 'Split diff view should render');
+      workbench.closeModal();
+    }
+  );
 
   await registerTest('tier4', 'T4.11', 'VSCode-5: Workspace Export & Import JSON Snapshot', () => {
     const { workbench } = createTestLab();
@@ -1885,111 +2882,165 @@ async function runTier4() {
     assert.ok(workbench2.folders.has('custom'));
   });
 
-  await registerTest('tier4', 'T4.12', 'VSCode-6: Imperative Third-Party SDK APIs, Event Subscriptions & Plugin Hook', () => {
-    let pluginCalled = false;
-    const events = [];
-    const { workbench } = createTestLab({
-      persistState: false,
-      plugins: [
-        (wb) => { pluginCalled = Boolean(wb && wb.instanceId); }
-      ]
-    });
-    assert.equal(pluginCalled, true, 'Plugin passed in options.plugins should run on init');
-    assert.ok(workbench.instanceId && workbench.instanceId.startsWith('cl-'), 'Unique instanceId should be assigned');
+  await registerTest(
+    'tier4',
+    'T4.12',
+    'VSCode-6: Imperative Third-Party SDK APIs, Event Subscriptions & Plugin Hook',
+    () => {
+      let pluginCalled = false;
+      const events = [];
+      const { workbench } = createTestLab({
+        persistState: false,
+        plugins: [
+          (wb) => {
+            pluginCalled = Boolean(wb && wb.instanceId);
+          }
+        ]
+      });
+      assert.equal(pluginCalled, true, 'Plugin passed in options.plugins should run on init');
+      assert.ok(
+        workbench.instanceId && workbench.instanceId.startsWith('cl-'),
+        'Unique instanceId should be assigned'
+      );
 
-    const offChange = workbench.on('change', detail => events.push(['change', detail.filename]));
-    const offCreate = workbench.on('file-create', detail => events.push(['create', detail.filename]));
-    const offDelete = workbench.on('file-delete', detail => events.push(['delete', detail.filename]));
+      const offChange = workbench.on('change', (detail) =>
+        events.push(['change', detail.filename])
+      );
+      const offCreate = workbench.on('file-create', (detail) =>
+        events.push(['create', detail.filename])
+      );
+      const offDelete = workbench.on('file-delete', (detail) =>
+        events.push(['delete', detail.filename])
+      );
 
-    workbench.setFile('sdk/hello.js', 'console.log("hi");');
-    assert.equal(workbench.getFile('sdk/hello.js'), 'console.log("hi");');
-    assert.ok(workbench.getFiles()['sdk/hello.js']);
+      workbench.setFile('sdk/hello.js', 'console.log("hi");');
+      assert.equal(workbench.getFile('sdk/hello.js'), 'console.log("hi");');
+      assert.ok(workbench.getFiles()['sdk/hello.js']);
 
-    workbench.deleteFile('sdk/hello.js');
-    assert.equal(workbench.getFile('sdk/hello.js'), undefined);
+      workbench.deleteFile('sdk/hello.js');
+      assert.equal(workbench.getFile('sdk/hello.js'), undefined);
 
-    assert.ok(events.some(e => e[0] === 'create' && e[1] === 'sdk/hello.js'), 'file-create event should fire');
-    assert.ok(events.some(e => e[0] === 'change' && e[1] === 'sdk/hello.js'), 'change event should fire');
-    assert.ok(events.some(e => e[0] === 'delete' && e[1] === 'sdk/hello.js'), 'file-delete event should fire');
+      assert.ok(
+        events.some((e) => e[0] === 'create' && e[1] === 'sdk/hello.js'),
+        'file-create event should fire'
+      );
+      assert.ok(
+        events.some((e) => e[0] === 'change' && e[1] === 'sdk/hello.js'),
+        'change event should fire'
+      );
+      assert.ok(
+        events.some((e) => e[0] === 'delete' && e[1] === 'sdk/hello.js'),
+        'file-delete event should fire'
+      );
 
-    offChange();
-    offCreate();
-    offDelete();
-  });
+      offChange();
+      offCreate();
+      offDelete();
+    }
+  );
 
-  await registerTest('tier4', 'T4.13', 'VSCode-7: Public GitHub Repository Cloning via workbench.cloneRepo() & Clone Modal', async () => {
-    const { workbench } = createTestLab({ persistState: false });
+  await registerTest(
+    'tier4',
+    'T4.13',
+    'VSCode-7: Public GitHub Repository Cloning via workbench.cloneRepo() & Clone Modal',
+    async () => {
+      const { workbench } = createTestLab({ persistState: false });
 
-    // Verify Command Palette includes Git Clone command
-    workbench.openCommandPalette('commands');
-    workbench._renderPaletteList('> Clone');
-    assert.ok(
-      workbench._currentPaletteItems.some(i => i.id === 'git-clone'),
-      'Command Palette should include Git: Clone Public GitHub Repository...'
-    );
-    workbench.closeModal();
+      // Verify Command Palette includes Git Clone command
+      workbench.openCommandPalette('commands');
+      workbench._renderPaletteList('> Clone');
+      assert.ok(
+        workbench._currentPaletteItems.some((i) => i.id === 'git-clone'),
+        'Command Palette should include Git: Clone Public GitHub Repository...'
+      );
+      workbench.closeModal();
 
-    // Verify showCloneRepoModal renders modal
-    workbench.showCloneRepoModal();
-    const modalSlot = workbench.container.querySelector('#cl-modal-slot');
-    assert.ok(modalSlot.innerHTML.includes('Clone Public GitHub Repository'), 'Clone Repo modal should render');
-    workbench.closeModal();
+      // Verify showCloneRepoModal renders modal
+      workbench.showCloneRepoModal();
+      const modalSlot = workbench.container.querySelector('#cl-modal-slot');
+      assert.ok(
+        modalSlot.innerHTML.includes('Clone Public GitHub Repository'),
+        'Clone Repo modal should render'
+      );
+      workbench.closeModal();
 
-    // Mock fetch for deterministic cloneRepo verification
-    const mockFetch = async (url) => {
-      const u = String(url);
-      if (u.includes('api.github.com/repos/acme/starter-kit/git/trees/')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            tree: [
-              { path: 'README.md', type: 'blob', size: 42 },
-              { path: 'index.js', type: 'blob', size: 55 },
-              { path: 'src/helper.js', type: 'blob', size: 40 }
-            ]
-          })
-        };
-      }
-      if (u.includes('api.github.com/repos/acme/starter-kit')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ default_branch: 'main' })
-        };
-      }
-      if (u.endsWith('/README.md')) {
-        return { ok: true, status: 200, text: async () => '# Starter Kit\nLoaded from GitHub!' };
-      }
-      if (u.endsWith('/index.js')) {
-        return { ok: true, status: 200, text: async () => 'const { greet } = require("./src/helper");\nconsole.log(greet("CodeLab"));\n' };
-      }
-      if (u.endsWith('/src/helper.js')) {
-        return { ok: true, status: 200, text: async () => 'exports.greet = (name) => `Hello, ${name}!`;\n' };
-      }
-      return { ok: false, status: 404, text: async () => 'Not Found' };
-    };
+      // Mock fetch for deterministic cloneRepo verification
+      const mockFetch = async (url) => {
+        const u = String(url);
+        if (u.includes('api.github.com/repos/acme/starter-kit/git/trees/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tree: [
+                { path: 'README.md', type: 'blob', size: 42 },
+                { path: 'index.js', type: 'blob', size: 55 },
+                { path: 'src/helper.js', type: 'blob', size: 40 }
+              ]
+            })
+          };
+        }
+        if (u.includes('api.github.com/repos/acme/starter-kit')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ default_branch: 'main' })
+          };
+        }
+        if (u.endsWith('/README.md')) {
+          return { ok: true, status: 200, text: async () => '# Starter Kit\nLoaded from GitHub!' };
+        }
+        if (u.endsWith('/index.js')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              'const { greet } = require("./src/helper");\nconsole.log(greet("CodeLab"));\n'
+          };
+        }
+        if (u.endsWith('/src/helper.js')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => 'exports.greet = (name) => `Hello, ${name}!`;\n'
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'Not Found' };
+      };
 
-    let cloneEventDetail = null;
-    workbench.on('repo-clone', (detail) => {
-      cloneEventDetail = detail;
-    });
+      let cloneEventDetail = null;
+      workbench.on('repo-clone', (detail) => {
+        cloneEventDetail = detail;
+      });
 
-    const res = await workbench.cloneRepo('acme/starter-kit', {
-      intoRoot: true,
-      clearExisting: true,
-      fetchImpl: mockFetch
-    });
+      const res = await workbench.cloneRepo('acme/starter-kit', {
+        intoRoot: true,
+        clearExisting: true,
+        fetchImpl: mockFetch
+      });
 
-    assert.equal(res.owner, 'acme');
-    assert.equal(res.repo, 'starter-kit');
-    assert.equal(res.branch, 'main');
-    assert.equal(res.count, 3);
-    assert.ok(workbench.getFile('index.js').includes('greet("CodeLab")'), 'Cloned index.js should be in workbench files');
-    assert.ok(workbench.getFile('src/helper.js').includes('exports.greet'), 'Cloned nested file src/helper.js should be in workbench files');
-    assert.ok(workbench.folders.has('src'), 'Cloned folder hierarchy should be registered in workbench.folders');
-    assert.ok(cloneEventDetail && cloneEventDetail.repo === 'starter-kit', 'repo-clone event should be emitted');
-  });
+      assert.equal(res.owner, 'acme');
+      assert.equal(res.repo, 'starter-kit');
+      assert.equal(res.branch, 'main');
+      assert.equal(res.count, 3);
+      assert.ok(
+        workbench.getFile('index.js').includes('greet("CodeLab")'),
+        'Cloned index.js should be in workbench files'
+      );
+      assert.ok(
+        workbench.getFile('src/helper.js').includes('exports.greet'),
+        'Cloned nested file src/helper.js should be in workbench files'
+      );
+      assert.ok(
+        workbench.folders.has('src'),
+        'Cloned folder hierarchy should be registered in workbench.folders'
+      );
+      assert.ok(
+        cloneEventDetail && cloneEventDetail.repo === 'starter-kit',
+        'repo-clone event should be emitted'
+      );
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
@@ -2009,22 +3060,34 @@ async function main() {
 
   const totalDuration = Date.now() - suiteStartTime;
 
-  const totalPassed = results.tier1.passed + results.tier2.passed + results.tier3.passed + results.tier4.passed;
-  const totalFailed = results.tier1.failed + results.tier2.failed + results.tier3.failed + results.tier4.failed;
+  const totalPassed =
+    results.tier1.passed + results.tier2.passed + results.tier3.passed + results.tier4.passed;
+  const totalFailed =
+    results.tier1.failed + results.tier2.failed + results.tier3.failed + results.tier4.failed;
   const grandTotal = totalPassed + totalFailed;
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log('                        TEST EXECUTION SUMMARY                              ');
   console.log('════════════════════════════════════════════════════════════════════════════');
-  console.log(`  Tier 1: Feature Coverage (F1-F8)       : ${results.tier1.passed} / ${results.tier1.passed + results.tier1.failed} passed`);
-  console.log(`  Tier 2: Boundary & Corner Cases        : ${results.tier2.passed} / ${results.tier2.passed + results.tier2.failed} passed`);
-  console.log(`  Tier 3: Cross-Feature Interactions     : ${results.tier3.passed} / ${results.tier3.passed + results.tier3.failed} passed`);
-  console.log(`  Tier 4: Real-World User Workloads      : ${results.tier4.passed} / ${results.tier4.passed + results.tier4.failed} passed`);
+  console.log(
+    `  Tier 1: Feature Coverage (F1-F8)       : ${results.tier1.passed} / ${results.tier1.passed + results.tier1.failed} passed`
+  );
+  console.log(
+    `  Tier 2: Boundary & Corner Cases        : ${results.tier2.passed} / ${results.tier2.passed + results.tier2.failed} passed`
+  );
+  console.log(
+    `  Tier 3: Cross-Feature Interactions     : ${results.tier3.passed} / ${results.tier3.passed + results.tier3.failed} passed`
+  );
+  console.log(
+    `  Tier 4: Real-World User Workloads      : ${results.tier4.passed} / ${results.tier4.passed + results.tier4.failed} passed`
+  );
   console.log('────────────────────────────────────────────────────────────────────────────');
   console.log(`  Total Automated Test Cases Executed    : ${grandTotal} tests`);
   console.log(`  Passed                                 : ${totalPassed}`);
   console.log(`  Failed                                 : ${totalFailed}`);
-  console.log(`  Pass Rate                              : ${((totalPassed / grandTotal) * 100).toFixed(1)}%`);
+  console.log(
+    `  Pass Rate                              : ${((totalPassed / grandTotal) * 100).toFixed(1)}%`
+  );
   console.log(`  Execution Time                         : ${totalDuration}ms`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
@@ -2038,7 +3101,7 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(err => {
+  main().catch((err) => {
     console.error('Fatal test runner error:', err);
     process.exit(1);
   });

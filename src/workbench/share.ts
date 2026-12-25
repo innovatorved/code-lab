@@ -66,7 +66,9 @@ const MAX_DECOMPRESSED_SNAPSHOT_BYTES = 5 * 1024 * 1024; // 5 MB
 /**
  * Decompresses a Base64url string into workspace snapshot payload.
  */
-export async function decompressWorkspaceSnapshot(encoded: string): Promise<WorkspaceSharePayload | null> {
+export async function decompressWorkspaceSnapshot(
+  encoded: string
+): Promise<WorkspaceSharePayload | null> {
   if (!encoded || typeof encoded !== 'string') return null;
   try {
     const bytes = base64UrlToBuffer(encoded);

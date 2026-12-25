@@ -1,5 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { HOST_ORIGIN, mountPreview, openPreview, readPreviewCsp, waitForPreviewMessage } from './preview-harness';
+import {
+  HOST_ORIGIN,
+  mountPreview,
+  openPreview,
+  readPreviewCsp,
+  waitForPreviewMessage
+} from './preview-harness';
 
 /**
  * Browser-level Web Preview hardening (N-01).
@@ -18,7 +24,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('preview iframe is sandboxed without allow-same-origin', async ({ page }) => {
-  await mountPreview(page, '<!doctype html><html><head><title>App</title></head><body>preview</body></html>');
+  await mountPreview(
+    page,
+    '<!doctype html><html><head><title>App</title></head><body>preview</body></html>'
+  );
 
   const attrs = await page.evaluate(() => {
     const iframe = document.querySelector('#cl-preview-iframe');

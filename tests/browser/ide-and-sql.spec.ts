@@ -90,7 +90,8 @@ test.describe('Modular IDE Workbench in Chromium', () => {
       const ide = (window as any).__codelabTest.ide;
       ide.createFile('utils.js', 'module.exports = { answer: 42 };\n');
       ide.renameFile('utils.js', 'math-utils.js');
-      ide.files['index.js'] = 'const { answer } = require("./math-utils.js");\nconsole.log("ANSWER=" + answer);\n';
+      ide.files['index.js'] =
+        'const { answer } = require("./math-utils.js");\nconsole.log("ANSWER=" + answer);\n';
       await ide.runDemo();
     });
 
@@ -197,7 +198,9 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
 
     // 1. Typing `SELECT o.` with `FROM customers c JOIN orders o` opens alias completion popup
     await page.evaluate(() => {
-      (window as any).__sqlEditor.setValue('SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;');
+      (window as any).__sqlEditor.setValue(
+        'SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;'
+      );
     });
     await textarea.focus();
     await page.evaluate(() => {

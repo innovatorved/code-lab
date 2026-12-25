@@ -20,19 +20,29 @@ if (typeof globalThis !== 'undefined' && typeof globalThis.Bun === 'undefined') 
  */
 
 function __initVirtualRuntime(rootScope) {
-  const _runtimeLogger = (rootScope && rootScope.CodeLabLogger && typeof rootScope.CodeLabLogger.createLogger === 'function')
-    ? rootScope.CodeLabLogger.createLogger()
-    : {
-        debug() {},
-        info() {},
-        warn(msg, meta) { if (typeof console !== 'undefined' && console.warn) console.warn('[CodeLab]', msg, meta || ''); },
-        error(msg, meta) { if (typeof console !== 'undefined' && console.error) console.error('[CodeLab]', msg, meta || ''); }
-      };
+  const _runtimeLogger =
+    rootScope &&
+    rootScope.CodeLabLogger &&
+    typeof rootScope.CodeLabLogger.createLogger === 'function'
+      ? rootScope.CodeLabLogger.createLogger()
+      : {
+          debug() {},
+          info() {},
+          warn(msg, meta) {
+            if (typeof console !== 'undefined' && console.warn)
+              console.warn('[CodeLab]', msg, meta || '');
+          },
+          error(msg, meta) {
+            if (typeof console !== 'undefined' && console.error)
+              console.error('[CodeLab]', msg, meta || '');
+          }
+        };
   // =========================================================================
   // 1. UTF-8 / HEX / BASE64 / BASE64URL CODECS & VIRTUAL BUFFER
   // =========================================================================
   const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-  const textDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
+  const textDecoder =
+    typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
 
   function utf8Encode(str) {
     str = String(str);
@@ -107,8 +117,8 @@ function __initVirtualRuntime(rootScope) {
       const trip = (b0 << 16) | (b1 << 8) | b2;
       out += B64_CHARS[(trip >> 18) & 0x3f];
       out += B64_CHARS[(trip >> 12) & 0x3f];
-      out += i + 1 < len ? B64_CHARS[(trip >> 6) & 0x3f] : (urlSafe ? '' : '=');
-      out += i + 2 < len ? B64_CHARS[trip & 0x3f] : (urlSafe ? '' : '=');
+      out += i + 1 < len ? B64_CHARS[(trip >> 6) & 0x3f] : urlSafe ? '' : '=';
+      out += i + 2 < len ? B64_CHARS[trip & 0x3f] : urlSafe ? '' : '=';
     }
     if (urlSafe) {
       out = out.replace(/\+/g, '-').replace(/\//g, '_');
@@ -164,7 +174,10 @@ function __initVirtualRuntime(rootScope) {
     constructor(arg, byteOffset, length) {
       if (typeof arg === 'number') {
         super(arg);
-      } else if (arg instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && arg instanceof SharedArrayBuffer)) {
+      } else if (
+        arg instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== 'undefined' && arg instanceof SharedArrayBuffer)
+      ) {
         super(arg, byteOffset, length);
       } else if (arg !== undefined) {
         super(arg);
@@ -184,12 +197,27 @@ function __initVirtualRuntime(rootScope) {
 
     static isEncoding(encoding) {
       if (typeof encoding !== 'string') return false;
-      return ['utf8', 'utf-8', 'hex', 'base64', 'base64url', 'ascii', 'latin1', 'binary', 'ucs2', 'ucs-2', 'utf16le', 'utf-16le'].includes(encoding.toLowerCase());
+      return [
+        'utf8',
+        'utf-8',
+        'hex',
+        'base64',
+        'base64url',
+        'ascii',
+        'latin1',
+        'binary',
+        'ucs2',
+        'ucs-2',
+        'utf16le',
+        'utf-16le'
+      ].includes(encoding.toLowerCase());
     }
 
     static from(value, encodingOrOffset, length) {
       if (typeof value === 'string') {
-        const enc = (typeof encodingOrOffset === 'string' ? encodingOrOffset : 'utf8').toLowerCase();
+        const enc = (
+          typeof encodingOrOffset === 'string' ? encodingOrOffset : 'utf8'
+        ).toLowerCase();
         let bytes;
         if (enc === 'utf8' || enc === 'utf-8') {
           bytes = utf8Encode(value);
@@ -214,8 +242,15 @@ function __initVirtualRuntime(rootScope) {
         buf.set(bytes);
         return buf;
       }
-      if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) {
-        const view = new Uint8Array(value, encodingOrOffset || 0, length !== undefined ? length : value.byteLength - (encodingOrOffset || 0));
+      if (
+        value instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)
+      ) {
+        const view = new Uint8Array(
+          value,
+          encodingOrOffset || 0,
+          length !== undefined ? length : value.byteLength - (encodingOrOffset || 0)
+        );
         Object.setPrototypeOf(view, VirtualBuffer.prototype);
         view._isVirtualBuffer = true;
         return view;
@@ -234,7 +269,9 @@ function __initVirtualRuntime(rootScope) {
       if (value && typeof value.valueOf === 'function' && value.valueOf() !== value) {
         return VirtualBuffer.from(value.valueOf(), encodingOrOffset, length);
       }
-      throw new TypeError('First argument must be a string, Buffer, ArrayBuffer, Array, or array-like object');
+      throw new TypeError(
+        'First argument must be a string, Buffer, ArrayBuffer, Array, or array-like object'
+      );
     }
 
     static alloc(size, fill, encoding) {
@@ -280,14 +317,18 @@ function __initVirtualRuntime(rootScope) {
 
     static byteLength(stringOrBuf, encoding = 'utf8') {
       if (typeof stringOrBuf !== 'string') {
-        if (stringOrBuf && typeof stringOrBuf.byteLength === 'number') return stringOrBuf.byteLength;
+        if (stringOrBuf && typeof stringOrBuf.byteLength === 'number')
+          return stringOrBuf.byteLength;
         if (stringOrBuf && typeof stringOrBuf.length === 'number') return stringOrBuf.length;
-        throw new TypeError('The "string" argument must be of type string or an instance of Buffer or ArrayBuffer');
+        throw new TypeError(
+          'The "string" argument must be of type string or an instance of Buffer or ArrayBuffer'
+        );
       }
       const enc = (encoding || 'utf8').toLowerCase();
       if (enc === 'utf8' || enc === 'utf-8') return utf8Encode(stringOrBuf).length;
       if (enc === 'ascii' || enc === 'latin1' || enc === 'binary') return stringOrBuf.length;
-      if (enc === 'utf16le' || enc === 'utf-16le' || enc === 'ucs2' || enc === 'ucs-2') return stringOrBuf.length * 2;
+      if (enc === 'utf16le' || enc === 'utf-16le' || enc === 'ucs2' || enc === 'ucs-2')
+        return stringOrBuf.length * 2;
       if (enc === 'hex') return stringOrBuf.length >>> 1;
       if (enc === 'base64' || enc === 'base64url') return base64Decode(stringOrBuf).length;
       return utf8Encode(stringOrBuf).length;
@@ -341,7 +382,13 @@ function __initVirtualRuntime(rootScope) {
       return this.subarray(start, end);
     }
 
-    compare(target, targetStart = 0, targetEnd = target.length, sourceStart = 0, sourceEnd = this.length) {
+    compare(
+      target,
+      targetStart = 0,
+      targetEnd = target.length,
+      sourceStart = 0,
+      sourceEnd = this.length
+    ) {
       const a = this.subarray(sourceStart, sourceEnd);
       const b = target.subarray(targetStart, targetEnd);
       return VirtualBuffer.compare(a, b);
@@ -410,75 +457,192 @@ function __initVirtualRuntime(rootScope) {
       return new DataView(this.buffer, this.byteOffset, this.byteLength);
     }
 
-    readUInt8(offset = 0) { return this._dv().getUint8(offset); }
-    readUint8(offset = 0) { return this._dv().getUint8(offset); }
-    readInt8(offset = 0) { return this._dv().getInt8(offset); }
+    readUInt8(offset = 0) {
+      return this._dv().getUint8(offset);
+    }
+    readUint8(offset = 0) {
+      return this._dv().getUint8(offset);
+    }
+    readInt8(offset = 0) {
+      return this._dv().getInt8(offset);
+    }
 
-    readUInt16BE(offset = 0) { return this._dv().getUint16(offset, false); }
-    readUint16BE(offset = 0) { return this._dv().getUint16(offset, false); }
-    readUInt16LE(offset = 0) { return this._dv().getUint16(offset, true); }
-    readUint16LE(offset = 0) { return this._dv().getUint16(offset, true); }
-    readInt16BE(offset = 0) { return this._dv().getInt16(offset, false); }
-    readInt16LE(offset = 0) { return this._dv().getInt16(offset, true); }
+    readUInt16BE(offset = 0) {
+      return this._dv().getUint16(offset, false);
+    }
+    readUint16BE(offset = 0) {
+      return this._dv().getUint16(offset, false);
+    }
+    readUInt16LE(offset = 0) {
+      return this._dv().getUint16(offset, true);
+    }
+    readUint16LE(offset = 0) {
+      return this._dv().getUint16(offset, true);
+    }
+    readInt16BE(offset = 0) {
+      return this._dv().getInt16(offset, false);
+    }
+    readInt16LE(offset = 0) {
+      return this._dv().getInt16(offset, true);
+    }
 
-    readUInt32BE(offset = 0) { return this._dv().getUint32(offset, false); }
-    readUint32BE(offset = 0) { return this._dv().getUint32(offset, false); }
-    readUInt32LE(offset = 0) { return this._dv().getUint32(offset, true); }
-    readUint32LE(offset = 0) { return this._dv().getUint32(offset, true); }
-    readInt32BE(offset = 0) { return this._dv().getInt32(offset, false); }
-    readInt32LE(offset = 0) { return this._dv().getInt32(offset, true); }
+    readUInt32BE(offset = 0) {
+      return this._dv().getUint32(offset, false);
+    }
+    readUint32BE(offset = 0) {
+      return this._dv().getUint32(offset, false);
+    }
+    readUInt32LE(offset = 0) {
+      return this._dv().getUint32(offset, true);
+    }
+    readUint32LE(offset = 0) {
+      return this._dv().getUint32(offset, true);
+    }
+    readInt32BE(offset = 0) {
+      return this._dv().getInt32(offset, false);
+    }
+    readInt32LE(offset = 0) {
+      return this._dv().getInt32(offset, true);
+    }
 
-    readBigUInt64BE(offset = 0) { return this._dv().getBigUint64(offset, false); }
-    readBigUint64BE(offset = 0) { return this._dv().getBigUint64(offset, false); }
-    readBigUInt64LE(offset = 0) { return this._dv().getBigUint64(offset, true); }
-    readBigUint64LE(offset = 0) { return this._dv().getBigUint64(offset, true); }
-    readBigInt64BE(offset = 0) { return this._dv().getBigInt64(offset, false); }
-    readBigInt64LE(offset = 0) { return this._dv().getBigInt64(offset, true); }
+    readBigUInt64BE(offset = 0) {
+      return this._dv().getBigUint64(offset, false);
+    }
+    readBigUint64BE(offset = 0) {
+      return this._dv().getBigUint64(offset, false);
+    }
+    readBigUInt64LE(offset = 0) {
+      return this._dv().getBigUint64(offset, true);
+    }
+    readBigUint64LE(offset = 0) {
+      return this._dv().getBigUint64(offset, true);
+    }
+    readBigInt64BE(offset = 0) {
+      return this._dv().getBigInt64(offset, false);
+    }
+    readBigInt64LE(offset = 0) {
+      return this._dv().getBigInt64(offset, true);
+    }
 
-    readFloatBE(offset = 0) { return this._dv().getFloat32(offset, false); }
-    readFloatLE(offset = 0) { return this._dv().getFloat32(offset, true); }
-    readDoubleBE(offset = 0) { return this._dv().getFloat64(offset, false); }
-    readDoubleLE(offset = 0) { return this._dv().getFloat64(offset, true); }
+    readFloatBE(offset = 0) {
+      return this._dv().getFloat32(offset, false);
+    }
+    readFloatLE(offset = 0) {
+      return this._dv().getFloat32(offset, true);
+    }
+    readDoubleBE(offset = 0) {
+      return this._dv().getFloat64(offset, false);
+    }
+    readDoubleLE(offset = 0) {
+      return this._dv().getFloat64(offset, true);
+    }
 
-    writeUInt8(value, offset = 0) { this._dv().setUint8(offset, Number(value)); return offset + 1; }
-    writeUint8(value, offset = 0) { return this.writeUInt8(value, offset); }
-    writeInt8(value, offset = 0) { this._dv().setInt8(offset, Number(value)); return offset + 1; }
+    writeUInt8(value, offset = 0) {
+      this._dv().setUint8(offset, Number(value));
+      return offset + 1;
+    }
+    writeUint8(value, offset = 0) {
+      return this.writeUInt8(value, offset);
+    }
+    writeInt8(value, offset = 0) {
+      this._dv().setInt8(offset, Number(value));
+      return offset + 1;
+    }
 
-    writeUInt16BE(value, offset = 0) { this._dv().setUint16(offset, Number(value), false); return offset + 2; }
-    writeUint16BE(value, offset = 0) { return this.writeUInt16BE(value, offset); }
-    writeUInt16LE(value, offset = 0) { this._dv().setUint16(offset, Number(value), true); return offset + 2; }
-    writeUint16LE(value, offset = 0) { return this.writeUInt16LE(value, offset); }
-    writeInt16BE(value, offset = 0) { this._dv().setInt16(offset, Number(value), false); return offset + 2; }
-    writeInt16LE(value, offset = 0) { this._dv().setInt16(offset, Number(value), true); return offset + 2; }
+    writeUInt16BE(value, offset = 0) {
+      this._dv().setUint16(offset, Number(value), false);
+      return offset + 2;
+    }
+    writeUint16BE(value, offset = 0) {
+      return this.writeUInt16BE(value, offset);
+    }
+    writeUInt16LE(value, offset = 0) {
+      this._dv().setUint16(offset, Number(value), true);
+      return offset + 2;
+    }
+    writeUint16LE(value, offset = 0) {
+      return this.writeUInt16LE(value, offset);
+    }
+    writeInt16BE(value, offset = 0) {
+      this._dv().setInt16(offset, Number(value), false);
+      return offset + 2;
+    }
+    writeInt16LE(value, offset = 0) {
+      this._dv().setInt16(offset, Number(value), true);
+      return offset + 2;
+    }
 
-    writeUInt32BE(value, offset = 0) { this._dv().setUint32(offset, Number(value) >>> 0, false); return offset + 4; }
-    writeUint32BE(value, offset = 0) { return this.writeUInt32BE(value, offset); }
-    writeUInt32LE(value, offset = 0) { this._dv().setUint32(offset, Number(value) >>> 0, true); return offset + 4; }
-    writeUint32LE(value, offset = 0) { return this.writeUInt32LE(value, offset); }
-    writeInt32BE(value, offset = 0) { this._dv().setInt32(offset, Number(value) | 0, false); return offset + 4; }
-    writeInt32LE(value, offset = 0) { this._dv().setInt32(offset, Number(value) | 0, true); return offset + 4; }
+    writeUInt32BE(value, offset = 0) {
+      this._dv().setUint32(offset, Number(value) >>> 0, false);
+      return offset + 4;
+    }
+    writeUint32BE(value, offset = 0) {
+      return this.writeUInt32BE(value, offset);
+    }
+    writeUInt32LE(value, offset = 0) {
+      this._dv().setUint32(offset, Number(value) >>> 0, true);
+      return offset + 4;
+    }
+    writeUint32LE(value, offset = 0) {
+      return this.writeUInt32LE(value, offset);
+    }
+    writeInt32BE(value, offset = 0) {
+      this._dv().setInt32(offset, Number(value) | 0, false);
+      return offset + 4;
+    }
+    writeInt32LE(value, offset = 0) {
+      this._dv().setInt32(offset, Number(value) | 0, true);
+      return offset + 4;
+    }
 
-    writeBigUInt64BE(value, offset = 0) { this._dv().setBigUint64(offset, BigInt(value), false); return offset + 8; }
-    writeBigUint64BE(value, offset = 0) { return this.writeBigUInt64BE(value, offset); }
-    writeBigUInt64LE(value, offset = 0) { this._dv().setBigUint64(offset, BigInt(value), true); return offset + 8; }
-    writeBigUint64LE(value, offset = 0) { return this.writeBigUInt64LE(value, offset); }
-    writeBigInt64BE(value, offset = 0) { this._dv().setBigInt64(offset, BigInt(value), false); return offset + 8; }
-    writeBigInt64LE(value, offset = 0) { this._dv().setBigInt64(offset, BigInt(value), true); return offset + 8; }
+    writeBigUInt64BE(value, offset = 0) {
+      this._dv().setBigUint64(offset, BigInt(value), false);
+      return offset + 8;
+    }
+    writeBigUint64BE(value, offset = 0) {
+      return this.writeBigUInt64BE(value, offset);
+    }
+    writeBigUInt64LE(value, offset = 0) {
+      this._dv().setBigUint64(offset, BigInt(value), true);
+      return offset + 8;
+    }
+    writeBigUint64LE(value, offset = 0) {
+      return this.writeBigUInt64LE(value, offset);
+    }
+    writeBigInt64BE(value, offset = 0) {
+      this._dv().setBigInt64(offset, BigInt(value), false);
+      return offset + 8;
+    }
+    writeBigInt64LE(value, offset = 0) {
+      this._dv().setBigInt64(offset, BigInt(value), true);
+      return offset + 8;
+    }
 
-    writeFloatBE(value, offset = 0) { this._dv().setFloat32(offset, Number(value), false); return offset + 4; }
-    writeFloatLE(value, offset = 0) { this._dv().setFloat32(offset, Number(value), true); return offset + 4; }
-    writeDoubleBE(value, offset = 0) { this._dv().setFloat64(offset, Number(value), false); return offset + 8; }
-    writeDoubleLE(value, offset = 0) { this._dv().setFloat64(offset, Number(value), true); return offset + 8; }
+    writeFloatBE(value, offset = 0) {
+      this._dv().setFloat32(offset, Number(value), false);
+      return offset + 4;
+    }
+    writeFloatLE(value, offset = 0) {
+      this._dv().setFloat32(offset, Number(value), true);
+      return offset + 4;
+    }
+    writeDoubleBE(value, offset = 0) {
+      this._dv().setFloat64(offset, Number(value), false);
+      return offset + 8;
+    }
+    writeDoubleLE(value, offset = 0) {
+      this._dv().setFloat64(offset, Number(value), true);
+      return offset + 8;
+    }
   }
 
   // =========================================================================
   // 2. PURE JS CRYPTO (RFC 1321 MD5, FIPS 180-4 SHA-256, HMAC, UUID)
   // =========================================================================
   const MD5_S = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20, 5,  9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
   ];
   const MD5_K = new Uint32Array(64);
   for (let i = 0; i < 64; i++) {
@@ -505,7 +669,10 @@ function __initVirtualRuntime(rootScope) {
     const M = new Uint32Array(16);
     for (let off = 0; off < padLen; off += 64) {
       for (let j = 0; j < 16; j++) M[j] = dv.getUint32(off + j * 4, true);
-      let A = a0, B = b0, C = c0, D = d0;
+      let A = a0,
+        B = b0,
+        C = c0,
+        D = d0;
       for (let i = 0; i < 64; i++) {
         let F, g;
         if (i < 16) {
@@ -569,8 +736,14 @@ function __initVirtualRuntime(rootScope) {
     dv.setUint32(padLen - 8, bitLenHi, false);
     dv.setUint32(padLen - 4, bitLenLo, false);
 
-    let H0 = 0x6a09e667, H1 = 0xbb67ae85, H2 = 0x3c6ef372, H3 = 0xa54ff53a;
-    let H4 = 0x510e527f, H5 = 0x9b05688c, H6 = 0x1f83d9ab, H7 = 0x5be0cd19;
+    let H0 = 0x6a09e667,
+      H1 = 0xbb67ae85,
+      H2 = 0x3c6ef372,
+      H3 = 0xa54ff53a;
+    let H4 = 0x510e527f,
+      H5 = 0x9b05688c,
+      H6 = 0x1f83d9ab,
+      H7 = 0x5be0cd19;
 
     const W = new Uint32Array(64);
     for (let off = 0; off < padLen; off += 64) {
@@ -581,7 +754,14 @@ function __initVirtualRuntime(rootScope) {
         W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
       }
 
-      let a = H0, b = H1, c = H2, d = H3, e = H4, f = H5, g = H6, h = H7;
+      let a = H0,
+        b = H1,
+        c = H2,
+        d = H3,
+        e = H4,
+        f = H5,
+        g = H6,
+        h = H7;
       for (let t = 0; t < 64; t++) {
         const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
         const ch = (e & f) ^ (~e & g);
@@ -634,7 +814,11 @@ function __initVirtualRuntime(rootScope) {
     dv.setUint32(padLen - 8, bitLenHi, false);
     dv.setUint32(padLen - 4, bitLenLo, false);
 
-    let H0 = 0x67452301, H1 = 0xefcdab89, H2 = 0x98badcfe, H3 = 0x10325476, H4 = 0xc3d2e1f0;
+    let H0 = 0x67452301,
+      H1 = 0xefcdab89,
+      H2 = 0x98badcfe,
+      H3 = 0x10325476,
+      H4 = 0xc3d2e1f0;
     const W = new Uint32Array(80);
 
     for (let off = 0; off < padLen; off += 64) {
@@ -643,7 +827,11 @@ function __initVirtualRuntime(rootScope) {
         const x = W[t - 3] ^ W[t - 8] ^ W[t - 14] ^ W[t - 16];
         W[t] = ((x << 1) | (x >>> 31)) >>> 0;
       }
-      let a = H0, b = H1, c = H2, d = H3, e = H4;
+      let a = H0,
+        b = H1,
+        c = H2,
+        d = H3,
+        e = H4;
       for (let t = 0; t < 80; t++) {
         let f, k;
         if (t < 20) {
@@ -698,9 +886,10 @@ function __initVirtualRuntime(rootScope) {
     }
     update(data, inputEncoding) {
       if (this.digested) throw new Error('Digest already called');
-      const buf = typeof data === 'string'
-        ? VirtualBuffer.from(data, inputEncoding || 'utf8')
-        : VirtualBuffer.from(data);
+      const buf =
+        typeof data === 'string'
+          ? VirtualBuffer.from(data, inputEncoding || 'utf8')
+          : VirtualBuffer.from(data);
       this.chunks.push(buf);
       return this;
     }
@@ -717,7 +906,8 @@ function __initVirtualRuntime(rootScope) {
   class Hmac {
     constructor(algorithm, key) {
       this.algorithm = algorithm;
-      let keyBuf = typeof key === 'string' ? VirtualBuffer.from(key, 'utf8') : VirtualBuffer.from(key);
+      let keyBuf =
+        typeof key === 'string' ? VirtualBuffer.from(key, 'utf8') : VirtualBuffer.from(key);
       const blockSize = 64;
       if (keyBuf.length > blockSize) {
         keyBuf = hashBytes(algorithm, keyBuf);
@@ -801,7 +991,7 @@ function __initVirtualRuntime(rootScope) {
     for (let n = 0; n < 256; n++) {
       let c = n;
       for (let k = 0; k < 8; k++) {
-        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
       }
       t[n] = c >>> 0;
     }
@@ -810,9 +1000,12 @@ function __initVirtualRuntime(rootScope) {
 
   const VirtualZlib = {
     crc32(data, value = 0) {
-      const bytes = typeof data === 'string'
-        ? utf8Encode(data)
-        : (data instanceof Uint8Array ? data : VirtualBuffer.from(data));
+      const bytes =
+        typeof data === 'string'
+          ? utf8Encode(data)
+          : data instanceof Uint8Array
+            ? data
+            : VirtualBuffer.from(data);
       let crc = (value >>> 0) ^ 0xffffffff;
       for (let i = 0; i < bytes.length; i++) {
         crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
@@ -823,17 +1016,53 @@ function __initVirtualRuntime(rootScope) {
     // module-load time (e.g. `zlib.constants.Z_SYNC_FLUSH`) even when they never
     // actually compress, so a missing table breaks the whole module graph.
     constants: {
-      Z_NO_FLUSH: 0, Z_PARTIAL_FLUSH: 1, Z_SYNC_FLUSH: 2, Z_FULL_FLUSH: 3, Z_FINISH: 4,
-      Z_BLOCK: 5, Z_TREES: 6, Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1,
-      Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5,
-      Z_VERSION_ERROR: -6, Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9,
-      Z_DEFAULT_COMPRESSION: -1, Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4,
-      Z_DEFAULT_STRATEGY: 0, ZLIB_VERNUM: 0x1310, DEFLATE: 1, INFLATE: 2, GZIP: 3,
-      GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8,
-      BROTLI_ENCODE: 9, Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15,
-      Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity,
-      Z_DEFAULT_CHUNK: 16384, Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9,
-      Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1
+      Z_NO_FLUSH: 0,
+      Z_PARTIAL_FLUSH: 1,
+      Z_SYNC_FLUSH: 2,
+      Z_FULL_FLUSH: 3,
+      Z_FINISH: 4,
+      Z_BLOCK: 5,
+      Z_TREES: 6,
+      Z_OK: 0,
+      Z_STREAM_END: 1,
+      Z_NEED_DICT: 2,
+      Z_ERRNO: -1,
+      Z_STREAM_ERROR: -2,
+      Z_DATA_ERROR: -3,
+      Z_MEM_ERROR: -4,
+      Z_BUF_ERROR: -5,
+      Z_VERSION_ERROR: -6,
+      Z_NO_COMPRESSION: 0,
+      Z_BEST_SPEED: 1,
+      Z_BEST_COMPRESSION: 9,
+      Z_DEFAULT_COMPRESSION: -1,
+      Z_FILTERED: 1,
+      Z_HUFFMAN_ONLY: 2,
+      Z_RLE: 3,
+      Z_FIXED: 4,
+      Z_DEFAULT_STRATEGY: 0,
+      ZLIB_VERNUM: 0x1310,
+      DEFLATE: 1,
+      INFLATE: 2,
+      GZIP: 3,
+      GUNZIP: 4,
+      DEFLATERAW: 5,
+      INFLATERAW: 6,
+      UNZIP: 7,
+      BROTLI_DECODE: 8,
+      BROTLI_ENCODE: 9,
+      Z_MIN_WINDOWBITS: 8,
+      Z_MAX_WINDOWBITS: 15,
+      Z_DEFAULT_WINDOWBITS: 15,
+      Z_MIN_CHUNK: 64,
+      Z_MAX_CHUNK: Infinity,
+      Z_DEFAULT_CHUNK: 16384,
+      Z_MIN_MEMLEVEL: 1,
+      Z_MAX_MEMLEVEL: 9,
+      Z_DEFAULT_MEMLEVEL: 8,
+      Z_MIN_LEVEL: -1,
+      Z_MAX_LEVEL: 9,
+      Z_DEFAULT_LEVEL: -1
     }
   };
 
@@ -843,11 +1072,32 @@ function __initVirtualRuntime(rootScope) {
   // throw a descriptive error instead of silently corrupting data.
   (() => {
     let hostZlib = null;
-    try { hostZlib = (typeof require === 'function') ? require('zlib') : null; } catch (_) { hostZlib = null; }
+    try {
+      hostZlib = typeof require === 'function' ? require('zlib') : null;
+    } catch (_) {
+      hostZlib = null;
+    }
     const names = [
-      'gzip', 'gunzip', 'deflate', 'inflate', 'deflateRaw', 'inflateRaw', 'unzip',
-      'gzipSync', 'gunzipSync', 'deflateSync', 'inflateSync', 'deflateRawSync', 'inflateRawSync', 'unzipSync',
-      'createGzip', 'createGunzip', 'createDeflate', 'createInflate', 'createDeflateRaw', 'createInflateRaw'
+      'gzip',
+      'gunzip',
+      'deflate',
+      'inflate',
+      'deflateRaw',
+      'inflateRaw',
+      'unzip',
+      'gzipSync',
+      'gunzipSync',
+      'deflateSync',
+      'inflateSync',
+      'deflateRawSync',
+      'inflateRawSync',
+      'unzipSync',
+      'createGzip',
+      'createGunzip',
+      'createDeflate',
+      'createInflate',
+      'createDeflateRaw',
+      'createInflateRaw'
     ];
     if (hostZlib) {
       for (const n of names) {
@@ -856,9 +1106,14 @@ function __initVirtualRuntime(rootScope) {
       return;
     }
     const asyncVariant = (format, kind) => (data, optsOrCb, maybeCb) => {
-      const cb = typeof optsOrCb === 'function' ? optsOrCb : (typeof maybeCb === 'function' ? maybeCb : null);
+      const cb =
+        typeof optsOrCb === 'function' ? optsOrCb : typeof maybeCb === 'function' ? maybeCb : null;
       const p = (async () => {
-        if (typeof CompressionStream === 'undefined' || typeof DecompressionStream === 'undefined' || typeof Response === 'undefined') {
+        if (
+          typeof CompressionStream === 'undefined' ||
+          typeof DecompressionStream === 'undefined' ||
+          typeof Response === 'undefined'
+        ) {
           throw new Error('zlib.' + kind + ' is not supported in this environment');
         }
         const decompress = /^(gunzip|unzip|inflate)/.test(kind);
@@ -870,7 +1125,13 @@ function __initVirtualRuntime(rootScope) {
         const ab = await new Response(stream.readable).arrayBuffer();
         return VirtualBuffer.from(ab);
       })();
-      if (cb) { p.then((out) => cb(null, out), (err) => cb(err)); return undefined; }
+      if (cb) {
+        p.then(
+          (out) => cb(null, out),
+          (err) => cb(err)
+        );
+        return undefined;
+      }
       return p;
     };
     VirtualZlib.gzip = asyncVariant('gzip', 'gzip');
@@ -880,7 +1141,9 @@ function __initVirtualRuntime(rootScope) {
     VirtualZlib.inflate = asyncVariant('deflate', 'inflate');
     VirtualZlib.deflateRaw = asyncVariant('deflate-raw', 'deflateRaw');
     VirtualZlib.inflateRaw = asyncVariant('deflate-raw', 'inflateRaw');
-    const unsupported = (kind) => () => { throw new Error('zlib.' + kind + ' is not supported in a browser worker (use the async API)'); };
+    const unsupported = (kind) => () => {
+      throw new Error('zlib.' + kind + ' is not supported in a browser worker (use the async API)');
+    };
     VirtualZlib.gzipSync = unsupported('gzipSync');
     VirtualZlib.gunzipSync = unsupported('gunzipSync');
     VirtualZlib.deflateSync = unsupported('deflateSync');
@@ -949,7 +1212,11 @@ function __initVirtualRuntime(rootScope) {
       const fParts = f.split('/').filter(Boolean);
       const tParts = t.split('/').filter(Boolean);
       let common = 0;
-      while (common < fParts.length && common < tParts.length && fParts[common] === tParts[common]) {
+      while (
+        common < fParts.length &&
+        common < tParts.length &&
+        fParts[common] === tParts[common]
+      ) {
         common++;
       }
       const up = new Array(fParts.length - common).fill('..');
@@ -990,7 +1257,8 @@ function __initVirtualRuntime(rootScope) {
       return { root, dir: dir === '.' && !p.startsWith('./') ? '' : dir, base, ext, name };
     },
     format(pathObject) {
-      if (!pathObject || typeof pathObject !== 'object') throw new TypeError('pathObject must be an object');
+      if (!pathObject || typeof pathObject !== 'object')
+        throw new TypeError('pathObject must be an object');
       const dir = pathObject.dir || pathObject.root || '';
       const base = pathObject.base || `${pathObject.name || ''}${pathObject.ext || ''}`;
       if (!dir) return base;
@@ -1008,7 +1276,8 @@ function __initVirtualRuntime(rootScope) {
     EOL: '\n',
     platform: () => 'linux',
     arch: () => 'x64',
-    homedir: () => (typeof _activeHomeGetter === 'function' ? _activeHomeGetter() : '/home/codelab'),
+    homedir: () =>
+      typeof _activeHomeGetter === 'function' ? _activeHomeGetter() : '/home/codelab',
     hostname: () => 'code-lab-vm',
     cpus: () => [{ model: 'Virtual Code-Lab CPU', speed: 3200 }]
   };
@@ -1030,7 +1299,8 @@ function __initVirtualRuntime(rootScope) {
     while ((match = letVarRegex.exec(rewritten)) !== null) {
       declared.add(match[1]);
     }
-    const fnClassRegex = /(?:^|\n)\s*(?:async\s+)?(?:function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g;
+    const fnClassRegex =
+      /(?:^|\n)\s*(?:async\s+)?(?:function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g;
     while ((match = fnClassRegex.exec(rewritten)) !== null) {
       declared.add(match[1]);
     }
@@ -1054,15 +1324,26 @@ function __initVirtualRuntime(rootScope) {
   // 5. VIRTUAL IN-MEMORY POSIX FILESYSTEM (node:fs)
   // =========================================================================
   function createVirtualFs(initialFiles = {}, vfsOptions = {}) {
-    const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
-    const files = new Map();       // normalizedPath -> { data: Uint8Array, mtimeMs, ctimeMs, ino }
+    const dirs = new Set([
+      '/',
+      '/tmp',
+      '/workspace',
+      '/etc',
+      '/home',
+      '/home/user',
+      '/home/codelab'
+    ]);
+    const files = new Map(); // normalizedPath -> { data: Uint8Array, mtimeMs, ctimeMs, ino }
     const deletedInspectorCache = new Map(); // normalizedPath -> { data: Uint8Array, mtimeMs, deletedAtMs }
     const MAX_DELETED_CACHE_ENTRIES = 50;
     const MAX_DELETED_CACHE_FILE_BYTES = 65536;
-    const customCwdGetter = typeof vfsOptions === 'function'
-      ? vfsOptions
-      : (vfsOptions && typeof vfsOptions.cwdGetter === 'function' ? vfsOptions.cwdGetter : null);
-    const fdTable = new Map();     // fd -> { inode, path, flags, pos, isDirectory }
+    const customCwdGetter =
+      typeof vfsOptions === 'function'
+        ? vfsOptions
+        : vfsOptions && typeof vfsOptions.cwdGetter === 'function'
+          ? vfsOptions.cwdGetter
+          : null;
+    const fdTable = new Map(); // fd -> { inode, path, flags, pos, isDirectory }
     let nextFd = 10;
     let nextIno = 100;
     let mkdtempCounter = 1;
@@ -1084,9 +1365,12 @@ function __initVirtualRuntime(rootScope) {
         err.code = 'ERR_INVALID_ARG_TYPE';
         throw err;
       }
-      const baseCwd = typeof customCwdGetter === 'function'
-        ? customCwdGetter()
-        : (typeof _activeCwdGetter === 'function' ? _activeCwdGetter() : '/workspace');
+      const baseCwd =
+        typeof customCwdGetter === 'function'
+          ? customCwdGetter()
+          : typeof _activeCwdGetter === 'function'
+            ? _activeCwdGetter()
+            : '/workspace';
       const abs = p.startsWith('/') ? VirtualPath.normalize(p) : VirtualPath.resolve(baseCwd, p);
       return abs.length > 1 && abs.endsWith('/') ? abs.slice(0, -1) : abs;
     }
@@ -1136,12 +1420,15 @@ function __initVirtualRuntime(rootScope) {
     // Seed initial project files into /workspace (preserving system paths like /usr, /tmp, /lib, /include, /home)
     for (const [relPath, content] of Object.entries(initialFiles)) {
       const cleanRel = relPath.startsWith('/') ? relPath.slice(1) : relPath;
-      const isSystemPath = /^\/(workspace|usr|tmp|lib|include|etc|bin|dev|home)(\/|$)/.test(relPath);
-      let fullPath = isSystemPath
-        ? normPath(relPath)
-        : normPath(`/workspace/${cleanRel}`);
+      const isSystemPath = /^\/(workspace|usr|tmp|lib|include|etc|bin|dev|home)(\/|$)/.test(
+        relPath
+      );
+      let fullPath = isSystemPath ? normPath(relPath) : normPath(`/workspace/${cleanRel}`);
       if (!isSystemPath && fullPath !== '/workspace' && !fullPath.startsWith('/workspace/')) {
-        const safeSub = cleanRel.split('/').filter((seg) => seg && seg !== '.' && seg !== '..').join('/');
+        const safeSub = cleanRel
+          .split('/')
+          .filter((seg) => seg && seg !== '.' && seg !== '..')
+          .join('/');
         fullPath = normPath(`/workspace/${safeSub || 'file'}`);
       }
       ensureParentDirs(fullPath);
@@ -1174,7 +1461,8 @@ function __initVirtualRuntime(rootScope) {
 
       mkdirSync(p, opts) {
         const np = normPath(p);
-        const recursive = typeof opts === 'object' && opts !== null ? Boolean(opts.recursive) : Boolean(opts);
+        const recursive =
+          typeof opts === 'object' && opts !== null ? Boolean(opts.recursive) : Boolean(opts);
         if (files.has(np)) throw fsError('EEXIST', 'mkdir', p, 'file already exists');
         if (dirs.has(np)) {
           if (recursive) return undefined;
@@ -1191,7 +1479,8 @@ function __initVirtualRuntime(rootScope) {
 
       mkdtempSync(prefix) {
         if (typeof prefix !== 'string') throw new TypeError('filename prefix is required');
-        const id = String(mkdtempCounter++).padStart(4, '0') + Math.random().toString(36).slice(2, 4);
+        const id =
+          String(mkdtempCounter++).padStart(4, '0') + Math.random().toString(36).slice(2, 4);
         const dirPath = normPath(`${prefix}${id}`);
         ensureParentDirs(dirPath + '/placeholder');
         dirs.add(dirPath);
@@ -1238,7 +1527,14 @@ function __initVirtualRuntime(rootScope) {
         const np = normPath(p);
         if (dirs.has(np)) return makeStats(0, Date.now(), true, 1, 0o40755);
         const f = files.get(np);
-        if (f) return makeStats(f.data.byteLength, f.mtimeMs, false, f.ino, f.mode !== undefined ? f.mode : 0o100644);
+        if (f)
+          return makeStats(
+            f.data.byteLength,
+            f.mtimeMs,
+            false,
+            f.ino,
+            f.mode !== undefined ? f.mode : 0o100644
+          );
         throw fsError('ENOENT', 'stat', p, 'no such file or directory');
       },
 
@@ -1250,7 +1546,13 @@ function __initVirtualRuntime(rootScope) {
         const entry = fdTable.get(fd);
         if (!entry) throw fsError('EBADF', 'fstat', String(fd), 'bad file descriptor');
         if (entry.isDirectory) return makeStats(0, Date.now(), true, 1, 0o40755);
-        return makeStats(entry.inode.data.byteLength, entry.inode.mtimeMs, false, entry.inode.ino, entry.inode.mode !== undefined ? entry.inode.mode : 0o100644);
+        return makeStats(
+          entry.inode.data.byteLength,
+          entry.inode.mtimeMs,
+          false,
+          entry.inode.ino,
+          entry.inode.mode !== undefined ? entry.inode.mode : 0o100644
+        );
       },
 
       openSync(p, flags = 'r', mode = 0o666) {
@@ -1275,7 +1577,13 @@ function __initVirtualRuntime(rootScope) {
           const parent = VirtualPath.dirname(np);
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
           if (!inode) {
-            inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
+            inode = {
+              data: new Uint8Array(0),
+              mtimeMs: Date.now(),
+              ctimeMs: Date.now(),
+              ino: nextIno++,
+              mode: 0o100000 | (Number(mode) & 0o777)
+            };
             files.set(np, inode);
           } else {
             inode.data = new Uint8Array(0);
@@ -1285,7 +1593,13 @@ function __initVirtualRuntime(rootScope) {
           const parent = VirtualPath.dirname(np);
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
           if (!inode) {
-            inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
+            inode = {
+              data: new Uint8Array(0),
+              mtimeMs: Date.now(),
+              ctimeMs: Date.now(),
+              ino: nextIno++,
+              mode: 0o100000 | (Number(mode) & 0o777)
+            };
             files.set(np, inode);
           }
         }
@@ -1303,12 +1617,16 @@ function __initVirtualRuntime(rootScope) {
 
       lseekSync(fd, offset, whence = 0) {
         const entry = fdTable.get(fd);
-        if (!entry || entry.isDirectory) throw fsError('EBADF', 'lseek', String(fd), 'bad file descriptor');
+        if (!entry || entry.isDirectory)
+          throw fsError('EBADF', 'lseek', String(fd), 'bad file descriptor');
         const off = Number(offset) || 0;
         let nextPos = entry.pos;
-        if (whence === 0) nextPos = off; // SEEK_SET
-        else if (whence === 1) nextPos = entry.pos + off; // SEEK_CUR
-        else if (whence === 2) nextPos = (entry.inode ? entry.inode.data.byteLength : 0) + off; // SEEK_END
+        if (whence === 0)
+          nextPos = off; // SEEK_SET
+        else if (whence === 1)
+          nextPos = entry.pos + off; // SEEK_CUR
+        else if (whence === 2)
+          nextPos = (entry.inode ? entry.inode.data.byteLength : 0) + off; // SEEK_END
         else throw fsError('EINVAL', 'lseek', String(fd), 'invalid whence');
         if (nextPos < 0) throw fsError('EINVAL', 'lseek', String(fd), 'negative seek offset');
         entry.pos = nextPos;
@@ -1317,7 +1635,8 @@ function __initVirtualRuntime(rootScope) {
 
       tellSync(fd) {
         const entry = fdTable.get(fd);
-        if (!entry || entry.isDirectory) throw fsError('EBADF', 'tell', String(fd), 'bad file descriptor');
+        if (!entry || entry.isDirectory)
+          throw fsError('EBADF', 'tell', String(fd), 'bad file descriptor');
         return entry.pos;
       },
 
@@ -1337,7 +1656,8 @@ function __initVirtualRuntime(rootScope) {
 
       writeSync(fd, bufOrStr, offsetOrPosition, length, position) {
         const entry = fdTable.get(fd);
-        if (!entry || entry.isDirectory) throw fsError('EBADF', 'write', String(fd), 'bad file descriptor');
+        if (!entry || entry.isDirectory)
+          throw fsError('EBADF', 'write', String(fd), 'bad file descriptor');
         let chunk;
         let explicitPos = null;
         if (typeof bufOrStr === 'string') {
@@ -1345,9 +1665,7 @@ function __initVirtualRuntime(rootScope) {
           chunk = VirtualBuffer.from(bufOrStr, enc);
           if (typeof offsetOrPosition === 'number') explicitPos = offsetOrPosition;
         } else {
-          const src = bufOrStr instanceof Uint8Array
-            ? bufOrStr
-            : VirtualBuffer.from(bufOrStr);
+          const src = bufOrStr instanceof Uint8Array ? bufOrStr : VirtualBuffer.from(bufOrStr);
           const off = typeof offsetOrPosition === 'number' ? offsetOrPosition : 0;
           const len = typeof length === 'number' ? length : src.byteLength - off;
           if (typeof position === 'number') explicitPos = position;
@@ -1357,7 +1675,9 @@ function __initVirtualRuntime(rootScope) {
         const inode = entry.inode;
         const writePos = entry.flags.startsWith('a')
           ? inode.data.byteLength
-          : (explicitPos !== null ? explicitPos : entry.pos);
+          : explicitPos !== null
+            ? explicitPos
+            : entry.pos;
 
         const needed = writePos + chunk.byteLength;
         if (needed > inode.data.byteLength) {
@@ -1374,9 +1694,10 @@ function __initVirtualRuntime(rootScope) {
 
       readSync(fd, buffer, offset = 0, length = buffer.byteLength - offset, position = null) {
         const entry = fdTable.get(fd);
-        if (!entry || entry.isDirectory) throw fsError('EBADF', 'read', String(fd), 'bad file descriptor');
+        if (!entry || entry.isDirectory)
+          throw fsError('EBADF', 'read', String(fd), 'bad file descriptor');
         const inode = entry.inode;
-        const readPos = (position !== null && position !== undefined) ? position : entry.pos;
+        const readPos = position !== null && position !== undefined ? position : entry.pos;
         if (readPos >= inode.data.byteLength || length <= 0) return 0;
         const avail = Math.min(length, inode.data.byteLength - readPos);
         buffer.set(inode.data.subarray(readPos, readPos + avail), offset);
@@ -1389,7 +1710,7 @@ function __initVirtualRuntime(rootScope) {
       readFileSync(p, opts) {
         if (p === 0 || p === '/dev/stdin') {
           const stdinBuf = VirtualBuffer.from(String(_activeStdin || ''), 'utf8');
-          const encoding = typeof opts === 'string' ? opts : (opts && opts.encoding);
+          const encoding = typeof opts === 'string' ? opts : opts && opts.encoding;
           return encoding ? stdinBuf.toString(encoding) : stdinBuf;
         }
         const np = normPath(p);
@@ -1398,7 +1719,7 @@ function __initVirtualRuntime(rootScope) {
         if (!inode) throw fsError('ENOENT', 'open', p, 'no such file or directory');
         const buf = VirtualBuffer.alloc(inode.data.byteLength);
         buf.set(inode.data);
-        const encoding = typeof opts === 'string' ? opts : (opts && opts.encoding);
+        const encoding = typeof opts === 'string' ? opts : opts && opts.encoding;
         return encoding ? buf.toString(encoding) : buf;
       },
 
@@ -1408,15 +1729,25 @@ function __initVirtualRuntime(rootScope) {
         const parent = VirtualPath.dirname(np);
         if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
         const encoding = typeof opts === 'string' ? opts : (opts && opts.encoding) || 'utf8';
-        const bytes = typeof data === 'string'
-          ? utf8Encode(data)
-          : (data instanceof Uint8Array ? data.slice() : new Uint8Array( VirtualBuffer.from(String(data), encoding) ));
+        const bytes =
+          typeof data === 'string'
+            ? utf8Encode(data)
+            : data instanceof Uint8Array
+              ? data.slice()
+              : new Uint8Array(VirtualBuffer.from(String(data), encoding));
         let inode = files.get(np);
         if (!inode) {
-          const modeVal = (opts && typeof opts === 'object' && opts.mode !== undefined)
-            ? (0o100000 | (Number(opts.mode) & 0o777))
-            : 0o100644;
-          inode = { data: bytes, mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: modeVal };
+          const modeVal =
+            opts && typeof opts === 'object' && opts.mode !== undefined
+              ? 0o100000 | (Number(opts.mode) & 0o777)
+              : 0o100644;
+          inode = {
+            data: bytes,
+            mtimeMs: Date.now(),
+            ctimeMs: Date.now(),
+            ino: nextIno++,
+            mode: modeVal
+          };
           files.set(np, inode);
         } else {
           inode.data = bytes;
@@ -1441,9 +1772,12 @@ function __initVirtualRuntime(rootScope) {
       appendFileSync(p, data, opts) {
         const np = normPath(p);
         const encoding = typeof opts === 'string' ? opts : (opts && opts.encoding) || 'utf8';
-        const chunk = typeof data === 'string'
-          ? utf8Encode(data)
-          : (data instanceof Uint8Array ? data : new Uint8Array(VirtualBuffer.from(String(data), encoding)));
+        const chunk =
+          typeof data === 'string'
+            ? utf8Encode(data)
+            : data instanceof Uint8Array
+              ? data
+              : new Uint8Array(VirtualBuffer.from(String(data), encoding));
         let inode = files.get(np);
         if (!inode) {
           fsShim.writeFileSync(np, chunk, opts);
@@ -1484,8 +1818,9 @@ function __initVirtualRuntime(rootScope) {
             throw fsError('ENOTDIR', 'rename', newP, 'not a directory');
           }
           if (dirs.has(dst)) {
-            const hasChildren = Array.from(dirs).some(d => d !== dst && d.startsWith(dst + '/')) ||
-              Array.from(files.keys()).some(f => f.startsWith(dst + '/'));
+            const hasChildren =
+              Array.from(dirs).some((d) => d !== dst && d.startsWith(dst + '/')) ||
+              Array.from(files.keys()).some((f) => f.startsWith(dst + '/'));
             if (hasChildren) {
               throw fsError('ENOTEMPTY', 'rename', newP, 'directory not empty');
             }
@@ -1592,11 +1927,13 @@ function __initVirtualRuntime(rootScope) {
       copyFileSync(src, dest, mode = 0) {
         const srcNorm = normPath(src);
         const destNorm = normPath(dest);
-        if (dirs.has(srcNorm)) throw fsError('EISDIR', 'copyfile', src, 'illegal operation on a directory');
+        if (dirs.has(srcNorm))
+          throw fsError('EISDIR', 'copyfile', src, 'illegal operation on a directory');
         const srcInode = files.get(srcNorm);
         if (!srcInode) throw fsError('ENOENT', 'copyfile', src, 'no such file or directory');
-        if (dirs.has(destNorm)) throw fsError('EISDIR', 'copyfile', dest, 'illegal operation on a directory');
-        if ((mode & 1) && files.has(destNorm)) {
+        if (dirs.has(destNorm))
+          throw fsError('EISDIR', 'copyfile', dest, 'illegal operation on a directory');
+        if (mode & 1 && files.has(destNorm)) {
           throw fsError('EEXIST', 'copyfile', dest, 'file already exists');
         }
         fsShim.writeFileSync(destNorm, srcInode.data.slice());
@@ -1624,11 +1961,16 @@ function __initVirtualRuntime(rootScope) {
           }
           stream.emit('open', 100);
           stream.emit('ready');
-          const upper = Math.min(inode.data.byteLength, Number.isFinite(end) ? end + 1 : inode.data.byteLength);
+          const upper = Math.min(
+            inode.data.byteLength,
+            Number.isFinite(end) ? end + 1 : inode.data.byteLength
+          );
           const slice = inode.data.subarray(Math.max(0, start), Math.max(0, upper));
           for (let off = 0; off < slice.byteLength; off += highWaterMark) {
             if (stream.destroyed) return;
-            const chunk = VirtualBuffer.from(slice.subarray(off, Math.min(slice.byteLength, off + highWaterMark)));
+            const chunk = VirtualBuffer.from(
+              slice.subarray(off, Math.min(slice.byteLength, off + highWaterMark))
+            );
             stream.bytesRead += chunk.byteLength;
             stream.push(chunk);
           }
@@ -1652,9 +1994,10 @@ function __initVirtualRuntime(rootScope) {
           write(chunk, encoding, cb) {
             if (openErr) return cb(openErr);
             try {
-              const buf = typeof chunk === 'string'
-                ? VirtualBuffer.from(chunk, encoding || (opts && opts.encoding) || 'utf8')
-                : VirtualBuffer.from(chunk);
+              const buf =
+                typeof chunk === 'string'
+                  ? VirtualBuffer.from(chunk, encoding || (opts && opts.encoding) || 'utf8')
+                  : VirtualBuffer.from(chunk);
               const written = fsShim.writeSync(fd, buf, 0, buf.byteLength);
               stream.bytesWritten += written;
               cb(null);
@@ -1664,7 +2007,11 @@ function __initVirtualRuntime(rootScope) {
           },
           final(cb) {
             if (fd !== null) {
-              try { fsShim.closeSync(fd); } catch (err) { _runtimeLogger.debug('vfs writeStream closeSync failed', err); }
+              try {
+                fsShim.closeSync(fd);
+              } catch (err) {
+                _runtimeLogger.debug('vfs writeStream closeSync failed', err);
+              }
               fd = null;
             }
             cb(null);
@@ -1702,7 +2049,7 @@ function __initVirtualRuntime(rootScope) {
             const b = slice[i];
             if ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13) printable++;
           }
-          const isMostlyText = slice.length === 0 || (printable / slice.length) >= 0.75;
+          const isMostlyText = slice.length === 0 || printable / slice.length >= 0.75;
           const textPreview = isMostlyText ? utf8Decode(bytes.subarray(0, 512)) : null;
           const hexParts = [];
           const hexLen = Math.min(bytes.length, 64);
@@ -1761,19 +2108,22 @@ function __initVirtualRuntime(rootScope) {
     fsShim.realpathSync.native = fsShim.realpathSync;
 
     // Callback-based async wrappers
-    const wrapAsyncCb = (syncFn) => (...args) => {
-      const cb = typeof args[args.length - 1] === 'function' ? args.pop() : () => {};
-      queueMicrotask(() => {
-        try {
-          const res = syncFn(...args);
-          cb(null, res);
-        } catch (err) {
-          cb(err);
-        }
-      });
-    };
+    const wrapAsyncCb =
+      (syncFn) =>
+      (...args) => {
+        const cb = typeof args[args.length - 1] === 'function' ? args.pop() : () => {};
+        queueMicrotask(() => {
+          try {
+            const res = syncFn(...args);
+            cb(null, res);
+          } catch (err) {
+            cb(err);
+          }
+        });
+      };
 
-    fsShim.exists = (p, cb) => queueMicrotask(() => (typeof cb === 'function' ? cb(fsShim.existsSync(p)) : undefined));
+    fsShim.exists = (p, cb) =>
+      queueMicrotask(() => (typeof cb === 'function' ? cb(fsShim.existsSync(p)) : undefined));
     fsShim.readFile = wrapAsyncCb(fsShim.readFileSync);
     fsShim.writeFile = wrapAsyncCb(fsShim.writeFileSync);
     fsShim.appendFile = wrapAsyncCb(fsShim.appendFileSync);
@@ -1797,7 +2147,10 @@ function __initVirtualRuntime(rootScope) {
     fsShim.fsync = wrapAsyncCb(fsShim.fsyncSync);
     fsShim.fdatasync = wrapAsyncCb(fsShim.fdatasyncSync);
     fsShim.read = (fd, buffer, offset, length, position, cb) => {
-      if (typeof position === 'function') { cb = position; position = null; }
+      if (typeof position === 'function') {
+        cb = position;
+        position = null;
+      }
       queueMicrotask(() => {
         try {
           const bytesRead = fsShim.readSync(fd, buffer, offset, length, position);
@@ -1808,9 +2161,16 @@ function __initVirtualRuntime(rootScope) {
       });
     };
     fsShim.write = (fd, buffer, offset, length, position, cb) => {
-      if (typeof offset === 'function') { cb = offset; offset = undefined; }
-      else if (typeof length === 'function') { cb = length; length = undefined; }
-      else if (typeof position === 'function') { cb = position; position = undefined; }
+      if (typeof offset === 'function') {
+        cb = offset;
+        offset = undefined;
+      } else if (typeof length === 'function') {
+        cb = length;
+        length = undefined;
+      } else if (typeof position === 'function') {
+        cb = position;
+        position = undefined;
+      }
       queueMicrotask(() => {
         try {
           const bytesWritten = fsShim.writeSync(fd, buffer, offset, length, position);
@@ -1832,7 +2192,7 @@ function __initVirtualRuntime(rootScope) {
         if (bufferOrOpts && typeof bufferOrOpts === 'object' && !ArrayBuffer.isView(bufferOrOpts)) {
           buffer = bufferOrOpts.buffer || VirtualBuffer.alloc(bufferOrOpts.length || 16384);
           offset = bufferOrOpts.offset ?? 0;
-          length = bufferOrOpts.length ?? (buffer.byteLength - offset);
+          length = bufferOrOpts.length ?? buffer.byteLength - offset;
           position = bufferOrOpts.position ?? null;
         } else if (!buffer) {
           buffer = VirtualBuffer.alloc(16384);
@@ -1846,7 +2206,13 @@ function __initVirtualRuntime(rootScope) {
         return { bytesRead, buffer };
       }
       async write(bufOrStr, offsetOrPos, lengthOrEnc, position) {
-        const bytesWritten = fsShim.writeSync(this.fd, bufOrStr, offsetOrPos, lengthOrEnc, position);
+        const bytesWritten = fsShim.writeSync(
+          this.fd,
+          bufOrStr,
+          offsetOrPos,
+          lengthOrEnc,
+          position
+        );
         return { bytesWritten, buffer: bufOrStr };
       }
       async readFile(opts) {
@@ -1912,7 +2278,10 @@ function __initVirtualRuntime(rootScope) {
     fsShim._exportRawState = () => {
       const clonedFiles = new Map();
       for (const [k, v] of files.entries()) {
-        clonedFiles.set(k, v.data instanceof Uint8Array ? v.data.slice() : new Uint8Array(v.data || 0));
+        clonedFiles.set(
+          k,
+          v.data instanceof Uint8Array ? v.data.slice() : new Uint8Array(v.data || 0)
+        );
       }
       return { files: clonedFiles, dirs: new Set(dirs) };
     };
@@ -1937,10 +2306,13 @@ function __initVirtualRuntime(rootScope) {
       return this;
     }
     getMaxListeners() {
-      return this._maxListeners !== undefined ? this._maxListeners : EventEmitter.defaultMaxListeners;
+      return this._maxListeners !== undefined
+        ? this._maxListeners
+        : EventEmitter.defaultMaxListeners;
     }
     on(event, fn) {
-      if (typeof fn !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+      if (typeof fn !== 'function')
+        throw new TypeError('The "listener" argument must be of type Function');
       const map = this._ensureMap();
       if (!map.has(event)) map.set(event, []);
       map.get(event).push({ fn, once: false });
@@ -1953,21 +2325,24 @@ function __initVirtualRuntime(rootScope) {
       return this.on(event, fn);
     }
     prependListener(event, fn) {
-      if (typeof fn !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+      if (typeof fn !== 'function')
+        throw new TypeError('The "listener" argument must be of type Function');
       const map = this._ensureMap();
       if (!map.has(event)) map.set(event, []);
       map.get(event).unshift({ fn, once: false });
       return this;
     }
     once(event, fn) {
-      if (typeof fn !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+      if (typeof fn !== 'function')
+        throw new TypeError('The "listener" argument must be of type Function');
       const map = this._ensureMap();
       if (!map.has(event)) map.set(event, []);
       map.get(event).push({ fn, once: true });
       return this;
     }
     prependOnceListener(event, fn) {
-      if (typeof fn !== 'function') throw new TypeError('The "listener" argument must be of type Function');
+      if (typeof fn !== 'function')
+        throw new TypeError('The "listener" argument must be of type Function');
       const map = this._ensureMap();
       if (!map.has(event)) map.set(event, []);
       map.get(event).unshift({ fn, once: true });
@@ -2015,7 +2390,10 @@ function __initVirtualRuntime(rootScope) {
       const list = map.get(event);
       if (!list || list.length === 0) {
         if (event === 'error') {
-          const err = args[0] instanceof Error ? args[0] : new Error(String(args[0] || 'Unhandled error event'));
+          const err =
+            args[0] instanceof Error
+              ? args[0]
+              : new Error(String(args[0] || 'Unhandled error event'));
           throw err;
         }
         return false;
@@ -2126,8 +2504,8 @@ function __initVirtualRuntime(rootScope) {
       const fullMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*:)?(\/\/)?([^/?#]*)?(\/.*)?$/.exec(urlStr);
       const protocol = fullMatch && fullMatch[1] ? fullMatch[1].toLowerCase() : null;
       const slashes = Boolean(fullMatch && fullMatch[2]);
-      let hostPart = fullMatch && fullMatch[2] ? (fullMatch[3] || '') : null;
-      let pathname = fullMatch && fullMatch[2] ? (fullMatch[4] || '/') : urlStr || '/';
+      let hostPart = fullMatch && fullMatch[2] ? fullMatch[3] || '' : null;
+      let pathname = fullMatch && fullMatch[2] ? fullMatch[4] || '/' : urlStr || '/';
       let auth = null;
       let host = null;
       let hostname = null;
@@ -2148,7 +2526,13 @@ function __initVirtualRuntime(rootScope) {
         }
       }
       const path = pathname + (search || '');
-      const href = (protocol || '') + (slashes ? '//' : '') + (auth ? auth + '@' : '') + (host || '') + path + (hash || '');
+      const href =
+        (protocol || '') +
+        (slashes ? '//' : '') +
+        (auth ? auth + '@' : '') +
+        (host || '') +
+        path +
+        (hash || '');
       return {
         protocol,
         slashes,
@@ -2169,17 +2553,33 @@ function __initVirtualRuntime(rootScope) {
       if (typeof URL !== 'undefined' && urlObj instanceof URL) return urlObj.toString();
       if (!urlObj || typeof urlObj !== 'object') return '';
       if (urlObj.href) return urlObj.href;
-      const protocol = urlObj.protocol ? (urlObj.protocol.endsWith(':') ? urlObj.protocol : urlObj.protocol + ':') : '';
-      const slashes = urlObj.slashes || protocol === 'http:' || protocol === 'https:' || protocol === 'file:' ? '//' : '';
+      const protocol = urlObj.protocol
+        ? urlObj.protocol.endsWith(':')
+          ? urlObj.protocol
+          : urlObj.protocol + ':'
+        : '';
+      const slashes =
+        urlObj.slashes || protocol === 'http:' || protocol === 'https:' || protocol === 'file:'
+          ? '//'
+          : '';
       const auth = urlObj.auth ? urlObj.auth + '@' : '';
-      const host = urlObj.host || (urlObj.hostname ? urlObj.hostname + (urlObj.port ? ':' + urlObj.port : '') : '');
+      const host =
+        urlObj.host ||
+        (urlObj.hostname ? urlObj.hostname + (urlObj.port ? ':' + urlObj.port : '') : '');
       const pathname = urlObj.pathname || '/';
       let search = urlObj.search || '';
       if (!search && urlObj.query) {
-        const qs = typeof urlObj.query === 'object' ? VirtualQuerystring.stringify(urlObj.query) : String(urlObj.query);
+        const qs =
+          typeof urlObj.query === 'object'
+            ? VirtualQuerystring.stringify(urlObj.query)
+            : String(urlObj.query);
         if (qs) search = '?' + qs;
       }
-      const hash = urlObj.hash ? (urlObj.hash.startsWith('#') ? urlObj.hash : '#' + urlObj.hash) : '';
+      const hash = urlObj.hash
+        ? urlObj.hash.startsWith('#')
+          ? urlObj.hash
+          : '#' + urlObj.hash
+        : '';
       return `${protocol}${slashes}${auth}${host}${pathname}${search}${hash}`;
     },
     resolve(from, to) {
@@ -2212,7 +2612,9 @@ function __initVirtualRuntime(rootScope) {
     },
     pathToFileURL(p) {
       const clean = VirtualPath.resolve(String(p));
-      return typeof URL !== 'undefined' ? new URL(`file://${clean}`) : { href: `file://${clean}`, pathname: clean };
+      return typeof URL !== 'undefined'
+        ? new URL(`file://${clean}`)
+        : { href: `file://${clean}`, pathname: clean };
     }
   };
 
@@ -2264,9 +2666,12 @@ function __initVirtualRuntime(rootScope) {
       }
       let item = chunk;
       if (!this._objectMode) {
-        const buf = typeof chunk === 'string'
-          ? VirtualBuffer.from(chunk, encoding || this._encoding || 'utf8')
-          : (VirtualBuffer.isBuffer(chunk) ? chunk : VirtualBuffer.from(chunk));
+        const buf =
+          typeof chunk === 'string'
+            ? VirtualBuffer.from(chunk, encoding || this._encoding || 'utf8')
+            : VirtualBuffer.isBuffer(chunk)
+              ? chunk
+              : VirtualBuffer.from(chunk);
         item = this._encoding ? buf.toString(this._encoding) : buf;
       }
       this._readableBuffer.push(item);
@@ -2276,7 +2681,11 @@ function __initVirtualRuntime(rootScope) {
     read() {
       if (this._readableBuffer.length === 0 && !this.readableEnded && !this._reading) {
         this._reading = true;
-        try { this._read(16384); } finally { this._reading = false; }
+        try {
+          this._read(16384);
+        } finally {
+          this._reading = false;
+        }
       }
       if (this._readableBuffer.length === 0) return null;
       return this._readableBuffer.shift();
@@ -2308,7 +2717,11 @@ function __initVirtualRuntime(rootScope) {
       if (this.destroyed) return;
       if (!this.readableEnded && this._readableBuffer.length === 0 && !this._reading) {
         this._reading = true;
-        try { this._read(16384); } finally { this._reading = false; }
+        try {
+          this._read(16384);
+        } finally {
+          this._reading = false;
+        }
       }
       this._flushReadable();
     }
@@ -2344,23 +2757,37 @@ function __initVirtualRuntime(rootScope) {
       let notify = null;
       this.on('data', (chunk) => {
         queue.push(chunk);
-        if (notify) { const r = notify; notify = null; r(); }
+        if (notify) {
+          const r = notify;
+          notify = null;
+          r();
+        }
       });
       this.once('end', () => {
         done = true;
-        if (notify) { const r = notify; notify = null; r(); }
+        if (notify) {
+          const r = notify;
+          notify = null;
+          r();
+        }
       });
       this.once('error', (err) => {
         error = err;
         done = true;
-        if (notify) { const r = notify; notify = null; r(); }
+        if (notify) {
+          const r = notify;
+          notify = null;
+          r();
+        }
       });
       while (!done || queue.length > 0) {
         if (error) throw error;
         if (queue.length > 0) {
           yield queue.shift();
         } else if (!done) {
-          await new Promise((r) => { notify = r; });
+          await new Promise((r) => {
+            notify = r;
+          });
         }
       }
       if (error) throw error;
@@ -2395,11 +2822,15 @@ function __initVirtualRuntime(rootScope) {
       if (typeof cb === 'function') cb();
     }
     write(chunk, encoding, cb) {
-      if (typeof encoding === 'function') { cb = encoding; encoding = 'utf8'; }
+      if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = 'utf8';
+      }
       if (this.destroyed || this.writableFinished) return false;
-      const item = (!this._objectMode && typeof chunk === 'string')
-        ? VirtualBuffer.from(chunk, encoding || 'utf8')
-        : chunk;
+      const item =
+        !this._objectMode && typeof chunk === 'string'
+          ? VirtualBuffer.from(chunk, encoding || 'utf8')
+          : chunk;
       this._write(item, encoding || 'utf8', (err) => {
         if (err) this.emit('error', err);
         if (typeof cb === 'function') cb(err);
@@ -2409,8 +2840,14 @@ function __initVirtualRuntime(rootScope) {
     cork() {}
     uncork() {}
     end(chunk, encoding, cb) {
-      if (typeof chunk === 'function') { cb = chunk; chunk = undefined; encoding = undefined; }
-      else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+      if (typeof chunk === 'function') {
+        cb = chunk;
+        chunk = undefined;
+        encoding = undefined;
+      } else if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = undefined;
+      }
       if (this.destroyed || this.writableFinished) return this;
       if (chunk !== undefined && chunk !== null) {
         this.write(chunk, encoding);
@@ -2482,8 +2919,14 @@ function __initVirtualRuntime(rootScope) {
       });
     }
     end(chunk, encoding, cb) {
-      if (typeof chunk === 'function') { cb = chunk; chunk = undefined; encoding = undefined; }
-      else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+      if (typeof chunk === 'function') {
+        cb = chunk;
+        chunk = undefined;
+        encoding = undefined;
+      } else if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = undefined;
+      }
       if (chunk !== undefined && chunk !== null) {
         this.write(chunk, encoding);
       }
@@ -2520,7 +2963,9 @@ function __initVirtualRuntime(rootScope) {
     stream.once('finish', () => done(null));
     stream.once('error', (err) => done(err));
     stream.once('close', () => done(null));
-    return () => { called = true; };
+    return () => {
+      called = true;
+    };
   }
 
   function pipeline(...args) {
@@ -2555,15 +3000,20 @@ function __initVirtualRuntime(rootScope) {
       });
     });
     if (cb) {
-      run.then(() => cb(null), (err) => cb(err));
+      run.then(
+        () => cb(null),
+        (err) => cb(err)
+      );
       return streams[streams.length - 1];
     }
     return run;
   }
 
   const VirtualStreamPromises = {
-    pipeline: (...streams) => new Promise((res, rej) => pipeline(...streams, (err) => (err ? rej(err) : res()))),
-    finished: (stream, opts) => new Promise((res, rej) => finished(stream, opts, (err) => (err ? rej(err) : res())))
+    pipeline: (...streams) =>
+      new Promise((res, rej) => pipeline(...streams, (err) => (err ? rej(err) : res()))),
+    finished: (stream, opts) =>
+      new Promise((res, rej) => finished(stream, opts, (err) => (err ? rej(err) : res())))
   };
 
   Stream.Stream = Stream;
@@ -2615,7 +3065,11 @@ function __initVirtualRuntime(rootScope) {
       merged.errorRate = Math.max(0, Math.min(1, Number(merged.errorRate) || 0));
       merged.statusCode = Number(merged.statusCode) || 503;
       merged.partitionFromPorts = Array.isArray(merged.partitionFromPorts)
-        ? Array.from(new Set(merged.partitionFromPorts.map(Number).filter((n) => Number.isFinite(n) && n > 0)))
+        ? Array.from(
+            new Set(
+              merged.partitionFromPorts.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+            )
+          )
         : [];
       merged.crashed = Boolean(merged.crashed);
       return merged;
@@ -2674,10 +3128,18 @@ function __initVirtualRuntime(rootScope) {
         for (const [port, entry] of Array.from(table.entries())) {
           if (entry.pid !== undefined && String(entry.pid) === pStr) {
             if (entry.server && typeof entry.server.close === 'function') {
-              try { entry.server.close(); } catch (err) { _runtimeLogger.debug('portTable server.close failed', err); }
+              try {
+                entry.server.close();
+              } catch (err) {
+                _runtimeLogger.debug('portTable server.close failed', err);
+              }
             }
             if (typeof entry.stop === 'function') {
-              try { entry.stop(); } catch (err) { _runtimeLogger.debug('portTable entry.stop failed', err); }
+              try {
+                entry.stop();
+              } catch (err) {
+                _runtimeLogger.debug('portTable entry.stop failed', err);
+              }
             }
             // Avoid a double 'close' emission when entry.server.close() already
             // unregistered the port through unregisterServer().
@@ -2730,9 +3192,10 @@ function __initVirtualRuntime(rootScope) {
         const parsed = new URL(url);
         const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
         const rawHdrs = (init && init.headers) || {};
-        const hdrFromPort = typeof rawHdrs.get === 'function'
-          ? rawHdrs.get('x-codelab-from-port')
-          : (rawHdrs['x-codelab-from-port'] || rawHdrs['X-CodeLab-From-Port']);
+        const hdrFromPort =
+          typeof rawHdrs.get === 'function'
+            ? rawHdrs.get('x-codelab-from-port')
+            : rawHdrs['x-codelab-from-port'] || rawHdrs['X-CodeLab-From-Port'];
         const fromPort = Number((init && init._fromPort) || hdrFromPort || 0) || null;
         const rule = chaosRules.get(port);
         let appliedDelayMs = 0;
@@ -2756,8 +3219,14 @@ function __initVirtualRuntime(rootScope) {
             throw err;
           }
 
-          if (fromPort && Array.isArray(rule.partitionFromPorts) && rule.partitionFromPorts.includes(fromPort)) {
-            const err = new Error(`connect EHOSTUNREACH 127.0.0.1:${port} (chaos: network partition from :${fromPort})`);
+          if (
+            fromPort &&
+            Array.isArray(rule.partitionFromPorts) &&
+            rule.partitionFromPorts.includes(fromPort)
+          ) {
+            const err = new Error(
+              `connect EHOSTUNREACH 127.0.0.1:${port} (chaos: network partition from :${fromPort})`
+            );
             err.code = 'EHOSTUNREACH';
             err.chaosEffect = `PARTITION(:${fromPort}-x->:${port})`;
             err.fromPort = fromPort;
@@ -2774,12 +3243,21 @@ function __initVirtualRuntime(rootScope) {
 
           if (rule.errorRate > 0 && Math.random() < rule.errorRate) {
             const status = Number(rule.statusCode) || 503;
-            const statusText = status === 429
-              ? 'Too Many Requests'
-              : (status === 504 ? 'Gateway Timeout' : 'Service Unavailable');
-            const chaosTag = appliedDelayMs > 0 ? `ERROR_${status}+${appliedDelayMs}ms` : `ERROR_${status}`;
+            const statusText =
+              status === 429
+                ? 'Too Many Requests'
+                : status === 504
+                  ? 'Gateway Timeout'
+                  : 'Service Unavailable';
+            const chaosTag =
+              appliedDelayMs > 0 ? `ERROR_${status}+${appliedDelayMs}ms` : `ERROR_${status}`;
             const res = new Response(
-              JSON.stringify({ error: `${statusText} (Chaos Injected)`, chaos: true, port, status }),
+              JSON.stringify({
+                error: `${statusText} (Chaos Injected)`,
+                chaos: true,
+                port,
+                status
+              }),
               {
                 status,
                 statusText,
@@ -2837,7 +3315,13 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class IncomingMessage extends MiniEventEmitter {
-      constructor({ method = 'GET', url = '/', statusCode = 200, headers = {}, socket = null } = {}) {
+      constructor({
+        method = 'GET',
+        url = '/',
+        statusCode = 200,
+        headers = {},
+        socket = null
+      } = {}) {
         super();
         this.method = method;
         this.url = url;
@@ -2945,7 +3429,8 @@ function __initVirtualRuntime(rootScope) {
       }
 
       setHeader(name, value) {
-        if (this.headersSent) throw new Error('Cannot set headers after they are sent to the client');
+        if (this.headersSent)
+          throw new Error('Cannot set headers after they are sent to the client');
         this._headers[String(name).toLowerCase()] = String(value);
         return this;
       }
@@ -2987,9 +3472,10 @@ function __initVirtualRuntime(rootScope) {
         if (this.destroyed || this.writableFinished) return false;
         if (!this.headersSent) this.writeHead(this.statusCode, this._headers);
         if (chunk !== undefined && chunk !== null && chunk !== '') {
-          const buf = typeof chunk === 'string'
-            ? VirtualBuffer.from(chunk, encoding || 'utf8')
-            : VirtualBuffer.from(chunk);
+          const buf =
+            typeof chunk === 'string'
+              ? VirtualBuffer.from(chunk, encoding || 'utf8')
+              : VirtualBuffer.from(chunk);
           if (this._traceEntry) this._traceEntry.responseBytes += buf.length;
           const res = this._clientRes;
           const req = this._clientReq;
@@ -3001,8 +3487,13 @@ function __initVirtualRuntime(rootScope) {
       }
 
       end(chunk, encoding, cb) {
-        if (typeof chunk === 'function') { cb = chunk; chunk = undefined; }
-        else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+        if (typeof chunk === 'function') {
+          cb = chunk;
+          chunk = undefined;
+        } else if (typeof encoding === 'function') {
+          cb = encoding;
+          encoding = undefined;
+        }
         if (this.destroyed || this.writableFinished) return this;
         if (!this.headersSent) this.writeHead(this.statusCode, this._headers);
         if (chunk !== undefined && chunk !== null && chunk !== '') {
@@ -3107,17 +3598,23 @@ function __initVirtualRuntime(rootScope) {
       write(chunk, encoding) {
         if (this.destroyed || this._ended) return false;
         if (chunk !== undefined && chunk !== null && chunk !== '') {
-          const buf = typeof chunk === 'string'
-            ? VirtualBuffer.from(chunk, encoding || 'utf8')
-            : VirtualBuffer.from(chunk);
+          const buf =
+            typeof chunk === 'string'
+              ? VirtualBuffer.from(chunk, encoding || 'utf8')
+              : VirtualBuffer.from(chunk);
           this._bodyChunks.push(buf);
         }
         return true;
       }
 
       end(chunk, encoding, cb) {
-        if (typeof chunk === 'function') { cb = chunk; chunk = undefined; }
-        else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+        if (typeof chunk === 'function') {
+          cb = chunk;
+          chunk = undefined;
+        } else if (typeof encoding === 'function') {
+          cb = encoding;
+          encoding = undefined;
+        }
         if (this._ended || this.destroyed) return this;
         if (chunk !== undefined && chunk !== null && chunk !== '') {
           this.write(chunk, encoding);
@@ -3159,66 +3656,87 @@ function __initVirtualRuntime(rootScope) {
             typeof activePortTable.getServer === 'function' &&
             activePortTable.getServer(this.port)
           );
-          if ((!server || !server._listening || hasChaosRule) && activePortTable && (hasPortTableServer || hasChaosRule) && typeof activePortTable.dispatchRequest === 'function') {
+          if (
+            (!server || !server._listening || hasChaosRule) &&
+            activePortTable &&
+            (hasPortTableServer || hasChaosRule) &&
+            typeof activePortTable.dispatchRequest === 'function'
+          ) {
             let inferredFromPort = null;
             if (activeServers.size > 0) {
-              const firstLocalPort = Array.from(activeServers.keys()).find((p) => Number(p) !== Number(this.port));
+              const firstLocalPort = Array.from(activeServers.keys()).find(
+                (p) => Number(p) !== Number(this.port)
+              );
               if (firstLocalPort) inferredFromPort = firstLocalPort;
-            } else if (resourceTracker && resourceTracker.pid && typeof activePortTable.listServers === 'function') {
-              const owned = activePortTable.listServers().find((s) => s && s.pid === resourceTracker.pid && Number(s.port) !== Number(this.port));
+            } else if (
+              resourceTracker &&
+              resourceTracker.pid &&
+              typeof activePortTable.listServers === 'function'
+            ) {
+              const owned = activePortTable
+                .listServers()
+                .find(
+                  (s) => s && s.pid === resourceTracker.pid && Number(s.port) !== Number(this.port)
+                );
               if (owned) inferredFromPort = owned.port;
             }
-            const reqBody = this._bodyChunks.length > 0 ? VirtualBuffer.concat(this._bodyChunks) : undefined;
+            const reqBody =
+              this._bodyChunks.length > 0 ? VirtualBuffer.concat(this._bodyChunks) : undefined;
             const fullUrl = `http://${this.host}:${this.port}${this.path.startsWith('/') ? '' : '/'}${this.path}`;
-            activePortTable.dispatchRequest(fullUrl, {
-              method: this.method,
-              headers: { ...this.headers },
-              body: reqBody,
-              _fromPort: inferredFromPort
-            }).then(async (res) => {
-              if (this.destroyed) {
+            activePortTable
+              .dispatchRequest(fullUrl, {
+                method: this.method,
+                headers: { ...this.headers },
+                body: reqBody,
+                _fromPort: inferredFromPort
+              })
+              .then(async (res) => {
+                if (this.destroyed) {
+                  this._finishInFlight();
+                  return;
+                }
+                const resHeaders = {};
+                if (res && res.headers && typeof res.headers.forEach === 'function') {
+                  res.headers.forEach((v, k) => {
+                    resHeaders[String(k).toLowerCase()] = String(v);
+                  });
+                }
+                let buf = VirtualBuffer.alloc(0);
+                if (res && typeof res.arrayBuffer === 'function') {
+                  const ab = await res.arrayBuffer();
+                  buf = VirtualBuffer.from(ab);
+                }
+                traceEntry.status = (res && res.status) || 200;
+                traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
+                traceEntry.responseBytes = buf.length;
+                traceEntry.responseHeaders = resHeaders;
+                if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
+                if (res && res._chaosEffect) traceEntry.chaosEffect = res._chaosEffect;
+                const clientRes = new IncomingMessage({
+                  statusCode: (res && res.status) || 200,
+                  headers: resHeaders
+                });
+                this._onResponseHeaders(clientRes);
+                if (buf.length > 0) clientRes._pushData(buf);
+                clientRes._pushEnd();
                 this._finishInFlight();
-                return;
-              }
-              const resHeaders = {};
-              if (res && res.headers && typeof res.headers.forEach === 'function') {
-                res.headers.forEach((v, k) => { resHeaders[String(k).toLowerCase()] = String(v); });
-              }
-              let buf = VirtualBuffer.alloc(0);
-              if (res && typeof res.arrayBuffer === 'function') {
-                const ab = await res.arrayBuffer();
-                buf = VirtualBuffer.from(ab);
-              }
-              traceEntry.status = (res && res.status) || 200;
-              traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
-              traceEntry.responseBytes = buf.length;
-              traceEntry.responseHeaders = resHeaders;
-              if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
-              if (res && res._chaosEffect) traceEntry.chaosEffect = res._chaosEffect;
-              const clientRes = new IncomingMessage({
-                statusCode: (res && res.status) || 200,
-                headers: resHeaders
+              })
+              .catch((err) => {
+                if (this.destroyed) {
+                  this._finishInFlight();
+                  return;
+                }
+                err.errno = err.errno || -61;
+                err.syscall = err.syscall || 'connect';
+                err.address = this.host;
+                err.port = this.port;
+                traceEntry.status = err.code || 'ECONNREFUSED';
+                traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
+                if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
+                if (err && err.chaosEffect) traceEntry.chaosEffect = err.chaosEffect;
+                this._finishInFlight();
+                this.emit('error', err);
               });
-              this._onResponseHeaders(clientRes);
-              if (buf.length > 0) clientRes._pushData(buf);
-              clientRes._pushEnd();
-              this._finishInFlight();
-            }).catch((err) => {
-              if (this.destroyed) {
-                this._finishInFlight();
-                return;
-              }
-              err.errno = err.errno || -61;
-              err.syscall = err.syscall || 'connect';
-              err.address = this.host;
-              err.port = this.port;
-              traceEntry.status = err.code || 'ECONNREFUSED';
-              traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
-              if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
-              if (err && err.chaosEffect) traceEntry.chaosEffect = err.chaosEffect;
-              this._finishInFlight();
-              this.emit('error', err);
-            });
             return;
           }
           if (!server || !server._listening) {
@@ -3278,7 +3796,7 @@ function __initVirtualRuntime(rootScope) {
         if (this.destroyed) return this;
         this.destroyed = true;
         if (this._traceEntry && this._traceEntry.status === 'PENDING') {
-          this._traceEntry.status = (err && err.code) ? err.code : 'ABORTED';
+          this._traceEntry.status = err && err.code ? err.code : 'ABORTED';
           this._traceEntry.durationMs = Math.max(0, performance.now() - this._traceEntry._t0);
         }
         this._finishInFlight();
@@ -3365,7 +3883,10 @@ function __initVirtualRuntime(rootScope) {
             const parsed = new URL(url);
             let rawHeaders = init.headers || {};
             let hdrs = {};
-            if (rawHeaders instanceof Headers || (rawHeaders && typeof rawHeaders.entries === 'function')) {
+            if (
+              rawHeaders instanceof Headers ||
+              (rawHeaders && typeof rawHeaders.entries === 'function')
+            ) {
               for (const [k, v] of rawHeaders.entries()) {
                 hdrs[k.toLowerCase()] = String(v);
               }
@@ -3397,23 +3918,30 @@ function __initVirtualRuntime(rootScope) {
             const origWrite = serverRes.write.bind(serverRes);
             const origEnd = serverRes.end.bind(serverRes);
 
-            serverRes.write = function(chunk, encoding) {
+            serverRes.write = function (chunk, encoding) {
               if (chunk !== undefined && chunk !== null && chunk !== '') {
-                const buf = typeof chunk === 'string'
-                  ? VirtualBuffer.from(chunk, encoding || 'utf8')
-                  : VirtualBuffer.from(chunk);
+                const buf =
+                  typeof chunk === 'string'
+                    ? VirtualBuffer.from(chunk, encoding || 'utf8')
+                    : VirtualBuffer.from(chunk);
                 chunks.push(buf);
               }
               return origWrite(chunk, encoding);
             };
 
-            serverRes.end = function(chunk, encoding, cb) {
-              if (typeof chunk === 'function') { cb = chunk; chunk = undefined; }
-              else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
+            serverRes.end = function (chunk, encoding, cb) {
+              if (typeof chunk === 'function') {
+                cb = chunk;
+                chunk = undefined;
+              } else if (typeof encoding === 'function') {
+                cb = encoding;
+                encoding = undefined;
+              }
               if (chunk !== undefined && chunk !== null && chunk !== '') {
-                const buf = typeof chunk === 'string'
-                  ? VirtualBuffer.from(chunk, encoding || 'utf8')
-                  : VirtualBuffer.from(chunk);
+                const buf =
+                  typeof chunk === 'string'
+                    ? VirtualBuffer.from(chunk, encoding || 'utf8')
+                    : VirtualBuffer.from(chunk);
                 chunks.push(buf);
               }
               const resObj = origEnd(chunk, encoding, cb);
@@ -3440,7 +3968,8 @@ function __initVirtualRuntime(rootScope) {
                 if (init.body) {
                   let b = init.body;
                   if (typeof b.text === 'function') b = await b.text();
-                  const buf = typeof b === 'string' ? VirtualBuffer.from(b, 'utf8') : VirtualBuffer.from(b);
+                  const buf =
+                    typeof b === 'string' ? VirtualBuffer.from(b, 'utf8') : VirtualBuffer.from(b);
                   serverReq._pushData(buf);
                 }
                 serverReq._pushEnd();
@@ -3490,7 +4019,11 @@ function __initVirtualRuntime(rootScope) {
       },
       closeAllServers() {
         for (const s of Array.from(activeServers.values())) {
-          try { s.close(); } catch (err) { _runtimeLogger.debug('vhttp closeAllServers close failed', err); }
+          try {
+            s.close();
+          } catch (err) {
+            _runtimeLogger.debug('vhttp closeAllServers close failed', err);
+          }
         }
         activeServers.clear();
       }
@@ -3502,7 +4035,9 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   class AssertionError extends Error {
     constructor({ message, actual, expected, operator }) {
-      const msg = message || `Assertion failed: ${formatValue(actual)} ${operator || '!='} ${formatValue(expected)}`;
+      const msg =
+        message ||
+        `Assertion failed: ${formatValue(actual)} ${operator || '!='} ${formatValue(expected)}`;
       super(msg);
       this.name = 'AssertionError';
       this.code = 'ERR_ASSERTION';
@@ -3526,12 +4061,20 @@ function __initVirtualRuntime(rootScope) {
 
   function isDeepEqual(a, b, strict = true, seen = new Map()) {
     if (strict ? Object.is(a, b) : a == b) return true;
-    if (strict && typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) return true;
+    if (
+      strict &&
+      typeof a === 'number' &&
+      typeof b === 'number' &&
+      Number.isNaN(a) &&
+      Number.isNaN(b)
+    )
+      return true;
     if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
       return strict ? Object.is(a, b) : a == b;
     }
     if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
-    if (a instanceof RegExp && b instanceof RegExp) return a.source === b.source && a.flags === b.flags;
+    if (a instanceof RegExp && b instanceof RegExp)
+      return a.source === b.source && a.flags === b.flags;
     if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
       if (a.byteLength !== b.byteLength) return false;
       const ua = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
@@ -3568,7 +4111,9 @@ function __initVirtualRuntime(rootScope) {
   function matchesError(err, matcher) {
     if (!matcher) return true;
     if (matcher instanceof RegExp) {
-      return matcher.test(err && err.message ? err.message : String(err)) || matcher.test(String(err));
+      return (
+        matcher.test(err && err.message ? err.message : String(err)) || matcher.test(String(err))
+      );
     }
     if (typeof matcher === 'function') {
       if (matcher.prototype && err instanceof matcher) return true;
@@ -3603,7 +4148,12 @@ function __initVirtualRuntime(rootScope) {
   assert.AssertionError = AssertionError;
   assert.ok = assert;
   assert.fail = function fail(message) {
-    throw new AssertionError({ message: message || 'Failed', actual: false, expected: true, operator: 'fail' });
+    throw new AssertionError({
+      message: message || 'Failed',
+      actual: false,
+      expected: true,
+      operator: 'fail'
+    });
   };
   assert.equal = function equal(actual, expected, message) {
     if (actual != expected && !(Number.isNaN(actual) && Number.isNaN(expected))) {
@@ -3652,7 +4202,12 @@ function __initVirtualRuntime(rootScope) {
   };
   assert.doesNotMatch = function doesNotMatch(string, regexp, message) {
     if (regexp instanceof RegExp && regexp.test(String(string))) {
-      throw new AssertionError({ message, actual: string, expected: regexp, operator: 'doesNotMatch' });
+      throw new AssertionError({
+        message,
+        actual: string,
+        expected: regexp,
+        operator: 'doesNotMatch'
+      });
     }
   };
   assert.throws = function throws(block, errorOrMessage, maybeMessage) {
@@ -3671,11 +4226,18 @@ function __initVirtualRuntime(rootScope) {
       thrownErr = e;
     }
     if (!threw) {
-      throw new AssertionError({ message: msg || 'Missing expected exception', actual: undefined, expected: matcher, operator: 'throws' });
+      throw new AssertionError({
+        message: msg || 'Missing expected exception',
+        actual: undefined,
+        expected: matcher,
+        operator: 'throws'
+      });
     }
     if (matcher && !matchesError(thrownErr, matcher)) {
       throw new AssertionError({
-        message: msg || `Unexpected exception: ${thrownErr && thrownErr.message ? thrownErr.message : thrownErr}`,
+        message:
+          msg ||
+          `Unexpected exception: ${thrownErr && thrownErr.message ? thrownErr.message : thrownErr}`,
         actual: thrownErr,
         expected: matcher,
         operator: 'throws'
@@ -3686,7 +4248,12 @@ function __initVirtualRuntime(rootScope) {
     try {
       block();
     } catch (e) {
-      throw new AssertionError({ message: message || `Got unwanted exception: ${e.message}`, actual: e, expected: undefined, operator: 'doesNotThrow' });
+      throw new AssertionError({
+        message: message || `Got unwanted exception: ${e.message}`,
+        actual: e,
+        expected: undefined,
+        operator: 'doesNotThrow'
+      });
     }
   };
   assert.rejects = async function rejects(asyncFnOrPromise, errorOrMessage, maybeMessage) {
@@ -3706,11 +4273,18 @@ function __initVirtualRuntime(rootScope) {
       thrownErr = e;
     }
     if (!threw) {
-      throw new AssertionError({ message: msg || 'Missing expected rejection', actual: undefined, expected: matcher, operator: 'rejects' });
+      throw new AssertionError({
+        message: msg || 'Missing expected rejection',
+        actual: undefined,
+        expected: matcher,
+        operator: 'rejects'
+      });
     }
     if (matcher && !matchesError(thrownErr, matcher)) {
       throw new AssertionError({
-        message: msg || `Unexpected rejection: ${thrownErr && thrownErr.message ? thrownErr.message : thrownErr}`,
+        message:
+          msg ||
+          `Unexpected rejection: ${thrownErr && thrownErr.message ? thrownErr.message : thrownErr}`,
         actual: thrownErr,
         expected: matcher,
         operator: 'rejects'
@@ -3788,7 +4362,9 @@ function __initVirtualRuntime(rootScope) {
     if (args.length === 0) return '';
     const first = args[0];
     if (typeof first !== 'string') {
-      return args.map((a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a))).join(' ');
+      return args
+        .map((a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a)))
+        .join(' ');
     }
     let idx = 1;
     let out = '';
@@ -3802,17 +4378,45 @@ function __initVirtualRuntime(rootScope) {
         }
         if (idx < args.length) {
           const arg = args[idx];
-          if (next === 's') { out += String(arg); idx++; i++; continue; }
-          if (next === 'd') { out += Number(arg); idx++; i++; continue; }
-          if (next === 'i') { out += parseInt(arg, 10); idx++; i++; continue; }
-          if (next === 'f') { out += parseFloat(arg); idx++; i++; continue; }
+          if (next === 's') {
+            out += String(arg);
+            idx++;
+            i++;
+            continue;
+          }
+          if (next === 'd') {
+            out += Number(arg);
+            idx++;
+            i++;
+            continue;
+          }
+          if (next === 'i') {
+            out += parseInt(arg, 10);
+            idx++;
+            i++;
+            continue;
+          }
+          if (next === 'f') {
+            out += parseFloat(arg);
+            idx++;
+            i++;
+            continue;
+          }
           if (next === 'j') {
-            try { out += JSON.stringify(arg); } catch (_) { out += '[Circular]'; }
-            idx++; i++; continue;
+            try {
+              out += JSON.stringify(arg);
+            } catch (_) {
+              out += '[Circular]';
+            }
+            idx++;
+            i++;
+            continue;
           }
           if (next === 'o' || next === 'O') {
             out += utilInspect(arg);
-            idx++; i++; continue;
+            idx++;
+            i++;
+            continue;
           }
         }
       }
@@ -3835,7 +4439,10 @@ function __initVirtualRuntime(rootScope) {
         throw new TypeError('The "util.promisify.custom" property must be of type Function');
       }
       return Object.defineProperty(fn, kCustomPromisifiedSymbol, {
-        value: fn, enumerable: false, writable: false, configurable: true
+        value: fn,
+        enumerable: false,
+        writable: false,
+        configurable: true
       });
     }
     function fn(...args) {
@@ -3852,7 +4459,10 @@ function __initVirtualRuntime(rootScope) {
     }
     Object.setPrototypeOf(fn, Object.getPrototypeOf(original));
     Object.defineProperty(fn, kCustomPromisifiedSymbol, {
-      value: fn, enumerable: false, writable: false, configurable: true
+      value: fn,
+      enumerable: false,
+      writable: false,
+      configurable: true
     });
     return fn;
   }
@@ -3871,17 +4481,20 @@ function __initVirtualRuntime(rootScope) {
         .then(() => original.apply(this, args))
         .then(
           (ret) => queueMicrotask(() => maybeCb(null, ret)),
-          (err) => queueMicrotask(() => {
-            const e = err || new Error('Promise was rejected with a falsy value');
-            maybeCb(e);
-          })
+          (err) =>
+            queueMicrotask(() => {
+              const e = err || new Error('Promise was rejected with a falsy value');
+              maybeCb(e);
+            })
         );
     };
   }
 
   function utilInherits(ctor, superCtor) {
-    if (ctor === undefined || ctor === null) throw new TypeError('The constructor to "inherits" must not be null or undefined');
-    if (superCtor === undefined || superCtor === null) throw new TypeError('The super constructor to "inherits" must not be null or undefined');
+    if (ctor === undefined || ctor === null)
+      throw new TypeError('The constructor to "inherits" must not be null or undefined');
+    if (superCtor === undefined || superCtor === null)
+      throw new TypeError('The super constructor to "inherits" must not be null or undefined');
     ctor.super_ = superCtor;
     Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
   }
@@ -3901,7 +4514,9 @@ function __initVirtualRuntime(rootScope) {
       isRegExp: (v) => v instanceof RegExp,
       isDate: (v) => v instanceof Date,
       isUint8Array: (v) => v instanceof Uint8Array,
-      isArrayBuffer: (v) => v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer),
+      isArrayBuffer: (v) =>
+        v instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== 'undefined' && v instanceof SharedArrayBuffer),
       isMap: (v) => v instanceof Map,
       isSet: (v) => v instanceof Set,
       isNativeError: (v) => v instanceof Error,
@@ -3912,8 +4527,17 @@ function __initVirtualRuntime(rootScope) {
   // --- node:string_decoder ---
   class StringDecoder {
     constructor(encoding = 'utf8') {
-      const enc = String(encoding || 'utf8').toLowerCase().replace(/[-_]/g, '');
-      this.encoding = enc === 'utf8' || enc === 'utf' ? 'utf8' : (enc === 'ucs2' || enc === 'utf16le' ? 'utf16le' : (enc === 'latin1' || enc === 'binary' ? 'latin1' : enc));
+      const enc = String(encoding || 'utf8')
+        .toLowerCase()
+        .replace(/[-_]/g, '');
+      this.encoding =
+        enc === 'utf8' || enc === 'utf'
+          ? 'utf8'
+          : enc === 'ucs2' || enc === 'utf16le'
+            ? 'utf16le'
+            : enc === 'latin1' || enc === 'binary'
+              ? 'latin1'
+              : enc;
       this._pending = VirtualBuffer.alloc(0);
     }
 
@@ -3923,17 +4547,20 @@ function __initVirtualRuntime(rootScope) {
       if (this.encoding !== 'utf8' && this.encoding !== 'utf16le' && this.encoding !== 'base64') {
         return chunk.toString(this.encoding);
       }
-      const combined = this._pending.length > 0 ? VirtualBuffer.concat([this._pending, chunk]) : chunk;
+      const combined =
+        this._pending.length > 0 ? VirtualBuffer.concat([this._pending, chunk]) : chunk;
       if (this.encoding === 'utf16le') {
         const rem = combined.length % 2;
         const completeLen = combined.length - rem;
-        this._pending = rem > 0 ? VirtualBuffer.from(combined.subarray(completeLen)) : VirtualBuffer.alloc(0);
+        this._pending =
+          rem > 0 ? VirtualBuffer.from(combined.subarray(completeLen)) : VirtualBuffer.alloc(0);
         return completeLen > 0 ? combined.subarray(0, completeLen).toString('utf16le') : '';
       }
       if (this.encoding === 'base64') {
         const rem = combined.length % 3;
         const completeLen = combined.length - rem;
-        this._pending = rem > 0 ? VirtualBuffer.from(combined.subarray(completeLen)) : VirtualBuffer.alloc(0);
+        this._pending =
+          rem > 0 ? VirtualBuffer.from(combined.subarray(completeLen)) : VirtualBuffer.alloc(0);
         return completeLen > 0 ? combined.subarray(0, completeLen).toString('base64') : '';
       }
       // UTF-8 multi-byte boundary detection
@@ -3954,7 +4581,10 @@ function __initVirtualRuntime(rootScope) {
         break;
       }
       const completeLen = len - incomplete;
-      this._pending = incomplete > 0 ? VirtualBuffer.from(combined.subarray(completeLen)) : VirtualBuffer.alloc(0);
+      this._pending =
+        incomplete > 0
+          ? VirtualBuffer.from(combined.subarray(completeLen))
+          : VirtualBuffer.alloc(0);
       return completeLen > 0 ? combined.subarray(0, completeLen).toString('utf8') : '';
     }
 
@@ -3994,18 +4624,27 @@ function __initVirtualRuntime(rootScope) {
       if (hostname === 'example.com') return ['93.184.216.34'];
       return ['127.0.0.1'];
     },
-    async resolve6() { return ['::1']; },
-    async reverse() { return ['localhost']; }
+    async resolve6() {
+      return ['::1'];
+    },
+    async reverse() {
+      return ['localhost'];
+    }
   };
 
   function dnsLookup(hostname, options, callback) {
     const cb = typeof options === 'function' ? options : callback;
     const opts = typeof options === 'function' ? {} : options;
-    VirtualDnsPromises.lookup(hostname, opts).then((res) => {
-      if (typeof cb !== 'function') return;
-      if (Array.isArray(res)) cb(null, res);
-      else cb(null, res.address, res.family);
-    }, (err) => { if (typeof cb === 'function') cb(err); });
+    VirtualDnsPromises.lookup(hostname, opts).then(
+      (res) => {
+        if (typeof cb !== 'function') return;
+        if (Array.isArray(res)) cb(null, res);
+        else cb(null, res.address, res.family);
+      },
+      (err) => {
+        if (typeof cb === 'function') cb(err);
+      }
+    );
   }
   dnsLookup[utilPromisify.custom] = VirtualDnsPromises.lookup;
 
@@ -4016,18 +4655,30 @@ function __initVirtualRuntime(rootScope) {
     resolve(hostname, rrtype, callback) {
       const cb = typeof rrtype === 'function' ? rrtype : callback;
       const type = typeof rrtype === 'string' ? rrtype : 'A';
-      VirtualDnsPromises.resolve(hostname, type).then((r) => cb && cb(null, r), (e) => cb && cb(e));
+      VirtualDnsPromises.resolve(hostname, type).then(
+        (r) => cb && cb(null, r),
+        (e) => cb && cb(e)
+      );
     },
     resolve4(hostname, options, callback) {
       const cb = typeof options === 'function' ? options : callback;
-      VirtualDnsPromises.resolve4(hostname).then((r) => cb && cb(null, r), (e) => cb && cb(e));
+      VirtualDnsPromises.resolve4(hostname).then(
+        (r) => cb && cb(null, r),
+        (e) => cb && cb(e)
+      );
     },
     resolve6(hostname, options, callback) {
       const cb = typeof options === 'function' ? options : callback;
-      VirtualDnsPromises.resolve6(hostname).then((r) => cb && cb(null, r), (e) => cb && cb(e));
+      VirtualDnsPromises.resolve6(hostname).then(
+        (r) => cb && cb(null, r),
+        (e) => cb && cb(e)
+      );
     },
     reverse(ip, callback) {
-      VirtualDnsPromises.reverse(ip).then((r) => callback && callback(null, r), (e) => callback && callback(e));
+      VirtualDnsPromises.reverse(ip).then(
+        (r) => callback && callback(null, r),
+        (e) => callback && callback(e)
+      );
     },
     promises: VirtualDnsPromises
   };
@@ -4061,10 +4712,18 @@ function __initVirtualRuntime(rootScope) {
         return this;
       }
 
-      setNoDelay() { return this; }
-      setKeepAlive() { return this; }
-      ref() { return this; }
-      unref() { return this; }
+      setNoDelay() {
+        return this;
+      }
+      setKeepAlive() {
+        return this;
+      }
+      ref() {
+        return this;
+      }
+      unref() {
+        return this;
+      }
 
       setTimeout(ms, cb) {
         if (this._timeoutId) {
@@ -4160,7 +4819,9 @@ function __initVirtualRuntime(rootScope) {
           if (typeof callback === 'function') queueMicrotask(() => callback(err));
           return false;
         }
-        const buf = VirtualBuffer.isBuffer(chunk) ? chunk : VirtualBuffer.from(String(chunk ?? ''), enc);
+        const buf = VirtualBuffer.isBuffer(chunk)
+          ? chunk
+          : VirtualBuffer.from(String(chunk ?? ''), enc);
         this.bytesWritten += buf.length;
 
         const peer = this._peer;
@@ -4179,7 +4840,8 @@ function __initVirtualRuntime(rootScope) {
       }
 
       end(chunk, encoding, cb) {
-        const callback = typeof chunk === 'function' ? chunk : (typeof encoding === 'function' ? encoding : cb);
+        const callback =
+          typeof chunk === 'function' ? chunk : typeof encoding === 'function' ? encoding : cb;
         const enc = typeof encoding === 'string' ? encoding : 'utf8';
         if (chunk !== undefined && chunk !== null && typeof chunk !== 'function') {
           this.write(chunk, enc);
@@ -4283,8 +4945,12 @@ function __initVirtualRuntime(rootScope) {
         return this;
       }
 
-      ref() { return this; }
-      unref() { return this; }
+      ref() {
+        return this;
+      }
+      unref() {
+        return this;
+      }
     }
 
     function isIPv4(input) {
@@ -4317,7 +4983,11 @@ function __initVirtualRuntime(rootScope) {
 
     function closeAllServers() {
       for (const srv of servers.values()) {
-        try { srv.close(); } catch (err) { _runtimeLogger.debug('vnet closeAllServers close failed', err); }
+        try {
+          srv.close();
+        } catch (err) {
+          _runtimeLogger.debug('vnet closeAllServers close failed', err);
+        }
       }
       servers.clear();
     }
@@ -4394,8 +5064,14 @@ function __initVirtualRuntime(rootScope) {
       let j = i + 1;
       while (j < len) {
         const c = source[j];
-        if (c === '\\') { j += 2; continue; }
-        if (c === ch) { j++; break; }
+        if (c === '\\') {
+          j += 2;
+          continue;
+        }
+        if (c === ch) {
+          j++;
+          break;
+        }
         if (c === '\n') break;
         j++;
       }
@@ -4406,10 +5082,24 @@ function __initVirtualRuntime(rootScope) {
       let depth = 0;
       while (j < len) {
         const c = source[j];
-        if (c === '\\') { j += 2; continue; }
-        if (c === '$' && source[j + 1] === '{') { depth++; j += 2; continue; }
-        if (c === '}' && depth > 0) { depth--; j++; continue; }
-        if (c === '`' && depth === 0) { j++; break; }
+        if (c === '\\') {
+          j += 2;
+          continue;
+        }
+        if (c === '$' && source[j + 1] === '{') {
+          depth++;
+          j += 2;
+          continue;
+        }
+        if (c === '}' && depth > 0) {
+          depth--;
+          j++;
+          continue;
+        }
+        if (c === '`' && depth === 0) {
+          j++;
+          break;
+        }
         j++;
       }
       return j;
@@ -4450,7 +5140,11 @@ function __initVirtualRuntime(rootScope) {
     if (!raw) return '';
     let t = raw.replace(/\r/g, '');
     if (t.indexOf('\n') !== -1) {
-      t = t.split('\n').map((s) => s.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join(' ');
+      t = t
+        .split('\n')
+        .map((s) => s.replace(/[ \t]+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' ');
     } else if (!/\S/.test(t)) {
       return '';
     } else {
@@ -4467,9 +5161,16 @@ function __initVirtualRuntime(rootScope) {
     let j = i;
     while (j < source.length) {
       const lit = jsxSkipJsLiteral(source, j);
-      if (lit !== -1) { j = lit; continue; }
+      if (lit !== -1) {
+        j = lit;
+        continue;
+      }
       const c = source[j];
-      if (c === '{') { depth++; j++; continue; }
+      if (c === '{') {
+        depth++;
+        j++;
+        continue;
+      }
       if (c === '}') {
         depth--;
         j++;
@@ -4503,7 +5204,8 @@ function __initVirtualRuntime(rootScope) {
       const nm = jsxReadName(source, j);
       j = nm.next;
       const raw = nm.name;
-      const isReference = raw.indexOf('.') !== -1 || raw.indexOf(':') !== -1 || /^[A-Z_$]/.test(raw);
+      const isReference =
+        raw.indexOf('.') !== -1 || raw.indexOf(':') !== -1 || /^[A-Z_$]/.test(raw);
       if (isReference) {
         typeExpr = raw.replace(/:/g, '.');
       } else {
@@ -4524,11 +5226,15 @@ function __initVirtualRuntime(rootScope) {
           selfClosing = true;
           break;
         }
-        if (c === '>') { j++; break; }
+        if (c === '>') {
+          j++;
+          break;
+        }
         if (c === '{') {
           const br = jsxReadBraced(source, j, o);
           const inner = br.inner.trim();
-          if (inner.slice(0, 3) !== '...') jsxThrow('jsx: only a spread {...} may appear where an attribute is expected');
+          if (inner.slice(0, 3) !== '...')
+            jsxThrow('jsx: only a spread {...} may appear where an attribute is expected');
           props.push({ spread: jsxTransform(inner.slice(3), o) });
           j = br.next;
           continue;
@@ -4562,7 +5268,9 @@ function __initVirtualRuntime(rootScope) {
             jsxThrow('jsx: unsupported attribute value');
           }
         }
-        const propKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(attrName) ? attrName : JSON.stringify(attrName);
+        const propKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(attrName)
+          ? attrName
+          : JSON.stringify(attrName);
         props.push({ key: propKey, value: valueExpr });
       }
     }
@@ -4574,7 +5282,10 @@ function __initVirtualRuntime(rootScope) {
         const c = source[j];
         if (c === '<' && source[j + 1] === '/') {
           j = jsxSkipWs(source, j + 2);
-          if (source[j] === '>') { j++; break; }
+          if (source[j] === '>') {
+            j++;
+            break;
+          }
           const cm = jsxReadName(source, j);
           j = jsxSkipWs(source, cm.next);
           if (source[j] !== '>') jsxThrow('jsx: malformed closing tag');
@@ -4592,7 +5303,9 @@ function __initVirtualRuntime(rootScope) {
           if (!isJsxCommentOnly(br.inner)) {
             const inner = jsxTransform(br.inner, o);
             if (inner && inner.trim()) {
-              children.push(inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner);
+              children.push(
+                inner.indexOf('//') !== -1 && !inner.endsWith('\n') ? inner + '\n' : inner
+              );
             }
           }
           j = br.next;
@@ -4608,7 +5321,9 @@ function __initVirtualRuntime(rootScope) {
 
     let propsCode = 'null';
     if (props.length) {
-      const parts = props.map((p) => (p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value));
+      const parts = props.map((p) =>
+        p.spread !== undefined ? '...(' + p.spread + ')' : p.key + ': ' + p.value
+      );
       propsCode = '{ ' + parts.join(', ') + ' }';
     }
 
@@ -4622,7 +5337,11 @@ function __initVirtualRuntime(rootScope) {
     let out = '';
     while (i < source.length) {
       const lit = jsxSkipJsLiteral(source, i);
-      if (lit !== -1) { out += source.slice(i, lit); i = lit; continue; }
+      if (lit !== -1) {
+        out += source.slice(i, lit);
+        i = lit;
+        continue;
+      }
       const ch = source[i];
       if (ch === '<' && (JSX_NAME_START_RE.test(source[i + 1] || '') || source[i + 1] === '>')) {
         try {
@@ -4648,29 +5367,40 @@ function __initVirtualRuntime(rootScope) {
     // natively in a browser as an ES module (used by the built-in preview server).
     const keepEsm = Boolean(opts && (opts.keepEsm || opts.expressionOnly));
     const expressionOnly = Boolean(opts && opts.expressionOnly);
-    const isTS = expressionOnly
-      || /\.(ts|tsx|mts|cts)$/i.test(filename)
-      || /^[ \t]*(?:export\s+)?(?:abstract\s+class\s+[A-Za-z_$]|declare\s+(?:const|let|var|function|class|namespace|module|global)\b|interface\s+[A-Za-z_$][A-Za-z0-9_$]*|type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*=|enum\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{|namespace\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{)/m.test(source);
-    const hasESM = !expressionOnly && (
-      /^\s*(?:import|export)\b/m.test(source)
-      || /\bexport\s*\{/.test(source)
-      || /\bimport\s*\{/.test(source)
-      || /\bexport\s+default\b/.test(source)
-    );
+    const isTS =
+      expressionOnly ||
+      /\.(ts|tsx|mts|cts)$/i.test(filename) ||
+      /^[ \t]*(?:export\s+)?(?:abstract\s+class\s+[A-Za-z_$]|declare\s+(?:const|let|var|function|class|namespace|module|global)\b|interface\s+[A-Za-z_$][A-Za-z0-9_$]*|type\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*=|enum\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{|namespace\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\{)/m.test(
+        source
+      );
+    const hasESM =
+      !expressionOnly &&
+      (/^\s*(?:import|export)\b/m.test(source) ||
+        /\bexport\s*\{/.test(source) ||
+        /\bimport\s*\{/.test(source) ||
+        /\bexport\s+default\b/.test(source));
     const hasJsx = detectJsxSyntax(source, filename);
     if (!isTS && !hasESM && !hasJsx) return source;
 
     // JSX/TSX must be rewritten before masking so JSX text is kept verbatim.
     if (hasJsx) {
       const { pragma, frag } = readJsxPragma(source);
-      const hasReactBinding = /\bimport\s+(?!type\b)(?:\*\s+as\s+React\b|React\b)|(?:\bconst|\blet|\bvar|\bfunction|\bclass)\s+React\b|\bReact\s*=/.test(source);
-      const needsReact = !expressionOnly && pragma === 'React.createElement' && (keepEsm ? !hasReactBinding : !/\bReact\b/.test(source));
+      const hasReactBinding =
+        /\bimport\s+(?!type\b)(?:\*\s+as\s+React\b|React\b)|(?:\bconst|\blet|\bvar|\bfunction|\bclass)\s+React\b|\bReact\s*=/.test(
+          source
+        );
+      const needsReact =
+        !expressionOnly &&
+        pragma === 'React.createElement' &&
+        (keepEsm ? !hasReactBinding : !/\bReact\b/.test(source));
       const transformed = jsxTransform(source, { pragma, frag });
       if (transformed !== source) {
         source = transformed;
         // The classic runtime needs a React binding available to the JSX output.
         if (needsReact) {
-          source = (keepEsm ? 'import React from "react";\n' : 'const React = require("react");\n') + source;
+          source =
+            (keepEsm ? 'import React from "react";\n' : 'const React = require("react");\n') +
+            source;
         }
       } else if (!isTS && !hasESM) {
         return source;
@@ -4690,7 +5420,9 @@ function __initVirtualRuntime(rootScope) {
       if (!trimmed) return true;
       const lastChar = trimmed[trimmed.length - 1];
       if ('(,=:[!&|?{};+-*/%~^<>'.includes(lastChar)) return true;
-      return /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/.test(trimmed);
+      return /\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|await|yield)$/.test(
+        trimmed
+      );
     };
 
     let code = '';
@@ -4710,7 +5442,8 @@ function __initVirtualRuntime(rootScope) {
       // Multi-line comment
       if (ch === '/' && next === '*') {
         let end = source.indexOf('*/', i + 2);
-        if (end === -1) end = len; else end += 2;
+        if (end === -1) end = len;
+        else end += 2;
         code += mask(source.slice(i, end));
         i = end;
         continue;
@@ -4723,9 +5456,20 @@ function __initVirtualRuntime(rootScope) {
         while (j < len) {
           const rc = source[j];
           if (rc === '\n' || rc === '\r') break;
-          if (rc === '\\') { j += 2; continue; }
-          if (rc === '[') { inCharClass = true; j++; continue; }
-          if (rc === ']' && inCharClass) { inCharClass = false; j++; continue; }
+          if (rc === '\\') {
+            j += 2;
+            continue;
+          }
+          if (rc === '[') {
+            inCharClass = true;
+            j++;
+            continue;
+          }
+          if (rc === ']' && inCharClass) {
+            inCharClass = false;
+            j++;
+            continue;
+          }
           if (rc === '/' && !inCharClass) {
             validRegex = true;
             j++;
@@ -4744,8 +5488,14 @@ function __initVirtualRuntime(rootScope) {
       if (ch === "'" || ch === '"') {
         let j = i + 1;
         while (j < len) {
-          if (source[j] === '\\') { j += 2; continue; }
-          if (source[j] === ch || source[j] === '\n') { j++; break; }
+          if (source[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          if (source[j] === ch || source[j] === '\n') {
+            j++;
+            break;
+          }
           j++;
         }
         code += mask(source.slice(i, j));
@@ -4762,7 +5512,7 @@ function __initVirtualRuntime(rootScope) {
             j += 2;
             continue;
           }
-          if (source[j] === '`' ) {
+          if (source[j] === '`') {
             rebuilt += '`';
             j++;
             break;
@@ -4799,10 +5549,24 @@ function __initVirtualRuntime(rootScope) {
                 j++;
                 let nestedDepth = 0;
                 while (j < len) {
-                  if (source[j] === '\\') { j += 2; continue; }
-                  if (source[j] === '$' && source[j + 1] === '{') { nestedDepth++; j += 2; continue; }
-                  if (source[j] === '}' && nestedDepth > 0) { nestedDepth--; j++; continue; }
-                  if (source[j] === '`' && nestedDepth === 0) { j++; break; }
+                  if (source[j] === '\\') {
+                    j += 2;
+                    continue;
+                  }
+                  if (source[j] === '$' && source[j + 1] === '{') {
+                    nestedDepth++;
+                    j += 2;
+                    continue;
+                  }
+                  if (source[j] === '}' && nestedDepth > 0) {
+                    nestedDepth--;
+                    j++;
+                    continue;
+                  }
+                  if (source[j] === '`' && nestedDepth === 0) {
+                    j++;
+                    break;
+                  }
                   j++;
                 }
                 continue;
@@ -4837,7 +5601,10 @@ function __initVirtualRuntime(rootScope) {
     const splitTopLevel = (str, sep = ',') => {
       const parts = [];
       let cur = '';
-      let angle = 0, paren = 0, brace = 0, bracket = 0;
+      let angle = 0,
+        paren = 0,
+        brace = 0,
+        bracket = 0;
       for (let idx = 0; idx < str.length; idx++) {
         const c = str[idx];
         if (c === '<') angle++;
@@ -4866,10 +5633,16 @@ function __initVirtualRuntime(rootScope) {
       if (!trimmed) return rawParam;
       let colonIdx = -1;
       let eqIdx = -1;
-      let angle = 0, paren = 0, brace = 0, bracket = 0;
+      let angle = 0,
+        paren = 0,
+        brace = 0,
+        bracket = 0;
       for (let idx = 0; idx < trimmed.length; idx++) {
         const c = trimmed[idx];
-        if (c === '=' && trimmed[idx + 1] === '>') { idx++; continue; }
+        if (c === '=' && trimmed[idx + 1] === '>') {
+          idx++;
+          continue;
+        }
         if (c === '<') angle++;
         else if (c === '>' && angle > 0) angle--;
         else if (c === '(') paren++;
@@ -4878,9 +5651,24 @@ function __initVirtualRuntime(rootScope) {
         else if (c === '}' && brace > 0) brace--;
         else if (c === '[') bracket++;
         else if (c === ']' && bracket > 0) bracket--;
-        else if (c === ':' && angle === 0 && paren === 0 && brace === 0 && bracket === 0 && colonIdx === -1 && eqIdx === -1) {
+        else if (
+          c === ':' &&
+          angle === 0 &&
+          paren === 0 &&
+          brace === 0 &&
+          bracket === 0 &&
+          colonIdx === -1 &&
+          eqIdx === -1
+        ) {
           colonIdx = idx;
-        } else if (c === '=' && angle === 0 && paren === 0 && brace === 0 && bracket === 0 && eqIdx === -1) {
+        } else if (
+          c === '=' &&
+          angle === 0 &&
+          paren === 0 &&
+          brace === 0 &&
+          bracket === 0 &&
+          eqIdx === -1
+        ) {
           eqIdx = idx;
           break;
         }
@@ -4894,7 +5682,10 @@ function __initVirtualRuntime(rootScope) {
 
     if (isTS) {
       // Remove `declare ...` statements
-      code = code.replace(/^\s*(?:export\s+)?declare\s+(?:const|let|var|function|class|type|interface)\s+[^;{}\n]+(?:;|\{[^}]*\})?/gm, '');
+      code = code.replace(
+        /^\s*(?:export\s+)?declare\s+(?:const|let|var|function|class|type|interface)\s+[^;{}\n]+(?:;|\{[^}]*\})?/gm,
+        ''
+      );
 
       // Remove `export interface ... { ... }` and `interface ... { ... }` with balanced braces
       const stripBracedBlock = (input, headerRe) => {
@@ -4917,42 +5708,60 @@ function __initVirtualRuntime(rootScope) {
         return result;
       };
 
-      code = stripBracedBlock(code, /\b(?:export\s+)?interface\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^{]*>)?(?:\s+extends\s+[^{]+)?\s*\{/g);
+      code = stripBracedBlock(
+        code,
+        /\b(?:export\s+)?interface\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^{]*>)?(?:\s+extends\s+[^{]+)?\s*\{/g
+      );
 
       // Transform `enum Name { A, B = 1, C = 'c' }` into runtime IIFE (stripping any masked comments inside enum body)
-      code = code.replace(/\b(export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\{([^}]*)\}/g, (_, isExp, name, body) => {
-        const cleanBody = body.replace(/\x00__LIT_(\d+)__\x00/g, (m, id) => {
-          const lit = placeholders[Number(id)] || '';
-          return (lit.startsWith('//') || lit.startsWith('/*')) ? '' : m;
-        });
-        const items = splitTopLevel(cleanBody, ',').map((s) => s.trim()).filter(Boolean);
-        let autoVal = 0;
-        const assigns = [];
-        for (const item of items) {
-          const eqIdx = item.indexOf('=');
-          if (eqIdx !== -1) {
-            const k = item.slice(0, eqIdx).trim();
-            const v = item.slice(eqIdx + 1).trim();
-            const num = Number(v);
-            if (!Number.isNaN(num) && v !== '') {
-              assigns.push(`${name}[${name}[${JSON.stringify(k)}] = ${num}] = ${JSON.stringify(k)};`);
-              autoVal = num + 1;
+      code = code.replace(
+        /\b(export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\{([^}]*)\}/g,
+        (_, isExp, name, body) => {
+          const cleanBody = body.replace(/\x00__LIT_(\d+)__\x00/g, (m, id) => {
+            const lit = placeholders[Number(id)] || '';
+            return lit.startsWith('//') || lit.startsWith('/*') ? '' : m;
+          });
+          const items = splitTopLevel(cleanBody, ',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          let autoVal = 0;
+          const assigns = [];
+          for (const item of items) {
+            const eqIdx = item.indexOf('=');
+            if (eqIdx !== -1) {
+              const k = item.slice(0, eqIdx).trim();
+              const v = item.slice(eqIdx + 1).trim();
+              const num = Number(v);
+              if (!Number.isNaN(num) && v !== '') {
+                assigns.push(
+                  `${name}[${name}[${JSON.stringify(k)}] = ${num}] = ${JSON.stringify(k)};`
+                );
+                autoVal = num + 1;
+              } else {
+                assigns.push(`${name}[${JSON.stringify(k)}] = ${v};`);
+              }
             } else {
-              assigns.push(`${name}[${JSON.stringify(k)}] = ${v};`);
+              assigns.push(
+                `${name}[${name}[${JSON.stringify(item)}] = ${autoVal++}] = ${JSON.stringify(item)};`
+              );
             }
-          } else {
-            assigns.push(`${name}[${name}[${JSON.stringify(item)}] = ${autoVal++}] = ${JSON.stringify(item)};`);
           }
+          return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});`;
         }
-        return `${isExp ? 'export ' : ''}const ${name} = {}; (function(${name}){ ${assigns.join(' ')} })(${name});`;
-      });
+      );
 
       // Remove `export type { ... } from ...` or `export type { ... }` (single or multi-line)
       code = code.replace(/^\s*export\s+type\s*\{[\s\S]*?\}(?:\s*from\s*[^\n;]+)?;?/gm, '');
 
       // Remove `type Foo<...> = ...;` (including multi-line object type aliases)
-      code = stripBracedBlock(code, /^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*\{/gm);
-      code = code.replace(/^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm, '');
+      code = stripBracedBlock(
+        code,
+        /^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*\{/gm
+      );
+      code = code.replace(
+        /^\s*(?:export\s+)?type\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm,
+        ''
+      );
 
       // Remove `import type ...` (including multi-line `import type { ... } from ...`)
       code = code.replace(/^\s*import\s+type\s*\{[\s\S]*?\}\s*from\s*[^\n;]+;?/gm, '');
@@ -4962,7 +5771,10 @@ function __initVirtualRuntime(rootScope) {
       code = code.replace(/\b(export\s+(?:default\s+)?)?abstract\s+class\b/g, '$1class');
 
       // Remove abstract methods: `abstract foo(...): ...;`
-      code = code.replace(/^[ \t]*(?:(?:public|private|protected)\s+)?abstract\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?::\s*[^;\n]+)?;/gm, '');
+      code = code.replace(
+        /^[ \t]*(?:(?:public|private|protected)\s+)?abstract\s+[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?::\s*[^;\n]+)?;/gm,
+        ''
+      );
 
       // Remove generic type parameters on classes & functions (supporting nested `<T extends Record<string, any>>`)
       const stripGenericDeclParams = (input) => {
@@ -5014,7 +5826,10 @@ function __initVirtualRuntime(rootScope) {
       code = stripArrowGenerics(code);
 
       // Remove `implements ...` on classes and generic type args on `extends Foo<T>`
-      code = code.replace(/(\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s+extends\s+[A-Za-z0-9_$.<>]+)?)\s+implements\s+[^{]+(\{)/g, '$1 $2');
+      code = code.replace(
+        /(\bclass\s+[A-Za-z_$][A-Za-z0-9_$]*(?:\s+extends\s+[A-Za-z0-9_$.<>]+)?)\s+implements\s+[^{]+(\{)/g,
+        '$1 $2'
+      );
       let prevExt;
       do {
         prevExt = code;
@@ -5034,17 +5849,26 @@ function __initVirtualRuntime(rootScope) {
 
           const propInits = [];
           const parts = splitTopLevel(params, ',');
-          const cleanParams = parts.map((p) => {
-            let trimmed = p.trim();
-            if (!trimmed) return '';
-            const modMatch = /^(?:(public|private|protected|readonly|override)\s+)+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(trimmed);
-            if (modMatch) {
-              const propName = modMatch[2];
-              propInits.push(`this.${propName} = ${propName};`);
-              trimmed = trimmed.replace(/^(?:(?:public|private|protected|readonly|override)\s+)+/, '');
-            }
-            return cleanSingleParam(trimmed).trim();
-          }).filter(Boolean).join(', ');
+          const cleanParams = parts
+            .map((p) => {
+              let trimmed = p.trim();
+              if (!trimmed) return '';
+              const modMatch =
+                /^(?:(public|private|protected|readonly|override)\s+)+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
+                  trimmed
+                );
+              if (modMatch) {
+                const propName = modMatch[2];
+                propInits.push(`this.${propName} = ${propName};`);
+                trimmed = trimmed.replace(
+                  /^(?:(?:public|private|protected|readonly|override)\s+)+/,
+                  ''
+                );
+              }
+              return cleanSingleParam(trimmed).trim();
+            })
+            .filter(Boolean)
+            .join(', ');
 
           // Find end of constructor body to see if `super(...)` is called
           let depth = 1;
@@ -5084,14 +5908,26 @@ function __initVirtualRuntime(rootScope) {
       code = transformConstructors(code);
 
       // Remove uninitialized class field declarations like `  private count: number;`
-      code = code.replace(/^[ \t]*(?:(?:public|private|protected|readonly|override|abstract)\s+)*[A-Za-z_$][A-Za-z0-9_$]*[?!]?\s*:\s*[^=;\n{}]+;[ \t]*$/gm, '');
+      code = code.replace(
+        /^[ \t]*(?:(?:public|private|protected|readonly|override|abstract)\s+)*[A-Za-z_$][A-Za-z0-9_$]*[?!]?\s*:\s*[^=;\n{}]+;[ \t]*$/gm,
+        ''
+      );
 
       // Strip access modifiers on initialized class fields or methods (including `get`/`set`/`async`/`static`)
-      code = code.replace(/^[ \t]*(?:(?:public|private|protected|readonly|override|abstract)\s+)+(?=(?:static\s+|async\s+|get\s+|set\s+)?[A-Za-z_$])/gm, '  ');
-      code = code.replace(/^[ \t]*static\s+(?:(?:public|private|protected|readonly|override)\s+)+(?=[A-Za-z_$])/gm, '  static ');
+      code = code.replace(
+        /^[ \t]*(?:(?:public|private|protected|readonly|override|abstract)\s+)+(?=(?:static\s+|async\s+|get\s+|set\s+)?[A-Za-z_$])/gm,
+        '  '
+      );
+      code = code.replace(
+        /^[ \t]*static\s+(?:(?:public|private|protected|readonly|override)\s+)+(?=[A-Za-z_$])/gm,
+        '  static '
+      );
 
       // Strip type annotations on initialized class fields (including nested `{ a: string; b: number }` inside generics)
-      code = code.replace(/^([ \t]*(?:static\s+)?[A-Za-z_$][A-Za-z0-9_$]*)[?!]?\s*:\s*(?:[^=\n<>()!]|<[^=\n]*>)+(?<![=!<>])=(?![=>])\s*/gm, '$1 = ');
+      code = code.replace(
+        /^([ \t]*(?:static\s+)?[A-Za-z_$][A-Za-z0-9_$]*)[?!]?\s*:\s*(?:[^=\n<>()!]|<[^=\n]*>)+(?<![=!<>])=(?![=>])\s*/gm,
+        '$1 = '
+      );
 
       // Strip non-null assertions `expr!` BEFORE generic call stripping so `fn!<T>()` works cleanly
       let prevCode;
@@ -5104,7 +5940,8 @@ function __initVirtualRuntime(rootScope) {
       do {
         prevCode = code;
         code = code.replace(/(\b[A-Za-z_$][A-Za-z0-9_$.]*)\s*<[^<>()\n]+>\s*\(/g, (full, ident) => {
-          if (['if', 'for', 'while', 'switch', 'return', 'typeof', 'instanceof'].includes(ident)) return full;
+          if (['if', 'for', 'while', 'switch', 'return', 'typeof', 'instanceof'].includes(ident))
+            return full;
           return `${ident}(`;
         });
       } while (code !== prevCode);
@@ -5112,7 +5949,10 @@ function __initVirtualRuntime(rootScope) {
       // Strip generic type parameters on class methods: `  async find<T extends U>(...)` -> `  async find(...)`
       do {
         prevCode = code;
-        code = code.replace(/^([ \t]*(?:static\s+)?(?:async\s+)?[A-Za-z_$][A-Za-z0-9_$]*)\s*<[^<>()\n]+>\s*\(/gm, '$1(');
+        code = code.replace(
+          /^([ \t]*(?:static\s+)?(?:async\s+)?[A-Za-z_$][A-Za-z0-9_$]*)\s*<[^<>()\n]+>\s*\(/gm,
+          '$1('
+        );
       } while (code !== prevCode);
 
       // Strip return type annotations on functions/methods/arrow functions: `): ReturnType {` or `): ReturnType =>`
@@ -5127,13 +5967,20 @@ function __initVirtualRuntime(rootScope) {
           }
           out += input.slice(idx, closeParen + 1);
           let k = closeParen + 1;
-          while (k < input.length && (input[k] === ' ' || input[k] === '\t' || input[k] === '\n' || input[k] === '\r')) k++;
+          while (
+            k < input.length &&
+            (input[k] === ' ' || input[k] === '\t' || input[k] === '\n' || input[k] === '\r')
+          )
+            k++;
           if (input[k] !== ':') {
             idx = closeParen + 1;
             continue;
           }
           let t = k + 1;
-          let angle = 0, paren = 0, brace = 0, bracket = 0;
+          let angle = 0,
+            paren = 0,
+            brace = 0,
+            bracket = 0;
           let foundBodyStart = -1;
           while (t < input.length) {
             const c = input[t];
@@ -5152,7 +5999,13 @@ function __initVirtualRuntime(rootScope) {
                   u++;
                 }
                 const afterBrace = input.slice(u).trimStart();
-                if (afterBrace.startsWith('{') || afterBrace.startsWith('=>') || afterBrace.startsWith('|') || afterBrace.startsWith('&') || afterBrace.startsWith('[')) {
+                if (
+                  afterBrace.startsWith('{') ||
+                  afterBrace.startsWith('=>') ||
+                  afterBrace.startsWith('|') ||
+                  afterBrace.startsWith('&') ||
+                  afterBrace.startsWith('[')
+                ) {
                   t = u;
                   continue;
                 }
@@ -5161,7 +6014,10 @@ function __initVirtualRuntime(rootScope) {
               }
               if (c === ';' || c === ',') break;
             }
-            if (c === '=' && nxt === '>') { t += 2; continue; }
+            if (c === '=' && nxt === '>') {
+              t += 2;
+              continue;
+            }
             if (c === '<') angle++;
             else if (c === '>' && angle > 0) angle--;
             else if (c === '(') paren++;
@@ -5169,14 +6025,14 @@ function __initVirtualRuntime(rootScope) {
               paren--;
               if (paren === 0 && angle === 0 && brace === 0 && bracket === 0) {
                 let pNext = t + 1;
-                while (pNext < input.length && (input[pNext] === ' ' || input[pNext] === '\t')) pNext++;
+                while (pNext < input.length && (input[pNext] === ' ' || input[pNext] === '\t'))
+                  pNext++;
                 if (input[pNext] === '=' && input[pNext + 1] === '>') {
                   t = pNext + 2;
                   continue;
                 }
               }
-            }
-            else if (c === '[') bracket++;
+            } else if (c === '[') bracket++;
             else if (c === ']' && bracket > 0) bracket--;
             else if (c === '{') brace++;
             else if (c === '}') {
@@ -5203,11 +6059,19 @@ function __initVirtualRuntime(rootScope) {
       const stripParensParamTypes = (full, inner) => {
         if (!inner.includes(':')) return full;
         if (inner.includes('?') && !/[A-Za-z0-9_$}\]]\s*\?\s*:/.test(inner)) return full;
-        if (/[{}]/.test(inner) && !/\}\s*\??\s*:/.test(inner) && !/:\s*[A-Za-z_$][A-Za-z0-9_$.<>[\]|&\s]*\{/.test(inner)) {
+        if (
+          /[{}]/.test(inner) &&
+          !/\}\s*\??\s*:/.test(inner) &&
+          !/:\s*[A-Za-z_$][A-Za-z0-9_$.<>[\]|&\s]*\{/.test(inner)
+        ) {
           const partsCheck = splitTopLevel(inner, ',');
           const looksLikeTypedParams = partsCheck.every((p) => {
             const s = p.trim();
-            return !s || /^(?:\.\.\.)?[A-Za-z_$][A-Za-z0-9_$]*\s*\??\s*:/.test(s) || /^\{[\s\S]*\}\s*\??\s*:/.test(s);
+            return (
+              !s ||
+              /^(?:\.\.\.)?[A-Za-z_$][A-Za-z0-9_$]*\s*\??\s*:/.test(s) ||
+              /^\{[\s\S]*\}\s*\??\s*:/.test(s)
+            );
           });
           if (!looksLikeTypedParams) return full;
         }
@@ -5222,7 +6086,10 @@ function __initVirtualRuntime(rootScope) {
       code = code.replace(/\(((?:[^()]|\([^()]*\))*)\)/g, stripParensParamTypes);
 
       // Strip variable type annotations: `const x: Type =`, `let y: Type =`
-      code = code.replace(/\b(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*[^=;\n]+(?<![=!<>])=(?![=>])/g, '$1 $2 =');
+      code = code.replace(
+        /\b(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*[^=;\n]+(?<![=!<>])=(?![=>])/g,
+        '$1 $2 ='
+      );
 
       // Strip `as Type` and `satisfies Type` assertions (supporting object types `{ a: number }`, tuples `[number, string]`, generics, unions)
       const stripAsAndSatisfies = (input) => {
@@ -5238,26 +6105,78 @@ function __initVirtualRuntime(rootScope) {
 
           const typeStart = match.index + match[0].length;
           let k = typeStart;
-          let angle = 0, brace = 0, bracket = 0, paren = 0;
+          let angle = 0,
+            brace = 0,
+            bracket = 0,
+            paren = 0;
           let consumedAny = false;
 
           while (k < result.length) {
             const ch = result[k];
-            if (ch === '<') { angle++; consumedAny = true; k++; continue; }
-            if (ch === '>' && angle > 0) { angle--; k++; continue; }
-            if (ch === '{') { brace++; consumedAny = true; k++; continue; }
-            if (ch === '}' && brace > 0) { brace--; k++; continue; }
-            if (ch === '[') { bracket++; consumedAny = true; k++; continue; }
-            if (ch === ']' && bracket > 0) { bracket--; k++; continue; }
+            if (ch === '<') {
+              angle++;
+              consumedAny = true;
+              k++;
+              continue;
+            }
+            if (ch === '>' && angle > 0) {
+              angle--;
+              k++;
+              continue;
+            }
+            if (ch === '{') {
+              brace++;
+              consumedAny = true;
+              k++;
+              continue;
+            }
+            if (ch === '}' && brace > 0) {
+              brace--;
+              k++;
+              continue;
+            }
+            if (ch === '[') {
+              bracket++;
+              consumedAny = true;
+              k++;
+              continue;
+            }
+            if (ch === ']' && bracket > 0) {
+              bracket--;
+              k++;
+              continue;
+            }
             if (ch === '(') {
-              if (!consumedAny) { paren++; consumedAny = true; k++; continue; }
-              if (angle > 0 || brace > 0 || bracket > 0 || paren > 0) { paren++; k++; continue; }
+              if (!consumedAny) {
+                paren++;
+                consumedAny = true;
+                k++;
+                continue;
+              }
+              if (angle > 0 || brace > 0 || bracket > 0 || paren > 0) {
+                paren++;
+                k++;
+                continue;
+              }
               break;
             }
-            if (ch === ')' && paren > 0) { paren--; k++; continue; }
+            if (ch === ')' && paren > 0) {
+              paren--;
+              k++;
+              continue;
+            }
 
             if (angle === 0 && brace === 0 && bracket === 0 && paren === 0) {
-              if (ch === ';' || ch === ',' || ch === ')' || ch === ']' || ch === '}' || ch === '?' || ch === ':' || ch === '=') {
+              if (
+                ch === ';' ||
+                ch === ',' ||
+                ch === ')' ||
+                ch === ']' ||
+                ch === '}' ||
+                ch === '?' ||
+                ch === ':' ||
+                ch === '='
+              ) {
                 break;
               }
               if (ch === '\n' || ch === '\r') {
@@ -5270,7 +6189,11 @@ function __initVirtualRuntime(rootScope) {
               }
               if (ch === ' ' || ch === '\t') {
                 const afterWS = result.slice(k).trimStart();
-                if (/^(?:as|satisfies)\b/.test(afterWS) || /^[|&]/.test(afterWS) || /^readonly\b/.test(sequenceAt(result, typeStart, k))) {
+                if (
+                  /^(?:as|satisfies)\b/.test(afterWS) ||
+                  /^[|&]/.test(afterWS) ||
+                  /^readonly\b/.test(sequenceAt(result, typeStart, k))
+                ) {
                   k++;
                   continue;
                 }
@@ -5307,31 +6230,48 @@ function __initVirtualRuntime(rootScope) {
 
     if ((hasESM || isTS) && !keepEsm) {
       // Convert ES module imports (including multi-line `{ ... }`)
-      code = code.replace(/\bimport\s*\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*([^\n;]+);?/gm, 'const $1 = require($2);');
-      code = code.replace(/\bimport\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{([\s\S]*?)\}\s*from\s*([^\n;]+);?/gm, (_, defId, specifiers, mod) => {
-        const cleaned = specifiers
-          .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s && !/^type\s+/.test(s))
-          .map((s) => s.replace(/\s+as\s+/g, ': '))
-          .join(', ');
-        const mTrim = mod.trim();
-        return `const ${defId} = (function(m){ return m && m.__esModule ? m.default : m; })(require(${mTrim}));` +
-          (cleaned ? ` const { ${cleaned} } = require(${mTrim});` : '');
-      });
-      code = code.replace(/\bimport\s*\{([\s\S]*?)\}\s*from\s*([^\n;]+);?/gm, (_, specifiers, mod) => {
-        const cleaned = specifiers
-          .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s && !/^type\s+/.test(s))
-          .map((s) => s.replace(/\s+as\s+/g, ': '))
-          .join(', ');
-        return cleaned ? `const { ${cleaned} } = require(${mod.trim()});` : '';
-      });
-      code = code.replace(/\bimport\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+([^\n;]+);?/gm, 'const $1 = (function(m){ return m && m.__esModule ? m.default : m; })(require($2));');
+      code = code.replace(
+        /\bimport\s*\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*([^\n;]+);?/gm,
+        'const $1 = require($2);'
+      );
+      code = code.replace(
+        /\bimport\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{([\s\S]*?)\}\s*from\s*([^\n;]+);?/gm,
+        (_, defId, specifiers, mod) => {
+          const cleaned = specifiers
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s && !/^type\s+/.test(s))
+            .map((s) => s.replace(/\s+as\s+/g, ': '))
+            .join(', ');
+          const mTrim = mod.trim();
+          return (
+            `const ${defId} = (function(m){ return m && m.__esModule ? m.default : m; })(require(${mTrim}));` +
+            (cleaned ? ` const { ${cleaned} } = require(${mTrim});` : '')
+          );
+        }
+      );
+      code = code.replace(
+        /\bimport\s*\{([\s\S]*?)\}\s*from\s*([^\n;]+);?/gm,
+        (_, specifiers, mod) => {
+          const cleaned = specifiers
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s && !/^type\s+/.test(s))
+            .map((s) => s.replace(/\s+as\s+/g, ': '))
+            .join(', ');
+          return cleaned ? `const { ${cleaned} } = require(${mod.trim()});` : '';
+        }
+      );
+      code = code.replace(
+        /\bimport\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+([^\n;]+);?/gm,
+        'const $1 = (function(m){ return m && m.__esModule ? m.default : m; })(require($2));'
+      );
       // Dynamic `import("pkg")` — resolve through the CJS loader instead of the
       // host's dynamic import, which cannot see the virtual filesystem.
-      code = code.replace(/\bimport\s*\(\s*(\x00__LIT_\d+__\x00)\s*\)/g, 'Promise.resolve().then(() => require($1))');
+      code = code.replace(
+        /\bimport\s*\(\s*(\x00__LIT_\d+__\x00)\s*\)/g,
+        'Promise.resolve().then(() => require($1))'
+      );
       // Side-effect import `import"pkg"` / `import "pkg"`. By this point the
       // specifier is literal-masked, and minified modules emit no whitespace
       // between `import` and the string, so `\s*` (not `\s+`) is required.
@@ -5342,10 +6282,13 @@ function __initVirtualRuntime(rootScope) {
       let defaultExportName = null;
       let hasEsmExport = false;
 
-      code = code.replace(/\bexport\s*\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*([^\n;]+);?/gm, (_, ns, mod) => {
-        hasEsmExport = true;
-        return `exports.${ns} = require(${mod.trim()});`;
-      });
+      code = code.replace(
+        /\bexport\s*\*\s*as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*([^\n;]+);?/gm,
+        (_, ns, mod) => {
+          hasEsmExport = true;
+          return `exports.${ns} = require(${mod.trim()});`;
+        }
+      );
       code = code.replace(/\bexport\s*\*\s*from\s*([^\n;]+);?/gm, (_, mod) => {
         hasEsmExport = true;
         return `Object.assign(exports, require(${mod.trim()}));`;
@@ -5365,7 +6308,10 @@ function __initVirtualRuntime(rootScope) {
           }
           const eqIdx = part.indexOf('=');
           if (eqIdx !== -1) part = part.slice(0, eqIdx).trim();
-          if ((part.startsWith('{') && part.endsWith('}')) || (part.startsWith('[') && part.endsWith(']'))) {
+          if (
+            (part.startsWith('{') && part.endsWith('}')) ||
+            (part.startsWith('[') && part.endsWith(']'))
+          ) {
             ids.push(...collectBindingIds(part));
           } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part)) {
             ids.push(part);
@@ -5374,53 +6320,71 @@ function __initVirtualRuntime(rootScope) {
         return ids;
       };
 
-      code = code.replace(/\bexport\s+default\s+(async\s+function\s*\*|function\s*\*|async\s+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm, (_, kw, name) => {
-        hasEsmExport = true;
-        defaultExportName = name;
-        return `${kw} ${name}`;
-      });
+      code = code.replace(
+        /\bexport\s+default\s+(async\s+function\s*\*|function\s*\*|async\s+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm,
+        (_, kw, name) => {
+          hasEsmExport = true;
+          defaultExportName = name;
+          return `${kw} ${name}`;
+        }
+      );
       code = code.replace(/\bexport\s+default\s+/gm, () => {
         hasEsmExport = true;
         return 'exports.default = ';
       });
-      code = code.replace(/\bexport\s+(async\s+function\s*\*|function\s*\*|async\s+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm, (_, kw, name) => {
-        hasEsmExport = true;
-        exportedNames.push(name);
-        return `${kw} ${name}`;
-      });
-      code = code.replace(/\bexport\s+(const|let|var)\s+(\{[^;=\n]+\}|\[[^;=\n]+\])\s*=/gm, (_, kw, pat) => {
-        hasEsmExport = true;
-        exportedNames.push(...collectBindingIds(pat));
-        return `${kw} ${pat} =`;
-      });
-      code = code.replace(/\bexport\s+(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm, (_, kw, name) => {
-        hasEsmExport = true;
-        exportedNames.push(name);
-        return `${kw} ${name}`;
-      });
+      code = code.replace(
+        /\bexport\s+(async\s+function\s*\*|function\s*\*|async\s+function|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm,
+        (_, kw, name) => {
+          hasEsmExport = true;
+          exportedNames.push(name);
+          return `${kw} ${name}`;
+        }
+      );
+      code = code.replace(
+        /\bexport\s+(const|let|var)\s+(\{[^;=\n]+\}|\[[^;=\n]+\])\s*=/gm,
+        (_, kw, pat) => {
+          hasEsmExport = true;
+          exportedNames.push(...collectBindingIds(pat));
+          return `${kw} ${pat} =`;
+        }
+      );
+      code = code.replace(
+        /\bexport\s+(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm,
+        (_, kw, name) => {
+          hasEsmExport = true;
+          exportedNames.push(name);
+          return `${kw} ${name}`;
+        }
+      );
       code = code.replace(/\bexport\s*\{([^}]+)\}\s*from\s*([^\n;]+);?/gm, (_, list, mod) => {
         hasEsmExport = true;
         const mTrim = mod.trim();
-        return list.split(',').map((item) => {
-          const cleanItem = item.trim().replace(/^type\s+/, '');
-          if (!cleanItem) return '';
-          const parts = cleanItem.split(/\s+as\s+/);
-          const local = parts[0].trim();
-          const exported = (parts[1] || parts[0]).trim();
-          return `exports.${exported} = require(${mTrim}).${local};`;
-        }).join(' ');
+        return list
+          .split(',')
+          .map((item) => {
+            const cleanItem = item.trim().replace(/^type\s+/, '');
+            if (!cleanItem) return '';
+            const parts = cleanItem.split(/\s+as\s+/);
+            const local = parts[0].trim();
+            const exported = (parts[1] || parts[0]).trim();
+            return `exports.${exported} = require(${mTrim}).${local};`;
+          })
+          .join(' ');
       });
       code = code.replace(/\bexport\s*\{([^}]+)\}\s*;?/gm, (_, list) => {
         hasEsmExport = true;
-        return list.split(',').map((item) => {
-          const trimmed = item.trim();
-          if (!trimmed || /^type\s+/.test(trimmed)) return '';
-          const parts = trimmed.split(/\s+as\s+/);
-          if (!parts[0]) return '';
-          const local = parts[0].trim();
-          const exported = (parts[1] || parts[0]).trim();
-          return `exports.${exported} = ${local};`;
-        }).join(' ');
+        return list
+          .split(',')
+          .map((item) => {
+            const trimmed = item.trim();
+            if (!trimmed || /^type\s+/.test(trimmed)) return '';
+            const parts = trimmed.split(/\s+as\s+/);
+            if (!parts[0]) return '';
+            const local = parts[0].trim();
+            const exported = (parts[1] || parts[0]).trim();
+            return `exports.${exported} = ${local};`;
+          })
+          .join(' ');
       });
       if (defaultExportName) {
         code += `\nexports.default = ${defaultExportName};`;
@@ -5429,7 +6393,8 @@ function __initVirtualRuntime(rootScope) {
         code += '\n' + exportedNames.map((n) => `exports.${n} = ${n};`).join('\n');
       }
       if (hasEsmExport) {
-        code += '\nObject.defineProperty(exports, "__esModule", { value: true, enumerable: false, configurable: true });\n' +
+        code +=
+          '\nObject.defineProperty(exports, "__esModule", { value: true, enumerable: false, configurable: true });\n' +
           'if (Object.prototype.hasOwnProperty.call(exports, "default") && module.exports === exports) {\n' +
           '  if ((typeof exports.default === "object" && exports.default !== null) || typeof exports.default === "function") {\n' +
           '    module.exports = Object.assign(exports.default, exports);\n' +
@@ -5485,7 +6450,8 @@ function __initVirtualRuntime(rootScope) {
     //   preloadNpmPackages(files, onProgress)                // progress callback (used by the Workbench)
     //   preloadNpmPackages(files, existingCache)             // package-text cache (Map)
     //   preloadNpmPackages(files, existingCache, onProgress)
-    const isCacheLike = (v) => !!v && typeof v !== 'function' && typeof v.has === 'function' && typeof v.get === 'function';
+    const isCacheLike = (v) =>
+      !!v && typeof v !== 'function' && typeof v.has === 'function' && typeof v.get === 'function';
     let onProgress = null;
     let existingCache = _npmPackageCache;
     if (typeof secondArg === 'function') onProgress = secondArg;
@@ -5495,21 +6461,72 @@ function __initVirtualRuntime(rootScope) {
 
     const specs = new Set();
     const builtinSet = new Set([
-      'fs', 'fs/promises', 'path', 'os', 'crypto', 'zlib', 'http', 'https', 'net',
-      'dns', 'dns/promises', 'string_decoder', 'child_process', 'process',
-      'assert', 'assert/strict', 'events', 'util', 'util/types', 'url', 'querystring',
-      'stream', 'stream/promises', 'stream/web', 'stream/consumers', 'test', 'perf_hooks',
-      'timers', 'timers/promises', 'buffer', 'tty', 'tls', 'dgram', 'readline', 'readline/promises',
-      'async_hooks', 'worker_threads', 'v8', 'vm', 'module', 'constants', 'domain',
-      'diagnostics_channel', 'http2', 'cluster', 'repl', 'inspector', 'trace_events',
-      'wasi', 'console',
-      'bun', 'bun:test', 'bun:sqlite'
+      'fs',
+      'fs/promises',
+      'path',
+      'os',
+      'crypto',
+      'zlib',
+      'http',
+      'https',
+      'net',
+      'dns',
+      'dns/promises',
+      'string_decoder',
+      'child_process',
+      'process',
+      'assert',
+      'assert/strict',
+      'events',
+      'util',
+      'util/types',
+      'url',
+      'querystring',
+      'stream',
+      'stream/promises',
+      'stream/web',
+      'stream/consumers',
+      'test',
+      'perf_hooks',
+      'timers',
+      'timers/promises',
+      'buffer',
+      'tty',
+      'tls',
+      'dgram',
+      'readline',
+      'readline/promises',
+      'async_hooks',
+      'worker_threads',
+      'v8',
+      'vm',
+      'module',
+      'constants',
+      'domain',
+      'diagnostics_channel',
+      'http2',
+      'cluster',
+      'repl',
+      'inspector',
+      'trace_events',
+      'wasi',
+      'console',
+      'bun',
+      'bun:test',
+      'bun:sqlite'
     ]);
 
     function addSpec(raw) {
       if (!raw || typeof raw !== 'string') return;
       const s = raw.trim();
-      if (!s || s.startsWith('.') || s.startsWith('/') || s.startsWith('node:') || s.startsWith('bun:')) return;
+      if (
+        !s ||
+        s.startsWith('.') ||
+        s.startsWith('/') ||
+        s.startsWith('node:') ||
+        s.startsWith('bun:')
+      )
+        return;
       const parts = s.split('/');
       const pkgName = s.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
       if (builtinSet.has(pkgName) || builtinSet.has(s)) return;
@@ -5545,21 +6562,23 @@ function __initVirtualRuntime(rootScope) {
         }
         if (pending.length === 0) break;
         pass++;
-        await Promise.all(pending.map(async (pkg) => {
-          let deps = [];
-          try {
-            const res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
-            if (res && res.ok) {
-              const meta = await res.json();
-              deps = Object.keys((meta && meta.dependencies) || {});
+        await Promise.all(
+          pending.map(async (pkg) => {
+            let deps = [];
+            try {
+              const res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
+              if (res && res.ok) {
+                const meta = await res.json();
+                deps = Object.keys((meta && meta.dependencies) || {});
+              }
+            } catch (err) {
+              _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg, err });
             }
-          } catch (err) {
-            _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg, err });
-          }
-          _npmMetadataCache.set(pkg, deps);
-        }));
+            _npmMetadataCache.set(pkg, deps);
+          })
+        );
         for (const pkg of pending) {
-          for (const dep of (_npmMetadataCache.get(pkg) || [])) addSpec(dep);
+          for (const dep of _npmMetadataCache.get(pkg) || []) addSpec(dep);
         }
       }
     }
@@ -5573,7 +6592,11 @@ function __initVirtualRuntime(rootScope) {
         continue;
       }
       if (typeof onProgress === 'function') {
-        try { onProgress(pkg); } catch (err) { _runtimeLogger.debug('preloadNpmPackages onProgress callback failed', err); }
+        try {
+          onProgress(pkg);
+        } catch (err) {
+          _runtimeLogger.debug('preloadNpmPackages onProgress callback failed', err);
+        }
       }
       if (typeof fetch === 'function') {
         try {
@@ -5605,26 +6628,55 @@ function __initVirtualRuntime(rootScope) {
       constructor(options = {}) {
         const merged = Object.assign({}, defaults, options);
         this.args = Array.isArray(merged.args) ? merged.args.map(String) : ['wasm'];
-        this.env = merged.env && typeof merged.env === 'object' ? Object.assign({}, merged.env) : {};
-        this.preopens = merged.preopens && typeof merged.preopens === 'object'
-          ? Object.assign({}, merged.preopens)
-          : { '.': '/workspace', '/workspace': '/workspace', '/usr': '/usr', '/tmp': '/tmp', '/': '/' };
+        this.env =
+          merged.env && typeof merged.env === 'object' ? Object.assign({}, merged.env) : {};
+        this.preopens =
+          merged.preopens && typeof merged.preopens === 'object'
+            ? Object.assign({}, merged.preopens)
+            : {
+                '.': '/workspace',
+                '/workspace': '/workspace',
+                '/usr': '/usr',
+                '/tmp': '/tmp',
+                '/': '/'
+              };
         this.returnOnExit = merged.returnOnExit !== false;
         this.vfs = merged.vfs || createVirtualFs();
         this.onStdout = typeof merged.onStdout === 'function' ? merged.onStdout : null;
         this.onStderr = typeof merged.onStderr === 'function' ? merged.onStderr : null;
         const rawStdin = merged.stdin !== undefined ? merged.stdin : '';
-        this._stdinBytes = typeof rawStdin === 'string'
-          ? utf8Encode(rawStdin)
-          : (rawStdin instanceof Uint8Array ? rawStdin : new Uint8Array(0));
+        this._stdinBytes =
+          typeof rawStdin === 'string'
+            ? utf8Encode(rawStdin)
+            : rawStdin instanceof Uint8Array
+              ? rawStdin
+              : new Uint8Array(0);
         this._stdinPos = 0;
         this.memory = merged.memory || null;
         this._fds = new Map();
         this._nextFd = 3;
 
-        this._fds.set(0, { type: 'stdio', path: '/dev/stdin', isDir: false, preopen: null, vfsFd: null });
-        this._fds.set(1, { type: 'stdio', path: '/dev/stdout', isDir: false, preopen: null, vfsFd: null });
-        this._fds.set(2, { type: 'stdio', path: '/dev/stderr', isDir: false, preopen: null, vfsFd: null });
+        this._fds.set(0, {
+          type: 'stdio',
+          path: '/dev/stdin',
+          isDir: false,
+          preopen: null,
+          vfsFd: null
+        });
+        this._fds.set(1, {
+          type: 'stdio',
+          path: '/dev/stdout',
+          isDir: false,
+          preopen: null,
+          vfsFd: null
+        });
+        this._fds.set(2, {
+          type: 'stdio',
+          path: '/dev/stderr',
+          isDir: false,
+          preopen: null,
+          vfsFd: null
+        });
 
         for (const [guestPath, hostPath] of Object.entries(this.preopens)) {
           const cleanHost = String(hostPath || '/');
@@ -5748,7 +6800,9 @@ function __initVirtualRuntime(rootScope) {
             view.setBigUint64(timePtr, BigInt(Math.round(nowMs * 1e6)), true);
             return 0;
           },
-          fd_advise() { return 0; },
+          fd_advise() {
+            return 0;
+          },
           fd_allocate(fd, offsetBig, lenBig) {
             const entry = self._fds.get(fd);
             if (!entry || entry.isDir || entry.vfsFd === null) return 8;
@@ -5766,18 +6820,26 @@ function __initVirtualRuntime(rootScope) {
             if (!entry) return 8;
             if (entry.type === 'stdio') return 0;
             if (entry.vfsFd !== null) {
-              try { self.vfs.closeSync(entry.vfsFd); } catch (err) { _runtimeLogger.debug('WASI fd_close vfs error', err); }
+              try {
+                self.vfs.closeSync(entry.vfsFd);
+              } catch (err) {
+                _runtimeLogger.debug('WASI fd_close vfs error', err);
+              }
             }
             self._fds.delete(fd);
             return 0;
           },
-          fd_datasync() { return 0; },
-          fd_sync() { return 0; },
+          fd_datasync() {
+            return 0;
+          },
+          fd_sync() {
+            return 0;
+          },
           fd_fdstat_get(fd, statPtr) {
             const entry = self._fds.get(fd);
             if (!entry) return 8;
             const { view } = self._getMem();
-            const filetype = entry.type === 'stdio' ? 2 : (entry.isDir ? 3 : 4);
+            const filetype = entry.type === 'stdio' ? 2 : entry.isDir ? 3 : 4;
             view.setUint8(statPtr + 0, filetype);
             view.setUint8(statPtr + 1, 0);
             view.setUint16(statPtr + 2, entry.fdflags || 0, true);
@@ -5792,13 +6854,20 @@ function __initVirtualRuntime(rootScope) {
             entry.fdflags = flags;
             return 0;
           },
-          fd_fdstat_set_rights() { return 0; },
+          fd_fdstat_set_rights() {
+            return 0;
+          },
           fd_filestat_get(fd, bufPtr) {
             const entry = self._fds.get(fd);
             if (!entry) return 8;
             const { view } = self._getMem();
             if (entry.type === 'stdio') {
-              self._writeFilestat(view, bufPtr, { ino: fd + 1, size: 0, mtimeMs: Date.now() }, false);
+              self._writeFilestat(
+                view,
+                bufPtr,
+                { ino: fd + 1, size: 0, mtimeMs: Date.now() },
+                false
+              );
               view.setUint8(bufPtr + 16, 2);
               return 0;
             }
@@ -5820,7 +6889,9 @@ function __initVirtualRuntime(rootScope) {
               return self._mapFsError(err);
             }
           },
-          fd_filestat_set_times() { return 0; },
+          fd_filestat_set_times() {
+            return 0;
+          },
           fd_prestat_get(fd, bufPtr) {
             const entry = self._fds.get(fd);
             if (!entry || entry.type !== 'preopen') return 8;
@@ -5991,7 +7062,11 @@ function __initVirtualRuntime(rootScope) {
             if (!entry) return 8;
             const existing = self._fds.get(toFd);
             if (existing && existing.vfsFd !== null) {
-              try { self.vfs.closeSync(existing.vfsFd); } catch (err) { _runtimeLogger.debug('WASI fd_renumber close error', err); }
+              try {
+                self.vfs.closeSync(existing.vfsFd);
+              } catch (err) {
+                _runtimeLogger.debug('WASI fd_renumber close error', err);
+              }
             }
             self._fds.set(toFd, entry);
             self._fds.delete(fromFd);
@@ -6008,7 +7083,10 @@ function __initVirtualRuntime(rootScope) {
               for (let i = startIdx; i < names.length; i++) {
                 const name = names[i];
                 const nameBytes = utf8Encode(name);
-                const fullPath = name === '.' || name === '..' ? entry.path : VirtualPath.resolve(entry.path, name);
+                const fullPath =
+                  name === '.' || name === '..'
+                    ? entry.path
+                    : VirtualPath.resolve(entry.path, name);
                 let isDir = true;
                 let ino = 1;
                 try {
@@ -6061,9 +7139,23 @@ function __initVirtualRuntime(rootScope) {
               return self._mapFsError(err);
             }
           },
-          path_filestat_set_times() { return 0; },
-          path_link() { return 52; },
-          path_open(dirfd, _dirflags, pathPtr, pathLen, oflags, _rightsBase, _rightsInheriting, fdflags, openedFdPtr) {
+          path_filestat_set_times() {
+            return 0;
+          },
+          path_link() {
+            return 52;
+          },
+          path_open(
+            dirfd,
+            _dirflags,
+            pathPtr,
+            pathLen,
+            oflags,
+            _rightsBase,
+            _rightsInheriting,
+            fdflags,
+            openedFdPtr
+          ) {
             const { bytes, view } = self._getMem();
             const rel = utf8Decode(bytes.subarray(pathPtr, pathPtr + pathLen));
             const resolved = self._resolveAt(dirfd, rel);
@@ -6118,7 +7210,9 @@ function __initVirtualRuntime(rootScope) {
               return self._mapFsError(err);
             }
           },
-          path_readlink() { return 52; },
+          path_readlink() {
+            return 52;
+          },
           path_remove_directory(dirfd, pathPtr, pathLen) {
             const { bytes } = self._getMem();
             const rel = utf8Decode(bytes.subarray(pathPtr, pathPtr + pathLen));
@@ -6146,7 +7240,9 @@ function __initVirtualRuntime(rootScope) {
               return self._mapFsError(err);
             }
           },
-          path_symlink() { return 52; },
+          path_symlink() {
+            return 52;
+          },
           path_unlink_file(dirfd, pathPtr, pathLen) {
             const { bytes } = self._getMem();
             const rel = utf8Decode(bytes.subarray(pathPtr, pathPtr + pathLen));
@@ -6167,18 +7263,30 @@ function __initVirtualRuntime(rootScope) {
           proc_exit(rval) {
             throw new WasiExitSignal(rval);
           },
-          proc_raise() { return 0; },
+          proc_raise() {
+            return 0;
+          },
           random_get(bufPtr, bufLen) {
             const { bytes } = self._getMem();
             const rand = VirtualCrypto.randomBytes(bufLen);
             bytes.set(rand, bufPtr);
             return 0;
           },
-          sched_yield() { return 0; },
-          sock_accept() { return 52; },
-          sock_recv() { return 52; },
-          sock_send() { return 52; },
-          sock_shutdown() { return 52; }
+          sched_yield() {
+            return 0;
+          },
+          sock_accept() {
+            return 52;
+          },
+          sock_recv() {
+            return 52;
+          },
+          sock_send() {
+            return 52;
+          },
+          sock_shutdown() {
+            return 52;
+          }
         };
       }
 
@@ -6259,7 +7367,13 @@ function __initVirtualRuntime(rootScope) {
     const wasi = new WASI({
       args: options.args || options.argv || ['wasm'],
       env: options.env || {},
-      preopens: options.preopens || { '.': '/workspace', '/workspace': '/workspace', '/usr': '/usr', '/tmp': '/tmp', '/': '/' },
+      preopens: options.preopens || {
+        '.': '/workspace',
+        '/workspace': '/workspace',
+        '/usr': '/usr',
+        '/tmp': '/tmp',
+        '/': '/'
+      },
       vfs,
       stdin: options.stdin || '',
       onStdout,
@@ -6274,9 +7388,10 @@ function __initVirtualRuntime(rootScope) {
       if (typeof WebAssembly !== 'undefined' && wasmBytesOrModule instanceof WebAssembly.Module) {
         instance = await WebAssembly.instantiate(wasmBytesOrModule, importObject);
       } else {
-        const bytes = wasmBytesOrModule instanceof Uint8Array
-          ? wasmBytesOrModule
-          : new Uint8Array(wasmBytesOrModule);
+        const bytes =
+          wasmBytesOrModule instanceof Uint8Array
+            ? wasmBytesOrModule
+            : new Uint8Array(wasmBytesOrModule);
         const instantiated = await WebAssembly.instantiate(bytes, importObject);
         instance = instantiated.instance || instantiated;
       }
@@ -6386,9 +7501,10 @@ function __initVirtualRuntime(rootScope) {
               const parsed = JSON.parse(jsonPart);
               if (parsed && parsed.name && !shouldSkipTest(parsed.name)) {
                 const idx = ++testIndex;
-                const isPass = parsed.passed !== undefined
-                  ? Boolean(parsed.passed)
-                  : (parsed.status === 'pass' || parsed.status === 'passed');
+                const isPass =
+                  parsed.passed !== undefined
+                    ? Boolean(parsed.passed)
+                    : parsed.status === 'pass' || parsed.status === 'passed';
                 const item = {
                   index: idx,
                   name: String(parsed.name),
@@ -6484,7 +7600,14 @@ function __initVirtualRuntime(rootScope) {
         } catch (err) {
           if (err && err._isProcessExit) throw err;
           const durationMs = Math.max(0, performance.now() - t0);
-          const item = { index: idx, name, status: 'fail', passed: false, durationMs, error: serializeError(err) };
+          const item = {
+            index: idx,
+            name,
+            status: 'fail',
+            passed: false,
+            durationMs,
+            error: serializeError(err)
+          };
           testResults.push(item);
           if (typeof onTestResult === 'function') onTestResult(item);
           throw err;
@@ -6494,7 +7617,14 @@ function __initVirtualRuntime(rootScope) {
             (val) => {
               resourceTracker.pendingTests.delete(tracked);
               const durationMs = Math.max(0, performance.now() - t0);
-              const item = { index: idx, name, status: 'pass', passed: true, durationMs, error: null };
+              const item = {
+                index: idx,
+                name,
+                status: 'pass',
+                passed: true,
+                durationMs,
+                error: null
+              };
               testResults.push(item);
               if (typeof onTestResult === 'function') onTestResult(item);
               return val;
@@ -6503,7 +7633,14 @@ function __initVirtualRuntime(rootScope) {
               resourceTracker.pendingTests.delete(tracked);
               if (err && err._isProcessExit) throw err;
               const durationMs = Math.max(0, performance.now() - t0);
-              const item = { index: idx, name, status: 'fail', passed: false, durationMs, error: serializeError(err) };
+              const item = {
+                index: idx,
+                name,
+                status: 'fail',
+                passed: false,
+                durationMs,
+                error: serializeError(err)
+              };
               testResults.push(item);
               if (typeof onTestResult === 'function') onTestResult(item);
               throw err;
@@ -6526,19 +7663,20 @@ function __initVirtualRuntime(rootScope) {
 
     const prevCwdGetter = _activeCwdGetter;
     const prevHomeGetter = _activeHomeGetter;
-    let currentCwd = (typeof options.cwd === 'string' && options.cwd.trim())
-      ? VirtualPath.resolve('/workspace', options.cwd.trim())
-      : '/workspace';
-    const currentHome = (options.env && typeof options.env.HOME === 'string' && options.env.HOME.trim())
-      ? options.env.HOME.trim()
-      : '/home/codelab';
+    let currentCwd =
+      typeof options.cwd === 'string' && options.cwd.trim()
+        ? VirtualPath.resolve('/workspace', options.cwd.trim())
+        : '/workspace';
+    const currentHome =
+      options.env && typeof options.env.HOME === 'string' && options.env.HOME.trim()
+        ? options.env.HOME.trim()
+        : '/home/codelab';
     _activeCwdGetter = () => currentCwd;
     _activeHomeGetter = () => currentHome;
 
     const vfs = optVfs || createVirtualFs(files, { cwdGetter: () => currentCwd });
-    const initialOpenFds = typeof vfs._listOpenFds === 'function'
-      ? new Set(vfs._listOpenFds())
-      : null;
+    const initialOpenFds =
+      typeof vfs._listOpenFds === 'function' ? new Set(vfs._listOpenFds()) : null;
     if (optVfs && files && typeof files === 'object') {
       for (const [fPath, content] of Object.entries(files)) {
         const abs = fPath.startsWith('/') ? fPath : '/workspace/' + fPath;
@@ -6576,9 +7714,10 @@ function __initVirtualRuntime(rootScope) {
       }
     }
 
-    const initialVfsState = (options && options._captureVfsDiff && typeof vfs._exportRawState === 'function')
-      ? vfs._exportRawState()
-      : null;
+    const initialVfsState =
+      options && options._captureVfsDiff && typeof vfs._exportRawState === 'function'
+        ? vfs._exportRawState()
+        : null;
 
     // Custom timer wrappers supporting .unref() / .ref() and active handle tracking
     function makeTimerHandle(rawId, isInterval) {
@@ -6632,7 +7771,8 @@ function __initVirtualRuntime(rootScope) {
 
     function sandboxClearTimeout(handleOrId) {
       if (handleOrId === null || handleOrId === undefined) return;
-      const rawId = typeof handleOrId === 'object' && '_id' in handleOrId ? handleOrId._id : handleOrId;
+      const rawId =
+        typeof handleOrId === 'object' && '_id' in handleOrId ? handleOrId._id : handleOrId;
       clearTimeout(rawId);
       resourceTracker.activeTimers.delete(rawId);
       resourceTracker.allTimers.delete(rawId);
@@ -6664,7 +7804,8 @@ function __initVirtualRuntime(rootScope) {
 
     function sandboxClearInterval(handleOrId) {
       if (handleOrId === null || handleOrId === undefined) return;
-      const rawId = typeof handleOrId === 'object' && '_id' in handleOrId ? handleOrId._id : handleOrId;
+      const rawId =
+        typeof handleOrId === 'object' && '_id' in handleOrId ? handleOrId._id : handleOrId;
       clearInterval(rawId);
       resourceTracker.activeTimers.delete(rawId);
       resourceTracker.allTimers.delete(rawId);
@@ -6716,17 +7857,45 @@ function __initVirtualRuntime(rootScope) {
             }
             if (idx < args.length) {
               const arg = args[idx];
-              if (next === 's') { out += String(arg); idx++; i++; continue; }
-              if (next === 'd') { out += Number(arg); idx++; i++; continue; }
-              if (next === 'i') { out += parseInt(arg, 10); idx++; i++; continue; }
-              if (next === 'f') { out += parseFloat(arg); idx++; i++; continue; }
+              if (next === 's') {
+                out += String(arg);
+                idx++;
+                i++;
+                continue;
+              }
+              if (next === 'd') {
+                out += Number(arg);
+                idx++;
+                i++;
+                continue;
+              }
+              if (next === 'i') {
+                out += parseInt(arg, 10);
+                idx++;
+                i++;
+                continue;
+              }
+              if (next === 'f') {
+                out += parseFloat(arg);
+                idx++;
+                i++;
+                continue;
+              }
               if (next === 'j') {
-                try { out += JSON.stringify(arg); } catch (_) { out += '[Circular]'; }
-                idx++; i++; continue;
+                try {
+                  out += JSON.stringify(arg);
+                } catch (_) {
+                  out += '[Circular]';
+                }
+                idx++;
+                i++;
+                continue;
               }
               if (next === 'o' || next === 'O') {
                 out += utilInspect(arg);
-                idx++; i++; continue;
+                idx++;
+                i++;
+                continue;
               }
             }
           }
@@ -6744,7 +7913,8 @@ function __initVirtualRuntime(rootScope) {
       if (val === undefined) return '';
       if (val === null) return 'null';
       if (typeof val === 'string') return `'${val}'`;
-      if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') return String(val);
+      if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint')
+        return String(val);
       return utilInspect(val, { depth: 0 });
     }
 
@@ -6764,7 +7934,13 @@ function __initVirtualRuntime(rootScope) {
       let hasPrimitiveRow = false;
 
       for (const [, row] of entries) {
-        if (row !== null && typeof row === 'object' && !VirtualBuffer.isBuffer(row) && !(row instanceof Date) && !(row instanceof RegExp)) {
+        if (
+          row !== null &&
+          typeof row === 'object' &&
+          !VirtualBuffer.isBuffer(row) &&
+          !(row instanceof Date) &&
+          !(row instanceof RegExp)
+        ) {
           for (const k of Object.keys(row)) {
             if (!propFilter || propFilter.has(k)) {
               if (!colSet.has(k)) {
@@ -6780,10 +7956,19 @@ function __initVirtualRuntime(rootScope) {
 
       const headers = ['(index)', ...cols, ...(hasPrimitiveRow ? ['Values'] : [])];
       const matrix = entries.map(([idxKey, row]) => {
-        const isRowObj = row !== null && typeof row === 'object' && !VirtualBuffer.isBuffer(row) && !(row instanceof Date) && !(row instanceof RegExp);
+        const isRowObj =
+          row !== null &&
+          typeof row === 'object' &&
+          !VirtualBuffer.isBuffer(row) &&
+          !(row instanceof Date) &&
+          !(row instanceof RegExp);
         const cells = [String(idxKey)];
         for (const col of cols) {
-          cells.push(isRowObj && Object.prototype.hasOwnProperty.call(row, col) ? formatTableCell(row[col]) : '');
+          cells.push(
+            isRowObj && Object.prototype.hasOwnProperty.call(row, col)
+              ? formatTableCell(row[col])
+              : ''
+          );
         }
         if (hasPrimitiveRow) {
           cells.push(isRowObj ? '' : formatTableCell(row));
@@ -6802,21 +7987,21 @@ function __initVirtualRuntime(rootScope) {
       const borderTop = '┌─' + widths.map((w) => '─'.repeat(w)).join('─┬─') + '─┐';
       const borderMid = '├─' + widths.map((w) => '─'.repeat(w)).join('─┼─') + '─┤';
       const borderBot = '└─' + widths.map((w) => '─'.repeat(w)).join('─┴─') + '─┘';
-      const formatRow = (cells) => '│ ' + cells.map((c, i) => c.padEnd(widths[i], ' ')).join(' │ ') + ' │';
+      const formatRow = (cells) =>
+        '│ ' + cells.map((c, i) => c.padEnd(widths[i], ' ')).join(' │ ') + ' │';
 
-      return [
-        borderTop,
-        formatRow(headers),
-        borderMid,
-        ...matrix.map(formatRow),
-        borderBot
-      ].join('\n');
+      return [borderTop, formatRow(headers), borderMid, ...matrix.map(formatRow), borderBot].join(
+        '\n'
+      );
     }
 
     function applyGroupIndent(text) {
       if (groupDepth <= 0) return text;
       const pad = '  '.repeat(groupDepth);
-      return String(text).split('\n').map((line) => pad + line).join('\n');
+      return String(text)
+        .split('\n')
+        .map((line) => pad + line)
+        .join('\n');
     }
 
     function checkConsoleFlood(isErr = false, targetChunks = null, targetCb = null) {
@@ -6825,7 +8010,7 @@ function __initVirtualRuntime(rootScope) {
       if (consoleCallsCount > maxConsoleCalls) {
         triggerTruncation(
           targetChunks || (isErr ? stderrChunks : stdoutChunks),
-          targetCb !== null ? targetCb : (isErr ? onStderr : onStdout)
+          targetCb !== null ? targetCb : isErr ? onStderr : onStdout
         );
         return false;
       }
@@ -6866,17 +8051,24 @@ function __initVirtualRuntime(rootScope) {
         timeLog: (label = 'default', ...data) => {
           const key = String(label);
           if (!consoleTimers.has(key)) {
-            if (checkConsoleFlood(true)) writeErr(applyGroupIndent(`Warning: No such label '${key}' for console.timeLog()`) + '\n');
+            if (checkConsoleFlood(true))
+              writeErr(
+                applyGroupIndent(`Warning: No such label '${key}' for console.timeLog()`) + '\n'
+              );
             return;
           }
           const elapsed = (performance.now() - consoleTimers.get(key)).toFixed(2);
           const extra = data.length > 0 ? ' ' + formatConsoleArgs(data) : '';
-          if (checkConsoleFlood(false)) writeOut(applyGroupIndent(`${key}: ${elapsed}ms${extra}`) + '\n');
+          if (checkConsoleFlood(false))
+            writeOut(applyGroupIndent(`${key}: ${elapsed}ms${extra}`) + '\n');
         },
         timeEnd: (label = 'default') => {
           const key = String(label);
           if (!consoleTimers.has(key)) {
-            if (checkConsoleFlood(true)) writeErr(applyGroupIndent(`Warning: No such label '${key}' for console.timeEnd()`) + '\n');
+            if (checkConsoleFlood(true))
+              writeErr(
+                applyGroupIndent(`Warning: No such label '${key}' for console.timeEnd()`) + '\n'
+              );
             return;
           }
           const elapsed = (performance.now() - consoleTimers.get(key)).toFixed(2);
@@ -6894,7 +8086,8 @@ function __initVirtualRuntime(rootScope) {
         },
         assert: (condition, ...data) => {
           if (!condition) {
-            const msg = data.length > 0 ? 'Assertion failed: ' + formatConsoleArgs(data) : 'Assertion failed';
+            const msg =
+              data.length > 0 ? 'Assertion failed: ' + formatConsoleArgs(data) : 'Assertion failed';
             if (checkConsoleFlood(true)) writeErr(applyGroupIndent(msg) + '\n');
           }
         },
@@ -6913,7 +8106,9 @@ function __initVirtualRuntime(rootScope) {
           if (!checkConsoleFlood(true)) return;
           const header = data.length > 0 ? 'Trace: ' + formatConsoleArgs(data) : 'Trace';
           const err = new Error();
-          const rawLines = String(err.stack || '').split('\n').slice(2);
+          const rawLines = String(err.stack || '')
+            .split('\n')
+            .slice(2);
           const stackPart = rawLines.length > 0 ? '\n' + rawLines.join('\n') : '';
           writeErr(applyGroupIndent(header + stackPart) + '\n');
         },
@@ -6933,7 +8128,10 @@ function __initVirtualRuntime(rootScope) {
       if (Array.isArray(prev) && prev.length === 2) {
         let ds = sec - prev[0];
         let dn = nano - prev[1];
-        if (dn < 0) { ds -= 1; dn += 1e9; }
+        if (dn < 0) {
+          ds -= 1;
+          dn += 1e9;
+        }
         return [ds, dn];
       }
       return [sec, nano];
@@ -6960,8 +8158,14 @@ function __initVirtualRuntime(rootScope) {
     }
 
     const sandboxProcess = Object.assign(new EventEmitter(), {
-      env: Object.assign({ NODE_ENV: 'development', PATH: '/usr/local/bin:/usr/bin:/bin', HOME: currentHome }, options.env || {}),
-      argv: argv || ['node', entry.startsWith('/') ? entry : VirtualPath.resolve(currentCwd, entry)],
+      env: Object.assign(
+        { NODE_ENV: 'development', PATH: '/usr/local/bin:/usr/bin:/bin', HOME: currentHome },
+        options.env || {}
+      ),
+      argv: argv || [
+        'node',
+        entry.startsWith('/') ? entry : VirtualPath.resolve(currentCwd, entry)
+      ],
       argv0: 'node',
       execArgv: [],
       execPath: '/usr/local/bin/node',
@@ -6998,7 +8202,10 @@ function __initVirtualRuntime(rootScope) {
       cpuUsage: (prev) => {
         const cur = { user: Math.round((performance.now() - startTime) * 1000), system: 200 };
         if (prev && typeof prev.user === 'number') {
-          return { user: Math.max(0, cur.user - prev.user), system: Math.max(0, cur.system - (prev.system || 0)) };
+          return {
+            user: Math.max(0, cur.user - prev.user),
+            system: Math.max(0, cur.system - (prev.system || 0))
+          };
         }
         return cur;
       },
@@ -7009,15 +8216,31 @@ function __initVirtualRuntime(rootScope) {
         sandboxProcess.emit('warning', warnObj);
       },
       hrtime: hrtimeFn,
-      stdout: { write: (s) => { emitStdout(String(s)); return true; }, isTTY: false },
-      stderr: { write: (s) => { emitStderr(String(s)); return true; }, isTTY: false },
+      stdout: {
+        write: (s) => {
+          emitStdout(String(s));
+          return true;
+        },
+        isTTY: false
+      },
+      stderr: {
+        write: (s) => {
+          emitStderr(String(s));
+          return true;
+        },
+        isTTY: false
+      },
       stdin: stdinStream,
       nextTick: (cb, ...args) => queueMicrotask(() => cb(...args)),
       exit: (code = 0) => {
         exitCode = Number(code) || 0;
         if (!hasExited) {
           hasExited = true;
-          try { sandboxProcess.emit('exit', exitCode); } catch (err) { _runtimeLogger.debug('process exit listener threw', err); }
+          try {
+            sandboxProcess.emit('exit', exitCode);
+          } catch (err) {
+            _runtimeLogger.debug('process exit listener threw', err);
+          }
         }
         if (syncExecDepth > 0) {
           throw new ProcessExitSignal(exitCode);
@@ -7053,8 +8276,16 @@ function __initVirtualRuntime(rootScope) {
       resourceTracker.inFlightHttp.clear();
 
       if (!isBackground) {
-        try { vhttp.closeAllServers(); } catch (err) { _runtimeLogger.debug('SIGINT vhttp closeAllServers failed', err); }
-        try { vnet.closeAllServers(); } catch (err) { _runtimeLogger.debug('SIGINT vnet closeAllServers failed', err); }
+        try {
+          vhttp.closeAllServers();
+        } catch (err) {
+          _runtimeLogger.debug('SIGINT vhttp closeAllServers failed', err);
+        }
+        try {
+          vnet.closeAllServers();
+        } catch (err) {
+          _runtimeLogger.debug('SIGINT vnet closeAllServers failed', err);
+        }
       }
     };
 
@@ -7103,9 +8334,15 @@ function __initVirtualRuntime(rootScope) {
       mockFn.mock = {
         calls,
         callCount: () => calls.length,
-        resetCalls: () => { calls.length = 0; },
-        mockImplementation: (newImpl) => { currentImpl = newImpl; },
-        mockImplementationOnce: (onceImpl) => { onceQueue.push(onceImpl); },
+        resetCalls: () => {
+          calls.length = 0;
+        },
+        mockImplementation: (newImpl) => {
+          currentImpl = newImpl;
+        },
+        mockImplementationOnce: (onceImpl) => {
+          onceQueue.push(onceImpl);
+        },
         restore: () => {}
       };
       activeMocks.push(mockFn.mock);
@@ -7116,8 +8353,12 @@ function __initVirtualRuntime(rootScope) {
       fn: (impl) => createMockFn(impl),
       method: (obj, methodName, impl) => {
         const orig = obj[methodName];
-        const wrapped = createMockFn(impl || (typeof orig === 'function' ? orig.bind(obj) : () => undefined));
-        wrapped.mock.restore = () => { obj[methodName] = orig; };
+        const wrapped = createMockFn(
+          impl || (typeof orig === 'function' ? orig.bind(obj) : () => undefined)
+        );
+        wrapped.mock.restore = () => {
+          obj[methodName] = orig;
+        };
         obj[methodName] = wrapped;
         return wrapped;
       },
@@ -7164,10 +8405,18 @@ function __initVirtualRuntime(rootScope) {
           sandboxConsole.log(`✗ ${fullName}\n  ${e && e.stack ? e.stack : e}`);
         } finally {
           for (const ae of hooksSnapshot.afterEachList) {
-            try { await ae(); } catch (err) { _runtimeLogger.debug('node:test afterEach hook failed', err); }
+            try {
+              await ae();
+            } catch (err) {
+              _runtimeLogger.debug('node:test afterEach hook failed', err);
+            }
           }
           for (const af of hooksSnapshot.afterToRun) {
-            try { await af(); } catch (err) { _runtimeLogger.debug('node:test after hook failed', err); }
+            try {
+              await af();
+            } catch (err) {
+              _runtimeLogger.debug('node:test after hook failed', err);
+            }
           }
           hooksSnapshot.afterToRun.length = 0;
         }
@@ -7215,7 +8464,11 @@ function __initVirtualRuntime(rootScope) {
           const afters = [...suiteCtx.afterCallbacks];
           const cleanupTask = nodeTestChain.then(async () => {
             for (const af of afters) {
-              try { await af(); } catch (err) { _runtimeLogger.debug('node:test suite after hook failed', err); }
+              try {
+                await af();
+              } catch (err) {
+                _runtimeLogger.debug('node:test suite after hook failed', err);
+              }
             }
           });
           nodeTestChain = cleanupTask.catch(() => {});
@@ -7229,10 +8482,22 @@ function __initVirtualRuntime(rootScope) {
     nodeTestFn.describe = nodeDescribeFn;
     nodeTestFn.suite = nodeDescribeFn;
     nodeTestFn.it = nodeTestFn;
-    nodeTestFn.before = (fn) => { const s = currentSuite(); if (s && typeof fn === 'function') s.pendingBefore.push(fn); };
-    nodeTestFn.after = (fn) => { const s = currentSuite(); if (s && typeof fn === 'function') s.afterCallbacks.push(fn); };
-    nodeTestFn.beforeEach = (fn) => { const s = currentSuite(); if (s && typeof fn === 'function') s.beforeEach.push(fn); };
-    nodeTestFn.afterEach = (fn) => { const s = currentSuite(); if (s && typeof fn === 'function') s.afterEach.push(fn); };
+    nodeTestFn.before = (fn) => {
+      const s = currentSuite();
+      if (s && typeof fn === 'function') s.pendingBefore.push(fn);
+    };
+    nodeTestFn.after = (fn) => {
+      const s = currentSuite();
+      if (s && typeof fn === 'function') s.afterCallbacks.push(fn);
+    };
+    nodeTestFn.beforeEach = (fn) => {
+      const s = currentSuite();
+      if (s && typeof fn === 'function') s.beforeEach.push(fn);
+    };
+    nodeTestFn.afterEach = (fn) => {
+      const s = currentSuite();
+      if (s && typeof fn === 'function') s.afterEach.push(fn);
+    };
     nodeTestFn.mock = mockObject;
 
     const VirtualTimers = {
@@ -7245,7 +8510,8 @@ function __initVirtualRuntime(rootScope) {
     };
 
     const VirtualTimersPromises = {
-      setTimeout: (delay = 0, value) => new Promise((resolve) => sandboxSetTimeout(() => resolve(value), delay)),
+      setTimeout: (delay = 0, value) =>
+        new Promise((resolve) => sandboxSetTimeout(() => resolve(value), delay)),
       setImmediate: (value) => new Promise((resolve) => sandboxSetImmediate(() => resolve(value)))
     };
     VirtualTimers.promises = VirtualTimersPromises;
@@ -7258,10 +8524,15 @@ function __initVirtualRuntime(rootScope) {
           obs._records.push(entry);
           const list = {
             getEntries: () => [entry],
-            getEntriesByName: (n, t) => (entry.name === n && (!t || entry.entryType === t) ? [entry] : []),
+            getEntriesByName: (n, t) =>
+              entry.name === n && (!t || entry.entryType === t) ? [entry] : [],
             getEntriesByType: (t) => (entry.entryType === t ? [entry] : [])
           };
-          try { obs._cb(list, obs); } catch (err) { _runtimeLogger.debug('PerformanceObserver callback failed', err); }
+          try {
+            obs._cb(list, obs);
+          } catch (err) {
+            _runtimeLogger.debug('PerformanceObserver callback failed', err);
+          }
         }
       }
     }
@@ -7273,7 +8544,8 @@ function __initVirtualRuntime(rootScope) {
         const entry = {
           name: String(name),
           entryType: 'mark',
-          startTime: opts && typeof opts.startTime === 'number' ? opts.startTime : virtualPerformance.now(),
+          startTime:
+            opts && typeof opts.startTime === 'number' ? opts.startTime : virtualPerformance.now(),
           duration: 0,
           detail: opts && opts.detail !== undefined ? opts.detail : null
         };
@@ -7289,23 +8561,31 @@ function __initVirtualRuntime(rootScope) {
           detail = startOrOpts.detail !== undefined ? startOrOpts.detail : null;
           if (typeof startOrOpts.start === 'number') startT = startOrOpts.start;
           else if (typeof startOrOpts.start === 'string') {
-            const m = [...perfEntries].reverse().find((e) => e.name === startOrOpts.start && e.entryType === 'mark');
+            const m = [...perfEntries]
+              .reverse()
+              .find((e) => e.name === startOrOpts.start && e.entryType === 'mark');
             if (m) startT = m.startTime;
           }
           if (typeof startOrOpts.end === 'number') endT = startOrOpts.end;
           else if (typeof startOrOpts.end === 'string') {
-            const m = [...perfEntries].reverse().find((e) => e.name === startOrOpts.end && e.entryType === 'mark');
+            const m = [...perfEntries]
+              .reverse()
+              .find((e) => e.name === startOrOpts.end && e.entryType === 'mark');
             if (m) endT = m.startTime;
           } else if (typeof startOrOpts.duration === 'number') {
             endT = startT + startOrOpts.duration;
           }
         } else {
           if (typeof startOrOpts === 'string') {
-            const m = [...perfEntries].reverse().find((e) => e.name === startOrOpts && e.entryType === 'mark');
+            const m = [...perfEntries]
+              .reverse()
+              .find((e) => e.name === startOrOpts && e.entryType === 'mark');
             if (m) startT = m.startTime;
           }
           if (typeof endMark === 'string') {
-            const m = [...perfEntries].reverse().find((e) => e.name === endMark && e.entryType === 'mark');
+            const m = [...perfEntries]
+              .reverse()
+              .find((e) => e.name === endMark && e.entryType === 'mark');
             if (m) endT = m.startTime;
           }
         }
@@ -7321,16 +8601,19 @@ function __initVirtualRuntime(rootScope) {
         return entry;
       },
       getEntries: () => [...perfEntries],
-      getEntriesByName: (name, type) => perfEntries.filter((e) => e.name === name && (!type || e.entryType === type)),
+      getEntriesByName: (name, type) =>
+        perfEntries.filter((e) => e.name === name && (!type || e.entryType === type)),
       getEntriesByType: (type) => perfEntries.filter((e) => e.entryType === type),
       clearMarks(name) {
         for (let i = perfEntries.length - 1; i >= 0; i--) {
-          if (perfEntries[i].entryType === 'mark' && (!name || perfEntries[i].name === name)) perfEntries.splice(i, 1);
+          if (perfEntries[i].entryType === 'mark' && (!name || perfEntries[i].name === name))
+            perfEntries.splice(i, 1);
         }
       },
       clearMeasures(name) {
         for (let i = perfEntries.length - 1; i >= 0; i--) {
-          if (perfEntries[i].entryType === 'measure' && (!name || perfEntries[i].name === name)) perfEntries.splice(i, 1);
+          if (perfEntries[i].entryType === 'measure' && (!name || perfEntries[i].name === name))
+            perfEntries.splice(i, 1);
         }
       },
       timerify(fn) {
@@ -7340,7 +8623,13 @@ function __initVirtualRuntime(rootScope) {
             return fn.apply(this, args);
           } finally {
             const t1 = virtualPerformance.now();
-            const entry = { name: fn.name || 'anonymous', entryType: 'function', startTime: t0, duration: t1 - t0, detail: args };
+            const entry = {
+              name: fn.name || 'anonymous',
+              entryType: 'function',
+              startTime: t0,
+              duration: t1 - t0,
+              detail: args
+            };
             perfEntries.push(entry);
             notifyPerfObservers(entry);
           }
@@ -7363,10 +8652,17 @@ function __initVirtualRuntime(rootScope) {
           if (buffered.length > 0) {
             const list = {
               getEntries: () => buffered,
-              getEntriesByName: (n, t) => buffered.filter((e) => e.name === n && (!t || e.entryType === t)),
+              getEntriesByName: (n, t) =>
+                buffered.filter((e) => e.name === n && (!t || e.entryType === t)),
               getEntriesByType: (t) => buffered.filter((e) => e.entryType === t)
             };
-            queueMicrotask(() => { try { this._cb(list, this); } catch (err) { _runtimeLogger.debug('PerformanceObserver buffered callback failed', err); } });
+            queueMicrotask(() => {
+              try {
+                this._cb(list, this);
+              } catch (err) {
+                _runtimeLogger.debug('PerformanceObserver buffered callback failed', err);
+              }
+            });
           }
         }
       }
@@ -7384,10 +8680,16 @@ function __initVirtualRuntime(rootScope) {
       performance: virtualPerformance,
       PerformanceObserver: VirtualPerformanceObserver,
       monitorEventLoopDelay: () => ({
-        enable() { return true; },
-        disable() { return true; },
+        enable() {
+          return true;
+        },
+        disable() {
+          return true;
+        },
         reset() {},
-        percentile() { return 0; },
+        percentile() {
+          return 0;
+        },
         min: 0,
         max: 0,
         mean: 0,
@@ -7415,7 +8717,10 @@ function __initVirtualRuntime(rootScope) {
         } else if (ch === '"' || ch === "'") {
           quote = ch;
         } else if (/\s/.test(ch)) {
-          if (cur.length > 0) { tokens.push(cur); cur = ''; }
+          if (cur.length > 0) {
+            tokens.push(cur);
+            cur = '';
+          }
         } else {
           cur += ch;
         }
@@ -7440,7 +8745,10 @@ function __initVirtualRuntime(rootScope) {
       } else if (command === 'false') {
         status = 1;
       } else if (command === 'env' || command === 'printenv') {
-        out = Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+        out =
+          Object.entries(env)
+            .map(([k, v]) => `${k}=${v}`)
+            .join('\n') + '\n';
       } else if (command === 'ls') {
         const target = args.find((a) => !a.startsWith('-')) || cwd;
         const abs = VirtualPath.resolve(cwd, target);
@@ -7479,8 +8787,14 @@ function __initVirtualRuntime(rootScope) {
         const appendSubOut = (text) => {
           if (subTruncated || outputTruncated) return;
           const s = String(text);
-          if (out.length + s.length > maxOutputBytes || totalOutputBytes + s.length > maxOutputBytes) {
-            const rem = Math.max(0, Math.min(maxOutputBytes - out.length, maxOutputBytes - totalOutputBytes));
+          if (
+            out.length + s.length > maxOutputBytes ||
+            totalOutputBytes + s.length > maxOutputBytes
+          ) {
+            const rem = Math.max(
+              0,
+              Math.min(maxOutputBytes - out.length, maxOutputBytes - totalOutputBytes)
+            );
             if (rem > 0) {
               const slice = s.slice(0, rem);
               out += slice;
@@ -7497,8 +8811,14 @@ function __initVirtualRuntime(rootScope) {
         const appendSubErr = (text) => {
           if (subTruncated || outputTruncated) return;
           const s = String(text);
-          if (err.length + s.length > maxOutputBytes || totalOutputBytes + s.length > maxOutputBytes) {
-            const rem = Math.max(0, Math.min(maxOutputBytes - err.length, maxOutputBytes - totalOutputBytes));
+          if (
+            err.length + s.length > maxOutputBytes ||
+            totalOutputBytes + s.length > maxOutputBytes
+          ) {
+            const rem = Math.max(
+              0,
+              Math.min(maxOutputBytes - err.length, maxOutputBytes - totalOutputBytes)
+            );
             if (rem > 0) {
               const slice = s.slice(0, rem);
               err += slice;
@@ -7515,12 +8835,29 @@ function __initVirtualRuntime(rootScope) {
         const subConsole = createConsole(appendSubOut, appendSubErr);
         const subProcess = Object.assign(new EventEmitter(), sandboxProcess, {
           env,
-          argv: scriptArgIdx >= 0
-            ? ['node', VirtualPath.resolve(cwd, args[scriptArgIdx]), ...args.slice(scriptArgIdx + 1)]
-            : ['node'],
+          argv:
+            scriptArgIdx >= 0
+              ? [
+                  'node',
+                  VirtualPath.resolve(cwd, args[scriptArgIdx]),
+                  ...args.slice(scriptArgIdx + 1)
+                ]
+              : ['node'],
           cwd: () => cwd,
-          stdout: { write: (s) => { appendSubOut(s); return true; }, isTTY: false },
-          stderr: { write: (s) => { appendSubErr(s); return true; }, isTTY: false },
+          stdout: {
+            write: (s) => {
+              appendSubOut(s);
+              return true;
+            },
+            isTTY: false
+          },
+          stderr: {
+            write: (s) => {
+              appendSubErr(s);
+              return true;
+            },
+            isTTY: false
+          },
           exit: (c = 0) => {
             status = Number(c) || 0;
             throw new ProcessExitSignal(status);
@@ -7538,18 +8875,40 @@ function __initVirtualRuntime(rootScope) {
           if (sourceToRun !== null) {
             const scriptDir = VirtualPath.dirname(scriptFilename);
             const transpiled = transpileTS(sourceToRun, scriptFilename);
-            const subMod = { id: scriptFilename, filename: scriptFilename, loaded: false, exports: {} };
+            const subMod = {
+              id: scriptFilename,
+              filename: scriptFilename,
+              loaded: false,
+              exports: {}
+            };
             const subRequire = (id) => {
-              if (Object.prototype.hasOwnProperty.call(builtinModules, id)) return builtinModules[id];
+              if (Object.prototype.hasOwnProperty.call(builtinModules, id))
+                return builtinModules[id];
               if (injectedPackages.has(id)) return injectedPackages.get(id);
               const resolved = resolveModulePath(id, scriptDir);
               return loadModule(resolved, false);
             };
             const fn = new Function(
-              'exports', 'require', 'module', '__filename', '__dirname', 'Buffer', 'process', 'console',
+              'exports',
+              'require',
+              'module',
+              '__filename',
+              '__dirname',
+              'Buffer',
+              'process',
+              'console',
               transpiled
             );
-            fn(subMod.exports, subRequire, subMod, scriptFilename, scriptDir, VirtualBuffer, subProcess, subConsole);
+            fn(
+              subMod.exports,
+              subRequire,
+              subMod,
+              scriptFilename,
+              scriptDir,
+              VirtualBuffer,
+              subProcess,
+              subConsole
+            );
           }
         } catch (e) {
           if (e && e._isProcessExit) {
@@ -7589,8 +8948,13 @@ function __initVirtualRuntime(rootScope) {
         return outVal;
       },
       spawnSync(command, args = [], opts = {}) {
-        if (!Array.isArray(args)) { opts = args || {}; args = []; }
-        const res = opts.shell ? runShellStringSync([command, ...args].join(' '), opts) : executeSubCommandSync(command, args, opts);
+        if (!Array.isArray(args)) {
+          opts = args || {};
+          args = [];
+        }
+        const res = opts.shell
+          ? runShellStringSync([command, ...args].join(' '), opts)
+          : executeSubCommandSync(command, args, opts);
         const enc = opts && opts.encoding;
         const outVal = enc && enc !== 'buffer' ? res.stdout : VirtualBuffer.from(res.stdout);
         const errVal = enc && enc !== 'buffer' ? res.stderr : VirtualBuffer.from(res.stderr);
@@ -7613,7 +8977,10 @@ function __initVirtualRuntime(rootScope) {
           stderr: new PassThrough(),
           stdin: new PassThrough(),
           killed: false,
-          kill() { this.killed = true; return true; }
+          kill() {
+            this.killed = true;
+            return true;
+          }
         });
         queueMicrotask(() => {
           const res = runShellStringSync(cmd, opts);
@@ -7652,17 +9019,25 @@ function __initVirtualRuntime(rootScope) {
         return vchildProcess.exec([file, ...args].join(' '), opts, cb);
       },
       spawn(command, args = [], opts = {}) {
-        if (!Array.isArray(args)) { opts = args || {}; args = []; }
+        if (!Array.isArray(args)) {
+          opts = args || {};
+          args = [];
+        }
         const child = Object.assign(new EventEmitter(), {
           pid: nextChildPid++,
           stdout: new PassThrough(),
           stderr: new PassThrough(),
           stdin: new PassThrough(),
           killed: false,
-          kill() { this.killed = true; return true; }
+          kill() {
+            this.killed = true;
+            return true;
+          }
         });
         queueMicrotask(() => {
-          const res = opts.shell ? runShellStringSync([command, ...args].join(' '), opts) : executeSubCommandSync(command, args, opts);
+          const res = opts.shell
+            ? runShellStringSync([command, ...args].join(' '), opts)
+            : executeSubCommandSync(command, args, opts);
           if (res.stdout) child.stdout.write(VirtualBuffer.from(res.stdout));
           child.stdout.end();
           if (res.stderr) child.stderr.write(VirtualBuffer.from(res.stderr));
@@ -7673,33 +9048,37 @@ function __initVirtualRuntime(rootScope) {
         return child;
       }
     };
-    vchildProcess.exec[utilPromisify.custom] = (cmd, opts = {}) => new Promise((resolve, reject) => {
-      vchildProcess.exec(cmd, opts, (err, stdout, stderr) => {
-        if (err) {
-          err.stdout = stdout;
-          err.stderr = stderr;
-          reject(err);
-        } else {
-          resolve({ stdout, stderr });
-        }
+    vchildProcess.exec[utilPromisify.custom] = (cmd, opts = {}) =>
+      new Promise((resolve, reject) => {
+        vchildProcess.exec(cmd, opts, (err, stdout, stderr) => {
+          if (err) {
+            err.stdout = stdout;
+            err.stderr = stderr;
+            reject(err);
+          } else {
+            resolve({ stdout, stderr });
+          }
+        });
       });
-    });
-    vchildProcess.execFile[utilPromisify.custom] = (file, args = [], opts = {}) => new Promise((resolve, reject) => {
-      vchildProcess.execFile(file, args, opts, (err, stdout, stderr) => {
-        if (err) {
-          err.stdout = stdout;
-          err.stderr = stderr;
-          reject(err);
-        } else {
-          resolve({ stdout, stderr });
-        }
+    vchildProcess.execFile[utilPromisify.custom] = (file, args = [], opts = {}) =>
+      new Promise((resolve, reject) => {
+        vchildProcess.execFile(file, args, opts, (err, stdout, stderr) => {
+          if (err) {
+            err.stdout = stdout;
+            err.stderr = stderr;
+            reject(err);
+          } else {
+            resolve({ stdout, stderr });
+          }
+        });
       });
-    });
 
     const SqliteDatabase = createSqliteDatabase(vfs, () => sandboxProcess.cwd());
 
     function crc32Hash(str) {
-      return VirtualZlib.crc32( typeof str === 'string' || str instanceof Uint8Array ? str : String(str) );
+      return VirtualZlib.crc32(
+        typeof str === 'string' || str instanceof Uint8Array ? str : String(str)
+      );
     }
 
     const bunHashFn = function hash(val) {
@@ -7788,7 +9167,7 @@ function __initVirtualRuntime(rootScope) {
         return buf.length;
       },
       sleep(ms) {
-        return new Promise(resolve => sandboxSetTimeout(resolve, Number(ms) || 0));
+        return new Promise((resolve) => sandboxSetTimeout(resolve, Number(ms) || 0));
       },
       hash: bunHashFn,
       deepEquals,
@@ -7814,7 +9193,10 @@ function __initVirtualRuntime(rootScope) {
             pass(Object.is(actual, expected), `Expected ${actual} to be ${expected}`);
           },
           toEqual(expected) {
-            pass(deepEquals(actual, expected), `Expected ${JSON.stringify(actual)} to equal ${JSON.stringify(expected)}`);
+            pass(
+              deepEquals(actual, expected),
+              `Expected ${JSON.stringify(actual)} to equal ${JSON.stringify(expected)}`
+            );
           },
           toContain(item) {
             let contains = false;
@@ -7841,7 +9223,10 @@ function __initVirtualRuntime(rootScope) {
             if (expected) {
               const msg = thrownErr && thrownErr.message ? thrownErr.message : String(thrownErr);
               if (typeof expected === 'string') {
-                pass(msg.includes(expected), `Expected error message "${msg}" to contain "${expected}"`);
+                pass(
+                  msg.includes(expected),
+                  `Expected error message "${msg}" to contain "${expected}"`
+                );
               } else if (expected instanceof RegExp) {
                 pass(expected.test(msg), `Expected error message "${msg}" to match ${expected}`);
               }
@@ -7867,12 +9252,19 @@ function __initVirtualRuntime(rootScope) {
           },
           toHaveBeenCalledTimes(n) {
             const calls = (actual && actual.mock && actual.mock.calls) || [];
-            pass(calls.length === n, `Expected mock function to have been called ${n} times, was called ${calls.length}`);
+            pass(
+              calls.length === n,
+              `Expected mock function to have been called ${n} times, was called ${calls.length}`
+            );
           },
           toHaveBeenCalledWith(...args) {
             const calls = (actual && actual.mock && actual.mock.calls) || [];
-            const found = calls.some(callEntry => {
-              const callArgs = Array.isArray(callEntry) ? callEntry : (callEntry && Array.isArray(callEntry.arguments) ? callEntry.arguments : []);
+            const found = calls.some((callEntry) => {
+              const callArgs = Array.isArray(callEntry)
+                ? callEntry
+                : callEntry && Array.isArray(callEntry.arguments)
+                  ? callEntry.arguments
+                  : [];
               return deepEquals(callArgs, args);
             });
             pass(found, `Expected mock to have been called with ${JSON.stringify(args)}`);
@@ -7888,7 +9280,7 @@ function __initVirtualRuntime(rootScope) {
       function mockFn(impl) {
         const calls = [];
         const results = [];
-        const fn = function(...args) {
+        const fn = function (...args) {
           calls.push(args);
           let res;
           try {
@@ -7930,15 +9322,33 @@ function __initVirtualRuntime(rootScope) {
     // shape-compatible; anything that genuinely cannot work in the sandbox
     // throws an explicit, descriptive error rather than silently misbehaving.
     const VirtualTty = {
-      isatty() { return false; },
+      isatty() {
+        return false;
+      },
       ReadStream: class TtyReadStream extends EventEmitter {},
       WriteStream: class TtyWriteStream extends EventEmitter {
-        constructor(fd) { super(); this.fd = fd; this.columns = 80; this.rows = 24; this.isTTY = false; }
-        getColorDepth() { return 1; }
-        hasColors() { return false; }
-        cursorTo() { return true; }
-        clearLine() { return true; }
-        moveCursor() { return true; }
+        constructor(fd) {
+          super();
+          this.fd = fd;
+          this.columns = 80;
+          this.rows = 24;
+          this.isTTY = false;
+        }
+        getColorDepth() {
+          return 1;
+        }
+        hasColors() {
+          return false;
+        }
+        cursorTo() {
+          return true;
+        }
+        clearLine() {
+          return true;
+        }
+        moveCursor() {
+          return true;
+        }
       }
     };
 
@@ -7971,7 +9381,7 @@ function __initVirtualRuntime(rootScope) {
     function makeReadlineInterface(rlOpts) {
       const iface = new EventEmitter();
       let closed = false;
-      let promptStr = (rlOpts && typeof rlOpts.prompt === 'string') ? rlOpts.prompt : '> ';
+      let promptStr = rlOpts && typeof rlOpts.prompt === 'string' ? rlOpts.prompt : '> ';
       iface.terminal = false;
       iface.line = '';
       iface.cursor = 0;
@@ -8056,33 +9466,69 @@ function __initVirtualRuntime(rootScope) {
 
     const VirtualAsyncHooks = {
       AsyncLocalStorage: class AsyncLocalStorage {
-        constructor() { this._store = undefined; }
-        getStore() { return this._store; }
+        constructor() {
+          this._store = undefined;
+        }
+        getStore() {
+          return this._store;
+        }
         run(store, fn, ...args) {
           const prev = this._store;
           this._store = store;
-          try { return fn(...args); } finally { this._store = prev; }
+          try {
+            return fn(...args);
+          } finally {
+            this._store = prev;
+          }
         }
         exit(fn, ...args) {
           const prev = this._store;
           this._store = undefined;
-          try { return fn(...args); } finally { this._store = prev; }
+          try {
+            return fn(...args);
+          } finally {
+            this._store = prev;
+          }
         }
-        enterWith(store) { this._store = store; }
-        disable() { this._store = undefined; }
+        enterWith(store) {
+          this._store = store;
+        }
+        disable() {
+          this._store = undefined;
+        }
       },
       AsyncResource: class AsyncResource {
-        constructor(type) { this.type = type || 'AsyncResource'; }
-        runInAsyncScope(fn, thisArg, ...args) { return fn.apply(thisArg, args); }
-        emitDestroy() { return this; }
-        asyncId() { return 0; }
-        triggerAsyncId() { return 0; }
-        static bind(fn) { return fn; }
+        constructor(type) {
+          this.type = type || 'AsyncResource';
+        }
+        runInAsyncScope(fn, thisArg, ...args) {
+          return fn.apply(thisArg, args);
+        }
+        emitDestroy() {
+          return this;
+        }
+        asyncId() {
+          return 0;
+        }
+        triggerAsyncId() {
+          return 0;
+        }
+        static bind(fn) {
+          return fn;
+        }
       },
-      createHook() { return { enable() {}, disable() {} }; },
-      executionAsyncId() { return 0; },
-      triggerAsyncId() { return 0; },
-      executionAsyncResource() { return null; }
+      createHook() {
+        return { enable() {}, disable() {} };
+      },
+      executionAsyncId() {
+        return 0;
+      },
+      triggerAsyncId() {
+        return 0;
+      },
+      executionAsyncResource() {
+        return null;
+      }
     };
 
     const VirtualWorkerThreads = {
@@ -8092,62 +9538,133 @@ function __initVirtualRuntime(rootScope) {
       workerData: null,
       resourceLimits: {},
       SHARE_ENV: Symbol('nodejs.worker_threads.SHARE_ENV'),
-      receiveMessageOnPort() { return undefined; },
+      receiveMessageOnPort() {
+        return undefined;
+      },
       Worker: class Worker extends EventEmitter {
         constructor(filename) {
           super();
           this.threadId = -1;
           this.filename = filename;
-          queueMicrotask(() => this.emit('error', new Error('worker_threads.Worker is not supported in the virtual runtime.')));
+          queueMicrotask(() =>
+            this.emit(
+              'error',
+              new Error('worker_threads.Worker is not supported in the virtual runtime.')
+            )
+          );
         }
         postMessage() {}
-        terminate() { return Promise.resolve(0); }
-        ref() { return this; }
-        unref() { return this; }
+        terminate() {
+          return Promise.resolve(0);
+        }
+        ref() {
+          return this;
+        }
+        unref() {
+          return this;
+        }
       },
       MessageChannel: class MessageChannel {},
       MessagePort: class MessagePort extends EventEmitter {}
     };
 
     const VirtualV8 = {
-      serialize(value) { return VirtualBuffer.from(JSON.stringify(value === undefined ? null : value), 'utf8'); },
-      deserialize(buf) { try { return JSON.parse(String(buf)); } catch (_) { return undefined; } },
+      serialize(value) {
+        return VirtualBuffer.from(JSON.stringify(value === undefined ? null : value), 'utf8');
+      },
+      deserialize(buf) {
+        try {
+          return JSON.parse(String(buf));
+        } catch (_) {
+          return undefined;
+        }
+      },
       getHeapStatistics() {
         return {
-          total_heap_size: 0, total_heap_size_executable: 0, total_physical_size: 0,
-          total_available_size: 0, used_heap_size: 0, heap_size_limit: 0,
-          malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0,
-          number_of_native_contexts: 1, number_of_detached_contexts: 0
+          total_heap_size: 0,
+          total_heap_size_executable: 0,
+          total_physical_size: 0,
+          total_available_size: 0,
+          used_heap_size: 0,
+          heap_size_limit: 0,
+          malloced_memory: 0,
+          peak_malloced_memory: 0,
+          does_zap_garbage: 0,
+          number_of_native_contexts: 1,
+          number_of_detached_contexts: 0
         };
       },
-      getHeapSpaceStatistics() { return []; },
+      getHeapSpaceStatistics() {
+        return [];
+      },
       setFlagsFromString() {},
-      cachedDataVersionTag() { return 0; },
+      cachedDataVersionTag() {
+        return 0;
+      },
       Serializer: class Serializer {
-        constructor() { this._value = undefined; }
+        constructor() {
+          this._value = undefined;
+        }
         writeHeader() {}
-        writeValue(value) { this._value = value; }
-        releaseBuffer() { return VirtualBuffer.from(JSON.stringify(this._value === undefined ? null : this._value), 'utf8'); }
+        writeValue(value) {
+          this._value = value;
+        }
+        releaseBuffer() {
+          return VirtualBuffer.from(
+            JSON.stringify(this._value === undefined ? null : this._value),
+            'utf8'
+          );
+        }
       },
       Deserializer: class Deserializer {
-        constructor(buffer) { this._buffer = buffer; }
-        readHeader() { return true; }
-        readValue() { try { return JSON.parse(String(this._buffer)); } catch (_) { return undefined; } }
+        constructor(buffer) {
+          this._buffer = buffer;
+        }
+        readHeader() {
+          return true;
+        }
+        readValue() {
+          try {
+            return JSON.parse(String(this._buffer));
+          } catch (_) {
+            return undefined;
+          }
+        }
       }
     };
 
     const VirtualVm = {
-      createContext(sandbox) { return sandbox && typeof sandbox === 'object' ? sandbox : {}; },
-      isContext() { return false; },
-      createScript() { throw new Error('vm code compilation is not supported in the virtual runtime.'); },
-      runInContext() { throw new Error('vm.runInContext is not supported in the virtual runtime.'); },
-      runInNewContext() { throw new Error('vm.runInNewContext is not supported in the virtual runtime.'); },
-      runInThisContext() { throw new Error('vm.runInThisContext is not supported in the virtual runtime.'); },
-      compileFunction() { throw new Error('vm.compileFunction is not supported in the virtual runtime.'); },
+      createContext(sandbox) {
+        return sandbox && typeof sandbox === 'object' ? sandbox : {};
+      },
+      isContext() {
+        return false;
+      },
+      createScript() {
+        throw new Error('vm code compilation is not supported in the virtual runtime.');
+      },
+      runInContext() {
+        throw new Error('vm.runInContext is not supported in the virtual runtime.');
+      },
+      runInNewContext() {
+        throw new Error('vm.runInNewContext is not supported in the virtual runtime.');
+      },
+      runInThisContext() {
+        throw new Error('vm.runInThisContext is not supported in the virtual runtime.');
+      },
+      compileFunction() {
+        throw new Error('vm.compileFunction is not supported in the virtual runtime.');
+      },
       Script: class Script {
-        runInThisContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
-        runInContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
-        runInNewContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
+        runInThisContext() {
+          throw new Error('vm.Script is not supported in the virtual runtime.');
+        }
+        runInContext() {
+          throw new Error('vm.Script is not supported in the virtual runtime.');
+        }
+        runInNewContext() {
+          throw new Error('vm.Script is not supported in the virtual runtime.');
+        }
       }
     };
 
@@ -8163,7 +9680,9 @@ function __initVirtualRuntime(rootScope) {
         d.dispose = () => d;
         return d;
       },
-      createDomain() { return VirtualDomain.create(); }
+      createDomain() {
+        return VirtualDomain.create();
+      }
     };
 
     const VirtualDiagnosticsChannel = {
@@ -8174,8 +9693,12 @@ function __initVirtualRuntime(rootScope) {
           const ch = new EventEmitter();
           ch.name = key;
           ch.hasSubscribers = false;
-          ch.subscribe = () => { ch.hasSubscribers = true; };
-          ch.unsubscribe = () => { ch.hasSubscribers = false; };
+          ch.subscribe = () => {
+            ch.hasSubscribers = true;
+          };
+          ch.unsubscribe = () => {
+            ch.hasSubscribers = false;
+          };
           VirtualDiagnosticsChannel._channels.set(key, ch);
         }
         return VirtualDiagnosticsChannel._channels.get(key);
@@ -8185,20 +9708,28 @@ function __initVirtualRuntime(rootScope) {
         ch.subscribe();
         if (typeof cb === 'function') ch.on('message', cb);
       },
-      unsubscribe(name) { VirtualDiagnosticsChannel.channel(name).unsubscribe(); },
+      unsubscribe(name) {
+        VirtualDiagnosticsChannel.channel(name).unsubscribe();
+      },
       Channel: class Channel extends EventEmitter {}
     };
 
-    const notSupported = (what) => () => { throw new Error(what + ' is not supported in the virtual runtime.'); };
+    const notSupported = (what) => () => {
+      throw new Error(what + ' is not supported in the virtual runtime.');
+    };
     const VirtualTls = {
       DEFAULT_MIN_VERSION: 'TLSv1.2',
       DEFAULT_MAX_VERSION: 'TLSv1.3',
       rootCertificates: [],
-      createSecureContext() { return { context: {} }; },
+      createSecureContext() {
+        return { context: {} };
+      },
       SecureContext: class SecureContext {},
       TLSSocket: class TLSSocket extends EventEmitter {},
       Server: class TLSServer extends EventEmitter {},
-      checkServerIdentity() { return undefined; },
+      checkServerIdentity() {
+        return undefined;
+      },
       connect: notSupported('tls.connect'),
       createServer: notSupported('tls.createServer')
     };
@@ -8206,8 +9737,18 @@ function __initVirtualRuntime(rootScope) {
       createSocket(type) {
         const sock = new EventEmitter();
         sock.type = type || 'udp4';
-        sock.bind = (...args) => { const cb = args[args.length - 1]; if (typeof cb === 'function') queueMicrotask(cb); return sock; };
-        sock.close = (cb) => { queueMicrotask(() => { sock.emit('close'); if (typeof cb === 'function') cb(); }); return sock; };
+        sock.bind = (...args) => {
+          const cb = args[args.length - 1];
+          if (typeof cb === 'function') queueMicrotask(cb);
+          return sock;
+        };
+        sock.close = (cb) => {
+          queueMicrotask(() => {
+            sock.emit('close');
+            if (typeof cb === 'function') cb();
+          });
+          return sock;
+        };
         sock.send = notSupported('dgram.send');
         sock.address = () => ({ address: '0.0.0.0', family: 'IPv4', port: 0 });
         sock.setBroadcast = () => sock;
@@ -8239,7 +9780,11 @@ function __initVirtualRuntime(rootScope) {
       open: () => null,
       close: () => {},
       url: () => '',
-      Session: class Session { connect() {} disconnect() {} post() {} }
+      Session: class Session {
+        connect() {}
+        disconnect() {}
+        post() {}
+      }
     };
     const VirtualTraceEvents = {
       createTracing: () => ({ enable() {}, disable() {} }),
@@ -8263,10 +9808,15 @@ function __initVirtualRuntime(rootScope) {
           stream.on('error', reject);
         });
       }
-      const bufs = chunks.map((c) => (typeof c === 'string' ? VirtualBuffer.from(c) : VirtualBuffer.from(c)));
+      const bufs = chunks.map((c) =>
+        typeof c === 'string' ? VirtualBuffer.from(c) : VirtualBuffer.from(c)
+      );
       const buf = VirtualBuffer.concat(bufs);
       if (kind === 'buffer') return buf;
-      if (kind === 'arrayBuffer') return buf.buffer ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : new ArrayBuffer(0);
+      if (kind === 'arrayBuffer')
+        return buf.buffer
+          ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+          : new ArrayBuffer(0);
       if (kind === 'text') return buf.toString('utf8');
       if (kind === 'json') return JSON.parse(buf.toString('utf8'));
       return buf;
@@ -8375,7 +9925,9 @@ function __initVirtualRuntime(rootScope) {
     const VirtualModule = {
       builtinModules: Object.keys(builtinModules),
       Module: class Module {},
-      isBuiltin(name) { return Object.prototype.hasOwnProperty.call(builtinModules, String(name)); },
+      isBuiltin(name) {
+        return Object.prototype.hasOwnProperty.call(builtinModules, String(name));
+      },
       createRequire(from) {
         const base = typeof from === 'string' ? from : '/workspace';
         const dir = /\.(?:js|mjs|cjs|ts|json)$/.test(base) ? VirtualPath.dirname(base) : base;
@@ -8415,7 +9967,9 @@ function __initVirtualRuntime(rootScope) {
                 entryRel = rootExp.require || rootExp.import || rootExp.default || rootExp.node;
               }
             }
-            if (!entryRel) entryRel = pkg.main || pkg.module || (typeof pkg.browser === 'string' ? pkg.browser : null);
+            if (!entryRel)
+              entryRel =
+                pkg.main || pkg.module || (typeof pkg.browser === 'string' ? pkg.browser : null);
             if (entryRel) {
               const resolvedEntry = resolveFileOrDirCandidates(VirtualPath.resolve(base, entryRel));
               if (resolvedEntry) return resolvedEntry;
@@ -8459,7 +10013,9 @@ function __initVirtualRuntime(rootScope) {
         // Bare module specifier: walk up node_modules directories
         const parts = request.split('/');
         const pkgName = request.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-        const subpath = request.startsWith('@') ? parts.slice(2).join('/') : parts.slice(1).join('/');
+        const subpath = request.startsWith('@')
+          ? parts.slice(2).join('/')
+          : parts.slice(1).join('/');
 
         let curr = VirtualPath.resolve('/workspace', fromDir || '/workspace');
         const searchDirs = [];
@@ -8484,11 +10040,14 @@ function __initVirtualRuntime(rootScope) {
                 const expKey = `./${subpath}`;
                 if (pkg.exports && pkg.exports[expKey]) {
                   const subExp = pkg.exports[expKey];
-                  const targetRel = typeof subExp === 'string'
-                    ? subExp
-                    : (subExp.require || subExp.import || subExp.default);
+                  const targetRel =
+                    typeof subExp === 'string'
+                      ? subExp
+                      : subExp.require || subExp.import || subExp.default;
                   if (targetRel) {
-                    const found = resolveFileOrDirCandidates(VirtualPath.resolve(pkgRoot, targetRel));
+                    const found = resolveFileOrDirCandidates(
+                      VirtualPath.resolve(pkgRoot, targetRel)
+                    );
                     if (found) return found;
                   }
                 }
@@ -8512,7 +10071,8 @@ function __initVirtualRuntime(rootScope) {
 
     // Global fallback `test` / `it` / `describe` for custom user test scripts
     const globalTest = (name, optsOrFn, maybeFn) => nodeTestFn(name, optsOrFn, maybeFn);
-    const globalDescribe = (suiteName, optsOrFn, maybeFn) => nodeDescribeFn(suiteName, optsOrFn, maybeFn);
+    const globalDescribe = (suiteName, optsOrFn, maybeFn) =>
+      nodeDescribeFn(suiteName, optsOrFn, maybeFn);
 
     const virtualFetch = async (urlOrReq, init = {}) => {
       let urlStr;
@@ -8521,11 +10081,14 @@ function __initVirtualRuntime(rootScope) {
         urlStr = urlOrReq;
       } else if (urlOrReq && urlOrReq.url) {
         urlStr = urlOrReq.url;
-        finalInit = Object.assign({
-          method: urlOrReq.method,
-          headers: urlOrReq.headers,
-          body: urlOrReq.body
-        }, init);
+        finalInit = Object.assign(
+          {
+            method: urlOrReq.method,
+            headers: urlOrReq.headers,
+            body: urlOrReq.body
+          },
+          init
+        );
       } else {
         urlStr = String(urlOrReq);
       }
@@ -8533,7 +10096,10 @@ function __initVirtualRuntime(rootScope) {
       let parsedLocal = null;
       try {
         const parsed = new URL(urlStr);
-        const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '0.0.0.0';
+        const isLocal =
+          parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname === '0.0.0.0';
         if (isLocal) parsedLocal = parsed;
       } catch (err) {
         _runtimeLogger.debug('virtualFetch local URL parse skipped', err);
@@ -8541,9 +10107,18 @@ function __initVirtualRuntime(rootScope) {
 
       if (parsedLocal && activePortTable) {
         let dispatchInit = finalInit;
-        if (!dispatchInit._fromPort && resourceTracker && resourceTracker.pid && typeof activePortTable.listServers === 'function') {
-          const targetPort = Number(parsedLocal.port || (parsedLocal.protocol === 'https:' ? 443 : 80));
-          const owned = activePortTable.listServers().find((s) => s && s.pid === resourceTracker.pid && Number(s.port) !== targetPort);
+        if (
+          !dispatchInit._fromPort &&
+          resourceTracker &&
+          resourceTracker.pid &&
+          typeof activePortTable.listServers === 'function'
+        ) {
+          const targetPort = Number(
+            parsedLocal.port || (parsedLocal.protocol === 'https:' ? 443 : 80)
+          );
+          const owned = activePortTable
+            .listServers()
+            .find((s) => s && s.pid === resourceTracker.pid && Number(s.port) !== targetPort);
           if (owned) {
             dispatchInit = Object.assign({}, finalInit, { _fromPort: owned.port });
           }
@@ -8693,21 +10268,23 @@ function __initVirtualRuntime(rootScope) {
 
       if (execResult && typeof execResult.then === 'function') {
         resourceTracker.pendingTests.add(execResult);
-        return execResult.then(() => {
-          resourceTracker.pendingTests.delete(execResult);
-          mod.loaded = true;
-          return mod.exports;
-        }).catch((err) => {
-          resourceTracker.pendingTests.delete(execResult);
-          throw err;
-        });
+        return execResult
+          .then(() => {
+            resourceTracker.pendingTests.delete(execResult);
+            mod.loaded = true;
+            return mod.exports;
+          })
+          .catch((err) => {
+            resourceTracker.pendingTests.delete(execResult);
+            throw err;
+          });
       }
 
       mod.loaded = true;
       return mod.exports;
     }
 
-    const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     let __fnSeq = 0;
     function compileFunction(argNames, body) {
       try {
@@ -8729,7 +10306,7 @@ function __initVirtualRuntime(rootScope) {
           typeof URL.createObjectURL === 'function'
         ) {
           const globalObj = typeof self !== 'undefined' ? self : globalThis;
-          const fnKey = '__cl_fn_' + (++__fnSeq) + '_' + Math.random().toString(36).slice(2);
+          const fnKey = '__cl_fn_' + ++__fnSeq + '_' + Math.random().toString(36).slice(2);
           const scriptSrc = `self[${JSON.stringify(fnKey)}] = function(${argNames.join(', ')}) {\n${body}\n};`;
           const blob = new Blob([scriptSrc], { type: 'application/javascript' });
           const blobUrl = URL.createObjectURL(blob);
@@ -8843,7 +10420,12 @@ function __initVirtualRuntime(rootScope) {
           prefix = lines.slice(0, -1).join('\n') + '\n';
           candidate = (lines[lines.length - 1] || '').trim();
         }
-        if (candidate && !/^\s*(const|let|var|function|class|if|for|while|switch|try|return|throw)\b/.test(candidate)) {
+        if (
+          candidate &&
+          !/^\s*(const|let|var|function|class|if|for|while|switch|try|return|throw)\b/.test(
+            candidate
+          )
+        ) {
           const testBody = prefix + `return (${candidate.replace(/;+\s*$/, '')});`;
           try {
             compileFunction([], testBody);
@@ -8903,10 +10485,14 @@ function __initVirtualRuntime(rootScope) {
           emitStdout(formatConsoleArg(replValue) + '\n');
         }
       } else {
-        const resolvedRelEntry = entry.startsWith('/') ? entry : VirtualPath.resolve(currentCwd, entry);
+        const resolvedRelEntry = entry.startsWith('/')
+          ? entry
+          : VirtualPath.resolve(currentCwd, entry);
         let entryAbs = vfs.existsSync(resolvedRelEntry)
           ? resolvedRelEntry
-          : (vfs.existsSync(entry) ? entry : `/workspace/${entry.replace(/^\/+/, '')}`);
+          : vfs.existsSync(entry)
+            ? entry
+            : `/workspace/${entry.replace(/^\/+/, '')}`;
         if (!vfs.existsSync(entryAbs)) {
           const alt = `/workspace/src/${entry.replace(/^\/+/, '')}`;
           if (vfs.existsSync(alt)) entryAbs = alt;
@@ -8939,7 +10525,8 @@ function __initVirtualRuntime(rootScope) {
           const compileRes = await cppCompiler({
             entry: entryAbs,
             vfs,
-            files: typeof vfs.toSnapshot === 'function' ? vfs.toSnapshot('/workspace') : (files || {}),
+            files:
+              typeof vfs.toSnapshot === 'function' ? vfs.toSnapshot('/workspace') : files || {},
             args: argv || [entryAbs],
             env: Object.assign({}, sandboxProcess.env, options.env || {}),
             stdin: options.stdin || '',
@@ -8976,7 +10563,8 @@ function __initVirtualRuntime(rootScope) {
           const pyRes = await pyCompiler({
             entry: entryAbs,
             vfs,
-            files: typeof vfs.toSnapshot === 'function' ? vfs.toSnapshot('/workspace') : (files || {}),
+            files:
+              typeof vfs.toSnapshot === 'function' ? vfs.toSnapshot('/workspace') : files || {},
             args: argv || [entryAbs],
             env: Object.assign({}, sandboxProcess.env, options.env || {}),
             stdin: options.stdin || '',
@@ -8986,8 +10574,12 @@ function __initVirtualRuntime(rootScope) {
             onStderr: emitStderr
           });
           if (pyRes) {
-            exitCode = typeof pyRes.exitCode === 'number' ? pyRes.exitCode : (pyRes.ok ? 0 : 1);
-            if (testResults.length === pyTestResultsBefore && pyRes.testResults && Array.isArray(pyRes.testResults)) {
+            exitCode = typeof pyRes.exitCode === 'number' ? pyRes.exitCode : pyRes.ok ? 0 : 1;
+            if (
+              testResults.length === pyTestResultsBefore &&
+              pyRes.testResults &&
+              Array.isArray(pyRes.testResults)
+            ) {
               for (const tr of pyRes.testResults) {
                 testResults.push(tr);
               }
@@ -8998,9 +10590,20 @@ function __initVirtualRuntime(rootScope) {
           // Check if the file in VFS starts with WASM magic bytes (\0asm)
           let rawBuf = null;
           if (vfs.existsSync(entryAbs)) {
-            try { rawBuf = vfs.readFileSync(entryAbs); } catch (err) { _runtimeLogger.debug('Failed to probe binary header', err); }
+            try {
+              rawBuf = vfs.readFileSync(entryAbs);
+            } catch (err) {
+              _runtimeLogger.debug('Failed to probe binary header', err);
+            }
           }
-          if (rawBuf && rawBuf.length >= 4 && rawBuf[0] === 0x00 && rawBuf[1] === 0x61 && rawBuf[2] === 0x73 && rawBuf[3] === 0x6d) {
+          if (
+            rawBuf &&
+            rawBuf.length >= 4 &&
+            rawBuf[0] === 0x00 &&
+            rawBuf[1] === 0x61 &&
+            rawBuf[2] === 0x73 &&
+            rawBuf[3] === 0x6d
+          ) {
             const wasiRes = await executeWasiModule(rawBuf, {
               vfs,
               args: argv || [entryAbs],
@@ -9071,11 +10674,19 @@ function __initVirtualRuntime(rootScope) {
       }
     } finally {
       if (signal && signalListener) {
-        try { signal.removeEventListener('abort', signalListener); } catch (err) { _runtimeLogger.debug('executeInVirtualRuntime removeEventListener failed', err); }
+        try {
+          signal.removeEventListener('abort', signalListener);
+        } catch (err) {
+          _runtimeLogger.debug('executeInVirtualRuntime removeEventListener failed', err);
+        }
       }
       if (!hasExited) {
         hasExited = true;
-        try { sandboxProcess.emit('exit', exitCode); } catch (err) { _runtimeLogger.debug('executeInVirtualRuntime exit listener failed', err); }
+        try {
+          sandboxProcess.emit('exit', exitCode);
+        } catch (err) {
+          _runtimeLogger.debug('executeInVirtualRuntime exit listener failed', err);
+        }
       }
       if (typeof vfs._setActiveStdin === 'function') {
         vfs._setActiveStdin('');
@@ -9097,13 +10708,28 @@ function __initVirtualRuntime(rootScope) {
         vhttp.closeAllServers();
         vnet.closeAllServers();
         for (const srv of Array.from(activeBunServers)) {
-          try { srv.stop(); } catch (err) { _runtimeLogger.debug('executeInVirtualRuntime bun server stop failed', err); }
+          try {
+            srv.stop();
+          } catch (err) {
+            _runtimeLogger.debug('executeInVirtualRuntime bun server stop failed', err);
+          }
         }
         activeBunServers.clear();
-        if (initialOpenFds && typeof vfs._listOpenFds === 'function' && typeof vfs.closeSync === 'function') {
+        if (
+          initialOpenFds &&
+          typeof vfs._listOpenFds === 'function' &&
+          typeof vfs.closeSync === 'function'
+        ) {
           for (const fd of vfs._listOpenFds()) {
             if (!initialOpenFds.has(fd)) {
-              try { vfs.closeSync(fd); } catch (err) { _runtimeLogger.debug('executeInVirtualRuntime closeSync leak cleanup failed', { fd, err }); }
+              try {
+                vfs.closeSync(fd);
+              } catch (err) {
+                _runtimeLogger.debug('executeInVirtualRuntime closeSync leak cleanup failed', {
+                  fd,
+                  err
+                });
+              }
             }
           }
         }
@@ -9121,7 +10747,8 @@ function __initVirtualRuntime(rootScope) {
       const modifiedFiles = {};
       const deletedFiles = [];
       const createdDirs = [];
-      const isNodeModulesPath = (p) => p === '/workspace/node_modules' || p.startsWith('/workspace/node_modules/');
+      const isNodeModulesPath = (p) =>
+        p === '/workspace/node_modules' || p.startsWith('/workspace/node_modules/');
       const bytesEqual = (a, b) => {
         if (!a || !b || a.byteLength !== b.byteLength) return false;
         for (let i = 0; i < a.byteLength; i++) {
@@ -9295,7 +10922,11 @@ function __initVirtualRuntime(rootScope) {
         if (!p || !vfs || typeof vfs.writeFileSync !== 'function') return;
         try {
           const dir = VirtualPath.dirname(p);
-          if (typeof vfs.existsSync === 'function' && !vfs.existsSync(dir) && typeof vfs.mkdirSync === 'function') {
+          if (
+            typeof vfs.existsSync === 'function' &&
+            !vfs.existsSync(dir) &&
+            typeof vfs.mkdirSync === 'function'
+          ) {
             vfs.mkdirSync(dir, { recursive: true });
           }
           const payload = JSON.stringify({
@@ -9314,7 +10945,9 @@ function __initVirtualRuntime(rootScope) {
         if (!stmt) return { changes: 0, lastInsertRowid: 0 };
 
         if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(stmt)) {
-          const match = stmt.match(/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s*\(([\s\S]*)\)/i);
+          const match = stmt.match(
+            /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s*\(([\s\S]*)\)/i
+          );
           if (match) {
             const tableName = match[1];
             const colDefs = splitCsvRespectingQuotes(match[2]);
@@ -9345,13 +10978,21 @@ function __initVirtualRuntime(rootScope) {
         }
 
         if (/^CREATE\s+(?:UNIQUE\s+)?INDEX/i.test(stmt)) {
-          const match = stmt.match(/^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+ON\s+([a-zA-Z0-9_]+)\s*\(([^)]+)\)/i);
+          const match = stmt.match(
+            /^CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s+ON\s+([a-zA-Z0-9_]+)\s*\(([^)]+)\)/i
+          );
           if (match) {
             const unique = Boolean(match[1]);
             const idxName = match[2];
             const tblName = match[3];
             const cols = match[4].split(',').map((s) => s.trim().split(/\s+/)[0]);
-            this.indexes.set(idxName, { name: idxName, table: tblName, columns: cols, unique, sql: stmt });
+            this.indexes.set(idxName, {
+              name: idxName,
+              table: tblName,
+              columns: cols,
+              unique,
+              sql: stmt
+            });
             this._persistToVfs();
           }
           return { changes: 0, lastInsertRowid: 0 };
@@ -9367,7 +11008,9 @@ function __initVirtualRuntime(rootScope) {
         }
 
         if (/^ALTER\s+TABLE/i.test(stmt)) {
-          const match = stmt.match(/^ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?([a-zA-Z0-9_]+)\s*(.*)$/i);
+          const match = stmt.match(
+            /^ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+(?:COLUMN\s+)?([a-zA-Z0-9_]+)\s*(.*)$/i
+          );
           if (match) {
             const table = this.tables.get(match[1]);
             if (table) {
@@ -9385,7 +11028,9 @@ function __initVirtualRuntime(rootScope) {
         }
 
         if (/^INSERT\s+(?:OR\s+(?:REPLACE|IGNORE)\s+)?INTO/i.test(stmt)) {
-          const match = stmt.match(/^INSERT\s+(?:OR\s+(REPLACE|IGNORE)\s+)?INTO\s+([a-zA-Z0-9_]+)(?:\s*\(([^)]+)\))?\s*VALUES\s*([\s\S]*)$/i);
+          const match = stmt.match(
+            /^INSERT\s+(?:OR\s+(REPLACE|IGNORE)\s+)?INTO\s+([a-zA-Z0-9_]+)(?:\s*\(([^)]+)\))?\s*VALUES\s*([\s\S]*)$/i
+          );
           if (match) {
             const conflictMode = (match[1] || '').toUpperCase();
             const tableName = match[2];
@@ -9396,13 +11041,15 @@ function __initVirtualRuntime(rootScope) {
             const pList = Array.isArray(params) ? [...params] : [params];
             let insertedCount = 0;
 
-            for (const tupleStr of (tuples.length > 0 ? tuples : [match[4].replace(/^\(|\)$/g, '')])) {
+            for (const tupleStr of tuples.length > 0
+              ? tuples
+              : [match[4].replace(/^\(|\)$/g, '')]) {
               const valExprs = splitCsvRespectingQuotes(tupleStr);
               const colNames = explicitCols
                 ? explicitCols
-                : (valExprs.length === table.columns.length
+                : valExprs.length === table.columns.length
                   ? table.columns.map((c) => c.name)
-                  : table.columns.filter((c) => !c.isPk).map((c) => c.name));
+                  : table.columns.filter((c) => !c.isPk).map((c) => c.name);
               const row = {};
               const pkCol = table.columns.find((c) => c.isPk);
 
@@ -9429,7 +11076,9 @@ function __initVirtualRuntime(rootScope) {
                 } else if (typeof row[pkCol.name] === 'number' && row[pkCol.name] > table.autoInc) {
                   table.autoInc = row[pkCol.name];
                 }
-                const existingIdx = table.rows.findIndex((r) => String(r[pkCol.name]) === String(row[pkCol.name]));
+                const existingIdx = table.rows.findIndex(
+                  (r) => String(r[pkCol.name]) === String(row[pkCol.name])
+                );
                 if (existingIdx !== -1) {
                   if (conflictMode === 'IGNORE') continue;
                   if (conflictMode === 'REPLACE') {
@@ -9469,7 +11118,9 @@ function __initVirtualRuntime(rootScope) {
         }
 
         if (/^UPDATE\s+/i.test(stmt)) {
-          const match = stmt.match(/^UPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+([\s\S]*?)(?:\s+WHERE\s+([\s\S]*))?$/i);
+          const match = stmt.match(
+            /^UPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+([\s\S]*?)(?:\s+WHERE\s+([\s\S]*))?$/i
+          );
           if (match) {
             const table = this.tables.get(match[1]);
             if (!table) throw new Error(`no such table: ${match[1]}`);
@@ -9484,11 +11135,14 @@ function __initVirtualRuntime(rootScope) {
                 const eqIdx = sp.indexOf('=');
                 const col = sp.slice(0, eqIdx).trim();
                 const valExpr = sp.slice(eqIdx + 1).trim();
-                const val = valExpr === '?'
-                  ? rowParams.shift()
-                  : (/^['"][\s\S]*['"]$/.test(valExpr)
-                    ? valExpr.slice(1, -1)
-                    : (!isNaN(Number(valExpr)) ? Number(valExpr) : valExpr));
+                const val =
+                  valExpr === '?'
+                    ? rowParams.shift()
+                    : /^['"][\s\S]*['"]$/.test(valExpr)
+                      ? valExpr.slice(1, -1)
+                      : !isNaN(Number(valExpr))
+                        ? Number(valExpr)
+                        : valExpr;
                 setUpdates.push([col, val]);
               }
               if (!whereClause || this._matchWhere(row, whereClause, rowParams)) {
@@ -9523,7 +11177,15 @@ function __initVirtualRuntime(rootScope) {
             let pat = likeMatch[2].trim();
             if (pat === '?') pat = String(pList.shift() || '');
             else if (/^['"].*['"]$/.test(pat)) pat = pat.slice(1, -1);
-            const re = new RegExp('^' + pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.') + '$', 'i');
+            const re = new RegExp(
+              '^' +
+                pat
+                  .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                  .replace(/%/g, '.*')
+                  .replace(/_/g, '.') +
+                '$',
+              'i'
+            );
             if (!re.test(String(row[col] ?? ''))) return false;
             continue;
           }
@@ -9683,7 +11345,9 @@ function __initVirtualRuntime(rootScope) {
           const factor = Math.pow(10, decimals);
           return Number.isFinite(innerVal) ? Math.round(innerVal * factor) / factor : null;
         }
-        const arithMatch = trimmed.match(/^((?:AVG|SUM|COUNT|MIN|MAX)\s*\([^)]+\))\s*([/*+-])\s*([0-9.]+)$/i);
+        const arithMatch = trimmed.match(
+          /^((?:AVG|SUM|COUNT|MIN|MAX)\s*\([^)]+\))\s*([/*+-])\s*([0-9.]+)$/i
+        );
         if (arithMatch) {
           const base = Number(this._evalSelectExpr(arithMatch[1], rows, fallbackRow));
           const rhs = Number(arithMatch[3]);
@@ -9711,18 +11375,37 @@ function __initVirtualRuntime(rootScope) {
 
         if (/^EXPLAIN\s+QUERY\s+PLAN\s+/i.test(s)) {
           const inner = s.replace(/^EXPLAIN\s+QUERY\s+PLAN\s+/i, '').trim();
-          const m = inner.match(/^SELECT\s+[\s\S]*?\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP|\s+ORDER|\s+LIMIT|$)/i);
+          const m = inner.match(
+            /^SELECT\s+[\s\S]*?\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP|\s+ORDER|\s+LIMIT|$)/i
+          );
           if (m) {
             const tblName = m[1];
             const whereRaw = (m[2] || '').replace(/'[^']*'|"[^"]*"/g, '');
             const table = this.tables.get(tblName);
             const pkCol = table && table.columns.find((c) => c.isPk);
             if (pkCol && new RegExp(`\\b${pkCol.name}\\b`, 'i').test(whereRaw)) {
-              return [{ id: 0, parent: 0, notused: 0, detail: `SEARCH ${tblName} USING INTEGER PRIMARY KEY (rowid=?)` }];
+              return [
+                {
+                  id: 0,
+                  parent: 0,
+                  notused: 0,
+                  detail: `SEARCH ${tblName} USING INTEGER PRIMARY KEY (rowid=?)`
+                }
+              ];
             }
             for (const idx of this.indexes.values()) {
-              if (idx.table === tblName && idx.columns.some((c) => new RegExp(`\\b${c}\\b`, 'i').test(whereRaw))) {
-                return [{ id: 0, parent: 0, notused: 0, detail: `SEARCH ${tblName} USING INDEX ${idx.name} (${idx.columns.join(',')}=?)` }];
+              if (
+                idx.table === tblName &&
+                idx.columns.some((c) => new RegExp(`\\b${c}\\b`, 'i').test(whereRaw))
+              ) {
+                return [
+                  {
+                    id: 0,
+                    parent: 0,
+                    notused: 0,
+                    detail: `SEARCH ${tblName} USING INDEX ${idx.name} (${idx.columns.join(',')}=?)`
+                  }
+                ];
               }
             }
             return [{ id: 0, parent: 0, notused: 0, detail: `SCAN ${tblName}` }];
@@ -9768,7 +11451,9 @@ function __initVirtualRuntime(rootScope) {
           return [];
         }
 
-        const match = s.match(/^SELECT\s+(?:DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i);
+        const match = s.match(
+          /^SELECT\s+(?:DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i
+        );
         if (!match) {
           const noFromMatch = s.match(/^SELECT\s+([\s\S]+)$/i);
           if (noFromMatch) {
@@ -9811,7 +11496,8 @@ function __initVirtualRuntime(rootScope) {
 
         let workingRows = table.rows.map((r) => qualifyRow(r, tableName, tableAlias));
         if (joinsRaw) {
-          const joinRe = /(?:(INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!ON\b)([a-zA-Z0-9_]+))?\s+ON\s+([a-zA-Z0-9_.]+)\s*=\s*([a-zA-Z0-9_.]+)/gi;
+          const joinRe =
+            /(?:(INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!ON\b)([a-zA-Z0-9_]+))?\s+ON\s+([a-zA-Z0-9_.]+)\s*=\s*([a-zA-Z0-9_.]+)/gi;
           let jm;
           while ((jm = joinRe.exec(joinsRaw)) !== null) {
             const isLeft = Boolean(jm[1] && /^LEFT/i.test(jm[1]));
@@ -9830,8 +11516,12 @@ function __initVirtualRuntime(rootScope) {
               for (const jr of joinTbl.rows) {
                 const qJr = qualifyRow(jr, joinTblName, joinAlias);
                 const merged = Object.assign({}, baseRow, qJr);
-                const lv = Object.prototype.hasOwnProperty.call(baseRow, leftKey) ? baseRow[leftKey] : qJr[leftKey];
-                const rv = Object.prototype.hasOwnProperty.call(qJr, rightKey) ? qJr[rightKey] : baseRow[rightKey];
+                const lv = Object.prototype.hasOwnProperty.call(baseRow, leftKey)
+                  ? baseRow[leftKey]
+                  : qJr[leftKey];
+                const rv = Object.prototype.hasOwnProperty.call(qJr, rightKey)
+                  ? qJr[rightKey]
+                  : baseRow[rightKey];
                 if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
                   nextRows.push(merged);
                   matchedAny = true;
@@ -9865,12 +11555,12 @@ function __initVirtualRuntime(rootScope) {
         if (selectColsRaw !== '*') {
           const parts = splitCsvRespectingQuotes(selectColsRaw);
           for (const p of parts) {
-            const asMatch = p.match(/^([\s\S]*?)\s+AS\s+([a-zA-Z0-9_]+)$/i) ||
+            const asMatch =
+              p.match(/^([\s\S]*?)\s+AS\s+([a-zA-Z0-9_]+)$/i) ||
               (!/\)/.test(p.trim()) ? p.match(/^([a-zA-Z0-9_.]+)\s+([a-zA-Z0-9_]+)$/) : null);
             const rawExpr = (asMatch ? asMatch[1] : p).trim();
-            const defaultAlias = rawExpr.includes('.') && !/[()\s]/.test(rawExpr)
-              ? rawExpr.split('.').pop()
-              : rawExpr;
+            const defaultAlias =
+              rawExpr.includes('.') && !/[()\s]/.test(rawExpr) ? rawExpr.split('.').pop() : rawExpr;
             const spec = {
               expr: rawExpr,
               alias: asMatch ? asMatch[2].trim() : defaultAlias
@@ -9884,12 +11574,16 @@ function __initVirtualRuntime(rootScope) {
 
         let outputRows = [];
         if (groupByClause) {
-          const groupCols = groupByClause.split(',').map((c) => c.trim()).filter(Boolean);
+          const groupCols = groupByClause
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean);
           const groups = new Map();
           for (const row of filteredRows) {
-            const key = groupCols.length === 1
-              ? row[groupCols[0]]
-              : JSON.stringify(groupCols.map((gc) => row[gc]));
+            const key =
+              groupCols.length === 1
+                ? row[groupCols[0]]
+                : JSON.stringify(groupCols.map((gc) => row[gc]));
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(row);
           }
@@ -9942,7 +11636,12 @@ function __initVirtualRuntime(rootScope) {
 
         if (limitRaw !== null) {
           const limitVal = limitRaw === '?' ? Number(pList.shift() || 0) : Number(limitRaw);
-          const offsetVal = offsetRaw !== null ? (offsetRaw === '?' ? Number(pList.shift() || 0) : Number(offsetRaw)) : 0;
+          const offsetVal =
+            offsetRaw !== null
+              ? offsetRaw === '?'
+                ? Number(pList.shift() || 0)
+                : Number(offsetRaw)
+              : 0;
           outputRows = outputRows.slice(offsetVal, offsetVal + limitVal);
         }
 
@@ -9982,7 +11681,6 @@ function __initVirtualRuntime(rootScope) {
       else _replSessions.clear();
     }
   };
-
 }
 
 function __workerMessageLoop(workerScope) {
@@ -10049,15 +11747,25 @@ function createWorkerRuntimeSource() {
   return `'use strict';\nself.__virtualRuntime = (${__initVirtualRuntime.toString()})(self);\n(${__workerMessageLoop.toString()})(self);\n`;
 }
 
-const _hostScope = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : global);
-const _hostLogger = (_hostScope && _hostScope.CodeLabLogger && typeof _hostScope.CodeLabLogger.createLogger === 'function')
-  ? _hostScope.CodeLabLogger.createLogger()
-  : {
-      debug() {},
-      info() {},
-      warn(msg, meta) { if (typeof console !== 'undefined' && console.warn) console.warn('[CodeLab]', msg, meta || ''); },
-      error(msg, meta) { if (typeof console !== 'undefined' && console.error) console.error('[CodeLab]', msg, meta || ''); }
-    };
+const _hostScope =
+  typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : global;
+const _hostLogger =
+  _hostScope &&
+  _hostScope.CodeLabLogger &&
+  typeof _hostScope.CodeLabLogger.createLogger === 'function'
+    ? _hostScope.CodeLabLogger.createLogger()
+    : {
+        debug() {},
+        info() {},
+        warn(msg, meta) {
+          if (typeof console !== 'undefined' && console.warn)
+            console.warn('[CodeLab]', msg, meta || '');
+        },
+        error(msg, meta) {
+          if (typeof console !== 'undefined' && console.error)
+            console.error('[CodeLab]', msg, meta || '');
+        }
+      };
 const _hostRuntime = __initVirtualRuntime(_hostScope);
 _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 
@@ -10088,7 +11796,11 @@ function _ensureWarmWorker() {
 
 function _destroyWarmWorker() {
   if (_warmWorker) {
-    try { _warmWorker.terminate(); } catch (err) { _hostLogger.debug('warmWorker.terminate failed', err); }
+    try {
+      _warmWorker.terminate();
+    } catch (err) {
+      _hostLogger.debug('warmWorker.terminate failed', err);
+    }
     _warmWorker = null;
   }
   _warmWorkerBusy = false;
@@ -10097,12 +11809,19 @@ function _destroyWarmWorker() {
 _hostRuntime.destroyWorkerPool = function destroyWorkerPool() {
   _destroyWarmWorker();
   if (_cachedWorkerUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-    try { URL.revokeObjectURL(_cachedWorkerUrl); } catch (err) { _hostLogger.debug('revokeObjectURL failed', err); }
+    try {
+      URL.revokeObjectURL(_cachedWorkerUrl);
+    } catch (err) {
+      _hostLogger.debug('revokeObjectURL failed', err);
+    }
   }
   _cachedWorkerUrl = null;
 };
 
-_hostRuntime.cancelWorkerExecution = function cancelWorkerExecution(reason = 'Execution cancelled', instanceId) {
+_hostRuntime.cancelWorkerExecution = function cancelWorkerExecution(
+  reason = 'Execution cancelled',
+  instanceId
+) {
   let cancelledAny = false;
   for (const [jobId, job] of Array.from(_activeWorkerJobs.entries())) {
     if (!instanceId || job.instanceId === instanceId) {
@@ -10134,7 +11853,11 @@ function _extractWorkerFilesFromVfs(vfs) {
         } else if (data instanceof Uint8Array) {
           extracted[absPath] = data.slice();
         } else if (ArrayBuffer.isView(data)) {
-          extracted[absPath] = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+          extracted[absPath] = new Uint8Array(
+            data.buffer,
+            data.byteOffset,
+            data.byteLength
+          ).slice();
         }
       }
       return extracted;
@@ -10142,18 +11865,29 @@ function _extractWorkerFilesFromVfs(vfs) {
     if (typeof vfs.readdirSync === 'function' && typeof vfs.readFileSync === 'function') {
       const walk = (dir) => {
         let entries = [];
-        try { entries = vfs.readdirSync(dir); } catch (_) { return; }
+        try {
+          entries = vfs.readdirSync(dir);
+        } catch (_) {
+          return;
+        }
         for (const name of entries) {
           const full = dir === '/' ? '/' + name : dir + '/' + name;
           let isDir = false;
-          try { isDir = vfs.statSync(full).isDirectory(); } catch (_) { isDir = false; }
+          try {
+            isDir = vfs.statSync(full).isDirectory();
+          } catch (_) {
+            isDir = false;
+          }
           if (isDir) walk(full);
           else {
             try {
               const raw = vfs.readFileSync(full);
-              extracted[full] = raw instanceof Uint8Array
-                ? raw.slice()
-                : (typeof raw === 'string' ? raw : String(raw ?? ''));
+              extracted[full] =
+                raw instanceof Uint8Array
+                  ? raw.slice()
+                  : typeof raw === 'string'
+                    ? raw
+                    : String(raw ?? '');
             } catch (err) {
               _hostLogger.debug('_extractWorkerFilesFromVfs: skip unreadable entry', full, err);
             }
@@ -10193,11 +11927,12 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
             _hostLogger.debug('_applyWorkerVfsChanges: parent mkdirSync failed', absPath, err);
           }
         }
-        const payload = rawBytes instanceof Uint8Array
-          ? rawBytes
-          : (ArrayBuffer.isView(rawBytes)
-            ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
-            : rawBytes);
+        const payload =
+          rawBytes instanceof Uint8Array
+            ? rawBytes
+            : ArrayBuffer.isView(rawBytes)
+              ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+              : rawBytes;
         if (typeof vfs.writeFileSync === 'function') {
           vfs.writeFileSync(absPath, payload);
         } else if (typeof vfs.writeFile === 'function') {
@@ -10291,7 +12026,11 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
 
     function releaseWorker(terminateWorker) {
       if (options.signal && abortListener) {
-        try { options.signal.removeEventListener('abort', abortListener); } catch (err) { _hostLogger.debug('executeInWorker removeEventListener failed', err); }
+        try {
+          options.signal.removeEventListener('abort', abortListener);
+        } catch (err) {
+          _hostLogger.debug('executeInWorker removeEventListener failed', err);
+        }
         abortListener = null;
       }
       _activeWorkerJobs.delete(requestId);
@@ -10309,7 +12048,11 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
           }
         }
       } else {
-        try { worker.terminate(); } catch (err) { _hostLogger.debug('worker.terminate failed', err); }
+        try {
+          worker.terminate();
+        } catch (err) {
+          _hostLogger.debug('worker.terminate failed', err);
+        }
       }
     }
 
@@ -10346,7 +12089,10 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
         settled = true;
         clearTimeout(timer);
         releaseWorker(true);
-        const elapsed = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
+        const elapsed = Math.max(
+          0,
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
+        );
         resolve({
           ok: false,
           cancelled: true,
@@ -10401,13 +12147,23 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
             .then((val) => {
               if (!settled) {
                 armWatchdog();
-                worker.postMessage({ requestId, type: 'stdin-reply', stdinId: msg.stdinId, value: val });
+                worker.postMessage({
+                  requestId,
+                  type: 'stdin-reply',
+                  stdinId: msg.stdinId,
+                  value: val
+                });
               }
             })
             .catch(() => {
               if (!settled) {
                 armWatchdog();
-                worker.postMessage({ requestId, type: 'stdin-reply', stdinId: msg.stdinId, value: null });
+                worker.postMessage({
+                  requestId,
+                  type: 'stdin-reply',
+                  stdinId: msg.stdinId,
+                  value: null
+                });
               }
             });
         } else {
@@ -10433,7 +12189,10 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
         settled = true;
         clearTimeout(timer);
         releaseWorker(false);
-        const elapsed = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
+        const elapsed = Math.max(
+          0,
+          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
+        );
         const errLine = (msg.error?.stack || msg.error?.message || 'Worker execution error') + '\n';
         resolve({
           ok: false,
@@ -10445,7 +12204,10 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
           testSummary: buildTestSummary(),
           fsSnapshot: [],
           httpTrace: [],
-          error: { message: msg.error?.message || 'Worker execution error', stack: msg.error?.stack }
+          error: {
+            message: msg.error?.message || 'Worker execution error',
+            stack: msg.error?.stack
+          }
         });
       }
     };
@@ -10461,10 +12223,14 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
         resolve(_hostRuntime.executeInVirtualRuntime(options));
         return;
       }
-      const elapsed = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
-      const errMsg = (errEvent && errEvent.message)
-        ? String(errEvent.message)
-        : 'Uncaught fatal error in Web Worker execution';
+      const elapsed = Math.max(
+        0,
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
+      );
+      const errMsg =
+        errEvent && errEvent.message
+          ? String(errEvent.message)
+          : 'Uncaught fatal error in Web Worker execution';
       resolve({
         ok: false,
         exitCode: 1,
@@ -10519,14 +12285,14 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = _hostRuntime;
 }
 
-
 // ── TypeScript module surface (stripped from browser bundles) ──────────────
 // The implementation above is a UMD script that attaches itself to the global
 // object. These aliases give TypeScript consumers named exports without
 // duplicating the implementation. tools/bundle.js removes this footer before
 // concatenating the script into the browser bundle.
-const _runtimeApi: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabRuntime : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
+const _runtimeApi: any =
+  (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabRuntime : undefined) ||
+  (typeof module !== 'undefined' && module.exports ? module.exports : {});
 
 export const VirtualBuffer: any = _runtimeApi.VirtualBuffer;
 export const VirtualCrypto: any = _runtimeApi.VirtualCrypto;
@@ -10543,11 +12309,15 @@ export const VirtualStreamPromises: any = _runtimeApi.VirtualStreamPromises;
 export const VirtualStringDecoder: any = _runtimeApi.VirtualStringDecoder;
 export const VirtualDns: any = _runtimeApi.VirtualDns;
 export const createVirtualFs: (files?: any, options?: any) => any = _runtimeApi.createVirtualFs;
-export const createVirtualHttp: (resourceTracker?: any, portTable?: any) => any = _runtimeApi.createVirtualHttp;
-export const createVirtualNet: (resourceTracker?: any, httpTrace?: any) => any = _runtimeApi.createVirtualNet;
-export const createSqliteDatabase: (vfs?: any, getCwd?: () => string) => any = _runtimeApi.createSqliteDatabase;
+export const createVirtualHttp: (resourceTracker?: any, portTable?: any) => any =
+  _runtimeApi.createVirtualHttp;
+export const createVirtualNet: (resourceTracker?: any, httpTrace?: any) => any =
+  _runtimeApi.createVirtualNet;
+export const createSqliteDatabase: (vfs?: any, getCwd?: () => string) => any =
+  _runtimeApi.createSqliteDatabase;
 export const transpileTS: (code: string, filename?: string) => string = _runtimeApi.transpileTS;
-export const transpileForBrowser: (source: string, filename?: string) => string = _runtimeApi.transpileForBrowser;
+export const transpileForBrowser: (source: string, filename?: string) => string =
+  _runtimeApi.transpileForBrowser;
 export const preloadNpmPackages: (
   files?: Record<string, any>,
   onProgressOrCache?: ((pkg: string) => void) | Map<string, string>,
@@ -10555,12 +12325,17 @@ export const preloadNpmPackages: (
 ) => Promise<Record<string, string>> = _runtimeApi.preloadNpmPackages;
 export const createVirtualPortTable: () => any = _runtimeApi.createVirtualPortTable;
 export const createVirtualWasi: (options?: any) => any = _runtimeApi.createVirtualWasi;
-export const executeWasiModule: (wasmBytesOrModule: Uint8Array | ArrayBuffer | WebAssembly.Module, options?: any) => Promise<{ exitCode: number; stdout: string; stderr: string }> = _runtimeApi.executeWasiModule;
+export const executeWasiModule: (
+  wasmBytesOrModule: Uint8Array | ArrayBuffer | WebAssembly.Module,
+  options?: any
+) => Promise<{ exitCode: number; stdout: string; stderr: string }> = _runtimeApi.executeWasiModule;
 export const WasiExitSignal: any = _runtimeApi.WasiExitSignal;
-export const executeInVirtualRuntime: (options?: any) => Promise<any> = _runtimeApi.executeInVirtualRuntime;
+export const executeInVirtualRuntime: (options?: any) => Promise<any> =
+  _runtimeApi.executeInVirtualRuntime;
 const createWorkerRuntimeSourceExport: () => string = _runtimeApi.createWorkerRuntimeSource;
 export { createWorkerRuntimeSourceExport as createWorkerRuntimeSource };
-export const cancelWorkerExecution: (reason?: string, instanceId?: string) => boolean = _runtimeApi.cancelWorkerExecution;
+export const cancelWorkerExecution: (reason?: string, instanceId?: string) => boolean =
+  _runtimeApi.cancelWorkerExecution;
 export const destroyWorkerPool: () => void = _runtimeApi.destroyWorkerPool;
 export const clearReplSession: (sessionId?: string) => void = _runtimeApi.clearReplSession;
 export const executeInWorker: (options?: any) => Promise<any> = _runtimeApi.executeInWorker;

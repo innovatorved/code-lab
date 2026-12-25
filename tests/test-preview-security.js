@@ -46,10 +46,11 @@ function withServer(wb, port = 3000) {
   wb.portTable.registerServer(port, {
     name: 'http-server',
     pid: 7,
-    fetch: () => new Response(
-      '<!doctype html><html><head><title>App</title></head><body>Hello Preview</body></html>',
-      { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
-    )
+    fetch: () =>
+      new Response(
+        '<!doctype html><html><head><title>App</title></head><body>Hello Preview</body></html>',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      )
   });
   return wb;
 }
@@ -106,7 +107,10 @@ async function runSuite() {
     } finally {
       console.warn = prevWarn;
     }
-    assert.ok(warnings.some(w => w.includes('previewOrigin')), 'invalid values should warn');
+    assert.ok(
+      warnings.some((w) => w.includes('previewOrigin')),
+      'invalid values should warn'
+    );
   });
 
   await test('P4 the default preview does not warn: the sandbox already isolates it', async () => {
@@ -135,8 +139,12 @@ async function runSuite() {
     } finally {
       console.warn = prevWarn;
     }
-    const ignored = warnings.filter(w => w.includes('previewOrigin') && w.includes('ignored'));
-    assert.equal(ignored.length, 1, `expected one warning, got ${ignored.length}: ${warnings.join(' | ')}`);
+    const ignored = warnings.filter((w) => w.includes('previewOrigin') && w.includes('ignored'));
+    assert.equal(
+      ignored.length,
+      1,
+      `expected one warning, got ${ignored.length}: ${warnings.join(' | ')}`
+    );
   });
 
   console.log('\n--- iframe hardening ---');
@@ -197,7 +205,8 @@ async function runSuite() {
 
   await test('P8 an existing CSP meta is not duplicated', () => {
     const wb = makeWorkbench();
-    const html = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head><body>x</body></html>';
+    const html =
+      '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head><body>x</body></html>';
     const out = wb._injectPreviewCsp(html, 3000);
     assert.equal((out.match(/Content-Security-Policy/g) || []).length, 1);
   });
@@ -213,7 +222,9 @@ async function runSuite() {
     const wb = withServer(makeWorkbench({ previewOrigin: 'https://preview.example.com' }));
     let opened = null;
     const prevOpen = globalThis.window.open;
-    globalThis.window.open = (url) => { opened = url; };
+    globalThis.window.open = (url) => {
+      opened = url;
+    };
     try {
       await wb._openWebPreview(3000);
       const popout = wb._popoutPreview();
@@ -231,7 +242,12 @@ async function runSuite() {
     const balancedPolicy = balanced._previewPolicy();
     assert.match(balancedPolicy, /https:\/\/cdn\.jsdelivr\.net/);
     assert.match(balancedPolicy, /https:\/\/esm\.sh/);
-    assert.deepEqual(balanced._previewNetworkHosts().sort(), ['cdn.jsdelivr.net', 'esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com']);
+    assert.deepEqual(balanced._previewNetworkHosts().sort(), [
+      'cdn.jsdelivr.net',
+      'esm.sh',
+      'fonts.googleapis.com',
+      'fonts.gstatic.com'
+    ]);
 
     const strict = withServer(makeWorkbench({ previewCsp: 'strict' }));
     assert.equal(strict.previewCsp.mode, 'strict');
@@ -240,9 +256,15 @@ async function runSuite() {
   });
 
   await test('P12 custom previewCsp extends the strict baseline with named hosts', async () => {
-    const wb = withServer(makeWorkbench({
-      previewCsp: { mode: 'custom', connectSrc: ['https://api.example.com'], imgSrc: ['https://images.example.com'] }
-    }));
+    const wb = withServer(
+      makeWorkbench({
+        previewCsp: {
+          mode: 'custom',
+          connectSrc: ['https://api.example.com'],
+          imgSrc: ['https://images.example.com']
+        }
+      })
+    );
     const policy = wb._previewPolicy();
     assert.match(policy, /connect-src[^;]*https:\/\/api\.example\.com/);
     assert.match(policy, /img-src[^;]*https:\/\/images\.example\.com/);
@@ -257,10 +279,14 @@ async function runSuite() {
 
     const toasts = [];
     const prevToast = wb._showToast;
-    wb._showToast = (message, kind) => { toasts.push({ message, kind }); };
+    wb._showToast = (message, kind) => {
+      toasts.push({ message, kind });
+    };
     const listeners = [];
     const prevAdd = globalThis.window.addEventListener;
-    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
+    globalThis.window.addEventListener = (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    };
     try {
       await wb._openWebPreview(3000);
       await wb._openWebPreview(3000);
@@ -271,10 +297,24 @@ async function runSuite() {
       const handler = listeners[0];
 
       // Forged message from another window must be ignored.
-      handler({ source: { marker: 'attacker' }, data: { type: 'codelab:preview-violation', directive: 'script-src-elem', blockedURI: 'https://evil.example/x.js' } });
+      handler({
+        source: { marker: 'attacker' },
+        data: {
+          type: 'codelab:preview-violation',
+          directive: 'script-src-elem',
+          blockedURI: 'https://evil.example/x.js'
+        }
+      });
       assert.equal(events.length, 0, 'messages from other windows must be ignored');
 
-      handler({ source: iframe.contentWindow, data: { type: 'codelab:preview-violation', directive: 'script-src-elem', blockedURI: 'https://evil.example/x.js' } });
+      handler({
+        source: iframe.contentWindow,
+        data: {
+          type: 'codelab:preview-violation',
+          directive: 'script-src-elem',
+          blockedURI: 'https://evil.example/x.js'
+        }
+      });
       assert.equal(events.length, 1);
       assert.equal(events[0].directive, 'script-src-elem');
       assert.equal(events[0].blockedURI, 'https://evil.example/x.js');
@@ -288,7 +328,14 @@ async function runSuite() {
       assert.match(chip.textContent, /evil\.example/);
 
       // Duplicates do not spam the user or the host.
-      handler({ source: iframe.contentWindow, data: { type: 'codelab:preview-violation', directive: 'script-src-elem', blockedURI: 'https://evil.example/x.js' } });
+      handler({
+        source: iframe.contentWindow,
+        data: {
+          type: 'codelab:preview-violation',
+          directive: 'script-src-elem',
+          blockedURI: 'https://evil.example/x.js'
+        }
+      });
       assert.equal(events.length, 1);
       assert.equal(toasts.length, 1);
     } finally {

@@ -1,7 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function openAppMenu(page: Page): Promise<void> {
-  const isOpen = await page.locator('#cl-menubar').evaluate((el) => el.classList.contains('is-open'));
+  const isOpen = await page
+    .locator('#cl-menubar')
+    .evaluate((el) => el.classList.contains('is-open'));
   if (!isOpen) await page.click('#cl-app-menu-btn');
 }
 
@@ -32,7 +34,7 @@ async function selectDrawerTab(page: Page, tabId: string): Promise<void> {
 
 test.beforeEach(async ({ page }) => {
   // Hermetic: abort external CDN calls so tests run entirely offline & deterministically
-  await page.route('https://cdn.jsdelivr.net/**', route => route.abort());
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.goto('/tests/browser/fixtures/');
 });
 
@@ -77,7 +79,10 @@ test('preview docks into a right split pane and back to the bottom drawer', asyn
   const workspace = page.locator('.codelab-workspace');
   const split = page.locator('#cl-preview-split');
   const splitter = page.locator('#cl-splitter-preview');
-  const dockToggle = page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first();
+  const dockToggle = page
+    .locator('[data-cl-action="preview-dock-toggle"]')
+    .filter({ visible: true })
+    .first();
 
   await expect(page.locator('.codelab-preview')).toBeVisible();
   await expect(workspace).not.toHaveClass(/has-preview-split/);
@@ -140,7 +145,11 @@ test('a narrow viewport stacks the split preview instead of overflowing', async 
     await ide._openWebPreview(3100);
   });
 
-  await page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first().click();
+  await page
+    .locator('[data-cl-action="preview-dock-toggle"]')
+    .filter({ visible: true })
+    .first()
+    .click();
   await expect(page.locator('.codelab-workspace')).toHaveClass(/has-preview-split/);
 
   const layout = await page.evaluate(() => {
@@ -165,7 +174,8 @@ test('web preview toolbar supports responsive device frame modes', async ({ page
     const ide = (window as any).__codelabTest.ide;
     ide.portTable.registerServer(3000, {
       name: 'dev-server',
-      fetch: () => new Response('<h1>Interactive App</h1>', { headers: { 'Content-Type': 'text/html' } })
+      fetch: () =>
+        new Response('<h1>Interactive App</h1>', { headers: { 'Content-Type': 'text/html' } })
     });
     ide._openWebPreview(3000);
   });
@@ -186,7 +196,9 @@ test('web preview toolbar supports responsive device frame modes', async ({ page
   await expect(viewport).toHaveClass(/codelab-preview-viewport--desktop/);
 });
 
-test('port listener registers server and displays toast notification with preview action', async ({ page }) => {
+test('port listener registers server and displays toast notification with preview action', async ({
+  page
+}) => {
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.portTable.registerServer(8080, { name: 'api-service' });
@@ -219,7 +231,9 @@ test('terminal panel executes command and clears output', async ({ page }) => {
   });
 
   await expect(page.locator('#cl-terminal-log')).toContainText('Compiling project bundles...');
-  await expect(page.locator('#cl-terminal-log')).toContainText('Build completed successfully in 142ms');
+  await expect(page.locator('#cl-terminal-log')).toContainText(
+    'Build completed successfully in 142ms'
+  );
 
   // Click clear button
   await page.click('[data-cl-action="clear-terminal"]');
@@ -321,12 +335,16 @@ test('compact app menu WAI-ARIA menubar supports click, hover-switch, keyboard n
 
   await fileTrigger.click();
   await expect(fileTrigger).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#cl-topbar-menu-slot .codelab-topbar-menu[data-menu-id="file"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-topbar-menu-slot .codelab-topbar-menu[data-menu-id="file"]')
+  ).toBeVisible();
 
   // Hover-switch while menu is open enforces single active menu invariant
   await viewTrigger.hover();
   await expect(page.locator('#cl-topbar-menu-slot .codelab-topbar-menu')).toHaveCount(1);
-  await expect(page.locator('#cl-topbar-menu-slot .codelab-topbar-menu[data-menu-id="view"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-topbar-menu-slot .codelab-topbar-menu[data-menu-id="view"]')
+  ).toBeVisible();
   await expect(fileTrigger).toHaveAttribute('aria-expanded', 'false');
   await expect(viewTrigger).toHaveAttribute('aria-expanded', 'true');
 
@@ -362,7 +380,11 @@ test('Activity Bar views (Explorer, Search match jump, Source Control init/stage
 }) => {
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
-    ide.setFile('src/calc.js', 'const alpha = 1;\nexport function computeTotal() {\n  return alpha + 41;\n}\n', { open: true });
+    ide.setFile(
+      'src/calc.js',
+      'const alpha = 1;\nexport function computeTotal() {\n  return alpha + 41;\n}\n',
+      { open: true }
+    );
   });
 
   // 1. Non-modal Search sidebar: grouped results, zero "undefined", click match jumps without closing Search
@@ -375,7 +397,9 @@ test('Activity Bar views (Explorer, Search match jump, Source Control init/stage
 
   await page.locator('#cl-search-results [data-cl-search-file="src/calc.js"]').first().click();
   await expect(page.locator('#cl-sidebar-search')).toBeVisible();
-  const cursorLine = await page.evaluate(() => (window as any).__codelabTest.ide.cursorPos.lineNumber);
+  const cursorLine = await page.evaluate(
+    () => (window as any).__codelabTest.ide.cursorPos.lineNumber
+  );
   expect(cursorLine).toBe(2);
 
   // 2. Non-modal Source Control sidebar: Initialize Repository -> Stage -> Commit -> Clean working tree
@@ -427,7 +451,9 @@ test('non-destructive Settings tab preserves unsaved edits, syncs Workspace scop
   await expect(page.locator('dialog.cl-settings-dialog[open]')).toHaveCount(0);
   await expect(page.locator('#cl-settings-host')).toBeVisible();
   await expect(page.locator('#cl-breadcrumbs')).toBeHidden();
-  await expect(page.locator(':is(#cl-tabs, #cl-file-tabs) [data-cl-file="config.json"]')).toBeVisible();
+  await expect(
+    page.locator(':is(#cl-tabs, #cl-file-tabs) [data-cl-file="config.json"]')
+  ).toBeVisible();
 
   // Switch to Workspace scope in Settings UI and change editor.tabSize to 4 (B-21)
   await page.locator('#cl-settings-host [data-settings-scope="workspace"]').click();
@@ -436,13 +462,17 @@ test('non-destructive Settings tab preserves unsaved edits, syncs Workspace scop
   await tabSizeInput.dispatchEvent('change');
 
   await expect(page.locator('#cl-status-indent')).toContainText('Spaces: 4');
-  const wsSettingsRaw = await page.evaluate(() => (window as any).__codelabTest.ide.files['.codelab/settings.json']);
+  const wsSettingsRaw = await page.evaluate(
+    () => (window as any).__codelabTest.ide.files['.codelab/settings.json']
+  );
   expect(JSON.parse(wsSettingsRaw)['editor.tabSize']).toBe(4);
 
   // Close Settings tab -> returns directly to config.json with unsaved content preserved
   await page.locator('[data-action="close-tab"][data-cl-close-tab="__settings__"]').click();
   await expect(page.locator('#cl-settings-host')).toBeHidden();
-  const restoredVal = await page.evaluate(() => (window as any).__codelabTest.ide.files['config.json']);
+  const restoredVal = await page.evaluate(
+    () => (window as any).__codelabTest.ide.files['config.json']
+  );
   expect(restoredVal).toBe('{"b":1,"a":2}');
 
   // Mod+S saves & formats config.json using tabSize 4 and clears dirty state
@@ -458,7 +488,9 @@ test('non-destructive Settings tab preserves unsaved edits, syncs Workspace scop
     ide.setTheme('light');
   });
   await page.click('[data-cl-drawertab="terminal"]');
-  const termFontPx = await page.locator('#cl-terminal-surface').evaluate((el) => getComputedStyle(el).fontSize);
+  const termFontPx = await page
+    .locator('#cl-terminal-surface')
+    .evaluate((el) => getComputedStyle(el).fontSize);
   expect(termFontPx).toBe('16px');
   await expect(page.locator('.codelab')).toHaveAttribute('data-cl-theme', 'light');
 
@@ -488,12 +520,16 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(1);
-  const prefsBtn = page.locator('#cl-topbar-menu-slot [data-cl-submenu]').filter({ hasText: /Preferences/i });
+  const prefsBtn = page
+    .locator('#cl-topbar-menu-slot [data-cl-submenu]')
+    .filter({ hasText: /Preferences/i });
   await prefsBtn.hover();
   const openSubmenu = page.locator('#cl-topbar-menu-slot .codelab-topbar-submenu.open');
   await expect(openSubmenu).toBeVisible();
   const subGeom = await page.evaluate(() => {
-    const trig = document.querySelector('#cl-topbar-menu-slot .codelab-topbar-menu__has-sub:has(.codelab-topbar-submenu.open)')!;
+    const trig = document.querySelector(
+      '#cl-topbar-menu-slot .codelab-topbar-menu__has-sub:has(.codelab-topbar-submenu.open)'
+    )!;
     const sub = trig.querySelector('.codelab-topbar-submenu.open')!;
     const tr = trig.getBoundingClientRect();
     const sr = sub.getBoundingClientRect();
@@ -507,13 +543,17 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   await page.keyboard.press('Escape');
   await expect(openSubmenu).toBeHidden();
   await expect(page.locator('#cl-topbar-menu-slot [data-menu-id="file"]')).toBeVisible();
-  const focusedSubTrigger = await page.evaluate(() => document.activeElement?.hasAttribute('data-cl-submenu'));
+  const focusedSubTrigger = await page.evaluate(() =>
+    document.activeElement?.hasAttribute('data-cl-submenu')
+  );
   expect(focusedSubTrigger).toBe(true);
 
   // Second Escape closes root File menu and keeps focus inside .codelab
   await page.keyboard.press('Escape');
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(0);
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(
+    true
+  );
 
   // Click-outside on non-focusable statusbar dismisses menu and restores focus inside .codelab (not BODY)
   await openAppMenu(page);
@@ -522,7 +562,9 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   const statusBox = (await page.locator('.codelab-statusbar').boundingBox())!;
   await page.mouse.click(statusBox.x + statusBox.width / 2, statusBox.y + statusBox.height / 2);
   await expect(page.locator('#cl-topbar-menu-slot [role="menu"]:visible')).toHaveCount(0);
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(
+    true
+  );
 
   // 3. document.activeElement === document.body global shortcuts (F1, Mod+Shift+P, Mod+B, Mod+,) + Palette Escape focus restore
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -532,7 +574,9 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   await expect(page.locator('#cl-palette-input')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#cl-palette-input')).toHaveCount(0);
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(
+    true
+  );
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
@@ -541,9 +585,13 @@ test('global shortcuts from document.body, focus restoration on Escape/outside-c
   await page.keyboard.press('Escape');
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  const wasCollapsed = await page.locator('.codelab').evaluate((el) => el.classList.contains('sidebar-collapsed'));
+  const wasCollapsed = await page
+    .locator('.codelab')
+    .evaluate((el) => el.classList.contains('sidebar-collapsed'));
   await page.keyboard.press('Control+b');
-  expect(await page.locator('.codelab').evaluate((el) => el.classList.contains('sidebar-collapsed'))).toBe(!wasCollapsed);
+  expect(
+    await page.locator('.codelab').evaluate((el) => el.classList.contains('sidebar-collapsed'))
+  ).toBe(!wasCollapsed);
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press('Control+,');
@@ -602,8 +650,12 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
       if (!list) return { exists: false, nonTabChildren: -1, zeroTabIndexCount: 0 };
       const children = Array.from(list.children);
       const nonTabChildren = children.filter((c) => c.getAttribute('role') !== 'tab').length;
-      const visibleTabs = children.filter((c) => (c as HTMLElement).style.display !== 'none' && !(c as HTMLElement).hidden);
-      const zeroTabIndexCount = visibleTabs.filter((c) => c.getAttribute('tabindex') === '0').length;
+      const visibleTabs = children.filter(
+        (c) => (c as HTMLElement).style.display !== 'none' && !(c as HTMLElement).hidden
+      );
+      const zeroTabIndexCount = visibleTabs.filter(
+        (c) => c.getAttribute('tabindex') === '0'
+      ).length;
       return { exists: true, nonTabChildren, zeroTabIndexCount };
     };
     return {
@@ -635,8 +687,12 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
     const fb = page.locator('#cl-fallback-editor');
     await expect(fb).toBeVisible();
     await fb.fill('# Updated Heading\nLine two\nLine three\n');
-    await expect(page.locator('#cl-tabs [data-cl-file="NOTES.md"][data-dirty="true"]')).toBeVisible();
-    await expect(page.locator('#cl-explorer-list [data-cl-file="NOTES.md"] .codelab-file-dirty')).toBeVisible();
+    await expect(
+      page.locator('#cl-tabs [data-cl-file="NOTES.md"][data-dirty="true"]')
+    ).toBeVisible();
+    await expect(
+      page.locator('#cl-explorer-list [data-cl-file="NOTES.md"] .codelab-file-dirty')
+    ).toBeVisible();
 
     await openAppMenu(page);
 
@@ -664,8 +720,12 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
 
   // Mod+S clears dirty indicators in both tab and Explorer
   await page.keyboard.press('Control+s');
-  await expect(page.locator('#cl-tabs [data-cl-file="NOTES.md"][data-dirty="true"]')).toHaveCount(0);
-  await expect(page.locator('#cl-explorer-list [data-cl-file="NOTES.md"] .codelab-file-dirty')).toHaveCount(0);
+  await expect(page.locator('#cl-tabs [data-cl-file="NOTES.md"][data-dirty="true"]')).toHaveCount(
+    0
+  );
+  await expect(
+    page.locator('#cl-explorer-list [data-cl-file="NOTES.md"] .codelab-file-dirty')
+  ).toHaveCount(0);
 
   // 3. Keyboard close on .codelab-tab__close (tabindex="0" + Enter) keeps focus inside .codelab
   const notesCloseBtn = page.locator('#cl-tabs [data-cl-file="NOTES.md"] .codelab-tab__close');
@@ -673,7 +733,9 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
   await notesCloseBtn.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#cl-tabs [data-cl-file="NOTES.md"]')).toHaveCount(0);
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(true);
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab')))).toBe(
+    true
+  );
 
   // 4. B-21: Mod+B sidebar toggle must NEVER wipe existing .codelab/settings.json workspace keys
   await page.evaluate(() => {
@@ -683,14 +745,18 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
   });
   await page.keyboard.press('Control+b');
   await page.keyboard.press('Control+b');
-  const wsAfterToggle = await page.evaluate(() => JSON.parse((window as any).__codelabTest.ide.files['.codelab/settings.json']));
+  const wsAfterToggle = await page.evaluate(() =>
+    JSON.parse((window as any).__codelabTest.ide.files['.codelab/settings.json'])
+  );
   expect(wsAfterToggle['editor.tabSize']).toBe(4);
 
   // 5. Settings inline scrollTop preservation across tab switches + files.exclude boolean-map coercion + terminal.scrollback cap
   await page.keyboard.press('Control+,');
   await expect(page.locator('#cl-settings-host')).toBeVisible();
   const scrolledTo = await page.evaluate(() => {
-    const list = document.querySelector('#cl-settings-host [data-role="settings-list"]') as HTMLElement | null;
+    const list = document.querySelector(
+      '#cl-settings-host [data-role="settings-list"]'
+    ) as HTMLElement | null;
     if (!list) return 0;
     list.scrollTop = 120;
     list.dispatchEvent(new Event('scroll'));
@@ -701,7 +767,9 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
     await firstFileTab.click();
     await page.locator('#cl-tabs [data-cl-tab="__settings__"]').click();
     const restoredScroll = await page.evaluate(() => {
-      const list = document.querySelector('#cl-settings-host [data-role="settings-list"]') as HTMLElement | null;
+      const list = document.querySelector(
+        '#cl-settings-host [data-role="settings-list"]'
+      ) as HTMLElement | null;
       return list ? list.scrollTop : 0;
     });
     expect(restoredScroll).toBe(scrolledTo);
@@ -709,7 +777,10 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
 
   const runtimeChecks = await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
-    ide.configuration.setWorkspaceSetting('files.exclude', { '**/*.secret': true, '**/*.keep': false });
+    ide.configuration.setWorkspaceSetting('files.exclude', {
+      '**/*.secret': true,
+      '**/*.keep': false
+    });
     ide.configuration.setUserSetting('terminal.scrollback', 100);
     for (let i = 0; i < 140; i++) {
       ide._pushTerminalLog({ type: 'stdout', text: 'line-' + i });
@@ -725,8 +796,9 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
   expect(pageErrors).toEqual([]);
 });
 
-
-test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & collisions inline, confirms UI deletes, and renders Empty Welcome CTAs', async ({ page }) => {
+test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & collisions inline, confirms UI deletes, and renders Empty Welcome CTAs', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -736,7 +808,9 @@ test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & c
   await expect(folderInput).toBeVisible();
   await folderInput.fill('src/utils');
   await folderInput.press('Enter');
-  await expect(page.locator('#cl-explorer-list .codelab-folder-item[data-cl-folder="src/utils"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-folder-item[data-cl-folder="src/utils"]')
+  ).toBeVisible();
 
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
@@ -746,7 +820,9 @@ test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & c
   await expect(fileInput).toBeVisible();
   await fileInput.fill('Makefile');
   await fileInput.press('Enter');
-  await expect(page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Makefile"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Makefile"]')
+  ).toBeVisible();
 
   // Extensionless rename (`Makefile` -> `Dockerfile`) works without mangling extension
   await page.evaluate(() => {
@@ -757,7 +833,9 @@ test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & c
   await expect(renameInput).toBeVisible();
   await renameInput.fill('Dockerfile');
   await renameInput.press('Enter');
-  await expect(page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')
+  ).toBeVisible();
 
   // Verify VFS existsSync matches 1:1 and path traversal is blocked
   const vfsCheck1 = await page.evaluate(() => {
@@ -792,17 +870,27 @@ test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & c
   await dupInput.press('Escape');
 
   // 3. Confirmed UI delete: Cancel preserves file, Confirm deletes from both files & VFS
-  await page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]').click({ button: 'right' });
+  await page
+    .locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')
+    .click({ button: 'right' });
   await page.locator('#cl-context-menu-slot [data-ctx-action="delete-file"]').click();
   await expect(page.locator('[data-cl-modal="delete-confirm"]')).toBeVisible();
   await page.locator('[data-cl-modal="delete-confirm"] [data-cl-confirm="cancel"]').click();
-  await expect(page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')
+  ).toBeVisible();
 
-  await page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]').click({ button: 'right' });
+  await page
+    .locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')
+    .click({ button: 'right' });
   await page.locator('#cl-context-menu-slot [data-ctx-action="delete-file"]').click();
   await page.locator('[data-cl-modal="delete-confirm"] [data-cl-confirm="delete"]').click();
-  await expect(page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')).toHaveCount(0);
-  const vfsAfterDel = await page.evaluate(() => (window as any).__codelabTest.ide.shell.vfs.existsSync('/workspace/src/utils/Dockerfile'));
+  await expect(
+    page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="src/utils/Dockerfile"]')
+  ).toHaveCount(0);
+  const vfsAfterDel = await page.evaluate(() =>
+    (window as any).__codelabTest.ide.shell.vfs.existsSync('/workspace/src/utils/Dockerfile')
+  );
   expect(vfsAfterDel).toBe(false);
 
   // 4. Empty workspace renders Explorer Welcome CTAs & Empty Editor Welcome CTAs
@@ -812,15 +900,21 @@ test('M2.2 F4: Explorer CRUD syncs 1:1 with shell VFS, blocks path traversal & c
     ide.folders.clear();
     ide._renderFileLists();
   });
-  await expect(page.locator('#cl-explorer-list .codelab-explorer-welcome [data-cl-action="new-file-root"]')).toBeVisible();
-  await expect(page.locator('#cl-explorer-list .codelab-explorer-welcome [data-cl-action="open-clone-modal"]')).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-explorer-welcome [data-cl-action="new-file-root"]')
+  ).toBeVisible();
+  await expect(
+    page.locator('#cl-explorer-list .codelab-explorer-welcome [data-cl-action="open-clone-modal"]')
+  ).toBeVisible();
   await expect(page.locator('#cl-empty-editor [data-cl-action="new-file-root"]')).toBeVisible();
   await expect(page.locator('#cl-empty-editor [data-cl-action="open-clone-modal"]')).toBeVisible();
 
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent Workspace switching, guarded resetLab, and non-destructive setLanguage', async ({ page }) => {
+test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent Workspace switching, guarded resetLab, and non-destructive setLanguage', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -836,10 +930,14 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
   await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="file:new-blank-workspace"]').click();
-  await expect(page.locator('#workspace-confirm-modal[data-cl-modal="workspace-confirm"]')).toBeVisible();
+  await expect(
+    page.locator('#workspace-confirm-modal[data-cl-modal="workspace-confirm"]')
+  ).toBeVisible();
   await page.locator('#workspace-confirm-modal [data-cl-confirm="cancel"]').click();
   await expect(page.locator('#workspace-confirm-modal')).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).__codelabTest.ide.files['custom-keep.js'])).toBe('export const keep = 42;\n');
+  expect(await page.evaluate(() => (window as any).__codelabTest.ide.files['custom-keep.js'])).toBe(
+    'export const keep = 42;\n'
+  );
 
   // 2. Trigger New Blank Workspace -> New Isolated Workspace creates empty workspace & preserves prior workspace
   await openAppMenu(page);
@@ -863,10 +961,16 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   // 3. Switch back via File -> Open Recent Workspace... submenu restores custom-keep.js 100%
   await openAppMenu(page);
   await page.click('#cl-menubar [data-cl-menu="file"]');
-  const recentTrigger = page.locator('#cl-topbar-menu-slot .codelab-topbar-menu__has-sub:has-text("Open Recent Workspace") > [data-cl-submenu]');
+  const recentTrigger = page.locator(
+    '#cl-topbar-menu-slot .codelab-topbar-menu__has-sub:has-text("Open Recent Workspace") > [data-cl-submenu]'
+  );
   await recentTrigger.click();
   await page.locator(`#cl-topbar-menu-slot [data-cl-workspace="${firstLabId}"]`).click();
-  await expect.poll(async () => page.evaluate(() => (window as any).__codelabTest.ide.getFiles()['custom-keep.js'])).toBe('export const keep = 42;\n');
+  await expect
+    .poll(async () =>
+      page.evaluate(() => (window as any).__codelabTest.ide.getFiles()['custom-keep.js'])
+    )
+    .toBe('export const keep = 42;\n');
 
   // 4. Non-destructive setLanguage preserves user-created files (B-07)
   await page.evaluate(() => {
@@ -875,7 +979,9 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
     ide.setLanguage('ts');
     ide.setLanguage('js');
   });
-  expect(await page.evaluate(() => (window as any).__codelabTest.ide.getFiles()['my-notes.txt'])).toBe('survives language switch\n');
+  expect(
+    await page.evaluate(() => (window as any).__codelabTest.ide.getFiles()['my-notes.txt'])
+  ).toBe('survives language switch\n');
 
   // 5. Guarded resetLab prompts confirmation in browser and prunes VFS on confirm
   await page.evaluate(() => {
@@ -896,7 +1002,9 @@ test('M2.2 F5: Blank IDE isolation guard (#workspace-confirm-modal), Open Recent
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & mid-blob aborts, supports AbortController cancel, caps tabs <= 1, and syncs Git HEAD', async ({ page }) => {
+test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & mid-blob aborts, supports AbortController cancel, caps tabs <= 1, and syncs Git HEAD', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -906,7 +1014,11 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
     networkCalls++;
     const url = route.request().url();
     if (url.includes('/repos/octocat/missing-repo')) {
-      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ message: 'Not Found' }) });
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Not Found' })
+      });
       return;
     }
     if (url.includes('/repos/acme/abort-repo/git/trees/')) {
@@ -928,16 +1040,24 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ default_branch: 'main', html_url: 'https://github.com/acme/abort-repo' })
+        body: JSON.stringify({
+          default_branch: 'main',
+          html_url: 'https://github.com/acme/abort-repo'
+        })
       });
       return;
     }
     if (url.includes('/repos/acme/slow-repo')) {
-      await new Promise<void>((resolve) => { releaseSlowClone = resolve; });
+      await new Promise<void>((resolve) => {
+        releaseSlowClone = resolve;
+      });
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ default_branch: 'main', html_url: 'https://github.com/acme/slow-repo' })
+        body: JSON.stringify({
+          default_branch: 'main',
+          html_url: 'https://github.com/acme/slow-repo'
+        })
       });
       return;
     }
@@ -950,15 +1070,28 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
         sha: `sha-${i}`
       }));
       tree.push({ path: '.git/config', mode: '100644', type: 'blob', size: 10, sha: 'gitcfg' });
-      tree.push({ path: 'packages/sub/node_modules/pkg/index.js', mode: '100644', type: 'blob', size: 10, sha: 'nm' });
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sha: 'head999', truncated: false, tree }) });
+      tree.push({
+        path: 'packages/sub/node_modules/pkg/index.js',
+        mode: '100644',
+        type: 'blob',
+        size: 10,
+        sha: 'nm'
+      });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ sha: 'head999', truncated: false, tree })
+      });
       return;
     }
     if (url.includes('/repos/acme/large-repo')) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ default_branch: 'main', html_url: 'https://github.com/acme/large-repo' })
+        body: JSON.stringify({
+          default_branch: 'main',
+          html_url: 'https://github.com/acme/large-repo'
+        })
       });
       return;
     }
@@ -977,7 +1110,11 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
     }
     if (url.includes('/acme/large-repo/main/')) {
       const name = url.split('/main/')[1] || 'file';
-      await route.fulfill({ status: 200, contentType: 'text/plain', body: `// ${name}\nexport const ok = true;\n` });
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/plain',
+        body: `// ${name}\nexport const ok = true;\n`
+      });
       return;
     }
     await route.abort();
@@ -1002,7 +1139,9 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
   await page.click('#cl-clone-submit-btn');
   await page.locator('#workspace-confirm-modal [data-cl-confirm="replace"]').click();
   await expect(page.locator('#cl-clone-error-banner[role="alert"]')).toBeVisible();
-  expect(await page.evaluate(() => (window as any).__codelabTest.ide.getFiles())).toEqual({ 'sentinel.js': 'const intact = true;\n' });
+  expect(await page.evaluate(() => (window as any).__codelabTest.ide.getFiles())).toEqual({
+    'sentinel.js': 'const intact = true;\n'
+  });
 
   // 3. Mid-blob connection reset (acme/abort-repo) rolls back 100% cleanly — no partial README.md leaked!
   await page.fill('#cl-clone-repo-input', 'acme/abort-repo');
@@ -1016,7 +1155,10 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
       hasPartialReadmeInVfs: ide.shell.vfs.existsSync('/workspace/README.md')
     };
   });
-  expect(afterAbort).toEqual({ files: { 'sentinel.js': 'const intact = true;\n' }, hasPartialReadmeInVfs: false });
+  expect(afterAbort).toEqual({
+    files: { 'sentinel.js': 'const intact = true;\n' },
+    hasPartialReadmeInVfs: false
+  });
 
   // 4. Cancel in-flight clone via [data-cl-action="cancel-clone"] aborts cleanly and preserves sentinel.js
   await page.fill('#cl-clone-repo-input', 'acme/slow-repo');
@@ -1026,7 +1168,9 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
   await page.click('[data-cl-action="cancel-clone"]');
   if (releaseSlowClone) (releaseSlowClone as () => void)();
   await expect(page.locator('[data-cl-modal="clone-repo"]')).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).__codelabTest.ide.getFiles())).toEqual({ 'sentinel.js': 'const intact = true;\n' });
+  expect(await page.evaluate(() => (window as any).__codelabTest.ide.getFiles())).toEqual({
+    'sentinel.js': 'const intact = true;\n'
+  });
 
   // 5. Successful 12-file clone caps openTabs <= 1, strips nested node_modules/.git, and syncs clean Git HEAD
   await page.evaluate(() => (window as any).__codelabTest.ide.openCloneDialog());
@@ -1060,7 +1204,9 @@ test('M2.2 F6: Transactional Clone Repo validates URLs inline, rolls back 404 & 
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 Iter2 Track 1 (Diagnostics): diagnostics populate on use/setFiles/openFile and clear on file & folder rename/delete', async ({ page }) => {
+test('M2.2 Iter2 Track 1 (Diagnostics): diagnostics populate on use/setFiles/openFile and clear on file & folder rename/delete', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -1089,7 +1235,9 @@ test('M2.2 Iter2 Track 1 (Diagnostics): diagnostics populate on use/setFiles/ope
     ide.moveFile('broken.py', 'renamed_broken.py', { destIsExactFilePath: true });
     const afterRenameOld = ide.getDiagnostics().filter((d: any) => d.file === 'broken.py').length;
     ide.openFile('renamed_broken.py');
-    const afterOpenRenamed = ide.getDiagnostics().filter((d: any) => d.file === 'renamed_broken.py').length;
+    const afterOpenRenamed = ide
+      .getDiagnostics()
+      .filter((d: any) => d.file === 'renamed_broken.py').length;
     ide.deleteFile('renamed_broken.py', { force: true });
     const afterDelete = ide.getDiagnostics().length;
     return { afterRenameOld, afterOpenRenamed, afterDelete };
@@ -1105,11 +1253,17 @@ test('M2.2 Iter2 Track 1 (Diagnostics): diagnostics populate on use/setFiles/ope
       'pkg/sub/broken.py': 'def bad_syntax(:\n    pass\n',
       'pkg/ok.py': 'x = 1\n'
     });
-    const afterSetFiles = ide.getDiagnostics().filter((d: any) => d.file === 'pkg/sub/broken.py').length;
+    const afterSetFiles = ide
+      .getDiagnostics()
+      .filter((d: any) => d.file === 'pkg/sub/broken.py').length;
     ide.renameFolder('pkg', 'pkg_renamed');
-    const staleOldFolderDiags = ide.getDiagnostics().filter((d: any) => String(d.file).startsWith('pkg/')).length;
+    const staleOldFolderDiags = ide
+      .getDiagnostics()
+      .filter((d: any) => String(d.file).startsWith('pkg/')).length;
     ide.openFile('pkg_renamed/sub/broken.py');
-    const renamedFolderDiags = ide.getDiagnostics().filter((d: any) => d.file === 'pkg_renamed/sub/broken.py').length;
+    const renamedFolderDiags = ide
+      .getDiagnostics()
+      .filter((d: any) => d.file === 'pkg_renamed/sub/broken.py').length;
     ide.deleteFolder('pkg_renamed', { force: true });
     const afterFolderDelete = ide.getDiagnostics().length;
     return { afterSetFiles, staleOldFolderDiags, renamedFolderDiags, afterFolderDelete };
@@ -1122,7 +1276,9 @@ test('M2.2 Iter2 Track 1 (Diagnostics): diagnostics populate on use/setFiles/ope
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 Iter2 Track 1 (VFS Integrity): bidirectional file/folder & ancestor-file collision guards and recursive kernel.fs directory pruning', async ({ page }) => {
+test('M2.2 Iter2 Track 1 (VFS Integrity): bidirectional file/folder & ancestor-file collision guards and recursive kernel.fs directory pruning', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -1147,7 +1303,10 @@ test('M2.2 Iter2 Track 1 (VFS Integrity): bidirectional file/folder & ancestor-f
       hasMakefileInFiles: Object.prototype.hasOwnProperty.call(ide.getFiles(), 'Makefile'),
       makefileIsDirInShell: ide.shell.vfs.statSync('/workspace/Makefile').isDirectory(),
       indexIsFileInShell: ide.shell.vfs.statSync('/workspace/index.js').isFile(),
-      kernelRootEntries: ide.kernel.fs.readdir('/workspace').map((e: any) => e.name ?? e).sort()
+      kernelRootEntries: ide.kernel.fs
+        .readdir('/workspace')
+        .map((e: any) => e.name ?? e)
+        .sort()
     };
   });
   expect(collisionRes.folderCreated).toBe(true);
@@ -1196,7 +1355,9 @@ test('M2.2 Iter2 Track 1 (VFS Integrity): bidirectional file/folder & ancestor-f
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 Iter2 Track 2 (Workspace & Git): cross-language switchWorkspace, IndexedDB-only loadProject fallback, non-guided setMode preservation, and gitState head identity', async ({ page }) => {
+test('M2.2 Iter2 Track 2 (Workspace & Git): cross-language switchWorkspace, IndexedDB-only loadProject fallback, non-guided setMode preservation, and gitState head identity', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -1228,7 +1389,9 @@ test('M2.2 Iter2 Track 2 (Workspace & Git): cross-language switchWorkspace, Inde
       files: ide.getFiles(),
       hasEmptyPkgInFolders: ide.folders.has('empty_pkg'),
       hasEmptyPkgInShell: ide.shell.vfs.existsSync('/workspace/empty_pkg'),
-      hasEmptyPkgInKernel: ide.kernel.fs.readdir('/workspace').some((e: any) => (e.name ?? e) === 'empty_pkg')
+      hasEmptyPkgInKernel: ide.kernel.fs
+        .readdir('/workspace')
+        .some((e: any) => (e.name ?? e) === 'empty_pkg')
     };
 
     // Switch away, wipe localStorage inline snapshot for pyLabId to simulate >5 MB IndexedDB-only workspace, and switch back
@@ -1279,7 +1442,9 @@ test('M2.2 Iter2 Track 2 (Workspace & Git): cross-language switchWorkspace, Inde
   expect(pageErrors).toEqual([]);
 });
 
-test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-stream body rollback, intoRoot false/true VFS copy, and modal focus/backdrop guards', async ({ page }) => {
+test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-stream body rollback, intoRoot false/true VFS copy, and modal focus/backdrop guards', async ({
+  page
+}) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -1296,14 +1461,21 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
         sha: `sub-sha-${i}`
       }));
       tree.push({ path: 'empty-dir', mode: '040000', type: 'tree', sha: 'tree-empty' });
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sha: 'subhead1', truncated: false, tree }) });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ sha: 'subhead1', truncated: false, tree })
+      });
       return;
     }
     if (url.includes('/repos/acme/sub-repo')) {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ default_branch: 'main', html_url: 'https://github.com/acme/sub-repo' })
+        body: JSON.stringify({
+          default_branch: 'main',
+          html_url: 'https://github.com/acme/sub-repo'
+        })
       });
       return;
     }
@@ -1314,7 +1486,11 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
     const url = route.request().url();
     if (url.includes('/acme/sub-repo/main/')) {
       const rel = url.split('/main/')[1] || 'file.js';
-      await route.fulfill({ status: 200, contentType: 'text/plain', body: `// ${rel}\nmodule.exports = 1;\n` });
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/plain',
+        body: `// ${rel}\nmodule.exports = 1;\n`
+      });
       return;
     }
     await route.abort();
@@ -1333,7 +1509,11 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   await page.locator('#cl-scm-clone-btn').click();
   await expect(page.locator('[data-cl-modal="clone-repo"]')).toBeVisible();
 
-  for (const badInput of ['https://github.com/../evil', 'https://github.com/org/..', 'https://github.com/org/%2e%2e']) {
+  for (const badInput of [
+    'https://github.com/../evil',
+    'https://github.com/org/..',
+    'https://github.com/org/%2e%2e'
+  ]) {
     await page.fill('#cl-clone-repo-input', badInput);
     await page.click('#cl-clone-submit-btn');
     await expect(page.locator('#cl-clone-error-banner[role="alert"]')).toBeVisible();
@@ -1355,7 +1535,9 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   // 3. Chained modal focus restoration: Clone -> Workspace Confirm -> Cancel -> Escape restores #cl-scm-clone-btn focus
   await page.fill('#cl-clone-repo-input', 'acme/sub-repo');
   await page.click('#cl-clone-submit-btn');
-  await expect(page.locator('#workspace-confirm-modal[data-cl-modal="workspace-confirm"]')).toBeVisible();
+  await expect(
+    page.locator('#workspace-confirm-modal[data-cl-modal="workspace-confirm"]')
+  ).toBeVisible();
   await page.locator('#workspace-confirm-modal [data-cl-confirm="cancel"]').click();
   await expect(page.locator('[data-cl-modal="clone-repo"]')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -1369,17 +1551,23 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
     const customFetch = async (url: string) => {
       const u = String(url);
       if (u.includes('/repos/acme/stream-fail/git/trees/')) {
-        return new Response(JSON.stringify({
-          sha: 'deadbeef',
-          truncated: false,
-          tree: [
-            { path: 'README.md', mode: '100644', type: 'blob', size: 10, sha: '1' },
-            { path: 'midstream.js', mode: '100644', type: 'blob', size: 20, sha: '2' }
-          ]
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(
+          JSON.stringify({
+            sha: 'deadbeef',
+            truncated: false,
+            tree: [
+              { path: 'README.md', mode: '100644', type: 'blob', size: 10, sha: '1' },
+              { path: 'midstream.js', mode: '100644', type: 'blob', size: 20, sha: '2' }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
       }
       if (u.includes('/repos/acme/stream-fail')) {
-        return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ default_branch: 'main' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
       }
       if (u.includes('raw.githubusercontent.com')) {
         return new Response('rate limited', { status: 429 });
@@ -1404,7 +1592,11 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
     };
     let caught = '';
     try {
-      await ide.cloneRepo('acme/stream-fail', { intoRoot: true, force: true, fetchImpl: customFetch });
+      await ide.cloneRepo('acme/stream-fail', {
+        intoRoot: true,
+        force: true,
+        fetchImpl: customFetch
+      });
     } catch (err: any) {
       caught = String(err && err.message ? err.message : err);
     }
@@ -1445,7 +1637,8 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
       hasGitHeadFile: ide.shell.vfs.existsSync('/workspace/.git/HEAD'),
       gitHeadContent: ide.shell.vfs.readFileSync('/workspace/.git/HEAD', 'utf8'),
       headIdentity: ide.shell.gitState.headSnapshot === ide.shell.gitState.headFiles,
-      hasSrcDirAcrossStores: ide.shell.vfs.existsSync('/workspace/src') &&
+      hasSrcDirAcrossStores:
+        ide.shell.vfs.existsSync('/workspace/src') &&
         ide.kernel.fs.readdir('/workspace').some((e: any) => (e.name ?? e) === 'src')
     };
   });
@@ -1455,9 +1648,15 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   expect(rootClone.hasSrcDirAcrossStores).toBe(true);
 
   // 7. #delete-confirm-modal ARIA attributes & #reset-confirm-modal safe initial focus on Cancel
-  await page.locator('#cl-explorer-list .codelab-file-item[data-cl-file="README.md"]').click({ button: 'right' });
+  await page
+    .locator('#cl-explorer-list .codelab-file-item[data-cl-file="README.md"]')
+    .click({ button: 'right' });
   await page.locator('#cl-context-menu-slot [data-ctx-action="delete-file"]').click();
-  await expect(page.locator('#delete-confirm-modal[data-cl-modal="delete-confirm"][role="dialog"][aria-modal="true"]')).toBeVisible();
+  await expect(
+    page.locator(
+      '#delete-confirm-modal[data-cl-modal="delete-confirm"][role="dialog"][aria-modal="true"]'
+    )
+  ).toBeVisible();
   await page.locator('#delete-confirm-modal [data-cl-confirm="cancel"]').click();
 
   await page.evaluate(() => (window as any).__codelabTest.ide.resetLab());
@@ -1468,9 +1667,10 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   expect(pageErrors.filter((msg) => !msg.includes('mid-body stream reset'))).toEqual([]);
 });
 
-
 test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal & Accessibility', () => {
-  test('Search sidebar supports include/exclude globs, invalid regex alert, $1 replace, and in-place Replace All without opening tabs', async ({ page }) => {
+  test('Search sidebar supports include/exclude globs, invalid regex alert, $1 replace, and in-place Replace All without opening tabs', async ({
+    page
+  }) => {
     await page.evaluate(() => {
       const ide = (window as any).__codelabTest.ide;
       ide.setFiles({
@@ -1488,7 +1688,9 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     // Invalid regex surfaces accessible alert
     await page.click('[data-cl-search-opt="regex"]');
     await page.fill('#cl-search-input', '[unclosed(');
-    await expect(page.locator('#cl-search-results [role="alert"]')).toContainText('Invalid regular expression');
+    await expect(page.locator('#cl-search-results [role="alert"]')).toContainText(
+      'Invalid regular expression'
+    );
 
     // Glob-scoped regex search + single-match $1 replace + in-place Replace All
     await page.fill('#cl-search-include', '*.js, src/**');
@@ -1498,7 +1700,9 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     await expect(page.locator('#cl-search-results')).not.toContainText('readme.md');
 
     await page.click('[data-cl-action="search-replace-one"]');
-    const afterOne = await page.evaluate(() => (window as any).__codelabTest.ide.getFile('open.js'));
+    const afterOne = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.getFile('open.js')
+    );
     expect(afterOne).toContain('let alpha = 1;');
     expect(afterOne).toContain('const beta = 2;');
 
@@ -1516,7 +1720,9 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     expect(state.readmeMd).toBe('const keepMe = 4;\n');
   });
 
-  test('Source Control initializes Git, opens non-destructive inline Diff, creates branches, and confirms Discard', async ({ page }) => {
+  test('Source Control initializes Git, opens non-destructive inline Diff, creates branches, and confirms Discard', async ({
+    page
+  }) => {
     await page.evaluate(() => {
       const ide = (window as any).__codelabTest.ide;
       ide.setFiles({ 'service.js': 'export const port = 3000;\n' });
@@ -1550,11 +1756,15 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     await page.click('[data-cl-action="scm-discard-file"]');
     await expect(page.locator('#cl-discard-cancel-btn')).toBeFocused();
     await page.click('#cl-discard-confirm-btn');
-    const restored = await page.evaluate(() => (window as any).__codelabTest.ide.getFile('service.js'));
+    const restored = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.getFile('service.js')
+    );
     expect(restored).toBe('export const port = 3000;\n');
   });
 
-  test('Problems panel filters diagnostics by text/severity and Multi-Session Terminal isolates cwd & resets last session', async ({ page }) => {
+  test('Problems panel filters diagnostics by text/severity and Multi-Session Terminal isolates cwd & resets last session', async ({
+    page
+  }) => {
     await page.evaluate(() => {
       const ide = (window as any).__codelabTest.ide;
       ide.setFiles({
@@ -1584,7 +1794,9 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     await page.click('[data-cl-action="new-terminal-session"]');
     await expect(page.locator('#cl-terminal-sessions .codelab-session-pill')).toHaveCount(2);
 
-    const nestedCount = await page.locator('button button, button [role="button"], a button').count();
+    const nestedCount = await page
+      .locator('button button, button [role="button"], a button')
+      .count();
     expect(nestedCount).toBe(0);
   });
 });

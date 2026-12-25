@@ -40,23 +40,34 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exports;
   } else if (typeof define === 'function' && define.amd) {
-    define([], function () { return exports; });
+    define([], function () {
+      return exports;
+    });
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  const _shellLogger = (root && root.CodeLabLogger && typeof root.CodeLabLogger.createLogger === 'function')
-    ? root.CodeLabLogger.createLogger()
-    : {
-        debug() {},
-        info(...args) { if (typeof console !== 'undefined' && console.info) console.info('[code-lab]', ...args); },
-        warn(...args) { if (typeof console !== 'undefined' && console.warn) console.warn('[code-lab]', ...args); },
-        error(...args) { if (typeof console !== 'undefined' && console.error) console.error('[code-lab]', ...args); }
-      };
+  const _shellLogger =
+    root && root.CodeLabLogger && typeof root.CodeLabLogger.createLogger === 'function'
+      ? root.CodeLabLogger.createLogger()
+      : {
+          debug() {},
+          info(...args) {
+            if (typeof console !== 'undefined' && console.info) console.info('[code-lab]', ...args);
+          },
+          warn(...args) {
+            if (typeof console !== 'undefined' && console.warn) console.warn('[code-lab]', ...args);
+          },
+          error(...args) {
+            if (typeof console !== 'undefined' && console.error)
+              console.error('[code-lab]', ...args);
+          }
+        };
 
   function getRuntimeModule() {
     if (typeof root !== 'undefined' && root && root.CodeLabRuntime) return root.CodeLabRuntime;
-    if (typeof globalThis !== 'undefined' && globalThis.CodeLabRuntime) return globalThis.CodeLabRuntime;
+    if (typeof globalThis !== 'undefined' && globalThis.CodeLabRuntime)
+      return globalThis.CodeLabRuntime;
     try {
       if (typeof require !== 'undefined') return require('./runtime.js');
     } catch (err) {
@@ -96,10 +107,21 @@
     }
 
     let sourceCode = typeof runOpts.replCode === 'string' ? runOpts.replCode : '';
-    if (!sourceCode && typeof runOpts.entry === 'string' && ctx && ctx.vfs && typeof ctx.vfs.existsSync === 'function') {
+    if (
+      !sourceCode &&
+      typeof runOpts.entry === 'string' &&
+      ctx &&
+      ctx.vfs &&
+      typeof ctx.vfs.existsSync === 'function'
+    ) {
       try {
-        const absEntry = typeof ctx.resolvePath === 'function' ? ctx.resolvePath(runOpts.entry) : runOpts.entry;
-        const candidate = ctx.vfs.existsSync(absEntry) ? absEntry : (ctx.vfs.existsSync(runOpts.entry) ? runOpts.entry : '');
+        const absEntry =
+          typeof ctx.resolvePath === 'function' ? ctx.resolvePath(runOpts.entry) : runOpts.entry;
+        const candidate = ctx.vfs.existsSync(absEntry)
+          ? absEntry
+          : ctx.vfs.existsSync(runOpts.entry)
+            ? runOpts.entry
+            : '';
         if (candidate) {
           sourceCode = String(ctx.vfs.readFileSync(candidate, 'utf8') || '');
         }
@@ -111,11 +133,48 @@
     // Best-effort preload external npm packages if imported and not already in VFS node_modules
     let preloadedNpmModules = runOpts.npmModules;
     const BUILTIN_SPECS = new Set([
-      'assert', 'buffer', 'child_process', 'cluster', 'console', 'constants', 'crypto', 'dgram',
-      'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'http', 'http2', 'https', 'inspector',
-      'module', 'net', 'os', 'path', 'perf_hooks', 'process', 'punycode', 'querystring', 'readline',
-      'repl', 'sqlite', 'stream', 'string_decoder', 'sys', 'test', 'timers', 'tls', 'tty', 'url',
-      'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib'
+      'assert',
+      'buffer',
+      'child_process',
+      'cluster',
+      'console',
+      'constants',
+      'crypto',
+      'dgram',
+      'diagnostics_channel',
+      'dns',
+      'domain',
+      'events',
+      'fs',
+      'http',
+      'http2',
+      'https',
+      'inspector',
+      'module',
+      'net',
+      'os',
+      'path',
+      'perf_hooks',
+      'process',
+      'punycode',
+      'querystring',
+      'readline',
+      'repl',
+      'sqlite',
+      'stream',
+      'string_decoder',
+      'sys',
+      'test',
+      'timers',
+      'tls',
+      'tty',
+      'url',
+      'util',
+      'v8',
+      'vm',
+      'wasi',
+      'worker_threads',
+      'zlib'
     ]);
     let hasExternalPkg = false;
     if (sourceCode && !(runOpts.isBackground || (ctx && ctx.isBackground))) {
@@ -124,7 +183,9 @@
       while ((sm = specRe.exec(sourceCode)) !== null) {
         const spec = sm[1];
         if (spec.startsWith('node:') || spec.startsWith('bun:')) continue;
-        const rootPkg = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0];
+        const rootPkg = spec.startsWith('@')
+          ? spec.split('/').slice(0, 2).join('/')
+          : spec.split('/')[0];
         if (!BUILTIN_SPECS.has(rootPkg)) {
           hasExternalPkg = true;
           break;
@@ -144,7 +205,10 @@
 
     const onRequestStdin =
       (ctx && typeof ctx.onRequestStdin === 'function' ? ctx.onRequestStdin : null) ||
-      (ctx && ctx.shell && ctx.shell.options && typeof ctx.shell.options.onRequestStdin === 'function'
+      (ctx &&
+      ctx.shell &&
+      ctx.shell.options &&
+      typeof ctx.shell.options.onRequestStdin === 'function'
         ? ctx.shell.options.onRequestStdin
         : undefined);
 
@@ -156,7 +220,9 @@
       runOpts.isBackground ||
       (ctx && ctx.isBackground) ||
       hasActivePortServers ||
-      /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(sourceCode)
+      /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(
+        sourceCode
+      )
     );
 
     const resolvedInstanceId =
@@ -173,7 +239,11 @@
       onRequestStdin
     };
 
-    if (!needsPortTable && typeof Worker !== 'undefined' && typeof rm.executeInWorker === 'function') {
+    if (
+      !needsPortTable &&
+      typeof Worker !== 'undefined' &&
+      typeof rm.executeInWorker === 'function'
+    ) {
       const workerOpts = { ...mergedOpts };
       delete workerOpts.activePortTable;
       delete workerOpts.portTable;
@@ -321,7 +391,10 @@
     let closeIdx = -1;
     let depth = 0;
     for (let i = 0; i < str.length; i++) {
-      if (str[i] === '\\') { i++; continue; }
+      if (str[i] === '\\') {
+        i++;
+        continue;
+      }
       if (str[i] === '{') {
         if (depth === 0) openIdx = i;
         depth++;
@@ -330,7 +403,11 @@
           depth--;
           if (depth === 0) {
             const inner = str.slice(openIdx + 1, i);
-            if (hasTopLevelComma(inner) || /^-?\d+\.\.-?\d+(?:\.\.-?\d+)?$/.test(inner) || /^[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?$/.test(inner)) {
+            if (
+              hasTopLevelComma(inner) ||
+              /^-?\d+\.\.-?\d+(?:\.\.-?\d+)?$/.test(inner) ||
+              /^[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?$/.test(inner)
+            ) {
               closeIdx = i;
               break;
             }
@@ -354,12 +431,14 @@
       const rawEnd = numMatch[2];
       const start = parseInt(rawStart, 10);
       const end = parseInt(rawEnd, 10);
-      let step = numMatch[3] !== undefined ? parseInt(numMatch[3], 10) : (start <= end ? 1 : -1);
+      let step = numMatch[3] !== undefined ? parseInt(numMatch[3], 10) : start <= end ? 1 : -1;
       if (step === 0) step = 1;
       if ((start <= end && step < 0) || (start > end && step > 0)) step = -step;
-      const padWidth = (rawStart.startsWith('0') && rawStart.length > 1) || (rawEnd.startsWith('0') && rawEnd.length > 1)
-        ? Math.max(rawStart.length, rawEnd.length)
-        : 0;
+      const padWidth =
+        (rawStart.startsWith('0') && rawStart.length > 1) ||
+        (rawEnd.startsWith('0') && rawEnd.length > 1)
+          ? Math.max(rawStart.length, rawEnd.length)
+          : 0;
       for (let v = start; step > 0 ? v <= end : v >= end; v += step) {
         let s = String(Math.abs(v));
         if (padWidth > 0) s = s.padStart(padWidth - (v < 0 ? 1 : 0), '0');
@@ -391,7 +470,10 @@
   function hasTopLevelComma(s) {
     let d = 0;
     for (let i = 0; i < s.length; i++) {
-      if (s[i] === '\\') { i++; continue; }
+      if (s[i] === '\\') {
+        i++;
+        continue;
+      }
       if (s[i] === '{') d++;
       else if (s[i] === '}') d = Math.max(0, d - 1);
       else if (s[i] === ',' && d === 0) return true;
@@ -409,9 +491,13 @@
         i++;
         continue;
       }
-      if (s[i] === '{') { d++; cur += s[i]; }
-      else if (s[i] === '}') { d = Math.max(0, d - 1); cur += s[i]; }
-      else if (s[i] === ',' && d === 0) {
+      if (s[i] === '{') {
+        d++;
+        cur += s[i];
+      } else if (s[i] === '}') {
+        d = Math.max(0, d - 1);
+        cur += s[i];
+      } else if (s[i] === ',' && d === 0) {
         parts.push(cur);
         cur = '';
       } else {
@@ -436,7 +522,10 @@
 
     while (i < len) {
       const ch = src[i];
-      if (/\s/.test(ch)) { i++; continue; }
+      if (/\s/.test(ch)) {
+        i++;
+        continue;
+      }
 
       // Multi-char operators
       const three = src.slice(i, i + 3);
@@ -446,7 +535,29 @@
         continue;
       }
       const two = src.slice(i, i + 2);
-      if (['**', '++', '--', '<<', '>>', '<=', '>=', '==', '!=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '&=', '^=', '|='].includes(two)) {
+      if (
+        [
+          '**',
+          '++',
+          '--',
+          '<<',
+          '>>',
+          '<=',
+          '>=',
+          '==',
+          '!=',
+          '&&',
+          '||',
+          '+=',
+          '-=',
+          '*=',
+          '/=',
+          '%=',
+          '&=',
+          '^=',
+          '|='
+        ].includes(two)
+      ) {
         tokens.push({ type: 'OP', value: two });
         i += 2;
         continue;
@@ -468,9 +579,18 @@
         } else {
           while (i < len && /[a-zA-Z0-9_?#]/.test(src[i])) vName += src[i++];
         }
-        const rawVal = env[vName] !== undefined ? env[vName] : (shellEnv && shellEnv[vName] !== undefined ? shellEnv[vName] : '0');
+        const rawVal =
+          env[vName] !== undefined
+            ? env[vName]
+            : shellEnv && shellEnv[vName] !== undefined
+              ? shellEnv[vName]
+              : '0';
         const parsed = Number(rawVal);
-        tokens.push({ type: 'NUM', value: Number.isFinite(parsed) ? Math.trunc(parsed) : 0, name: vName });
+        tokens.push({
+          type: 'NUM',
+          value: Number.isFinite(parsed) ? Math.trunc(parsed) : 0,
+          name: vName
+        });
         continue;
       }
 
@@ -485,7 +605,8 @@
         if (/^0[xX]/.test(numStr)) val = parseInt(numStr.slice(2), 16) || 0;
         else if (/^0[bB]/.test(numStr)) val = parseInt(numStr.slice(2), 2) || 0;
         else if (/^0[oO]/.test(numStr)) val = parseInt(numStr.slice(2), 8) || 0;
-        else if (numStr.length > 1 && numStr.startsWith('0') && /^[0-7]+$/.test(numStr)) val = parseInt(numStr, 8) || 0;
+        else if (numStr.length > 1 && numStr.startsWith('0') && /^[0-7]+$/.test(numStr))
+          val = parseInt(numStr, 8) || 0;
         else val = parseInt(numStr, 10) || 0;
         tokens.push({ type: 'NUM', value: val });
         continue;
@@ -507,7 +628,12 @@
     const next = () => tokens[pos++] || null;
 
     function getVar(name) {
-      const v = env[name] !== undefined ? env[name] : (shellEnv && shellEnv[name] !== undefined ? shellEnv[name] : 0);
+      const v =
+        env[name] !== undefined
+          ? env[name]
+          : shellEnv && shellEnv[name] !== undefined
+            ? shellEnv[name]
+            : 0;
       const n = Number(v);
       return Number.isFinite(n) ? Math.trunc(n) : 0;
     }
@@ -531,7 +657,13 @@
     function parseAssign() {
       if (peek() && (peek().type === 'IDENT' || (peek().type === 'NUM' && peek().name))) {
         const nextTok = tokens[pos + 1];
-        if (nextTok && nextTok.type === 'OP' && ['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|='].includes(nextTok.value)) {
+        if (
+          nextTok &&
+          nextTok.type === 'OP' &&
+          ['=', '+=', '-=', '*=', '/=', '%=', '<<=', '>>=', '&=', '^=', '|='].includes(
+            nextTok.value
+          )
+        ) {
           const ident = next().name;
           const op = next().value;
           const rhs = parseAssign();
@@ -569,7 +701,7 @@
       while (peek() && peek().type === 'OP' && peek().value === '||') {
         next();
         const right = parseLogicalAnd();
-        left = (left !== 0 || right !== 0) ? 1 : 0;
+        left = left !== 0 || right !== 0 ? 1 : 0;
       }
       return left;
     }
@@ -579,7 +711,7 @@
       while (peek() && peek().type === 'OP' && peek().value === '&&') {
         next();
         const right = parseBitOr();
-        left = (left !== 0 && right !== 0) ? 1 : 0;
+        left = left !== 0 && right !== 0 ? 1 : 0;
       }
       return left;
     }
@@ -616,7 +748,7 @@
       while (peek() && peek().type === 'OP' && (peek().value === '==' || peek().value === '!=')) {
         const op = next().value;
         const right = parseRelational();
-        left = op === '==' ? (left === right ? 1 : 0) : (left !== right ? 1 : 0);
+        left = op === '==' ? (left === right ? 1 : 0) : left !== right ? 1 : 0;
       }
       return left;
     }
@@ -639,7 +771,7 @@
       while (peek() && peek().type === 'OP' && (peek().value === '<<' || peek().value === '>>')) {
         const op = next().value;
         const right = parseAdd();
-        left = op === '<<' ? (left << right) : (left >> right);
+        left = op === '<<' ? left << right : left >> right;
       }
       return left;
     }
@@ -649,7 +781,7 @@
       while (peek() && peek().type === 'OP' && (peek().value === '+' || peek().value === '-')) {
         const op = next().value;
         const right = parseMul();
-        left = op === '+' ? (left + right) : (left - right);
+        left = op === '+' ? left + right : left - right;
       }
       return left;
     }
@@ -661,7 +793,7 @@
         const right = parsePow();
         if (op === '*') left = left * right;
         else if (op === '/') left = right === 0 ? 0 : Math.trunc(left / right);
-        else if (op === '%') left = right === 0 ? 0 : (left % right);
+        else if (op === '%') left = right === 0 ? 0 : left % right;
       }
       return left;
     }
@@ -679,10 +811,22 @@
     function parseUnary() {
       const t = peek();
       if (t && t.type === 'OP') {
-        if (t.value === '+') { next(); return +parseUnary(); }
-        if (t.value === '-') { next(); return -parseUnary(); }
-        if (t.value === '!') { next(); return parseUnary() === 0 ? 1 : 0; }
-        if (t.value === '~') { next(); return ~parseUnary(); }
+        if (t.value === '+') {
+          next();
+          return +parseUnary();
+        }
+        if (t.value === '-') {
+          next();
+          return -parseUnary();
+        }
+        if (t.value === '!') {
+          next();
+          return parseUnary() === 0 ? 1 : 0;
+        }
+        if (t.value === '~') {
+          next();
+          return ~parseUnary();
+        }
         if (t.value === '++' || t.value === '--') {
           const op = next().value;
           const target = peek();
@@ -717,7 +861,12 @@
       }
       if (t.type === 'NUM') {
         next();
-        if (t.name && peek() && peek().type === 'OP' && (peek().value === '++' || peek().value === '--')) {
+        if (
+          t.name &&
+          peek() &&
+          peek().type === 'OP' &&
+          (peek().value === '++' || peek().value === '--')
+        ) {
           const op = next().value;
           setVar(t.name, op === '++' ? t.value + 1 : t.value - 1);
         }
@@ -774,7 +923,7 @@
 
     traverse(searchRoot, '');
 
-    const targetGlob = isAbs ? pattern : (pattern.startsWith('./') ? pattern.slice(2) : pattern);
+    const targetGlob = isAbs ? pattern : pattern.startsWith('./') ? pattern.slice(2) : pattern;
     const regex = globToRegExp(targetGlob, true);
 
     const matches = [];
@@ -795,7 +944,7 @@
           }
         }
         if (!dotMismatch) {
-          matches.push(isAbs ? item.full : (pattern.startsWith('./') ? './' + item.rel : item.rel));
+          matches.push(isAbs ? item.full : pattern.startsWith('./') ? './' + item.rel : item.rel);
         }
       }
     }
@@ -832,7 +981,14 @@
         }
         if (tokens.length > 0) {
           const lastType = tokens[tokens.length - 1].type;
-          if (lastType !== 'SEMICOLON' && lastType !== 'DSEMI' && lastType !== 'AND' && lastType !== 'OR' && lastType !== 'PIPE' && lastType !== 'LPAREN') {
+          if (
+            lastType !== 'SEMICOLON' &&
+            lastType !== 'DSEMI' &&
+            lastType !== 'AND' &&
+            lastType !== 'OR' &&
+            lastType !== 'PIPE' &&
+            lastType !== 'LPAREN'
+          ) {
             tokens.push({ type: 'SEMICOLON', raw: ';' });
           }
         }
@@ -913,11 +1069,18 @@
       }
 
       // Redirection: 2>&1 or 1>&2 or 2>> or 2> or 1>> or 1> or 0<
-      if ((ch === '1' || ch === '2' || ch === '0') && (commandLine[i + 1] === '>' || commandLine[i + 1] === '<')) {
+      if (
+        (ch === '1' || ch === '2' || ch === '0') &&
+        (commandLine[i + 1] === '>' || commandLine[i + 1] === '<')
+      ) {
         const fd = parseInt(ch, 10);
         const opChar = commandLine[i + 1];
 
-        if (opChar === '>' && commandLine[i + 2] === '&' && (commandLine[i + 3] === '1' || commandLine[i + 3] === '2')) {
+        if (
+          opChar === '>' &&
+          commandLine[i + 2] === '&' &&
+          (commandLine[i + 3] === '1' || commandLine[i + 3] === '2')
+        ) {
           const targetFd = parseInt(commandLine[i + 3], 10);
           tokens.push({ type: 'REDIRECT_FD', sourceFd: fd, targetFd, raw: `${fd}>&${targetFd}` });
           i += 4;
@@ -937,7 +1100,10 @@
 
       // Redirection: >> or >&1 or >&2 or >
       if (ch === '>') {
-        if (commandLine[i + 1] === '&' && (commandLine[i + 2] === '1' || commandLine[i + 2] === '2')) {
+        if (
+          commandLine[i + 1] === '&' &&
+          (commandLine[i + 2] === '1' || commandLine[i + 2] === '2')
+        ) {
           const targetFd = parseInt(commandLine[i + 2], 10);
           tokens.push({ type: 'REDIRECT_FD', sourceFd: 1, targetFd, raw: `>&${targetFd}` });
           i += 3;
@@ -982,7 +1148,8 @@
             }
           }
 
-          const searchStart = pendingHeredocEnd > i ? pendingHeredocEnd : commandLine.indexOf('\n', i);
+          const searchStart =
+            pendingHeredocEnd > i ? pendingHeredocEnd : commandLine.indexOf('\n', i);
           let body = '';
           if (searchStart !== -1 && searchStart < len) {
             let lineStart = searchStart + 1;
@@ -1029,7 +1196,16 @@
 
       while (i < len) {
         const c = commandLine[i];
-        if (/\s/.test(c) || c === '|' || c === '&' || c === ';' || c === '<' || c === '>' || c === '(' || c === ')') {
+        if (
+          /\s/.test(c) ||
+          c === '|' ||
+          c === '&' ||
+          c === ';' ||
+          c === '<' ||
+          c === '>' ||
+          c === '(' ||
+          c === ')'
+        ) {
           break;
         }
 
@@ -1062,8 +1238,16 @@
                 i += 2;
                 continue;
               }
-              if (nextC === 'n') { currentLit += '\n'; i += 2; continue; }
-              if (nextC === 't') { currentLit += '\t'; i += 2; continue; }
+              if (nextC === 'n') {
+                currentLit += '\n';
+                i += 2;
+                continue;
+              }
+              if (nextC === 't') {
+                currentLit += '\t';
+                i += 2;
+                continue;
+              }
               currentLit += '\\' + nextC;
               i += 2;
               continue;
@@ -1071,7 +1255,10 @@
 
             // Arithmetic expansion inside double quotes: $((...))
             if (dc === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
-              if (currentLit) { dqParts.push({ type: 'literal', value: currentLit }); currentLit = ''; }
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
               i += 3;
               let depth = 2;
               let expr = '';
@@ -1099,7 +1286,10 @@
 
             // Command substitution inside double quotes: $(...)
             if (dc === '$' && commandLine[i + 1] === '(') {
-              if (currentLit) { dqParts.push({ type: 'literal', value: currentLit }); currentLit = ''; }
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
               i += 2;
               let depth = 1;
               let subCmd = '';
@@ -1115,7 +1305,10 @@
 
             // Backtick substitution inside double quotes: `...`
             if (dc === '`') {
-              if (currentLit) { dqParts.push({ type: 'literal', value: currentLit }); currentLit = ''; }
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
               i++;
               let subCmd = '';
               while (i < len && commandLine[i] !== '`') {
@@ -1128,7 +1321,10 @@
 
             // Variable inside double quotes: ${VAR} or $VAR
             if (dc === '$') {
-              if (currentLit) { dqParts.push({ type: 'literal', value: currentLit }); currentLit = ''; }
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
               i++;
               if (commandLine[i] === '{') {
                 i++;
@@ -1543,7 +1739,10 @@
           if (peek() && peek().type === 'LPAREN') next();
           const patterns = [];
           while (pos < tokens.length && peek().type !== 'RPAREN' && !isWord(peek(), 'esac')) {
-            if (peek().type === 'PIPE') { next(); continue; }
+            if (peek().type === 'PIPE') {
+              next();
+              continue;
+            }
             patterns.push(next());
           }
           if (peek() && peek().type === 'RPAREN') next();
@@ -1578,7 +1777,13 @@
           body
         };
       }
-      if (tok.type === 'WORD' && tokens[pos + 1] && tokens[pos + 1].type === 'LPAREN' && tokens[pos + 2] && tokens[pos + 2].type === 'RPAREN') {
+      if (
+        tok.type === 'WORD' &&
+        tokens[pos + 1] &&
+        tokens[pos + 1].type === 'LPAREN' &&
+        tokens[pos + 2] &&
+        tokens[pos + 2].type === 'RPAREN'
+      ) {
         const fnName = next().raw;
         next(); // (
         next(); // )
@@ -1612,14 +1817,26 @@
             words.push(t);
           } else {
             const rawOp = t.raw || t.op || '';
-            words.push({ type: 'WORD', segments: [{ type: 'literal', value: rawOp }], raw: rawOp, hasWildcard: false });
+            words.push({
+              type: 'WORD',
+              segments: [{ type: 'literal', value: rawOp }],
+              raw: rawOp,
+              hasWildcard: false
+            });
           }
           continue;
         }
 
-        if (token.type === 'PIPE' || token.type === 'AND' || token.type === 'OR' ||
-            token.type === 'SEMICOLON' || token.type === 'DSEMI' || token.type === 'BACKGROUND' ||
-            token.type === 'LPAREN' || token.type === 'RPAREN') {
+        if (
+          token.type === 'PIPE' ||
+          token.type === 'AND' ||
+          token.type === 'OR' ||
+          token.type === 'SEMICOLON' ||
+          token.type === 'DSEMI' ||
+          token.type === 'BACKGROUND' ||
+          token.type === 'LPAREN' ||
+          token.type === 'RPAREN'
+        ) {
           break;
         }
 
@@ -1701,7 +1918,15 @@
   // =========================================================================
   function createFallbackVfs() {
     const files = new Map();
-    const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
+    const dirs = new Set([
+      '/',
+      '/tmp',
+      '/workspace',
+      '/etc',
+      '/home',
+      '/home/user',
+      '/home/codelab'
+    ]);
     let _activeStdin = '';
     let _currentCwd = '/workspace';
 
@@ -1733,7 +1958,14 @@
       statSync(p) {
         const np = norm(p);
         if (dirs.has(np)) {
-          return { size: 0, mtimeMs: Date.now(), isDirectory: () => true, isFile: () => false, isSymbolicLink: () => false, mode: 0o40755 };
+          return {
+            size: 0,
+            mtimeMs: Date.now(),
+            isDirectory: () => true,
+            isFile: () => false,
+            isSymbolicLink: () => false,
+            mode: 0o40755
+          };
         }
         const f = files.get(np);
         if (f) {
@@ -1758,7 +1990,12 @@
         const np = norm(p);
         const targetAbs = norm(target);
         const content = files.has(targetAbs) ? files.get(targetAbs).data : '';
-        files.set(np, { data: content, mtimeMs: Date.now(), mode: 0o120777, symlinkTarget: target });
+        files.set(np, {
+          data: content,
+          mtimeMs: Date.now(),
+          mode: 0o120777,
+          symlinkTarget: target
+        });
       },
       chmodSync(p, mode) {
         const np = norm(p);
@@ -1843,20 +2080,30 @@
         if (!dirs.has(parent)) {
           const parts = parent.split('/').filter(Boolean);
           let cur = '';
-          for (const pt of parts) { cur += '/' + pt; dirs.add(cur); }
+          for (const pt of parts) {
+            cur += '/' + pt;
+            dirs.add(cur);
+          }
         }
         const isBinary = data instanceof Uint8Array;
-        const rawBytes = isBinary ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
+        const rawBytes = isBinary
+          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+          : null;
         const str = isBinary
           ? new TextDecoder('utf-8').decode(rawBytes)
-          : (typeof data === 'string' ? data : (data && data.toString ? data.toString('utf8') : String(data)));
+          : typeof data === 'string'
+            ? data
+            : data && data.toString
+              ? data.toString('utf8')
+              : String(data);
         const prevMode = files.has(np) ? files.get(np).mode : 0o100644;
         files.set(np, { data: str, rawBytes, mtimeMs: Date.now(), mode: prevMode });
       },
       appendFileSync(p, data) {
         const np = norm(p);
         const prev = files.has(np) ? files.get(np).data : '';
-        const str = typeof data === 'string' ? data : (data.toString ? data.toString('utf8') : String(data));
+        const str =
+          typeof data === 'string' ? data : data.toString ? data.toString('utf8') : String(data);
         this.writeFileSync(np, prev + str);
       },
       mkdirSync(p, opts = {}) {
@@ -1869,7 +2116,10 @@
           if (!recursive) throw new Error(`ENOENT: no such file or directory, mkdir '${p}'`);
           const parts = np.split('/').filter(Boolean);
           let cur = '';
-          for (const pt of parts) { cur += '/' + pt; dirs.add(cur); }
+          for (const pt of parts) {
+            cur += '/' + pt;
+            dirs.add(cur);
+          }
           return;
         }
         dirs.add(np);
@@ -1912,7 +2162,10 @@
         const np = norm(p);
         const recursive = Boolean(opts && opts.recursive);
         const force = Boolean(opts && opts.force);
-        if (files.has(np)) { files.delete(np); return; }
+        if (files.has(np)) {
+          files.delete(np);
+          return;
+        }
         if (dirs.has(np)) {
           if (!recursive) {
             const err = new Error(`EISDIR: illegal operation on a directory, rm '${p}'`);
@@ -1924,7 +2177,8 @@
             if (f.startsWith(prefix)) files.delete(f);
           }
           for (const d of Array.from(dirs)) {
-            if (d.startsWith(prefix) && d !== '/' && d !== '/workspace' && d !== '/tmp') dirs.delete(d);
+            if (d.startsWith(prefix) && d !== '/' && d !== '/workspace' && d !== '/tmp')
+              dirs.delete(d);
           }
           if (np !== '/' && np !== '/workspace' && np !== '/tmp') dirs.delete(np);
           return;
@@ -1962,9 +2216,8 @@
         const d = norm(dst);
         if (!files.has(s)) throw new Error(`ENOENT: no such file or directory, copy '${src}'`);
         const srcEntry = files.get(s);
-        const rawCopy = srcEntry.rawBytes instanceof Uint8Array
-          ? new Uint8Array(srcEntry.rawBytes)
-          : null;
+        const rawCopy =
+          srcEntry.rawBytes instanceof Uint8Array ? new Uint8Array(srcEntry.rawBytes) : null;
         files.set(d, {
           data: srcEntry.data,
           rawBytes: rawCopy,
@@ -2009,7 +2262,9 @@
     }
 
     // 1. SSH format: git@github.com:owner/repo(.git)
-    const sshMatch = raw.match(/^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    const sshMatch = raw.match(
+      /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/
+    );
     if (sshMatch) {
       owner = sshMatch[1];
       repo = sshMatch[2];
@@ -2026,12 +2281,22 @@
     }
 
     // 2. HTTPS / HTTP / github.com format
-    const httpMatch = raw.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(tree|blob)\/([^/]+)(?:\/(.+?))?)?\/?$/);
+    const httpMatch = raw.match(
+      /^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(tree|blob)\/([^/]+)(?:\/(.+?))?)?\/?$/
+    );
     if (httpMatch) {
       owner = httpMatch[1];
       repo = httpMatch[2];
-      const rawTail = httpMatch[4] ? (httpMatch[5] ? `${httpMatch[4]}/${httpMatch[5].replace(/^\/+|\/+$/g, '')}` : httpMatch[4]) : null;
-      const slashBranchPrefix = rawTail && /^(?:feature|feat|fix|bugfix|hotfix|release|chore|refactor|docs|test|ci|depend|dependabot)\/[^/]+$/.test(rawTail);
+      const rawTail = httpMatch[4]
+        ? httpMatch[5]
+          ? `${httpMatch[4]}/${httpMatch[5].replace(/^\/+|\/+$/g, '')}`
+          : httpMatch[4]
+        : null;
+      const slashBranchPrefix =
+        rawTail &&
+        /^(?:feature|feat|fix|bugfix|hotfix|release|chore|refactor|docs|test|ci|depend|dependabot)\/[^/]+$/.test(
+          rawTail
+        );
       if (slashBranchPrefix && !branch) {
         branch = rawTail;
         subpath = null;
@@ -2053,7 +2318,9 @@
     }
 
     // 3. Shorthand format: owner/repo or owner/repo@branch (where owner has no dots)
-    const shortMatch = raw.match(/^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:@([A-Za-z0-9_./-]+))?$/);
+    const shortMatch = raw.match(
+      /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:@([A-Za-z0-9_./-]+))?$/
+    );
     if (shortMatch && !shortMatch[1].startsWith('-')) {
       owner = shortMatch[1];
       repo = shortMatch[2];
@@ -2262,9 +2529,7 @@
         value(rawPath) {
           const gs = typeof getGitState === 'function' ? getGitState() : null;
           const root =
-            typeof getRepoRoot === 'function'
-              ? getRepoRoot()
-              : ((gs && gs.repoRoot) || '/workspace');
+            typeof getRepoRoot === 'function' ? getRepoRoot() : (gs && gs.repoRoot) || '/workspace';
           const rel = normalizeGitRelPath(rawPath, root);
           if (!rel) return map;
           let content = null;
@@ -2336,10 +2601,7 @@
     if (!vfs || typeof vfs.existsSync !== 'function' || typeof vfs.readFileSync !== 'function') {
       return null;
     }
-    const candidates = [
-      PosixPath.join(repoRoot, '.git/HEAD'),
-      '/workspace/.git/HEAD'
-    ];
+    const candidates = [PosixPath.join(repoRoot, '.git/HEAD'), '/workspace/.git/HEAD'];
     for (const headFile of candidates) {
       if (vfs.existsSync(headFile)) {
         try {
@@ -2358,11 +2620,11 @@
     const cleanCwd = PosixPath.normalize(cwd || '/workspace');
     const hasDotGit = Boolean(
       vfs &&
-        typeof vfs.existsSync === 'function' &&
-        (vfs.existsSync(PosixPath.join(cleanCwd, '.git')) ||
-          vfs.existsSync(PosixPath.join(cleanCwd, '.git/HEAD')) ||
-          vfs.existsSync('/workspace/.git') ||
-          vfs.existsSync('/workspace/.git/HEAD'))
+      typeof vfs.existsSync === 'function' &&
+      (vfs.existsSync(PosixPath.join(cleanCwd, '.git')) ||
+        vfs.existsSync(PosixPath.join(cleanCwd, '.git/HEAD')) ||
+        vfs.existsSync('/workspace/.git') ||
+        vfs.existsSync('/workspace/.git/HEAD'))
     );
 
     let _initialized = Boolean(options.gitInitialized === true || hasDotGit);
@@ -2371,9 +2633,7 @@
     const initialBranch = detectedBranch || 'main';
 
     let _headFiles = _initialized ? snapshotWorktree(vfs, cleanCwd) : {};
-    let _headCommit = _initialized
-      ? computeGitShortHash(JSON.stringify(_headFiles) + ':init')
-      : '';
+    let _headCommit = _initialized ? computeGitShortHash(JSON.stringify(_headFiles) + ':init') : '';
     const initTs = Date.now();
     let _commits = _initialized
       ? [
@@ -2395,7 +2655,12 @@
       remotes: {}
     };
 
-    let _stagedMap = attachShellStagedMapShim(new Map(), vfs, () => _repoRoot, () => gs);
+    let _stagedMap = attachShellStagedMapShim(
+      new Map(),
+      vfs,
+      () => _repoRoot,
+      () => gs
+    );
 
     Object.defineProperties(gs, {
       initialized: {
@@ -2467,10 +2732,20 @@
         },
         set(v) {
           if (v instanceof Map) {
-            _stagedMap = attachShellStagedMapShim(v, vfs, () => _repoRoot, () => gs);
+            _stagedMap = attachShellStagedMapShim(
+              v,
+              vfs,
+              () => _repoRoot,
+              () => gs
+            );
             pruneShellStagedMap(gs, _stagedMap);
           } else {
-            const converted = attachShellStagedMapShim(new Map(), vfs, () => _repoRoot, () => gs);
+            const converted = attachShellStagedMapShim(
+              new Map(),
+              vfs,
+              () => _repoRoot,
+              () => gs
+            );
             if (v && typeof v[Symbol.iterator] === 'function') {
               for (const item of v) {
                 if (typeof item === 'string') {
@@ -2497,7 +2772,12 @@
         },
         set(v) {
           if (v instanceof Map) {
-            _stagedMap = attachShellStagedMapShim(v, vfs, () => _repoRoot, () => gs);
+            _stagedMap = attachShellStagedMapShim(
+              v,
+              vfs,
+              () => _repoRoot,
+              () => gs
+            );
             pruneShellStagedMap(gs, _stagedMap);
           }
         }
@@ -2522,16 +2802,27 @@
     return gs;
   }
 
-  const BINARY_OR_HEAVY_EXT_RE = /\.(png|jpg|jpeg|gif|webp|ico|bmp|tiff|woff|woff2|ttf|eot|otf|mp3|mp4|wav|ogg|webm|avi|mov|pdf|zip|tar|gz|tgz|bz2|7z|rar|exe|dll|so|dylib|wasm|pyc|pyo|class|jar|war|ear|bin|dat|iso|dmg|pkg|deb|rpm|o|a|lib|DS_Store)$/i;
+  const BINARY_OR_HEAVY_EXT_RE =
+    /\.(png|jpg|jpeg|gif|webp|ico|bmp|tiff|woff|woff2|ttf|eot|otf|mp3|mp4|wav|ogg|webm|avi|mov|pdf|zip|tar|gz|tgz|bz2|7z|rar|exe|dll|so|dylib|wasm|pyc|pyo|class|jar|war|ear|bin|dat|iso|dmg|pkg|deb|rpm|o|a|lib|DS_Store)$/i;
 
   function scoreRepoFilePriority(relPath) {
     const lower = relPath.toLowerCase();
     const base = PosixPath.basename(lower);
     const depth = relPath.split('/').length;
-    if (base === 'readme.md' || base === 'package.json' || base === 'cargo.toml' || base === 'go.mod' || base === 'pyproject.toml') return 0;
-    if (depth === 1 && /\.(js|ts|jsx|tsx|mjs|cjs|py|go|rs|json|md|yml|yaml|toml|sh)$/.test(lower)) return 1;
-    if (lower.startsWith('src/') || lower.startsWith('lib/') || lower.startsWith('app/')) return 2 + depth * 0.1;
-    if (lower.startsWith('test/') || lower.startsWith('tests/') || lower.startsWith('examples/')) return 5 + depth * 0.1;
+    if (
+      base === 'readme.md' ||
+      base === 'package.json' ||
+      base === 'cargo.toml' ||
+      base === 'go.mod' ||
+      base === 'pyproject.toml'
+    )
+      return 0;
+    if (depth === 1 && /\.(js|ts|jsx|tsx|mjs|cjs|py|go|rs|json|md|yml|yaml|toml|sh)$/.test(lower))
+      return 1;
+    if (lower.startsWith('src/') || lower.startsWith('lib/') || lower.startsWith('app/'))
+      return 2 + depth * 0.1;
+    if (lower.startsWith('test/') || lower.startsWith('tests/') || lower.startsWith('examples/'))
+      return 5 + depth * 0.1;
     return 10 + depth * 0.1;
   }
 
@@ -2542,13 +2833,16 @@
     }
     const parsed = parseGitHubRepoUrl(repoInput);
     if (!parsed) {
-      throw new Error(`fatal: repository '${repoInput}' does not exist or is not a valid GitHub repository URL`);
+      throw new Error(
+        `fatal: repository '${repoInput}' does not exist or is not a valid GitHub repository URL`
+      );
     }
     if (!vfs) {
       throw new Error('fatal: virtual filesystem (vfs) is required to clone repository');
     }
 
-    const fetchFn = options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    const fetchFn =
+      options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!fetchFn) {
       throw new Error('fatal: global fetch API is unavailable in this environment');
     }
@@ -2574,7 +2868,10 @@
     let repoNotFound = false;
 
     if (onProgress) {
-      onProgress({ phase: 'metadata', message: `Fetching repository metadata for ${owner}/${repo}...` });
+      onProgress({
+        phase: 'metadata',
+        message: `Fetching repository metadata for ${owner}/${repo}...`
+      });
     }
 
     // Strategy A: GitHub REST API (with automatic fallback if rate-limited)
@@ -2596,10 +2893,16 @@
 
       if (!repoNotFound) {
         const branchCandidates = requestedBranch
-          ? Array.from(new Set([
-              requestedBranch,
-              (!options.branch && parsed.rawTreeTail && parsed.rawTreeTail !== requestedBranch) ? parsed.rawTreeTail : null
-            ].filter(Boolean)))
+          ? Array.from(
+              new Set(
+                [
+                  requestedBranch,
+                  !options.branch && parsed.rawTreeTail && parsed.rawTreeTail !== requestedBranch
+                    ? parsed.rawTreeTail
+                    : null
+                ].filter(Boolean)
+              )
+            )
           : Array.from(new Set([resolvedBranch, 'main', 'master'].filter(Boolean)));
 
         for (const cand of branchCandidates) {
@@ -2675,7 +2978,12 @@
           continue;
         }
       }
-      if (!destPath || destPath.startsWith('.git/') || destPath.includes('/node_modules/') || destPath.startsWith('node_modules/')) {
+      if (
+        !destPath ||
+        destPath.startsWith('.git/') ||
+        destPath.includes('/node_modules/') ||
+        destPath.startsWith('node_modules/')
+      ) {
         continue;
       }
       if (BINARY_OR_HEAVY_EXT_RE.test(destPath)) {
@@ -2697,7 +3005,12 @@
     const totalToDownload = selectedFiles.length;
 
     if (onProgress) {
-      onProgress({ phase: 'downloading', message: `Downloading files (0/${totalToDownload})...`, loaded: 0, total: totalToDownload });
+      onProgress({
+        phase: 'downloading',
+        message: `Downloading files (0/${totalToDownload})...`,
+        loaded: 0,
+        total: totalToDownload
+      });
     }
 
     if (!vfs.existsSync(targetDir)) {
@@ -2751,7 +3064,12 @@
             filesWritten++;
             totalBytes += text.length;
             if (onProgress) {
-              onProgress({ phase: 'downloading', message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`, loaded: filesWritten, total: totalToDownload });
+              onProgress({
+                phase: 'downloading',
+                message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`,
+                loaded: filesWritten,
+                total: totalToDownload
+              });
             }
             if (typeof options.onFile === 'function') {
               options.onFile(absPath, text, entry.destPath);
@@ -2764,7 +3082,12 @@
     throwIfAborted();
 
     if (onProgress) {
-      onProgress({ phase: 'mounting', message: `Mounting files and writing Git metadata into ${targetDir}...`, loaded: filesWritten, total: totalToDownload });
+      onProgress({
+        phase: 'mounting',
+        message: `Mounting files and writing Git metadata into ${targetDir}...`,
+        loaded: filesWritten,
+        total: totalToDownload
+      });
     }
 
     // Write .git metadata inside targetDir
@@ -2789,11 +3112,15 @@
         const commitsJson = await commitsRes.json();
         if (Array.isArray(commitsJson) && commitsJson.length > 0) {
           commits = commitsJson.map((c, idx) => {
-            const msgText = c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
-            const fallbackHash = computeGitShortHash(`${owner}/${repo}:${resolvedBranch}:${idx}:${msgText}`);
-            const ts = c.commit && c.commit.author && c.commit.author.date
-              ? Date.parse(c.commit.author.date) || Date.now()
-              : Date.now();
+            const msgText =
+              c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
+            const fallbackHash = computeGitShortHash(
+              `${owner}/${repo}:${resolvedBranch}:${idx}:${msgText}`
+            );
+            const ts =
+              c.commit && c.commit.author && c.commit.author.date
+                ? Date.parse(c.commit.author.date) || Date.now()
+                : Date.now();
             return {
               hash: String(c.sha || fallbackHash).slice(0, 7),
               author:
@@ -2826,7 +3153,12 @@
     }
 
     if (onProgress) {
-      onProgress({ phase: 'ready', message: `Repository cloned successfully (${filesWritten} files).`, loaded: filesWritten, total: totalToDownload });
+      onProgress({
+        phase: 'ready',
+        message: `Repository cloned successfully (${filesWritten} files).`,
+        loaded: filesWritten,
+        total: totalToDownload
+      });
     }
 
     return {
@@ -2930,23 +3262,27 @@
   // Real npm package installation via the jsDelivr CDN
   // ---------------------------------------------------------------------------
   const CDN_NPM_BASE = 'https://cdn.jsdelivr.net/npm';
-  const CDN_NPM_BASES = [
-    'https://cdn.jsdelivr.net/npm',
-    'https://unpkg.com',
-    'https://esm.sh'
-  ];
+  const CDN_NPM_BASES = ['https://cdn.jsdelivr.net/npm', 'https://unpkg.com', 'https://esm.sh'];
 
   // Minimal offline registry, used only when the CDN is unreachable so common
   // demos still resolve without network access.
   const OFFLINE_PACKAGE_FALLBACKS = {
     'is-even': 'module.exports = function isEven(n) { return (Number(n) % 2) === 0; };\n',
-    'tiny-invariant': 'module.exports = function invariant(condition, message) { if (!condition) throw new Error(message || "Invariant failed"); };\n',
-    'lodash': 'module.exports = { isArray: Array.isArray, isObject: function (v) { return v !== null && typeof v === "object"; } };\n',
-    'left-pad': 'module.exports = function leftPad(str, len, ch) { str = String(str); ch = (ch === undefined ? " " : String(ch)); while (str.length < len) str = ch + str; return str.slice(-len); };\n'
+    'tiny-invariant':
+      'module.exports = function invariant(condition, message) { if (!condition) throw new Error(message || "Invariant failed"); };\n',
+    lodash:
+      'module.exports = { isArray: Array.isArray, isObject: function (v) { return v !== null && typeof v === "object"; } };\n',
+    'left-pad':
+      'module.exports = function leftPad(str, len, ch) { str = String(str); ch = (ch === undefined ? " " : String(ch)); while (str.length < len) str = ch + str; return str.slice(-len); };\n'
   };
 
   function packageCtxFetch(ctx) {
-    if (ctx && ctx.shell && ctx.shell.options && typeof ctx.shell.options.fetchImpl === 'function') {
+    if (
+      ctx &&
+      ctx.shell &&
+      ctx.shell.options &&
+      typeof ctx.shell.options.fetchImpl === 'function'
+    ) {
       return ctx.shell.options.fetchImpl;
     }
     if (typeof fetch === 'function') return fetch.bind(globalThis);
@@ -2997,8 +3333,11 @@
       entry = pickConditionalEntry(exp['.']);
     }
     if (!entry) {
-      entry = pkgJson.main || pkgJson.module ||
-        (typeof pkgJson.browser === 'string' ? pkgJson.browser : '') || 'index.js';
+      entry =
+        pkgJson.main ||
+        pkgJson.module ||
+        (typeof pkgJson.browser === 'string' ? pkgJson.browser : '') ||
+        'index.js';
     }
     entry = String(entry).replace(/^[./]+/, '');
     return entry || 'index.js';
@@ -3024,7 +3363,9 @@
   }
 
   function normalizeRelPath(baseDir, rel) {
-    const parts = String(baseDir || '').split('/').filter(Boolean);
+    const parts = String(baseDir || '')
+      .split('/')
+      .filter(Boolean);
     for (const seg of String(rel).split('/')) {
       if (!seg || seg === '.') continue;
       if (seg === '..') parts.pop();
@@ -3051,28 +3392,41 @@
       try {
         const res = await fetchImpl(url);
         if (!res) {
-          if (attempt < maxAttempts) { await cdnBackoff(attempt * 150); continue; }
+          if (attempt < maxAttempts) {
+            await cdnBackoff(attempt * 150);
+            continue;
+          }
           return null;
         }
-        const ok = (res.ok === true) || res.status === 200 || res.status === undefined;
+        const ok = res.ok === true || res.status === 200 || res.status === undefined;
         if (!ok) {
           const transient = res.status >= 500 || res.status === 429 || res.status === 408;
-          if (transient && attempt < maxAttempts) { await cdnBackoff(attempt * 150); continue; }
+          if (transient && attempt < maxAttempts) {
+            await cdnBackoff(attempt * 150);
+            continue;
+          }
           return null;
         }
         // jsDelivr answers a *directory* path (e.g. `/pkg@1/libcjs/`) with HTTP 200
         // and an HTML directory listing. Storing that as a module both corrupts the
         // package and later collides with the real directory (EISDIR).
-        const contentType = (res.headers && typeof res.headers.get === 'function')
-          ? (res.headers.get('content-type') || '')
-          : '';
+        const contentType =
+          res.headers && typeof res.headers.get === 'function'
+            ? res.headers.get('content-type') || ''
+            : '';
         const isHtmlUrl = /\.html?(?:[?#]|$)/i.test(url);
         if (/text\/html/i.test(contentType) && !isHtmlUrl) return null;
-        const text = typeof res.text === 'function' ? await res.text() : String(res.body != null ? res.body : '');
+        const text =
+          typeof res.text === 'function'
+            ? await res.text()
+            : String(res.body != null ? res.body : '');
         if (!isHtmlUrl && /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>])/i.test(text)) return null;
         return text;
       } catch (_) {
-        if (attempt < maxAttempts) { await cdnBackoff(attempt * 150); continue; }
+        if (attempt < maxAttempts) {
+          await cdnBackoff(attempt * 150);
+          continue;
+        }
         return null;
       }
     }
@@ -3109,16 +3463,33 @@
       const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
       if (fallback) {
         const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
-        return { ok: true, offline: true, version: v, entry: 'index.js', files: [{ rel: 'index.js', content: fallback }], deps: [] };
+        return {
+          ok: true,
+          offline: true,
+          version: v,
+          entry: 'index.js',
+          files: [{ rel: 'index.js', content: fallback }],
+          deps: []
+        };
       }
-      return { ok: false, reason: `${name}: package metadata not found on the registry (offline?)` };
+      return {
+        ok: false,
+        reason: `${name}: package metadata not found on the registry (offline?)`
+      };
     }
 
     const activeCdnBase = meta._resolvedCdnBase || CDN_NPM_BASE;
     const version = meta.version;
     const key = `${name}@${version}`;
     if (seen.has(key)) {
-      return { ok: true, deduped: true, version, entry: resolveEntryRelPath(meta), files: [], deps: [] };
+      return {
+        ok: true,
+        deduped: true,
+        version,
+        entry: resolveEntryRelPath(meta),
+        files: [],
+        deps: []
+      };
     }
     seen.add(key);
 
@@ -3132,8 +3503,14 @@
     // too or the package installs with only its manifest.
     const seed = [
       entry,
-      `${entry}.js`, `${entry}.json`, `${entry}.mjs`, `${entry}.cjs`,
-      `${entry}/index.js`, `${entry}/index.json`, `${entry}/index.mjs`, `${entry}/index.cjs`
+      `${entry}.js`,
+      `${entry}.json`,
+      `${entry}.mjs`,
+      `${entry}.cjs`,
+      `${entry}/index.js`,
+      `${entry}/index.json`,
+      `${entry}/index.mjs`,
+      `${entry}/index.cjs`
     ];
     const expMap = meta.exports;
     if (expMap && typeof expMap === 'object') {
@@ -3162,7 +3539,9 @@
       frontier = [];
       if (batch.length === 0) break;
       const texts = await Promise.all(
-        batch.map((rel) => fetchTextFromCdn(fetchImpl, `${activeCdnBase}/${name}@${version}/${rel}`))
+        batch.map((rel) =>
+          fetchTextFromCdn(fetchImpl, `${activeCdnBase}/${name}@${version}/${rel}`)
+        )
       );
       for (let idx = 0; idx < batch.length; idx++) {
         const rel = batch[idx];
@@ -3176,7 +3555,14 @@
           // candidates 404 harmlessly.
           const cands = /\.[a-z0-9]+$/i.test(target)
             ? [target]
-            : [target, `${target}.js`, `${target}.json`, `${target}.mjs`, `${target}.cjs`, `${target}/index.js`];
+            : [
+                target,
+                `${target}.js`,
+                `${target}.json`,
+                `${target}.mjs`,
+                `${target}.cjs`,
+                `${target}/index.js`
+              ];
           for (const cand of cands) {
             const c = stripRelPath(cand);
             if (c && !visited.has(c)) frontier.push(cand);
@@ -3185,8 +3571,11 @@
       }
     }
     // The declared entry may be missing on the CDN; fall back to index.js.
-    if (!files.some(f => f.rel === entry)) {
-      const idxText = await fetchTextFromCdn(fetchImpl, `${activeCdnBase}/${name}@${version}/index.js`);
+    if (!files.some((f) => f.rel === entry)) {
+      const idxText = await fetchTextFromCdn(
+        fetchImpl,
+        `${activeCdnBase}/${name}@${version}/index.js`
+      );
       if (idxText !== null) files.push({ rel: 'index.js', content: idxText });
     }
 
@@ -3220,7 +3609,7 @@
       files,
       deps: depSpecs,
       pkgBin: meta.bin || null,
-      pkgExports: (meta.exports && typeof meta.exports === 'object') ? meta.exports : null
+      pkgExports: meta.exports && typeof meta.exports === 'object' ? meta.exports : null
     };
   }
 
@@ -3249,7 +3638,11 @@
         if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', full);
       }
       const modPkgPath = PosixPath.join(dir, 'package.json');
-      const modPkg = { name, version: info.version || '1.0.0', main: './' + (info.entry || 'index.js') };
+      const modPkg = {
+        name,
+        version: info.version || '1.0.0',
+        main: './' + (info.entry || 'index.js')
+      };
       if (info.pkgBin) modPkg.bin = info.pkgBin;
       if (info.pkgExports && typeof info.pkgExports === 'object') {
         const normalized = { '.': './' + (info.entry || 'index.js') };
@@ -3268,9 +3661,12 @@
         const nodeModulesRoot = dir.slice(0, dir.length - name.length - 1);
         const binDir = PosixPath.join(nodeModulesRoot, '.bin');
         ensureDirSync(ctx.vfs, binDir, ctx.emitMutation);
-        const binEntries = typeof info.pkgBin === 'string'
-          ? { [name.includes('/') ? name.split('/').pop() : name]: info.pkgBin }
-          : (typeof info.pkgBin === 'object' ? info.pkgBin : {});
+        const binEntries =
+          typeof info.pkgBin === 'string'
+            ? { [name.includes('/') ? name.split('/').pop() : name]: info.pkgBin }
+            : typeof info.pkgBin === 'object'
+              ? info.pkgBin
+              : {};
         for (const [binName, relBin] of Object.entries(binEntries)) {
           if (!binName || !relBin) continue;
           const targetScript = PosixPath.join(dir, String(relBin).replace(/^\.\//, ''));
@@ -3278,7 +3674,11 @@
           const shimSource = `// Auto-generated bin shim for ${name}\nrequire(${JSON.stringify(targetScript)});\n`;
           ctx.vfs.writeFileSync(shimPath, shimSource);
           if (typeof ctx.vfs.chmodSync === 'function') {
-            try { ctx.vfs.chmodSync(shimPath, 0o755); } catch (_err) { void _err; }
+            try {
+              ctx.vfs.chmodSync(shimPath, 0o755);
+            } catch (_err) {
+              void _err;
+            }
           }
           if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', shimPath);
         }
@@ -3287,8 +3687,13 @@
   }
 
   async function installPackage(pkgSpec, ctx, onLine, opts) {
-    const options = (onLine && typeof onLine === 'object') ? onLine : (opts || {});
-    const lineCb = (typeof onLine === 'function') ? onLine : (typeof options.onLine === 'function' ? options.onLine : null);
+    const options = onLine && typeof onLine === 'object' ? onLine : opts || {};
+    const lineCb =
+      typeof onLine === 'function'
+        ? onLine
+        : typeof options.onLine === 'function'
+          ? options.onLine
+          : null;
     const isDev = Boolean(options.dev);
     const { name: pkgName, range } = parsePackageSpec(pkgSpec);
     if (!pkgName) return { name: null, ok: false, installed: [], warning: null };
@@ -3298,9 +3703,12 @@
     if (!pkgData[depField]) pkgData[depField] = {};
 
     const fetchImpl = packageCtxFetch(ctx);
-    const seen = (ctx.shell && ctx.shell._cdnSeen)
-      ? ctx.shell._cdnSeen
-      : (ctx.shell ? (ctx.shell._cdnSeen = new Set()) : new Set());
+    const seen =
+      ctx.shell && ctx.shell._cdnSeen
+        ? ctx.shell._cdnSeen
+        : ctx.shell
+          ? (ctx.shell._cdnSeen = new Set())
+          : new Set();
 
     const queue = [{ name: pkgName, range, direct: true }];
     const requested = new Set([pkgName]);
@@ -3317,22 +3725,30 @@
       if (!info.ok) {
         // Final fallback: an empty stub so offline demos still resolve the module.
         writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, {
-          version: '0.0.0', entry: 'index.js', files: [{ rel: 'index.js', content: 'module.exports = {};\n' }]
+          version: '0.0.0',
+          entry: 'index.js',
+          files: [{ rel: 'index.js', content: 'module.exports = {};\n' }]
         });
         if (!warning) warning = info.reason;
         installed.push({ name: item.name, version: '0.0.0' });
-        if (typeof lineCb === 'function') lineCb({ name: item.name, version: '0.0.0', offline: true });
+        if (typeof lineCb === 'function')
+          lineCb({ name: item.name, version: '0.0.0', offline: true });
         continue;
       }
 
       writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, info);
       installed.push({ name: item.name, version: info.version || '1.0.0' });
-      if (typeof lineCb === 'function') lineCb({ name: item.name, version: info.version || '1.0.0', deduped: Boolean(info.deduped) });
+      if (typeof lineCb === 'function')
+        lineCb({
+          name: item.name,
+          version: info.version || '1.0.0',
+          deduped: Boolean(info.deduped)
+        });
       if (item.direct) directVersion = info.version || null;
 
-      for (const dep of (info.deps || [])) {
-        const depName = (dep && typeof dep === 'object') ? dep.name : parsePackageSpec(dep).name;
-        const depRange = (dep && typeof dep === 'object') ? dep.range : parsePackageSpec(dep).range;
+      for (const dep of info.deps || []) {
+        const depName = dep && typeof dep === 'object' ? dep.name : parsePackageSpec(dep).name;
+        const depRange = dep && typeof dep === 'object' ? dep.range : parsePackageSpec(dep).range;
         if (depName && !requested.has(depName)) {
           requested.add(depName);
           queue.push({ name: depName, range: depRange || null, direct: false });
@@ -3340,13 +3756,19 @@
       }
     }
 
-    pkgData[depField][pkgName] = range || (directVersion ? `^${directVersion}` : (pkgData[depField][pkgName] || 'latest'));
+    pkgData[depField][pkgName] =
+      range || (directVersion ? `^${directVersion}` : pkgData[depField][pkgName] || 'latest');
     writePackageJson(ctx.vfs, pkgPath, pkgData, ctx.emitMutation);
 
     // Also maintain package-lock.json in the same directory for deterministic lockfile verification
     try {
       const lockPath = PosixPath.join(PosixPath.dirname(pkgPath), 'package-lock.json');
-      let lockData = { name: pkgData.name || 'workspace', version: pkgData.version || '1.0.0', lockfileVersion: 3, packages: {} };
+      let lockData = {
+        name: pkgData.name || 'workspace',
+        version: pkgData.version || '1.0.0',
+        lockfileVersion: 3,
+        packages: {}
+      };
       if (ctx.vfs.existsSync(lockPath)) {
         const rawLock = String(ctx.vfs.readFileSync(lockPath, 'utf8') || '');
         const parsedLock = JSON.parse(rawLock);
@@ -3375,7 +3797,7 @@
   // Build a live install log: each line is streamed to the terminal as it
   // happens (when possible) and accumulated so the command can also return it.
   function createInstallEmitter(ctx, sink) {
-    const stream = (ctx && typeof ctx.onStdout === 'function') ? ctx.onStdout : null;
+    const stream = ctx && typeof ctx.onStdout === 'function' ? ctx.onStdout : null;
     return function emit(text) {
       if (!text) return;
       sink.push(text);
@@ -3385,7 +3807,7 @@
 
   function formatInstallLine(info) {
     if (!info || !info.name) return '';
-    const suffix = info.offline ? ' (offline fallback)' : (info.deduped ? ' (deduped)' : '');
+    const suffix = info.offline ? ' (offline fallback)' : info.deduped ? ' (deduped)' : '';
     return `  + ${info.name}@${info.version || '1.0.0'}${suffix}\n`;
   }
 
@@ -3394,7 +3816,9 @@
     for (const r of results) {
       if (!r) continue;
       if (r.name) seen.add(r.name);
-      for (const p of (r.installed || [])) { if (p && p.name) seen.add(p.name); }
+      for (const p of r.installed || []) {
+        if (p && p.name) seen.add(p.name);
+      }
     }
     return seen.size;
   }
@@ -3405,29 +3829,39 @@
   async function runInstallTranscript(pkgs, ctx, opts) {
     const options = opts || {};
     const manager = options.manager || 'bun';
-    const header = options.header || (manager === 'npm' ? 'npm install v10.2.0' : 'bun add v1.1.20 (1.1.20)');
+    const header =
+      options.header || (manager === 'npm' ? 'npm install v10.2.0' : 'bun add v1.1.20 (1.1.20)');
     const out = [];
     const emit = createInstallEmitter(ctx, out);
     const started = Date.now();
     emit(`${header}\n\nResolving dependencies...\n`);
     const results = [];
     for (const p of pkgs) {
-      results.push(await installPackage(p, ctx, { onLine: (info) => emit(formatInstallLine(info)), dev: Boolean(options.dev) }));
+      results.push(
+        await installPackage(p, ctx, {
+          onLine: (info) => emit(formatInstallLine(info)),
+          dev: Boolean(options.dev)
+        })
+      );
     }
-    const warning = results.map(r => r && r.warning).filter(Boolean)[0];
+    const warning = results.map((r) => r && r.warning).filter(Boolean)[0];
     const count = countInstalledPackages(results);
     const ms = Date.now() - started;
     if (manager === 'npm') {
       emit(`\nadded ${count} package(s) in ${ms}ms\n`);
     } else if (manager === 'pnpm') {
-      emit(`\nPackages: +${count}\n${'+'.repeat(Math.min(count, 40))}\nDone in ${ms}ms using pnpm v9.0.0\n`);
+      emit(
+        `\nPackages: +${count}\n${'+'.repeat(Math.min(count, 40))}\nDone in ${ms}ms using pnpm v9.0.0\n`
+      );
     } else {
       emit(`Saved lockfile\n\n${count} package(s) installed [${ms}ms]\n`);
     }
     return {
       code: 0,
       stdout: out.join(''),
-      stderr: warning ? `${manager === 'npm' ? 'npm warn' : manager === 'pnpm' ? 'pnpm warn' : 'bun warn'} ${warning}\n` : ''
+      stderr: warning
+        ? `${manager === 'npm' ? 'npm warn' : manager === 'pnpm' ? 'pnpm warn' : 'bun warn'} ${warning}\n`
+        : ''
     };
   }
 
@@ -3466,7 +3900,7 @@
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
         const v = String(deps[k]).replace(/^[\^~]/, '');
-        const prefix = (i === keys.length - 1) ? '└── ' : '├── ';
+        const prefix = i === keys.length - 1 ? '└── ' : '├── ';
         out += `${prefix}${k}@${v}\n`;
       }
     }
@@ -3494,7 +3928,10 @@
     const binPrefix = `${PosixPath.join(ctx.cwd || '/workspace', 'node_modules/.bin')}:/workspace/node_modules/.bin`;
     const scriptEnv = {
       ...ctx.env,
-      PATH: ctx.env && ctx.env.PATH ? `${binPrefix}:${ctx.env.PATH}` : `${binPrefix}:/usr/local/bin:/usr/bin:/bin`
+      PATH:
+        ctx.env && ctx.env.PATH
+          ? `${binPrefix}:${ctx.env.PATH}`
+          : `${binPrefix}:/usr/local/bin:/usr/bin:/bin`
     };
     const subRes = await ctx.shell.execute(cmd, {
       cwd: ctx.cwd,
@@ -3504,7 +3941,9 @@
       isBackground: ctx.isBackground,
       onStdout: ctx.onStdout,
       onStderr: ctx.onStderr,
-      onRequestStdin: ctx.onRequestStdin || (ctx.shell && ctx.shell.options ? ctx.shell.options.onRequestStdin : undefined)
+      onRequestStdin:
+        ctx.onRequestStdin ||
+        (ctx.shell && ctx.shell.options ? ctx.shell.options.onRequestStdin : undefined)
     });
     return {
       code: subRes.code !== undefined ? subRes.code : 0,
@@ -3558,7 +3997,10 @@
   };
 
   function isBinaryPreviewMime(mime) {
-    const clean = String(mime || '').toLowerCase().split(';')[0].trim();
+    const clean = String(mime || '')
+      .toLowerCase()
+      .split(';')[0]
+      .trim();
     if (!clean) return false;
     return !(
       clean.startsWith('text/') ||
@@ -3624,11 +4066,20 @@
         const pkgPath = PosixPath.join(dir, 'package.json');
         if (!vfs.existsSync(pkgPath)) continue;
         const parsed = JSON.parse(vfs.readFileSync(pkgPath, 'utf8'));
-        const deps = Object.assign({}, parsed.dependencies || {}, parsed.devDependencies || {}, parsed.peerDependencies || {});
+        const deps = Object.assign(
+          {},
+          parsed.dependencies || {},
+          parsed.devDependencies || {},
+          parsed.peerDependencies || {}
+        );
         if (deps[pkgName]) return normalizeVersionRange(deps[pkgName]);
       }
     } catch (err) {
-      _shellLogger.debug('Could not read workspace package.json for version resolution.', pkgName, err);
+      _shellLogger.debug(
+        'Could not read workspace package.json for version resolution.',
+        pkgName,
+        err
+      );
     }
     return 'latest';
   }
@@ -3665,7 +4116,8 @@
   // multi-CDN fallback). Import maps can remap URL specifiers, so alias each
   // literal URL found in the project to the resolved bare-specifier URL.
   // The pinned version is kept when the project has no dependency to resolve.
-  const PINNED_CDN_URL_RE = /https?:\/\/(?:cdn\.jsdelivr\.net\/npm|esm\.sh)\/((?:@[^\/'"`@\s]+\/)?[^\/'"`@\s]+)@([^\s'"`),;]+)/g;
+  const PINNED_CDN_URL_RE =
+    /https?:\/\/(?:cdn\.jsdelivr\.net\/npm|esm\.sh)\/((?:@[^\/'"`@\s]+\/)?[^\/'"`@\s]+)@([^\s'"`),;]+)/g;
 
   function aliasPinnedCdnUrls(vfs, rootDir, text, importMap) {
     if (!text || typeof text !== 'string') return;
@@ -3678,12 +4130,14 @@
       const rest = match[2];
       const pinnedVersion = rest.split(/[\/?]/)[0];
       const tail = rest.slice(pinnedVersion.length);
-      const rawSubpath = tail.startsWith('/') && tail !== '/+esm' ? tail.slice(1).split(/[?#]/)[0] : '';
+      const rawSubpath =
+        tail.startsWith('/') && tail !== '/+esm' ? tail.slice(1).split(/[?#]/)[0] : '';
       const subpath = rawSubpath.replace(/^\/+|\/+$/g, '');
       const bare = subpath ? `${pkgName}/${subpath}` : pkgName;
 
       const declared = resolveBareVersion(vfs, rootDir, pkgName);
-      const version = declared && declared !== 'latest' ? declared : decodeURIComponent(pinnedVersion);
+      const version =
+        declared && declared !== 'latest' ? declared : decodeURIComponent(pinnedVersion);
       const target = importMap[bare] || cdnEsmUrl(pkgName, version, subpath || undefined);
       if (target && target !== url) importMap[url] = target;
     }
@@ -3694,13 +4148,22 @@
     const walk = (dir, depth) => {
       if (depth > 8 || files.length >= maxFiles) return;
       let entries = [];
-      try { entries = vfs.readdirSync(dir); } catch (_) { return; }
+      try {
+        entries = vfs.readdirSync(dir);
+      } catch (_) {
+        return;
+      }
       for (const name of entries) {
         if (name === 'node_modules' || name.startsWith('.')) continue;
         const full = PosixPath.join(dir, name);
         let st;
-        try { st = vfs.statSync(full); } catch (_) { continue; }
-        const dirFlag = st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory);
+        try {
+          st = vfs.statSync(full);
+        } catch (_) {
+          continue;
+        }
+        const dirFlag =
+          st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory);
         if (dirFlag) {
           walk(full, depth + 1);
         } else if (isPreviewScriptPath(name) && files.length < maxFiles) {
@@ -3723,13 +4186,22 @@
     const walk = (dir, depth) => {
       if (depth > 8 || files.length >= maxFiles) return;
       let entries = [];
-      try { entries = vfs.readdirSync(dir); } catch (_) { return; }
+      try {
+        entries = vfs.readdirSync(dir);
+      } catch (_) {
+        return;
+      }
       for (const name of entries) {
         if (name === 'node_modules' || name.startsWith('.')) continue;
         const full = PosixPath.join(dir, name);
         let st;
-        try { st = vfs.statSync(full); } catch (_) { continue; }
-        const dirFlag = st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory);
+        try {
+          st = vfs.statSync(full);
+        } catch (_) {
+          continue;
+        }
+        const dirFlag =
+          st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory);
         if (dirFlag) {
           walk(full, depth + 1);
         } else if (/\.(?:css|json|svg)$/i.test(name) && files.length < maxFiles) {
@@ -3749,7 +4221,10 @@
 
   function injectPreviewExtras(html, importMap) {
     let out = html;
-    const safeImportMapJson = JSON.stringify({ imports: importMap }, null, 2).replace(/</g, '\\u003c');
+    const safeImportMapJson = JSON.stringify({ imports: importMap }, null, 2).replace(
+      /</g,
+      '\\u003c'
+    );
     const importMapTag = `<script type="importmap">\n${safeImportMapJson}\n</script>`;
     if (/<head[^>]*>/i.test(out)) {
       out = out.replace(/<head[^>]*>/i, (m) => `${m}\n    ${importMapTag}`);
@@ -3767,18 +4242,38 @@
     if (!portTable || typeof portTable.registerServer !== 'function') return null;
 
     let port = Number(preferredPort) || 3000;
-    const taken = new Set((typeof portTable.listServers === 'function' ? portTable.listServers() : []).map((s) => Number(s.port)));
+    const taken = new Set(
+      (typeof portTable.listServers === 'function' ? portTable.listServers() : []).map((s) =>
+        Number(s.port)
+      )
+    );
     while (taken.has(port)) port++;
 
-    const exists = (p) => { try { return ctx.vfs.existsSync(p); } catch (_) { return false; } };
+    const exists = (p) => {
+      try {
+        return ctx.vfs.existsSync(p);
+      } catch (_) {
+        return false;
+      }
+    };
     const isDir = (p) => {
       try {
         const st = ctx.vfs.statSync(p);
-        return Boolean(st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory));
-      } catch (_) { return false; }
+        return Boolean(
+          st && (typeof st.isDirectory === 'function' ? st.isDirectory() : st.isDirectory)
+        );
+      } catch (_) {
+        return false;
+      }
     };
     const isFile = (p) => exists(p) && !isDir(p);
-    const readText = (p) => { try { return ctx.vfs.readFileSync(p, 'utf8'); } catch (_) { return null; } };
+    const readText = (p) => {
+      try {
+        return ctx.vfs.readFileSync(p, 'utf8');
+      } catch (_) {
+        return null;
+      }
+    };
 
     const isWithinRoot = (p) => {
       const rootPrefix = rootDir === '/' ? '/' : rootDir + '/';
@@ -3795,10 +4290,16 @@
       if (!isWithinRoot(candidateBase)) return null;
       if (isFile(candidateBase)) return candidateBase;
       const cands = [
-        candidateBase + '.tsx', candidateBase + '.ts', candidateBase + '.jsx', candidateBase + '.js',
-        candidateBase + '.mjs', candidateBase + '.cjs',
-        PosixPath.join(candidateBase, 'index.tsx'), PosixPath.join(candidateBase, 'index.ts'),
-        PosixPath.join(candidateBase, 'index.jsx'), PosixPath.join(candidateBase, 'index.js')
+        candidateBase + '.tsx',
+        candidateBase + '.ts',
+        candidateBase + '.jsx',
+        candidateBase + '.js',
+        candidateBase + '.mjs',
+        candidateBase + '.cjs',
+        PosixPath.join(candidateBase, 'index.tsx'),
+        PosixPath.join(candidateBase, 'index.ts'),
+        PosixPath.join(candidateBase, 'index.jsx'),
+        PosixPath.join(candidateBase, 'index.js')
       ];
       for (const c of cands) {
         if (isWithinRoot(c) && isFile(c)) return c;
@@ -3807,7 +4308,9 @@
     };
 
     const toLocalImportKey = (fullPath) => {
-      const rel = fullPath.startsWith(rootDir + '/') ? fullPath.slice(rootDir.length + 1) : fullPath.replace(/^\/+/, '');
+      const rel = fullPath.startsWith(rootDir + '/')
+        ? fullPath.slice(rootDir.length + 1)
+        : fullPath.replace(/^\/+/, '');
       return `@codelab-local/${rel}`;
     };
 
@@ -3827,24 +4330,33 @@
         const resolved = resolveLocalTarget(fromDir, spec);
         return resolved ? toLocalImportKey(resolved) : spec;
       };
-      out = out.replace(/(\b(?:from|import)\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"])/g, (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`);
-      out = out.replace(/(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"]\s*\))/g, (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`);
+      out = out.replace(
+        /(\b(?:from|import)\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"])/g,
+        (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`
+      );
+      out = out.replace(
+        /(\bimport\s*\(\s*['"])(\.{1,2}\/[^'"]+|\/[^'"]+)(['"]\s*\))/g,
+        (_, pre, spec, post) => `${pre}${rewriteSpec(spec)}${post}`
+      );
       return out;
     };
 
     const inlineLocalCssImports = (cssText, cssDir) => {
       if (!cssText) return '';
-      return cssText.replace(/@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;?/gi, (full, u1, u2) => {
-        const spec = (u1 || u2 || '').trim();
-        if (!spec || /^(?:https?:|data:|\/\/)/i.test(spec)) return full;
-        if (spec === 'tailwindcss') return '';
-        const subTarget = resolveLocalTarget(cssDir, spec);
-        if (subTarget && /\.css$/i.test(subTarget)) {
-          const subCss = readText(subTarget);
-          if (subCss !== null) return subCss;
+      return cssText.replace(
+        /@import\s+(?:url\(\s*['"]?([^'")]+)['"]?\s*\)|['"]([^'"]+)['"])\s*;?/gi,
+        (full, u1, u2) => {
+          const spec = (u1 || u2 || '').trim();
+          if (!spec || /^(?:https?:|data:|\/\/)/i.test(spec)) return full;
+          if (spec === 'tailwindcss') return '';
+          const subTarget = resolveLocalTarget(cssDir, spec);
+          if (subTarget && /\.css$/i.test(subTarget)) {
+            const subCss = readText(subTarget);
+            if (subCss !== null) return subCss;
+          }
+          return '';
         }
-        return '';
-      });
+      );
     };
 
     const buildHtmlPreviewResponse = (htmlBody, htmlTargetPath) => {
@@ -3899,11 +4411,19 @@
       let transformedHtml = htmlBody.replace(/%PUBLIC_URL%\//g, '/').replace(/%PUBLIC_URL%/g, '');
 
       // Auto-inject entry script for Create React App / bundler templates where index.html omits <script src="...">
-      const hasLocalScriptTag = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i.test(transformedHtml);
+      const hasLocalScriptTag = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i.test(
+        transformedHtml
+      );
       if (!hasLocalScriptTag) {
         const defaultEntries = [
-          '/src/main.tsx', '/src/main.jsx', '/src/main.ts', '/src/main.js',
-          '/src/index.tsx', '/src/index.jsx', '/src/index.ts', '/src/index.js'
+          '/src/main.tsx',
+          '/src/main.jsx',
+          '/src/main.ts',
+          '/src/main.js',
+          '/src/index.tsx',
+          '/src/index.jsx',
+          '/src/index.ts',
+          '/src/index.js'
         ];
         for (const cand of defaultEntries) {
           if (isFile(PosixPath.join(rootDir, cand.slice(1)))) {
@@ -3930,23 +4450,35 @@
         if (/@import\s+['"]tailwindcss['"]/i.test(cssContent)) {
           needsTailwindBrowser = true;
         }
-        const resolvedCss = inlineLocalCssImports(cssContent, PosixPath.dirname(cssTarget)).replace(/<\/style/gi, '<\\/style');
+        const resolvedCss = inlineLocalCssImports(cssContent, PosixPath.dirname(cssTarget)).replace(
+          /<\/style/gi,
+          '<\\/style'
+        );
         return `<style data-codelab-href="${hrefMatch[1].replace(/"/g, '&quot;')}">\n${resolvedCss}\n</style>`;
       });
 
       // Inline local <script ... src="..."></script> so entry modules & scripts execute reliably in opaque-origin / srcdoc frames
-      transformedHtml = transformedHtml.replace(/<script\b([^>]*?)>\s*<\/script>/gi, (fullTag, attrs) => {
-        const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
-        if (!srcMatch) return fullTag;
-        const scriptTarget = resolveLocalTarget(htmlDir, srcMatch[1]);
-        if (!scriptTarget || !isPreviewScriptPath(scriptTarget)) return fullTag;
-        const rawScript = readText(scriptTarget);
-        if (rawScript === null) return fullTag;
-        const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget).replace(/<\/script/gi, '<\\/script');
-        const isMod = /\btype\s*=\s*["']module["']/i.test(attrs) || /\.(?:tsx|ts|jsx|mjs)$/i.test(scriptTarget) || /^\s*(?:import|export)\b/m.test(rawScript);
-        const typeAttr = isMod ? ' type="module"' : '';
-        return `<script${typeAttr} data-codelab-src="${srcMatch[1].replace(/"/g, '&quot;')}">\n${compiled}\n</script>`;
-      });
+      transformedHtml = transformedHtml.replace(
+        /<script\b([^>]*?)>\s*<\/script>/gi,
+        (fullTag, attrs) => {
+          const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
+          if (!srcMatch) return fullTag;
+          const scriptTarget = resolveLocalTarget(htmlDir, srcMatch[1]);
+          if (!scriptTarget || !isPreviewScriptPath(scriptTarget)) return fullTag;
+          const rawScript = readText(scriptTarget);
+          if (rawScript === null) return fullTag;
+          const compiled = transpileAndRewriteLocalImports(rawScript, scriptTarget).replace(
+            /<\/script/gi,
+            '<\\/script'
+          );
+          const isMod =
+            /\btype\s*=\s*["']module["']/i.test(attrs) ||
+            /\.(?:tsx|ts|jsx|mjs)$/i.test(scriptTarget) ||
+            /^\s*(?:import|export)\b/m.test(rawScript);
+          const typeAttr = isMod ? ' type="module"' : '';
+          return `<script${typeAttr} data-codelab-src="${srcMatch[1].replace(/"/g, '&quot;')}">\n${compiled}\n</script>`;
+        }
+      );
 
       if (needsTailwindBrowser && !transformedHtml.includes('@tailwindcss/browser')) {
         const twTag = '<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>';
@@ -3962,7 +4494,11 @@
 
     const handler = async (request) => {
       let pathname = '/';
-      try { pathname = decodeURIComponent(new URL(request.url).pathname); } catch (err) { _shellLogger.debug('Preview URL decode failed.', err); }
+      try {
+        pathname = decodeURIComponent(new URL(request.url).pathname);
+      } catch (err) {
+        _shellLogger.debug('Preview URL decode failed.', err);
+      }
       const rel = pathname.replace(/^\/+/, '');
       let target = PosixPath.join(rootDir, rel);
       if (!isWithinRoot(target)) {
@@ -3976,23 +4512,34 @@
       if (!rel || pathname.endsWith('/') || isDir(target)) {
         const rootIdx = PosixPath.join(target, 'index.html');
         const pubIdx = PosixPath.join(target, 'public', 'index.html');
-        target = (!exists(rootIdx) && exists(pubIdx)) ? pubIdx : rootIdx;
+        target = !exists(rootIdx) && exists(pubIdx) ? pubIdx : rootIdx;
       }
       if (!exists(target) && !hasExt) {
         // Resolve extensionless module specifiers (e.g. `./components/Counter`)
         // the way a bundler / dev server would.
         const cands = [
-          target + '.tsx', target + '.ts', target + '.jsx', target + '.js',
-          target + '.mjs', target + '.cjs',
-          PosixPath.join(target, 'index.tsx'), PosixPath.join(target, 'index.ts'),
-          PosixPath.join(target, 'index.jsx'), PosixPath.join(target, 'index.js')
+          target + '.tsx',
+          target + '.ts',
+          target + '.jsx',
+          target + '.js',
+          target + '.mjs',
+          target + '.cjs',
+          PosixPath.join(target, 'index.tsx'),
+          PosixPath.join(target, 'index.ts'),
+          PosixPath.join(target, 'index.jsx'),
+          PosixPath.join(target, 'index.js')
         ];
-        for (const c of cands) { if (exists(c)) { target = c; break; } }
+        for (const c of cands) {
+          if (exists(c)) {
+            target = c;
+            break;
+          }
+        }
       }
       if (!exists(target) && !hasExt) {
         const rootIdx = PosixPath.join(rootDir, 'index.html');
         const pubIdx = PosixPath.join(rootDir, 'public', 'index.html');
-        target = (!exists(rootIdx) && exists(pubIdx)) ? pubIdx : rootIdx; // SPA fallback
+        target = !exists(rootIdx) && exists(pubIdx) ? pubIdx : rootIdx; // SPA fallback
       }
       if (!exists(target)) {
         const safePath = String(pathname)
@@ -4014,9 +4561,12 @@
         } catch (err) {
           _shellLogger.debug('Binary preview asset read failed.', target, err);
         }
-        const binaryBody = rawBytes instanceof Uint8Array
-          ? rawBytes
-          : (typeof rawBytes === 'string' ? new TextEncoder().encode(rawBytes) : new Uint8Array(0));
+        const binaryBody =
+          rawBytes instanceof Uint8Array
+            ? rawBytes
+            : typeof rawBytes === 'string'
+              ? new TextEncoder().encode(rawBytes)
+              : new Uint8Array(0);
         return new Response(binaryBody, { status: 200, headers: { 'content-type': mimeType } });
       }
 
@@ -4038,9 +4588,18 @@
       return new Response(body, { status: 200, headers: { 'content-type': mimeType } });
     };
 
-    const pid = (ctx.shell && typeof ctx.shell.nextPid === 'number') ? ctx.shell.nextPid++ : (ctx.pid || 1000);
+    const pid =
+      ctx.shell && typeof ctx.shell.nextPid === 'number' ? ctx.shell.nextPid++ : ctx.pid || 1000;
     return portTable.registerServer(port, {
-      server: { close() { try { portTable.unregisterServer(port); } catch (err) { _shellLogger.debug('Preview server unregister failed.', port, err); } } },
+      server: {
+        close() {
+          try {
+            portTable.unregisterServer(port);
+          } catch (err) {
+            _shellLogger.debug('Preview server unregister failed.', port, err);
+          }
+        }
+      },
       fetch: handler,
       name: 'code-lab-serve',
       pid,
@@ -4050,11 +4609,14 @@
 
   // Common dev-server commands that cannot run inside the virtual runtime are
   // transparently redirected to the built-in preview server.
-  const PREVIEW_TOOL_RE = /\b(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts|serve|http-server)\b/;
-  const NATIVE_DEV_SERVER_RE = /^(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts)$/;
+  const PREVIEW_TOOL_RE =
+    /\b(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts|serve|http-server)\b/;
+  const NATIVE_DEV_SERVER_RE =
+    /^(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts)$/;
   // The same tools, when typed directly at the prompt (`ng serve`, `vite`).
   // `serve` is omitted: it is a first-class builtin shell command.
-  const DIRECT_DEV_TOOL_RE = /^(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts|http-server)$/;
+  const DIRECT_DEV_TOOL_RE =
+    /^(vite|ng|astro|next|webpack|parcel|esbuild|snowpack|react-scripts|http-server)$/;
 
   /**
    * Holds a foreground interactive server command open until Ctrl+C (SIGINT)
@@ -4074,25 +4636,47 @@
 
     const closeServer = () => {
       if (entry && entry.server && typeof entry.server.close === 'function') {
-        try { entry.server.close(); } catch (err) { _shellLogger.debug('Foreground server close failed.', err); }
+        try {
+          entry.server.close();
+        } catch (err) {
+          _shellLogger.debug('Foreground server close failed.', err);
+        }
       } else if (portTable && typeof portTable.unregisterServer === 'function' && entry) {
-        try { portTable.unregisterServer(entry.port); } catch (err) { _shellLogger.debug('Foreground server unregister failed.', err); }
+        try {
+          portTable.unregisterServer(entry.port);
+        } catch (err) {
+          _shellLogger.debug('Foreground server unregister failed.', err);
+        }
       }
     };
 
     if (ctx.signal.aborted) {
       closeServer();
-      return { code: 130, stdout: fullBanner, stderr: '', alreadyStreamed: typeof ctx.onStdout === 'function', aborted: true };
+      return {
+        code: 130,
+        stdout: fullBanner,
+        stderr: '',
+        alreadyStreamed: typeof ctx.onStdout === 'function',
+        aborted: true
+      };
     }
 
     return await new Promise((resolve) => {
       let settled = false;
       const cleanup = () => {
         if (ctx.signal && typeof ctx.signal.removeEventListener === 'function') {
-          try { ctx.signal.removeEventListener('abort', onAbort); } catch (_) { void _; }
+          try {
+            ctx.signal.removeEventListener('abort', onAbort);
+          } catch (_) {
+            void _;
+          }
         }
         if (portTable && typeof portTable.off === 'function') {
-          try { portTable.off('close', onPortClose); } catch (_) { void _; }
+          try {
+            portTable.off('close', onPortClose);
+          } catch (_) {
+            void _;
+          }
         }
       };
       const finish = (code, aborted) => {
@@ -4112,7 +4696,11 @@
         finish(130, true);
       };
       const onPortClose = (closedPort, closedEntry) => {
-        if (entry && Number(closedPort) === Number(entry.port) && (!closedEntry || closedEntry === entry)) {
+        if (
+          entry &&
+          Number(closedPort) === Number(entry.port) &&
+          (!closedEntry || closedEntry === entry)
+        ) {
           finish(0, false);
         }
       };
@@ -4132,13 +4720,15 @@
     if (!force && !NATIVE_DEV_SERVER_RE.test(bin) && isInstalled) return null;
     const portMatch = cmd.match(/--port(?:=|\s+)(\d+)/);
     const defaultPorts = { ng: 4200, vite: 5173, astro: 4321, next: 3000 };
-    const port = portMatch ? Number(portMatch[1]) : (defaultPorts[bin] || 3000);
-    const rootDir = typeof ctx.resolvePath === 'function' ? ctx.resolvePath('.') : (ctx.cwd || '/workspace');
+    const port = portMatch ? Number(portMatch[1]) : defaultPorts[bin] || 3000;
+    const rootDir =
+      typeof ctx.resolvePath === 'function' ? ctx.resolvePath('.') : ctx.cwd || '/workspace';
     const entry = registerPreviewServer(ctx, rootDir, port);
     if (!entry) return null;
-    const note = (force || isInstalled)
-      ? `${bin} is a native dev server and cannot execute inside this virtual runtime — using the CodeLab preview server instead.`
-      : `${bin} is not available in this virtual runtime — using the CodeLab preview server instead.`;
+    const note =
+      force || isInstalled
+        ? `${bin} is a native dev server and cannot execute inside this virtual runtime — using the CodeLab preview server instead.`
+        : `${bin} is not available in this virtual runtime — using the CodeLab preview server instead.`;
     const banner = `\n> ${scriptName}\n> ${cmd}\n\n  ${note}\n\n  ➜  Local:   http://127.0.0.1:${entry.port}/\n\n`;
     return await waitForForegroundServer(entry, ctx, banner);
   }
@@ -4167,9 +4757,17 @@
         if (!ctx.vfs.existsSync(p)) return 1;
         if (op === '-e') return 0;
         const st = ctx.vfs.statSync(p);
-        if (op === '-f') return (typeof st.isFile === 'function' ? (st.isFile() ? 0 : 1) : (st.isFile ? 0 : 1));
-        if (op === '-d') return (typeof st.isDirectory === 'function' ? (st.isDirectory() ? 0 : 1) : (st.isDirectory ? 0 : 1));
-        if (op === '-s') return (st.size > 0 ? 0 : 1);
+        if (op === '-f')
+          return typeof st.isFile === 'function' ? (st.isFile() ? 0 : 1) : st.isFile ? 0 : 1;
+        if (op === '-d')
+          return typeof st.isDirectory === 'function'
+            ? st.isDirectory()
+              ? 0
+              : 1
+            : st.isDirectory
+              ? 0
+              : 1;
+        if (op === '-s') return st.size > 0 ? 0 : 1;
       }
     }
 
@@ -4213,8 +4811,16 @@
       }
 
       const resolved = ctx.resolvePath(target);
-      if (resolved === homeDir && !ctx.vfs.existsSync(resolved) && typeof ctx.vfs.mkdirSync === 'function') {
-        try { ctx.vfs.mkdirSync(resolved, { recursive: true }); } catch (_err) { void _err; }
+      if (
+        resolved === homeDir &&
+        !ctx.vfs.existsSync(resolved) &&
+        typeof ctx.vfs.mkdirSync === 'function'
+      ) {
+        try {
+          ctx.vfs.mkdirSync(resolved, { recursive: true });
+        } catch (_err) {
+          void _err;
+        }
       }
       if (!ctx.vfs.existsSync(resolved)) {
         return { code: 1, stdout: '', stderr: `cd: ${target}: No such file or directory\n` };
@@ -4286,7 +4892,20 @@
 
       function formatDate(ms) {
         const d = new Date(ms || Date.now());
-        const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const months = [
+          'Jan',
+          'Feb',
+          'Mar',
+          'Apr',
+          'May',
+          'Jun',
+          'Jul',
+          'Aug',
+          'Sep',
+          'Oct',
+          'Nov',
+          'Dec'
+        ];
         const m = months[d.getMonth()];
         const day = String(d.getDate()).padStart(2, ' ');
         const hr = String(d.getHours()).padStart(2, '0');
@@ -4315,10 +4934,10 @@
         if (showAll) {
           entries = ['.', '..', ...entries];
         } else {
-          entries = entries.filter(e => !e.startsWith('.'));
+          entries = entries.filter((e) => !e.startsWith('.'));
         }
 
-        const items = entries.map(name => {
+        const items = entries.map((name) => {
           const itemPath = absP === '/' ? '/' + name : absP + '/' + name;
           let isDirectory = false;
           let size = 0;
@@ -4353,13 +4972,14 @@
         } else if (onePerLine) {
           for (const it of items) stdout += `${it.name}\n`;
         } else {
-          stdout += items.map(it => it.name).join('  ') + (items.length > 0 ? '\n' : '');
+          stdout += items.map((it) => it.name).join('  ') + (items.length > 0 ? '\n' : '');
         }
 
         if (recursive) {
           for (const it of items) {
             if (it.isDirectory && it.name !== '.' && it.name !== '..') {
-              const childRaw = rawP === '/' ? '/' + it.name : rawP.replace(/\/+$/, '') + '/' + it.name;
+              const childRaw =
+                rawP === '/' ? '/' + it.name : rawP.replace(/\/+$/, '') + '/' + it.name;
               listDir(childRaw, it.absPath, true);
             }
           }
@@ -4377,7 +4997,9 @@
         }
 
         let stat;
-        try { stat = ctx.vfs.statSync(absP); } catch (e) {
+        try {
+          stat = ctx.vfs.statSync(absP);
+        } catch (e) {
           stderr += `ls: cannot access '${rawP}': ${e.message}\n`;
           exitCode = 2;
           continue;
@@ -4622,8 +5244,10 @@
         const flag = args[startIdx];
         if (flag === '-n') omitNewline = true;
         else if (flag === '-e') interpretEscapes = true;
-        else if (flag === '-ne' || flag === '-en') { omitNewline = true; interpretEscapes = true; }
-        else break;
+        else if (flag === '-ne' || flag === '-en') {
+          omitNewline = true;
+          interpretEscapes = true;
+        } else break;
         startIdx++;
       }
 
@@ -4650,42 +5274,45 @@
         .replace(/\\\\/g, '\\');
 
       let argIdx = 1;
-      const formatted = fmt.replace(/%([-+0 #]*)(\d+)?(?:\.(\d+))?([sdifxX%])/g, (match, flags, width, prec, type) => {
-        if (type === '%') return '%';
-        const val = args[argIdx++];
-        if (val === undefined) return '';
-        let s = '';
-        if (type === 's') {
-          s = String(val);
-          if (prec !== undefined && prec !== '') s = s.slice(0, parseInt(prec, 10));
-        } else if (type === 'd' || type === 'i') {
-          s = String(parseInt(val, 10) || 0);
-        } else if (type === 'f') {
-          const num = parseFloat(val) || 0;
-          s = prec !== undefined && prec !== '' ? num.toFixed(parseInt(prec, 10)) : String(num);
-        } else if (type === 'x') {
-          s = (Number(val) || 0).toString(16);
-        } else if (type === 'X') {
-          s = (Number(val) || 0).toString(16).toUpperCase();
-        } else {
-          return match;
-        }
-
-        if (width) {
-          const w = parseInt(width, 10);
-          if (flags && flags.includes('0') && (type === 'd' || type === 'i')) {
-            const isNeg = s.startsWith('-');
-            if (isNeg) s = s.slice(1);
-            s = s.padStart(w - (isNeg ? 1 : 0), '0');
-            if (isNeg) s = '-' + s;
-          } else if (flags && flags.includes('-')) {
-            s = s.padEnd(w, ' ');
+      const formatted = fmt.replace(
+        /%([-+0 #]*)(\d+)?(?:\.(\d+))?([sdifxX%])/g,
+        (match, flags, width, prec, type) => {
+          if (type === '%') return '%';
+          const val = args[argIdx++];
+          if (val === undefined) return '';
+          let s = '';
+          if (type === 's') {
+            s = String(val);
+            if (prec !== undefined && prec !== '') s = s.slice(0, parseInt(prec, 10));
+          } else if (type === 'd' || type === 'i') {
+            s = String(parseInt(val, 10) || 0);
+          } else if (type === 'f') {
+            const num = parseFloat(val) || 0;
+            s = prec !== undefined && prec !== '' ? num.toFixed(parseInt(prec, 10)) : String(num);
+          } else if (type === 'x') {
+            s = (Number(val) || 0).toString(16);
+          } else if (type === 'X') {
+            s = (Number(val) || 0).toString(16).toUpperCase();
           } else {
-            s = s.padStart(w, ' ');
+            return match;
           }
+
+          if (width) {
+            const w = parseInt(width, 10);
+            if (flags && flags.includes('0') && (type === 'd' || type === 'i')) {
+              const isNeg = s.startsWith('-');
+              if (isNeg) s = s.slice(1);
+              s = s.padStart(w - (isNeg ? 1 : 0), '0');
+              if (isNeg) s = '-' + s;
+            } else if (flags && flags.includes('-')) {
+              s = s.padEnd(w, ' ');
+            } else {
+              s = s.padStart(w, ' ');
+            }
+          }
+          return s;
         }
-        return s;
-      });
+      );
 
       return { code: 0, stdout: formatted, stderr: '' };
     },
@@ -4880,9 +5507,10 @@
             _shellLogger.debug('find statSync skipped.', full, err);
           }
 
-          const relPath = root === '.'
-            ? './' + full.replace(absRoot.endsWith('/') ? absRoot : absRoot + '/', '')
-            : full;
+          const relPath =
+            root === '.'
+              ? './' + full.replace(absRoot.endsWith('/') ? absRoot : absRoot + '/', '')
+              : full;
 
           let matches = true;
           if (typeFilter === 'f' && isDir) matches = false;
@@ -4897,7 +5525,11 @@
       // Root itself check
       if (ctx.vfs.existsSync(absRoot)) {
         let isDir = false;
-        try { isDir = ctx.vfs.statSync(absRoot).isDirectory(); } catch (err) { _shellLogger.debug('find root statSync skipped.', absRoot, err); }
+        try {
+          isDir = ctx.vfs.statSync(absRoot).isDirectory();
+        } catch (err) {
+          _shellLogger.debug('find root statSync skipped.', absRoot, err);
+        }
         if (!typeFilter || (typeFilter === 'd' && isDir) || (typeFilter === 'f' && !isDir)) {
           if (!nameRegex || nameRegex.test(PosixPath.basename(root))) {
             results.push(root);
@@ -4937,9 +5569,12 @@
       function countText(text) {
         const lines = text.length === 0 ? 0 : (text.match(/\n/g) || []).length;
         const words = (text.trim().match(/\S+/g) || []).length;
-        const bytes = typeof Buffer !== 'undefined'
-          ? Buffer.byteLength(text, 'utf8')
-          : (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : text.length);
+        const bytes =
+          typeof Buffer !== 'undefined'
+            ? Buffer.byteLength(text, 'utf8')
+            : typeof TextEncoder !== 'undefined'
+              ? new TextEncoder().encode(text).length
+              : text.length;
         return { lines, words, bytes };
       }
 
@@ -5034,7 +5669,11 @@
         for (const f of files) {
           const abs = ctx.resolvePath(f);
           if (!ctx.vfs.existsSync(abs)) {
-            return { code: 1, stdout: '', stderr: `sort: cannot read '${f}': No such file or directory\n` };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `sort: cannot read '${f}': No such file or directory\n`
+            };
           }
           try {
             const st = ctx.vfs.statSync(abs);
@@ -5113,11 +5752,19 @@
         try {
           const st = ctx.vfs.statSync(abs);
           if (st.isDirectory()) {
-            return { code: 1, stdout: '', stderr: `uniq: error reading '${files[0]}': Is a directory\n` };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `uniq: error reading '${files[0]}': Is a directory\n`
+            };
           }
           text = ctx.vfs.readFileSync(abs, 'utf8');
         } catch (err) {
-          return { code: 1, stdout: '', stderr: `uniq: error reading '${files[0]}': ${err.message}\n` };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `uniq: error reading '${files[0]}': ${err.message}\n`
+          };
         }
       }
 
@@ -5213,7 +5860,10 @@
             const repl = parts[1];
             const flags = parts[2] || '';
             const regex = new RegExp(find, flags.includes('g') ? 'g' : '');
-            return content.split('\n').map(line => line.replace(regex, repl)).join('\n');
+            return content
+              .split('\n')
+              .map((line) => line.replace(regex, repl))
+              .join('\n');
           }
         }
         // Delete command: /pattern/d or 1d
@@ -5221,12 +5871,18 @@
           const addr = script.slice(0, -1);
           if (/^\d+$/.test(addr)) {
             const targetLine = parseInt(addr, 10);
-            return content.split('\n').filter((_, idx) => idx + 1 !== targetLine).join('\n');
+            return content
+              .split('\n')
+              .filter((_, idx) => idx + 1 !== targetLine)
+              .join('\n');
           }
           if (addr.startsWith('/') && addr.endsWith('/')) {
             const pattern = addr.slice(1, -1);
             const regex = new RegExp(pattern);
-            return content.split('\n').filter(line => !regex.test(line)).join('\n');
+            return content
+              .split('\n')
+              .filter((line) => !regex.test(line))
+              .join('\n');
           }
         }
         return content;
@@ -5301,7 +5957,11 @@
         for (const f of files) {
           const abs = ctx.resolvePath(f);
           if (!ctx.vfs.existsSync(abs)) {
-            return { code: 1, stdout: '', stderr: `awk: cannot open ${f} (No such file or directory)\n` };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `awk: cannot open ${f} (No such file or directory)\n`
+            };
           }
           try {
             const st = ctx.vfs.statSync(abs);
@@ -5321,15 +5981,19 @@
       let stdout = '';
       for (let lIdx = 0; lIdx < lines.length; lIdx++) {
         const line = lines[lIdx];
-        const cols = delim ? (delim.length === 1 ? line.split(delim) : line.split(new RegExp(delim))) : line.trim().split(/\s+/);
+        const cols = delim
+          ? delim.length === 1
+            ? line.split(delim)
+            : line.split(new RegExp(delim))
+          : line.trim().split(/\s+/);
         const NR = lIdx + 1;
         const NF = cols.length;
 
         // Basic {print $1, $2, ...} parser
         const printMatch = script.match(/print\s+(.+)}/);
         if (printMatch) {
-          const exprs = printMatch[1].split(',').map(s => s.trim());
-          const vals = exprs.map(e => {
+          const exprs = printMatch[1].split(',').map((s) => s.trim());
+          const vals = exprs.map((e) => {
             if (e === '$0') return line;
             if (e === '$NF') return cols[cols.length - 1] || '';
             if (e.startsWith('$')) {
@@ -5376,7 +6040,7 @@
       }
 
       function parseRanges(spec) {
-        return spec.split(',').map(part => {
+        return spec.split(',').map((part) => {
           if (part.includes('-')) {
             const [sStr, eStr] = part.split('-');
             const start = sStr ? Math.max(1, parseInt(sStr, 10)) - 1 : 0;
@@ -5413,7 +6077,7 @@
 
       if (chars) {
         const ranges = parseRanges(chars);
-        const out = lines.map(line => {
+        const out = lines.map((line) => {
           let res = '';
           for (const r of ranges) {
             res += line.slice(r.start, r.end === Infinity ? undefined : r.end);
@@ -5424,7 +6088,7 @@
       }
 
       const fieldRanges = fields ? parseRanges(fields) : [];
-      const out = lines.map(line => {
+      const out = lines.map((line) => {
         if (fieldRanges.length === 0) return line;
         const parts = line.split(delim);
         const chosen = [];
@@ -5449,8 +6113,10 @@
       for (const a of args) {
         if (a === '-d') deleteMode = true;
         else if (a === '-s') squeezeMode = true;
-        else if (a === '-ds' || a === '-sd') { deleteMode = true; squeezeMode = true; }
-        else if (!set1) set1 = a;
+        else if (a === '-ds' || a === '-sd') {
+          deleteMode = true;
+          squeezeMode = true;
+        } else if (!set1) set1 = a;
         else if (!set2) set2 = a;
       }
 
@@ -5474,7 +6140,7 @@
 
       const fromChars = expandSet(set1);
       const toChars = expandSet(set2);
-      const squeezeChars = squeezeMode ? (toChars || fromChars) : '';
+      const squeezeChars = squeezeMode ? toChars || fromChars : '';
       const text = ctx.stdin || '';
       let out = '';
       let lastOutChar = '';
@@ -5515,13 +6181,17 @@
       const abs1 = ctx.resolvePath(files[0]);
       const abs2 = ctx.resolvePath(files[1]);
 
-      if (!ctx.vfs.existsSync(abs1)) return { code: 2, stdout: '', stderr: `diff: ${files[0]}: No such file or directory\n` };
-      if (!ctx.vfs.existsSync(abs2)) return { code: 2, stdout: '', stderr: `diff: ${files[1]}: No such file or directory\n` };
+      if (!ctx.vfs.existsSync(abs1))
+        return { code: 2, stdout: '', stderr: `diff: ${files[0]}: No such file or directory\n` };
+      if (!ctx.vfs.existsSync(abs2))
+        return { code: 2, stdout: '', stderr: `diff: ${files[1]}: No such file or directory\n` };
 
       const st1 = ctx.vfs.statSync(abs1);
-      if (st1.isDirectory()) return { code: 2, stdout: '', stderr: `diff: ${files[0]}: Is a directory\n` };
+      if (st1.isDirectory())
+        return { code: 2, stdout: '', stderr: `diff: ${files[0]}: Is a directory\n` };
       const st2 = ctx.vfs.statSync(abs2);
-      if (st2.isDirectory()) return { code: 2, stdout: '', stderr: `diff: ${files[1]}: Is a directory\n` };
+      if (st2.isDirectory())
+        return { code: 2, stdout: '', stderr: `diff: ${files[1]}: Is a directory\n` };
 
       const text1 = ctx.vfs.readFileSync(abs1, 'utf8');
       const text2 = ctx.vfs.readFileSync(abs2, 'utf8');
@@ -5702,16 +6372,27 @@
       for (const src of sources) {
         const srcAbs = ctx.resolvePath(src);
         if (!ctx.vfs.existsSync(srcAbs)) {
-          return { code: 1, stdout: '', stderr: `cp: cannot stat '${src}': No such file or directory\n` };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `cp: cannot stat '${src}': No such file or directory\n`
+          };
         }
         const st = ctx.vfs.statSync(srcAbs);
         if (st.isDirectory() && !recursive) {
-          return { code: 1, stdout: '', stderr: `cp: -r not specified; omitting directory '${src}'\n` };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `cp: -r not specified; omitting directory '${src}'\n`
+          };
         }
         try {
           let targetDest = dest;
           if (ctx.vfs.existsSync(dest) && ctx.vfs.statSync(dest).isDirectory()) {
-            targetDest = dest === '/' ? '/' + PosixPath.basename(srcAbs) : dest + '/' + PosixPath.basename(srcAbs);
+            targetDest =
+              dest === '/'
+                ? '/' + PosixPath.basename(srcAbs)
+                : dest + '/' + PosixPath.basename(srcAbs);
           }
           copyRecursive(srcAbs, targetDest);
         } catch (e) {
@@ -5723,7 +6404,7 @@
     },
 
     async mv(args, ctx) {
-      const paths = args.filter(a => !a.startsWith('-'));
+      const paths = args.filter((a) => !a.startsWith('-'));
       if (paths.length < 2) {
         return { code: 1, stdout: '', stderr: 'mv: missing destination file operand\n' };
       }
@@ -5732,12 +6413,17 @@
       let dest = ctx.resolvePath(paths[1]);
 
       if (!ctx.vfs.existsSync(src)) {
-        return { code: 1, stdout: '', stderr: `mv: cannot stat '${paths[0]}': No such file or directory\n` };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `mv: cannot stat '${paths[0]}': No such file or directory\n`
+        };
       }
 
       try {
         if (ctx.vfs.existsSync(dest) && ctx.vfs.statSync(dest).isDirectory()) {
-          dest = dest === '/' ? '/' + PosixPath.basename(src) : dest + '/' + PosixPath.basename(src);
+          dest =
+            dest === '/' ? '/' + PosixPath.basename(src) : dest + '/' + PosixPath.basename(src);
         }
         if (typeof ctx.vfs.renameSync === 'function') {
           ctx.vfs.renameSync(src, dest);
@@ -5763,7 +6449,11 @@
         const target = args[i];
         const abs = ctx.resolvePath(target);
         if (!ctx.vfs.existsSync(abs)) {
-          return { code: 1, stdout: '', stderr: `chmod: cannot access '${target}': No such file or directory\n` };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `chmod: cannot access '${target}': No such file or directory\n`
+          };
         }
         if (typeof ctx.vfs.chmodSync === 'function') {
           try {
@@ -5800,8 +6490,12 @@
       function renderTree(dirPath, prefix, level) {
         if (level > maxLevel) return;
         let entries = [];
-        try { entries = ctx.vfs.readdirSync(dirPath); } catch (_) { return; }
-        if (!showAll) entries = entries.filter(e => !e.startsWith('.'));
+        try {
+          entries = ctx.vfs.readdirSync(dirPath);
+        } catch (_) {
+          return;
+        }
+        if (!showAll) entries = entries.filter((e) => !e.startsWith('.'));
         entries.sort();
 
         for (let i = 0; i < entries.length; i++) {
@@ -5809,7 +6503,11 @@
           const isLast = i === entries.length - 1;
           const full = dirPath === '/' ? '/' + entry : dirPath + '/' + entry;
           let isDir = false;
-          try { isDir = ctx.vfs.statSync(full).isDirectory(); } catch (err) { _shellLogger.debug('tree statSync skipped.', full, err); }
+          try {
+            isDir = ctx.vfs.statSync(full).isDirectory();
+          } catch (err) {
+            _shellLogger.debug('tree statSync skipped.', full, err);
+          }
 
           stdout += `${prefix}${isLast ? '└── ' : '├── '}${entry}\n`;
 
@@ -5845,7 +6543,9 @@
     async export(args, ctx) {
       const targetEnv = ctx.shell ? ctx.shell.env : ctx.env;
       if (args.length === 0) {
-        const keys = Object.keys(targetEnv).filter(k => k !== '?' && !k.startsWith('__')).sort();
+        const keys = Object.keys(targetEnv)
+          .filter((k) => k !== '?' && !k.startsWith('__'))
+          .sort();
         let stdout = '';
         for (const k of keys) {
           stdout += `declare -x ${k}="${targetEnv[k]}"\n`;
@@ -5861,7 +6561,8 @@
           ctx.env[key] = val;
           if (ctx.shell) ctx.shell.env[key] = val;
         } else {
-          const existing = ctx.shell && ctx.shell.env[arg] !== undefined ? ctx.shell.env[arg] : (ctx.env[arg] || '');
+          const existing =
+            ctx.shell && ctx.shell.env[arg] !== undefined ? ctx.shell.env[arg] : ctx.env[arg] || '';
           ctx.env[arg] = existing;
           if (ctx.shell) ctx.shell.env[arg] = existing;
         }
@@ -5901,7 +6602,11 @@
     async uname(args, ctx) {
       const a = args.includes('-a');
       if (a) {
-        return { code: 0, stdout: 'Linux code-lab 6.5.0-codelab #1 SMP PREEMPT x86_64 GNU/Linux\n', stderr: '' };
+        return {
+          code: 0,
+          stdout: 'Linux code-lab 6.5.0-codelab #1 SMP PREEMPT x86_64 GNU/Linux\n',
+          stderr: ''
+        };
       }
       return { code: 0, stdout: 'Linux\n', stderr: '' };
     },
@@ -6008,11 +6713,20 @@
     },
 
     async kill(args, ctx) {
-      if (args.length === 0) return { code: 1, stdout: '', stderr: 'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ...\n' };
+      if (args.length === 0)
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ...\n'
+        };
       const target = args[args.length - 1];
       const pid = parseInt(target.replace('%', ''), 10);
       if (isNaN(pid)) {
-        return { code: 1, stdout: '', stderr: `kill: ${target}: arguments must be process or job IDs\n` };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `kill: ${target}: arguments must be process or job IDs\n`
+        };
       }
 
       let killedJob = false;
@@ -6033,14 +6747,25 @@
         if (typeof ctx.shell.portTable.unregisterByPid === 'function') {
           killedPort = ctx.shell.portTable.unregisterByPid(pid) || killedPort;
         }
-        if (typeof ctx.shell.portTable.listServers === 'function' && typeof ctx.shell.portTable.unregisterServer === 'function') {
+        if (
+          typeof ctx.shell.portTable.listServers === 'function' &&
+          typeof ctx.shell.portTable.unregisterServer === 'function'
+        ) {
           for (const s of ctx.shell.portTable.listServers()) {
             if (s.pid !== undefined && String(s.pid) === String(pid)) {
               if (s.server && typeof s.server.close === 'function') {
-                try { s.server.close(); } catch (err) { _shellLogger.debug('kill server.close failed.', err); }
+                try {
+                  s.server.close();
+                } catch (err) {
+                  _shellLogger.debug('kill server.close failed.', err);
+                }
               }
               if (typeof s.stop === 'function') {
-                try { s.stop(); } catch (err) { _shellLogger.debug('kill server.stop failed.', err); }
+                try {
+                  s.stop();
+                } catch (err) {
+                  _shellLogger.debug('kill server.stop failed.', err);
+                }
               }
               ctx.shell.portTable.unregisterServer(s.port);
               killedPort = true;
@@ -6142,7 +6867,9 @@
 
       const gitState = ctx.shell.gitState;
       if (!(gitState.branches instanceof Set)) {
-        gitState.branches = new Set(Array.isArray(gitState.branches) ? gitState.branches : [gitState.branch || 'main']);
+        gitState.branches = new Set(
+          Array.isArray(gitState.branches) ? gitState.branches : [gitState.branch || 'main']
+        );
       }
       if (!gitState.remotes) {
         gitState.remotes = gitState.remoteUrl ? { origin: gitState.remoteUrl } : {};
@@ -6162,9 +6889,9 @@
       if (subcmd !== 'init' && subcmd !== 'clone') {
         const hasDotGitInFs = Boolean(
           ctx.vfs &&
-            typeof ctx.vfs.existsSync === 'function' &&
-            (ctx.vfs.existsSync(PosixPath.join(repoRoot, '.git')) ||
-              ctx.vfs.existsSync(PosixPath.join(ctx.cwd, '.git')))
+          typeof ctx.vfs.existsSync === 'function' &&
+          (ctx.vfs.existsSync(PosixPath.join(repoRoot, '.git')) ||
+            ctx.vfs.existsSync(PosixPath.join(ctx.cwd, '.git')))
         );
         if (!gitState.initialized && !hasDotGitInFs) {
           return {
@@ -6199,7 +6926,11 @@
         const repoArg = positional[0];
         const dirArg = positional[1];
         if (!repoArg) {
-          return { code: 128, stdout: '', stderr: 'fatal: You must specify a repository to clone.\n' };
+          return {
+            code: 128,
+            stdout: '',
+            stderr: 'fatal: You must specify a repository to clone.\n'
+          };
         }
 
         const parsed = parseGitHubRepoUrl(repoArg);
@@ -6225,7 +6956,9 @@
         }
 
         const canStream = typeof ctx.onStdout === 'function';
-        const streamLine = (text) => { if (canStream && text) ctx.onStdout(text); };
+        const streamLine = (text) => {
+          if (canStream && text) ctx.onStdout(text);
+        };
         streamLine(`Cloning into '${dirDisplayName}'...\n`);
         let enumeratedEmitted = false;
         let lastProgressPct = -1;
@@ -6239,12 +6972,23 @@
             onFile: (absPath) => ctx.emitMutation('create', absPath),
             onProgress: (ev) => {
               if (!ev) return;
-              if (ev.phase === 'downloading' && !enumeratedEmitted && typeof ev.total === 'number' && ev.total > 0) {
+              if (
+                ev.phase === 'downloading' &&
+                !enumeratedEmitted &&
+                typeof ev.total === 'number' &&
+                ev.total > 0
+              ) {
                 enumeratedEmitted = true;
                 streamLine(`remote: Enumerating objects: ${ev.total}, done.\n`);
                 streamLine(`remote: Counting objects: 100% (${ev.total}/${ev.total}), done.\n`);
               }
-              if (ev.phase === 'downloading' && typeof ev.total === 'number' && ev.total > 0 && typeof ev.loaded === 'number' && ev.loaded < ev.total) {
+              if (
+                ev.phase === 'downloading' &&
+                typeof ev.total === 'number' &&
+                ev.total > 0 &&
+                typeof ev.loaded === 'number' &&
+                ev.loaded < ev.total
+              ) {
                 const pct = Math.min(100, Math.max(0, Math.floor((ev.loaded / ev.total) * 100)));
                 if (pct >= lastProgressPct + 10) {
                   lastProgressPct = pct;
@@ -6267,7 +7011,8 @@
           gitState.headSnapshot = clonedHead;
           gitState.headFiles = clonedHead;
           gitState.commits = result.commits;
-          gitState.headCommit = (result.commits && result.commits[0] && result.commits[0].hash) || '';
+          gitState.headCommit =
+            (result.commits && result.commits[0] && result.commits[0].hash) || '';
           stagedMap.clear();
 
           const count = Math.max(1, result.filesWritten);
@@ -6289,7 +7034,7 @@
           }
           const msg = err && err.message ? err.message : String(err);
           if (canStream) streamLine(msg.endsWith('\n') ? msg : msg + '\n');
-          return { code: 128, stdout: '', stderr: (msg.endsWith('\n') ? msg : msg + '\n') };
+          return { code: 128, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
         }
       }
 
@@ -6364,11 +7109,18 @@
       const scmMod = getScmModule();
 
       const buildIgnoreChecker = (liveMap) => {
-        const rawIgnore = liveMap && typeof liveMap['.gitignore'] === 'string'
-          ? liveMap['.gitignore']
-          : ((gitState.headSnapshot && typeof gitState.headSnapshot['.gitignore'] === 'string') ? gitState.headSnapshot['.gitignore'] : '');
+        const rawIgnore =
+          liveMap && typeof liveMap['.gitignore'] === 'string'
+            ? liveMap['.gitignore']
+            : gitState.headSnapshot && typeof gitState.headSnapshot['.gitignore'] === 'string'
+              ? gitState.headSnapshot['.gitignore']
+              : '';
         if (!rawIgnore) return () => false;
-        if (scmMod && typeof scmMod.parseGitignoreRules === 'function' && typeof scmMod.isIgnoredByRules === 'function') {
+        if (
+          scmMod &&
+          typeof scmMod.parseGitignoreRules === 'function' &&
+          typeof scmMod.isIgnoredByRules === 'function'
+        ) {
           const rules = scmMod.parseGitignoreRules(rawIgnore);
           return (relPath) => scmMod.isIgnoredByRules(relPath, rules);
         }
@@ -6380,17 +7132,21 @@
           scmMod.saveBranchTip(gitState);
           return;
         }
-        if (!gitState.branchHeads || typeof gitState.branchHeads !== 'object') gitState.branchHeads = {};
+        if (!gitState.branchHeads || typeof gitState.branchHeads !== 'object')
+          gitState.branchHeads = {};
         const curBranch = gitState.branch || 'main';
         gitState.branchHeads[curBranch] = {
           headCommit: gitState.headCommit || '',
           headSnapshot: Object.assign({}, gitState.headSnapshot || gitState.headFiles || {}),
-          commits: Array.isArray(gitState.commits) ? gitState.commits.map((c) => Object.assign({}, c)) : []
+          commits: Array.isArray(gitState.commits)
+            ? gitState.commits.map((c) => Object.assign({}, c))
+            : []
         };
       };
 
       if (subcmd === 'status') {
-        const isShort = args.includes('-s') || args.includes('--short') || args.includes('--porcelain');
+        const isShort =
+          args.includes('-s') || args.includes('--short') || args.includes('--porcelain');
         const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
         const headFiles = gitState.headSnapshot || gitState.headFiles || {};
         const isIgnored = buildIgnoreChecker(liveFiles);
@@ -6439,7 +7195,10 @@
         }
 
         for (const relPath of Object.keys(liveFiles).sort()) {
-          if (!Object.prototype.hasOwnProperty.call(headFiles, relPath) && !stagedMap.has(relPath)) {
+          if (
+            !Object.prototype.hasOwnProperty.call(headFiles, relPath) &&
+            !stagedMap.has(relPath)
+          ) {
             if (!isIgnored(relPath)) {
               untrackedList.push(relPath);
             }
@@ -6511,7 +7270,11 @@
         pruneShellStagedMap(gitState, stagedMap, headFiles);
         const unbornHead = isUnbornShellHead(gitState);
         const allKeys = Array.from(
-          new Set([...Object.keys(headFiles), ...Object.keys(liveFiles), ...Array.from(stagedMap.keys())])
+          new Set([
+            ...Object.keys(headFiles),
+            ...Object.keys(liveFiles),
+            ...Array.from(stagedMap.keys())
+          ])
         ).sort();
 
         let stdout = '';
@@ -6536,7 +7299,9 @@
             if (!isTrackedOrStaged) continue;
             const baseVal = stagedMap.has(relPath) ? stagedMap.get(relPath) : headFiles[relPath];
             const oldText = baseVal === null || baseVal === undefined ? '' : String(baseVal);
-            const newText = Object.prototype.hasOwnProperty.call(liveFiles, relPath) ? liveFiles[relPath] : '';
+            const newText = Object.prototype.hasOwnProperty.call(liveFiles, relPath)
+              ? liveFiles[relPath]
+              : '';
             if (oldText !== newText) {
               const uDiff = computeUnifiedDiff(`a/${relPath}`, `b/${relPath}`, oldText, newText);
               if (uDiff) stdout += `diff --git a/${relPath} b/${relPath}\n${uDiff}`;
@@ -6570,7 +7335,12 @@
           }
         };
 
-        if (targets.includes('.') || targets.includes('-A') || targets.includes('--all') || targets.includes('-u')) {
+        if (
+          targets.includes('.') ||
+          targets.includes('-A') ||
+          targets.includes('--all') ||
+          targets.includes('-u')
+        ) {
           const includeUntracked = !targets.includes('-u');
           for (const relPath of Object.keys(liveFiles)) {
             const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
@@ -6623,7 +7393,11 @@
               if (matchedSubfiles.length > 0) {
                 for (const k of matchedSubfiles) stagePath(k, false);
               } else {
-                if (!Object.prototype.hasOwnProperty.call(headFiles, rel) && !stagedMap.has(rel) && isIgnored(rel)) {
+                if (
+                  !Object.prototype.hasOwnProperty.call(headFiles, rel) &&
+                  !stagedMap.has(rel) &&
+                  isIgnored(rel)
+                ) {
                   return {
                     code: 1,
                     stdout: '',
@@ -6668,9 +7442,7 @@
         }
 
         let msg = 'Commit changes';
-        const mIdx = args.findIndex(
-          (a) => a === '-m' || a === '-am' || a === '-ma'
-        );
+        const mIdx = args.findIndex((a) => a === '-m' || a === '-am' || a === '-ma');
         if (mIdx !== -1 && mIdx + 1 < args.length) msg = args[mIdx + 1];
 
         const nextHead = Object.assign({}, headFiles);
@@ -6715,7 +7487,11 @@
         if (dIdx !== -1 && dIdx + 1 < args.length) {
           const target = args[dIdx + 1];
           if (target === gitState.branch) {
-            return { code: 1, stdout: '', stderr: `error: Cannot delete branch '${target}' checked out\n` };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `error: Cannot delete branch '${target}' checked out\n`
+            };
           }
           gitState.branches.delete(target);
           if (gitState.branchHeads) delete gitState.branchHeads[target];
@@ -6743,7 +7519,9 @@
               gitState.branchHeads[bName] = {
                 headCommit: gitState.headCommit || '',
                 headSnapshot: Object.assign({}, gitState.headSnapshot || gitState.headFiles || {}),
-                commits: Array.isArray(gitState.commits) ? gitState.commits.map((c) => Object.assign({}, c)) : []
+                commits: Array.isArray(gitState.commits)
+                  ? gitState.commits.map((c) => Object.assign({}, c))
+                  : []
               };
             }
           }
@@ -6784,9 +7562,15 @@
 
         if (gitState.branches.has(target) && !args.includes('--')) {
           if (scmMod && typeof scmMod.checkoutBranch === 'function') {
-            const chkRes = scmMod.checkoutBranch(ctx.shell, target, undefined, { force: forceCheckout });
+            const chkRes = scmMod.checkoutBranch(ctx.shell, target, undefined, {
+              force: forceCheckout
+            });
             if (!chkRes.ok) {
-              return { code: 1, stdout: '', stderr: (chkRes.error || `error: cannot checkout '${target}'`) + '\n' };
+              return {
+                code: 1,
+                stdout: '',
+                stderr: (chkRes.error || `error: cannot checkout '${target}'`) + '\n'
+              };
             }
             const headPath = PosixPath.join(repoRoot, '.git/HEAD');
             if (ctx.vfs.existsSync(PosixPath.join(repoRoot, '.git'))) {
@@ -6809,7 +7593,11 @@
           return { code: 0, stdout: `Updated 1 path from the index\n`, stderr: '' };
         }
 
-        return { code: 1, stdout: '', stderr: `error: pathspec '${target}' did not match any file(s) known to git\n` };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `error: pathspec '${target}' did not match any file(s) known to git\n`
+        };
       }
 
       if (subcmd === 'restore') {
@@ -6846,7 +7634,10 @@
               const cleanRel = rel.replace(/\/+$/, '');
               const dirPrefix = cleanRel + '/';
               const subHeadKeys = Object.keys(headFiles).filter((k) => k.startsWith(dirPrefix));
-              if (subHeadKeys.length > 0 && !Object.prototype.hasOwnProperty.call(headFiles, cleanRel)) {
+              if (
+                subHeadKeys.length > 0 &&
+                !Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+              ) {
                 for (const k of subHeadKeys) {
                   const sourceText =
                     !isStaged && stagedMap.has(k) && stagedMap.get(k) !== null
@@ -6861,7 +7652,9 @@
                 const sourceText =
                   !isStaged && stagedMap.has(cleanRel) && stagedMap.get(cleanRel) !== null
                     ? stagedMap.get(cleanRel)
-                    : (Object.prototype.hasOwnProperty.call(headFiles, cleanRel) ? headFiles[cleanRel] : undefined);
+                    : Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+                      ? headFiles[cleanRel]
+                      : undefined;
                 if (sourceText !== undefined) {
                   const abs = PosixPath.join(repoRoot, cleanRel);
                   ensureDirSync(ctx.vfs, PosixPath.dirname(abs), ctx.emitMutation);
@@ -6878,25 +7671,38 @@
       if (subcmd === 'reset') {
         const isHard = args.includes('--hard');
         const isSoft = args.includes('--soft');
-        const mode = isHard ? 'hard' : (isSoft ? 'soft' : 'mixed');
+        const mode = isHard ? 'hard' : isSoft ? 'soft' : 'mixed';
         const rawPositional = args.slice(1).filter((a) => !a.startsWith('-') && a !== '--');
 
         // Check if first positional arg is a commit ref (HEAD, HEAD~N, HEAD^, branch, tag, or commit hash)
         const firstArg = rawPositional[0];
-        const isCommitRef = firstArg && (
-          firstArg === 'HEAD' ||
-          /^HEAD(?:~\d*|\^+)$/i.test(firstArg) ||
-          (scmMod && typeof scmMod.resolveCommitRef === 'function' && scmMod.resolveCommitRef(gitState, firstArg) !== null)
-        );
+        const isCommitRef =
+          firstArg &&
+          (firstArg === 'HEAD' ||
+            /^HEAD(?:~\d*|\^+)$/i.test(firstArg) ||
+            (scmMod &&
+              typeof scmMod.resolveCommitRef === 'function' &&
+              scmMod.resolveCommitRef(gitState, firstArg) !== null));
 
-        if (isCommitRef && rawPositional.length === 1 && firstArg !== 'HEAD' && scmMod && typeof scmMod.resetToRef === 'function') {
+        if (
+          isCommitRef &&
+          rawPositional.length === 1 &&
+          firstArg !== 'HEAD' &&
+          scmMod &&
+          typeof scmMod.resetToRef === 'function'
+        ) {
           const resetRes = scmMod.resetToRef(ctx.shell, firstArg, mode);
           if (!resetRes.ok) {
-            return { code: 128, stdout: '', stderr: (resetRes.error || `fatal: ambiguous argument '${firstArg}'`) + '\n' };
+            return {
+              code: 128,
+              stdout: '',
+              stderr: (resetRes.error || `fatal: ambiguous argument '${firstArg}'`) + '\n'
+            };
           }
-          const out = isHard && resetRes.commit
-            ? `HEAD is now at ${resetRes.commit.hash} ${resetRes.commit.message}\n`
-            : '';
+          const out =
+            isHard && resetRes.commit
+              ? `HEAD is now at ${resetRes.commit.hash} ${resetRes.commit.message}\n`
+              : '';
           return { code: 0, stdout: out, stderr: '' };
         }
 
@@ -6957,7 +7763,11 @@
         const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
 
         if (targets.length === 0) {
-          return { code: 128, stdout: '', stderr: 'usage: git rm [--cached] [-r] [-f] <file>...\n' };
+          return {
+            code: 128,
+            stdout: '',
+            stderr: 'usage: git rm [--cached] [-r] [-f] <file>...\n'
+          };
         }
 
         const removeSingleRel = (rel) => {
@@ -7006,7 +7816,8 @@
             : [];
           if (subMatches.length > 0) {
             for (const sub of subMatches) removeSingleRel(sub);
-            if (!cachedOnly) removeDirRecursive(ctx.vfs, PosixPath.join(repoRoot, rel), ctx.emitMutation);
+            if (!cachedOnly)
+              removeDirRecursive(ctx.vfs, PosixPath.join(repoRoot, rel), ctx.emitMutation);
           } else {
             const abs = PosixPath.join(repoRoot, rel);
             if (
@@ -7071,7 +7882,11 @@
           return { code: 1, stdout: '', stderr: 'fatal: No remote repository specified.\n' };
         }
         if (subcmd === 'fetch') {
-          return { code: 0, stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${gitState.branch} -> FETCH_HEAD\n`, stderr: '' };
+          return {
+            code: 0,
+            stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${gitState.branch} -> FETCH_HEAD\n`,
+            stderr: ''
+          };
         }
         try {
           const result = await cloneGitHubRepository(remoteUrl, ctx.vfs, {
@@ -7094,7 +7909,7 @@
             return { code: 130, stdout: '', stderr: '', aborted: true };
           }
           const msg = err && err.message ? err.message : String(err);
-          return { code: 1, stdout: '', stderr: (msg.endsWith('\n') ? msg : msg + '\n') };
+          return { code: 1, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
         }
       }
 
@@ -7113,7 +7928,11 @@
           const idxMatch = (args[2] || 'stash@{0}').match(/(\d+)/);
           const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
           if (idx < 0 || idx >= gitState.stashes.length) {
-            return { code: 1, stdout: '', stderr: `error: stash@{${idx}} is not a valid reference\n` };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `error: stash@{${idx}} is not a valid reference\n`
+            };
           }
           gitState.stashes.splice(idx, 1);
           return { code: 0, stdout: `Dropped stash@{${idx}}\n`, stderr: '' };
@@ -7123,8 +7942,17 @@
           const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
           if (scmMod && typeof scmMod.stashApply === 'function') {
             const res = scmMod.stashApply(ctx.shell, idx, action === 'pop');
-            if (!res.ok) return { code: 1, stdout: '', stderr: (res.error || 'No stash entries found.') + '\n' };
-            return { code: 0, stdout: `Restored working directory from stash@{${idx}}\n`, stderr: '' };
+            if (!res.ok)
+              return {
+                code: 1,
+                stdout: '',
+                stderr: (res.error || 'No stash entries found.') + '\n'
+              };
+            return {
+              code: 0,
+              stdout: `Restored working directory from stash@{${idx}}\n`,
+              stderr: ''
+            };
           }
           return { code: 1, stdout: '', stderr: 'No stash entries found.\n' };
         }
@@ -7139,7 +7967,11 @@
             if (!res.ok) {
               return { code: 1, stdout: '', stderr: (res.label || 'not a git repository') + '\n' };
             }
-            return { code: 0, stdout: (res.label || 'No local changes to save') + '\n', stderr: '' };
+            return {
+              code: 0,
+              stdout: (res.label || 'No local changes to save') + '\n',
+              stderr: ''
+            };
           }
         }
         return { code: 1, stdout: '', stderr: `git stash: unknown subcommand '${action}'\n` };
@@ -7154,12 +7986,18 @@
         if (scmMod && typeof scmMod.mergeBranch === 'function') {
           const res = scmMod.mergeBranch(ctx.shell, sourceBranch, undefined, { noFf });
           if (!res.ok && (!res.conflicts || res.conflicts.length === 0)) {
-            return { code: 1, stdout: '', stderr: (res.error || `merge: ${sourceBranch} - not something we can merge`) + '\n' };
+            return {
+              code: 1,
+              stdout: '',
+              stderr: (res.error || `merge: ${sourceBranch} - not something we can merge`) + '\n'
+            };
           }
           if (res.conflicts && res.conflicts.length > 0) {
             return {
               code: 1,
-              stdout: res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') + '\nAutomatic merge failed; fix conflicts and then commit the result.\n',
+              stdout:
+                res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') +
+                '\nAutomatic merge failed; fix conflicts and then commit the result.\n',
               stderr: ''
             };
           }
@@ -7167,7 +8005,11 @@
             return { code: 0, stdout: `Updating ..${res.commit.hash}\nFast-forward\n`, stderr: '' };
           }
           if (res.commit) {
-            return { code: 0, stdout: `Merge made by the 'ort' strategy.\n[${gitState.branch} ${res.commit.hash}] ${res.commit.message}\n`, stderr: '' };
+            return {
+              code: 0,
+              stdout: `Merge made by the 'ort' strategy.\n[${gitState.branch} ${res.commit.hash}] ${res.commit.message}\n`,
+              stderr: ''
+            };
           }
           return { code: 0, stdout: 'Already up to date.\n', stderr: '' };
         }
@@ -7189,7 +8031,11 @@
           return { code: 0, stdout: list.length ? list.join('\n') + '\n' : '', stderr: '' };
         }
         if (!gitState.headCommit) {
-          return { code: 128, stdout: '', stderr: `fatal: Failed to resolve 'HEAD' as a valid ref.\n` };
+          return {
+            code: 128,
+            stdout: '',
+            stderr: `fatal: Failed to resolve 'HEAD' as a valid ref.\n`
+          };
         }
         gitState.tags[tagName] = gitState.headCommit;
         return { code: 0, stdout: '', stderr: '' };
@@ -7226,7 +8072,8 @@
           return {
             code: 128,
             stdout: '',
-            stderr: 'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n'
+            stderr:
+              'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n'
           };
         }
         return {
@@ -7249,7 +8096,9 @@
             stdout += `${c.hash} ${c.message}\n`;
           } else {
             const authorStr = c.author || 'CodeLab Developer <dev@codelab.internal>';
-            const dateStr = c.date || (c.timestamp ? new Date(c.timestamp).toUTCString() : new Date(0).toUTCString());
+            const dateStr =
+              c.date ||
+              (c.timestamp ? new Date(c.timestamp).toUTCString() : new Date(0).toUTCString());
             stdout += `commit ${c.hash}\n`;
             stdout += `Author: ${authorStr}\n`;
             stdout += `Date:   ${dateStr}\n\n`;
@@ -7307,11 +8156,14 @@
       stdout += '  node, bun, npm, pnpm, npx, bunx CLI runtime and package shims\n';
       stdout += '  g++, clang++, c++      C++20 WebAssembly compiler (via cppExtension)\n';
       stdout += '  python, python3, pytest Python 3.12 WebAssembly runtime (via pythonExtension)\n';
-      stdout += '  serve [dir] [--port]   Built-in preview server (transpiles TS/JSX for the browser)\n';
+      stdout +=
+        '  serve [dir] [--port]   Built-in preview server (transpiles TS/JSX for the browser)\n';
       stdout += '  ports, curl            Port table inspection & HTTP requests\n';
       stdout += '  hey, ab, wrk           Concurrent HTTP load generator & latency percentiles\n';
-      stdout += '  chaos                  Network fault injection (delay, drop, error, partition, crash, heal)\n';
-      stdout += '  sqlite3, redis-cli     Interactive SQLite SQL engine & in-memory Redis data store CLI\n';
+      stdout +=
+        '  chaos                  Network fault injection (delay, drop, error, partition, crash, heal)\n';
+      stdout +=
+        '  sqlite3, redis-cli     Interactive SQLite SQL engine & in-memory Redis data store CLI\n';
       return { code: 0, stdout, stderr: '' };
     },
 
@@ -7332,28 +8184,32 @@
             ? ctx.shell.options.onRequestStdin
             : null);
         if (ctx.stdin && !onRequestStdin) {
-          const res = await executeJsInShellRuntime({
-            mode: 'repl',
-            replCode: ctx.stdin,
-            printReplResult: true,
-            stdin: '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          }, ctx);
-          return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+          const res = await executeJsInShellRuntime(
+            {
+              mode: 'repl',
+              replCode: ctx.stdin,
+              printReplResult: true,
+              stdin: '',
+              env: ctx.env,
+              cwd: ctx.cwd,
+              vfs: ctx.vfs,
+              pid: ctx.pid,
+              isBackground: ctx.isBackground,
+              onStdout: ctx.onStdout,
+              onStderr: ctx.onStderr,
+              signal: ctx.signal
+            },
+            ctx
+          );
+          return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
         }
         if (onRequestStdin && !ctx.stdin) {
           const banner = 'Welcome to Node.js v22.0.0.\nType ".help" for more information.\n';
           let fullOut = banner;
           let fullErr = '';
           if (ctx.onStdout) ctx.onStdout(banner);
-          const replSessionId = 'node_repl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+          const replSessionId =
+            'node_repl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
           const rm = getRuntimeModule();
           try {
             while (!(ctx.signal && ctx.signal.aborted)) {
@@ -7408,45 +8264,55 @@
           }
           return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
         }
-        return { code: 0, stdout: 'Welcome to Node.js v22.0.0.\nType ".help" for more information.\n', stderr: '' };
+        return {
+          code: 0,
+          stdout: 'Welcome to Node.js v22.0.0.\nType ".help" for more information.\n',
+          stderr: ''
+        };
       }
 
       if (args[0] === '-e' || args[0] === '--eval') {
         const code = args[1] || '';
-        const res = await executeJsInShellRuntime({
-          mode: 'repl',
-          replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        }, ctx);
-        return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+        const res = await executeJsInShellRuntime(
+          {
+            mode: 'repl',
+            replCode: code,
+            printReplResult: false,
+            stdin: ctx.stdin || '',
+            env: ctx.env,
+            cwd: ctx.cwd,
+            vfs: ctx.vfs,
+            pid: ctx.pid,
+            isBackground: ctx.isBackground,
+            onStdout: ctx.onStdout,
+            onStderr: ctx.onStderr,
+            signal: ctx.signal
+          },
+          ctx
+        );
+        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
 
       if (args[0] === '-p' || args[0] === '--print') {
         const code = args[1] || '';
-        const res = await executeJsInShellRuntime({
-          mode: 'repl',
-          replCode: code,
-          printReplResult: true,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        }, ctx);
-        return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+        const res = await executeJsInShellRuntime(
+          {
+            mode: 'repl',
+            replCode: code,
+            printReplResult: true,
+            stdin: ctx.stdin || '',
+            env: ctx.env,
+            cwd: ctx.cwd,
+            vfs: ctx.vfs,
+            pid: ctx.pid,
+            isBackground: ctx.isBackground,
+            onStdout: ctx.onStdout,
+            onStderr: ctx.onStderr,
+            signal: ctx.signal
+          },
+          ctx
+        );
+        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
 
       if (args[0] === '--test') {
@@ -7462,7 +8328,11 @@
               const st = ctx.vfs.statSync(full);
               if (st.isDirectory() && item !== 'node_modules' && item !== '.git') {
                 findTests(full);
-              } else if (item.endsWith('.test.js') || item.endsWith('.test.ts') || item === 'test.js') {
+              } else if (
+                item.endsWith('.test.js') ||
+                item.endsWith('.test.ts') ||
+                item === 'test.js'
+              ) {
                 filesToRun.push(full);
               }
             }
@@ -7474,19 +8344,22 @@
         let combinedErr = '';
         let allOk = true;
         for (const f of filesToRun) {
-          const res = await executeJsInShellRuntime({
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          }, ctx);
+          const res = await executeJsInShellRuntime(
+            {
+              mode: 'test',
+              entry: f,
+              stdin: ctx.stdin || '',
+              env: ctx.env,
+              cwd: ctx.cwd,
+              vfs: ctx.vfs,
+              pid: ctx.pid,
+              isBackground: ctx.isBackground,
+              onStdout: ctx.onStdout,
+              onStderr: ctx.onStderr,
+              signal: ctx.signal
+            },
+            ctx
+          );
           combinedOut += res.stdout;
           combinedErr += res.stderr;
           if (!res.ok) allOk = false;
@@ -7500,28 +8373,32 @@
       }
 
       const scriptArgs = args.slice(1);
-      const res = await executeJsInShellRuntime({
-        mode: 'run',
-        entry: scriptFile,
-        argv: ['node', scriptFile, ...scriptArgs],
-        stdin: ctx.stdin || '',
-        env: ctx.env,
-        cwd: ctx.cwd,
-        vfs: ctx.vfs,
-        pid: ctx.pid,
-        isBackground: ctx.isBackground,
-        onStdout: ctx.onStdout,
-        onStderr: ctx.onStderr,
-        signal: ctx.signal
-      }, ctx);
-      return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+      const res = await executeJsInShellRuntime(
+        {
+          mode: 'run',
+          entry: scriptFile,
+          argv: ['node', scriptFile, ...scriptArgs],
+          stdin: ctx.stdin || '',
+          env: ctx.env,
+          cwd: ctx.cwd,
+          vfs: ctx.vfs,
+          pid: ctx.pid,
+          isBackground: ctx.isBackground,
+          onStdout: ctx.onStdout,
+          onStderr: ctx.onStderr,
+          signal: ctx.signal
+        },
+        ctx
+      );
+      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     },
 
     async 'g++'(args, ctx) {
       if (args.includes('--version') || args.includes('-v')) {
         return {
           code: 0,
-          stdout: 'clang version 18.1.8 (Target: wasm32-unknown-wasi)\nTarget: wasm32-unknown-wasi\nThread model: posix\nInstalledDir: /usr/bin\n',
+          stdout:
+            'clang version 18.1.8 (Target: wasm32-unknown-wasi)\nTarget: wasm32-unknown-wasi\nThread model: posix\nInstalledDir: /usr/bin\n',
           stderr: ''
         };
       }
@@ -7566,7 +8443,11 @@
       }
 
       if (sourceFiles.length === 0) {
-        return { code: 1, stdout: '', stderr: 'g++: fatal error: no input files\ncompilation terminated.\n' };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'g++: fatal error: no input files\ncompilation terminated.\n'
+        };
       }
 
       for (const src of sourceFiles) {
@@ -7620,7 +8501,11 @@
       if (compileRes.wasmBinary) {
         ctx.vfs.writeFileSync(outputPath, compileRes.wasmBinary);
         if (typeof ctx.vfs.chmodSync === 'function') {
-          try { ctx.vfs.chmodSync(outputPath, 0o755); } catch (err) { _shellLogger.debug('chmodSync failed on compiled binary', err); }
+          try {
+            ctx.vfs.chmodSync(outputPath, 0o755);
+          } catch (err) {
+            _shellLogger.debug('chmodSync failed on compiled binary', err);
+          }
         }
         if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', outputPath);
       }
@@ -7658,11 +8543,19 @@
         }
         const rootDir = ctx.resolvePath(dirArg);
         if (!ctx.vfs.existsSync(rootDir)) {
-          return { code: 1, stdout: '', stderr: `python3: http.server: ${dirArg}: No such file or directory\n` };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: `python3: http.server: ${dirArg}: No such file or directory\n`
+          };
         }
         const entry = registerPreviewServer(ctx, rootDir, port);
         if (!entry) {
-          return { code: 1, stdout: '', stderr: 'python3: http.server: no virtual port table available\n' };
+          return {
+            code: 1,
+            stdout: '',
+            stderr: 'python3: http.server: no virtual port table available\n'
+          };
         }
         const banner = `Serving HTTP on 127.0.0.1 port ${entry.port} (http://127.0.0.1:${entry.port}/) ...\n`;
         return await waitForForegroundServer(entry, ctx, banner);
@@ -7681,7 +8574,11 @@
 
       if (args.length === 0 || args[0] === '-i') {
         if (!ctx.stdin && !onRequestStdin) {
-          return { code: 0, stdout: 'Python 3.12.8 (CPython WebAssembly via Pyodide)\n', stderr: '' };
+          return {
+            code: 0,
+            stdout: 'Python 3.12.8 (CPython WebAssembly via Pyodide)\n',
+            stderr: ''
+          };
         }
         if (typeof pyCompiler !== 'function') {
           return {
@@ -7701,12 +8598,23 @@
             cwd: ctx.cwd,
             vfs: ctx.vfs,
             signal: ctx.signal,
-            onStdout: (t) => { outText += t; if (ctx.onStdout) ctx.onStdout(t); },
-            onStderr: (t) => { errText += t; if (ctx.onStderr) ctx.onStderr(t); }
+            onStdout: (t) => {
+              outText += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t) => {
+              errText += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           });
-          return { code: res && res.ok ? 0 : ((res && res.exitCode) || 1), stdout: outText, stderr: errText };
+          return {
+            code: res && res.ok ? 0 : (res && res.exitCode) || 1,
+            stdout: outText,
+            stderr: errText
+          };
         }
-        const banner = 'Python 3.12.8 (CPython WebAssembly via Pyodide)\nType "exit()" or Ctrl+D to exit.\n';
+        const banner =
+          'Python 3.12.8 (CPython WebAssembly via Pyodide)\nType "exit()" or Ctrl+D to exit.\n';
         let fullOut = banner;
         let fullErr = '';
         if (ctx.onStdout) ctx.onStdout(banner);
@@ -7725,8 +8633,14 @@
             vfs: ctx.vfs,
             signal: ctx.signal,
             onRequestStdin,
-            onStdout: (t) => { fullOut += t; if (ctx.onStdout) ctx.onStdout(t); },
-            onStderr: (t) => { fullErr += t; if (ctx.onStderr) ctx.onStderr(t); }
+            onStdout: (t) => {
+              fullOut += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t) => {
+              fullErr += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           });
         }
         return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
@@ -7772,7 +8686,7 @@
       });
 
       return {
-        code: res && res.ok ? 0 : ((res && res.exitCode) || 1),
+        code: res && res.ok ? 0 : (res && res.exitCode) || 1,
         stdout: outText,
         stderr: errText
       };
@@ -7790,7 +8704,11 @@
       let target = testFiles[0];
       if (!target && ctx.vfs) {
         try {
-          const allFiles = Object.keys(typeof ctx.vfs.toSnapshot === 'function' ? ctx.vfs.toSnapshot('/workspace') : (ctx.vfs.files || {}));
+          const allFiles = Object.keys(
+            typeof ctx.vfs.toSnapshot === 'function'
+              ? ctx.vfs.toSnapshot('/workspace')
+              : ctx.vfs.files || {}
+          );
           target = allFiles.find((f) => /(?:^|\/)(?:test_.*|.*_test|test)\.py$/i.test(f));
         } catch (err) {
           void err;
@@ -7828,7 +8746,8 @@
         return {
           code: 1,
           stdout: '',
-          stderr: 'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
+          stderr:
+            'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
         };
       }
       return { code: 0, stdout: 'pip 24.0 (Pyodide micropip)\n', stderr: '' };
@@ -7848,7 +8767,8 @@
       if (sub === '--help' || sub === '-h') {
         return {
           code: 0,
-          stdout: 'Bun v1.1.20\nUsage: bun <command> [flags]\n\nCommands:\n  run <file|script>    Run a file or package script\n  install, i, add      Install dependencies\n  remove, rm           Remove dependencies\n  test                 Run tests\n  init                 Scaffold a new project\n  -e <code>            Evaluate JavaScript\n',
+          stdout:
+            'Bun v1.1.20\nUsage: bun <command> [flags]\n\nCommands:\n  run <file|script>    Run a file or package script\n  install, i, add      Install dependencies\n  remove, rm           Remove dependencies\n  test                 Run tests\n  init                 Scaffold a new project\n  -e <code>            Evaluate JavaScript\n',
           stderr: ''
         };
       }
@@ -7857,17 +8777,24 @@
         const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
         const dirName = PosixPath.basename(ctx.cwd) || 'app';
         if (!ctx.vfs.existsSync(pkgPath)) {
-          ctx.vfs.writeFileSync(pkgPath, JSON.stringify({
-            name: dirName,
-            module: 'index.ts',
-            type: 'module',
-            devDependencies: {
-              '@types/bun': 'latest'
-            },
-            peerDependencies: {
-              typescript: '^5.0.0'
-            }
-          }, null, 2) + '\n');
+          ctx.vfs.writeFileSync(
+            pkgPath,
+            JSON.stringify(
+              {
+                name: dirName,
+                module: 'index.ts',
+                type: 'module',
+                devDependencies: {
+                  '@types/bun': 'latest'
+                },
+                peerDependencies: {
+                  typescript: '^5.0.0'
+                }
+              },
+              null,
+              2
+            ) + '\n'
+          );
           if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
         }
         const indexTsPath = PosixPath.join(ctx.cwd, 'index.ts');
@@ -7877,56 +8804,84 @@
         }
         const tsconfigPath = PosixPath.join(ctx.cwd, 'tsconfig.json');
         if (!ctx.vfs.existsSync(tsconfigPath)) {
-          ctx.vfs.writeFileSync(tsconfigPath, JSON.stringify({
-            compilerOptions: {
-              lib: ['ESNext'],
-              module: 'esnext',
-              target: 'esnext',
-              moduleResolution: 'bundler',
-              moduleDetection: 'force',
-              allowImportingTsExtensions: true,
-              noEmit: true,
-              composite: true,
-              strict: true,
-              downlevelIteration: true,
-              skipLibCheck: true,
-              jsx: 'react-jsx',
-              allowSyntheticDefaultImports: true,
-              forceConsistentCasingInFileNames: true,
-              allowJs: true,
-              types: ['bun-types']
-            }
-          }, null, 2) + '\n');
+          ctx.vfs.writeFileSync(
+            tsconfigPath,
+            JSON.stringify(
+              {
+                compilerOptions: {
+                  lib: ['ESNext'],
+                  module: 'esnext',
+                  target: 'esnext',
+                  moduleResolution: 'bundler',
+                  moduleDetection: 'force',
+                  allowImportingTsExtensions: true,
+                  noEmit: true,
+                  composite: true,
+                  strict: true,
+                  downlevelIteration: true,
+                  skipLibCheck: true,
+                  jsx: 'react-jsx',
+                  allowSyntheticDefaultImports: true,
+                  forceConsistentCasingInFileNames: true,
+                  allowJs: true,
+                  types: ['bun-types']
+                }
+              },
+              null,
+              2
+            ) + '\n'
+          );
           if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', tsconfigPath);
         }
-        return { code: 0, stdout: 'Done! A package.json file was created in ' + ctx.cwd + '\n', stderr: '' };
+        return {
+          code: 0,
+          stdout: 'Done! A package.json file was created in ' + ctx.cwd + '\n',
+          stderr: ''
+        };
       }
 
       if (sub === 'install' || sub === 'i' || sub === 'ci') {
-        const pkgs = args.slice(1).filter(a => !a.startsWith('-'));
-        const dev = args.some(a => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
+        const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
+        const dev = args.some(
+          (a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d'
+        );
         if (pkgs.length === 0) {
           const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-          const deps = Object.keys(Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {}));
+          const deps = Object.keys(
+            Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
+          );
           if (deps.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-          return await runInstallTranscript(deps, ctx, { manager: 'bun', header: 'bun install v1.1.20 (1.1.20)' });
+          return await runInstallTranscript(deps, ctx, {
+            manager: 'bun',
+            header: 'bun install v1.1.20 (1.1.20)'
+          });
         }
-        return await runInstallTranscript(pkgs, ctx, { manager: 'bun', dev, header: 'bun add v1.1.20 (1.1.20)' });
+        return await runInstallTranscript(pkgs, ctx, {
+          manager: 'bun',
+          dev,
+          header: 'bun add v1.1.20 (1.1.20)'
+        });
       }
 
       if (sub === 'add') {
-        let pkgs = args.slice(1).filter(a => !a.startsWith('-'));
-        const dev = args.some(a => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
+        let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
+        const dev = args.some(
+          (a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d'
+        );
         if (pkgs.length === 0) {
           const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
           pkgs = Object.keys(pkgData.dependencies || {});
         }
         if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-        return await runInstallTranscript(pkgs, ctx, { manager: 'bun', dev, header: 'bun add v1.1.20 (1.1.20)' });
+        return await runInstallTranscript(pkgs, ctx, {
+          manager: 'bun',
+          dev,
+          header: 'bun add v1.1.20 (1.1.20)'
+        });
       }
 
       if (sub === 'remove' || sub === 'rm') {
-        const pkgs = args.slice(1).filter(a => !a.startsWith('-'));
+        const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
         for (const p of pkgs) {
           uninstallPackage(p, ctx);
         }
@@ -7942,21 +8897,24 @@
 
       if (sub === '-e') {
         const code = args[1] || '';
-        const res = await executeJsInShellRuntime({
-          mode: 'repl',
-          replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        }, ctx);
-        return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+        const res = await executeJsInShellRuntime(
+          {
+            mode: 'repl',
+            replCode: code,
+            printReplResult: false,
+            stdin: ctx.stdin || '',
+            env: ctx.env,
+            cwd: ctx.cwd,
+            vfs: ctx.vfs,
+            pid: ctx.pid,
+            isBackground: ctx.isBackground,
+            onStdout: ctx.onStdout,
+            onStderr: ctx.onStderr,
+            signal: ctx.signal
+          },
+          ctx
+        );
+        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
 
       if (sub === 'test') {
@@ -7984,19 +8942,22 @@
         let combinedErr = '';
         let allOk = true;
         for (const f of filesToRun) {
-          const res = await executeJsInShellRuntime({
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          }, ctx);
+          const res = await executeJsInShellRuntime(
+            {
+              mode: 'test',
+              entry: f,
+              stdin: ctx.stdin || '',
+              env: ctx.env,
+              cwd: ctx.cwd,
+              vfs: ctx.vfs,
+              pid: ctx.pid,
+              isBackground: ctx.isBackground,
+              onStdout: ctx.onStdout,
+              onStderr: ctx.onStderr,
+              signal: ctx.signal
+            },
+            ctx
+          );
           combinedOut += res.stdout;
           combinedErr += res.stderr;
           if (!res.ok) allOk = false;
@@ -8012,7 +8973,37 @@
         const resolved = ctx.resolvePath(target);
         if (ctx.vfs.existsSync(resolved)) {
           const scriptArgs = args.slice(2);
-          const res = await executeJsInShellRuntime({
+          const res = await executeJsInShellRuntime(
+            {
+              mode: 'run',
+              entry: resolved,
+              argv: ['bun', resolved, ...scriptArgs],
+              stdin: ctx.stdin || '',
+              env: ctx.env,
+              cwd: ctx.cwd,
+              vfs: ctx.vfs,
+              pid: ctx.pid,
+              isBackground: ctx.isBackground,
+              onStdout: ctx.onStdout,
+              onStderr: ctx.onStderr,
+              signal: ctx.signal
+            },
+            ctx
+          );
+          return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
+        }
+        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
+        if (pkgData.scripts && pkgData.scripts[target]) {
+          return await runPackageScript(target, args.slice(2), ctx);
+        }
+        return { code: 1, stdout: '', stderr: `error: Script or file not found "${target}"\n` };
+      }
+
+      const resolved = ctx.resolvePath(sub);
+      if (ctx.vfs.existsSync(resolved)) {
+        const scriptArgs = args.slice(1);
+        const res = await executeJsInShellRuntime(
+          {
             mode: 'run',
             entry: resolved,
             argv: ['bun', resolved, ...scriptArgs],
@@ -8025,34 +9016,10 @@
             onStdout: ctx.onStdout,
             onStderr: ctx.onStderr,
             signal: ctx.signal
-          }, ctx);
-          return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
-        }
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        if (pkgData.scripts && pkgData.scripts[target]) {
-          return await runPackageScript(target, args.slice(2), ctx);
-        }
-        return { code: 1, stdout: '', stderr: `error: Script or file not found "${target}"\n` };
-      }
-
-      const resolved = ctx.resolvePath(sub);
-      if (ctx.vfs.existsSync(resolved)) {
-        const scriptArgs = args.slice(1);
-        const res = await executeJsInShellRuntime({
-          mode: 'run',
-          entry: resolved,
-          argv: ['bun', resolved, ...scriptArgs],
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        }, ctx);
-        return { code: res.ok ? 0 : (res.exitCode || 1), stdout: res.stdout, stderr: res.stderr };
+          },
+          ctx
+        );
+        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
 
       const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
@@ -8074,7 +9041,8 @@
       if (sub === '--help' || sub === '-h' || sub === 'help') {
         return {
           code: 0,
-          stdout: 'npm v10.2.0\nUsage: npm <command>\n\nCommands: init, install, uninstall, list, run, start, test\n',
+          stdout:
+            'npm v10.2.0\nUsage: npm <command>\n\nCommands: init, install, uninstall, list, run, start, test\n',
           stderr: ''
         };
       }
@@ -8082,36 +9050,49 @@
       if (sub === 'init') {
         const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
         if (!ctx.vfs.existsSync(pkgPath)) {
-          ctx.vfs.writeFileSync(pkgPath, JSON.stringify({
-            name: PosixPath.basename(ctx.cwd) || 'app',
-            version: '1.0.0',
-            description: '',
-            main: 'index.js',
-            scripts: {
-              test: 'echo "Error: no test specified" && exit 1'
-            },
-            keywords: [],
-            author: '',
-            license: 'ISC'
-          }, null, 2) + '\n');
+          ctx.vfs.writeFileSync(
+            pkgPath,
+            JSON.stringify(
+              {
+                name: PosixPath.basename(ctx.cwd) || 'app',
+                version: '1.0.0',
+                description: '',
+                main: 'index.js',
+                scripts: {
+                  test: 'echo "Error: no test specified" && exit 1'
+                },
+                keywords: [],
+                author: '',
+                license: 'ISC'
+              },
+              null,
+              2
+            ) + '\n'
+          );
           if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
         }
         return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
       }
 
       if (sub === 'i' || sub === 'install' || sub === 'add') {
-        let pkgs = args.slice(1).filter(a => !a.startsWith('-'));
-        const dev = args.some(a => a === '-D' || a === '--save-dev' || a === '--dev');
+        let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
+        const dev = args.some((a) => a === '-D' || a === '--save-dev' || a === '--dev');
         if (pkgs.length === 0) {
           const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-          pkgs = Object.keys(Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {}));
+          pkgs = Object.keys(
+            Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
+          );
           if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
         }
-        return await runInstallTranscript(pkgs, ctx, { manager: 'npm', dev, header: 'npm install v10.2.0' });
+        return await runInstallTranscript(pkgs, ctx, {
+          manager: 'npm',
+          dev,
+          header: 'npm install v10.2.0'
+        });
       }
 
       if (sub === 'uninstall' || sub === 'remove' || sub === 'rm') {
-        const pkgs = args.slice(1).filter(a => !a.startsWith('-'));
+        const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
         for (const p of pkgs) {
           uninstallPackage(p, ctx);
         }
@@ -8159,7 +9140,11 @@
       const cmdArgs = filtered.slice(1);
       const localBin = PosixPath.join(ctx.cwd || '/workspace', 'node_modules/.bin', cmd);
       const rootBin = PosixPath.join('/workspace/node_modules/.bin', cmd);
-      const binPath = ctx.vfs.existsSync(localBin) ? localBin : (ctx.vfs.existsSync(rootBin) ? rootBin : null);
+      const binPath = ctx.vfs.existsSync(localBin)
+        ? localBin
+        : ctx.vfs.existsSync(rootBin)
+          ? rootBin
+          : null;
       if (binPath) {
         const shimSrc = String(ctx.vfs.readFileSync(binPath, 'utf8') || '');
         const execMatch = shimSrc.match(/exec\s+node\s+"([^"]+)"/);
@@ -8188,7 +9173,8 @@
       if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
         return {
           code: 0,
-          stdout: 'pnpm v9.0.0\nUsage: pnpm <command>\n\nCommands:\n  install, i      Install all dependencies\n  add <pkg>       Add a dependency (-D for dev)\n  remove, rm      Remove a dependency\n  list, ls        List dependencies\n  run <script>    Run a package script\n  exec <cmd>      Run a command from node_modules/.bin\n  dlx <pkg>       Fetch and run a package\n  --version, -v   Print the version\n',
+          stdout:
+            'pnpm v9.0.0\nUsage: pnpm <command>\n\nCommands:\n  install, i      Install all dependencies\n  add <pkg>       Add a dependency (-D for dev)\n  remove, rm      Remove a dependency\n  list, ls        List dependencies\n  run <script>    Run a package script\n  exec <cmd>      Run a command from node_modules/.bin\n  dlx <pkg>       Fetch and run a package\n  --version, -v   Print the version\n',
           stderr: ''
         };
       }
@@ -8201,12 +9187,19 @@
       if (sub === 'init') {
         const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
         if (!ctx.vfs.existsSync(pkgPath)) {
-          ctx.vfs.writeFileSync(pkgPath, JSON.stringify({
-            name: PosixPath.basename(ctx.cwd) || 'app',
-            version: '1.0.0',
-            main: 'index.js',
-            scripts: { test: 'echo "Error: no test specified" && exit 1' }
-          }, null, 2) + '\n');
+          ctx.vfs.writeFileSync(
+            pkgPath,
+            JSON.stringify(
+              {
+                name: PosixPath.basename(ctx.cwd) || 'app',
+                version: '1.0.0',
+                main: 'index.js',
+                scripts: { test: 'echo "Error: no test specified" && exit 1' }
+              },
+              null,
+              2
+            ) + '\n'
+          );
           if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
         }
         return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
@@ -8216,11 +9209,17 @@
         let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
         if (pkgs.length === 0) {
           const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-          pkgs = Object.keys(Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {}));
+          pkgs = Object.keys(
+            Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
+          );
           if (pkgs.length === 0) return { code: 0, stdout: 'Already up to date\n', stderr: '' };
         }
-        const verb = (sub === 'add') ? 'add' : 'install';
-        return await runInstallTranscript(pkgs, ctx, { manager: 'pnpm', dev, header: `pnpm ${verb} v9.0.0` });
+        const verb = sub === 'add' ? 'add' : 'install';
+        return await runInstallTranscript(pkgs, ctx, {
+          manager: 'pnpm',
+          dev,
+          header: `pnpm ${verb} v9.0.0`
+        });
       }
 
       if (sub === 'remove' || sub === 'rm' || sub === 'uninstall') {
@@ -8258,14 +9257,19 @@
         return await runPackageScript(sub, args.slice(1), ctx);
       }
 
-      return { code: 1, stdout: '', stderr: `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Unknown command: "${sub}"\n` };
+      return {
+        code: 1,
+        stdout: '',
+        stderr: `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Unknown command: "${sub}"\n`
+      };
     },
 
     async serve(args, ctx) {
       if (args[0] === '--help' || args[0] === '-h') {
         return {
           code: 0,
-          stdout: 'Usage: serve [dir] [--port <n>]\n\n  Starts the built-in CodeLab preview server on the virtual port table.\n  HTML/CSS/JS are served statically, .ts/.tsx/.jsx are transpiled to\n  browser-native ESM on the fly, and bare imports resolve to jsDelivr ESM.\n\n  Open the Web Preview drawer (or http://127.0.0.1:<port>/) to view it.\n',
+          stdout:
+            'Usage: serve [dir] [--port <n>]\n\n  Starts the built-in CodeLab preview server on the virtual port table.\n  HTML/CSS/JS are served statically, .ts/.tsx/.jsx are transpiled to\n  browser-native ESM on the fly, and bare imports resolve to jsDelivr ESM.\n\n  Open the Web Preview drawer (or http://127.0.0.1:<port>/) to view it.\n',
           stderr: ''
         };
       }
@@ -8273,7 +9277,10 @@
         const positionals = [];
         for (let i = 0; i < args.length; i++) {
           const a = args[i];
-          if (a === '--port' || a === '-p') { i++; continue; }
+          if (a === '--port' || a === '-p') {
+            i++;
+            continue;
+          }
           if (a.startsWith('-')) continue;
           positionals.push(a);
         }
@@ -8281,8 +9288,10 @@
       })();
       let port = 3000;
       for (let i = 0; i < args.length; i++) {
-        if ((args[i] === '--port' || args[i] === '-p') && args[i + 1]) { port = Number(args[i + 1]) || port; i++; }
-        else if (args[i].startsWith('--port=')) port = Number(args[i].split('=')[1]) || port;
+        if ((args[i] === '--port' || args[i] === '-p') && args[i + 1]) {
+          port = Number(args[i + 1]) || port;
+          i++;
+        } else if (args[i].startsWith('--port=')) port = Number(args[i].split('=')[1]) || port;
       }
       const rootDir = ctx.resolvePath(rootArg || '.');
       if (!ctx.vfs.existsSync(rootDir)) {
@@ -8353,14 +9362,22 @@
       if (!method) method = 'GET';
 
       const portTable = (ctx.shell && ctx.shell.portTable) || null;
-      const fetchImpl = (ctx.shell && ctx.shell.options && typeof (ctx.shell.options.fetch || ctx.shell.options.fetchImpl) === 'function')
-        ? (ctx.shell.options.fetch || ctx.shell.options.fetchImpl)
-        : fetch;
+      const fetchImpl =
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof (ctx.shell.options.fetch || ctx.shell.options.fetchImpl) === 'function'
+          ? ctx.shell.options.fetch || ctx.shell.options.fetchImpl
+          : fetch;
       let isLoopback = false;
       try {
         const parsedUrl = new URL(url);
         const host = parsedUrl.hostname.toLowerCase();
-        isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]';
+        isLoopback =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '0.0.0.0' ||
+          host === '::1' ||
+          host === '[::1]';
       } catch (err) {
         _shellLogger.debug('curl URL parse fallback', url, err);
       }
@@ -8391,16 +9408,21 @@
           lastErr = err;
           if (err && err.chaosEffect) break;
           if (attempt + 1 < maxAttempts) {
-            await new Promise(r => setTimeout(r, 15));
+            await new Promise((r) => setTimeout(r, 15));
           }
         }
       }
 
       if (!resp) {
-        return { code: 7, stdout: '', stderr: `curl: (7) Failed to connect to host: ${lastErr ? lastErr.message : 'Connection refused'}\n` };
+        return {
+          code: 7,
+          stdout: '',
+          stderr: `curl: (7) Failed to connect to host: ${lastErr ? lastErr.message : 'Connection refused'}\n`
+        };
       }
 
-      const bodyText = typeof resp.text === 'function' ? await resp.text() : String(resp.body || '');
+      const bodyText =
+        typeof resp.text === 'function' ? await resp.text() : String(resp.body || '');
       let output = '';
 
       if (includeHeaders) {
@@ -8462,7 +9484,8 @@
         return {
           code: 1,
           stdout: '',
-          stderr: 'Usage: hey [-n requests] [-c concurrency] [-m METHOD] [-H "Header: val"] [-d body] [--json] <url>\n'
+          stderr:
+            'Usage: hey [-n requests] [-c concurrency] [-m METHOD] [-H "Header: val"] [-d body] [--json] <url>\n'
         };
       }
       if (!url.startsWith('http://') && !url.startsWith('https://')) {
@@ -8471,14 +9494,22 @@
       concurrency = Math.min(concurrency, totalRequests);
 
       const portTable = (ctx.shell && ctx.shell.portTable) || null;
-      const fetchImpl = (ctx.shell && ctx.shell.options && typeof (ctx.shell.options.fetch || ctx.shell.options.fetchImpl) === 'function')
-        ? (ctx.shell.options.fetch || ctx.shell.options.fetchImpl)
-        : fetch;
+      const fetchImpl =
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof (ctx.shell.options.fetch || ctx.shell.options.fetchImpl) === 'function'
+          ? ctx.shell.options.fetch || ctx.shell.options.fetchImpl
+          : fetch;
       let isLoopback = false;
       try {
         const parsedUrl = new URL(url);
         const host = parsedUrl.hostname.toLowerCase();
-        isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]';
+        isLoopback =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '0.0.0.0' ||
+          host === '::1' ||
+          host === '[::1]';
       } catch (err) {
         _shellLogger.debug('hey URL parse fallback', url, err);
       }
@@ -8488,29 +9519,44 @@
       let totalBytes = 0;
       let issued = 0;
 
-      const tStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      const tStart =
+        typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
 
       const worker = async () => {
         while (true) {
           const idx = issued++;
           if (idx >= totalRequests) break;
-          const reqStart = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+          const reqStart =
+            typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
           try {
             let resp;
             if (portTable && isLoopback) {
-              resp = await portTable.dispatchRequest(url, { method, headers: { ...headers }, body });
+              resp = await portTable.dispatchRequest(url, {
+                method,
+                headers: { ...headers },
+                body
+              });
             } else {
               resp = await fetchImpl(url, { method, headers: { ...headers }, body });
             }
-            const reqEnd = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            const reqEnd =
+              typeof performance !== 'undefined' && performance.now
+                ? performance.now()
+                : Date.now();
             const dur = Math.max(0.05, reqEnd - reqStart);
             latencies.push(dur);
             const code = (resp && resp.status) || 200;
             statusCounts[code] = (statusCounts[code] || 0) + 1;
-            const txt = resp && typeof resp.text === 'function' ? await resp.text() : String((resp && resp.body) || '');
+            const txt =
+              resp && typeof resp.text === 'function'
+                ? await resp.text()
+                : String((resp && resp.body) || '');
             totalBytes += txt.length;
           } catch (err) {
-            const reqEnd = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            const reqEnd =
+              typeof performance !== 'undefined' && performance.now
+                ? performance.now()
+                : Date.now();
             latencies.push(Math.max(0.05, reqEnd - reqStart));
             const key = (err && (err.chaosEffect || err.code)) || 'ERROR';
             errorCounts[key] = (errorCounts[key] || 0) + 1;
@@ -8524,7 +9570,8 @@
       }
       await Promise.all(workers);
 
-      const tEnd = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      const tEnd =
+        typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
       const totalSec = Math.max(0.001, (tEnd - tStart) / 1000);
       latencies.sort((a, b) => a - b);
 
@@ -8548,18 +9595,23 @@
       if (jsonOut) {
         return {
           code: 0,
-          stdout: JSON.stringify({
-            url,
-            method,
-            requests: totalRequests,
-            concurrency,
-            durationSec: Number(totalSec.toFixed(4)),
-            rps,
-            totalBytes,
-            latencyMs: { min: minLat, avg: avgLat, p50, p90, p95, p99, max: maxLat },
-            statusCodes: statusCounts,
-            errors: errorCounts
-          }, null, 2) + '\n',
+          stdout:
+            JSON.stringify(
+              {
+                url,
+                method,
+                requests: totalRequests,
+                concurrency,
+                durationSec: Number(totalSec.toFixed(4)),
+                rps,
+                totalBytes,
+                latencyMs: { min: minLat, avg: avgLat, p50, p90, p95, p99, max: maxLat },
+                statusCodes: statusCounts,
+                errors: errorCounts
+              },
+              null,
+              2
+            ) + '\n',
           stderr: ''
         };
       }
@@ -8624,7 +9676,11 @@
     async chaos(args, ctx) {
       const portTable = (ctx.shell && ctx.shell.portTable) || null;
       if (!portTable || typeof portTable.setChaosRule !== 'function') {
-        return { code: 1, stdout: '', stderr: 'chaos: virtual port table does not support chaos injection\n' };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'chaos: virtual port table does not support chaos injection\n'
+        };
       }
 
       const sub = (args[0] || 'status').toLowerCase();
@@ -8632,14 +9688,18 @@
       if (sub === 'status' || sub === 'list' || sub === 'ls') {
         const rules = portTable.listChaosRules ? portTable.listChaosRules() : [];
         if (rules.length === 0) {
-          return { code: 0, stdout: 'No active chaos rules. All virtual ports are healthy.\n', stderr: '' };
+          return {
+            code: 0,
+            stdout: 'No active chaos rules. All virtual ports are healthy.\n',
+            stderr: ''
+          };
         }
         const lines = ['PORT\tSTATE\tLATENCY\tJITTER\tDROP%\tERR%\tSTATUS\tPARTITION_FROM'];
         for (const r of rules) {
           lines.push(
             `:${r.port}\t${r.crashed ? 'CRASHED' : 'ACTIVE'}\t${r.latencyMs || 0}ms\t${r.jitterMs || 0}ms\t` +
-            `${Math.round((r.dropRate || 0) * 100)}%\t${Math.round((r.errorRate || 0) * 100)}%\t` +
-            `${r.errorStatus || 503}\t${(r.partitionFromPorts || []).join(',') || '-'}`
+              `${Math.round((r.dropRate || 0) * 100)}%\t${Math.round((r.errorRate || 0) * 100)}%\t` +
+              `${r.errorStatus || 503}\t${(r.partitionFromPorts || []).join(',') || '-'}`
           );
         }
         return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
@@ -8647,7 +9707,11 @@
 
       if (sub === 'reset' || sub === 'clear') {
         portTable.clearChaosRules();
-        return { code: 0, stdout: 'Cleared all network chaos rules. All nodes healed.\n', stderr: '' };
+        return {
+          code: 0,
+          stdout: 'Cleared all network chaos rules. All nodes healed.\n',
+          stderr: ''
+        };
       }
 
       if (sub === 'latency' || sub === 'delay') {
@@ -8659,18 +9723,36 @@
             jitterMs = parseInt(args[++i], 10) || 0;
           }
         }
-        if (!port) return { code: 1, stdout: '', stderr: 'Usage: chaos latency <port> <ms> [--jitter <ms>]\n' };
+        if (!port)
+          return {
+            code: 1,
+            stdout: '',
+            stderr: 'Usage: chaos latency <port> <ms> [--jitter <ms>]\n'
+          };
         portTable.setChaosRule(port, { latencyMs, jitterMs });
-        return { code: 0, stdout: `Injected +${latencyMs}ms latency (jitter ±${jitterMs}ms) on port :${port}\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Injected +${latencyMs}ms latency (jitter ±${jitterMs}ms) on port :${port}\n`,
+          stderr: ''
+        };
       }
 
       if (sub === 'drop' || sub === 'loss') {
         const port = parseInt(args[1], 10);
         const rawRate = parseFloat(args[2]);
-        if (!port || isNaN(rawRate)) return { code: 1, stdout: '', stderr: 'Usage: chaos drop <port> <rate 0..1 or 0..100>\n' };
+        if (!port || isNaN(rawRate))
+          return {
+            code: 1,
+            stdout: '',
+            stderr: 'Usage: chaos drop <port> <rate 0..1 or 0..100>\n'
+          };
         const dropRate = rawRate > 1 ? rawRate / 100 : rawRate;
         portTable.setChaosRule(port, { dropRate });
-        return { code: 0, stdout: `Injected ${Math.round(dropRate * 100)}% packet drop (ETIMEDOUT) on port :${port}\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Injected ${Math.round(dropRate * 100)}% packet drop (ETIMEDOUT) on port :${port}\n`,
+          stderr: ''
+        };
       }
 
       if (sub === 'error' || sub === 'fail' || sub === '503') {
@@ -8682,37 +9764,63 @@
             errorStatus = parseInt(args[++i], 10) || 503;
           }
         }
-        if (!port || isNaN(rawRate)) return { code: 1, stdout: '', stderr: 'Usage: chaos error <port> <rate> [--status 503]\n' };
+        if (!port || isNaN(rawRate))
+          return {
+            code: 1,
+            stdout: '',
+            stderr: 'Usage: chaos error <port> <rate> [--status 503]\n'
+          };
         const errorRate = rawRate > 1 ? rawRate / 100 : rawRate;
         portTable.setChaosRule(port, { errorRate, errorStatus });
-        return { code: 0, stdout: `Injected ${Math.round(errorRate * 100)}% HTTP ${errorStatus} error rate on port :${port}\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Injected ${Math.round(errorRate * 100)}% HTTP ${errorStatus} error rate on port :${port}\n`,
+          stderr: ''
+        };
       }
 
       if (sub === 'crash' || sub === 'kill' || sub === 'down') {
         const port = parseInt(args[1], 10);
         if (!port) return { code: 1, stdout: '', stderr: 'Usage: chaos crash <port>\n' };
         portTable.setChaosRule(port, { crashed: true });
-        return { code: 0, stdout: `Port :${port} marked CRASHED (all connections will fail with ECONNREFUSED)\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Port :${port} marked CRASHED (all connections will fail with ECONNREFUSED)\n`,
+          stderr: ''
+        };
       }
 
       if (sub === 'heal' || sub === 'up' || sub === 'recover') {
         const port = parseInt(args[1], 10);
         if (!port) {
           portTable.clearChaosRules();
-          return { code: 0, stdout: 'Cleared all network chaos rules. All nodes healed.\n', stderr: '' };
+          return {
+            code: 0,
+            stdout: 'Cleared all network chaos rules. All nodes healed.\n',
+            stderr: ''
+          };
         }
         portTable.clearChaosRules(port);
-        return { code: 0, stdout: `Port :${port} healed (all fault injections removed)\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Port :${port} healed (all fault injections removed)\n`,
+          stderr: ''
+        };
       }
 
       if (sub === 'partition' || sub === 'isolate') {
         const fromPort = parseInt(args[1], 10);
         const toPort = parseInt(args[2], 10);
-        if (!fromPort || !toPort) return { code: 1, stdout: '', stderr: 'Usage: chaos partition <fromPort> <toPort>\n' };
+        if (!fromPort || !toPort)
+          return { code: 1, stdout: '', stderr: 'Usage: chaos partition <fromPort> <toPort>\n' };
         const existing = portTable.getChaosRule(toPort) || { partitionFromPorts: [] };
         const list = Array.from(new Set([...(existing.partitionFromPorts || []), fromPort]));
         portTable.setChaosRule(toPort, { partitionFromPorts: list });
-        return { code: 0, stdout: `Network partition active: :${fromPort} -X-> :${toPort} (EHOSTUNREACH)\n`, stderr: '' };
+        return {
+          code: 0,
+          stdout: `Network partition active: :${fromPort} -X-> :${toPort} (EHOSTUNREACH)\n`,
+          stderr: ''
+        };
       }
 
       return {
@@ -8752,7 +9860,11 @@
       let sqlInput = '';
 
       if (positional.length === 1) {
-        if (/^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA|EXPLAIN|BEGIN|COMMIT|WITH|\.)/i.test(positional[0])) {
+        if (
+          /^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA|EXPLAIN|BEGIN|COMMIT|WITH|\.)/i.test(
+            positional[0]
+          )
+        ) {
           sqlInput = positional[0];
         } else {
           dbFile = positional[0];
@@ -8775,7 +9887,8 @@
       if (!sqlInput && !onRequestStdin) {
         return {
           code: 0,
-          stdout: 'SQLite 3.45.0 (CodeLab VFS Engine)\nUsage: sqlite3 [-column] [-header] [-json] [dbfile] "SQL"\n',
+          stdout:
+            'SQLite 3.45.0 (CodeLab VFS Engine)\nUsage: sqlite3 [-column] [-header] [-json] [dbfile] "SQL"\n',
           stderr: ''
         };
       }
@@ -8783,11 +9896,17 @@
       const rm = getRuntimeModule();
       const createDb =
         (rm && typeof rm.createSqliteDatabase === 'function' ? rm.createSqliteDatabase : null) ||
-        (typeof _hostRuntime !== 'undefined' && _hostRuntime && _hostRuntime.createSqliteDatabase) ||
+        (typeof _hostRuntime !== 'undefined' &&
+          _hostRuntime &&
+          _hostRuntime.createSqliteDatabase) ||
         (typeof globalThis !== 'undefined' && globalThis._codeLabCreateSqliteDatabase);
 
       if (typeof createDb !== 'function') {
-        return { code: 1, stdout: '', stderr: 'sqlite3: SQLite engine not initialized in runtime\n' };
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'sqlite3: SQLite engine not initialized in runtime\n'
+        };
       }
 
       const executeSqlBatch = (db, batchText) => {
@@ -8800,11 +9919,13 @@
         if (trimmed.startsWith('.schema')) {
           const lines = [];
           for (const [name, t] of db.tables.entries()) {
-            const cols = t.columns.map(c => `${c.name} ${c.type || 'TEXT'}`).join(', ');
+            const cols = t.columns.map((c) => `${c.name} ${c.type || 'TEXT'}`).join(', ');
             lines.push(`CREATE TABLE ${name} (${cols});`);
           }
           for (const idx of db.indexes.values()) {
-            lines.push(`CREATE ${idx.unique ? 'UNIQUE ' : ''}INDEX ${idx.name} ON ${idx.table} (${idx.columns.join(', ')});`);
+            lines.push(
+              `CREATE ${idx.unique ? 'UNIQUE ' : ''}INDEX ${idx.name} ON ${idx.table} (${idx.columns.join(', ')});`
+            );
           }
           return lines.join('\n') + (lines.length ? '\n' : '');
         }
@@ -8813,7 +9934,10 @@
           return names.length ? names.join('  ') + '\n' : '';
         }
 
-        const stmts = trimmed.split(';').map(s => s.trim()).filter(Boolean);
+        const stmts = trimmed
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean);
         const outputs = [];
         for (const stmt of stmts) {
           const isQuery = /^(SELECT|EXPLAIN|PRAGMA)\b/i.test(stmt);
@@ -8823,10 +9947,12 @@
               outputs.push(JSON.stringify(res, null, 2));
             } else if (format === 'column') {
               const cols = Object.keys(res[0]);
-              const widths = cols.map(c => Math.max(c.length, ...res.map(r => String(r[c] ?? '').length)));
+              const widths = cols.map((c) =>
+                Math.max(c.length, ...res.map((r) => String(r[c] ?? '').length))
+              );
               if (showHeader) {
                 outputs.push(cols.map((c, i) => c.padEnd(widths[i])).join('  '));
-                outputs.push(widths.map(w => '-'.repeat(w)).join('  '));
+                outputs.push(widths.map((w) => '-'.repeat(w)).join('  '));
               }
               for (const row of res) {
                 outputs.push(cols.map((c, i) => String(row[c] ?? '').padEnd(widths[i])).join('  '));
@@ -8836,7 +9962,7 @@
               const sep = format === 'csv' ? ',' : '|';
               if (showHeader) outputs.push(cols.join(sep));
               for (const row of res) {
-                outputs.push(cols.map(c => String(row[c] ?? '')).join(sep));
+                outputs.push(cols.map((c) => String(row[c] ?? '')).join(sep));
               }
             }
           }
@@ -8849,7 +9975,8 @@
         const db = new SqliteDatabase(dbFile);
 
         if (!sqlInput && onRequestStdin) {
-          const banner = 'SQLite version 3.45.0 (CodeLab VFS Engine)\nEnter ".help" for usage hints, ".quit" to exit.\n';
+          const banner =
+            'SQLite version 3.45.0 (CodeLab VFS Engine)\nEnter ".help" for usage hints, ".quit" to exit.\n';
           let fullOut = banner;
           let fullErr = '';
           if (ctx.onStdout) ctx.onStdout(banner);
@@ -8859,7 +9986,8 @@
             const trimmedLine = String(line).trim();
             if (trimmedLine === '.quit' || trimmedLine === '.exit') break;
             if (trimmedLine === '.help') {
-              const h = '.tables   List names of tables\n.schema   Show CREATE statements\n.indexes  Show names of indexes\n.quit     Exit this program\n';
+              const h =
+                '.tables   List names of tables\n.schema   Show CREATE statements\n.indexes  Show names of indexes\n.quit     Exit this program\n';
               fullOut += h;
               if (ctx.onStdout) ctx.onStdout(h);
               continue;
@@ -8937,15 +10065,14 @@
         ctx.env[varNames[0]] = trimmed;
         if (ctx.shell) ctx.shell.env[varNames[0]] = trimmed;
       } else {
-        const sepRe = ifs.length > 0
-          ? new RegExp('[' + ifs.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&') + ']+')
-          : null;
+        const sepRe =
+          ifs.length > 0
+            ? new RegExp('[' + ifs.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&') + ']+')
+            : null;
         const parts = sepRe ? processed.trim().split(sepRe) : [processed];
         for (let idx = 0; idx < varNames.length; idx++) {
           const vName = varNames[idx];
-          const val = idx === varNames.length - 1
-            ? parts.slice(idx).join(' ')
-            : (parts[idx] || '');
+          const val = idx === varNames.length - 1 ? parts.slice(idx).join(' ') : parts[idx] || '';
           ctx.env[vName] = val;
           if (ctx.shell) ctx.shell.env[vName] = val;
         }
@@ -8965,7 +10092,7 @@
             '  --init          Initializes a TypeScript project and creates a tsconfig.json file.\n' +
             '  --noEmit        Do not emit outputs.\n' +
             '  --outDir <dir>  Redirect output structure to the directory.\n' +
-            '  -v, --version   Print the compiler\'s version.\n',
+            "  -v, --version   Print the compiler's version.\n",
           stderr: ''
         };
       }
@@ -9036,7 +10163,8 @@
         }
         const src = String(ctx.vfs.readFileSync(filePath, 'utf8') || '');
         try {
-          const tsCompiler = typeof globalThis !== 'undefined' && globalThis.ts ? globalThis.ts : null;
+          const tsCompiler =
+            typeof globalThis !== 'undefined' && globalThis.ts ? globalThis.ts : null;
           let jsOut = '';
           if (tsCompiler && typeof tsCompiler.transpileModule === 'function') {
             const tr = tsCompiler.transpileModule(src, {
@@ -9049,7 +10177,10 @@
             });
             if (Array.isArray(tr.diagnostics) && tr.diagnostics.length > 0) {
               for (const d of tr.diagnostics) {
-                const msg = typeof d.messageText === 'string' ? d.messageText : (d.messageText && d.messageText.messageText) || 'Syntax error';
+                const msg =
+                  typeof d.messageText === 'string'
+                    ? d.messageText
+                    : (d.messageText && d.messageText.messageText) || 'Syntax error';
                 errOut += `${PosixPath.relative(ctx.cwd, filePath)}(1,1): error TS${d.code || 1005}: ${msg}\n`;
               }
               exitCode = 2;
@@ -9077,17 +10208,34 @@
               }
               if (inLineComment) continue;
               if (inBlockComment) {
-                if (ch === '*' && nxt === '/') { inBlockComment = false; ci++; }
+                if (ch === '*' && nxt === '/') {
+                  inBlockComment = false;
+                  ci++;
+                }
                 continue;
               }
               if (inStr) {
-                if (ch === '\\') { ci++; continue; }
+                if (ch === '\\') {
+                  ci++;
+                  continue;
+                }
                 if (ch === inStr) inStr = null;
                 continue;
               }
-              if (ch === '/' && nxt === '/') { inLineComment = true; ci++; continue; }
-              if (ch === '/' && nxt === '*') { inBlockComment = true; ci++; continue; }
-              if (ch === '"' || ch === "'" || ch === '`') { inStr = ch; continue; }
+              if (ch === '/' && nxt === '/') {
+                inLineComment = true;
+                ci++;
+                continue;
+              }
+              if (ch === '/' && nxt === '*') {
+                inBlockComment = true;
+                ci++;
+                continue;
+              }
+              if (ch === '"' || ch === "'" || ch === '`') {
+                inStr = ch;
+                continue;
+              }
               if (ch === '{') braceBalance++;
               else if (ch === '}') braceBalance--;
               else if (ch === '(') parenBalance++;
@@ -9098,13 +10246,17 @@
             }
             if (inStr) throw new Error(`Line ${lineNo}: Unterminated string literal.`);
             if (braceBalance !== 0 || parenBalance !== 0) {
-              throw new Error(`Line ${lineNo}: Unexpected end of file (unclosed '${braceBalance !== 0 ? '{' : '('}').`);
+              throw new Error(
+                `Line ${lineNo}: Unexpected end of file (unclosed '${braceBalance !== 0 ? '{' : '('}').`
+              );
             }
             jsOut = transpileTS(src, filePath);
           }
           if (!noEmit) {
             const rel = PosixPath.relative(ctx.cwd, filePath).replace(/\.(tsx|ts)$/i, '.js');
-            const dest = outDir ? PosixPath.join(outDir, rel) : filePath.replace(/\.(tsx|ts)$/i, '.js');
+            const dest = outDir
+              ? PosixPath.join(outDir, rel)
+              : filePath.replace(/\.(tsx|ts)$/i, '.js');
             const destDir = PosixPath.dirname(dest);
             if (!ctx.vfs.existsSync(destDir)) ctx.vfs.mkdirSync(destDir, { recursive: true });
             ctx.vfs.writeFileSync(dest, jsOut);
@@ -9170,7 +10322,11 @@
     }
 
     if (cmdArgs.length === 0) {
-      return { code: 0, stdout: 'redis-cli 7.2.4 (CodeLab VFS Store)\nUsage: redis-cli <COMMAND> [args...]\n', stderr: '' };
+      return {
+        code: 0,
+        stdout: 'redis-cli 7.2.4 (CodeLab VFS Store)\nUsage: redis-cli <COMMAND> [args...]\n',
+        stderr: ''
+      };
     }
 
     const cmd = String(cmdArgs[0]).toUpperCase();
@@ -9216,7 +10372,8 @@
     }
     if (cmd === 'SET') {
       const [key, val, ...opts] = rest;
-      if (!key || val === undefined) return { code: 1, stdout: '', stderr: 'ERR wrong number of arguments for SET\n' };
+      if (!key || val === undefined)
+        return { code: 1, stdout: '', stderr: 'ERR wrong number of arguments for SET\n' };
       let nx = false;
       let xx = false;
       let ttlMs = null;
@@ -9250,7 +10407,10 @@
       return { code: 0, stdout: 'OK\n', stderr: '' };
     }
     if (cmd === 'MGET') {
-      const lines = rest.map((k, i) => `${i + 1}) ${Object.prototype.hasOwnProperty.call(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`);
+      const lines = rest.map(
+        (k, i) =>
+          `${i + 1}) ${Object.prototype.hasOwnProperty.call(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`
+      );
       return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
     }
     if (cmd === 'DEL') {
@@ -9284,13 +10444,19 @@
           Object.prototype.hasOwnProperty.call(state.lists, k) ||
           Object.prototype.hasOwnProperty.call(state.sets, k) ||
           Object.prototype.hasOwnProperty.call(state.zsets, k)
-        ) count++;
+        )
+          count++;
       }
       return { code: 0, stdout: outInt(count), stderr: '' };
     }
     if (cmd === 'INCR' || cmd === 'DECR' || cmd === 'INCRBY' || cmd === 'DECRBY') {
       const key = rest[0];
-      const delta = cmd === 'INCR' ? 1 : cmd === 'DECR' ? -1 : (parseInt(rest[1], 10) || 0) * (cmd === 'DECRBY' ? -1 : 1);
+      const delta =
+        cmd === 'INCR'
+          ? 1
+          : cmd === 'DECR'
+            ? -1
+            : (parseInt(rest[1], 10) || 0) * (cmd === 'DECRBY' ? -1 : 1);
       const cur = parseInt(state.kv[key] || '0', 10) || 0;
       const next = cur + delta;
       state.kv[key] = String(next);
@@ -9325,14 +10491,23 @@
     }
     if (cmd === 'KEYS') {
       const pat = rest[0] || '*';
-      const re = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
-      const allKeys = Array.from(new Set([
-        ...Object.keys(state.kv),
-        ...Object.keys(state.hashes),
-        ...Object.keys(state.lists),
-        ...Object.keys(state.sets),
-        ...Object.keys(state.zsets)
-      ])).filter(k => re.test(k));
+      const re = new RegExp(
+        '^' +
+          pat
+            .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+            .replace(/\*/g, '.*')
+            .replace(/\?/g, '.') +
+          '$'
+      );
+      const allKeys = Array.from(
+        new Set([
+          ...Object.keys(state.kv),
+          ...Object.keys(state.hashes),
+          ...Object.keys(state.lists),
+          ...Object.keys(state.sets),
+          ...Object.keys(state.zsets)
+        ])
+      ).filter((k) => re.test(k));
       return { code: 0, stdout: outArray(allKeys), stderr: '' };
     }
     if (cmd === 'HSET') {
@@ -9348,7 +10523,10 @@
     }
     if (cmd === 'HGET') {
       const [key, field] = rest;
-      const val = state.hashes[key] && Object.prototype.hasOwnProperty.call(state.hashes[key], field) ? state.hashes[key][field] : null;
+      const val =
+        state.hashes[key] && Object.prototype.hasOwnProperty.call(state.hashes[key], field)
+          ? state.hashes[key][field]
+          : null;
       return { code: 0, stdout: outBulk(val), stderr: '' };
     }
     if (cmd === 'HGETALL') {
@@ -9384,7 +10562,7 @@
     if (cmd === 'LPOP' || cmd === 'RPOP') {
       const key = rest[0];
       const list = state.lists[key] || [];
-      const val = list.length === 0 ? null : (cmd === 'LPOP' ? list.shift() : list.pop());
+      const val = list.length === 0 ? null : cmd === 'LPOP' ? list.shift() : list.pop();
       saveState(state);
       return { code: 0, stdout: outBulk(val), stderr: '' };
     }
@@ -9451,15 +10629,21 @@
     if (cmd === 'ZSCORE') {
       const [key, member] = rest;
       const z = state.zsets[key] || {};
-      return { code: 0, stdout: Object.prototype.hasOwnProperty.call(z, member) ? outBulk(String(z[member])) : '(nil)\n', stderr: '' };
+      return {
+        code: 0,
+        stdout: Object.prototype.hasOwnProperty.call(z, member)
+          ? outBulk(String(z[member]))
+          : '(nil)\n',
+        stderr: ''
+      };
     }
     if (cmd === 'ZRANGE' || cmd === 'ZREVRANGE') {
       const [key, sRaw, eRaw, flag] = rest;
       const z = state.zsets[key] || {};
       const entries = Object.entries(z).sort((a, b) =>
         cmd === 'ZREVRANGE'
-          ? (b[1] - a[1] || b[0].localeCompare(a[0]))
-          : (a[1] - b[1] || a[0].localeCompare(b[0]))
+          ? b[1] - a[1] || b[0].localeCompare(a[0])
+          : a[1] - b[1] || a[0].localeCompare(b[0])
       );
       let s = parseInt(sRaw, 10) || 0;
       let e = parseInt(eRaw, 10);
@@ -9521,17 +10705,22 @@
   class PosixShell {
     constructor(options = {}) {
       this.options = options;
-      this.portTable = options.portTable || (typeof createVirtualPortTable === 'function' ? createVirtualPortTable() : null);
+      this.portTable =
+        options.portTable ||
+        (typeof createVirtualPortTable === 'function' ? createVirtualPortTable() : null);
       this.vfs = options.vfs || createFallbackVfs();
-      this.env = Object.assign({
-        PATH: '/workspace/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',
-        PWD: '/workspace',
-        HOME: '/home/codelab',
-        USER: 'codelab',
-        SHELL: '/bin/sh',
-        TERM: 'xterm-256color',
-        '?': '0'
-      }, options.env || {});
+      this.env = Object.assign(
+        {
+          PATH: '/workspace/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',
+          PWD: '/workspace',
+          HOME: '/home/codelab',
+          USER: 'codelab',
+          SHELL: '/bin/sh',
+          TERM: 'xterm-256color',
+          '?': '0'
+        },
+        options.env || {}
+      );
       PosixPath._homeDir = this.env.HOME || '/home/codelab';
       this.cwd = this.env.PWD || '/workspace';
       if (this.vfs && typeof this.vfs._setCwd === 'function') {
@@ -9544,7 +10733,11 @@
         this.env.HOME &&
         !this.vfs.existsSync(this.env.HOME)
       ) {
-        try { this.vfs.mkdirSync(this.env.HOME, { recursive: true }); } catch (_err) { void _err; }
+        try {
+          this.vfs.mkdirSync(this.env.HOME, { recursive: true });
+        } catch (_err) {
+          void _err;
+        }
       }
       if (options.files && typeof options.files === 'object') {
         for (const [k, v] of Object.entries(options.files)) {
@@ -9597,7 +10790,9 @@
       if (n.includes('/')) return null;
       const localBin = PosixPath.join(this.cwd || '/workspace', 'node_modules/.bin', n);
       if (this.vfs.existsSync(localBin)) return localBin;
-      const pathDirs = String((this.env && this.env.PATH) || '/workspace/node_modules/.bin:/usr/local/bin:/usr/bin:/bin')
+      const pathDirs = String(
+        (this.env && this.env.PATH) || '/workspace/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'
+      )
         .split(':')
         .filter(Boolean);
       for (const dir of pathDirs) {
@@ -9653,7 +10848,8 @@
             if (part.type === 'literal') result += part.value;
             else if (part.type === 'variable') result += this._expandVariable(part.name, env);
             else if (part.type === 'arith') result += evaluateArithmetic(part.expr, env, this.env);
-            else if (part.type === 'subshell') result += await this._executeSubshell(part.command, env);
+            else if (part.type === 'subshell')
+              result += await this._executeSubshell(part.command, env);
           }
         }
       }
@@ -9696,13 +10892,13 @@
         const idx = name.indexOf(':-');
         const k = name.slice(0, idx);
         const def = name.slice(idx + 2);
-        return (env[k] !== undefined && env[k] !== '') ? String(env[k]) : def;
+        return env[k] !== undefined && env[k] !== '' ? String(env[k]) : def;
       }
       if (name.includes(':+')) {
         const idx = name.indexOf(':+');
         const k = name.slice(0, idx);
         const alt = name.slice(idx + 2);
-        return (env[k] !== undefined && env[k] !== '') ? alt : '';
+        return env[k] !== undefined && env[k] !== '' ? alt : '';
       }
       if (name.includes('=')) {
         const idx = name.indexOf('=');
@@ -9770,19 +10966,28 @@
 
       for (const item of ast.items) {
         if (execOptions.signal && execOptions.signal.aborted) {
-          return { code: 130, exitCode: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
+          return {
+            code: 130,
+            exitCode: 130,
+            stdout: combinedStdout,
+            stderr: combinedStderr,
+            aborted: true
+          };
         }
         if (item.background) {
           const pid = this.nextPid++;
           const jobId = this.nextJobId++;
-          const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const jobAbortCtrl =
+            typeof AbortController !== 'undefined' ? new AbortController() : null;
           const job = {
             id: jobId,
             pid,
             command: trimmed,
             status: 'Running',
             startTime: Date.now(),
-            abort: () => { if (jobAbortCtrl) jobAbortCtrl.abort(); }
+            abort: () => {
+              if (jobAbortCtrl) jobAbortCtrl.abort();
+            }
           };
           this.jobs.set(jobId, job);
           if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
@@ -9796,14 +11001,14 @@
             pid,
             isBackground: true
           })
-            .then(res => {
+            .then((res) => {
               if (job.status !== 'Terminated') {
                 job.status = 'Done';
                 job.exitCode = res.code;
                 if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
               }
             })
-            .catch(err => {
+            .catch((err) => {
               if (job.status !== 'Terminated') {
                 job.status = 'Failed';
                 job.error = err;
@@ -9816,7 +11021,11 @@
           lastCode = 0;
           if (execOptions.onStdout) execOptions.onStdout(bgMsg);
         } else {
-          const runContext = { ...execOptions, env: Object.assign({}, this.env, currentEnv), cwd: this.cwd };
+          const runContext = {
+            ...execOptions,
+            env: Object.assign({}, this.env, currentEnv),
+            cwd: this.cwd
+          };
           const res = await this._executeAstNode(item.node, runContext);
           combinedStdout += res.stdout || '';
           combinedStderr += res.stderr || '';
@@ -9824,7 +11033,13 @@
           this.env['?'] = String(lastCode);
           Object.assign(currentEnv, this.env);
           if (res.aborted || (execOptions.signal && execOptions.signal.aborted)) {
-            return { code: 130, exitCode: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
+            return {
+              code: 130,
+              exitCode: 130,
+              stdout: combinedStdout,
+              stderr: combinedStderr,
+              aborted: true
+            };
           }
           if (res.controlFlow && res.controlFlow.type === 'exit') {
             lastCode = res.controlFlow.code !== undefined ? res.controlFlow.code : lastCode;
@@ -9833,7 +11048,13 @@
         }
       }
 
-      return { code: lastCode, exitCode: lastCode, stdout: combinedStdout, stderr: combinedStderr, ok: lastCode === 0 };
+      return {
+        code: lastCode,
+        exitCode: lastCode,
+        stdout: combinedStdout,
+        stderr: combinedStderr,
+        ok: lastCode === 0
+      };
     }
 
     async executeCommand(commandLine, execOptions = {}) {
@@ -9860,9 +11081,16 @@
           let depth = 2;
           let expr = '';
           while (i < src.length && depth > 0) {
-            if (src[i] === '(') { depth++; expr += '('; i++; }
-            else if (src[i] === ')') {
-              if (depth === 2 && src[i + 1] === ')') { depth = 0; i += 2; break; }
+            if (src[i] === '(') {
+              depth++;
+              expr += '(';
+              i++;
+            } else if (src[i] === ')') {
+              if (depth === 2 && src[i + 1] === ')') {
+                depth = 0;
+                i += 2;
+                break;
+              }
               depth--;
               if (depth > 0) expr += ')';
               i++;
@@ -9929,12 +11157,18 @@
         const target = await this.evaluateWord(red.target, cmdEnv);
         const absTarget = this.resolvePath(target);
         if (!this.vfs.existsSync(absTarget)) {
-          return { ok: false, error: { code: 1, stdout: '', stderr: `shell: ${target}: No such file or directory\n` } };
+          return {
+            ok: false,
+            error: { code: 1, stdout: '', stderr: `shell: ${target}: No such file or directory\n` }
+          };
         }
         try {
           return { ok: true, stdin: this.vfs.readFileSync(absTarget, 'utf8') };
         } catch (err) {
-          return { ok: false, error: { code: 1, stdout: '', stderr: `shell: ${target}: ${err.message}\n` } };
+          return {
+            ok: false,
+            error: { code: 1, stdout: '', stderr: `shell: ${target}: ${err.message}\n` }
+          };
         }
       }
       if (red.type === '<<<') {
@@ -10026,13 +11260,22 @@
         }
         const left = String(tokens[idx++] ?? '');
         const op = tokens[idx];
-        if (op && /^(?:==|=|!=|=~|<|>|-eq|-ne|-lt|-le|-gt|-ge)$/.test(op) && idx + 1 < tokens.length) {
+        if (
+          op &&
+          /^(?:==|=|!=|=~|<|>|-eq|-ne|-lt|-le|-gt|-ge)$/.test(op) &&
+          idx + 1 < tokens.length
+        ) {
           idx++;
           const right = String(tokens[idx++] ?? '');
           if (op === '==' || op === '=') return globToRegExp(right).test(left);
           if (op === '!=') return !globToRegExp(right).test(left);
           if (op === '=~') {
-            try { return new RegExp(right).test(left); } catch (err) { _shellLogger.debug('[[ =~ invalid regex', right, err); return false; }
+            try {
+              return new RegExp(right).test(left);
+            } catch (err) {
+              _shellLogger.debug('[[ =~ invalid regex', right, err);
+              return false;
+            }
           }
           if (op === '<') return left < right;
           if (op === '>') return left > right;
@@ -10151,21 +11394,24 @@
         let lastCode = 0;
         let controlFlow = null;
 
-        for (const item of (node.items || [])) {
+        for (const item of node.items || []) {
           if (context.signal && context.signal.aborted) {
             return { code: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
           }
           if (item.background) {
             const pid = this.nextPid++;
             const jobId = this.nextJobId++;
-            const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const jobAbortCtrl =
+              typeof AbortController !== 'undefined' ? new AbortController() : null;
             const job = {
               id: jobId,
               pid,
               command: 'background',
               status: 'Running',
               startTime: Date.now(),
-              abort: () => { if (jobAbortCtrl) jobAbortCtrl.abort(); }
+              abort: () => {
+                if (jobAbortCtrl) jobAbortCtrl.abort();
+              }
             };
             this.jobs.set(jobId, job);
             if (typeof this.options.onJobStart === 'function') this.options.onJobStart(job);
@@ -10176,14 +11422,14 @@
               pid,
               isBackground: true
             })
-              .then(res => {
+              .then((res) => {
                 if (job.status !== 'Terminated') {
                   job.status = 'Done';
                   job.exitCode = res.code;
                   if (typeof this.options.onJobEnd === 'function') this.options.onJobEnd(job);
                 }
               })
-              .catch(err => {
+              .catch((err) => {
                 if (job.status !== 'Terminated') {
                   job.status = 'Failed';
                   job.error = err;
@@ -10314,17 +11560,32 @@
               if (stepRes.controlFlow.type === 'break') {
                 const count = stepRes.controlFlow.count || 1;
                 if (count > 1) {
-                  return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: { type: 'break', count: count - 1 } };
+                  return {
+                    code: lastCode,
+                    stdout: combinedStdout,
+                    stderr: combinedStderr,
+                    controlFlow: { type: 'break', count: count - 1 }
+                  };
                 }
                 break;
               } else if (stepRes.controlFlow.type === 'continue') {
                 const count = stepRes.controlFlow.count || 1;
                 if (count > 1) {
-                  return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: { type: 'continue', count: count - 1 } };
+                  return {
+                    code: lastCode,
+                    stdout: combinedStdout,
+                    stderr: combinedStderr,
+                    controlFlow: { type: 'continue', count: count - 1 }
+                  };
                 }
                 continue;
               } else {
-                return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: stepRes.controlFlow };
+                return {
+                  code: lastCode,
+                  stdout: combinedStdout,
+                  stderr: combinedStderr,
+                  controlFlow: stepRes.controlFlow
+                };
               }
             }
           }
@@ -10355,9 +11616,14 @@
               return { code: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
             }
             if (condRes.controlFlow) {
-              return { code: condRes.code, stdout: combinedStdout, stderr: combinedStderr, controlFlow: condRes.controlFlow };
+              return {
+                code: condRes.code,
+                stdout: combinedStdout,
+                stderr: combinedStderr,
+                controlFlow: condRes.controlFlow
+              };
             }
-            const condSuccess = (condRes.code === 0);
+            const condSuccess = condRes.code === 0;
             if (isWhile ? !condSuccess : condSuccess) {
               break;
             }
@@ -10377,17 +11643,32 @@
               if (bodyRes.controlFlow.type === 'break') {
                 const count = bodyRes.controlFlow.count || 1;
                 if (count > 1) {
-                  return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: { type: 'break', count: count - 1 } };
+                  return {
+                    code: lastCode,
+                    stdout: combinedStdout,
+                    stderr: combinedStderr,
+                    controlFlow: { type: 'break', count: count - 1 }
+                  };
                 }
                 break;
               } else if (bodyRes.controlFlow.type === 'continue') {
                 const count = bodyRes.controlFlow.count || 1;
                 if (count > 1) {
-                  return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: { type: 'continue', count: count - 1 } };
+                  return {
+                    code: lastCode,
+                    stdout: combinedStdout,
+                    stderr: combinedStderr,
+                    controlFlow: { type: 'continue', count: count - 1 }
+                  };
                 }
                 continue;
               } else {
-                return { code: lastCode, stdout: combinedStdout, stderr: combinedStderr, controlFlow: bodyRes.controlFlow };
+                return {
+                  code: lastCode,
+                  stdout: combinedStdout,
+                  stderr: combinedStderr,
+                  controlFlow: bodyRes.controlFlow
+                };
               }
             }
           }
@@ -10400,7 +11681,7 @@
         return this._executeWithRedirects(node.redirects, context, async (innerCtx) => {
           let combinedStdout = '';
           let combinedStderr = '';
-          for (const branch of (node.branches || [])) {
+          for (const branch of node.branches || []) {
             if (innerCtx.signal && innerCtx.signal.aborted) {
               return { code: 130, stdout: combinedStdout, stderr: combinedStderr, aborted: true };
             }
@@ -10472,15 +11753,22 @@
       if (node.type === 'Case') {
         return this._executeWithRedirects(node.redirects, context, async (innerCtx) => {
           const targetWord = await this.evaluateWord(node.word, innerCtx.env);
-          for (const clause of (node.clauses || [])) {
+          for (const clause of node.clauses || []) {
             let matched = false;
-            for (const patTok of (clause.patterns || [])) {
+            for (const patTok of clause.patterns || []) {
               const patStr = await this.evaluateWord(patTok, innerCtx.env);
               if (patStr === '*' || patStr === targetWord) {
                 matched = true;
                 break;
               }
-              const reg = new RegExp('^' + patStr.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+              const reg = new RegExp(
+                '^' +
+                  patStr
+                    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+                    .replace(/\*/g, '.*')
+                    .replace(/\?/g, '.') +
+                  '$'
+              );
               if (reg.test(targetWord)) {
                 matched = true;
                 break;
@@ -10516,7 +11804,7 @@
         }
 
         const cmd = commands[i];
-        const isLast = (i === commands.length - 1);
+        const isLast = i === commands.length - 1;
 
         const cmdContext = {
           ...context,
@@ -10553,7 +11841,7 @@
         }
 
         currentStdin = res.stdout || '';
-        combinedStderr += (res.stderr || '');
+        combinedStderr += res.stderr || '';
         lastResult = res;
 
         if (res.aborted || (context.signal && context.signal.aborted)) {
@@ -10568,7 +11856,7 @@
 
       let finalCode = lastResult.code !== undefined ? lastResult.code : 0;
       if (pipelineNode.negated && !lastResult.aborted) {
-        finalCode = (finalCode === 0) ? 1 : 0;
+        finalCode = finalCode === 0 ? 1 : 0;
       }
 
       return {
@@ -10617,7 +11905,8 @@
         return { code: 0, stdout: '', stderr: '' };
       }
       if (cmdName === 'exit') {
-        const rawCode = args.length > 0 ? parseInt(args[0], 10) : parseInt(this.env['?'] || '0', 10);
+        const rawCode =
+          args.length > 0 ? parseInt(args[0], 10) : parseInt(this.env['?'] || '0', 10);
         const code = Number.isNaN(rawCode) ? 2 : ((rawCode % 256) + 256) % 256;
         return { code, stdout: '', stderr: '', controlFlow: { type: 'exit', code } };
       }
@@ -10742,7 +12031,9 @@
         signal: context.signal,
         onRequestStdin:
           (typeof context.onRequestStdin === 'function' ? context.onRequestStdin : null) ||
-          (this.options && typeof this.options.onRequestStdin === 'function' ? this.options.onRequestStdin : undefined),
+          (this.options && typeof this.options.onRequestStdin === 'function'
+            ? this.options.onRequestStdin
+            : undefined),
         onStdout: (chunk) => {
           if (!chunk) return;
           streamedStdoutBytes += chunk.length;
@@ -10764,13 +12055,19 @@
       if (this.functions && this.functions[cmdName]) {
         const fnDef = this.functions[cmdName];
         const fnEnv = Object.assign({}, cmdEnv);
-        args.forEach((a, i) => { fnEnv[String(i + 1)] = a; });
+        args.forEach((a, i) => {
+          fnEnv[String(i + 1)] = a;
+        });
         fnEnv['#'] = String(args.length);
         fnEnv['@'] = args.join(' ');
         fnEnv['*'] = args.join(' ');
-        const fnRes = await this._executeAstNode(fnDef.body, { ...context, env: fnEnv, positionalArgs: args });
+        const fnRes = await this._executeAstNode(fnDef.body, {
+          ...context,
+          env: fnEnv,
+          positionalArgs: args
+        });
         res = {
-          code: fnRes.controlFlow?.type === 'return' ? fnRes.controlFlow.code : (fnRes.code || 0),
+          code: fnRes.controlFlow?.type === 'return' ? fnRes.controlFlow.code : fnRes.code || 0,
           stdout: fnRes.stdout || '',
           stderr: fnRes.stderr || ''
         };
@@ -10803,10 +12100,13 @@
         } else if (hasVirtualRuntime()) {
           let rawData = null;
           try {
-            rawData = typeof this.vfs._getRawFileBytes === 'function'
-              ? (this.vfs._getRawFileBytes(absBin) || this.vfs.readFileSync(absBin))
-              : this.vfs.readFileSync(absBin);
-          } catch (err) { _shellLogger.debug('Failed to read binary', err); }
+            rawData =
+              typeof this.vfs._getRawFileBytes === 'function'
+                ? this.vfs._getRawFileBytes(absBin) || this.vfs.readFileSync(absBin)
+                : this.vfs.readFileSync(absBin);
+          } catch (err) {
+            _shellLogger.debug('Failed to read binary', err);
+          }
           const isWasmMagic =
             (rawData instanceof Uint8Array &&
               rawData.length >= 4 &&
@@ -10815,7 +12115,9 @@
               rawData[2] === 0x73 &&
               rawData[3] === 0x6d) ||
             (typeof rawData === 'string' && rawData.startsWith('\0asm'));
-          const runFn = isWasmMagic ? executeInVirtualRuntime : (rOpts) => executeJsInShellRuntime(rOpts, cmdCtx);
+          const runFn = isWasmMagic
+            ? executeInVirtualRuntime
+            : (rOpts) => executeJsInShellRuntime(rOpts, cmdCtx);
           const runRes = await runFn({
             mode: 'run',
             entry: absBin,
@@ -10834,19 +12136,25 @@
             signal: context.signal
           });
           res = {
-            code: runRes.ok ? 0 : (runRes.exitCode || 1),
+            code: runRes.ok ? 0 : runRes.exitCode || 1,
             stdout: runRes.stdout || '',
             stderr: runRes.stderr || ''
           };
         } else {
-          res = { code: 126, stdout: '', stderr: `shell: ${cmdName}: cannot execute binary file\n` };
+          res = {
+            code: 126,
+            stdout: '',
+            stderr: `shell: ${cmdName}: cannot execute binary file\n`
+          };
         }
       } else if (DIRECT_DEV_TOOL_RE.test(cmdName)) {
         // A native dev server (vite/ng/astro/…) typed directly. It cannot run in
         // this runtime — whether or not it was installed — so route it to the
         // built-in preview server rather than reporting a misleading "command
         // not found".
-        const fb = await tryDevScriptFallback(cmdName, [cmdName, ...args].join(' '), cmdCtx, { force: true });
+        const fb = await tryDevScriptFallback(cmdName, [cmdName, ...args].join(' '), cmdCtx, {
+          force: true
+        });
         res = fb || { code: 127, stdout: '', stderr: `shell: ${cmdName}: command not found\n` };
       } else if (typeof this.options.onProcessSpawn === 'function') {
         const spawned = await this.options.onProcessSpawn(cmdName, args, {
@@ -10922,8 +12230,9 @@
 });
 
 // ── TypeScript module surface (stripped from browser bundles) ──────────────
-const _hostShell: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabShell : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
+const _hostShell: any =
+  (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabShell : undefined) ||
+  (typeof module !== 'undefined' && module.exports ? module.exports : {});
 
 export const createPosixShell: (options?: any) => any = _hostShell.createPosixShell;
 export const parseShellCommand: (cmd: string) => any = _hostShell.parseShellCommand;
@@ -10931,10 +12240,12 @@ export const tokenizeShell: (input: string) => any[] = _hostShell.tokenizeShell;
 export const PosixShell: any = _hostShell.PosixShell;
 export const COREUTILS: Record<string, any> = _hostShell.COREUTILS;
 export const PosixPath: any = _hostShell.PosixPath;
-export const expandGlob: (pattern: string, cwd: string, vfs: any) => string[] = _hostShell.expandGlob;
+export const expandGlob: (pattern: string, cwd: string, vfs: any) => string[] =
+  _hostShell.expandGlob;
 export const createVirtualPortTable: () => any = _hostShell.createVirtualPortTable;
 export const parseGitHubRepoUrl: (input: string) => any = _hostShell.parseGitHubRepoUrl;
-export const cloneGitHubRepository: (repoInput: string, vfs: any, options?: any) => Promise<any> = _hostShell.cloneGitHubRepository;
+export const cloneGitHubRepository: (repoInput: string, vfs: any, options?: any) => Promise<any> =
+  _hostShell.cloneGitHubRepository;
 export const CodeLabShell: any = _hostShell;
 
 export default _hostShell;

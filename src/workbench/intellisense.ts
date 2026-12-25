@@ -60,8 +60,14 @@ export interface MonacoTextModelLike {
   getLineContent: (lineNumber: number) => string;
   getValue?: () => string;
   getLanguageId?: () => string;
-  getWordUntilPosition: (pos: MonacoPositionLike) => { word: string; startColumn: number; endColumn: number };
-  getWordAtPosition: (pos: MonacoPositionLike) => { word: string; startColumn: number; endColumn: number } | null;
+  getWordUntilPosition: (pos: MonacoPositionLike) => {
+    word: string;
+    startColumn: number;
+    endColumn: number;
+  };
+  getWordAtPosition: (
+    pos: MonacoPositionLike
+  ) => { word: string; startColumn: number; endColumn: number } | null;
 }
 
 export interface MonacoChangeEventLike {
@@ -69,9 +75,14 @@ export interface MonacoChangeEventLike {
 }
 
 export interface MonacoEditorLike {
-  onDidChangeModelContent?: (cb: (event: MonacoChangeEventLike) => void) => { dispose: () => void } | undefined;
+  onDidChangeModelContent?: (
+    cb: (event: MonacoChangeEventLike) => void
+  ) => { dispose: () => void } | undefined;
   getModel?: () => MonacoTextModelLike | null;
-  executeEdits: (source: string, edits: Array<{ range: MonacoRangeLike; text: string; forceMoveMarkers?: boolean }>) => void;
+  executeEdits: (
+    source: string,
+    edits: Array<{ range: MonacoRangeLike; text: string; forceMoveMarkers?: boolean }>
+  ) => void;
   setPosition: (pos: MonacoPositionLike) => void;
 }
 
@@ -87,7 +98,12 @@ export interface MonacoNamespaceLike {
     file?: (path: string) => MonacoUriLike;
     parse?: (uri: string) => MonacoUriLike;
   };
-  Range?: new (startLine: number, startCol: number, endLine: number, endCol: number) => MonacoRangeLike;
+  Range?: new (
+    startLine: number,
+    startCol: number,
+    endLine: number,
+    endCol: number
+  ) => MonacoRangeLike;
   editor?: {
     defineTheme?: (name: string, data: Record<string, unknown>) => void;
     registerEditorOpener?: (opener: {
@@ -105,13 +121,19 @@ export interface MonacoNamespaceLike {
       lang: string,
       provider: {
         triggerCharacters?: string[];
-        provideCompletionItems: (model: MonacoTextModelLike, position: MonacoPositionLike) => { suggestions: Array<Record<string, unknown>> };
+        provideCompletionItems: (
+          model: MonacoTextModelLike,
+          position: MonacoPositionLike
+        ) => { suggestions: Array<Record<string, unknown>> };
       }
     ) => { dispose: () => void };
     registerHoverProvider?: (
       lang: string,
       provider: {
-        provideHover: (model: MonacoTextModelLike, position: MonacoPositionLike) => Record<string, unknown> | null;
+        provideHover: (
+          model: MonacoTextModelLike,
+          position: MonacoPositionLike
+        ) => Record<string, unknown> | null;
       }
     ) => { dispose: () => void };
     typescript?: {
@@ -131,19 +153,78 @@ export interface MonacoNamespaceLike {
 }
 
 const VOID_HTML_TAGS = new Set([
-  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-  'link', 'meta', 'param', 'source', 'track', 'wbr'
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr'
 ]);
 
 const BUILTIN_NODE_MODULES = new Set([
-  'assert', 'assert/strict', 'async_hooks', 'buffer', 'child_process', 'cluster',
-  'console', 'constants', 'crypto', 'dgram', 'diagnostics_channel', 'dns', 'dns/promises',
-  'domain', 'events', 'fs', 'fs/promises', 'http', 'http2', 'https', 'inspector',
-  'module', 'net', 'os', 'path', 'path/posix', 'path/win32', 'perf_hooks', 'process',
-  'punycode', 'querystring', 'readline', 'readline/promises', 'repl', 'sqlite',
-  'stream', 'stream/consumers', 'stream/promises', 'stream/web', 'string_decoder',
-  'sys', 'test', 'timers', 'timers/promises', 'tls', 'trace_events', 'tty', 'url',
-  'util', 'util/types', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib'
+  'assert',
+  'assert/strict',
+  'async_hooks',
+  'buffer',
+  'child_process',
+  'cluster',
+  'console',
+  'constants',
+  'crypto',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'dns/promises',
+  'domain',
+  'events',
+  'fs',
+  'fs/promises',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'module',
+  'net',
+  'os',
+  'path',
+  'path/posix',
+  'path/win32',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'readline/promises',
+  'repl',
+  'sqlite',
+  'stream',
+  'stream/consumers',
+  'stream/promises',
+  'stream/web',
+  'string_decoder',
+  'sys',
+  'test',
+  'timers',
+  'timers/promises',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'util/types',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib'
 ]);
 
 const NODE_AMBIENT_DTS = `
@@ -341,7 +422,11 @@ const PACKAGE_JSON_SCHEMA = {
       name: { type: 'string', description: 'The name of the package.' },
       version: { type: 'string', description: 'Semantic version (semver) of the package.' },
       description: { type: 'string', description: 'Brief package summary.' },
-      type: { type: 'string', enum: ['module', 'commonjs'], description: 'Module format for .js files.' },
+      type: {
+        type: 'string',
+        enum: ['module', 'commonjs'],
+        description: 'Module format for .js files.'
+      },
       main: { type: 'string', description: 'Primary CommonJS entrypoint.' },
       module: { type: 'string', description: 'Primary ESM entrypoint.' },
       types: { type: 'string', description: 'TypeScript declaration entrypoint (.d.ts).' },
@@ -377,12 +462,32 @@ const TSCONFIG_JSON_SCHEMA = {
         properties: {
           target: {
             type: 'string',
-            enum: ['ES5', 'ES6', 'ES2015', 'ES2018', 'ES2020', 'ES2021', 'ES2022', 'ES2023', 'ESNext'],
+            enum: [
+              'ES5',
+              'ES6',
+              'ES2015',
+              'ES2018',
+              'ES2020',
+              'ES2021',
+              'ES2022',
+              'ES2023',
+              'ESNext'
+            ],
             description: 'Set the JavaScript language version for emitted JavaScript.'
           },
           module: {
             type: 'string',
-            enum: ['CommonJS', 'ES6', 'ES2015', 'ES2020', 'ES2022', 'ESNext', 'Node16', 'NodeNext', 'Bundler'],
+            enum: [
+              'CommonJS',
+              'ES6',
+              'ES2015',
+              'ES2020',
+              'ES2022',
+              'ESNext',
+              'Node16',
+              'NodeNext',
+              'Bundler'
+            ],
             description: 'Specify what module code is generated.'
           },
           moduleResolution: {
@@ -396,18 +501,46 @@ const TSCONFIG_JSON_SCHEMA = {
             description: 'Specify what JSX code is generated.'
           },
           strict: { type: 'boolean', description: 'Enable all strict type-checking options.' },
-          noImplicitAny: { type: 'boolean', description: 'Enable error reporting for expressions with an implied any type.' },
-          strictNullChecks: { type: 'boolean', description: 'Take null and undefined into account during type checking.' },
-          allowJs: { type: 'boolean', description: 'Allow JavaScript files to be a part of your program.' },
-          checkJs: { type: 'boolean', description: 'Enable error reporting in type-checked JavaScript files.' },
+          noImplicitAny: {
+            type: 'boolean',
+            description: 'Enable error reporting for expressions with an implied any type.'
+          },
+          strictNullChecks: {
+            type: 'boolean',
+            description: 'Take null and undefined into account during type checking.'
+          },
+          allowJs: {
+            type: 'boolean',
+            description: 'Allow JavaScript files to be a part of your program.'
+          },
+          checkJs: {
+            type: 'boolean',
+            description: 'Enable error reporting in type-checked JavaScript files.'
+          },
           noEmit: { type: 'boolean', description: 'Disable emitting files from a compilation.' },
-          esModuleInterop: { type: 'boolean', description: 'Emit additional JavaScript to ease importing CommonJS modules.' },
+          esModuleInterop: {
+            type: 'boolean',
+            description: 'Emit additional JavaScript to ease importing CommonJS modules.'
+          },
           resolveJsonModule: { type: 'boolean', description: 'Enable importing .json files.' },
           skipLibCheck: { type: 'boolean', description: 'Skip type checking all .d.ts files.' },
-          baseUrl: { type: 'string', description: 'Base directory to resolve non-relative module names.' },
-          outDir: { type: 'string', description: 'Specify an output folder for all emitted files.' },
-          rootDir: { type: 'string', description: 'Specify the root folder within your source files.' },
-          lib: { type: 'array', items: { type: 'string' }, description: 'Bundled library declaration files.' }
+          baseUrl: {
+            type: 'string',
+            description: 'Base directory to resolve non-relative module names.'
+          },
+          outDir: {
+            type: 'string',
+            description: 'Specify an output folder for all emitted files.'
+          },
+          rootDir: {
+            type: 'string',
+            description: 'Specify the root folder within your source files.'
+          },
+          lib: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Bundled library declaration files.'
+          }
         }
       },
       include: { type: 'array', items: { type: 'string' } },
@@ -421,7 +554,9 @@ const registeredMonacoInstances = new WeakSet<object>();
 /**
  * Registers Charcoal Ink (Dark), Warm Paper (Light), and High Contrast themes on Monaco.
  */
-export function registerCodeLabMonacoThemes(monaco: MonacoNamespaceLike | null | undefined): boolean {
+export function registerCodeLabMonacoThemes(
+  monaco: MonacoNamespaceLike | null | undefined
+): boolean {
   if (!monaco || !monaco.editor || typeof monaco.editor.defineTheme !== 'function') {
     return false;
   }
@@ -480,7 +615,7 @@ export function registerCodeLabMonacoThemes(monaco: MonacoNamespaceLike | null |
         'editorIndentGuide.activeBackground1': '#3a3a3e',
         'editorBracketMatch.background': '#28282b80',
         'editorBracketMatch.border': '#a1a1aa',
-        'focusBorder': '#a1a1aa',
+        focusBorder: '#a1a1aa',
         'scrollbarSlider.background': '#3a3a3e66',
         'scrollbarSlider.hoverBackground': '#52525b99',
         'scrollbarSlider.activeBackground': '#71717acc',
@@ -543,7 +678,7 @@ export function registerCodeLabMonacoThemes(monaco: MonacoNamespaceLike | null |
         'editorIndentGuide.activeBackground1': '#d4d4d4',
         'editorBracketMatch.background': '#e6e6e6',
         'editorBracketMatch.border': '#404040',
-        'focusBorder': '#404040',
+        focusBorder: '#404040',
         'scrollbarSlider.background': '#d4d4d480',
         'scrollbarSlider.hoverBackground': '#a3a3a399',
         'scrollbarSlider.activeBackground': '#6b6b6bb3',
@@ -560,7 +695,7 @@ export function registerCodeLabMonacoThemes(monaco: MonacoNamespaceLike | null |
         'editor.background': '#000000',
         'editor.foreground': '#ffffff',
         'editor.selectionBackground': '#3f3f46',
-        'contrastBorder': '#ffffff'
+        contrastBorder: '#ffffff'
       }
     });
     return true;
@@ -569,7 +704,10 @@ export function registerCodeLabMonacoThemes(monaco: MonacoNamespaceLike | null |
   }
 }
 
-export function getMonacoThemeName(resolvedTheme: string, monaco?: MonacoNamespaceLike | null): string {
+export function getMonacoThemeName(
+  resolvedTheme: string,
+  monaco?: MonacoNamespaceLike | null
+): string {
   const hasCustomThemes = monaco ? registerCodeLabMonacoThemes(monaco) : false;
   if (resolvedTheme === 'light') {
     return hasCustomThemes ? 'codelab-light-modern' : 'vs';
@@ -673,7 +811,8 @@ export function getLanguageDisplayLabel(filePath: string, fallbackLang = 'js'): 
   const lower = (raw.split('/').pop() || raw).toLowerCase();
   if (lower.endsWith('.tsx')) return 'TypeScript JSX';
   if (lower.endsWith('.jsx')) return 'JavaScript JSX';
-  if (lower.endsWith('.jsonc') || lower === 'tsconfig.json' || lower === 'jsconfig.json') return 'JSON with Comments';
+  if (lower.endsWith('.jsonc') || lower === 'tsconfig.json' || lower === 'jsconfig.json')
+    return 'JSON with Comments';
   const langId = getMonacoLanguageForFile(raw, fallbackLang);
   const labels: Record<string, string> = {
     typescript: 'TypeScript',
@@ -699,7 +838,9 @@ export function getLanguageDisplayLabel(filePath: string, fallbackLang = 'js'): 
 }
 
 export function normalizeWorkspaceRelPath(filePath: string): string {
-  let clean = String(filePath || '').replace(/\\/g, '/').trim();
+  let clean = String(filePath || '')
+    .replace(/\\/g, '/')
+    .trim();
   const wsMatch = clean.match(/^(?:file:\/\/)?\/workspace(?:-[^/]+)?\/(.*)$/);
   if (wsMatch) {
     clean = wsMatch[1];
@@ -718,7 +859,9 @@ export function toWorkspaceModelUri(
   workspacePrefix = '/workspace'
 ): MonacoUriLike | undefined {
   const clean = normalizeWorkspaceRelPath(filePath);
-  const normPrefix = ('/' + String(workspacePrefix || '/workspace').replace(/^\/+|\/+$/g, '')).replace(/\/+$/, '');
+  const normPrefix = (
+    '/' + String(workspacePrefix || '/workspace').replace(/^\/+|\/+$/g, '')
+  ).replace(/\/+$/, '');
   if (!monaco || !monaco.Uri) return undefined;
   if (typeof monaco.Uri.file === 'function') {
     return monaco.Uri.file(`${normPrefix}/${clean}`);
@@ -736,7 +879,9 @@ export function fromWorkspaceModelUri(
   if (!uri) return null;
   const raw = typeof uri === 'string' ? uri : String(uri.path || uri.toString?.() || '');
   if (raw.includes('/node_modules/')) return null;
-  const normPrefix = ('/' + String(workspacePrefix || '/workspace').replace(/^\/+|\/+$/g, '')).replace(/\/+$/, '');
+  const normPrefix = (
+    '/' + String(workspacePrefix || '/workspace').replace(/^\/+|\/+$/g, '')
+  ).replace(/\/+$/, '');
   if (raw.startsWith(`file://${normPrefix}/`)) {
     return raw.slice(`file://${normPrefix}/`.length).replace(/^\/+/, '');
   }
@@ -845,14 +990,19 @@ export function syncTsConfigToMonaco(
   const rawTsConfig = files['tsconfig.json'] ?? files['jsconfig.json'];
   const parsed = rawTsConfig ? parseJsoncSafe(rawTsConfig) : null;
   const userOpts =
-    parsed && parsed.compilerOptions && typeof parsed.compilerOptions === 'object' && !Array.isArray(parsed.compilerOptions)
+    parsed &&
+    parsed.compilerOptions &&
+    typeof parsed.compilerOptions === 'object' &&
+    !Array.isArray(parsed.compilerOptions)
       ? (parsed.compilerOptions as Record<string, unknown>)
       : null;
 
   if (userOpts) {
     if (typeof userOpts.strict === 'boolean') baseCompilerOptions.strict = userOpts.strict;
-    if (typeof userOpts.noImplicitAny === 'boolean') baseCompilerOptions.noImplicitAny = userOpts.noImplicitAny;
-    if (typeof userOpts.strictNullChecks === 'boolean') baseCompilerOptions.strictNullChecks = userOpts.strictNullChecks;
+    if (typeof userOpts.noImplicitAny === 'boolean')
+      baseCompilerOptions.noImplicitAny = userOpts.noImplicitAny;
+    if (typeof userOpts.strictNullChecks === 'boolean')
+      baseCompilerOptions.strictNullChecks = userOpts.strictNullChecks;
     if (typeof userOpts.checkJs === 'boolean') baseCompilerOptions.checkJs = userOpts.checkJs;
     if (typeof userOpts.allowJs === 'boolean') baseCompilerOptions.allowJs = userOpts.allowJs;
     if (typeof userOpts.experimentalDecorators === 'boolean') {
@@ -860,7 +1010,8 @@ export function syncTsConfigToMonaco(
     }
     if (typeof userOpts.jsx === 'string') {
       const jsxLower = userOpts.jsx.toLowerCase();
-      if (jsxLower === 'preserve' && JSX.Preserve !== undefined) baseCompilerOptions.jsx = JSX.Preserve;
+      if (jsxLower === 'preserve' && JSX.Preserve !== undefined)
+        baseCompilerOptions.jsx = JSX.Preserve;
       else if (jsxLower === 'react' && JSX.React !== undefined) baseCompilerOptions.jsx = JSX.React;
       else if (JSX.ReactJSX !== undefined) baseCompilerOptions.jsx = JSX.ReactJSX;
     }
@@ -925,7 +1076,8 @@ function readAtaCache(pkgName: string): Promise<string | null> {
           const db = req.result;
           const tx = db.transaction(ATA_STORE_NAME, 'readonly');
           const getReq = tx.objectStore(ATA_STORE_NAME).get(pkgName);
-          getReq.onsuccess = () => resolve(typeof getReq.result === 'string' ? getReq.result : null);
+          getReq.onsuccess = () =>
+            resolve(typeof getReq.result === 'string' ? getReq.result : null);
           getReq.onerror = () => resolve(null);
         } catch {
           resolve(null);
@@ -968,11 +1120,19 @@ function writeAtaCache(pkgName: string, dts: string): Promise<void> {
 
 export function extractBarePackageSpecifiers(files: Record<string, string>): string[] {
   const packages = new Set<string>();
-  const importRegex = /(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+  const importRegex =
+    /(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g;
 
   const normalizePkg = (spec: string): string | null => {
     const trimmed = String(spec || '').trim();
-    if (!trimmed || trimmed.startsWith('.') || trimmed.startsWith('/') || trimmed.startsWith('http:') || trimmed.startsWith('https:') || trimmed.startsWith('node:')) {
+    if (
+      !trimmed ||
+      trimmed.startsWith('.') ||
+      trimmed.startsWith('/') ||
+      trimmed.startsWith('http:') ||
+      trimmed.startsWith('https:') ||
+      trimmed.startsWith('node:')
+    ) {
       return null;
     }
     if (trimmed.startsWith('@')) {
@@ -1018,7 +1178,10 @@ export function extractBarePackageSpecifiers(files: Record<string, string>): str
 async function fetchPackageDtsFromCdn(pkgName: string): Promise<string | null> {
   if (typeof fetch !== 'function') return null;
 
-  const fetchWithTimeout = async (url: string, method: 'GET' | 'HEAD' = 'GET'): Promise<Response | null> => {
+  const fetchWithTimeout = async (
+    url: string,
+    method: 'GET' | 'HEAD' = 'GET'
+  ): Promise<Response | null> => {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = setTimeout(() => ctrl?.abort(), 4500);
     try {
@@ -1034,9 +1197,12 @@ async function fetchPackageDtsFromCdn(pkgName: string): Promise<string | null> {
   // Strategy 1: esm.sh X-TypeScript-Types header
   const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'HEAD');
   if (esmHead) {
-    const typesUrl = esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
+    const typesUrl =
+      esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
     if (typesUrl) {
-      const resolvedUrl = typesUrl.startsWith('http') ? typesUrl : `https://esm.sh${typesUrl.startsWith('/') ? '' : '/'}${typesUrl}`;
+      const resolvedUrl = typesUrl.startsWith('http')
+        ? typesUrl
+        : `https://esm.sh${typesUrl.startsWith('/') ? '' : '/'}${typesUrl}`;
       const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
       if (dtsRes && dtsRes.ok) {
         const text = await dtsRes.text();
@@ -1047,12 +1213,20 @@ async function fetchPackageDtsFromCdn(pkgName: string): Promise<string | null> {
 
   // Strategy 2: jsDelivr package.json -> types / typings or @types/<pkg>
   const tryJsDelivr = async (targetPkg: string): Promise<string | null> => {
-    const pkgJsonRes = await fetchWithTimeout(`https://cdn.jsdelivr.net/npm/${targetPkg}/package.json`, 'GET');
+    const pkgJsonRes = await fetchWithTimeout(
+      `https://cdn.jsdelivr.net/npm/${targetPkg}/package.json`,
+      'GET'
+    );
     if (!pkgJsonRes || !pkgJsonRes.ok) return null;
     const meta = await pkgJsonRes.json().catch(() => null);
     if (!meta || typeof meta !== 'object') return null;
-    const typesRel = String(meta.types || meta.typings || 'index.d.ts').replace(/^\.\//, '').replace(/^\/+/, '');
-    const dtsRes = await fetchWithTimeout(`https://cdn.jsdelivr.net/npm/${targetPkg}/${typesRel}`, 'GET');
+    const typesRel = String(meta.types || meta.typings || 'index.d.ts')
+      .replace(/^\.\//, '')
+      .replace(/^\/+/, '');
+    const dtsRes = await fetchWithTimeout(
+      `https://cdn.jsdelivr.net/npm/${targetPkg}/${typesRel}`,
+      'GET'
+    );
     if (dtsRes && dtsRes.ok) {
       const text = await dtsRes.text();
       if (text && text.length < 600_000) return text;
@@ -1114,7 +1288,9 @@ export class WorkspaceAtaController {
     if (!tsLang?.typescriptDefaults?.addExtraLib) return;
     this.acquired.add(pkgName);
 
-    const hasDeclareModule = new RegExp(`declare\\s+module\\s+['"]${pkgName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`).test(rawDts);
+    const hasDeclareModule = new RegExp(
+      `declare\\s+module\\s+['"]${pkgName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`
+    ).test(rawDts);
     const wrapped = hasDeclareModule
       ? rawDts
       : `${rawDts}\n;declare module '${pkgName}' { export * from 'file:///node_modules/${pkgName}/index'; }\n`;
@@ -1204,21 +1380,24 @@ export function attachAutoCloseTagBehavior(
   }
   let isInserting = false;
   const sub = editor.onDidChangeModelContent((event: MonacoChangeEventLike) => {
-    if (isInserting || !event || !Array.isArray(event.changes) || event.changes.length !== 1) return;
+    if (isInserting || !event || !Array.isArray(event.changes) || event.changes.length !== 1)
+      return;
     const change = event.changes[0];
     if (change.text !== '>') return;
 
     const model = editor.getModel?.();
     if (!model) return;
     const langId = typeof model.getLanguageId === 'function' ? model.getLanguageId() : '';
-    if (langId !== 'html' && langId !== 'javascript' && langId !== 'typescript' && langId !== 'xml') return;
+    if (langId !== 'html' && langId !== 'javascript' && langId !== 'typescript' && langId !== 'xml')
+      return;
 
     const lineNumber = change.range.startLineNumber;
     const afterCol = change.range.startColumn + 1;
     const linePrefix = String(model.getLineContent(lineNumber) || '').slice(0, afterCol - 1);
 
     // Ignore self-closing `/>`, closing `</tag>`, comments `-->`, or comparison operators `a >`
-    if (linePrefix.endsWith('/>') || linePrefix.endsWith('-->') || linePrefix.endsWith('=>')) return;
+    if (linePrefix.endsWith('/>') || linePrefix.endsWith('-->') || linePrefix.endsWith('=>'))
+      return;
     const tagMatch = linePrefix.match(/<([A-Za-z][A-Za-z0-9._:-]*)(?:\s+[^<>]*?)?>$/);
     if (!tagMatch) return;
     const tagName = tagMatch[1];
@@ -1232,8 +1411,15 @@ export function attachAutoCloseTagBehavior(
     try {
       const range = monaco?.Range
         ? new monaco.Range(lineNumber, afterCol, lineNumber, afterCol)
-        : { startLineNumber: lineNumber, startColumn: afterCol, endLineNumber: lineNumber, endColumn: afterCol };
-      editor.executeEdits('codelab-auto-close-tag', [{ range, text: `</${tagName}>`, forceMoveMarkers: false }]);
+        : {
+            startLineNumber: lineNumber,
+            startColumn: afterCol,
+            endLineNumber: lineNumber,
+            endColumn: afterCol
+          };
+      editor.executeEdits('codelab-auto-close-tag', [
+        { range, text: `</${tagName}>`, forceMoveMarkers: false }
+      ]);
       editor.setPosition({ lineNumber, column: afterCol });
     } catch (_err) {
       void _err;
@@ -1265,8 +1451,12 @@ function expandSimpleEmmet(abbr: string): string | null {
   const parts = clean.split('>');
   if (parts.length > 3) return null;
 
-  const parseSegment = (seg: string): { tag: string; id: string; classes: string[]; count: number } | null => {
-    const m = seg.match(/^([a-zA-Z][a-zA-Z0-9-]*)?(?:#([a-zA-Z0-9_-]+))?((?:\.[a-zA-Z0-9_-]+)*)(?:\*(\d+))?$/);
+  const parseSegment = (
+    seg: string
+  ): { tag: string; id: string; classes: string[]; count: number } | null => {
+    const m = seg.match(
+      /^([a-zA-Z][a-zA-Z0-9-]*)?(?:#([a-zA-Z0-9_-]+))?((?:\.[a-zA-Z0-9_-]+)*)(?:\*(\d+))?$/
+    );
     if (!m) return null;
     const tag = m[1] || (m[2] || m[3] ? 'div' : '');
     if (!tag) return null;
@@ -1291,7 +1481,9 @@ function expandSimpleEmmet(abbr: string): string | null {
       if (VOID_HTML_TAGS.has(node.tag.toLowerCase())) {
         lines.push(`${indent}<${node.tag}${attrs} />`);
       } else if (idx < parsed.length - 1) {
-        lines.push(`${indent}<${node.tag}${attrs}>\n${renderNode(idx + 1, indent + '  ', tabStopRef)}\n${indent}</${node.tag}>`);
+        lines.push(
+          `${indent}<${node.tag}${attrs}>\n${renderNode(idx + 1, indent + '  ', tabStopRef)}\n${indent}</${node.tag}>`
+        );
       } else {
         const stop = `\${${tabStopRef.n}}`;
         tabStopRef.n++;
@@ -1304,7 +1496,9 @@ function expandSimpleEmmet(abbr: string): string | null {
   return renderNode(0, '', { n: 1 });
 }
 
-function collectCssVariables(files: Record<string, string>): Map<string, { value: string; file: string }> {
+function collectCssVariables(
+  files: Record<string, string>
+): Map<string, { value: string; file: string }> {
   const vars = new Map<string, { value: string; file: string }>();
   const re = /(--[a-zA-Z0-9_-]+)\s*:\s*([^;}\n]+)/g;
   for (const [file, content] of Object.entries(files || {})) {
@@ -1320,10 +1514,19 @@ function collectCssVariables(files: Record<string, string>): Map<string, { value
   return vars;
 }
 
-function collectSqlSchemaTables(files: Record<string, string>, currentContent = ''): Array<{ table: string; columns: Array<{ name: string; type: string }> }> {
+function collectSqlSchemaTables(
+  files: Record<string, string>,
+  currentContent = ''
+): Array<{ table: string; columns: Array<{ name: string; type: string }> }> {
   const tables = new Map<string, Array<{ name: string; type: string }>>();
-  const sources = [...Object.entries(files || {}).filter(([f]) => /\.sql$/i.test(f)).map(([, c]) => c), currentContent];
-  const createTableRe = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  const sources = [
+    ...Object.entries(files || {})
+      .filter(([f]) => /\.sql$/i.test(f))
+      .map(([, c]) => c),
+    currentContent
+  ];
+  const createTableRe =
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s*\(([\s\S]*?)\)\s*;/gi;
 
   for (const src of sources) {
     if (!src) continue;
@@ -1336,7 +1539,9 @@ function collectSqlSchemaTables(files: Record<string, string>, currentContent = 
       for (const rawLine of body.split(',')) {
         const trimmed = rawLine.trim();
         if (!trimmed || /^(?:PRIMARY|FOREIGN|UNIQUE|CHECK|CONSTRAINT)\b/i.test(trimmed)) continue;
-        const colMatch = trimmed.match(/^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/);
+        const colMatch = trimmed.match(
+          /^["`[]?([A-Za-z_][A-Za-z0-9_]*)["`\]]?\s+([A-Za-z0-9_()]+)/
+        );
         if (colMatch) {
           cols.push({ name: colMatch[1], type: colMatch[2].toUpperCase() });
         }
@@ -1349,24 +1554,84 @@ function collectSqlSchemaTables(files: Record<string, string>, currentContent = 
 }
 
 const SQL_KEYWORDS = [
-  'SELECT', 'FROM', 'WHERE', 'INSERT INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE FROM',
-  'CREATE TABLE', 'CREATE INDEX', 'DROP TABLE', 'ALTER TABLE', 'JOIN', 'LEFT JOIN',
-  'INNER JOIN', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT', 'OFFSET', 'DISTINCT',
-  'AS', 'ON', 'AND', 'OR', 'NOT', 'NULL', 'IS NULL', 'IS NOT NULL', 'PRIMARY KEY',
-  'FOREIGN KEY', 'REFERENCES', 'AUTOINCREMENT', 'DEFAULT', 'UNIQUE', 'BEGIN TRANSACTION', 'COMMIT'
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'INSERT INTO',
+  'VALUES',
+  'UPDATE',
+  'SET',
+  'DELETE FROM',
+  'CREATE TABLE',
+  'CREATE INDEX',
+  'DROP TABLE',
+  'ALTER TABLE',
+  'JOIN',
+  'LEFT JOIN',
+  'INNER JOIN',
+  'GROUP BY',
+  'ORDER BY',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'DISTINCT',
+  'AS',
+  'ON',
+  'AND',
+  'OR',
+  'NOT',
+  'NULL',
+  'IS NULL',
+  'IS NOT NULL',
+  'PRIMARY KEY',
+  'FOREIGN KEY',
+  'REFERENCES',
+  'AUTOINCREMENT',
+  'DEFAULT',
+  'UNIQUE',
+  'BEGIN TRANSACTION',
+  'COMMIT'
 ];
 
 const SQL_FUNCTIONS: Array<{ name: string; sig: string; doc: string }> = [
-  { name: 'COUNT', sig: 'COUNT(expr) -> INTEGER', doc: 'Returns the number of rows matching the query.' },
-  { name: 'SUM', sig: 'SUM(expr) -> NUMERIC', doc: 'Returns the sum of non-NULL values in a group.' },
+  {
+    name: 'COUNT',
+    sig: 'COUNT(expr) -> INTEGER',
+    doc: 'Returns the number of rows matching the query.'
+  },
+  {
+    name: 'SUM',
+    sig: 'SUM(expr) -> NUMERIC',
+    doc: 'Returns the sum of non-NULL values in a group.'
+  },
   { name: 'AVG', sig: 'AVG(expr) -> REAL', doc: 'Returns the average value of non-NULL values.' },
   { name: 'MIN', sig: 'MIN(expr) -> ANY', doc: 'Returns the minimum non-NULL value.' },
   { name: 'MAX', sig: 'MAX(expr) -> ANY', doc: 'Returns the maximum non-NULL value.' },
-  { name: 'COALESCE', sig: 'COALESCE(x, y, ...) -> ANY', doc: 'Returns the first non-NULL argument.' },
-  { name: 'LOWER', sig: 'LOWER(str) -> TEXT', doc: 'Converts ASCII string characters to lowercase.' },
-  { name: 'UPPER', sig: 'UPPER(str) -> TEXT', doc: 'Converts ASCII string characters to uppercase.' },
-  { name: 'ROUND', sig: 'ROUND(num, digits?) -> REAL', doc: 'Rounds a floating-point value to the specified precision.' },
-  { name: 'DATETIME', sig: "DATETIME('now', modifier...) -> TEXT", doc: 'Returns formatted ISO-8601 date and time.' }
+  {
+    name: 'COALESCE',
+    sig: 'COALESCE(x, y, ...) -> ANY',
+    doc: 'Returns the first non-NULL argument.'
+  },
+  {
+    name: 'LOWER',
+    sig: 'LOWER(str) -> TEXT',
+    doc: 'Converts ASCII string characters to lowercase.'
+  },
+  {
+    name: 'UPPER',
+    sig: 'UPPER(str) -> TEXT',
+    doc: 'Converts ASCII string characters to uppercase.'
+  },
+  {
+    name: 'ROUND',
+    sig: 'ROUND(num, digits?) -> REAL',
+    doc: 'Rounds a floating-point value to the specified precision.'
+  },
+  {
+    name: 'DATETIME',
+    sig: "DATETIME('now', modifier...) -> TEXT",
+    doc: 'Returns formatted ISO-8601 date and time.'
+  }
 ];
 
 /**
@@ -1398,10 +1663,16 @@ export function initializeMonacoIntelligence(
   try {
     const tsLang = monaco.languages?.typescript;
     if (tsLang?.typescriptDefaults?.addExtraLib) {
-      tsLang.typescriptDefaults.addExtraLib(NODE_AMBIENT_DTS, 'file:///node_modules/@types/node/index.d.ts');
+      tsLang.typescriptDefaults.addExtraLib(
+        NODE_AMBIENT_DTS,
+        'file:///node_modules/@types/node/index.d.ts'
+      );
     }
     if (tsLang?.javascriptDefaults?.addExtraLib) {
-      tsLang.javascriptDefaults.addExtraLib(NODE_AMBIENT_DTS, 'file:///node_modules/@types/node/index.d.ts');
+      tsLang.javascriptDefaults.addExtraLib(
+        NODE_AMBIENT_DTS,
+        'file:///node_modules/@types/node/index.d.ts'
+      );
     }
   } catch (_err) {
     void _err;
@@ -1431,7 +1702,10 @@ export function initializeMonacoIntelligence(
   monaco.languages.registerCompletionItemProvider('html', {
     triggerCharacters: ['!', '.', '#', '*', '>'],
     provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
-      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1);
+      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
+        0,
+        position.column - 1
+      );
       const abbrMatch = linePrefix.match(/(?:^|\s)(!|html:5|[a-zA-Z.#][a-zA-Z0-9.#*>-]*)$/);
       if (!abbrMatch) return { suggestions: [] };
       const abbr = abbrMatch[1];
@@ -1439,20 +1713,24 @@ export function initializeMonacoIntelligence(
       if (!expanded) return { suggestions: [] };
       const startCol = position.column - abbr.length;
       return {
-        suggestions: [{
-          label: `${abbr} (Emmet)`,
-          kind: CIK.Snippet ?? 27,
-          detail: 'Emmet Abbreviation',
-          documentation: { value: '```html\n' + expanded.replace(/\$\{\d+:?([^}]*)\}|\$0/g, '$1') + '\n```' },
-          insertText: expanded,
-          insertTextRules: CITR.InsertAsSnippet ?? 4,
-          range: {
-            startLineNumber: position.lineNumber,
-            startColumn: startCol,
-            endLineNumber: position.lineNumber,
-            endColumn: position.column
+        suggestions: [
+          {
+            label: `${abbr} (Emmet)`,
+            kind: CIK.Snippet ?? 27,
+            detail: 'Emmet Abbreviation',
+            documentation: {
+              value: '```html\n' + expanded.replace(/\$\{\d+:?([^}]*)\}|\$0/g, '$1') + '\n```'
+            },
+            insertText: expanded,
+            insertTextRules: CITR.InsertAsSnippet ?? 4,
+            range: {
+              startLineNumber: position.lineNumber,
+              startColumn: startCol,
+              endLineNumber: position.lineNumber,
+              endColumn: position.column
+            }
           }
-        }]
+        ]
       };
     }
   });
@@ -1462,7 +1740,10 @@ export function initializeMonacoIntelligence(
     monaco.languages.registerCompletionItemProvider(cssLang, {
       triggerCharacters: ['-'],
       provideCompletionItems(model: MonacoTextModelLike, position: MonacoPositionLike) {
-        const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1);
+        const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
+          0,
+          position.column - 1
+        );
         if (!/(?:var\(\s*|--)[a-zA-Z0-9_-]*$/.test(linePrefix)) return { suggestions: [] };
         const vars = collectCssVariables(getCurrentFiles());
         const word = model.getWordUntilPosition(position);
@@ -1499,7 +1780,12 @@ export function initializeMonacoIntelligence(
               if (!info) return null;
               const hoverRange = monaco.Range
                 ? new monaco.Range(position.lineNumber, start, position.lineNumber, end)
-                : { startLineNumber: position.lineNumber, startColumn: start, endLineNumber: position.lineNumber, endColumn: end };
+                : {
+                    startLineNumber: position.lineNumber,
+                    startColumn: start,
+                    endLineNumber: position.lineNumber,
+                    endColumn: end
+                  };
               return {
                 range: hoverRange,
                 contents: [
@@ -1527,7 +1813,10 @@ export function initializeMonacoIntelligence(
         endColumn: word.endColumn
       };
       const tables = collectSqlSchemaTables(getCurrentFiles(), model.getValue?.() || '');
-      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1);
+      const linePrefix = String(model.getLineContent(position.lineNumber) || '').slice(
+        0,
+        position.column - 1
+      );
       const dotMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*$/);
 
       if (dotMatch) {
@@ -1597,8 +1886,18 @@ export function initializeMonacoIntelligence(
         const fn = SQL_FUNCTIONS.find((f) => f.name === upper);
         if (fn) {
           const fnRange = monaco.Range
-            ? new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
-            : { startLineNumber: position.lineNumber, startColumn: word.startColumn, endLineNumber: position.lineNumber, endColumn: word.endColumn };
+            ? new monaco.Range(
+                position.lineNumber,
+                word.startColumn,
+                position.lineNumber,
+                word.endColumn
+              )
+            : {
+                startLineNumber: position.lineNumber,
+                startColumn: word.startColumn,
+                endLineNumber: position.lineNumber,
+                endColumn: word.endColumn
+              };
           return {
             range: fnRange,
             contents: [{ value: `\`\`\`sql\n${fn.sig}\n\`\`\`` }, { value: fn.doc }]
@@ -1609,8 +1908,18 @@ export function initializeMonacoIntelligence(
         if (table) {
           const cols = table.columns.map((c) => `  ${c.name} ${c.type}`).join(',\n');
           const tblRange = monaco.Range
-            ? new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
-            : { startLineNumber: position.lineNumber, startColumn: word.startColumn, endLineNumber: position.lineNumber, endColumn: word.endColumn };
+            ? new monaco.Range(
+                position.lineNumber,
+                word.startColumn,
+                position.lineNumber,
+                word.endColumn
+              )
+            : {
+                startLineNumber: position.lineNumber,
+                startColumn: word.startColumn,
+                endLineNumber: position.lineNumber,
+                endColumn: word.endColumn
+              };
           return {
             range: tblRange,
             contents: [{ value: `\`\`\`sql\nTABLE ${table.table} (\n${cols}\n)\n\`\`\`` }]
@@ -1656,20 +1965,26 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const indent = (line.match(/^(\s*)/)?.[1] || '').length;
-      if (activeClass && line.trim() && !line.trim().startsWith('#') && indent <= activeClass.indent) {
+      if (
+        activeClass &&
+        line.trim() &&
+        !line.trim().startsWith('#') &&
+        indent <= activeClass.indent
+      ) {
         symbols[activeClass.idx].endLine = Math.max(symbols[activeClass.idx].line, i);
         activeClass = null;
       }
       const clsMatch = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)/);
       if (clsMatch) {
-        const idx = symbols.push({
-          name: clsMatch[1],
-          kind: 'class',
-          file: filePath,
-          line: i + 1,
-          endLine: lines.length,
-          column: line.indexOf(clsMatch[1]) + 1
-        }) - 1;
+        const idx =
+          symbols.push({
+            name: clsMatch[1],
+            kind: 'class',
+            file: filePath,
+            line: i + 1,
+            endLine: lines.length,
+            column: line.indexOf(clsMatch[1]) + 1
+          }) - 1;
         activeClass = { name: clsMatch[1], indent, idx };
         continue;
       }
@@ -1707,7 +2022,9 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
         });
         continue;
       }
-      const fnMatch = line.match(/^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|virtual\s+|constexpr\s+)*[A-Za-z_][A-Za-z0-9_:<>,&\s*]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?\{?/);
+      const fnMatch = line.match(
+        /^\s*(?:template\s*<[^>]+>\s*)?(?:inline\s+|static\s+|virtual\s+|constexpr\s+)*[A-Za-z_][A-Za-z0-9_:<>,&\s*]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?\{?/
+      );
       if (fnMatch && !/^(?:if|for|while|switch|catch|return)$/.test(fnMatch[1])) {
         symbols.push({
           name: fnMatch[1],
@@ -1725,7 +2042,9 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
 
   if (lang === 'sql') {
     for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(TABLE|VIEW|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)/i);
+      const m = lines[i].match(
+        /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(TABLE|VIEW|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?([A-Za-z_][A-Za-z0-9_]*)/i
+      );
       if (m) {
         symbols.push({
           name: m[2],
@@ -1782,22 +2101,27 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
     const line = lines[i];
     const trimmed = line.trim();
     if (!trimmed.startsWith('//') && !trimmed.startsWith('*')) {
-      const classMatch = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(class|interface|enum|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      const classMatch = line.match(
+        /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(class|interface|enum|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/
+      );
       if (classMatch) {
         const kind = classMatch[1] as SymbolKindName;
-        const idx = symbols.push({
-          name: classMatch[2],
-          kind,
-          file: filePath,
-          line: i + 1,
-          endLine: i + 1,
-          column: line.indexOf(classMatch[2]) + 1
-        }) - 1;
+        const idx =
+          symbols.push({
+            name: classMatch[2],
+            kind,
+            file: filePath,
+            line: i + 1,
+            endLine: i + 1,
+            column: line.indexOf(classMatch[2]) + 1
+          }) - 1;
         if (kind === 'class' || kind === 'interface' || kind === 'enum') {
           activeContainer = { name: classMatch[2], braceDepth, idx };
         }
       } else {
-        const fnMatch = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)/);
+        const fnMatch = line.match(
+          /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)/
+        );
         if (fnMatch) {
           symbols.push({
             name: fnMatch[1],
@@ -1809,7 +2133,9 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
             column: line.indexOf(fnMatch[1]) + 1
           });
         } else {
-          const arrowMatch = line.match(/^\s*(?:export\s+)?(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z_$][A-Za-z0-9_$]*))\s*=>/);
+          const arrowMatch = line.match(
+            /^\s*(?:export\s+)?(const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(([^)]*)\)|([A-Za-z_$][A-Za-z0-9_$]*))\s*=>/
+          );
           if (arrowMatch) {
             symbols.push({
               name: arrowMatch[2],
@@ -1821,7 +2147,9 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
               column: line.indexOf(arrowMatch[2]) + 1
             });
           } else if (activeContainer && braceDepth === activeContainer.braceDepth + 1) {
-            const methodMatch = line.match(/^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+|get\s+|set\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?::[^{;]+)?\{/);
+            const methodMatch = line.match(
+              /^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+|get\s+|set\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?::[^{;]+)?\{/
+            );
             if (methodMatch && !/^(?:if|for|while|switch|catch)$/.test(methodMatch[1])) {
               symbols.push({
                 name: methodMatch[1],
@@ -1835,7 +2163,9 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
               });
             }
           } else if (braceDepth === 0) {
-            const constMatch = line.match(/^\s*(?:export\s+)?(const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*([^=;]+))?\s*=/);
+            const constMatch = line.match(
+              /^\s*(?:export\s+)?(const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*([^=;]+))?\s*=/
+            );
             if (constMatch) {
               symbols.push({
                 name: constMatch[2],
@@ -1874,7 +2204,10 @@ export function extractDocumentSymbols(filePath: string, content: string): CodeL
   return symbols;
 }
 
-export function findEnclosingSymbolAtLine(symbols: CodeLabSymbolItem[], lineNumber: number): CodeLabSymbolItem | null {
+export function findEnclosingSymbolAtLine(
+  symbols: CodeLabSymbolItem[],
+  lineNumber: number
+): CodeLabSymbolItem | null {
   let best: CodeLabSymbolItem | null = null;
   for (const sym of symbols) {
     if (lineNumber >= sym.line && lineNumber <= sym.endLine) {
