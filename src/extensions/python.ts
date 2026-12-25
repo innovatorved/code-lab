@@ -1065,17 +1065,19 @@ export class PythonToolchainManager {
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = PythonExtensionOptionsSchema.parse(options);
-    this.options = (options as any).headlessMock !== undefined
-      ? { ...parsed, headlessMock: (options as any).headlessMock }
-      : parsed;
+    this.options = {
+      ...parsed,
+      ...(typeof options.onProgress === 'function' ? { onProgress: options.onProgress } : {}),
+      ...((options as any).headlessMock !== undefined ? { headlessMock: (options as any).headlessMock } : {})
+    };
   }
 
   public isLoaded(): boolean {
     return this.pyodide !== null;
   }
 
-  public async preload(): Promise<any> {
-    return this.ensureLoaded();
+  public async preload(signal?: AbortSignal): Promise<any> {
+    return this.ensureLoaded(signal);
   }
 
   private _emitProgress(evt: PythonToolchainProgress) {
@@ -1092,9 +1094,39 @@ export class PythonToolchainManager {
 
   private static _scriptPromises = new Map<string, Promise<void>>();
 
-  public async ensureLoaded(): Promise<any> {
+  private _createAbortError(message = 'Python toolchain download cancelled'): Error {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    return err;
+  }
+
+  private _isAbortError(err: any, signal?: AbortSignal): boolean {
+    if (signal && signal.aborted) return true;
+    return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+  }
+
+  public async ensureLoaded(signal?: AbortSignal): Promise<any> {
     if (this.pyodide) return this.pyodide;
-    if (this._loadingPromise) return this._loadingPromise;
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+    if (this._loadingPromise) {
+      if (!signal) return this._loadingPromise;
+      return new Promise<any>((resolve, reject) => {
+        const onAbort = () => reject(this._createAbortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+        this._loadingPromise!.then(
+          (val) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(val);
+          },
+          (err) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          }
+        );
+      });
+    }
 
     this._loadingPromise = (async () => {
       try {
@@ -1122,8 +1154,32 @@ export class PythonToolchainManager {
                 const script = document.createElement('script');
                 script.src = scriptUrl;
                 script.setAttribute('data-codelab-pyodide', scriptUrl);
-                script.onload = () => resolve();
+                const cleanup = () => {
+                  if (signal) signal.removeEventListener('abort', onAbort);
+                };
+                const onAbort = () => {
+                  cleanup();
+                  PythonToolchainManager._scriptPromises.delete(scriptUrl);
+                  try {
+                    if (script.parentNode) script.parentNode.removeChild(script);
+                  } catch (rmErr) {
+                    void rmErr;
+                  }
+                  reject(this._createAbortError());
+                };
+                if (signal) {
+                  if (signal.aborted) {
+                    onAbort();
+                    return;
+                  }
+                  signal.addEventListener('abort', onAbort, { once: true });
+                }
+                script.onload = () => {
+                  cleanup();
+                  resolve();
+                };
                 script.onerror = () => {
+                  cleanup();
                   PythonToolchainManager._scriptPromises.delete(scriptUrl);
                   reject(new Error(`Failed to load pyodide.js from ${scriptUrl}`));
                 };
@@ -1131,7 +1187,32 @@ export class PythonToolchainManager {
               });
               PythonToolchainManager._scriptPromises.set(scriptUrl, scriptPromise);
             }
-            await scriptPromise;
+            if (signal) {
+              await new Promise<void>((resolve, reject) => {
+                if (signal.aborted) {
+                  reject(this._createAbortError());
+                  return;
+                }
+                const onAbort = () => reject(this._createAbortError());
+                signal.addEventListener('abort', onAbort, { once: true });
+                scriptPromise!.then(
+                  () => {
+                    signal.removeEventListener('abort', onAbort);
+                    resolve();
+                  },
+                  (err) => {
+                    signal.removeEventListener('abort', onAbort);
+                    reject(err);
+                  }
+                );
+              });
+            } else {
+              await scriptPromise;
+            }
+          }
+
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
           }
 
           this._emitProgress({
@@ -1141,9 +1222,38 @@ export class PythonToolchainManager {
           });
 
           const loadPyodideFn = (window as any).loadPyodide;
-          this.pyodide = await loadPyodideFn({
-            indexURL: cdn
-          });
+          const loadPromise = Promise.resolve(loadPyodideFn({ indexURL: cdn }));
+          let loadedPyodide: any;
+          if (signal) {
+            loadedPyodide = await new Promise<any>((resolve, reject) => {
+              if (signal.aborted) {
+                loadPromise.catch((lateErr) => { void lateErr; });
+                reject(this._createAbortError());
+                return;
+              }
+              const onAbort = () => {
+                loadPromise.catch((lateErr) => { void lateErr; });
+                reject(this._createAbortError());
+              };
+              signal.addEventListener('abort', onAbort, { once: true });
+              loadPromise.then(
+                (py) => {
+                  signal.removeEventListener('abort', onAbort);
+                  resolve(py);
+                },
+                (err) => {
+                  signal.removeEventListener('abort', onAbort);
+                  reject(err);
+                }
+              );
+            });
+          } else {
+            loadedPyodide = await loadPromise;
+          }
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          this.pyodide = loadedPyodide;
         } else {
           // Node / Bun headless mock toolchain for hermetic offline test runs (binary-safe)
           const dirs = new Set<string>(['/', '/workspace', '/usr', '/usr/lib', '/usr/lib/python']);
@@ -1239,8 +1349,15 @@ export class PythonToolchainManager {
         });
 
         return this.pyodide;
-      } catch (err) {
+      } catch (err: any) {
         this._loadingPromise = null;
+        if (!this._isAbortError(err, signal)) {
+          this._emitProgress({
+            stage: 'error',
+            percent: 0,
+            message: `Python 3.12 WebAssembly toolchain failed to load (${err?.message || String(err)}). Run again to retry.`
+          });
+        }
         throw err;
       }
     })();
@@ -1273,6 +1390,7 @@ export class PythonToolchainManager {
     vfs?: any;
     stdin?: string;
     testFilter?: string | string[];
+    signal?: AbortSignal;
     onStdout?: (msg: string) => void;
     onStderr?: (msg: string) => void;
   }): Promise<PythonCompileResult> {
@@ -1316,7 +1434,33 @@ export class PythonToolchainManager {
       if (req.onStderr) req.onStderr(msg);
     };
 
-    const pyodide = await this.ensureLoaded();
+    let pyodide: any;
+    try {
+      pyodide = await this.ensureLoaded(req.signal);
+    } catch (err: any) {
+      if (this._isAbortError(err, req.signal)) {
+        return {
+          ok: false,
+          exitCode: 130,
+          stdout: stdoutAcc,
+          stderr: stderrAcc,
+          peakMemoryBytes: 0,
+          durationMs: performance.now() - start,
+          testResults
+        };
+      }
+      const errMsg = err && err.message ? err.message : String(err);
+      handleErr(`Python 3.12 toolchain failed to load: ${errMsg}\n`);
+      return {
+        ok: false,
+        exitCode: 1,
+        stdout: stdoutAcc,
+        stderr: stderrAcc,
+        peakMemoryBytes: 0,
+        durationMs: performance.now() - start,
+        testResults
+      };
+    }
 
     // 1. Sync VFS files into Pyodide FS (binary-safe + prune files deleted in VFS)
     const vfsSnapshotFiles = new Set<string>();
@@ -1643,7 +1787,26 @@ export function registerPythonCompilerOnRuntime(toolchain: PythonToolchainManage
 }
 
 function installPythonExtension(workbench: any, options: ExtendedPythonExtensionOptions = {}) {
-  const toolchain = new PythonToolchainManager(options);
+  const userOnProgress = options.onProgress;
+  const effectiveOptions: ExtendedPythonExtensionOptions = workbench
+    ? {
+        ...options,
+        onProgress: (progress: PythonToolchainProgress) => {
+          if (typeof workbench._handleToolchainProgress === 'function') {
+            workbench._handleToolchainProgress('Python 3.12', progress);
+          } else if (typeof workbench._setRuntimeStatus === 'function') {
+            const pct = typeof progress.percent === 'number' ? ` ${Math.round(progress.percent)}%` : '';
+            const state = progress.stage === 'error' ? 'error' : progress.stage === 'ready' ? 'ready' : 'fetching';
+            workbench._setRuntimeStatus(state, progress.message || `Python 3.12: ${progress.stage}${pct}`);
+          }
+          if (typeof userOnProgress === 'function') {
+            userOnProgress(progress);
+          }
+        }
+      }
+    : options;
+
+  const toolchain = new PythonToolchainManager(effectiveOptions);
   const compilerFn = registerPythonCompilerOnRuntime(toolchain);
 
   if (!workbench) return toolchain;

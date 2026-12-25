@@ -553,6 +553,110 @@ const DISTRO = '/linux/alpine.erofs';
     wb.destroy();
   });
 
+  await test('transient Linux boot failure clears _bootPromise and recovers via resetLinuxMachine() without jargon', async () => {
+    let shouldFail = true;
+    const { sdk: baseSdk } = createFakeSdk();
+    const flakySdk = {
+      async checkSupport() {
+        return { ok: true };
+      },
+      async createKernel(opts) {
+        if (shouldFail) throw new Error('transient network timeout');
+        return baseSdk.createKernel(opts);
+      }
+    };
+
+    const attrs = new Map();
+    const linuxBtn = {
+      style: { display: 'none' },
+      textContent: '',
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || ''; }
+    };
+    const statusTextEl = { textContent: '' };
+    const container = {
+      ...makeContainer(),
+      querySelector(sel) {
+        if (sel === '#cl-status-linux') return linuxBtn;
+        if (sel === '#cl-status-text') return statusTextEl;
+        return null;
+      }
+    };
+
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'linux-recovery-test',
+      files: { 'run.sh': 'echo ok\n' }
+    });
+    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk: flakySdk, autoBoot: false }));
+
+    // 1. Initial boot fails transiently
+    assert.equal(await wb.linux.boot(), false);
+    assert.equal(wb.linux.status, 'error');
+    assert.match(wb.linux.lastError, /transient network timeout/);
+    wb._updateLinuxStatusItem();
+    assert.ok(!/JSPI|unkernel/i.test(wb.linux.label), `label must not contain jargon: ${wb.linux.label}`);
+    assert.ok(!/JSPI|unkernel/i.test(attrs.get('title') || ''), `tooltip must not contain jargon: ${attrs.get('title')}`);
+
+    // 2. Retry while still failing surfaces actionable error
+    assert.equal(await wb.resetLinuxMachine(), false);
+    assert.match(statusTextEl.textContent, /transient network timeout/);
+    assert.match(statusTextEl.textContent, /retry/i);
+
+    // 3. Network recovers; one-click resetLinuxMachine() boots cleanly to ready
+    shouldFail = false;
+    assert.equal(await wb.resetLinuxMachine(), true);
+    assert.equal(wb.linux.status, 'ready');
+    assert.equal(wb.linux.isReady, true);
+    assert.equal(await wb.linux.ready, true);
+    wb._updateLinuxStatusItem();
+    assert.ok(!/JSPI|unkernel/i.test(wb.linux.label), `ready label must not contain jargon: ${wb.linux.label}`);
+    assert.ok(!/JSPI|unkernel/i.test(attrs.get('title') || ''), `ready tooltip must not contain jargon: ${attrs.get('title')}`);
+
+    wb.destroy();
+  });
+
+  await test('unsupported browser stays cached on repeated boot/reset and exposes plain-language label/tooltip', async () => {
+    let supportChecks = 0;
+    const unsupportedSdk = {
+      async checkSupport() {
+        supportChecks++;
+        return { ok: false, problems: ['WebAssembly JSPI is not available'] };
+      },
+      async createKernel() {
+        throw new Error('should not create kernel when unsupported');
+      }
+    };
+    const attrs = new Map();
+    const linuxBtn = {
+      style: { display: 'none' },
+      textContent: '',
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || ''; }
+    };
+    const container = {
+      ...makeContainer(),
+      querySelector(sel) {
+        if (sel === '#cl-status-linux') return linuxBtn;
+        return null;
+      }
+    };
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'linux-unsupported-jargon-test',
+      files: { 'run.sh': 'echo ok\n' }
+    });
+    wb.use(linuxMod.linuxExtension({ distroUrl: DISTRO, sdk: unsupportedSdk, autoBoot: false }));
+
+    assert.equal(await wb.linux.boot(), false);
+    assert.equal(await wb.linux.boot(), false);
+    assert.equal(await wb.resetLinuxMachine(), false);
+    assert.equal(supportChecks, 1, 'unsupported browser check must remain cached');
+    wb._updateLinuxStatusItem();
+    assert.match(wb.linux.label, /Simulated shell/);
+    assert.ok(!/JSPI|unkernel/i.test(wb.linux.label), `unsupported label must not contain jargon: ${wb.linux.label}`);
+    assert.ok(!/JSPI|unkernel/i.test(attrs.get('title') || ''), `unsupported tooltip must not contain jargon: ${attrs.get('title')}`);
+    wb.destroy();
+  });
+
   console.log('\n--- Suite 4: XtermTerminalEngine raw mode ---');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codelab-xterm-'));

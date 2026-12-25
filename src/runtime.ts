@@ -8944,6 +8944,7 @@ function __initVirtualRuntime(rootScope) {
             env: Object.assign({}, sandboxProcess.env, options.env || {}),
             stdin: options.stdin || '',
             testFilter,
+            signal: options.signal,
             onStdout: emitStdout,
             onStderr: emitStderr
           });
@@ -8982,6 +8983,7 @@ function __initVirtualRuntime(rootScope) {
             stdin: options.stdin || '',
             onRequestStdin: options.onRequestStdin,
             testFilter,
+            signal: options.signal,
             onStdout: emitStdout,
             onStderr: emitStderr
           });

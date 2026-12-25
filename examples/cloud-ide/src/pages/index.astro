@@ -772,10 +772,24 @@
         }
         if (!ideInstance && window.CodeLab) {
           const bundledExts = window.CodeLab.extensions || {};
+          const forwardToolchainProgress = (runtimeName) => (progress) => {
+            if (!ideInstance || !progress) return;
+            if (typeof ideInstance._handleToolchainProgress === 'function') {
+              ideInstance._handleToolchainProgress(runtimeName, progress);
+            } else if (typeof ideInstance._setRuntimeStatus === 'function') {
+              const pct = typeof progress.percent === 'number' ? ` ${Math.round(progress.percent)}%` : '';
+              const state = progress.stage === 'error' ? 'error' : progress.stage === 'ready' ? 'ready' : 'fetching';
+              ideInstance._setRuntimeStatus(state, progress.message || `${runtimeName}: ${progress.stage || 'loading'}${pct}`);
+            }
+          };
           const defaultExtensions = [
             bundledExts.typescript,
-            bundledExts.python,
-            bundledExts.cpp
+            typeof bundledExts.python === 'function'
+              ? bundledExts.python({ onProgress: forwardToolchainProgress('Python 3.12') })
+              : bundledExts.python,
+            typeof bundledExts.cpp === 'function'
+              ? bundledExts.cpp({ onProgress: forwardToolchainProgress('C++20') })
+              : bundledExts.cpp
           ].filter(Boolean);
           const isBlank = Boolean(options.blank || targetLabId.startsWith('workspace-') || targetLabId.startsWith('blank-'));
           const defaultWelcomeTemplates = [

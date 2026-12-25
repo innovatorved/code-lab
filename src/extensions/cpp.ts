@@ -550,6 +550,7 @@ export interface CppCompileRequest {
   optLevel?: '-O0' | '-O1' | '-O2' | '-O3';
   extraFlags?: string[];
   vfs: any;
+  signal?: AbortSignal;
   onStdout?: (text: string) => void;
   onStderr?: (text: string) => void;
 }
@@ -752,13 +753,32 @@ export class CppToolchainManager {
     }
   }
 
+  private _createAbortError(message = 'C++20 toolchain download cancelled'): Error {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    return err;
+  }
+
+  private _isAbortError(err: any, signal?: AbortSignal): boolean {
+    if (signal && signal.aborted) return true;
+    return Boolean(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+  }
+
   private async _fetchAssetWithProgress(
     url: string,
     cacheKey: string,
-    label: string
+    label: string,
+    signal?: AbortSignal
   ): Promise<Uint8Array> {
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+
     if (this.options.cacheInIndexedDB !== false) {
       const cached = await getCachedAsset(cacheKey);
+      if (signal && signal.aborted) {
+        throw this._createAbortError();
+      }
       if (cached) {
         this._emitProgress({
           stage: 'caching',
@@ -775,7 +795,10 @@ export class CppToolchainManager {
       throw new Error(`Cannot download ${label}: global fetch is unavailable.`);
     }
 
-    const res = await fetch(url);
+    const res = await fetch(url, signal ? { signal } : undefined);
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
     if (!res.ok) {
       throw new Error(`Failed to download ${label} from ${url} (HTTP ${res.status})`);
     }
@@ -787,21 +810,59 @@ export class CppToolchainManager {
       const reader = res.body.getReader();
       const chunks: Uint8Array[] = [];
       let loadedBytes = 0;
+      let lastEmitAt = 0;
+      const THROTTLE_MS = 100;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          loadedBytes += value.byteLength;
-          const percent = Math.min(99, Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100));
+      const onAbort = () => {
+        try {
+          void reader.cancel();
+        } catch (cancelErr) {
+          void cancelErr;
+        }
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      try {
+        while (true) {
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          const { done, value } = await reader.read();
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            loadedBytes += value.byteLength;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
+              lastEmitAt = now;
+              const percent = Math.min(99, Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100));
+              this._emitProgress({
+                stage: 'downloading',
+                loadedBytes,
+                totalBytes: Math.max(totalBytes, loadedBytes),
+                percent,
+                message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+              });
+            }
+          }
+        }
+        if (loadedBytes > 0) {
           this._emitProgress({
             stage: 'downloading',
             loadedBytes,
             totalBytes: Math.max(totalBytes, loadedBytes),
-            percent,
-            message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+            percent: 100,
+            message: `Downloaded ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
           });
+        }
+      } finally {
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
         }
       }
 
@@ -813,6 +874,9 @@ export class CppToolchainManager {
       }
     } else {
       const buf = await res.arrayBuffer();
+      if (signal && signal.aborted) {
+        throw this._createAbortError();
+      }
       data = new Uint8Array(buf);
     }
 
@@ -823,12 +887,29 @@ export class CppToolchainManager {
     return data;
   }
 
-  async ensureLoaded(): Promise<void> {
+  async ensureLoaded(signal?: AbortSignal): Promise<void> {
     if (this.clangWasm && this.lldWasm && this.sysrootTar) {
       return;
     }
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
     if (this._loadingPromise) {
-      return this._loadingPromise;
+      if (!signal) return this._loadingPromise;
+      return new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(this._createAbortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+        this._loadingPromise!.then(
+          () => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+          },
+          (err) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          }
+        );
+      });
     }
 
     this._loadingPromise = (async () => {
@@ -842,21 +923,24 @@ export class CppToolchainManager {
           this.sysrootTar = await this._fetchAssetWithProgress(
             sysrootUrl,
             `sysroot:${sysrootUrl}`,
-            'WASI C++20 Sysroot (libc + libc++)'
+            'WASI C++20 Sysroot (libc + libc++)',
+            signal
           );
         }
         if (!this.clangWasm) {
           this.clangWasm = await this._fetchAssetWithProgress(
             clangUrl,
             `clang:${clangUrl}`,
-            'Clang C++20 WebAssembly Compiler (clang.wasm)'
+            'Clang C++20 WebAssembly Compiler (clang.wasm)',
+            signal
           );
         }
         if (!this.lldWasm) {
           this.lldWasm = await this._fetchAssetWithProgress(
             lldUrl,
             `lld:${lldUrl}`,
-            'LLD WebAssembly Linker (lld.wasm)'
+            'LLD WebAssembly Linker (lld.wasm)',
+            signal
           );
         }
 
@@ -876,6 +960,9 @@ export class CppToolchainManager {
           message: 'C++20 WebAssembly Toolchain Ready'
         });
       } catch (err: any) {
+        if (this._isAbortError(err, signal)) {
+          throw err;
+        }
         this.nativeToolchainUnavailable = true;
         this.loadError = err;
         this._emitProgress({
@@ -883,7 +970,7 @@ export class CppToolchainManager {
           loadedBytes: 0,
           totalBytes: 0,
           percent: 0,
-          message: `Remote C++20 WASI assets unavailable (${err.message}). Using virtual C++ executor.`
+          message: `C++20 WebAssembly toolchain failed to load (${err?.message || String(err)}). Run again to retry.`
         });
       } finally {
         this._loadingPromise = null;
@@ -940,10 +1027,38 @@ export class CppToolchainManager {
       });
     }
 
-    await this.ensureLoaded();
+    try {
+      await this.ensureLoaded(req.signal);
+    } catch (err: any) {
+      if (this._isAbortError(err, req.signal)) {
+        return {
+          ok: false,
+          exitCode: 130,
+          wasmBinary: null,
+          outputPath,
+          stdout: '',
+          stderr: ''
+        };
+      }
+      this.nativeToolchainUnavailable = true;
+      this.loadError = err;
+    }
 
-    if (this.nativeToolchainUnavailable || !this.clangWasm || !this.lldWasm) {
-      return this._compileVirtualFallback(req, sourceFiles, outputPath);
+    if (this.nativeToolchainUnavailable || !this.clangWasm || !this.lldWasm || !this.sysrootTar) {
+      const reason =
+        this.loadError && this.loadError.message
+          ? this.loadError.message
+          : 'Failed to load C++20 WebAssembly compiler assets (clang.wasm, lld.wasm, sysroot.tar)';
+      const msg = `clang++: error: C++20 WebAssembly toolchain failed to load (${reason}).\nCheck your network connection and run again to retry.\n`;
+      if (req.onStderr) req.onStderr(msg);
+      return {
+        ok: false,
+        exitCode: 1,
+        wasmBinary: null,
+        outputPath,
+        stdout: '',
+        stderr: msg
+      };
     }
 
     this.prepareVfs(vfs);
@@ -1294,6 +1409,7 @@ export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager) {
       optLevel: req.optLevel,
       extraFlags: req.extraFlags,
       vfs: req.vfs,
+      signal: req.signal,
       onStdout: req.onStdout,
       onStderr: req.onStderr
     });
@@ -2226,7 +2342,26 @@ export function applyClangStderrDiagnostics(
  * - Monaco IntelliSense, hovers, debounced C++20 static linter, and Clang compiler squiggles
  */
 export function installCppExtension(workbench: any, options: ExtendedCppExtensionOptions = {}) {
-  const toolchain = new CppToolchainManager(options);
+  const userOnProgress = options.onProgress;
+  const effectiveOptions: ExtendedCppExtensionOptions = workbench
+    ? {
+        ...options,
+        onProgress: (progress: CppToolchainProgress) => {
+          if (typeof workbench._handleToolchainProgress === 'function') {
+            workbench._handleToolchainProgress('C++20', progress);
+          } else if (typeof workbench._setRuntimeStatus === 'function') {
+            const pct = typeof progress.percent === 'number' ? ` ${Math.round(progress.percent)}%` : '';
+            const state = progress.stage === 'error' ? 'error' : progress.stage === 'ready' ? 'ready' : 'fetching';
+            workbench._setRuntimeStatus(state, progress.message || `C++20: ${progress.stage}${pct}`);
+          }
+          if (typeof userOnProgress === 'function') {
+            userOnProgress(progress);
+          }
+        }
+      }
+    : options;
+
+  const toolchain = new CppToolchainManager(effectiveOptions);
   const compilerFn = registerCppCompilerOnRuntime(toolchain);
 
   if (!workbench) return toolchain;

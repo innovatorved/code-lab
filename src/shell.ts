@@ -7599,6 +7599,7 @@
         optLevel,
         extraFlags,
         vfs: ctx.vfs,
+        signal: ctx.signal,
         onStdout: (t) => {
           outText += t;
           if (ctx.onStdout) ctx.onStdout(t);
