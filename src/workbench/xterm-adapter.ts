@@ -99,6 +99,8 @@ export interface XtermAdapterOptions {
   onOpenUrl?: (url: string) => boolean | void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
+  /** Enable xterm.js screen reader accessibility tree (defaults to true). */
+  screenReaderMode?: boolean;
 }
 
 const VALID_LOG_TYPES = new Set([
@@ -804,6 +806,7 @@ export class XtermTerminalEngine {
         convertEol: this.mode !== 'raw',
         scrollback: this.maxScrollback,
         allowProposedApi: true,
+        screenReaderMode: this.options.screenReaderMode !== false,
         theme: getXtermTheme(this._themeMode)
       });
 
