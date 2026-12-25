@@ -762,6 +762,380 @@ async function runTestSuite() {
   });
 
   // ───────────────────────────────────────────────────────────────────────────
+  // Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete
+  // ───────────────────────────────────────────────────────────────────────────
+  console.log('\n=== Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete ===');
+
+  function createInstrumentedDom({ withFragment = true } = {}) {
+    const stats = {
+      querySelectorCalls: 0,
+      scrollHeightReads: 0,
+      innerHtmlWrites: 0,
+      innerHtmlBytes: 0,
+      createElementCalls: 0,
+      createFragmentCalls: 0,
+      logAppendChildCalls: 0,
+      logRemoveChildCalls: 0,
+      containerInnerHtmlWrites: 0
+    };
+
+    const makeEl = (tag = 'div') => {
+      let _innerHTML = '';
+      return {
+        tagName: tag.toUpperCase(),
+        className: '',
+        parentNode: null,
+        style: {},
+        attrs: {},
+        setAttribute(k, v) { this.attrs[k] = v; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        get innerHTML() { return _innerHTML; },
+        set innerHTML(val) {
+          const s = String(val);
+          stats.innerHtmlWrites++;
+          stats.innerHtmlBytes += s.length;
+          _innerHTML = s;
+        }
+      };
+    };
+
+    const logEl = {
+      children: [],
+      get firstChild() { return this.children[0] || null; },
+      appendChild(node) {
+        stats.logAppendChildCalls++;
+        if (node && node._isFragment) {
+          for (const child of node.children) {
+            child.parentNode = this;
+            this.children.push(child);
+          }
+          node.children = [];
+        } else if (node) {
+          node.parentNode = this;
+          this.children.push(node);
+        }
+        return node;
+      },
+      removeChild(node) {
+        stats.logRemoveChildCalls++;
+        const idx = this.children.indexOf(node);
+        if (idx !== -1) {
+          this.children.splice(idx, 1);
+          node.parentNode = null;
+        }
+        return node;
+      },
+      get innerHTML() { return this.children.map((c) => c.innerHTML).join(''); },
+      set innerHTML(val) {
+        if (val === '') {
+          for (const c of this.children) c.parentNode = null;
+          this.children.length = 0;
+        }
+      }
+    };
+
+    const surfaceEl = {
+      scrollTop: 0,
+      get scrollHeight() {
+        stats.scrollHeightReads++;
+        return logEl.children.length * 20;
+      },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    const activeLineEl = makeEl('div');
+    const inputEl = { value: '', focus() {}, addEventListener() {}, removeEventListener() {} };
+    let _containerHtml = '';
+    const container = {
+      get innerHTML() { return _containerHtml; },
+      set innerHTML(val) {
+        stats.containerInnerHtmlWrites++;
+        _containerHtml = String(val);
+      },
+      querySelector(sel) {
+        stats.querySelectorCalls++;
+        if (sel === '#cl-terminal-log') return logEl;
+        if (sel === '#cl-terminal-surface') return surfaceEl;
+        if (sel === '#cl-pty-active-line') return activeLineEl;
+        if (sel === '#cl-repl-input') return inputEl;
+        return null;
+      },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+
+    const mockDocument = {
+      createElement(tag) {
+        stats.createElementCalls++;
+        return makeEl(tag);
+      }
+    };
+    if (withFragment) {
+      mockDocument.createDocumentFragment = () => {
+        stats.createFragmentCalls++;
+        return {
+          _isFragment: true,
+          children: [],
+          appendChild(child) {
+            this.children.push(child);
+            return child;
+          }
+        };
+      };
+    }
+
+    return { container, logEl, surfaceEl, activeLineEl, inputEl, mockDocument, stats };
+  }
+
+  await test('[T7.1] Synchronous fallback flushes immediately without requestAnimationFrame and caches DOM refs', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: false });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container);
+      const queriesAfterMount = env.stats.querySelectorCalls;
+
+      engine.writeStreamChunk('Progress 10%\r');
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML, 'Progress 10%');
+
+      engine.writeStreamChunk('Progress 100%\n');
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML, 'Progress 100%\n');
+
+      engine.writeStreamChunk('Second line\n');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[1].innerHTML, 'Second line\n');
+
+      // Cursor up rewrites previous line using cached DOM element without re-querying container
+      engine.writeStreamChunk('\x1b[1ARewritten second line\n');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[1].innerHTML, 'Rewritten second line\n');
+
+      assert.equal(
+        env.stats.querySelectorCalls,
+        queriesAfterMount,
+        'Stream updates must reuse cached DOM refs instead of calling querySelector'
+      );
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.2] Coalesced single-frame rAF flush batches 500 single-line chunks and multi-line bursts', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    let nextRafId = 1;
+    const rafQueue = new Map();
+    const cancelledIds = [];
+
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = (cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      cancelledIds.push(id);
+      rafQueue.delete(id);
+    };
+
+    const flushFrame = () => {
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, cb] of entries) cb();
+    };
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container);
+      const queriesAfterMount = env.stats.querySelectorCalls;
+      env.stats.scrollHeightReads = 0;
+      env.stats.innerHtmlWrites = 0;
+      env.stats.innerHtmlBytes = 0;
+      env.stats.createFragmentCalls = 0;
+      env.stats.logAppendChildCalls = 0;
+
+      // 500 single-line chunks in one frame
+      for (let i = 0; i < 500; i++) {
+        engine.writeStreamChunk('x');
+      }
+
+      // Logical state is updated immediately, DOM flush is coalesced into 1 rAF
+      assert.equal(engine.logs.length, 1);
+      assert.equal(engine.logs[0].text.length, 500);
+      assert.equal(rafQueue.size, 1, 'Expected exactly 1 scheduled requestAnimationFrame');
+      assert.equal(env.logEl.children.length, 0, 'DOM must not mutate before animation frame fires');
+      assert.equal(env.stats.scrollHeightReads, 0, 'scrollHeight must not be read before flush');
+
+      flushFrame();
+
+      assert.equal(env.logEl.children.length, 1);
+      assert.equal(env.logEl.children[0].innerHTML.length, 500);
+      assert.equal(env.stats.innerHtmlWrites, 1, '500 single-line chunks must only write innerHTML once per frame');
+      assert.equal(env.stats.innerHtmlBytes, 500, 'Expected O(N) HTML bytes written, not O(N^2)');
+      assert.equal(env.stats.scrollHeightReads, 1, 'Expected exactly 1 scrollHeight read per frame');
+      assert.equal(env.stats.querySelectorCalls, queriesAfterMount, 'Expected 0 querySelector calls during flush');
+
+      // Multi-line burst uses DocumentFragment for single logEl.appendChild
+      env.stats.scrollHeightReads = 0;
+      env.stats.createFragmentCalls = 0;
+      env.stats.logAppendChildCalls = 0;
+
+      engine.writeStreamChunk('\n');
+      for (let i = 0; i < 25; i++) {
+        engine.writeStreamChunk(`burst-line-${i}\n`);
+      }
+      assert.equal(rafQueue.size, 1);
+      flushFrame();
+
+      assert.equal(env.logEl.children.length, 26);
+      assert.equal(env.stats.createFragmentCalls, 1, 'Expected 1 DocumentFragment for multi-line append');
+      assert.equal(env.stats.logAppendChildCalls, 1, 'Expected 1 logEl.appendChild(fragment) call');
+      assert.equal(env.stats.scrollHeightReads, 1, 'Expected 1 scrollHeight read for the entire burst');
+
+      // Pending rAF cancellation on clear(), render(), and destroy()
+      engine.writeStreamChunk('stale-before-clear\n');
+      assert.equal(rafQueue.size, 1);
+      engine.clear();
+      assert.equal(rafQueue.size, 0, 'clear() must cancel pending rAF');
+      assert.equal(cancelledIds.length, 1);
+      assert.equal(env.logEl.children.length, 0);
+
+      engine.writeStreamChunk('before-submit');
+      assert.equal(rafQueue.size, 1);
+      engine.buffer = 'echo hi';
+      engine.submitLine();
+      assert.equal(rafQueue.size, 0, 'submitLine() must flush pending rAF before echoing command');
+      assert.equal(env.logEl.children.length, 2);
+      assert.equal(env.logEl.children[0].innerHTML, 'before-submit');
+      assert.equal(env.logEl.children[1].innerHTML.includes('echo hi'), true);
+
+      engine.writeStreamChunk('stale-before-render\n');
+      assert.equal(rafQueue.size, 1);
+      engine.render();
+      assert.equal(rafQueue.size, 0, 'render() must cancel pending rAF');
+
+      engine.writeStreamChunk('stale-before-destroy\n');
+      assert.equal(rafQueue.size, 1);
+      engine.destroy();
+      assert.equal(rafQueue.size, 0, 'destroy() must cancel pending rAF');
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.3] Ring scrollback buffer evicts oldest lines at maxScrollback and preserves logs contract', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const maxScrollback = 50;
+      const engine = terminal.createPTYTerminalEngine(env.container, { maxScrollback });
+
+      // Push 130 lines (> 2 * maxScrollback to exercise both head advancement and compaction)
+      for (let i = 0; i < 130; i++) {
+        engine.writeStreamChunk(`line-${i}\n`);
+      }
+
+      assert.equal(engine.logs.length, maxScrollback, `Expected logs.length === ${maxScrollback}`);
+      assert.equal(engine.logs[0].text, 'line-80\n');
+      assert.equal(engine.logs[maxScrollback - 1].text, 'line-129\n');
+      assert.equal(env.logEl.children.length, maxScrollback, 'DOM children must be pruned to maxScrollback');
+      assert.equal(env.logEl.children[0].innerHTML, 'line-80\n');
+      assert.equal(env.logEl.children[maxScrollback - 1].innerHTML, 'line-129\n');
+
+      // Public logs setter contract
+      engine.logs = [{ type: 'stdout', text: 'reset-0' }, { type: 'stderr', text: 'reset-1' }];
+      assert.equal(engine.logs.length, 2);
+      assert.equal(engine.logs[0].text, 'reset-0');
+      assert.equal(engine.logs[1].type, 'stderr');
+
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  await test('[T7.4] autoComplete appends completion candidates incrementally without full render()', () => {
+    const prevDoc = globalThis.document;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+    const env = createInstrumentedDom({ withFragment: true });
+    globalThis.document = env.mockDocument;
+    globalThis.requestAnimationFrame = undefined;
+    globalThis.cancelAnimationFrame = undefined;
+
+    try {
+      const engine = terminal.createPTYTerminalEngine(env.container, {
+        getCompletions: () => ({
+          tokenStart: 0,
+          token: 'e',
+          matches: ['echo', 'env', 'export']
+        })
+      });
+
+      for (let i = 0; i < 20; i++) {
+        engine.writeStreamChunk(`existing-${i}\n`);
+      }
+      const firstExistingNode = env.logEl.children[0];
+      const containerHtmlWritesBefore = env.stats.containerInnerHtmlWrites;
+
+      let renderCalls = 0;
+      const origRender = engine.render.bind(engine);
+      engine.render = () => {
+        renderCalls++;
+        return origRender();
+      };
+
+      engine.buffer = 'e';
+      engine.cursor = 1;
+      engine.autoComplete();
+
+      assert.equal(renderCalls, 0, 'autoComplete must not invoke full render()');
+      assert.equal(
+        env.stats.containerInnerHtmlWrites,
+        containerHtmlWritesBefore,
+        'autoComplete must not rewrite container.innerHTML'
+      );
+      assert.equal(env.logEl.children.length, 22, 'autoComplete must append 2 completion lines');
+      assert.equal(env.logEl.children[0], firstExistingNode, 'Existing scrollback DOM nodes must be preserved');
+      assert.equal(env.logEl.children[20].innerHTML.includes('codelab:/workspace$ e'), true);
+      assert.equal(env.logEl.children[21].innerHTML, 'echo  env  export');
+      assert.equal(engine.logs.length, 22);
+
+      engine.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
   // Summary
   // ───────────────────────────────────────────────────────────────────────────
   console.log('\n════════════════════════════════════════════════════════════════════════════');

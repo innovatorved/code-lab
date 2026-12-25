@@ -361,7 +361,11 @@
       this.maxHistory = typeof this.options.maxHistory === 'number' && this.options.maxHistory > 0
         ? this.options.maxHistory
         : 1000;
-      this.logs = Array.isArray(this.options.logs) ? this.options.logs : [];
+      const initialLogs = Array.isArray(this.options.logs) ? this.options.logs : [];
+      this._logBuffer = initialLogs.length > this.maxScrollback
+        ? initialLogs.slice(initialLogs.length - this.maxScrollback)
+        : initialLogs;
+      this._logHead = 0;
       this.cwd = this.options.cwd || '/workspace';
       this.replMode = Boolean(this.options.replMode);
       this.promptOverride = this.options.prompt || null;
@@ -388,12 +392,61 @@
       this._needsRewrite = false;
       this._activeLineEl = null;
 
+      // Cached DOM references & per-line DOM mapping
+      this._logEl = null;
+      this._surfaceEl = null;
+      this._promptActiveLineEl = null;
+      this._inputEl = null;
+      this._lineDomMap = new WeakMap();
+
+      // Batched DOM flush state
+      this._pendingAppendLines = [];
+      this._pendingAppendSet = new Set();
+      this._dirtyLines = new Set();
+      this._pendingScroll = false;
+      this._rafId = null;
+
       this._mounted = false;
       this._listeners = [];
 
       if (this.container) {
         this.mount(this.container);
       }
+    }
+
+    get logs() {
+      if (this._logHead === 0) return this._logBuffer;
+      return this._logBuffer.slice(this._logHead);
+    }
+
+    set logs(value) {
+      if (Array.isArray(value)) {
+        const start = value.length > this.maxScrollback ? value.length - this.maxScrollback : 0;
+        this._logBuffer = start > 0 ? value.slice(start) : value;
+      } else {
+        this._logBuffer = [];
+      }
+      this._logHead = 0;
+      this._targetLineIdx = -1;
+      this._activeLineCommitted = true;
+      this._activeLineEl = null;
+    }
+
+    _logCount() {
+      return this._logBuffer.length - this._logHead;
+    }
+
+    _getLogAt(idx) {
+      if (idx < 0 || idx >= this._logCount()) return undefined;
+      return this._logBuffer[this._logHead + idx];
+    }
+
+    _indexOfLog(entry) {
+      if (!entry) return -1;
+      for (let i = this._logHead; i < this._logBuffer.length; i++) {
+        if (this._logBuffer[i] === entry) return i - this._logHead;
+      }
+      return -1;
     }
 
     getPrompt() {
@@ -427,7 +480,14 @@
         this._pendingEscape = '';
       }
 
-      let modified = false;
+      let lastDirtyLine = null;
+      const markDirty = (line) => {
+        if (line && line !== lastDirtyLine) {
+          this._dirtyLines.add(line);
+          lastDirtyLine = line;
+        }
+      };
+
       let i = 0;
 
       while (i < str.length) {
@@ -440,7 +500,7 @@
           if (rest.startsWith('\x1bc')) {
             i += 2;
             this.clear();
-            modified = false;
+            lastDirtyLine = null;
             continue;
           }
           const oscMatch = /^\x1b\]([^\x07\x1b]*)(?:\x07|\x1b\\)/.exec(rest);
@@ -466,29 +526,35 @@
                 cur.text = cur.text.slice(0, this._cursorCol);
                 this._needsRewrite = false;
               }
-              modified = true;
+              markDirty(cur);
             } else if (cmd === 'A') {
               const count = parseInt(params, 10) || 1;
-              if (this.logs.length > 0) {
-                const baseIdx = this._activeLineCommitted ? this.logs.length : this.logs.length - 1;
+              const logLen = this._logCount();
+              if (logLen > 0) {
+                const baseIdx = this._activeLineCommitted ? logLen : logLen - 1;
                 this._targetLineIdx = Math.max(0, baseIdx - count);
                 this._activeLineCommitted = false;
                 this._cursorCol = 0;
                 this._needsRewrite = false;
-                const targetLine = this.logs[this._targetLineIdx];
-                if (targetLine) targetLine.text = '';
-                this._activeLineEl = null;
+                const targetLine = this._getLogAt(this._targetLineIdx);
+                if (targetLine) {
+                  targetLine.text = '';
+                  markDirty(targetLine);
+                  this._activeLineEl = this._lineDomMap.get(targetLine) || null;
+                } else {
+                  this._activeLineEl = null;
+                }
               }
             } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
               this._cursorCol = 0;
               if (cmd === 'G') this._needsRewrite = true;
             } else if (cmd === 'J' && (params === '2' || params === '3')) {
               this.clear();
-              modified = false;
+              lastDirtyLine = null;
             } else if (cmd === 'm') {
               const cur = this._getActiveLine(type);
               cur.text += seq;
-              modified = true;
+              markDirty(cur);
             }
             continue;
           }
@@ -502,12 +568,12 @@
         } else if (ch === '\n') {
           const cur = this._getActiveLine(type);
           cur.text += '\n';
+          markDirty(cur);
           this._activeLineCommitted = true;
           this._cursorCol = 0;
           this._targetLineIdx = -1;
           this._needsRewrite = false;
           this._activeLineEl = null;
-          modified = true;
           i++;
         } else {
           const cur = this._getActiveLine(type);
@@ -518,15 +584,13 @@
             cur.text += ch;
           }
           this._cursorCol++;
-          modified = true;
+          markDirty(cur);
           i++;
         }
       }
 
-      if (modified) {
-        this._updateActiveDomLine();
-      }
-      this._scrollToBottom();
+      this._pendingScroll = true;
+      this._scheduleDomFlush();
     }
 
     write(data, type = 'stdout') {
@@ -546,50 +610,273 @@
         type: sanitizeLogType(entry && entry.type),
         text: String(entry && entry.text != null ? entry.text : '')
       };
-      this.logs.push(normalized);
-      if (this.logs.length > this.maxScrollback) {
-        const excess = this.logs.length - this.maxScrollback;
-        this.logs.splice(0, excess);
+      this._logBuffer.push(normalized);
+      const count = this._logBuffer.length - this._logHead;
+      if (count > this.maxScrollback) {
+        const excess = count - this.maxScrollback;
+        for (let i = 0; i < excess; i++) {
+          const evicted = this._logBuffer[this._logHead + i];
+          this._logBuffer[this._logHead + i] = undefined;
+          if (evicted) {
+            this._pendingAppendSet.delete(evicted);
+            this._dirtyLines.delete(evicted);
+          }
+        }
+        this._logHead += excess;
         if (this._targetLineIdx >= 0) {
           this._targetLineIdx = Math.max(0, this._targetLineIdx - excess);
         }
-        if (this.container && typeof this.container.querySelector === 'function') {
-          const logEl = this.container.querySelector('#cl-terminal-log');
-          if (logEl && logEl.children && logEl.children.length > this.maxScrollback) {
-            while (logEl.children.length > this.maxScrollback && typeof logEl.removeChild === 'function' && logEl.firstChild) {
-              logEl.removeChild(logEl.firstChild);
-            }
-          }
+        if (this._logHead >= this.maxScrollback) {
+          this._logBuffer = this._logBuffer.slice(this._logHead);
+          this._logHead = 0;
         }
       }
       return normalized;
     }
 
     _getActiveLine(type) {
-      if (this._targetLineIdx >= 0 && this._targetLineIdx < this.logs.length) {
-        return this.logs[this._targetLineIdx];
+      const count = this._logCount();
+      if (this._targetLineIdx >= 0 && this._targetLineIdx < count) {
+        return this._getLogAt(this._targetLineIdx);
       }
-      if (this._activeLineCommitted || this.logs.length === 0) {
+      if (this._activeLineCommitted || count === 0) {
         const newLine = this._pushLog({ text: '', type });
         this._activeLineCommitted = false;
         this._cursorCol = 0;
-        this._targetLineIdx = this.logs.length - 1;
+        this._targetLineIdx = this._logCount() - 1;
         this._needsRewrite = false;
-        this._appendDomLine(newLine);
+        this._queueDomLine(newLine);
         return newLine;
       }
-      this._targetLineIdx = this.logs.length - 1;
-      return this.logs[this.logs.length - 1];
+      this._targetLineIdx = count - 1;
+      return this._getLogAt(count - 1);
+    }
+
+    _isElementAttached(el) {
+      if (!el) return false;
+      if (el.isConnected === false) return false;
+      if (this.container && typeof this.container.contains === 'function' && el !== this.container) {
+        try {
+          if (!this.container.contains(el)) return false;
+        } catch (err) {
+          _terminalLogger.debug('container.contains check skipped for mock element.', err);
+        }
+      }
+      return true;
+    }
+
+    _getLogEl() {
+      if (!this.container || typeof this.container.querySelector !== 'function') return null;
+      if (!this._isElementAttached(this._logEl)) {
+        this._logEl = this.container.querySelector('#cl-terminal-log');
+      }
+      return this._logEl;
+    }
+
+    _getSurfaceEl() {
+      if (!this.container || typeof this.container.querySelector !== 'function') return null;
+      if (!this._isElementAttached(this._surfaceEl)) {
+        this._surfaceEl = this.container.querySelector('#cl-terminal-surface') || this.container;
+      }
+      return this._surfaceEl;
+    }
+
+    _getPromptActiveLineEl() {
+      if (!this.container || typeof this.container.querySelector !== 'function') return null;
+      if (!this._isElementAttached(this._promptActiveLineEl)) {
+        this._promptActiveLineEl = this.container.querySelector('#cl-pty-active-line');
+      }
+      return this._promptActiveLineEl;
+    }
+
+    _getInputEl() {
+      if (!this.container || typeof this.container.querySelector !== 'function') return null;
+      if (!this._isElementAttached(this._inputEl)) {
+        this._inputEl = this.container.querySelector('#cl-repl-input');
+      }
+      return this._inputEl;
+    }
+
+    _cacheDomRefs() {
+      if (!this.container || typeof this.container.querySelector !== 'function') {
+        this._clearDomCache();
+        return;
+      }
+      this._logEl = this.container.querySelector('#cl-terminal-log');
+      this._surfaceEl = this.container.querySelector('#cl-terminal-surface') || this.container;
+      this._promptActiveLineEl = this.container.querySelector('#cl-pty-active-line');
+      this._inputEl = this.container.querySelector('#cl-repl-input');
+      this._activeLineEl = null;
+      this._lineDomMap = new WeakMap();
+      const count = this._logCount();
+      if (this._logEl && this._logEl.children && this._logEl.children.length === count) {
+        for (let i = 0; i < count; i++) {
+          const entry = this._logBuffer[this._logHead + i];
+          if (entry) {
+            this._lineDomMap.set(entry, this._logEl.children[i]);
+          }
+        }
+      }
+    }
+
+    _clearDomCache() {
+      this._logEl = null;
+      this._surfaceEl = null;
+      this._promptActiveLineEl = null;
+      this._inputEl = null;
+      this._activeLineEl = null;
+      this._lineDomMap = new WeakMap();
+    }
+
+    _cancelScheduledFlush() {
+      if (this._rafId !== null) {
+        const cancelRaf = typeof globalThis !== 'undefined' && typeof globalThis.cancelAnimationFrame === 'function'
+          ? globalThis.cancelAnimationFrame
+          : (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
+              ? window.cancelAnimationFrame
+              : null);
+        if (cancelRaf) {
+          try {
+            cancelRaf(this._rafId);
+          } catch (err) {
+            _terminalLogger.debug('cancelAnimationFrame failed.', err);
+          }
+        }
+        this._rafId = null;
+      }
+    }
+
+    _clearPendingDomUpdates() {
+      this._cancelScheduledFlush();
+      this._pendingAppendLines.length = 0;
+      this._pendingAppendSet.clear();
+      this._dirtyLines.clear();
+      this._pendingScroll = false;
+    }
+
+    _queueDomLine(line) {
+      if (!line) return;
+      if (!this._pendingAppendSet.has(line)) {
+        this._pendingAppendLines.push(line);
+        this._pendingAppendSet.add(line);
+      }
+      this._dirtyLines.add(line);
+    }
+
+    _scheduleDomFlush() {
+      if (!this.container) {
+        this._pendingAppendLines.length = 0;
+        this._pendingAppendSet.clear();
+        this._dirtyLines.clear();
+        this._pendingScroll = false;
+        return;
+      }
+      const raf = typeof globalThis !== 'undefined' && typeof globalThis.requestAnimationFrame === 'function'
+        ? globalThis.requestAnimationFrame
+        : (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+            ? window.requestAnimationFrame
+            : null);
+      if (!raf) {
+        this._flushDomUpdates();
+        return;
+      }
+      if (this._rafId !== null) return;
+      this._rafId = raf(() => {
+        this._rafId = null;
+        this._flushDomUpdates();
+      });
+    }
+
+    _flushDomUpdates() {
+      this._cancelScheduledFlush();
+
+      const pendingAppend = this._pendingAppendLines;
+      const pendingAppendSet = this._pendingAppendSet;
+      const dirtyLines = this._dirtyLines;
+      const shouldScroll = this._pendingScroll;
+
+      this._pendingAppendLines = [];
+      this._pendingAppendSet = new Set();
+      this._dirtyLines = new Set();
+      this._pendingScroll = false;
+
+      if (!this.container) return;
+
+      if (typeof document !== 'undefined' && (pendingAppend.length > 0 || dirtyLines.size > 0)) {
+        const logEl = this._getLogEl();
+        if (logEl) {
+          if (pendingAppend.length > 0) {
+            const useFragment = typeof document.createDocumentFragment === 'function';
+            const fragment = useFragment ? document.createDocumentFragment() : null;
+            let appendedCount = 0;
+
+            for (let i = 0; i < pendingAppend.length; i++) {
+              const line = pendingAppend[i];
+              if (!pendingAppendSet.has(line)) continue;
+              const lineEl = document.createElement('div');
+              lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
+              lineEl.innerHTML = ansiToHtml(line.text);
+              this._lineDomMap.set(line, lineEl);
+              dirtyLines.delete(line);
+              if (fragment) {
+                fragment.appendChild(lineEl);
+              } else {
+                logEl.appendChild(lineEl);
+              }
+              appendedCount++;
+            }
+
+            if (fragment && appendedCount > 0) {
+              logEl.appendChild(fragment);
+            }
+          }
+
+          if (dirtyLines.size > 0) {
+            for (const line of dirtyLines) {
+              let lineEl = this._lineDomMap.get(line);
+              if (!lineEl || lineEl.isConnected === false) {
+                const idx = this._indexOfLog(line);
+                if (idx >= 0 && logEl.children && idx < logEl.children.length) {
+                  lineEl = logEl.children[idx];
+                  if (lineEl) this._lineDomMap.set(line, lineEl);
+                }
+              }
+              if (lineEl) {
+                lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
+                lineEl.innerHTML = ansiToHtml(line.text);
+              }
+            }
+          }
+
+          if (logEl.children && logEl.children.length > this.maxScrollback && typeof logEl.removeChild === 'function') {
+            while (logEl.children.length > this.maxScrollback) {
+              const prevLen = logEl.children.length;
+              const first = logEl.firstChild || logEl.children[0];
+              if (!first) break;
+              logEl.removeChild(first);
+              if (logEl.children.length >= prevLen) break;
+            }
+          }
+
+          const activeLine = this._getActiveLineSync();
+          this._activeLineEl = activeLine ? (this._lineDomMap.get(activeLine) || null) : null;
+        }
+      }
+
+      if (shouldScroll) {
+        this._scrollToBottom();
+      }
     }
 
     _appendDomLine(line) {
       if (!this.container || typeof document === 'undefined') return;
-      const logEl = this.container.querySelector('#cl-terminal-log');
+      const logEl = this._getLogEl();
       if (!logEl) return;
       const lineEl = document.createElement('div');
       lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
       lineEl.innerHTML = ansiToHtml(line.text);
       logEl.appendChild(lineEl);
+      this._lineDomMap.set(line, lineEl);
       this._activeLineEl = lineEl;
     }
 
@@ -597,16 +884,19 @@
       if (!this.container || typeof document === 'undefined') return;
       const line = this._getActiveLineSync();
       if (!line) return;
-      let lineEl = this._activeLineEl;
-      if (!lineEl || !lineEl.parentNode) {
-        const logEl = this.container.querySelector('#cl-terminal-log');
-        if (logEl) {
+      let lineEl = this._lineDomMap.get(line) || this._activeLineEl;
+      if (!lineEl || lineEl.isConnected === false) {
+        const logEl = this._getLogEl();
+        if (logEl && logEl.children) {
           if (this._targetLineIdx >= 0 && this._targetLineIdx < logEl.children.length) {
             lineEl = logEl.children[this._targetLineIdx];
           } else {
             lineEl = logEl.children[logEl.children.length - 1];
           }
-          this._activeLineEl = lineEl;
+          if (lineEl) {
+            this._lineDomMap.set(line, lineEl);
+            this._activeLineEl = lineEl;
+          }
         }
       }
       if (lineEl) {
@@ -616,32 +906,37 @@
     }
 
     _getActiveLineSync() {
-      if (this._targetLineIdx >= 0 && this._targetLineIdx < this.logs.length) {
-        return this.logs[this._targetLineIdx];
+      const count = this._logCount();
+      if (this._targetLineIdx >= 0 && this._targetLineIdx < count) {
+        return this._getLogAt(this._targetLineIdx);
       }
-      return this.logs[this.logs.length - 1] || null;
+      return count > 0 ? this._getLogAt(count - 1) : null;
     }
 
     _scrollToBottom() {
       if (!this.container) return;
-      const surface = this.container.querySelector('#cl-terminal-surface') || this.container;
-      if (surface && typeof surface.scrollTop === 'number' && typeof surface.scrollHeight === 'number') {
-        surface.scrollTop = surface.scrollHeight;
+      const surface = this._getSurfaceEl();
+      if (surface && typeof surface.scrollTop === 'number') {
+        const scrollHeight = surface.scrollHeight;
+        if (typeof scrollHeight === 'number') {
+          surface.scrollTop = scrollHeight;
+        }
       }
     }
 
     clear() {
-      this.logs.length = 0;
+      this._clearPendingDomUpdates();
+      this._logBuffer = [];
+      this._logHead = 0;
       this._activeLineCommitted = true;
       this._cursorCol = 0;
       this._targetLineIdx = -1;
       this._needsRewrite = false;
       this._activeLineEl = null;
-      if (this.container && typeof this.container.querySelector === 'function') {
-        const logEl = this.container.querySelector('#cl-terminal-log');
-        if (logEl) {
-          logEl.innerHTML = '';
-        }
+      this._lineDomMap = new WeakMap();
+      const logEl = this._getLogEl();
+      if (logEl) {
+        logEl.innerHTML = '';
       }
     }
 
@@ -722,8 +1017,7 @@
     }
 
     focus() {
-      if (!this.container || typeof this.container.querySelector !== 'function') return;
-      const input = this.container.querySelector('#cl-repl-input');
+      const input = this._getInputEl();
       if (input && typeof input.focus === 'function') {
         try { input.focus(); } catch (err) { _terminalLogger.debug('Terminal input focus skipped.', err); }
       }
@@ -733,6 +1027,7 @@
       if (typeof container === 'string' && typeof document !== 'undefined') {
         container = document.querySelector(container);
       }
+      this._clearDomCache();
       this.container = container || null;
       if (!this.container || typeof this.container.querySelector !== 'function') {
         this._mounted = false;
@@ -758,8 +1053,10 @@
     }
 
     destroy() {
+      this._clearPendingDomUpdates();
       this._drainReadLineQueue(null);
       this._cleanupListeners();
+      this._clearDomCache();
       this._mounted = false;
     }
 
@@ -868,10 +1165,14 @@
         if (e.preventDefault) e.preventDefault();
         const wasBusy = this.isBusy || (this._readLineQueue && this._readLineQueue.length > 0);
         this.isBusy = false;
+        this._flushDomUpdates();
         const sigLog = this._pushLog({ type: 'system', text: wasBusy ? '^C' : `${this.getPrompt()}${this.buffer}^C` });
-        this._appendDomLine(sigLog);
         this._activeLineCommitted = true;
+        this._targetLineIdx = -1;
         this._activeLineEl = null;
+        this._queueDomLine(sigLog);
+        this._pendingScroll = true;
+        this._flushDomUpdates();
         this.buffer = '';
         this.cursor = 0;
         this.historyIdx = -1;
@@ -883,7 +1184,6 @@
           try { this.onInterrupt(); } catch (err) { _terminalLogger.warn('Terminal onInterrupt callback threw.', err); }
         }
         this.updateActiveLine();
-        this._scrollToBottom();
         return;
       }
 
@@ -1187,9 +1487,18 @@
         }
 
         // Print candidate matches
-        this._pushLog({ type: 'system', text: `${this.getPrompt()}${this.buffer}` });
-        this._pushLog({ type: 'stdout', text: matches.join('  ') });
-        this.render();
+        const promptEntry = this._pushLog({ type: 'system', text: `${this.getPrompt()}${this.buffer}` });
+        const matchesEntry = this._pushLog({ type: 'stdout', text: matches.join('  ') });
+        this._activeLineCommitted = true;
+        this._cursorCol = 0;
+        this._targetLineIdx = -1;
+        this._needsRewrite = false;
+        this._activeLineEl = null;
+        this._queueDomLine(promptEntry);
+        this._queueDomLine(matchesEntry);
+        this._pendingScroll = true;
+        this._scheduleDomFlush();
+        this.updateActiveLine();
       }
     }
 
@@ -1232,13 +1541,17 @@
       this.searchQuery = '';
       this.searchMatchIdx = -1;
 
+      this._flushDomUpdates();
+
       const echoed = this._pushLog({ type: 'system', text: `${promptSnap}${line}` });
       this._activeLineCommitted = true;
       this._cursorCol = 0;
       this._targetLineIdx = -1;
       this._needsRewrite = false;
-      this._appendDomLine(echoed);
       this._activeLineEl = null;
+      this._queueDomLine(echoed);
+      this._pendingScroll = true;
+      this._flushDomUpdates();
 
       if (line.trim()) {
         if (this.history[this.history.length - 1] !== line.trim()) {
@@ -1284,11 +1597,11 @@
 
     updateActiveLine() {
       if (!this.container || typeof this.container.querySelector !== 'function') return;
-      const input = this.container.querySelector('#cl-repl-input');
+      const input = this._getInputEl();
       if (input && input.value !== this.buffer) {
         input.value = this.buffer;
       }
-      const lineEl = this.container.querySelector('#cl-pty-active-line');
+      const lineEl = this._getPromptActiveLineEl();
       if (!lineEl) return;
 
       if (this.isCommandRunning()) {
@@ -1312,17 +1625,21 @@
     }
 
     render() {
+      this._clearPendingDomUpdates();
       if (!this.container || typeof this.container.querySelector !== 'function') return;
-      const prevInput = this.container.querySelector('#cl-repl-input');
+      const prevInput = this._getInputEl();
       const hadFocus = Boolean(
         prevInput &&
         typeof document !== 'undefined' &&
         document.activeElement === prevInput
       );
 
-      const logsHtml = this.logs
-        .map(item => `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`)
-        .join('');
+      let logsHtml = '';
+      for (let i = this._logHead; i < this._logBuffer.length; i++) {
+        const item = this._logBuffer[i];
+        if (!item) continue;
+        logsHtml += `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`;
+      }
 
       const busy = this.isCommandRunning();
       const prompt = busy
@@ -1346,12 +1663,13 @@
         </div>
       `;
 
+      this._cacheDomRefs();
       this._scrollToBottom();
 
       this._bindEvents();
 
       if (hadFocus) {
-        const nextInput = this.container.querySelector('#cl-repl-input');
+        const nextInput = this._getInputEl();
         if (nextInput && typeof nextInput.focus === 'function') {
           try {
             nextInput.focus();
