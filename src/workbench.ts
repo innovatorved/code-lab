@@ -4638,6 +4638,7 @@ int main() {
 
       this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
+          <div id="cl-snapshot-banner-slot"></div>
 
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
@@ -16063,22 +16064,300 @@ int main() {
       }
     }
 
-    async shareSnapshot() {
-      let compressor = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
-        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.compressWorkspaceSnapshot) ||
+    _getShareHelpers() {
+      const components =
+        (root && root.CodeLabWorkbenchComponents) ||
+        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
         null;
-      if (!compressor && typeof require === 'function') {
+      let mod = null;
+      if (
+        (!components ||
+          !components.compressWorkspaceSnapshot ||
+          !components.decompressWorkspaceSnapshotDetailed) &&
+        typeof require === 'function'
+      ) {
         try {
-          const mod = require('./workbench/share');
-          compressor = mod.compressWorkspaceSnapshot;
+          mod = require('./workbench/share');
         } catch (err) {
           void err;
         }
       }
+      const compressWorkspaceSnapshot =
+        (components && components.compressWorkspaceSnapshot) ||
+        (mod && mod.compressWorkspaceSnapshot) ||
+        null;
+      const decompressWorkspaceSnapshot =
+        (components && components.decompressWorkspaceSnapshot) ||
+        (mod && mod.decompressWorkspaceSnapshot) ||
+        null;
+      const decompressWorkspaceSnapshotDetailed =
+        (components && components.decompressWorkspaceSnapshotDetailed) ||
+        (mod && mod.decompressWorkspaceSnapshotDetailed) ||
+        null;
+      const warnLength =
+        (components && typeof components.URL_SNAPSHOT_WARN_LENGTH === 'number' && components.URL_SNAPSHOT_WARN_LENGTH) ||
+        (mod && typeof mod.URL_SNAPSHOT_WARN_LENGTH === 'number' && mod.URL_SNAPSHOT_WARN_LENGTH) ||
+        8192;
+      const maxLength =
+        (components && typeof components.URL_SNAPSHOT_MAX_LENGTH === 'number' && components.URL_SNAPSHOT_MAX_LENGTH) ||
+        (mod && typeof mod.URL_SNAPSHOT_MAX_LENGTH === 'number' && mod.URL_SNAPSHOT_MAX_LENGTH) ||
+        32768;
+      return {
+        compressWorkspaceSnapshot,
+        decompressWorkspaceSnapshot,
+        decompressWorkspaceSnapshotDetailed,
+        warnLength,
+        maxLength
+      };
+    }
+
+    _exportWorkspaceArchiveFromShare() {
+      const hasZip = Boolean(root && root.CodeLabZip && typeof root.CodeLabZip.createZip === 'function');
+      if (hasZip && typeof this.exportProjectZip === 'function') {
+        try {
+          this.exportProjectZip({ download: true });
+          this._showToast('Exported workspace as ZIP archive.', 'success');
+          return 'zip';
+        } catch (err) {
+          this.logger.warn('ZIP export failed; falling back to JSON workspace export.', err);
+        }
+      }
+      if (typeof this.exportWorkspace === 'function') {
+        this.exportWorkspace({ download: true });
+        this._showToast('ZIP export unavailable — exported workspace as JSON.', 'info');
+        return 'json';
+      }
+      this._showToast('Workspace export is not available.', 'error');
+      return null;
+    }
+
+    _openShareSnapshotDialog(opts = {}) {
+      const mode = opts.mode || 'clipboard-fallback';
+      const url = typeof opts.url === 'string' ? opts.url : '';
+      const length = typeof opts.length === 'number' ? opts.length : url.length;
+      const warnLength = typeof opts.warnLength === 'number' ? opts.warnLength : 8192;
+      const maxLength = typeof opts.maxLength === 'number' ? opts.maxLength : 32768;
+
+      const slot = this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-modal-slot')
+        : null;
+      if (!slot) {
+        if (mode === 'too-large') {
+          this._showToast(
+            `Workspace snapshot URL (${length.toLocaleString()} chars) exceeds the ${maxLength.toLocaleString()}-character limit. Export as ZIP instead.`,
+            'error'
+          );
+        } else if (mode === 'length-warning') {
+          this._showToast(
+            `Snapshot link generated (${length.toLocaleString()} chars). Long URLs may be truncated in chat apps — consider exporting as ZIP.`,
+            'info'
+          );
+        } else {
+          this._showToast('Snapshot link generated in URL hash (#codelab=...)', 'info');
+        }
+        return false;
+      }
+
+      this._captureModalReturnFocus();
+      const hasZip = Boolean(root && root.CodeLabZip && typeof root.CodeLabZip.createZip === 'function');
+      const exportLabel = hasZip ? 'Export Workspace as ZIP' : 'Export Workspace as JSON';
+
+      let titleText = 'Share Workspace Snapshot';
+      let descText = 'Clipboard access is unavailable in this context. Copy the generated snapshot link below.';
+      let warningText = '';
+
+      if (mode === 'too-large') {
+        titleText = 'Workspace Too Large for URL Link';
+        descText = `This workspace encodes to ${length.toLocaleString()} characters, which exceeds the safe URL limit of ${maxLength.toLocaleString()} characters. Export the workspace as a ZIP archive to share it reliably.`;
+      } else if (mode === 'length-warning') {
+        titleText = 'Share Workspace Snapshot';
+        descText = `Your snapshot link is ${length.toLocaleString()} characters (over the ${warnLength.toLocaleString()}-character recommended budget).`;
+        warningText = 'Long URLs may be truncated by chat apps, emails, or some browsers. For larger projects, export as a ZIP archive instead.';
+      }
+
+      slot.innerHTML = `
+        <div class="codelab-modal-backdrop" data-cl-backdrop="share-snapshot">
+          <div class="codelab-modal codelab-share-modal" id="share-snapshot-modal" data-cl-modal="share-snapshot" data-cl-share-mode="${escapeHtml(mode)}" role="dialog" aria-modal="true" aria-labelledby="cl-share-modal-title" aria-describedby="cl-share-modal-desc" style="max-width:520px;">
+            <div class="codelab-modal__header">
+              <h3 id="cl-share-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
+              <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
+            </div>
+            <div class="codelab-modal__body">
+              <p id="cl-share-modal-desc" class="codelab-share-modal__desc">${escapeHtml(descText)}</p>
+              ${warningText ? `<div class="codelab-share-modal__warning" role="status">${escapeHtml(warningText)}</div>` : ''}
+              ${url ? `
+                <div class="codelab-share-modal__url-row">
+                  <input type="text" readonly class="codelab-modal-input codelab-share-modal__input" id="cl-share-url-input" aria-label="Shareable snapshot URL" value="${escapeHtml(url)}" />
+                  <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-share-url">Copy Link</button>
+                </div>
+                <div class="codelab-share-modal__status" id="cl-share-copy-status" role="status" aria-live="polite"></div>
+              ` : ''}
+              <div class="codelab-share-modal__actions">
+                ${(mode === 'too-large' || mode === 'length-warning') ? `
+                  <button type="button" class="codelab-btn ${mode === 'too-large' ? 'codelab-btn--primary' : ''}" data-cl-action="export-share-zip">${escapeHtml(exportLabel)}</button>
+                ` : ''}
+                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const backdrop = typeof slot.querySelector === 'function' ? slot.querySelector('.codelab-modal-backdrop') : null;
+      let pointerStartedOnBackdrop = false;
+      if (backdrop && typeof backdrop.addEventListener === 'function') {
+        backdrop.addEventListener('pointerdown', (ev) => {
+          pointerStartedOnBackdrop = ev.target === backdrop;
+        });
+        backdrop.addEventListener('click', (ev) => {
+          if (ev.target === backdrop && pointerStartedOnBackdrop) {
+            this.closeModal();
+          }
+          pointerStartedOnBackdrop = false;
+        });
+      }
+
+      const closeBtns = typeof slot.querySelectorAll === 'function'
+        ? slot.querySelectorAll('[data-cl-action="close-modal"]')
+        : [];
+      for (const btn of closeBtns) {
+        if (btn && typeof btn.addEventListener === 'function') {
+          btn.addEventListener('click', () => this.closeModal());
+        }
+      }
+
+      const urlInput = typeof slot.querySelector === 'function' ? slot.querySelector('#cl-share-url-input') : null;
+      const copyBtn = typeof slot.querySelector === 'function' ? slot.querySelector('[data-cl-action="copy-share-url"]') : null;
+      const copyStatus = typeof slot.querySelector === 'function' ? slot.querySelector('#cl-share-copy-status') : null;
+      const exportZipBtn = typeof slot.querySelector === 'function' ? slot.querySelector('[data-cl-action="export-share-zip"]') : null;
+
+      if (copyBtn && typeof copyBtn.addEventListener === 'function' && url) {
+        copyBtn.addEventListener('click', async () => {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              await navigator.clipboard.writeText(url);
+              if (copyStatus) copyStatus.textContent = 'Link copied to clipboard.';
+              this._showToast('Snapshot link copied to clipboard! (#codelab=...)', 'success');
+              return;
+            } catch (clipErr) {
+              void clipErr;
+            }
+          }
+          if (urlInput) {
+            if (typeof urlInput.focus === 'function') urlInput.focus();
+            if (typeof urlInput.select === 'function') urlInput.select();
+          }
+          let copiedViaExec = false;
+          if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+            try {
+              copiedViaExec = Boolean(document.execCommand('copy'));
+            } catch (execErr) {
+              void execErr;
+            }
+          }
+          if (copyStatus) {
+            copyStatus.textContent = copiedViaExec
+              ? 'Link copied to clipboard.'
+              : 'Clipboard blocked — press Ctrl/Cmd+C to copy the selected link.';
+          }
+        });
+      }
+
+      if (exportZipBtn && typeof exportZipBtn.addEventListener === 'function') {
+        exportZipBtn.addEventListener('click', () => {
+          this._exportWorkspaceArchiveFromShare();
+          this.closeModal();
+        });
+      }
+
+      if (urlInput) {
+        if (typeof urlInput.focus === 'function') urlInput.focus();
+        if (typeof urlInput.select === 'function') urlInput.select();
+      } else if (exportZipBtn && typeof exportZipBtn.focus === 'function') {
+        exportZipBtn.focus();
+      }
+
+      return true;
+    }
+
+    _dismissSnapshotRestoreErrorBanner(opts = {}) {
+      const slot = this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-snapshot-banner-slot')
+        : null;
+      if (slot) {
+        slot.innerHTML = '';
+      }
+      if (opts && opts.clearHash !== false && typeof window !== 'undefined' && window.location) {
+        const hash = window.location.hash || '';
+        if (/^#?(?:codelab|snapshot)=/.test(hash)) {
+          const cleanUrl = `${window.location.origin || ''}${window.location.pathname || ''}${window.location.search || ''}`;
+          if (window.history && typeof window.history.replaceState === 'function') {
+            try {
+              window.history.replaceState(null, '', cleanUrl || '/');
+            } catch (err) {
+              this.logger.debug('Could not clear broken snapshot hash via replaceState.', err);
+            }
+          } else {
+            window.location.hash = '';
+          }
+        }
+      }
+    }
+
+    _showSnapshotRestoreErrorBanner(code, detailMessage = '') {
+      const errorCode = code || 'corrupted_or_truncated';
+      let bannerMessage = detailMessage;
+      if (!bannerMessage) {
+        if (errorCode === 'too_large') {
+          bannerMessage = 'Could not restore shared workspace: the snapshot link is oversized and exceeds the supported URL limit.';
+        } else if (errorCode === 'empty') {
+          bannerMessage = 'Could not restore shared workspace: the snapshot link is empty or truncated.';
+        } else if (errorCode === 'invalid_encoding') {
+          bannerMessage = 'Could not restore shared workspace: the snapshot link is corrupted or contains invalid encoding.';
+        } else if (errorCode === 'invalid_payload') {
+          bannerMessage = 'Could not restore shared workspace: the snapshot link payload is invalid or corrupted.';
+        } else {
+          bannerMessage = 'Could not restore shared workspace: the snapshot link is truncated or corrupted.';
+        }
+      }
+
+      const slot = this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-snapshot-banner-slot')
+        : null;
+      if (!slot) {
+        this._showToast(bannerMessage, 'error');
+        return false;
+      }
+
+      slot.innerHTML = `
+        <div class="codelab-snapshot-banner" id="cl-snapshot-error-banner" role="alert" data-cl-error-code="${escapeHtml(errorCode)}">
+          <div class="codelab-snapshot-banner__content">
+            <span class="codelab-snapshot-banner__icon" aria-hidden="true">${CL_ICONS.alertTriangle || CL_ICONS.info || '!'}</span>
+            <span class="codelab-snapshot-banner__message">${escapeHtml(bannerMessage)}</span>
+          </div>
+          <button type="button" class="codelab-btn codelab-btn--subtle codelab-snapshot-banner__dismiss" data-cl-action="dismiss-snapshot-banner" aria-label="Dismiss snapshot restore error">Dismiss</button>
+        </div>
+      `;
+
+      const dismissBtn = typeof slot.querySelector === 'function'
+        ? slot.querySelector('[data-cl-action="dismiss-snapshot-banner"]')
+        : null;
+      if (dismissBtn && typeof dismissBtn.addEventListener === 'function') {
+        dismissBtn.addEventListener('click', () => {
+          this._dismissSnapshotRestoreErrorBanner({ clearHash: true });
+        });
+      }
+      return true;
+    }
+
+    async shareSnapshot() {
+      const { compressWorkspaceSnapshot: compressor, warnLength, maxLength } = this._getShareHelpers();
       if (!compressor) {
         this._showToast('Snapshot compression not available', 'error');
         return;
       }
+      let newUrl = '';
+      let token = '';
       try {
         const payload = {
           lang: this.lang,
@@ -16086,48 +16365,106 @@ int main() {
           files: { ...this.files },
           stdin: this.customStdin || ''
         };
-        const token = await compressor(payload);
-        if (typeof window !== 'undefined' && window.location) {
-          const newUrl = `${window.location.origin}${window.location.pathname}#codelab=${token}`;
-          if (window.history && typeof window.history.replaceState === 'function') {
-            window.history.replaceState(null, '', newUrl);
-          } else {
-            window.location.hash = `codelab=${token}`;
-          }
-          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            await navigator.clipboard.writeText(newUrl);
-            this._showToast('Snapshot link copied to clipboard! (#codelab=...)', 'success');
-          } else {
-            this._showToast('Snapshot link generated in URL hash (#codelab=...)', 'success');
-          }
-        }
+        token = await compressor(payload);
+        if (typeof window === 'undefined' || !window.location) return;
+        newUrl = `${window.location.origin}${window.location.pathname}#codelab=${token}`;
       } catch (err) {
         this.logger.error('Failed to create snapshot.', err);
         this._showToast('Failed to create snapshot', 'error');
+        return;
+      }
+
+      if (newUrl.length > maxLength) {
+        this._openShareSnapshotDialog({
+          mode: 'too-large',
+          url: null,
+          length: newUrl.length,
+          warnLength,
+          maxLength
+        });
+        return;
+      }
+
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, '', newUrl);
+      } else {
+        window.location.hash = `codelab=${token}`;
+      }
+
+      if (newUrl.length >= warnLength) {
+        this._openShareSnapshotDialog({
+          mode: 'length-warning',
+          url: newUrl,
+          length: newUrl.length,
+          warnLength,
+          maxLength
+        });
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(newUrl);
+          this._showToast('Snapshot link copied to clipboard! (#codelab=...)', 'success');
+        } catch (clipErr) {
+          this.logger.warn('Clipboard write failed while sharing snapshot; opening manual copy dialog.', clipErr);
+          this._openShareSnapshotDialog({
+            mode: 'clipboard-fallback',
+            url: newUrl,
+            length: newUrl.length,
+            warnLength,
+            maxLength
+          });
+        }
+      } else {
+        this._openShareSnapshotDialog({
+          mode: 'clipboard-fallback',
+          url: newUrl,
+          length: newUrl.length,
+          warnLength,
+          maxLength
+        });
+        this._showToast('Snapshot link generated in URL hash (#codelab=...)', 'info');
       }
     }
 
     async _checkUrlSnapshot() {
       if (typeof window === 'undefined' || !window.location || !window.location.hash) return;
       const hash = window.location.hash;
-      const match = hash.match(/#(?:codelab|snapshot)=([A-Za-z0-9_-]+)/);
+      const match = hash.match(/#(?:codelab|snapshot)=([^&]*)/);
       if (!match) return;
       const token = match[1];
-      let decompressor = (root && root.CodeLabWorkbenchComponents && root.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
-        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents && globalThis.CodeLabWorkbenchComponents.decompressWorkspaceSnapshot) ||
-        null;
-      if (!decompressor && typeof require === 'function') {
-        try {
-          const mod = require('./workbench/share');
-          decompressor = mod.decompressWorkspaceSnapshot;
-        } catch (err) {
-          void err;
-        }
-      }
-      if (!decompressor) return;
+      const {
+        decompressWorkspaceSnapshotDetailed: detailedDecompressor,
+        decompressWorkspaceSnapshot: legacyDecompressor
+      } = this._getShareHelpers();
+      if (!detailedDecompressor && !legacyDecompressor) return;
       try {
-        const snapshot = await decompressor(token);
+        let result;
+        if (detailedDecompressor) {
+          result = await detailedDecompressor(token);
+        } else {
+          const snapshot = await legacyDecompressor(token);
+          result = snapshot
+            ? { ok: true, payload: snapshot }
+            : {
+                ok: false,
+                code: 'corrupted_or_truncated',
+                message: 'Shared snapshot link appears truncated or corrupted and could not be restored.'
+              };
+        }
+
+        if (!result || !result.ok) {
+          const errorCode = (result && result.code) || 'corrupted_or_truncated';
+          const errorMessage = (result && result.message) || '';
+          this.logger.warn(`Failed to restore URL snapshot (${errorCode}).`, errorMessage);
+          this._showSnapshotRestoreErrorBanner(errorCode, errorMessage);
+          return;
+        }
+
+        const snapshot = result.payload;
         if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
+          this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
           this.files = { ...snapshot.files };
           if (snapshot.lang && (snapshot.lang === 'js' || snapshot.lang === 'ts' || snapshot.lang === 'cpp' || snapshot.lang === 'py' || snapshot.lang === 'sql' || snapshot.lang === 'sh')) {
             this.lang = snapshot.lang;
@@ -16144,9 +16481,18 @@ int main() {
           this._syncAllModels();
           if (this.activeFile) this.openFile(this.activeFile);
           this._showToast('Restored workspace from snapshot URL', 'success');
+        } else {
+          this._showSnapshotRestoreErrorBanner(
+            'invalid_payload',
+            'Shared snapshot link decoded, but the workspace payload is invalid.'
+          );
         }
       } catch (err) {
         this.logger.warn('Failed to decompress URL snapshot.', err);
+        this._showSnapshotRestoreErrorBanner(
+          'corrupted_or_truncated',
+          'Shared snapshot link appears truncated or corrupted and could not be restored.'
+        );
       }
     }
 

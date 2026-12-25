@@ -13,6 +13,34 @@ export interface WorkspaceSharePayload {
   stdin?: string;
 }
 
+/** Recommended maximum share URL length before warning users about chat/browser truncation. */
+export const URL_SNAPSHOT_WARN_LENGTH = 8192;
+
+/** Hard maximum share URL length; workspaces exceeding this should be exported as ZIP. */
+export const URL_SNAPSHOT_MAX_LENGTH = 32768;
+
+export type SnapshotDecodeErrorCode =
+  | 'empty'
+  | 'too_large'
+  | 'invalid_encoding'
+  | 'corrupted_or_truncated'
+  | 'invalid_payload';
+
+export type DecompressWorkspaceSnapshotResult =
+  | { ok: true; payload: WorkspaceSharePayload }
+  | { ok: false; code: SnapshotDecodeErrorCode; message: string };
+
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+function isValidWorkspaceSharePayload(value: unknown): value is WorkspaceSharePayload {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (!candidate.files || typeof candidate.files !== 'object' || Array.isArray(candidate.files)) {
+    return false;
+  }
+  return true;
+}
+
 function bufferToBase64Url(uint8: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < uint8.length; i++) {
@@ -64,65 +92,165 @@ export async function compressWorkspaceSnapshot(payload: WorkspaceSharePayload):
 const MAX_DECOMPRESSED_SNAPSHOT_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
+ * Decompresses a Base64url string into workspace snapshot payload with typed error details.
+ */
+export async function decompressWorkspaceSnapshotDetailed(
+  encoded: string
+): Promise<DecompressWorkspaceSnapshotResult> {
+  if (!encoded || typeof encoded !== 'string' || encoded.trim().length === 0) {
+    return {
+      ok: false,
+      code: 'empty',
+      message: 'Shared snapshot link is empty.'
+    };
+  }
+
+  const trimmed = encoded.trim();
+
+  if (trimmed.length > URL_SNAPSHOT_MAX_LENGTH) {
+    return {
+      ok: false,
+      code: 'too_large',
+      message: `Shared snapshot link exceeds the maximum supported length (${URL_SNAPSHOT_MAX_LENGTH.toLocaleString()} characters).`
+    };
+  }
+
+  if (!BASE64URL_RE.test(trimmed)) {
+    return {
+      ok: false,
+      code: 'invalid_encoding',
+      message: 'Shared snapshot link contains invalid encoding characters.'
+    };
+  }
+
+  if (trimmed.length % 4 === 1) {
+    return {
+      ok: false,
+      code: 'corrupted_or_truncated',
+      message: 'Shared snapshot link appears truncated or corrupted and could not be restored.'
+    };
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlToBuffer(trimmed);
+  } catch (err) {
+    void err;
+    return {
+      ok: false,
+      code: 'invalid_encoding',
+      message: 'Shared snapshot link could not be decoded from Base64url.'
+    };
+  }
+
+  if (bytes.byteLength > MAX_DECOMPRESSED_SNAPSHOT_BYTES) {
+    return {
+      ok: false,
+      code: 'too_large',
+      message: 'Shared snapshot payload exceeds the 5 MB safety limit.'
+    };
+  }
+
+  let parsed: unknown;
+  let parsedOk = false;
+
+  if (typeof DecompressionStream !== 'undefined') {
+    try {
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      const writeInput = new Uint8Array(bytes.byteLength);
+      writeInput.set(bytes);
+      writer.write(writeInput).catch((err) => {
+        void err;
+      });
+      writer.close().catch((err) => {
+        void err;
+      });
+
+      const reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalLength = 0;
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        const chunk = step.value;
+        if (chunk) {
+          totalLength += chunk.byteLength;
+          if (totalLength > MAX_DECOMPRESSED_SNAPSHOT_BYTES) {
+            await reader.cancel().catch((err) => {
+              void err;
+            });
+            return {
+              ok: false,
+              code: 'too_large',
+              message: 'Decompressed snapshot exceeds the 5 MB safety limit.'
+            };
+          }
+          chunks.push(chunk);
+        }
+      }
+      const decompressed = new Uint8Array(totalLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        decompressed.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const text = new TextDecoder().decode(decompressed);
+      parsed = JSON.parse(text);
+      parsedOk = true;
+    } catch (err) {
+      void err;
+      // Fallback for uncompressed raw JSON payload
+      try {
+        const rawText = new TextDecoder().decode(bytes);
+        parsed = JSON.parse(rawText);
+        parsedOk = true;
+      } catch (fallbackErr) {
+        void fallbackErr;
+        return {
+          ok: false,
+          code: 'corrupted_or_truncated',
+          message: 'Shared snapshot link appears truncated or corrupted and could not be restored.'
+        };
+      }
+    }
+  } else {
+    try {
+      const rawText = new TextDecoder().decode(bytes);
+      parsed = JSON.parse(rawText);
+      parsedOk = true;
+    } catch (err) {
+      void err;
+      return {
+        ok: false,
+        code: 'corrupted_or_truncated',
+        message: 'Shared snapshot link appears truncated or corrupted and could not be restored.'
+      };
+    }
+  }
+
+  if (!parsedOk || !isValidWorkspaceSharePayload(parsed)) {
+    return {
+      ok: false,
+      code: 'invalid_payload',
+      message: 'Shared snapshot link decoded, but the workspace payload is invalid.'
+    };
+  }
+
+  return { ok: true, payload: parsed };
+}
+
+/**
  * Decompresses a Base64url string into workspace snapshot payload.
  */
 export async function decompressWorkspaceSnapshot(encoded: string): Promise<WorkspaceSharePayload | null> {
   if (!encoded || typeof encoded !== 'string') return null;
-  try {
-    const bytes = base64UrlToBuffer(encoded);
-    if (bytes.byteLength > MAX_DECOMPRESSED_SNAPSHOT_BYTES) {
-      throw new Error('Snapshot payload exceeds maximum allowed size');
-    }
-
-    if (typeof DecompressionStream !== 'undefined') {
-      try {
-        const ds = new DecompressionStream('deflate-raw');
-        const writer = ds.writable.getWriter();
-        const writeInput = new Uint8Array(bytes.byteLength);
-        writeInput.set(bytes);
-        writer.write(writeInput).catch(() => {});
-        writer.close().catch(() => {});
-
-        const reader = ds.readable.getReader();
-        const chunks: Uint8Array[] = [];
-        let totalLength = 0;
-        while (true) {
-          const step = await reader.read();
-          if (step.done) break;
-          const chunk = step.value;
-          if (chunk) {
-            totalLength += chunk.byteLength;
-            if (totalLength > MAX_DECOMPRESSED_SNAPSHOT_BYTES) {
-              await reader.cancel().catch(() => {});
-              throw new Error('Decompressed snapshot exceeds 5 MB safety limit');
-            }
-            chunks.push(chunk);
-          }
-        }
-        const decompressed = new Uint8Array(totalLength);
-        let offset = 0;
-        for (const chunk of chunks) {
-          decompressed.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        const text = new TextDecoder().decode(decompressed);
-        return JSON.parse(text) as WorkspaceSharePayload;
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('safety limit')) {
-          throw err;
-        }
-        // Fallback for uncompressed raw JSON payload
-        const rawText = new TextDecoder().decode(bytes);
-        return JSON.parse(rawText) as WorkspaceSharePayload;
-      }
-    }
-
-    const rawText = new TextDecoder().decode(bytes);
-    return JSON.parse(rawText) as WorkspaceSharePayload;
-  } catch (err) {
-    if (typeof console !== 'undefined' && console.warn) {
-      console.warn('[CodeLab Share Snapshot Restore Error]:', err);
-    }
-    return null;
+  const result = await decompressWorkspaceSnapshotDetailed(encoded);
+  if (result.ok) {
+    return result.payload;
   }
+  if (typeof console !== 'undefined' && console.warn && 'code' in result) {
+    console.warn(`[CodeLab Share Snapshot Restore Error (${result.code})]:`, result.message);
+  }
+  return null;
 }
