@@ -56,6 +56,7 @@ const SUITES = [
   'tests/test-logger-save-errors.js',
   'tests/test-zip-engine.js',
   'tests/test-cascading-storage.js',
+  'tests/test-perf-persistence.js',
   'tests/test-search-replace.js',
   'tests/test-diagnostics-store.js',
   'tests/test-scm-engine.js',
