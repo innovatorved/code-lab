@@ -75,7 +75,9 @@ export const GuidedLabExtensionOptionsSchema = z.object({
   shSolutionFiles: z.record(z.string(), z.string()).optional(),
   shFiles: z.record(z.string(), z.string()).optional(),
   summary: z.string().optional(),
-  onStepComplete: z.function({ input: [GuidedStepSchema, z.number()], output: z.void() }).optional(),
+  onStepComplete: z
+    .function({ input: [GuidedStepSchema, z.number()], output: z.void() })
+    .optional(),
   onLabComplete: z.function({ input: [z.string()], output: z.void() }).optional()
 });
 
@@ -229,7 +231,11 @@ export const GitHubCloneOptionsSchema = z.object({
   signal: z.any().optional(),
   depth: z.number().int().positive().optional(),
   maxFiles: z.number().int().positive().default(2000),
-  maxFileSize: z.number().int().positive().default(5 * 1024 * 1024),
+  maxFileSize: z
+    .number()
+    .int()
+    .positive()
+    .default(5 * 1024 * 1024),
   concurrency: z.number().int().positive().default(8),
   clearExisting: z.boolean().default(false),
   onProgress: z.function({ input: [z.any()], output: z.void() }).optional(),
@@ -248,7 +254,10 @@ export const RuntimeExecuteOptionsSchema = z.object({
   printReplResult: z.boolean().optional(),
   testFilter: z.union([z.string(), z.array(z.string()), z.null()]).optional(),
   timeoutMs: z.number().positive().default(30000),
-  maxOutputBytes: z.number().positive().default(256 * 1024),
+  maxOutputBytes: z
+    .number()
+    .positive()
+    .default(256 * 1024),
   maxConsoleCalls: z.number().positive().default(5000),
   instanceId: z.string().optional(),
   concurrent: z.boolean().optional(),

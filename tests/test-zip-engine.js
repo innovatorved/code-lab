@@ -112,18 +112,18 @@ async function test(name, fn) {
 // Used as oracle / contract validator if leaf module is still being implemented.
 function computeCrc32(data) {
   const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data);
-  let crc = 0 ^ (-1);
+  let crc = 0 ^ -1;
   for (let i = 0; i < buf.length; i++) {
     crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ buf[i]) & 0xff];
   }
-  return (crc ^ (-1)) >>> 0;
+  return (crc ^ -1) >>> 0;
 }
 
 const CRC_TABLE = new Int32Array(256);
 for (let i = 0; i < 256; i++) {
   let c = i;
   for (let k = 0; k < 8; k++) {
-    c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   }
   CRC_TABLE[i] = c;
 }
@@ -134,10 +134,14 @@ async function run() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   const zip = getZipEngine();
-  const hasEngine = Boolean(zip && (typeof zip.createZip === 'function' || typeof zip.extractZip === 'function'));
+  const hasEngine = Boolean(
+    zip && (typeof zip.createZip === 'function' || typeof zip.extractZip === 'function')
+  );
 
   if (!hasEngine) {
-    console.log('  \x1b[33mℹ src/zip.ts engine not yet bundled/implemented — verifying contract specifications\x1b[0m');
+    console.log(
+      '  \x1b[33mℹ src/zip.ts engine not yet bundled/implemented — verifying contract specifications\x1b[0m'
+    );
   }
 
   // ── Tier 1: Feature Coverage ──────────────────────────────────────────────
@@ -165,7 +169,10 @@ async function run() {
       'hello.txt': 'Hello, CodeLab!'
     };
     const zipBytes = await zip.createZip(files);
-    assert.ok(zipBytes instanceof Uint8Array || Buffer.isBuffer(zipBytes), 'createZip must return Uint8Array');
+    assert.ok(
+      zipBytes instanceof Uint8Array || Buffer.isBuffer(zipBytes),
+      'createZip must return Uint8Array'
+    );
     assert.ok(zipBytes.length > 22, 'ZIP buffer must be larger than empty EOCD record');
 
     // Local file header signature: 0x04034b50 (PK\x03\x04)
@@ -186,16 +193,22 @@ async function run() {
     const extracted = await zip.extractZip(zipBytes);
 
     for (const [filePath, content] of Object.entries(original)) {
-      assert.equal(extracted[filePath], content, `Extracted content for ${filePath} must match original`);
+      assert.equal(
+        extracted[filePath],
+        content,
+        `Extracted content for ${filePath} must match original`
+      );
     }
   });
 
   await test('T1.5: Nested folder structures and deep paths are preserved in archive', async () => {
     if (!hasEngine) return;
     const files = {
-      'src/components/buttons/primary.tsx': 'export const PrimaryButton = () => <button>Click</button>;',
+      'src/components/buttons/primary.tsx':
+        'export const PrimaryButton = () => <button>Click</button>;',
       'src/components/inputs/text.tsx': 'export const TextInput = () => <input type="text" />;',
-      'public/assets/icons/logo.svg': '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" /></svg>'
+      'public/assets/icons/logo.svg':
+        '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" /></svg>'
     };
     const zipBytes = await zip.createZip(files);
     const extracted = await zip.extractZip(zipBytes);
@@ -320,9 +333,11 @@ async function run() {
     if (!hasEngine) return;
     const appFiles = {};
     for (let i = 1; i <= 20; i++) {
-      appFiles[`src/components/Component${i}.tsx`] = `export const Component${i} = () => <div>Component ${i}</div>;`;
+      appFiles[`src/components/Component${i}.tsx`] =
+        `export const Component${i} = () => <div>Component ${i}</div>;`;
     }
-    appFiles['index.html'] = '<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>';
+    appFiles['index.html'] =
+      '<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>';
     appFiles['src/main.tsx'] = 'import React from "react"; import ReactDOM from "react-dom";';
     appFiles['src/styles/index.css'] = ':root { --color-primary: #3b82f6; }';
     appFiles['public/manifest.json'] = '{"name": "React App"}';

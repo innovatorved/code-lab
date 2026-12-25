@@ -70,25 +70,36 @@ async function runTestSuite() {
     });
 
     assert.equal(res.ok, true, res.stderr);
-    assert.equal(chunkTimestamps.length >= 3, true, `Expected >= 3 chunks, got ${chunkTimestamps.length}`);
+    assert.equal(
+      chunkTimestamps.length >= 3,
+      true,
+      `Expected >= 3 chunks, got ${chunkTimestamps.length}`
+    );
 
     // Verify time delta: first and last chunk must be spaced apart by interval (>60ms)
     const timeSpread = chunkTimestamps[chunkTimestamps.length - 1].time - chunkTimestamps[0].time;
-    assert.equal(timeSpread >= 60, true, `Expected time spread >= 60ms between chunks, got ${timeSpread}ms (indicates batching)`);
+    assert.equal(
+      timeSpread >= 60,
+      true,
+      `Expected time spread >= 60ms between chunks, got ${timeSpread}ms (indicates batching)`
+    );
     assert.equal(chunkTimestamps[0].text, 'chunk-0');
     assert.equal(chunkTimestamps[1].text, 'chunk-1');
   });
 
   await test('[T1.2] Shell execute routes streaming stdout in real time to onStdout callback', async () => {
     const posix = shell.createPosixShell();
-    posix.vfs.writeFileSync('/workspace/counter.js', `
+    posix.vfs.writeFileSync(
+      '/workspace/counter.js',
+      `
       let i = 0;
       const t = setInterval(() => {
         process.stdout.write('step:' + i + '\\n');
         i++;
         if (i >= 3) clearInterval(t);
       }, 35);
-    `);
+    `
+    );
 
     const streamed = [];
     const res = await posix.execute('node counter.js', {
@@ -105,11 +116,14 @@ async function runTestSuite() {
 
   await test('[T1.3] Shell routes stderr stream chunks to onStderr callback separately', async () => {
     const posix = shell.createPosixShell();
-    posix.vfs.writeFileSync('/workspace/err-stream.js', `
+    posix.vfs.writeFileSync(
+      '/workspace/err-stream.js',
+      `
       console.log('out-1');
       console.error('err-1');
       console.log('out-2');
-    `);
+    `
+    );
 
     const outChunks = [];
     const errChunks = [];
@@ -175,10 +189,14 @@ async function runTestSuite() {
     const res1 = await posix.execute('if [ 5 -gt 2 ]; then echo "greater"; else echo "less"; fi');
     assert.equal(res1.stdout.trim(), 'greater');
 
-    const res2 = await posix.execute('if [ 2 -gt 5 ]; then echo "greater"; elif [ 2 -eq 2 ]; then echo "equal"; else echo "other"; fi');
+    const res2 = await posix.execute(
+      'if [ 2 -gt 5 ]; then echo "greater"; elif [ 2 -eq 2 ]; then echo "equal"; else echo "other"; fi'
+    );
     assert.equal(res2.stdout.trim(), 'equal');
 
-    const res3 = await posix.execute('if [ "abc" = "xyz" ]; then echo "same"; else echo "diff"; fi');
+    const res3 = await posix.execute(
+      'if [ "abc" = "xyz" ]; then echo "same"; else echo "diff"; fi'
+    );
     assert.equal(res3.stdout.trim(), 'diff');
   });
 
@@ -211,19 +229,27 @@ async function runTestSuite() {
 
   await test('[T2.6] For loop break and continue controls loop iteration', async () => {
     const posix = shell.createPosixShell();
-    const resBreak = await posix.execute('for x in 1 2 3 4 5; do if [ $x -eq 3 ]; then break; fi; echo $x; done');
+    const resBreak = await posix.execute(
+      'for x in 1 2 3 4 5; do if [ $x -eq 3 ]; then break; fi; echo $x; done'
+    );
     assert.equal(resBreak.stdout.trim(), '1\n2');
 
-    const resCont = await posix.execute('for x in 1 2 3 4; do if [ $x -eq 2 ]; then continue; fi; echo $x; done');
+    const resCont = await posix.execute(
+      'for x in 1 2 3 4; do if [ $x -eq 2 ]; then continue; fi; echo $x; done'
+    );
     assert.equal(resCont.stdout.trim(), '1\n3\n4');
   });
 
   await test('[T2.7] Case statement matches exact and wildcard branches', async () => {
     const posix = shell.createPosixShell();
-    const res1 = await posix.execute('val="prod"; case $val in dev) echo "development";; prod) echo "production";; *) echo "unknown";; esac');
+    const res1 = await posix.execute(
+      'val="prod"; case $val in dev) echo "development";; prod) echo "production";; *) echo "unknown";; esac'
+    );
     assert.equal(res1.stdout.trim(), 'production');
 
-    const res2 = await posix.execute('val="testing"; case $val in test*) echo "matched-prefix";; *) echo "fallback";; esac');
+    const res2 = await posix.execute(
+      'val="testing"; case $val in test*) echo "matched-prefix";; *) echo "fallback";; esac'
+    );
     assert.equal(res2.stdout.trim(), 'matched-prefix');
   });
 
@@ -301,7 +327,10 @@ async function runTestSuite() {
   await test('[T3.5] Workbench streams newline-terminated chunks to the live DOM immediately', () => {
     const logDiv = {
       children: [],
-      appendChild(el) { el.parentNode = this; this.children.push(el); },
+      appendChild(el) {
+        el.parentNode = this;
+        this.children.push(el);
+      },
       lastElementChild: null
     };
     const mockContainer = {
@@ -323,17 +352,29 @@ async function runTestSuite() {
       assert.ok(!wb.ptyEngine.container, 'ptyEngine must not own the DOM in production wiring');
 
       wb._appendTerminalStream('stdout', 'Cloning into demo...\n');
-      assert.equal(logDiv.children.length, 1, 'a newline-terminated chunk must render a DOM line immediately');
+      assert.equal(
+        logDiv.children.length,
+        1,
+        'a newline-terminated chunk must render a DOM line immediately'
+      );
       assert.equal(logDiv.children[0].innerHTML, 'Cloning into demo...');
 
       wb._appendTerminalStream('stdout', 'Receiving objects: 50%\n');
-      assert.equal(logDiv.children.length, 2, 'each completed line must append without waiting for the command to finish');
+      assert.equal(
+        logDiv.children.length,
+        2,
+        'each completed line must append without waiting for the command to finish'
+      );
 
       // Carriage-return progress updates overwrite the active line in place (no new nodes).
       wb._appendTerminalStream('stdout', 'Receiving objects: 80%\r');
       wb._appendTerminalStream('stdout', 'Receiving objects: 100%\r');
       wb._appendTerminalStream('stdout', 'Receiving objects: 100% (10/10), done.\n');
-      assert.equal(logDiv.children.length, 3, 'carriage-return updates must not accumulate extra DOM lines');
+      assert.equal(
+        logDiv.children.length,
+        3,
+        'carriage-return updates must not accumulate extra DOM lines'
+      );
       assert.equal(logDiv.children[2].innerHTML, 'Receiving objects: 100% (10/10), done.');
 
       // A trailing partial line is shown, then reused when its newline arrives.
@@ -389,7 +430,11 @@ async function runTestSuite() {
   await test('[T4.4] ansiToHtml preserves color codes without breaking on control sequences', () => {
     const greenText = '\x1b[32mOK\x1b[0m';
     const html = terminal.ansiToHtml(greenText);
-    assert.equal(html.includes('cl-ansi-green'), true, `Expected green color style in html: ${html}`);
+    assert.equal(
+      html.includes('cl-ansi-green'),
+      true,
+      `Expected green color style in html: ${html}`
+    );
     assert.equal(html.includes('OK'), true);
 
     const boldRed = '\x1b[1m\x1b[31mFAIL\x1b[0m';
@@ -525,12 +570,20 @@ async function runTestSuite() {
     assert.equal(wb._isAbortResult({ cancelled: true }, null), true, 'cancelled => abort');
     assert.equal(wb._isAbortResult({ aborted: true }, null), true, 'aborted => abort');
     assert.equal(wb._isAbortResult({ exitCode: 130 }, null), true, 'exitCode 130 => abort');
-    assert.equal(wb._isAbortResult({ exitCode: 0, stdout: 'ok' }, null), false, 'normal result is not an abort');
+    assert.equal(
+      wb._isAbortResult({ exitCode: 0, stdout: 'ok' }, null),
+      false,
+      'normal result is not an abort'
+    );
 
     const ac = new AbortController();
     ac.abort('SIGINT');
     assert.equal(wb._isAbortResult(null, ac.signal), true, 'aborted signal => abort');
-    assert.equal(wb._isAbortResult(null, new AbortController().signal), false, 'live signal => not abort');
+    assert.equal(
+      wb._isAbortResult(null, new AbortController().signal),
+      false,
+      'live signal => not abort'
+    );
   });
 
   await test('[T5.6] Interrupting a command prints exactly one ^C and no SIGINT/error spam', () => {
@@ -551,10 +604,12 @@ async function runTestSuite() {
 
     wb._handleInterrupt();
 
-    const texts = wb.terminalLogs.map(l => l.text);
-    assert.equal(texts.filter(t => t === '^C').length, 1, 'Exactly one ^C must be printed');
+    const texts = wb.terminalLogs.map((l) => l.text);
+    assert.equal(texts.filter((t) => t === '^C').length, 1, 'Exactly one ^C must be printed');
     assert.equal(
-      texts.some(t => /SIGINT|Interrupted by user|Execution error|Test runner error/.test(String(t))),
+      texts.some((t) =>
+        /SIGINT|Interrupted by user|Execution error|Test runner error/.test(String(t))
+      ),
       false,
       'Interrupt must not leak SIGINT / abort error noise into the terminal'
     );
@@ -582,39 +637,80 @@ async function runTestSuite() {
     engine.submitLine();
 
     // Immediately after submitLine, command should be echoed and engine should be busy
-    assert.equal(engine.isBusy, true, 'Engine must be marked busy while async onCommand is pending');
-    assert.equal(engine.isCommandRunning(), true, 'isCommandRunning() must return true while command is running');
+    assert.equal(
+      engine.isBusy,
+      true,
+      'Engine must be marked busy while async onCommand is pending'
+    );
+    assert.equal(
+      engine.isCommandRunning(),
+      true,
+      'isCommandRunning() must return true while command is running'
+    );
     assert.equal(executed.length, 1);
     assert.equal(executed[0], 'sleep 5');
-    assert.equal(engine.logs.some(l => l.type === 'system' && l.text.includes('sleep 5')), true, 'Command must be echoed to logs immediately');
+    assert.equal(
+      engine.logs.some((l) => l.type === 'system' && l.text.includes('sleep 5')),
+      true,
+      'Command must be echoed to logs immediately'
+    );
 
     // Attempt to type and submit another command while busy
-    engine.handleKeyDown({ key: 'l', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
-    engine.handleKeyDown({ key: 's', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
-    engine.handleKeyDown({ key: 'Enter', preventDefault: () => {}, ctrlKey: false, metaKey: false, altKey: false });
+    engine.handleKeyDown({
+      key: 'l',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
+    engine.handleKeyDown({
+      key: 's',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
+    engine.handleKeyDown({
+      key: 'Enter',
+      preventDefault: () => {},
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false
+    });
 
     assert.equal(engine.buffer, '', 'Typing must be blocked while foreground command is running');
     assert.equal(executed.length, 1, 'Concurrent command submission must be blocked while busy');
 
     // Resolve the running command
     resolveCmd();
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
 
     assert.equal(engine.isBusy, false, 'Engine must clear isBusy after command resolves');
-    assert.equal(engine.isCommandRunning(), false, 'isCommandRunning() must return false after command resolves');
+    assert.equal(
+      engine.isCommandRunning(),
+      false,
+      'isCommandRunning() must return false after command resolves'
+    );
   });
 
   await test('[T6.2] Workbench _handleReplCommand hides prompt while busy and rejects concurrent commands', async () => {
     const activeLine = {
       style: { display: '' },
       innerHTML: '',
-      setAttribute(k, v) { this[k] = v; },
-      removeAttribute(k) { delete this[k]; }
+      setAttribute(k, v) {
+        this[k] = v;
+      },
+      removeAttribute(k) {
+        delete this[k];
+      }
     };
     const promptEl = { textContent: 'codelab:~$ ' };
     const logDiv = {
       children: [],
-      appendChild(el) { el.parentNode = this; this.children.push(el); },
+      appendChild(el) {
+        el.parentNode = this;
+        this.children.push(el);
+      },
       scrollTop: 0,
       scrollHeight: 100
     };
@@ -649,20 +745,40 @@ async function runTestSuite() {
     // While p1 is pending:
     assert.equal(wb.isRunning, true, 'Workbench must be in running state');
     assert.equal(activeLine['data-busy'], 'true', 'Active prompt line must have data-busy="true"');
-    assert.equal(promptEl.textContent, '', 'Active prompt label must be cleared while command runs');
-    assert.equal(wb.terminalLogs.some(l => l.type === 'system' && l.text.includes('node index.js')), true, 'Command must be echoed before shell.execute finishes');
+    assert.equal(
+      promptEl.textContent,
+      '',
+      'Active prompt label must be cleared while command runs'
+    );
+    assert.equal(
+      wb.terminalLogs.some((l) => l.type === 'system' && l.text.includes('node index.js')),
+      true,
+      'Command must be echoed before shell.execute finishes'
+    );
 
     // Try running a second command concurrently
     await wb._handleReplCommand('echo second');
-    assert.equal(executedCmds.length, 1, 'Second command must not execute while first command is still running');
+    assert.equal(
+      executedCmds.length,
+      1,
+      'Second command must not execute while first command is still running'
+    );
 
     // Finish first command
     resolveShell();
     await p1;
 
     assert.equal(wb.isRunning, false, 'Workbench must clear isRunning after command completes');
-    assert.equal(activeLine['data-busy'], undefined, 'data-busy attribute must be removed after command completes');
-    assert.equal(promptEl.textContent.includes('codelab:'), true, 'Active prompt label must be restored after command completes');
+    assert.equal(
+      activeLine['data-busy'],
+      undefined,
+      'data-busy attribute must be removed after command completes'
+    );
+    assert.equal(
+      promptEl.textContent.includes('codelab:'),
+      true,
+      'Active prompt label must be restored after command completes'
+    );
   });
 
   await test('[T6.3] Background jobs (&) survive foreground Ctrl+C abort and can be killed individually', async () => {
@@ -678,7 +794,11 @@ async function runTestSuite() {
 
     // Background job must still be running
     const jobsRes = await posix.execute('jobs');
-    assert.equal(jobsRes.stdout.includes('Running'), true, `Expected background job to still be Running, got: ${jobsRes.stdout}`);
+    assert.equal(
+      jobsRes.stdout.includes('Running'),
+      true,
+      `Expected background job to still be Running, got: ${jobsRes.stdout}`
+    );
 
     // Kill background job #1
     const killRes = await posix.execute('kill %1');
@@ -710,7 +830,11 @@ async function runTestSuite() {
     wb.terminalLogs.push({ type: 'stdout', text: 'session 2 output' });
     wb.switchTerminalSession('session-1');
 
-    assert.equal(wb.terminalLogs.length, 0, 'Session 1 logs must remain cleared after switching back from session 2');
+    assert.equal(
+      wb.terminalLogs.length,
+      0,
+      'Session 1 logs must remain cleared after switching back from session 2'
+    );
     wb.switchTerminalSession(s2);
     assert.equal(wb.terminalLogs.length, 1, 'Session 2 logs must remain intact');
   });
@@ -750,14 +874,26 @@ async function runTestSuite() {
 
     wb.unstageGitFile('index.js');
     status = wb.getGitStatus();
-    assert.equal(status.some((s) => s.path === 'index.js' && s.staged), false, 'index.js should be unstaged');
+    assert.equal(
+      status.some((s) => s.path === 'index.js' && s.staged),
+      false,
+      'index.js should be unstaged'
+    );
 
     wb.stageAllGitFiles();
     status = wb.getGitStatus();
-    assert.equal(status.every((s) => s.staged), true, 'All changed files should be staged after stageAllGitFiles()');
+    assert.equal(
+      status.every((s) => s.staged),
+      true,
+      'All changed files should be staged after stageAllGitFiles()'
+    );
 
     const commitHash = wb.commitGitChanges('feat: update index and add new.js');
-    assert.equal(typeof commitHash === 'string' && commitHash.length > 0, true, 'commitGitChanges must return commit hash');
+    assert.equal(
+      typeof commitHash === 'string' && commitHash.length > 0,
+      true,
+      'commitGitChanges must return commit hash'
+    );
     assert.equal(wb.getGitStatus().length, 0, 'Working tree must be clean after commit');
   });
 
@@ -1323,7 +1459,7 @@ async function runTestSuite() {
   }
 }
 
-runTestSuite().catch(err => {
+runTestSuite().catch((err) => {
   console.error('Fatal test suite failure:', err);
   process.exit(1);
 });

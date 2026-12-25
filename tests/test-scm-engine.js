@@ -94,7 +94,8 @@ function referenceComputeGitStatus(vfsFiles, repoRoot, gitState) {
     }
   }
 
-  const isClean = untracked.length === 0 && modified.length === 0 && deleted.length === 0 && staged.length === 0;
+  const isClean =
+    untracked.length === 0 && modified.length === 0 && deleted.length === 0 && staged.length === 0;
 
   return {
     branch: gitState.branch,
@@ -157,10 +158,12 @@ async function run() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   const scmMod = getScmEngine();
-  const computeGitStatus = (scmMod && scmMod.computeGitStatus) ? scmMod.computeGitStatus : referenceComputeGitStatus;
-  const stageFile = (scmMod && scmMod.stageFile) ? scmMod.stageFile : referenceStageFile;
-  const unstageFile = (scmMod && scmMod.unstageFile) ? scmMod.unstageFile : referenceUnstageFile;
-  const commitChanges = (scmMod && scmMod.commitChanges) ? scmMod.commitChanges : referenceCommitChanges;
+  const computeGitStatus =
+    scmMod && scmMod.computeGitStatus ? scmMod.computeGitStatus : referenceComputeGitStatus;
+  const stageFile = scmMod && scmMod.stageFile ? scmMod.stageFile : referenceStageFile;
+  const unstageFile = scmMod && scmMod.unstageFile ? scmMod.unstageFile : referenceUnstageFile;
+  const commitChanges =
+    scmMod && scmMod.commitChanges ? scmMod.commitChanges : referenceCommitChanges;
 
   // ── Tier 1: Feature Coverage ──────────────────────────────────────────────
   console.log('── Tier 1: Feature Coverage ──');

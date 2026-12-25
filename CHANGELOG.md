@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.8.0] - 2026-12-05
 
 ### Added
+
 - **Real Linux Terminal Extension (`src/extensions/linux.ts`, `@innovatorved/code-lab/extensions/linux`)**: Opt-in extension that boots a real Linux kernel compiled to WebAssembly ([unkernel](https://github.com/pithings/unkernel) `0.3.0-261202-b033dc7`) in a Web Worker. Every terminal tab gets its own guest pty (full-screen programs like `vi`, `top` and `less` work, and `Ctrl+C` sends `SIGINT` to the guest). The unkernel SDK is loaded lazily from a pinned jsDelivr URL (or a self-hosted `sdkUrl`), so the extension itself is ~5 KB gzipped and no COOP/COEP headers are needed. Browsers without WebAssembly JSPI (Chrome/Edge < 137, Firefox < 153, Safari < 27) report `status: 'unsupported'` and keep the simulated POSIX shell.
 - **`language: 'sh'` Guided Steps (`src/schemas.ts`, `src/workbench.ts`)**: Steps accept `setup` (runs as root when the step opens, then snapshots the machine) and `check` (runs as root on Verify; exit status 0 passes) plus `timeoutMs`. Results appear in the Test Suite tab and drive step completion like JS/TS tests. New `shFiles` / `shStarterFiles` / `shSolutionFiles` options and an `SH` language button.
 - **Reset Machine (`src/workbench.ts`)**: "Linux: Reset Machine" in the command palette, a Reset machine button in the terminal drawer and a clickable Linux status bar item restore the current step's snapshot (or the fresh-boot state).
@@ -38,12 +39,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Docs & Examples**: ADR-008, `ARCHITECTURE.md` §7, `docs/PLUGINS.md` shell-lab and CSP notes, GPL-2.0 notes in `docs/licenses.md`, `examples/linux-lab-embed.html`.
 
 ### Changed
+
 - **No top navbar; VS Code compact layout (`src/workbench.ts`, `src/code-lab.css`)**: The 35px titlebar is gone and the editor gets that height back. File, Edit, Selection, View, Go, Run, Terminal and Help moved behind a ☰ button at the top of the Activity Bar, like VS Code's compact menu bar. The menu is a vertical WAI-ARIA menubar: Up/Down move between menus, Right/Enter open one, Left/Escape step back. The Guided/Sandbox switch, language switch, Run/Verify/Stop, Preview, Share and Exit Lab now sit on the right of the editor tab row, and they collapse to icons when the editor is narrow. Fullscreen moved to the bottom of the Activity Bar. The panel toggle stays in the status bar, and the Guided Lab Steps Activity Bar item now carries `#cl-toggle-guide-btn`. The lab title appears in the ☰ button's tooltip. The command palette is still on `⌘P` / `⇧⌘P` and under View.
 - **Cursor Light theme (`packages/ui/src/themes.ts`, `src/code-lab.css`, Monaco and xterm light themes)**: The light theme moves from Warm Paper to cool neutral grays: a white editor and active tab, `#f7f7f7` chrome, `#e5e5e5` hairlines and a cool-tinted editor selection. Light terminal `blue`/`brightBlue` are real blues again, so `ls --color` directories are readable.
 - **Light is the default theme**: With `theme: 'auto'` (the default), the workbench follows the host page's `data-theme`, then an explicit OS dark preference, and otherwise uses light. The `workbench.colorTheme` setting now defaults to `light`. Pass `theme: 'dark'` to keep the previous default.
 - **Smoother interactions (`src/code-lab.css`)**: A shared ease-out transition for buttons, tabs, list rows and inputs. The workbench also gets thin theme-aware scrollbars, themed text selection and caret, and a lighter scrim with no blur behind the command palette and modals. The palette sits on the panel surface, and keyboard navigation through its results is instant.
 
 ### Fixed
+
 - **Host design tokens are respected again**: When the host page defines `--ds-canvas` or `--ds-surface`, the built-in themes no longer write inline `--cl-*` colors over them. Sites like dsa-in-depth, system-design-in-depth and sql-in-depth therefore keep their own palette (for example Warm Paper) in both light and dark.
 - **Focus restore after closing a menu** now prefers the active editor tab and never targets a hidden menu trigger.
 - **Linux status bar button had no accessible name before boot**: `#cl-status-linux` now has an `aria-label` that starts with its visible status text.
@@ -51,27 +54,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.7.4] - 2026-11-29
 
 ### Fixed
+
 - **Warm Paper Light Theme Parity Test (`tests/browser/vscode-deep-parity.spec.ts`)**: Aligned Playwright light-theme token assertions with the updated Warm Paper v1.2 palette (`--cl-bg: #f7f7f5`, `--cl-bg-elevated: #f1f1ee`, `--cl-bg-panel: #ffffff`).
 
 ## [0.7.3] - 2026-11-29
 
 ### Changed
+
 - **Monochrome Design System & Geist Typography Alignment (`src/code-lab.css`, `packages/ui/src/themes.ts`, `packages/ui/src/settings-dialog.ts`, `packages/sql/src/styles.ts`, `src/workbench/intellisense.ts`, `src/workbench/xterm-adapter.ts`)**: Aligned dark (Charcoal Ink) and light (Warm Paper) surfaces, borders, semantic status tokens, and Monaco/xterm themes with the shared In-Depth Engineering design system, restoring crisp `Geist` sans UI chrome and `Geist Mono` code/terminal/keycap hierarchy.
 - **Workbench & Cloud IDE Visual Polish (`src/code-lab.css`, `examples/cloud-ide/src/pages/index.astro`, `examples/index.html`, `src/sample.html`)**: Added `2px` rounded left active pill indicators on Activity Bar and Explorer rows, unified bordered `<kbd>` keycaps, upgraded dialogs and command palette with `12px` radius, frosted scrims, elevated header bands, and reduced-motion-safe entrance animations, and polished the Cloud IDE home screen with a `40×40` subtle grid backdrop, bordered brand tile, and live status badge.
 
 ## [0.7.2] - 2026-11-29
 
 ### Fixed
+
 - **UI Density & Bottom Drawer Overflow (`src/code-lab.css`, `src/workbench.ts`, `src/workbench/*`)**: Resolved bottom drawer tab overflow/clipping and tightened workbench visual density and alignment across viewports.
 - **Python Extension `testFilter` & Runtime Hardening (`src/extensions/python.ts`, `src/runtime.ts`, `src/shell.ts`, `src/scm.ts`, `src/storage.ts`, `src/search.ts`)**: Added `testFilter` support in the Python 3.12 extension and resolved audit findings across runtime, shell, storage, search, and SCM layers.
 
 ### Changed & Removed
+
 - **Monorepo Simplification (`apps/web`, `packages/*`, `tools/check-boundaries.js`)**: Folded `apps/web` kernel bootstrap into `@code-lab/ui` (`packages/ui/src/kernel.ts`), removed redundant per-package `tsconfig.json` files, and cleaned up dead VFS/UI code.
 - **Playwright Test Consolidation (`playwright.config.ts`, `tests/browser/*`, `tests/vscode-e2e/*`)**: Consolidated duplicate Playwright configs and test servers into a single unified browser test harness.
 
 ## [0.7.1] - 2026-11-24
 
 ### Fixed
+
 - **SQL Studio `JOIN`, Table Alias, Multi-Column `GROUP BY` & `ROUND` Engine (`src/runtime.ts`)**: Fixed `createSqliteDatabase._executeSelect` falling through to literal-echo mode on aliased `FROM`/`JOIN` queries; SQL Studio now evaluates `INNER`/`LEFT JOIN`, qualified columns (`c.name`), multi-column `GROUP BY`, and `ROUND(SUM(...) / ...)` expressions.
 - **Workbench UI Bugs & Memory Leaks (`src/workbench.ts`, `src/workbench/diff-editor.ts`, `src/workbench/icons.ts`, `src/workbench/intellisense.ts`)**:
   - Fixed Inline Diff Editor staying hidden (`#cl-inline-diff-container[hidden]`).
@@ -84,6 +92,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Examples & Cloud IDE (`examples/cloud-ide/src/pages/index.astro`, `examples/guided-lab-embed.html`, `examples/index.html`, `examples/react-embed.tsx`)**: Fixed Cloud IDE close-button blank-screen trap, grouped landing modal chips into Interactive Sandboxes vs Sample GitHub Repositories, fixed Guided Lab embed step schema, and removed redundant `<script>` tags.
 
 ### Changed & Removed
+
 - **UI Hierarchy & Density (`src/workbench.ts`, `src/code-lab.css`)**: Removed duplicate topbar Settings gear and duplicate breadcrumb Command Palette button; tightened bottom drawer tab labels/padding so tabs fit cleanly at `1440px` without clipping.
 - **Bundle & Workspace Cleanup (`tools/bundle.js`, `package.json`, `packages/*`, `src/workbench/*`)**:
   - Deleted 4 unused workspace packages (`packages/{editor,runtime,terminal,preview}`), 5 orphaned `src/workbench/*.ts` files, ~500 lines of overridden legacy CSS, 324 lines of duplicate `NODE_AMBIENT_DTS`, ~300 lines of dead `.app-header` code, hardcoded C++ demo fixture, and stale root/research scratchpads (4,000+ net lines removed).
@@ -92,6 +101,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.7.0] - 2026-11-19
 
 ### Added
+
 - **Drag-and-Drop Local OS File Upload into Explorer (`src/workbench.ts`, `src/code-lab.css`)**:
   - Drop local files from the OS onto the Explorer root or any folder to import them into the workspace and shell VFS (`importDroppedFiles`), with visual `.drag-over` drop highlights, copy cursor feedback, 2 MB per-file guard, and reserved-path (`.git`, `node_modules`) protection.
 - **Zen / Focus Mode (`src/workbench.ts`, `src/code-lab.css`)**:
@@ -101,12 +111,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added standalone embed examples (`examples/react-embed.html`, `examples/nextjs-embed.tsx`, `examples/web-component.html`, `examples/sql-only.html`) and Cloud IDE CI verification.
 
 ### Fixed
+
 - **Terminal Foreground Server Lifecycle & Multi-Session Isolation (`src/workbench.ts`, `src/shell.ts`)**:
   - Prevented auto-running projects on `git clone`; held foreground servers (`serve`, `npm run dev`, `vite`, `node server.js`, `bun run server.ts`, `python3 -m http.server`) in the terminal until `Ctrl+C` while keeping sibling terminal sessions isolated with per-session running, abort, output, and environment state.
 
 ## [0.6.1] - 2026-11-16
 
 ### Changed
+
 - **Unified Geist Monochrome Design System (`src/code-lab.css`, `packages/ui/src/themes.ts`, `packages/ui/src/settings-dialog.ts`, `packages/sql/src/styles.ts`, `src/workbench/`)**:
   - Replaced all copied VS Code blue tokens (`#0078d4`, `#005fb8`, `#04395e`) with the unified **Charcoal Ink** (`#0f0f10` canvas, `#141415` chrome, `#18181a` surface, `#27272a` hairline border, `#f4f4f5` primary ink/CTA) and **Warm Paper** (`#ffffff` canvas, `#f7f7f5` chrome, `#f1f1ee` surface, `#e6e4df` hairline border, `#18181b` primary ink/CTA) design system shared across `system-design-in-depth`, `dsa-in-depth`, and `interview-copilot-admin`, with seamless `--ds-*` / `--*` host CSS custom-property inheritance.
   - Standardized typography on **Geist** (`--cl-font-sans`) for UI chrome and **Geist Mono** (`--cl-font-mono`) for code editors, Monaco `DiffEditor`, `@xterm/xterm` terminal, and standalone SQL editor, backed by a tokenized type scale (`--cl-text-2xs` through `--cl-text-xl`).
@@ -115,6 +127,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.6.0] - 2026-11-15
 
 ### Added
+
 - **Authentic VS Code Dark Modern & Light Modern Design System (`packages/ui/src/themes.ts`, `packages/ui/src/settings-dialog.ts`, `src/workbench/icons.ts`, `src/code-lab.css`)**:
   - Upgraded built-in themes to authentic `vscode.dev` Dark Modern (`#1f1f1f` editor, `#181818` chrome, `#0078d4` accent) and Light Modern (`#ffffff` editor, `#f8f8f8` chrome, `#005fb8` accent) tokens, aligned Settings UI (`Cmd+,`) and all secondary panels, added uniform `24x24` Activity Bar Codicons and colored Seti file-type icons, added Explorer `OUTLINE` & `TIMELINE` sections, and strictly scoped all CSS rules under `.codelab` / `.cl-` with zero host-page style leakage.
   - Added complete `0px` bottom-panel collapse (`display: none`) across Close (`×`), `Cmd+J` / `Ctrl+J` / `Ctrl+\``, Titlebar toggle, Status Bar toggle, and horizontal splitter drag-down (`< 56px` snap-to-collapse) while keeping right-side terminal actions pinned.
@@ -130,6 +143,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.5.0] - 2026-11-14
 
 ### Added
+
 - **VS Code 5-Region Layout Architecture (`src/workbench.ts`, `src/code-lab.css`)**:
   - Implemented full VS Code 5-region workbench topology:
     - **Top Menu Bar & Title Bar**: Accessible top menu bar featuring File, Edit, Selection, View, Go, Run, Terminal, and Help menus with keyboard navigation, accelerators, and click-outside dismissal.
@@ -151,6 +165,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.4.0] - 2026-11-13
 
 ### Added
+
 - **4-Layer Modular Workspace Monorepo (`packages/*`, `apps/web`, `tools/check-boundaries.js`)**:
   - Split core capabilities into 11 strict-TypeScript Bun workspaces: `@code-lab/core` (DI `ServiceContainer` with cycle detection, `DisposableStore`, `Emitter`, typed `CodeLabError`, structured `Logger`), `@code-lab/fs` (pluggable `MemoryBackend`, `IndexedDbBackend`, `OpfsBackend`), `@code-lab/settings` (JSONC parser, JSON Schema validator, 4-scope `ConfigurationService`), `@code-lab/commands` (`ContextKeyService` `when`-expression evaluator, `CommandRegistry`, `KeybindingService` with `-command` unbinding), `@code-lab/sql`, `@code-lab/editor`, `@code-lab/runtime`, `@code-lab/terminal`, `@code-lab/preview`, `@code-lab/ui`, and `apps/web` (`createCodeLabKernel`).
   - Added `tools/check-boundaries.js` (`bun run check:boundaries`) enforcing one-way layer imports, public `src/index.ts` encapsulation, zero circular dependencies (Tarjan SCC), and zero DOM globals in `@code-lab/core`.
@@ -164,6 +179,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Declarative `PluginRegistry` (`CodeLab.use(manifest)`, `workbench.registerPlugin(manifest)`) supporting lazy `activationEvents` and `contributes.{commands,settings,keybindings,themes,panels,languages}`, plus a live **Observability** drawer tab and `WorkbenchErrorBoundary`.
 
 ### Fixed
+
 - **All 26 Phase 1 Self-Audit Findings (`6 P0`, `14 P1`, `6 P2`)**:
   - Patched all root and `examples/cloud-ide` dependency CVEs (`zod@4.6.7`, `esbuild@0.28.2`, `astro@7.4.11` — `bun audit` 0 vulnerabilities).
   - Hardened `preview-sw.js` CSP/nosniff/302-navigate isolation, removed `allow-same-origin` from HTTP client response previews, fixed Worker VFS binary sync & timeout stream preservation, fixed inline Explorer create/rename (`F2`), and added comprehensive unit, regression, and Playwright Chromium E2E suites (47 Node/Bun suites + 30 Playwright Chromium tests).
@@ -171,6 +187,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.3.2] - 2026-10-26
 
 ### Added
+
 - **Terminal Foreground Command Locking & Background Job Isolation (`src/terminal.ts`, `src/workbench.ts`, `src/shell.ts`)**:
   - `PTYTerminalEngine` and `CodeLabWorkbench._handleReplCommand()` now lock the terminal while a foreground command is running (`isBusy` / `isCommandRunning()`), immediately echoing the command, hiding the active prompt line and blinking cursor (`data-busy="true"`), and blocking concurrent command submission until the active command completes or is interrupted via `Ctrl+C`.
   - Background shell jobs (`cmd &`) now run with an independent per-job `AbortController` registered in the shell job table, surviving foreground `Ctrl+C` (`SIGINT`) interrupts while remaining controllable via `jobs`, `fg`, `bg`, and `kill %1`.
@@ -180,6 +197,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Multi-Session Terminal Bar**: Added a session switcher pill bar (`bash-1`, `+`, `×`) in the terminal drawer header and fixed terminal clearing (`Ctrl+L`, `clear`, Clear button) so session log arrays remain bound across session switches.
 
 ### Fixed
+
 - **UI & Workbench Polish**:
   - Fixed Split-Run dropdown menu (`#cl-split-run-menu`) not opening on click due to `.open` vs `.active` CSS class mismatch.
   - Fixed terminal visual cursor synchronization on `ArrowLeft`, `ArrowRight`, `Home`, `End`, and mouse click.
@@ -196,6 +214,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.3.1] - 2026-10-26
 
 ### Added
+
 - **C++ WASI Toolchain Resilient Fallback (`@innovatorved/code-lab/extensions/cpp`)**:
   - Offline and network-resilient compilation fallback when remote WASI assets or sysroot (`sysroot.tar`) return HTTP 404 or cannot be downloaded.
   - Exported `buildWasiPrintWasm(stdoutText, exitCode, stderrText)` generating minimal, deterministic WASI binaries for immediate execution without remote toolchain dependencies.
@@ -203,12 +222,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added `'error'` stage support in `CppToolchainProgressSchema`.
 
 ### Fixed
+
 - **Node 20 Runtime Compatibility**: Guarded `navigator.clipboard` access in `shareSnapshot()` against environments where `navigator` global is undefined.
 - **Workbench Drawer Navigation**: Stabilized drawer tabs so primary panels (`tests`, `preview`, `terminal`, `stdin`, `ports`, `network`, `inspector`) remain consistently accessible during user navigation.
 
 ## [0.3.0] - 2026-10-24
 
 ### Added
+
 - **Core Codebase Modularization (`src/workbench/`, `src/runtime/`, `src/shell/`)**:
   - Refactored monolithic files into clean, single-responsibility submodules while keeping all package entrypoints (`src/index.ts`, `dist/code-lab.{js,esm.js,d.ts}`, `dist/extensions/*`) 100% backwards-compatible.
   - Safe, idempotent `.use()` extension chaining that refreshes toolbar and language switcher controls without destroying an already mounted Monaco instance or leaking DOM listeners.
@@ -236,6 +257,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.2.0] - 2026-10-24
 
 ### Added
+
 - **Real C++20 in WebAssembly Extension (`@innovatorved/code-lab/extensions/cpp`, `src/extensions/cpp.ts`)**:
   - Real ~35 MB Clang/LLVM + LLD (`wasm-ld`) + WASI C++20 Sysroot (`libc` + `libc++`) toolchain downloaded on demand only when `cppExtension` is used and cached persistently in `IndexedDB` (`codelab_cpp_toolchain_v1`).
   - Built-in Competitive Programming & DSA headers seeded into `/usr/include`: `<bits/stdc++.h>`, `<codelab/dsa.hpp>` (`ListNode`, `TreeNode`, `buildLinkedList`, `buildBinaryTree`, `printMatrix`, `BenchmarkTimer`), and `<codelab/test.hpp>` (`DESCRIBE`, `TEST`, `IT`, `ASSERT_EQ`, `ASSERT_NE`, `ASSERT_TRUE`, `ASSERT_FALSE`) emitting structured `__CODELAB_TEST__:{json}` markers to `code-lab`'s Test Suite drawer and Guided Lab `Verify Step`.
@@ -254,6 +276,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Workbench language switcher dynamically renders pills for the enabled languages (`wb.enabledLanguages`).
 
 ### Breaking Changes & Migration Guide (`v0.1.x` $\rightarrow$ `v0.2.0`)
+
 1. **Default Workbench Language Surface (`['js']` by default)**:
    - **Before (`v0.1.x`)**: Mounting a standalone workbench without language extensions exposed only JavaScript unless `guidedLabExtension` was configured with `ts*` files.
    - **Now (`v0.2.0`)**: JavaScript (`javascriptExtension`) + zero-dependency virtual `node` and `bun` remains enabled by default (`0 MB` extra download). To enable TypeScript or C++ in the workbench toolbar switcher (`JS | TS | C++`), register `typescriptExtension` and/or `cppExtension` via `.use()` or `extensions: [...]`:
@@ -287,6 +310,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.1.13] - 2026-10-23
 
 ### Added
+
 - **System Design Chaos Engine & Port Telemetry (`src/runtime.ts`)**: Extended `VirtualPortTable` with per-port fault injection (`setChaos`, `getChaos`, `clearChaos`: latency/jitter injection, HTTP 503 error rate, and partitioned/down nodes) and rolling 60-second SLO telemetry (`recordMetric`, `getMetrics`, `getAllMetrics`: live RPS, `p50`/`p95`/`p99` latency, error rate, and upstream call graph edges).
 - **4 System Design POSIX Coreutils (`src/shell.ts`)**: Added `hey` / `ab` / `wrk` (concurrent HTTP load generator with ASCII latency histograms and `p50`/`p90`/`p95`/`p99` percentiles), `chaos` (CLI fault injector for port latency, error rate, and partitions), `sqlite3` (interactive CLI with `.tables`, `.schema`, and `EXPLAIN QUERY PLAN`), and `redis-cli` (in-memory + VFS-persisted Redis server/CLI supporting strings, TTLs, atomic counters, lists, hashes, sets, and sorted sets).
 - **VFS-Persisted SQLite with Secondary Indexes & Query Planner (`src/runtime.ts`)**: Added file-backed persistence (`/workspace/*.db`), `CREATE INDEX` / `DROP INDEX`, `PRAGMA index_list`, and `EXPLAIN QUERY PLAN` (`SCAN TABLE` vs `SEARCH TABLE ... USING INDEX`) to `bun:sqlite`.
@@ -296,12 +320,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.1.10] - 2026-10-22
 
 ### Fixed
+
 - **Live Browser Preview CSP & React ESM Deduplication (`src/csp.ts`, `src/shell.ts`)**: Added `data:` to `script-src` in `buildPreviewPolicy` so local `.ts`/`.tsx` modules mapped via import maps execute under the preview CSP, and deduplicated the React ESM URL in `buildHtmlPreviewResponse` so `react-dom/client` and local TSX modules share a single React instance.
 - **Right Split-Pane Preview Grid & Drawer Layout Polish (`src/code-lab.css`, `src/workbench.ts`)**: Added `.codelab-workspace.has-preview-split` 5-column grid layout, preserved preview toolbar visibility in the bottom drawer (`min-height: 0` + scroll reset), widened the split-pane URL input, and refined the `.codelab-ports-panel` column ratios.
 
 ## [0.1.9] - 2026-10-22
 
 ### Added
+
 - **StackBlitz-Grade Web Preview Engine & Split-Pane Dock (`src/csp.ts`, `src/shell.ts`, `src/workbench.ts`, `src/code-lab.css`)**: Right-hand split-pane preview dock (`#cl-preview-split`, `#cl-splitter-preview`), maximize toggle, inline collapsible preview console, dynamic HTML/React/TSX bundler and local asset inliner, and sandboxed iframe loopback bridge (`fetch()`, relative `<a href>` navigation, SPA `history.pushState`/`replaceState` URL sync).
 - **Ports Manager, Mini HTTP Client & Network Inspector UI (`src/code-lab.css`, `src/workbench.ts`)**: Complete 2-column grid layout and styling for `.codelab-ports-panel`, `.codelab-http-client`, and `.codelab-network-panel`, plus fixed event handlers for HTTP header editing and network request filtering/selection.
 - **Durable Browser Auto-Save & Page-Refresh State Persistence (`src/workbench.ts`, `examples/cloud-ide/src/pages/index.astro`)**: Added `hasSnapshot` tracking and IndexedDB mirroring so user edits, newly created files, and deleted default files persist across page reloads, with immediate state flushing on `visibilitychange`.
@@ -309,6 +335,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.1.8] - 2026-10-22
 
 ### Added
+
 - **Project ZIP Export & Import (`src/zip.ts`)**: Pure TypeScript IEEE 802.3 CRC-32 + PKWARE ZIP v2.0 archive generator/extractor (`createZip`, `extractZip`, `wb.exportProjectZip()`, `wb.importProjectZip()`) with Zip-Slip path sanitization.
 - **Cascading Workspace Storage (`src/storage.ts`)**: Durable multi-project workspace persistence cascading `IndexedDB` $\rightarrow$ `localStorage` $\rightarrow$ in-memory fallback (`WorkspaceStorage`, `createWorkspaceStorage`) with automatic quota-exceeded recovery.
 - **Workspace-Wide Search & Replace (`src/search.ts`)**: Regex, case-sensitive, whole-word, and glob-filtered search/replace (`searchInFiles`, `replaceInFiles`, `wb.searchWorkspace()`, `wb.replaceInWorkspace()`, `wb.showSearchModal()`, `⇧⌘F`).
@@ -325,6 +352,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Repository Governance**: Added `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.github/dependabot.yml`, and `.github/workflows/release.yml` (tag-triggered npm provenance publishing).
 
 ### Fixed
+
 - **Markdown Balanced-Parenthesis Link Parsing**: `renderInlineFormatting` in `src/workbench.ts` now parses balanced parentheses inside Markdown `[text](url)` destinations (e.g., Wikipedia URLs like `https://en.wikipedia.org/wiki/B-tree_(data_structure)`) and blocks `javascript:alert(1)` links without leaving trailing `)` characters in the output.
 - **Portable Bundle-First Test Suites**: All 39 test suites now load built artifacts from `dist/` via `tests/helpers/load.js` (`assertFresh()`) and run identically under Bun and Node 20/22/24.
 - **Documentation Capability Counts**: Synchronized `README.md` and `ARCHITECTURE.md` counts (`58` POSIX coreutils, `50` Node.js built-in modules, `39` test suites, `6-Tab Bottom Drawer`) with automated regression checks in `tests/test-version-sync.js`.
@@ -332,5 +360,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.1.7] - 2026-04-19
 
 ### Added
+
 - Consolidated TypeScript source tree under `src/*.ts` with deterministic single-source version injection from `package.json` (`tools/bundle.js`).
 - Added headless runtime, POSIX shell (58 coreutils, streaming `git clone`), PTY terminal engine, and 6-tab IDE workbench with embedded and Service Worker pop-out Web Preview.

@@ -117,19 +117,14 @@ function normalizeWorkspaceMeta(raw: unknown, existing?: WorkspaceMeta): Workspa
       : (existing?.kind ?? 'custom');
 
   const title =
-    typeof raw.title === 'string' && raw.title.trim()
-      ? raw.title.trim()
-      : (existing?.title || labId);
+    typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : existing?.title || labId;
 
   const updatedAt =
     typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
       ? raw.updatedAt
       : Date.now();
 
-  const repo =
-    typeof raw.repo === 'string'
-      ? (raw.repo.trim() || undefined)
-      : existing?.repo;
+  const repo = typeof raw.repo === 'string' ? raw.repo.trim() || undefined : existing?.repo;
 
   const fileCount =
     typeof raw.fileCount === 'number' && Number.isFinite(raw.fileCount) && raw.fileCount >= 0
@@ -860,7 +855,12 @@ export class WorkspaceStorage {
         const raw = globalThis.localStorage.getItem(`${this.storagePrefix}${id}`);
         if (raw) {
           const parsed = JSON.parse(raw) as StoredProject;
-          if (parsed && typeof parsed.id === 'string' && parsed.files && typeof parsed.files === 'object') {
+          if (
+            parsed &&
+            typeof parsed.id === 'string' &&
+            parsed.files &&
+            typeof parsed.files === 'object'
+          ) {
             return cloneProject(parsed);
           }
         }

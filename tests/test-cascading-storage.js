@@ -74,9 +74,16 @@ async function run() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   const storageMod = getStorageEngine();
-  const hasEngine = Boolean(storageMod && (storageMod.WorkspaceStorage || storageMod.createWorkspaceStorage || storageMod.saveProject));
+  const hasEngine = Boolean(
+    storageMod &&
+    (storageMod.WorkspaceStorage || storageMod.createWorkspaceStorage || storageMod.saveProject)
+  );
   const storage = hasEngine
-    ? (storageMod.createWorkspaceStorage ? storageMod.createWorkspaceStorage() : (storageMod.WorkspaceStorage ? new storageMod.WorkspaceStorage() : storageMod))
+    ? storageMod.createWorkspaceStorage
+      ? storageMod.createWorkspaceStorage()
+      : storageMod.WorkspaceStorage
+        ? new storageMod.WorkspaceStorage()
+        : storageMod
     : new MemoryWorkspaceStorage();
 
   // ── Tier 1: Feature Coverage ──────────────────────────────────────────────
@@ -137,7 +144,7 @@ async function run() {
 
     const list = await storage.listProjects();
     assert.ok(Array.isArray(list), 'listProjects must return an array');
-    const ids = list.map(p => p.id);
+    const ids = list.map((p) => p.id);
     assert.ok(ids.includes('proj-001'), 'list must include proj-001');
     assert.ok(ids.includes('proj-002'), 'list must include proj-002');
   });
@@ -150,7 +157,7 @@ async function run() {
     assert.equal(loaded, null, 'Deleted project must not be loadable');
 
     const list = await storage.listProjects();
-    assert.ok(!list.some(p => p.id === 'proj-002'), 'Deleted project must not appear in list');
+    assert.ok(!list.some((p) => p.id === 'proj-002'), 'Deleted project must not appear in list');
   });
 
   // ── Tier 2: Boundary & Corner Cases ───────────────────────────────────────
@@ -215,10 +222,14 @@ async function run() {
     assert.equal(loaded.name, 'Updated Starter App');
     assert.equal(loaded.files['index.html'], '<h1>Updated</h1>');
     assert.equal(loaded.files['styles.css'], 'body { margin: 0; }');
-    assert.equal(loaded.files['main.js'], undefined, 'Old file should be overwritten by new file set');
+    assert.equal(
+      loaded.files['main.js'],
+      undefined,
+      'Old file should be overwritten by new file set'
+    );
 
     const list = await storage.listProjects();
-    const matches = list.filter(p => p.id === 'proj-001');
+    const matches = list.filter((p) => p.id === 'proj-001');
     assert.equal(matches.length, 1, 'Project must appear exactly once in project list');
   });
 

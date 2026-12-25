@@ -243,7 +243,9 @@ export async function decompressWorkspaceSnapshotDetailed(
 /**
  * Decompresses a Base64url string into workspace snapshot payload.
  */
-export async function decompressWorkspaceSnapshot(encoded: string): Promise<WorkspaceSharePayload | null> {
+export async function decompressWorkspaceSnapshot(
+  encoded: string
+): Promise<WorkspaceSharePayload | null> {
   if (!encoded || typeof encoded !== 'string') return null;
   const result = await decompressWorkspaceSnapshotDetailed(encoded);
   if (result.ok) {

@@ -255,7 +255,10 @@ export function pickContrastingFg(color: string, fallback = '#ffffff'): string {
 export function parseCustomTheme(rawJsonc: string): ThemeDefinition {
   const parsed = parseJsonc<Record<string, unknown>>(rawJsonc);
   if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
-    throw new CodeLabError('ERR_CONFIG_PARSE', parsed.errors[0]?.message ?? 'Invalid custom theme JSON');
+    throw new CodeLabError(
+      'ERR_CONFIG_PARSE',
+      parsed.errors[0]?.message ?? 'Invalid custom theme JSON'
+    );
   }
   const obj = parsed.value;
   const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : 'custom-theme';
@@ -264,10 +267,13 @@ export function parseCustomTheme(rawJsonc: string): ThemeDefinition {
     obj.kind === 'light' ? 'light' : obj.kind === 'high-contrast' ? 'high-contrast' : 'dark';
   const rawPaletteCandidate = obj.colors ?? obj.tokens;
   const rawColors =
-    typeof rawPaletteCandidate === 'object' && rawPaletteCandidate !== null && !Array.isArray(rawPaletteCandidate)
+    typeof rawPaletteCandidate === 'object' &&
+    rawPaletteCandidate !== null &&
+    !Array.isArray(rawPaletteCandidate)
       ? (rawPaletteCandidate as Record<string, unknown>)
       : {};
-  const base = kind === 'light' ? LIGHT_THEME : kind === 'high-contrast' ? HIGH_CONTRAST_THEME : DARK_THEME;
+  const base =
+    kind === 'light' ? LIGHT_THEME : kind === 'high-contrast' ? HIGH_CONTRAST_THEME : DARK_THEME;
   const colors: Record<string, string> = { ...base.colors };
   let explicitAccentFg = false;
   let explicitFgMuted = false;

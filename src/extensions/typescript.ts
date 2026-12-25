@@ -62,7 +62,10 @@ export function typescriptExtension<T extends TypeScriptWorkbenchHost | null | u
   if (options.files && typeof options.files === 'object') {
     workbench.tsFiles = { ...(workbench.tsFiles || {}), ...options.files };
     if (workbench.guidedConfig) {
-      workbench.guidedConfig.tsFiles = { ...(workbench.guidedConfig.tsFiles || {}), ...options.files };
+      workbench.guidedConfig.tsFiles = {
+        ...(workbench.guidedConfig.tsFiles || {}),
+        ...options.files
+      };
     }
   }
   if (options.starterFiles && typeof options.starterFiles === 'object') {

@@ -268,7 +268,13 @@ export function searchInFiles(
     }
   }
 
-  return createSearchResult(matchedGroups, totalMatches, matchedGroups.length, query, Date.now() - startTime);
+  return createSearchResult(
+    matchedGroups,
+    totalMatches,
+    matchedGroups.length,
+    query,
+    Date.now() - startTime
+  );
 }
 
 /**

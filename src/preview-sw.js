@@ -178,13 +178,18 @@ function parsePreviewPath(pathname) {
 }
 
 function escapeMetaAttr(val) {
-  return String(val || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 function previewErrorResponse(status, title, message) {
   const csp = previewPolicy();
   const safeCsp = escapeMetaAttr(csp);
-  const body = `<!doctype html><meta charset="utf-8">` +
+  const body =
+    `<!doctype html><meta charset="utf-8">` +
     `<meta http-equiv="Content-Security-Policy" content="${safeCsp}">` +
     `<title>${title}</title>` +
     `<body style="font-family:system-ui,-apple-system,sans-serif;padding:32px;color:#666;background:#0a0a0a">` +
@@ -412,8 +417,6 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(Response.redirect(redirectUrl, 302));
       return;
     }
-    event.respondWith(
-      proxyVirtualRequest(event, refPort, url.pathname + (url.search || ''))
-    );
+    event.respondWith(proxyVirtualRequest(event, refPort, url.pathname + (url.search || '')));
   }
 });

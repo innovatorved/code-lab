@@ -32,9 +32,9 @@ class SafeHtmlImpl implements SafeHtml {
 export function isSafeHtml(value: unknown): value is SafeHtml {
   return Boolean(
     value &&
-      typeof value === 'object' &&
-      (value as Record<symbol, unknown>)[SAFE_HTML_BRAND] === true &&
-      typeof (value as { __html?: unknown }).__html === 'string'
+    typeof value === 'object' &&
+    (value as Record<symbol, unknown>)[SAFE_HTML_BRAND] === true &&
+    typeof (value as { __html?: unknown }).__html === 'string'
   );
 }
 
@@ -77,7 +77,8 @@ const _htmlNamespace = {
   html
 };
 
-const _globalRoot = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
+const _globalRoot =
+  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
 if (_globalRoot && !_globalRoot.CodeLabHtml) {
   _globalRoot.CodeLabHtml = _htmlNamespace;
 }

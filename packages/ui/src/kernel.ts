@@ -30,16 +30,8 @@ import {
   IConfigurationServiceId,
   type IConfigurationService
 } from '@code-lab/settings';
-import {
-  IPluginRegistryId,
-  PluginRegistry,
-  type IPluginRegistry
-} from './plugin-registry';
-import {
-  IThemeServiceId,
-  ThemeService,
-  type IThemeService
-} from './themes';
+import { IPluginRegistryId, PluginRegistry, type IPluginRegistry } from './plugin-registry';
+import { IThemeServiceId, ThemeService, type IThemeService } from './themes';
 
 export interface CodeLabKernelOptions {
   readonly instanceId?: string;

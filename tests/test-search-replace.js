@@ -137,13 +137,16 @@ async function run() {
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   const engine = getSearchEngine();
-  const searchInFiles = (engine && engine.searchInFiles) ? engine.searchInFiles : referenceSearchInFiles;
-  const replaceInFiles = (engine && engine.replaceInFiles) ? engine.replaceInFiles : referenceReplaceInFiles;
+  const searchInFiles =
+    engine && engine.searchInFiles ? engine.searchInFiles : referenceSearchInFiles;
+  const replaceInFiles =
+    engine && engine.replaceInFiles ? engine.replaceInFiles : referenceReplaceInFiles;
 
   const sampleFiles = {
     'src/index.js': 'import { greet } from "./greet.js";\nconsole.log(greet("World"));\n',
     'src/greet.js': 'export function greet(name) {\n  return "Hello, " + name + "!";\n}\n',
-    'src/utils/math.js': 'export const add = (a, b) => a + b;\nexport const multiply = (a, b) => a * b;\n',
+    'src/utils/math.js':
+      'export const add = (a, b) => a + b;\nexport const multiply = (a, b) => a * b;\n',
     'README.md': '# Welcome\nUse greet("Alice") to say hello.\n'
   };
 
@@ -155,17 +158,24 @@ async function run() {
     assert.equal(res.fileCount, 3, 'Must match across 3 files (index.js, greet.js, README.md)');
     assert.ok(res.totalMatches >= 4, 'Must find at least 4 occurrences of greet');
 
-    const indexMatch = res.matches.find(m => m.file === 'src/index.js');
+    const indexMatch = res.matches.find((m) => m.file === 'src/index.js');
     assert.ok(indexMatch);
     assert.equal(indexMatch.matches[0].line, 1);
   });
 
   await test('T1.2: Case sensitivity toggle (caseSensitive: true vs false)', async () => {
     const caseSensitive = searchInFiles(sampleFiles, { query: 'GREET', caseSensitive: true });
-    assert.equal(caseSensitive.totalMatches, 0, 'Should find 0 matches for GREET when caseSensitive is true');
+    assert.equal(
+      caseSensitive.totalMatches,
+      0,
+      'Should find 0 matches for GREET when caseSensitive is true'
+    );
 
     const caseInsensitive = searchInFiles(sampleFiles, { query: 'GREET', caseSensitive: false });
-    assert.ok(caseInsensitive.totalMatches >= 4, 'Should find occurrences when caseSensitive is false');
+    assert.ok(
+      caseInsensitive.totalMatches >= 4,
+      'Should find occurrences when caseSensitive is false'
+    );
   });
 
   await test('T1.3: Whole word matching (wholeWord: true)', async () => {
@@ -173,10 +183,18 @@ async function run() {
       'test.js': 'const cat = 1;\nconst concatenate = 2;\nconst bobcat = 3;'
     };
     const wholeWordRes = searchInFiles(testFiles, { query: 'cat', wholeWord: true });
-    assert.equal(wholeWordRes.totalMatches, 1, 'wholeWord: true should only match standalone "cat"');
+    assert.equal(
+      wholeWordRes.totalMatches,
+      1,
+      'wholeWord: true should only match standalone "cat"'
+    );
 
     const partWordRes = searchInFiles(testFiles, { query: 'cat', wholeWord: false });
-    assert.equal(partWordRes.totalMatches, 3, 'wholeWord: false should match cat, concatenate, and bobcat');
+    assert.equal(
+      partWordRes.totalMatches,
+      3,
+      'wholeWord: false should match cat, concatenate, and bobcat'
+    );
   });
 
   await test('T1.4: Regular expression search (regex: true)', async () => {
@@ -225,7 +243,10 @@ async function run() {
     const res = replaceInFiles(sampleFiles, { query: 'greet' }, 'sayHi', ['src/index.js']);
     assert.equal(res.filesAffected.length, 1);
     assert.equal(res.filesAffected[0], 'src/index.js');
-    assert.ok(res.updatedFiles['src/greet.js'].includes('greet'), 'src/greet.js should remain untouched');
+    assert.ok(
+      res.updatedFiles['src/greet.js'].includes('greet'),
+      'src/greet.js should remain untouched'
+    );
   });
 
   // ── Tier 3: Cross-Feature Interactions ───────────────────────────────────
@@ -243,7 +264,11 @@ async function run() {
 
     const replaced = replaceInFiles(initialFiles, { query: targetQuery }, 'ReplacedSymbol');
     const secondSearch = searchInFiles(replaced.updatedFiles, { query: targetQuery });
-    assert.equal(secondSearch.totalMatches, 0, 'Original symbol must no longer exist after replacement');
+    assert.equal(
+      secondSearch.totalMatches,
+      0,
+      'Original symbol must no longer exist after replacement'
+    );
 
     const verifyNew = searchInFiles(replaced.updatedFiles, { query: 'ReplacedSymbol' });
     assert.equal(verifyNew.totalMatches, 2, 'New symbol must be found in both files');
@@ -255,7 +280,8 @@ async function run() {
   await test('T4.1: Workspace symbol renaming scenario across 10 files', async () => {
     const workspace = {};
     for (let i = 1; i <= 10; i++) {
-      workspace[`src/module_${i}.js`] = `import { legacyApi } from "./api.js";\nexport const doJob${i} = () => legacyApi(${i});\n`;
+      workspace[`src/module_${i}.js`] =
+        `import { legacyApi } from "./api.js";\nexport const doJob${i} = () => legacyApi(${i});\n`;
     }
     workspace['src/api.js'] = 'export const legacyApi = (v) => v * 10;\n';
 
@@ -263,7 +289,11 @@ async function run() {
     assert.equal(searchResult.totalMatches, 21);
     assert.equal(searchResult.fileCount, 11);
 
-    const refactored = replaceInFiles(workspace, { query: 'legacyApi', wholeWord: true }, 'modernApi');
+    const refactored = replaceInFiles(
+      workspace,
+      { query: 'legacyApi', wholeWord: true },
+      'modernApi'
+    );
     assert.equal(refactored.replacedCount, 21);
     assert.equal(refactored.filesAffected.length, 11);
 

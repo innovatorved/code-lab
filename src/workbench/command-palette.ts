@@ -53,7 +53,15 @@ export function fuzzyScoreText(query: string, candidate: string): FuzzyMatchResu
       } else {
         const prev = text[ti - 1];
         const curr = text[ti];
-        if (prev === '/' || prev === '\\' || prev === '-' || prev === '_' || prev === '.' || prev === ' ' || prev === ':') {
+        if (
+          prev === '/' ||
+          prev === '\\' ||
+          prev === '-' ||
+          prev === '_' ||
+          prev === '.' ||
+          prev === ' ' ||
+          prev === ':'
+        ) {
           score += 18;
         } else if (prev >= 'a' && prev <= 'z' && curr >= 'A' && curr <= 'Z') {
           score += 14;

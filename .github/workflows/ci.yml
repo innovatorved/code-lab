@@ -50,6 +50,9 @@ jobs:
       - name: Lint (no empty catch, strict modules, @ts-nocheck allowlist)
         run: bun run lint
 
+      - name: Format check
+        run: bun run format:check
+
       - name: Verify architecture boundaries (DAG & 0 cycles)
         run: bun run check:boundaries
 

@@ -216,9 +216,11 @@ NameError: name 'undefined_variable' is not defined
     });
 
     assert.equal(wb.enabledLanguages.has('py'), false);
-    wb.use(pyExtMod.pythonExtension({
-      preloadPackages: ['numpy']
-    }));
+    wb.use(
+      pyExtMod.pythonExtension({
+        preloadPackages: ['numpy']
+      })
+    );
 
     assert.equal(wb.enabledLanguages.has('py'), true);
     assert.ok(wb.pythonToolchain instanceof pyExtMod.PythonToolchainManager);
@@ -305,7 +307,10 @@ NameError: name 'undefined_variable' is not defined
 
   await test('pythonExtension(null, opts) returns toolchain instance, createPythonExtension returns plugin', () => {
     const toolchain = pyExtMod.pythonExtension(null, { preloadPackages: ['numpy'] });
-    assert.ok(toolchain instanceof pyExtMod.PythonToolchainManager, 'pythonExtension(null) must return toolchain');
+    assert.ok(
+      toolchain instanceof pyExtMod.PythonToolchainManager,
+      'pythonExtension(null) must return toolchain'
+    );
     assert.deepEqual(toolchain.options.preloadPackages, ['numpy']);
 
     const plugin = pyExtMod.createPythonExtension({ preloadPackages: ['pytest'] });

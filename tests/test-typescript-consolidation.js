@@ -101,7 +101,10 @@ test('preview policy lives in exactly one module, shared with the service worker
   assert.ok(exists('src/csp.ts'), 'src/csp.ts must exist');
 
   const workbench = read('src/workbench.ts');
-  assert.ok(workbench.includes('PreviewCsp.buildPreviewPolicy'), 'workbench must build the policy from src/csp.ts');
+  assert.ok(
+    workbench.includes('PreviewCsp.buildPreviewPolicy'),
+    'workbench must build the policy from src/csp.ts'
+  );
   assert.ok(
     !/default-src 'self' data: blob:/.test(workbench),
     'workbench must not inline its own preview policy'
@@ -115,7 +118,10 @@ test('preview policy lives in exactly one module, shared with the service worker
   );
 
   const built = read('dist/preview-sw.js');
-  assert.ok(built.includes('var CodeLabCsp'), 'dist/preview-sw.js must embed the shared CSP module');
+  assert.ok(
+    built.includes('var CodeLabCsp'),
+    'dist/preview-sw.js must embed the shared CSP module'
+  );
   assert.ok(
     built.indexOf('var CodeLabCsp') < built.indexOf('codelab:config'),
     'the CSP module must be bundled before the worker body'
@@ -124,7 +130,11 @@ test('preview policy lives in exactly one module, shared with the service worker
 
 test('the shared CSP module is compiled under strict TypeScript', () => {
   const strictConfig = JSON.parse(read('tsconfig.strict.json'));
-  assert.equal(strictConfig.compilerOptions.strict, true, 'tsconfig.strict.json must enable strict');
+  assert.equal(
+    strictConfig.compilerOptions.strict,
+    true,
+    'tsconfig.strict.json must enable strict'
+  );
   assert.ok(
     strictConfig.include.includes('src/**/*.ts'),
     'tsconfig.strict.json must include src/**/*.ts by default'
@@ -172,10 +182,7 @@ test('tests import the consolidated TypeScript sources', () => {
     const source = fs.readFileSync(file, 'utf8');
     for (const engine of ENGINES) {
       const stale = new RegExp(`src[/\\\\]${engine}\\.js`);
-      assert.ok(
-        !stale.test(source),
-        `${path.relative(ROOT, file)} still imports src/${engine}.js`
-      );
+      assert.ok(!stale.test(source), `${path.relative(ROOT, file)} still imports src/${engine}.js`);
     }
   }
 });
@@ -220,7 +227,9 @@ test('tsconfig.strict.json is default-strict and tools/lint.js scans examples an
 });
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');
-console.log(`P0-6 TypeScript Consolidation Suite Complete: ${passed} passed, ${failures.length} failed`);
+console.log(
+  `P0-6 TypeScript Consolidation Suite Complete: ${passed} passed, ${failures.length} failed`
+);
 console.log('════════════════════════════════════════════════════════════════════════════\n');
 
 if (failures.length > 0) {

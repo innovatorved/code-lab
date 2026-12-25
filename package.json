@@ -119,6 +119,8 @@
   "packageManager": "bun@1.4.3",
   "scripts": {
     "build": "bun run tools/bundle.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "node tools/lint.js",
     "check:boundaries": "node tools/check-boundaries.js",
     "check:size": "node tools/check-bundle-size.js",
@@ -133,6 +135,7 @@
     "test:browser:all": "bunx playwright test",
     "test:browser:install": "bunx playwright install --with-deps chromium firefox webkit",
     "pack:check": "bun pm pack --dry-run",
+    "prepare": "command -v git >/dev/null 2>&1 && test -e .git && git config core.hooksPath .githooks || true",
     "prepublishOnly": "bun run lint && bun run typecheck:strict && bun run build && bun run check:size && bun run tests/run-all.js"
   },
   "dependencies": {
@@ -148,6 +151,7 @@
     "esbuild": "^0.28.2",
     "isomorphic-git": "^1.44.14",
     "monaco-editor": "0.52.2",
+    "prettier": "^3.10.3",
     "typescript": "6.0.3"
   },
   "publishConfig": {

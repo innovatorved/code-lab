@@ -101,12 +101,10 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
   // type 0: (i32, i32, i32, i32) -> i32   [fd_write]
   // type 1: (i32) -> ()                   [proc_exit]
   // type 2: () -> ()                      [_start]
-  const typeSection = section(1, [
-    3,
-    0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f,
-    0x60, 1, 0x7f, 0,
-    0x60, 0, 0
-  ]);
+  const typeSection = section(
+    1,
+    [3, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 0, 0x60, 0, 0]
+  );
 
   // Import section:
   // func 0: wasi_snapshot_preview1.fd_write (type 0)
@@ -115,10 +113,12 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
     2,
     ...encodeStr('wasi_snapshot_preview1'),
     ...encodeStr('fd_write'),
-    0x00, 0,
+    0x00,
+    0,
     ...encodeStr('wasi_snapshot_preview1'),
     ...encodeStr('proc_exit'),
-    0x00, 1
+    0x00,
+    1
   ]);
 
   // Function section: 1 function (_start -> type 2)
@@ -130,8 +130,12 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
   // Export section: memory ("memory") + func 2 ("_start")
   const exportSection = section(7, [
     2,
-    ...encodeStr('memory'), 0x02, 0,
-    ...encodeStr('_start'), 0x00, 2
+    ...encodeStr('memory'),
+    0x02,
+    0,
+    ...encodeStr('_start'),
+    0x00,
+    2
   ]);
 
   // Memory layout:
@@ -144,43 +148,71 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
   const body = [
     0, // 0 locals
     // Store iovec[0] at offset 0: ptr=64, len=outBytes.length
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(64),
-    0x36, 2, 0, // i32.store
-    0x41, ...sleb128(4),
-    0x41, ...sleb128(outBytes.length),
-    0x36, 2, 0, // i32.store
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(64),
+    0x36,
+    2,
+    0, // i32.store
+    0x41,
+    ...sleb128(4),
+    0x41,
+    ...sleb128(outBytes.length),
+    0x36,
+    2,
+    0, // i32.store
     // Call fd_write(1, 0, 1, 16)
-    0x41, ...sleb128(1),
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(1),
-    0x41, ...sleb128(16),
-    0x10, 0, // call func 0 (fd_write)
+    0x41,
+    ...sleb128(1),
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(1),
+    0x41,
+    ...sleb128(16),
+    0x10,
+    0, // call func 0 (fd_write)
     0x1a // drop
   ];
 
   if (errBytes.length > 0) {
     body.push(
-      0x41, ...sleb128(8),
-      0x41, ...sleb128(64 + outBytes.length),
-      0x36, 2, 0,
-      0x41, ...sleb128(12),
-      0x41, ...sleb128(errBytes.length),
-      0x36, 2, 0,
+      0x41,
+      ...sleb128(8),
+      0x41,
+      ...sleb128(64 + outBytes.length),
+      0x36,
+      2,
+      0,
+      0x41,
+      ...sleb128(12),
+      0x41,
+      ...sleb128(errBytes.length),
+      0x36,
+      2,
+      0,
       // Call fd_write(2, 8, 1, 16)
-      0x41, ...sleb128(2),
-      0x41, ...sleb128(8),
-      0x41, ...sleb128(1),
-      0x41, ...sleb128(16),
-      0x10, 0,
+      0x41,
+      ...sleb128(2),
+      0x41,
+      ...sleb128(8),
+      0x41,
+      ...sleb128(1),
+      0x41,
+      ...sleb128(16),
+      0x10,
+      0,
       0x1a
     );
   }
 
   if (exitCode !== 0) {
     body.push(
-      0x41, ...sleb128(exitCode),
-      0x10, 1 // call func 1 (proc_exit)
+      0x41,
+      ...sleb128(exitCode),
+      0x10,
+      1 // call func 1 (proc_exit)
     );
   }
 
@@ -192,13 +224,22 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
   const dataSection = section(11, [
     1,
     0x00,
-    0x41, ...sleb128(64), 0x0b,
+    0x41,
+    ...sleb128(64),
+    0x0b,
     ...uleb128(combinedData.length),
     ...combinedData
   ]);
 
   return new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x00,
+    0x61,
+    0x73,
+    0x6d,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
     ...typeSection,
     ...importSection,
     ...funcSection,
@@ -216,28 +257,30 @@ function buildWasiPrintWasm(stdoutText, exitCode = 0, stderrText = '') {
 function buildWasiEchoStdinWasm() {
   // type 0: (i32, i32, i32, i32) -> i32  [fd_read, fd_write]
   // type 1: () -> ()                     [_start]
-  const typeSection = section(1, [
-    2,
-    0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f,
-    0x60, 0, 0
-  ]);
+  const typeSection = section(1, [2, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0]);
 
   const importSection = section(2, [
     2,
     ...encodeStr('wasi_snapshot_preview1'),
     ...encodeStr('fd_read'),
-    0x00, 0,
+    0x00,
+    0,
     ...encodeStr('wasi_snapshot_preview1'),
     ...encodeStr('fd_write'),
-    0x00, 0
+    0x00,
+    0
   ]);
 
   const funcSection = section(3, [1, 1]);
   const memSection = section(5, [1, 0x00, 1]);
   const exportSection = section(7, [
     2,
-    ...encodeStr('memory'), 0x02, 0,
-    ...encodeStr('_start'), 0x00, 2
+    ...encodeStr('memory'),
+    0x02,
+    0,
+    ...encodeStr('_start'),
+    0x00,
+    2
   ]);
 
   // Memory layout:
@@ -246,30 +289,54 @@ function buildWasiEchoStdinWasm() {
   // [16..19]: nread / nwritten
   const body = [
     0,
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(128),
-    0x36, 2, 0,
-    0x41, ...sleb128(4),
-    0x41, ...sleb128(64),
-    0x36, 2, 0,
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(128),
+    0x36,
+    2,
+    0,
+    0x41,
+    ...sleb128(4),
+    0x41,
+    ...sleb128(64),
+    0x36,
+    2,
+    0,
     // fd_read(0, 0, 1, 16)
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(1),
-    0x41, ...sleb128(16),
-    0x10, 0,
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(1),
+    0x41,
+    ...sleb128(16),
+    0x10,
+    0,
     0x1a,
     // Copy nread from [16] into iov.len at [4]
-    0x41, ...sleb128(4),
-    0x41, ...sleb128(16),
-    0x28, 2, 0, // i32.load
-    0x36, 2, 0, // i32.store
+    0x41,
+    ...sleb128(4),
+    0x41,
+    ...sleb128(16),
+    0x28,
+    2,
+    0, // i32.load
+    0x36,
+    2,
+    0, // i32.store
     // fd_write(1, 0, 1, 20)
-    0x41, ...sleb128(1),
-    0x41, ...sleb128(0),
-    0x41, ...sleb128(1),
-    0x41, ...sleb128(20),
-    0x10, 1,
+    0x41,
+    ...sleb128(1),
+    0x41,
+    ...sleb128(0),
+    0x41,
+    ...sleb128(1),
+    0x41,
+    ...sleb128(20),
+    0x10,
+    1,
     0x1a,
     0x0b
   ];
@@ -277,7 +344,14 @@ function buildWasiEchoStdinWasm() {
   const codeSection = section(10, [1, ...uleb128(body.length), ...body]);
 
   return new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x00,
+    0x61,
+    0x73,
+    0x6d,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
     ...typeSection,
     ...importSection,
     ...funcSection,
@@ -302,7 +376,9 @@ async function main() {
     const res = await runtime.executeWasiModule(wasmBytes, {
       vfs,
       args: ['a.out'],
-      onStdout: (s) => { out += s; }
+      onStdout: (s) => {
+        out += s;
+      }
     });
     assert.equal(res.exitCode, 0);
     assert.equal(out, 'Hello from Real C++20 WASI!\n');
@@ -423,7 +499,10 @@ async function main() {
     const extracted = cppExtMod.extractTarToVfs(tarBytes, vfs, '/');
     assert.equal(extracted.length, 2);
     assert.ok(vfs.existsSync('/usr/include/c++/v1/vector'));
-    assert.equal(vfs.readFileSync('/usr/include/c++/v1/vector', 'utf8'), '// libc++ <vector>\n#pragma once\n');
+    assert.equal(
+      vfs.readFileSync('/usr/include/c++/v1/vector', 'utf8'),
+      '// libc++ <vector>\n#pragma once\n'
+    );
     assert.ok(vfs.existsSync('/usr/lib/wasm32-wasi/crt1.o'));
   });
 
@@ -456,7 +535,16 @@ async function main() {
 
   await test('3.1 parseCppCompilerFlags parses standard, optimization, output, and include flags', () => {
     const parsed = cppExtMod.parseCppCompilerFlags(
-      ['-std=c++23', '-O3', '-Wall', '-I/workspace/include', 'src/main.cpp', 'src/utils.cpp', '-o', 'bin/solver'],
+      [
+        '-std=c++23',
+        '-O3',
+        '-Wall',
+        '-I/workspace/include',
+        'src/main.cpp',
+        'src/utils.cpp',
+        '-o',
+        'bin/solver'
+      ],
       '/workspace'
     );
     assert.equal(parsed.std, 'c++23');
@@ -789,7 +877,10 @@ async function main() {
 
   await test('4.1 POSIX shell supports g++ --version and compiles + runs ./solver with < and > redirection', async () => {
     const vfs = runtime.createVirtualFs();
-    vfs.writeFileSync('/workspace/solution.cpp', '#include <iostream>\nint main() { int n; std::cin >> n; std::cout << n * 2 << "\\n"; }\n');
+    vfs.writeFileSync(
+      '/workspace/solution.cpp',
+      '#include <iostream>\nint main() { int n; std::cin >> n; std::cout << n * 2 << "\\n"; }\n'
+    );
     vfs.writeFileSync('/workspace/input.txt', '21 -> 42\n');
 
     const echoWasm = buildWasiEchoStdinWasm();
@@ -814,7 +905,9 @@ async function main() {
     assert.equal(verRes.exitCode, 0);
     assert.match(verRes.stdout, /clang version .* wasm32-unknown-wasi/);
 
-    const buildAndRun = await sh.executeCommand('g++ -std=c++20 -O2 solution.cpp -o solver && ./solver < input.txt > output.txt');
+    const buildAndRun = await sh.executeCommand(
+      'g++ -std=c++20 -O2 solution.cpp -o solver && ./solver < input.txt > output.txt'
+    );
     assert.equal(buildAndRun.exitCode, 0);
     assert.ok(vfs.existsSync('/workspace/solver'));
     assert.ok(vfs.existsSync('/workspace/output.txt'));
@@ -844,7 +937,14 @@ async function main() {
       appendChild: () => {},
       setAttribute: () => {},
       getAttribute: () => null,
-      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      classList: {
+        add() {},
+        remove() {},
+        toggle() {},
+        contains() {
+          return false;
+        }
+      },
       style: {}
     };
     const wb = new CodeLab.CodeLabWorkbench(mockContainer, {
@@ -865,7 +965,7 @@ async function main() {
     const demoWasm = buildWasiPrintWasm('Binary Search index = 3\n', 0);
     const testWasm = buildWasiPrintWasm(
       '__CODELAB_TEST__:{"name":"Binary Search › locates existing key","status":"passed","durationMs":0.8}\n' +
-      '__CODELAB_TEST__:{"name":"Binary Search › returns -1 for missing key","status":"passed","durationMs":0.5}\n',
+        '__CODELAB_TEST__:{"name":"Binary Search › returns -1 for missing key","status":"passed","durationMs":0.5}\n',
       0
     );
 
@@ -1164,7 +1264,9 @@ async function main() {
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
-  console.log(`C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`);
+  console.log(
+    `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`
+  );
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   if (failures.length > 0) {
