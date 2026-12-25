@@ -357,6 +357,267 @@ async function run() {
     assert.equal(gitState.commits.length, 2);
   });
 
+  // ── Tier 5: Myers Diff Correctness & Performance Benchmark ──────────────────
+  console.log('── Tier 5: Myers Diff Correctness & Performance ──');
+
+  assert.ok(
+    scmMod && typeof scmMod.computeMyersDiffOps === 'function',
+    'Expected computeMyersDiffOps to be exported by SCM engine'
+  );
+  const { computeMyersDiffOps, computeUnifiedHunkDiff, computeGitGutterChanges } = scmMod;
+
+  await test('T5.1: computeMyersDiffOps handles empty files (both empty, old empty, new empty)', async () => {
+    assert.deepEqual(computeMyersDiffOps('', ''), []);
+
+    assert.deepEqual(computeMyersDiffOps('', 'alpha\nbeta\n'), [
+      { type: 'added', line: 'alpha', newLineNumber: 1 },
+      { type: 'added', line: 'beta', newLineNumber: 2 }
+    ]);
+
+    assert.deepEqual(computeMyersDiffOps('alpha\nbeta\n', ''), [
+      { type: 'removed', line: 'alpha', oldLineNumber: 1 },
+      { type: 'removed', line: 'beta', oldLineNumber: 2 }
+    ]);
+  });
+
+  await test('T5.2: computeMyersDiffOps handles identical files with 1-based common line numbers', async () => {
+    const text = 'line1\nline2\nline3\n';
+    assert.deepEqual(computeMyersDiffOps(text, text), [
+      { type: 'common', line: 'line1', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'common', line: 'line2', oldLineNumber: 2, newLineNumber: 2 },
+      { type: 'common', line: 'line3', oldLineNumber: 3, newLineNumber: 3 }
+    ]);
+
+    assert.deepEqual(computeMyersDiffOps('\n', '\n'), [
+      { type: 'common', line: '', oldLineNumber: 1, newLineNumber: 1 }
+    ]);
+  });
+
+  await test('T5.3: computeMyersDiffOps handles prefix-only edits preserving suffix line numbers', async () => {
+    // Prefix replacement
+    assert.deepEqual(
+      computeMyersDiffOps('old1\nold2\nsame1\nsame2\n', 'new1\nsame1\nsame2\n'),
+      [
+        { type: 'removed', line: 'old1', oldLineNumber: 1 },
+        { type: 'removed', line: 'old2', oldLineNumber: 2 },
+        { type: 'added', line: 'new1', newLineNumber: 1 },
+        { type: 'common', line: 'same1', oldLineNumber: 3, newLineNumber: 2 },
+        { type: 'common', line: 'same2', oldLineNumber: 4, newLineNumber: 3 }
+      ]
+    );
+
+    // Pure prefix insertion
+    assert.deepEqual(
+      computeMyersDiffOps('same1\nsame2\n', 'inserted\nsame1\nsame2\n'),
+      [
+        { type: 'added', line: 'inserted', newLineNumber: 1 },
+        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 2 },
+        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 3 }
+      ]
+    );
+
+    // Pure prefix deletion
+    assert.deepEqual(
+      computeMyersDiffOps('removed\nsame1\nsame2\n', 'same1\nsame2\n'),
+      [
+        { type: 'removed', line: 'removed', oldLineNumber: 1 },
+        { type: 'common', line: 'same1', oldLineNumber: 2, newLineNumber: 1 },
+        { type: 'common', line: 'same2', oldLineNumber: 3, newLineNumber: 2 }
+      ]
+    );
+  });
+
+  await test('T5.4: computeMyersDiffOps handles suffix-only edits preserving prefix line numbers', async () => {
+    // Suffix replacement
+    assert.deepEqual(
+      computeMyersDiffOps('same1\nsame2\noldEnd\n', 'same1\nsame2\nnewEnd1\nnewEnd2\n'),
+      [
+        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
+        { type: 'removed', line: 'oldEnd', oldLineNumber: 3 },
+        { type: 'added', line: 'newEnd1', newLineNumber: 3 },
+        { type: 'added', line: 'newEnd2', newLineNumber: 4 }
+      ]
+    );
+
+    // Pure suffix insertion
+    assert.deepEqual(
+      computeMyersDiffOps('same1\nsame2\n', 'same1\nsame2\nappended\n'),
+      [
+        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
+        { type: 'added', line: 'appended', newLineNumber: 3 }
+      ]
+    );
+
+    // Pure suffix deletion
+    assert.deepEqual(
+      computeMyersDiffOps('same1\nsame2\ntrailing\n', 'same1\nsame2\n'),
+      [
+        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
+        { type: 'removed', line: 'trailing', oldLineNumber: 3 }
+      ]
+    );
+  });
+
+  await test('T5.5: computeMyersDiffOps handles middle-only edits (insert, delete, replace)', async () => {
+    // Pure middle insertion
+    assert.deepEqual(
+      computeMyersDiffOps('a\nd\n', 'a\nb\nc\nd\n'),
+      [
+        { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'added', line: 'b', newLineNumber: 2 },
+        { type: 'added', line: 'c', newLineNumber: 3 },
+        { type: 'common', line: 'd', oldLineNumber: 2, newLineNumber: 4 }
+      ]
+    );
+
+    // Pure middle deletion
+    assert.deepEqual(
+      computeMyersDiffOps('a\nb\nc\nd\n', 'a\nd\n'),
+      [
+        { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'removed', line: 'b', oldLineNumber: 2 },
+        { type: 'removed', line: 'c', oldLineNumber: 3 },
+        { type: 'common', line: 'd', oldLineNumber: 4, newLineNumber: 2 }
+      ]
+    );
+
+    // Middle replacement with internal common line
+    assert.deepEqual(
+      computeMyersDiffOps('h1\na\nmid\nb\nf1\n', 'h1\nA\nmid\nB\nf1\n'),
+      [
+        { type: 'common', line: 'h1', oldLineNumber: 1, newLineNumber: 1 },
+        { type: 'removed', line: 'a', oldLineNumber: 2 },
+        { type: 'added', line: 'A', newLineNumber: 2 },
+        { type: 'common', line: 'mid', oldLineNumber: 3, newLineNumber: 3 },
+        { type: 'removed', line: 'b', oldLineNumber: 4 },
+        { type: 'added', line: 'B', newLineNumber: 4 },
+        { type: 'common', line: 'f1', oldLineNumber: 5, newLineNumber: 5 }
+      ]
+    );
+  });
+
+  await test('T5.6: computeMyersDiffOps handles CRLF endings and trailing newlines', async () => {
+    const oldCrlf = 'one\r\ntwo\r\nthree\r\n';
+    const newCrlf = 'one\r\nTWO\r\nthree\r\n';
+    assert.deepEqual(computeMyersDiffOps(oldCrlf, newCrlf), [
+      { type: 'common', line: 'one', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'removed', line: 'two', oldLineNumber: 2 },
+      { type: 'added', line: 'TWO', newLineNumber: 2 },
+      { type: 'common', line: 'three', oldLineNumber: 3, newLineNumber: 3 }
+    ]);
+
+    // Mixed CRLF vs LF with identical normalized content
+    assert.deepEqual(computeMyersDiffOps('x\r\ny\r\n', 'x\ny\n'), [
+      { type: 'common', line: 'x', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'common', line: 'y', oldLineNumber: 2, newLineNumber: 2 }
+    ]);
+
+    // Without trailing newline
+    assert.deepEqual(computeMyersDiffOps('x\r\ny', 'x\ny\nz'), [
+      { type: 'common', line: 'x', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'common', line: 'y', oldLineNumber: 2, newLineNumber: 2 },
+      { type: 'added', line: 'z', newLineNumber: 3 }
+    ]);
+  });
+
+  await test('T5.7: computeMyersDiffOps handles full rewrites with no shared prefix or suffix', async () => {
+    assert.deepEqual(
+      computeMyersDiffOps('oldA\noldB\n', 'newX\nnewY\nnewZ\n'),
+      [
+        { type: 'removed', line: 'oldA', oldLineNumber: 1 },
+        { type: 'removed', line: 'oldB', oldLineNumber: 2 },
+        { type: 'added', line: 'newX', newLineNumber: 1 },
+        { type: 'added', line: 'newY', newLineNumber: 2 },
+        { type: 'added', line: 'newZ', newLineNumber: 3 }
+      ]
+    );
+  });
+
+  await test('T5.8: computeUnifiedHunkDiff and computeGitGutterChanges preserve exact output', async () => {
+    const oldDoc = 'l1\nl2\nl3\nl4\nl5\n';
+    const newDoc = 'l1\nl2\nL3\nl4\nl5\nl6\n';
+
+    const hunk = computeUnifiedHunkDiff('a/file.txt', 'b/file.txt', oldDoc, newDoc, 1);
+    assert.ok(hunk.includes('--- a/file.txt\n+++ b/file.txt\n'));
+    assert.ok(hunk.includes('@@ -2,4 +2,5 @@\n'));
+    assert.ok(hunk.includes('-l3\n+L3\n'));
+    assert.ok(hunk.includes('+l6\n'));
+
+    const gutter = computeGitGutterChanges(oldDoc, newDoc);
+    assert.deepEqual(gutter, [
+      { line: 3, endLine: 3, kind: 'modified' },
+      { line: 6, endLine: 6, kind: 'added' }
+    ]);
+  });
+
+  await test('T5.9: computeMyersDiffOps performance & heap benchmark vs commit ebf3d46 baseline', async () => {
+    const buildFile = (count, mutateEvery, tag) => {
+      const lines = new Array(count);
+      for (let i = 0; i < count; i++) {
+        lines[i] = mutateEvery > 0 && i % mutateEvery === 0
+          ? `line_${i}_${tag}`
+          : `line_${i}_shared_content_payload`;
+      }
+      return lines.join('\n') + '\n';
+    };
+
+    const verifyReconstruct = (oldText, newText, ops) => {
+      const reconOld = ops.filter((op) => op.type !== 'added').map((op) => op.line).join('\n') + '\n';
+      const reconNew = ops.filter((op) => op.type !== 'removed').map((op) => op.line).join('\n') + '\n';
+      assert.equal(reconOld, oldText);
+      assert.equal(reconNew, newText);
+    };
+
+    // Scenario 1: 2,000-line file with 25% edit (baseline ebf3d46: 52.71 ms, +31.79 MB heap)
+    const old2k = buildFile(2000, 0, 'a');
+    const new2k = buildFile(2000, 4, 'b');
+    const heapBefore2k = process.memoryUsage().heapUsed;
+    const t0 = performance.now();
+    const ops2k = computeMyersDiffOps(old2k, new2k);
+    const ms2k = performance.now() - t0;
+    const heapDelta2kMb = Math.max(0, (process.memoryUsage().heapUsed - heapBefore2k) / (1024 * 1024));
+    verifyReconstruct(old2k, new2k, ops2k);
+
+    // Scenario 2: 3,000-line file with 50% edit (baseline ebf3d46: 183.89 ms diff, 211.13 ms gutter)
+    const old3k = buildFile(3000, 0, 'a');
+    const new3k = buildFile(3000, 2, 'b');
+    const t1 = performance.now();
+    const ops3k = computeMyersDiffOps(old3k, new3k);
+    const ms3k = performance.now() - t1;
+    verifyReconstruct(old3k, new3k, ops3k);
+
+    const t2 = performance.now();
+    const gutter3k = computeGitGutterChanges(old3k, new3k);
+    const msGutter3k = performance.now() - t2;
+    assert.ok(gutter3k.length > 0);
+
+    // Scenario 3: 2,000-line file with 1 middle-line edit (prefix/suffix fast path)
+    const linesSingle = old2k.split('\n');
+    linesSingle[1000] = 'line_1000_single_edit';
+    const newSingle = linesSingle.join('\n');
+    const t3 = performance.now();
+    const opsSingle = computeMyersDiffOps(old2k, newSingle);
+    const msSingle = performance.now() - t3;
+    verifyReconstruct(old2k, newSingle, opsSingle);
+
+    console.log(
+      `    [bench] 2k/25%: ${ms2k.toFixed(2)} ms (+${heapDelta2kMb.toFixed(2)} MB) [ebf3d46 baseline: 52.71 ms, +31.79 MB]`
+    );
+    console.log(
+      `    [bench] 3k/50%: diff=${ms3k.toFixed(2)} ms, gutter=${msGutter3k.toFixed(2)} ms [ebf3d46 baseline: 183.89 ms / 211.13 ms]`
+    );
+    console.log(
+      `    [bench] 2k/1-line edit: ${msSingle.toFixed(2)} ms`
+    );
+
+    assert.ok(msSingle < 100, `Expected 2k 1-line edit to be fast (<100ms), got ${msSingle.toFixed(2)}ms`);
+    assert.ok(ms2k < 1000, `Expected 2k/25% diff to stay well under 1000ms, got ${ms2k.toFixed(2)}ms`);
+    assert.ok(ms3k < 2000, `Expected 3k/50% diff to stay well under 2000ms, got ${ms3k.toFixed(2)}ms`);
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Git SCM Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
