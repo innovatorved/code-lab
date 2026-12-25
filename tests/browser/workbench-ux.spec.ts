@@ -1587,4 +1587,92 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     const nestedCount = await page.locator('button button, button [role="button"], a button').count();
     expect(nestedCount).toBe(0);
   });
+
+  test('Settings UI preserves focus across interactions, renders persistent inline errors, accessible labels, contextual Reset names, and polite search status', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.click('#cl-activitybar [data-cl-activity="settings"]');
+    const host = page.locator('#cl-settings-host');
+    await expect(host).toBeVisible();
+
+    // 1. Live search status region has role="status" and aria-live="polite"
+    const status = host.locator('[data-role="settings-status"]');
+    await expect(status).toHaveAttribute('role', 'status');
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await expect(status).toContainText(/settings found\./);
+
+    // 2. Scope tab click preserves node identity and focus
+    const wsTab = host.locator('[data-settings-scope="workspace"]');
+    await wsTab.focus();
+    await wsTab.click();
+    await expect(wsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(wsTab).toBeFocused();
+
+    const userTab = host.locator('[data-settings-scope="user"]');
+    await userTab.click();
+    await expect(userTab).toHaveAttribute('aria-selected', 'true');
+    await expect(userTab).toBeFocused();
+
+    // 3. Category button click preserves focus
+    const editorCat = host.locator('[data-settings-cat="Editor"]');
+    await editorCat.click();
+    await expect(editorCat).toHaveAttribute('aria-current', 'true');
+    await expect(editorCat).toBeFocused();
+
+    // 4. Programmatic <label for> and aria-describedby on setting control
+    const fontRow = host.locator('[data-setting-row="editor.fontSize"]');
+    const fontInput = fontRow.locator('[data-setting-key="editor.fontSize"]');
+    const fontLabel = fontRow.locator('label.cl-setting-item__title');
+    const fontDesc = fontRow.locator('.cl-setting-item__desc');
+    const fontError = fontRow.locator('[data-role="setting-error"]');
+
+    const inputId = await fontInput.getAttribute('id');
+    const descId = await fontDesc.getAttribute('id');
+    const errorId = await fontError.getAttribute('id');
+    expect(inputId).toBeTruthy();
+    expect(descId).toBeTruthy();
+    expect(errorId).toBeTruthy();
+    await expect(fontLabel).toHaveAttribute('for', inputId!);
+    await expect(fontInput).toHaveAttribute('aria-describedby', descId!);
+
+    // 5. Valid edit keeps focus on the input and shows contextual Reset button
+    await fontInput.focus();
+    await fontInput.fill('16');
+    await fontInput.dispatchEvent('change');
+    await expect(fontInput).toBeFocused();
+    const resetBtn = fontRow.locator('[data-reset-key="editor.fontSize"]');
+    await expect(resetBtn).toBeVisible();
+    await expect(resetBtn).toHaveAttribute('aria-label', 'Reset Editor Font Size to default');
+
+    // 6. Invalid value keeps focus on the input and displays persistent role="alert" error
+    await fontInput.focus();
+    await fontInput.fill('999');
+    await fontInput.dispatchEvent('change');
+    await expect(fontInput).toBeFocused();
+    await expect(fontInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(fontInput).toHaveAttribute('aria-describedby', `${descId} ${errorId}`);
+    await expect(fontError).toBeVisible();
+    await expect(fontError).toHaveAttribute('role', 'alert');
+    await expect(fontError).toContainText(/between/);
+
+    // 7. Activating Reset clears error, removes Reset button, and moves focus to the row control
+    await resetBtn.focus();
+    await resetBtn.press('Enter');
+    await expect(resetBtn).toHaveCount(0);
+    await expect(fontInput).toBeFocused();
+    await expect(fontInput).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(fontInput).toHaveAttribute('aria-describedby', descId!);
+    await expect(fontError).toBeHidden();
+
+    // 8. Live search status updates on matching and empty queries
+    const searchInput = host.locator('[data-role="settings-search"]');
+    await searchInput.fill('editor.fontSize');
+    await expect(status).toHaveText('1 setting found.');
+    await searchInput.fill('no-such-setting-xyz');
+    await expect(status).toHaveText('No matching settings found.');
+    await expect(host.locator('.cl-settings-empty')).toBeVisible();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

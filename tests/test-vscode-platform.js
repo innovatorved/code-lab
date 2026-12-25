@@ -444,6 +444,121 @@ async function main() {
     cfg.dispose();
   });
 
+  await runTest('[D2.3] SettingsDialogController reconciles DOM in place, preserves node identity & focus, renders persistent inline errors, programmatic labels, contextual Reset names, unique surface IDs, and live search status', () => {
+    const { ConfigurationService, SettingsDialogController } = Modular;
+    const cfg = new ConfigurationService();
+
+    const inlineHost = doc.createElement('div');
+    const modalHost = doc.createElement('div');
+    doc.body.appendChild(inlineHost);
+    doc.body.appendChild(modalHost);
+
+    const ctrl = new SettingsDialogController(modalHost, { configuration: cfg });
+    ctrl.mountInline(inlineHost, { scope: 'user' });
+    ctrl.open({ scope: 'user' });
+
+    // Surface-scoped IDs prevent duplicate IDs when modal and inline coexist
+    const inlineFontInput = inlineHost.querySelector('[data-setting-key="editor.fontSize"]');
+    const modalFontInput = modalHost.querySelector('[data-setting-key="editor.fontSize"]');
+    assert.ok(inlineFontInput && modalFontInput);
+    assert.ok(inlineFontInput.id.includes('inline'), 'inline control ID has inline prefix');
+    assert.ok(modalFontInput.id.includes('dialog'), 'modal control ID has dialog prefix');
+    assert.notEqual(inlineFontInput.id, modalFontInput.id, 'modal and inline IDs do not collide');
+
+    // Programmatic <label for> and aria-describedby associations
+    const inlineFontRow = inlineHost.querySelector('[data-setting-row="editor.fontSize"]');
+    const inlineLabel = inlineFontRow.querySelector('label.cl-setting-item__title');
+    const inlineDesc = inlineFontRow.querySelector('.cl-setting-item__desc');
+    const inlineError = inlineFontRow.querySelector('[data-role="setting-error"]');
+    assert.ok(inlineLabel, 'title renders as <label>');
+    assert.equal(inlineLabel.getAttribute('for'), inlineFontInput.id, '<label for> matches control id');
+    assert.equal(inlineFontInput.getAttribute('aria-describedby'), inlineDesc.id, 'aria-describedby links description');
+    assert.equal(inlineError.getAttribute('role'), 'alert');
+    assert.equal(inlineError.hasAttribute('hidden'), true);
+
+    // Node identity persists across scope tab clicks, category switches, and value edits
+    const userTab = inlineHost.querySelector('[data-settings-scope="user"]');
+    const wsTab = inlineHost.querySelector('[data-settings-scope="workspace"]');
+    const editorCat = inlineHost.querySelector('[data-settings-cat="Editor"]');
+    const allCat = inlineHost.querySelector('[data-settings-cat="All"]');
+
+    wsTab.click();
+    assert.equal(inlineHost.querySelector('[data-settings-scope="workspace"]'), wsTab, 'workspace tab node preserved');
+    assert.equal(wsTab.getAttribute('aria-selected'), 'true');
+    assert.equal(inlineHost.querySelector('[data-setting-row="editor.fontSize"]'), inlineFontRow, 'row node preserved across scope click');
+    assert.equal(inlineHost.querySelector('[data-setting-key="editor.fontSize"]'), inlineFontInput, 'input node preserved across scope click');
+
+    userTab.click();
+    editorCat.click();
+    assert.equal(inlineHost.querySelector('[data-settings-cat="Editor"]'), editorCat, 'category button node preserved');
+    assert.equal(editorCat.getAttribute('aria-current'), 'true');
+    assert.equal(inlineHost.querySelector('[data-setting-key="editor.fontSize"]'), inlineFontInput, 'input node preserved across category click');
+
+    // Valid edit preserves input node and renders contextual Reset button name
+    inlineFontInput.value = '16';
+    inlineFontInput.dispatchEvent(new DOMEvent('change', { bubbles: true }));
+    assert.equal(inlineHost.querySelector('[data-setting-key="editor.fontSize"]'), inlineFontInput, 'input node preserved across value edit');
+    assert.equal(inlineFontInput.getAttribute('value'), '16');
+    const resetBtn = inlineFontRow.querySelector('[data-reset-key="editor.fontSize"]');
+    assert.ok(resetBtn, 'Reset button rendered for modified setting');
+    assert.equal(resetBtn.getAttribute('aria-label'), 'Reset Editor Font Size to default');
+
+    // Invalid value displays persistent aria-invalid & aria-describedby error without unmounting control
+    inlineFontInput.value = '999';
+    inlineFontInput.dispatchEvent(new DOMEvent('change', { bubbles: true }));
+    assert.equal(inlineHost.querySelector('[data-setting-key="editor.fontSize"]'), inlineFontInput, 'input node preserved on invalid value');
+    assert.equal(inlineFontInput.getAttribute('aria-invalid'), 'true');
+    assert.equal(
+      inlineFontInput.getAttribute('aria-describedby'),
+      `${inlineDesc.id} ${inlineError.id}`,
+      'aria-describedby includes description and error IDs'
+    );
+    assert.equal(inlineError.hasAttribute('hidden'), false);
+    assert.ok(inlineError.textContent.includes('between'), 'error message describes valid range');
+
+    // Clicking active Reset button clears error, removes Reset button, and moves focus to row control
+    let controlFocused = false;
+    const origFocus = inlineFontInput.focus;
+    inlineFontInput.focus = () => {
+      controlFocused = true;
+    };
+    const prevActive = doc.activeElement;
+    doc.activeElement = resetBtn;
+    resetBtn.click();
+    doc.activeElement = prevActive;
+    inlineFontInput.focus = origFocus;
+
+    assert.equal(controlFocused, true, 'focus moves to row control when active Reset button disappears');
+    assert.equal(inlineFontRow.querySelector('[data-reset-key="editor.fontSize"]'), null);
+    assert.equal(inlineFontInput.hasAttribute('aria-invalid'), false);
+    assert.equal(inlineFontInput.getAttribute('aria-describedby'), inlineDesc.id);
+    assert.equal(inlineError.hasAttribute('hidden'), true);
+    assert.equal(inlineFontInput.getAttribute('value'), '13');
+
+    // Live search status updates accurately on search and empty results
+    allCat.click();
+    const statusEl = inlineHost.querySelector('[data-role="settings-status"]');
+    assert.ok(statusEl);
+    assert.equal(statusEl.getAttribute('role'), 'status');
+    assert.equal(statusEl.getAttribute('aria-live'), 'polite');
+    assert.ok(/\d+ settings found\./.test(statusEl.textContent), `initial status: ${statusEl.textContent}`);
+
+    const searchInput = inlineHost.querySelector('[data-role="settings-search"]');
+    searchInput.value = 'editor.fontSize';
+    searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(statusEl.textContent, '1 setting found.');
+
+    searchInput.value = 'nonexistent-setting-xyz';
+    searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(statusEl.textContent, 'No matching settings found.');
+    assert.ok(inlineHost.querySelector('.cl-settings-empty'));
+
+    ctrl.dispose();
+    inlineHost.remove();
+    modalHost.remove();
+    cfg.dispose();
+  });
+
   // ── Deliverable 3: Workspace Storage Registry & Isolation ──────────────────
   console.log('── Deliverable 3: Workspace Registry & Multi-Workspace Isolation ──');
 
