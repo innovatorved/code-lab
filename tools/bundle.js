@@ -101,6 +101,7 @@ const workbenchCode = `const CODELAB_VERSION = '${PKG_VERSION}';\n` + minifyClas
 // "keep this string in sync" comment.
 const cspCode = bundleIife('src/csp.ts', 'CodeLabCsp');
 const loggerCode = bundleIife('src/logger.ts', 'CodeLabLogger');
+const pathCode = bundleIife('src/path.ts', 'CodeLabPath');
 const htmlCode = bundleIife('src/html.ts', 'CodeLabHtml');
 const zipCode = bundleIife('src/zip.ts', 'CodeLabZip');
 const storageCode = bundleIife('src/storage.ts', 'CodeLabStorage');
@@ -136,6 +137,7 @@ const IIFE_BUNDLE = `${BANNER}(function (root) {
   // --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
 ${cspCode}
 ${loggerCode}
+${pathCode}
 ${htmlCode}
 ${zipCode}
 ${storageCode}
@@ -143,6 +145,7 @@ ${searchCode}
 ${diagnosticsCode}
 ${scmCode}
 ${workbenchComponentsCode}
+  root.CodeLabPath = CodeLabPath;
   root.CodeLabZip = CodeLabZip;
   root.CodeLabStorage = CodeLabStorage;
   root.CodeLabSearch = CodeLabSearch;
@@ -339,6 +342,7 @@ const ESM_BUNDLE = `${BANNER}const _root = typeof globalThis !== 'undefined' ? g
 // --- Module 0: Preview CSP, Structured Logger, Safe HTML & Leaf Engines ---
 ${cspCode}
 ${loggerCode}
+${pathCode}
 ${htmlCode}
 ${zipCode}
 ${storageCode}
@@ -346,6 +350,7 @@ ${searchCode}
 ${diagnosticsCode}
 ${scmCode}
 ${workbenchComponentsCode}
+_root.CodeLabPath = CodeLabPath;
 _root.CodeLabZip = CodeLabZip;
 _root.CodeLabStorage = CodeLabStorage;
 _root.CodeLabSearch = CodeLabSearch;
@@ -731,6 +736,8 @@ const SHELL_IIFE = `${BANNER}(function (root) {
 ${loggerCode}
 ${htmlCode}
   if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
+${pathCode}
+  if (typeof CodeLabPath !== 'undefined') root.CodeLabPath = CodeLabPath;
 ${scmCode}
   if (typeof CodeLabScm !== 'undefined') root.CodeLabScm = CodeLabScm;
   (function () {
@@ -747,6 +754,8 @@ const SHELL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? gl
 ${loggerCode}
 ${htmlCode}
 if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
+${pathCode}
+if (typeof CodeLabPath !== 'undefined') _root.CodeLabPath = CodeLabPath;
 ${scmCode}
 if (typeof CodeLabScm !== 'undefined') _root.CodeLabScm = CodeLabScm;
 (function () {

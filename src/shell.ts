@@ -208,24 +208,24 @@
   }
 
   // =========================================================================
-  // 1. POSIX PATH UTILITIES (Virtual Filesystem Path Normalizer)
+  // 1. POSIX PATH UTILITIES (Thin adapter over @code-lab/core PosixPath)
   // =========================================================================
+  const _corePathMod =
+    (typeof CodeLabPath !== 'undefined' && CodeLabPath) ||
+    (root && root.CodeLabPath) ||
+    (typeof globalThis !== 'undefined' && globalThis.CodeLabPath) ||
+    null;
+  const _corePosixPath = _corePathMod && _corePathMod.PosixPath;
+  const _coreGlobToRegExp = _corePathMod && _corePathMod.globToRegExp;
+
   const PosixPath = {
+    isAbsolute(p) {
+      return typeof p === 'string' ? _corePosixPath.isAbsolute(p) : false;
+    },
+
     normalize(p) {
       if (typeof p !== 'string' || !p) return '/';
-      const isAbs = p.startsWith('/');
-      const parts = p.split('/').filter(Boolean);
-      const stack = [];
-      for (const part of parts) {
-        if (part === '.') continue;
-        if (part === '..') {
-          if (stack.length > 0) stack.pop();
-        } else {
-          stack.push(part);
-        }
-      }
-      const res = (isAbs ? '/' : '') + stack.join('/');
-      return res || (isAbs ? '/' : '.');
+      return _corePosixPath.normalize(p);
     },
 
     resolve(cwd, ...paths) {
@@ -245,71 +245,43 @@
     },
 
     dirname(p) {
-      const norm = PosixPath.normalize(p);
-      if (norm === '/' || norm === '.') return norm;
-      const idx = norm.lastIndexOf('/');
-      if (idx === -1) return '.';
-      if (idx === 0) return '/';
-      return norm.slice(0, idx);
+      if (typeof p !== 'string' || !p) return '/';
+      return _corePosixPath.dirname(p);
     },
 
     basename(p, ext) {
-      const norm = PosixPath.normalize(p);
-      if (norm === '/') return '/';
-      const idx = norm.lastIndexOf('/');
-      let base = idx === -1 ? norm : norm.slice(idx + 1);
+      if (typeof p !== 'string' || !p) return '/';
+      const base = _corePosixPath.basename(p);
       if (ext && base.endsWith(ext) && base !== ext) {
-        base = base.slice(0, -ext.length);
+        return _corePosixPath.basename(p, ext);
       }
       return base;
     },
 
+    extname(p) {
+      if (typeof p !== 'string' || !p) return '';
+      return _corePosixPath.extname(p);
+    },
+
     join(...parts) {
-      return PosixPath.normalize(parts.filter(Boolean).join('/'));
+      const filtered = parts.filter((s) => typeof s === 'string' && s.length > 0);
+      if (filtered.length === 0) return '/';
+      return _corePosixPath.join(...filtered);
+    },
+
+    relative(from, to) {
+      return _corePosixPath.relative(from, to);
     }
   };
 
   // =========================================================================
   // 2. GLOB, BRACE & ARITHMETIC EXPANSION UTILITIES (Zero-eval Pure JS)
   // =========================================================================
-  function globToRegExp(glob, isPath = true) {
-    let regStr = '^';
-    let i = 0;
-    while (i < glob.length) {
-      const c = glob[i];
-      if (c === '*' && glob[i + 1] === '*' && (glob[i + 2] === '/' || i + 2 === glob.length)) {
-        regStr += '(?:.+/)?';
-        i += glob[i + 2] === '/' ? 3 : 2;
-      } else if (c === '*' && glob[i + 1] === '*') {
-        regStr += '.*';
-        i += 2;
-      } else if (c === '*') {
-        regStr += isPath ? '[^/]*' : '.*';
-        i++;
-      } else if (c === '?') {
-        regStr += isPath ? '[^/]' : '.';
-        i++;
-      } else if (c === '[') {
-        const close = glob.indexOf(']', i + 1);
-        if (close !== -1) {
-          let inner = glob.slice(i + 1, close);
-          if (inner.startsWith('!')) inner = '^' + inner.slice(1);
-          regStr += '[' + inner + ']';
-          i = close + 1;
-        } else {
-          regStr += '\\[';
-          i++;
-        }
-      } else if (['.', '$', '^', '+', '(', ')', '{', '}', '|', '\\'].includes(c)) {
-        regStr += '\\' + c;
-        i++;
-      } else {
-        regStr += c;
-        i++;
-      }
+  function globToRegExp(glob, isPathOrOptions = true) {
+    if (isPathOrOptions && typeof isPathOrOptions === 'object') {
+      return _coreGlobToRegExp(glob, isPathOrOptions);
     }
-    regStr += '$';
-    return new RegExp(regStr);
+    return _coreGlobToRegExp(glob, { isPath: isPathOrOptions, characterClasses: true });
   }
 
   /**
@@ -9918,17 +9890,6 @@
       const tokens = rawArgs.slice(0, closeIdx);
       let idx = 0;
 
-      const globToRegExp = (pat) => {
-        let re = '^';
-        for (let i = 0; i < pat.length; i++) {
-          const c = pat[i];
-          if (c === '*') re += '.*';
-          else if (c === '?') re += '.';
-          else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-        }
-        return new RegExp(re + '$');
-      };
-
       const parseOr = () => {
         let left = parseAnd();
         while (tokens[idx] === '||') {
@@ -9985,8 +9946,8 @@
         if (op && /^(?:==|=|!=|=~|<|>|-eq|-ne|-lt|-le|-gt|-ge)$/.test(op) && idx + 1 < tokens.length) {
           idx++;
           const right = String(tokens[idx++] ?? '');
-          if (op === '==' || op === '=') return globToRegExp(right).test(left);
-          if (op === '!=') return !globToRegExp(right).test(left);
+          if (op === '==' || op === '=') return globToRegExp(right, { isPath: false, characterClasses: false }).test(left);
+          if (op === '!=') return !globToRegExp(right, { isPath: false, characterClasses: false }).test(left);
           if (op === '=~') {
             try { return new RegExp(right).test(left); } catch (err) { _shellLogger.debug('[[ =~ invalid regex', right, err); return false; }
           }

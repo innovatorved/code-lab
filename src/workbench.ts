@@ -5687,9 +5687,14 @@ int main() {
       const pat = this._normalizeGlobPattern(globStr);
       if (!pat) return null;
       const mod = getModular();
-      if (mod && typeof mod.globToRegExp === 'function') {
+      const toRegExp =
+        (mod && typeof mod.globToRegExp === 'function' && mod.globToRegExp) ||
+        (typeof CodeLabPath !== 'undefined' && CodeLabPath && typeof CodeLabPath.globToRegExp === 'function' && CodeLabPath.globToRegExp) ||
+        (root && root.CodeLabPath && typeof root.CodeLabPath.globToRegExp === 'function' && root.CodeLabPath.globToRegExp) ||
+        null;
+      if (toRegExp) {
         try {
-          return mod.globToRegExp(pat);
+          return toRegExp(pat);
         } catch (err) {
           void err;
           return null;

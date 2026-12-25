@@ -242,10 +242,19 @@ export function matchGlobLinear(targetPath: string, pattern: string): boolean {
   return prev[n] === 1;
 }
 
-export function globToRegExp(pattern: string): RegExp {
+export interface GlobToRegExpOptions {
+  /** When true (default), `*` and `?` do not cross `/` and `**\/` matches zero or more path segments. */
+  isPath?: boolean;
+  /** When true, `[...]` bracket character classes (including `[!...]`) are compiled into regex classes. Default: false. */
+  characterClasses?: boolean;
+}
+
+export function globToRegExp(pattern: string, options: GlobToRegExpOptions = {}): RegExp {
   if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
     return /(?!)/;
   }
+  const isPath = options.isPath ?? true;
+  const characterClasses = options.characterClasses ?? false;
   const normalized = normalizeGlobPattern(pattern);
   let regex = '^';
   let wildcards = 0;
@@ -257,22 +266,47 @@ export function globToRegExp(pattern: string): RegExp {
       if (wildcards > MAX_REGEX_WILDCARDS) {
         return /(?!)/;
       }
-      if (normalized[i + 1] === '*') {
-        if (normalized[i + 2] === '/') {
-          regex += '(?:.*/)?';
-          i += 3;
+      if (isPath) {
+        if (normalized[i + 1] === '*') {
+          if (normalized[i + 2] === '/') {
+            regex += '(?:.*/)?';
+            i += 3;
+            continue;
+          }
+          regex += '.*';
+          i += 2;
           continue;
         }
+        regex += '[^/]*';
+        i++;
+        continue;
+      }
+      if (normalized[i + 1] === '*') {
         regex += '.*';
         i += 2;
         continue;
       }
-      regex += '[^/]*';
+      regex += '.*';
       i++;
       continue;
     }
     if (ch === '?') {
-      regex += '[^/]';
+      regex += isPath ? '[^/]' : '.';
+      i++;
+      continue;
+    }
+    if (ch === '[' && characterClasses) {
+      const close = normalized.indexOf(']', i + 1);
+      if (close !== -1) {
+        let inner = normalized.slice(i + 1, close);
+        if (inner.startsWith('!')) {
+          inner = '^' + inner.slice(1);
+        }
+        regex += '[' + inner + ']';
+        i = close + 1;
+        continue;
+      }
+      regex += '\\[';
       i++;
       continue;
     }
