@@ -5595,7 +5595,7 @@ int main() {
       const rootParent = scope;
       let treeHtml = '';
 
-      const renderNode = (node, depth) => {
+      const renderNode = (node, depth, gitStatusMap) => {
         const sortedFolders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
         for (const fNode of sortedFolders) {
           const isCollapsed = this.collapsedFolders.has(fNode.fullPath);
@@ -5647,25 +5647,10 @@ int main() {
           }
 
           if (!isCollapsed) {
-            renderNode(fNode, depth + 1);
+            renderNode(fNode, depth + 1, gitStatusMap);
           }
         }
 
-        const gitStatusMap = new Map();
-        if (typeof this.getGitStatus === 'function') {
-          try {
-            for (const entry of (this.getGitStatus() || [])) {
-              if (entry && entry.path) {
-                const rawSt = String(entry.status || '').toLowerCase();
-                const code = rawSt.includes('untracked') ? 'U'
-                  : rawSt.includes('added') ? 'A'
-                  : rawSt.includes('deleted') ? 'D'
-                  : 'M';
-                gitStatusMap.set(entry.path, code);
-              }
-            }
-          } catch (_e) { void _e; }
-        }
         const sortedFiles = Array.from(node.files.entries()).sort((a, b) => a[0].localeCompare(b[0]));
         for (const [baseName, fullPath] of sortedFiles) {
           const isActive = fullPath === this.activeFile;
@@ -5727,7 +5712,25 @@ int main() {
       }
 
       if (renderRoot) {
-        renderNode(renderRoot, 0);
+        const gitStatusMap = new Map();
+        if (typeof this.getGitStatus === 'function') {
+          try {
+            const entries = this.getGitStatus();
+            if (Array.isArray(entries)) {
+              for (const entry of entries) {
+                if (entry && entry.path) {
+                  const rawSt = String(entry.status || '').toLowerCase();
+                  const code = rawSt.includes('untracked') ? 'U'
+                    : rawSt.includes('added') ? 'A'
+                    : rawSt.includes('deleted') ? 'D'
+                    : 'M';
+                  gitStatusMap.set(entry.path, code);
+                }
+              }
+            }
+          } catch (_e) { void _e; }
+        }
+        renderNode(renderRoot, 0, gitStatusMap);
       }
 
       if (!this.creatingItem && !this.renamingItem && !scope && renderRoot && renderRoot.folders.size === 0 && renderRoot.files.size === 0) {
