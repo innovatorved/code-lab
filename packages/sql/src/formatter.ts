@@ -2,9 +2,28 @@ import { tokenizeSql, type SqlToken } from './tokenizer';
 import type { SqlDialect, SqlFormatOptions } from './types';
 
 const MAJOR_CLAUSES = new Set([
-  'SELECT', 'FROM', 'WHERE', 'GROUP', 'HAVING', 'WINDOW', 'QUALIFY', 'ORDER',
-  'LIMIT', 'OFFSET', 'FETCH', 'VALUES', 'SET', 'RETURNING', 'UNION', 'INTERSECT',
-  'EXCEPT', 'INSERT', 'UPDATE', 'DELETE', 'WITH', 'EXPLAIN'
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'GROUP',
+  'HAVING',
+  'WINDOW',
+  'QUALIFY',
+  'ORDER',
+  'LIMIT',
+  'OFFSET',
+  'FETCH',
+  'VALUES',
+  'SET',
+  'RETURNING',
+  'UNION',
+  'INTERSECT',
+  'EXCEPT',
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'WITH',
+  'EXPLAIN'
 ]);
 
 const JOIN_MODIFIERS = new Set(['LEFT', 'RIGHT', 'INNER', 'FULL', 'CROSS', 'NATURAL', 'LATERAL']);
@@ -46,11 +65,7 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
   };
 
   const appendSpaceIfNeeded = (): void => {
-    if (
-      currentLine.length > 0 &&
-      !/[\s([\].]$/.test(currentLine) &&
-      !currentLine.endsWith('::')
-    ) {
+    if (currentLine.length > 0 && !/[\s([\].]$/.test(currentLine) && !currentLine.endsWith('::')) {
       currentLine += ' ';
     }
   };
@@ -82,7 +97,11 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
         }
         currentLine += '(';
         parenDepth++;
-        if (next && next.type === 'keyword' && (next.value.toUpperCase() === 'SELECT' || next.value.toUpperCase() === 'WITH')) {
+        if (
+          next &&
+          next.type === 'keyword' &&
+          (next.value.toUpperCase() === 'SELECT' || next.value.toUpperCase() === 'WITH')
+        ) {
           flushLine();
         }
         continue;
@@ -247,7 +266,10 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
     }
 
     ensureIndent(pendingIndent);
-    if (tok.type === 'operator' && (tok.value === '->' || tok.value === '->>' || tok.value === '#>' || tok.value === '#>>')) {
+    if (
+      tok.type === 'operator' &&
+      (tok.value === '->' || tok.value === '->>' || tok.value === '#>' || tok.value === '#>>')
+    ) {
       currentLine = currentLine.replace(/[ \t]+$/g, '');
       currentLine += tok.value;
       continue;
@@ -256,7 +278,10 @@ export function formatSql(sql: string, options: SqlFormatOptions = {}): string {
     if (
       prevTok &&
       prevTok.type === 'operator' &&
-      (prevTok.value === '->' || prevTok.value === '->>' || prevTok.value === '#>' || prevTok.value === '#>>')
+      (prevTok.value === '->' ||
+        prevTok.value === '->>' ||
+        prevTok.value === '#>' ||
+        prevTok.value === '#>>')
     ) {
       currentLine += tok.value;
       continue;

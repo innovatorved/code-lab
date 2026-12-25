@@ -28,7 +28,29 @@ export interface TypeScriptExtensionOptions {
   activate?: boolean;
 }
 
-export function typescriptExtension(workbench: any, options: TypeScriptExtensionOptions = {}) {
+/** The slice of `CodeLabWorkbench` touched by the TypeScript extension. */
+export interface TypeScriptWorkbenchHost {
+  enabledLanguages?: Set<string>;
+  tsFiles?: Record<string, string>;
+  tsEntry?: string;
+  guidedConfig?: {
+    tsFiles?: Record<string, string>;
+    tsStarterFiles?: Record<string, string>;
+    tsSolutionFiles?: Record<string, string>;
+    [key: string]: unknown;
+  };
+  hasMultipleLanguages?: boolean;
+  container?: unknown;
+  setLanguage?: (lang: string) => unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+}
+
+export function typescriptExtension<T extends TypeScriptWorkbenchHost | null | undefined>(
+  workbench: T,
+  options: TypeScriptExtensionOptions = {}
+): T {
   if (!workbench) return workbench;
 
   if (!workbench.enabledLanguages || !(workbench.enabledLanguages instanceof Set)) {
@@ -40,7 +62,10 @@ export function typescriptExtension(workbench: any, options: TypeScriptExtension
   if (options.files && typeof options.files === 'object') {
     workbench.tsFiles = { ...(workbench.tsFiles || {}), ...options.files };
     if (workbench.guidedConfig) {
-      workbench.guidedConfig.tsFiles = { ...(workbench.guidedConfig.tsFiles || {}), ...options.files };
+      workbench.guidedConfig.tsFiles = {
+        ...(workbench.guidedConfig.tsFiles || {}),
+        ...options.files
+      };
     }
   }
   if (options.starterFiles && typeof options.starterFiles === 'object') {
@@ -75,7 +100,8 @@ export function typescriptExtension(workbench: any, options: TypeScriptExtension
 }
 
 export function createTypeScriptExtension(options: TypeScriptExtensionOptions = {}) {
-  const plugin = (workbench: any) => typescriptExtension(workbench, options);
+  const plugin = <T extends TypeScriptWorkbenchHost | null | undefined>(workbench: T): T =>
+    typescriptExtension(workbench, options);
   plugin.extensionName = 'typescript';
   plugin.languageId = 'ts' as const;
   return plugin;

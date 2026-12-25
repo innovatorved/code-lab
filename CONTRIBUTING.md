@@ -11,25 +11,61 @@ Thank you for contributing to `@innovatorved/code-lab`! This document covers the
 ## Quick Start
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (automatically activates .githooks/pre-commit via core.hooksPath)
 bun install
 
-# 2. Build all distribution bundles into dist/
-bun run build
-
-# 3. Run static analysis, boundary & bundle size gates
-bun run lint
-bun run check:boundaries
-bun run check:size
+# 2. Run static analysis, formatting, boundary & security gates
 bun run typecheck
 bun run typecheck:strict
+bun run lint
+bun run format:check
+bun run check:boundaries
+bun audit
+
+# 3. Build all distribution bundles into dist/ and verify example + bundle size
+bun run build
+(cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
+bun run check:size
 
 # 4. Run the 47 automated test suites under Bun and Node
 bun run tests/run-all.js
 node tests/run-all.js
 
-# 5. Run real Chromium E2E tests
+# 5. Verify publishable package
+bun run pack:check
+
+# 6. Run real Chromium E2E tests
 bun run test:browser
+```
+
+## Code Formatting & Git Hooks
+
+This repository enforces consistent formatting with Prettier (configured in `.prettierrc.json` and `.prettierignore`):
+
+```bash
+# Auto-format all tracked files
+bun run format
+
+# Verify formatting without modifying files (same check run in CI)
+bun run format:check
+```
+
+Running `bun install` automatically configures Git to use the repository's native hooks directory via `git config core.hooksPath .githooks`. On every `git commit`, `.githooks/pre-commit` verifies:
+
+1. Staged files match Prettier formatting (`prettier --check --ignore-unknown`).
+2. `bun run lint` passes.
+3. `bun run typecheck:strict` passes.
+
+If hooks are not active in an existing clone, enable them manually with:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+To skip the one-time baseline formatting commit in `git blame`, configure:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
 ## Development Invariants
@@ -48,8 +84,68 @@ bun run test:browser
 
 ## Pull Request Checklist
 
-- [ ] `bun run build` succeeds, `bun run check:size` passes, and `bun run pack:check` passes.
-- [ ] `bun run lint`, `bun run check:boundaries`, `bun run typecheck`, and `bun run typecheck:strict` pass with zero errors.
-- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all 47 suites.
+- [ ] `bun run typecheck`, `bun run typecheck:strict`, `bun run lint`, `bun run format:check`, `bun run check:boundaries`, and `bun audit` pass with zero errors.
+- [ ] `bun run build` succeeds, `examples/cloud-ide` builds cleanly, `bun run check:size` passes, and `bun run pack:check` passes.
+- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all suites.
 - [ ] `bun run test:browser` passes all Playwright Chromium specs.
 - [ ] New features or bug fixes include regression tests in `tests/`.
+
+## Release Process
+
+Releases of `@innovatorved/code-lab` are published through the protected GitHub Actions workflow (`.github/workflows/release.yml`) using **npm Trusted Publishing (GitHub OIDC)** with cryptographic provenance attestations — no long-lived `NPM_TOKEN` secret is stored in GitHub.
+
+### One-Time Repository & npm Setup
+
+1. **GitHub Environment (`npm-release`)**:
+   - In GitHub repository **Settings → Environments**, create an environment named `npm-release`.
+   - Enable **Required reviewers** and add the repository maintainer(s) so every publish requires explicit manual approval.
+   - Restrict deployment branches to `main`.
+2. **npm Trusted Publishing**:
+   - On npmjs.com, open `@innovatorved/code-lab` → **Settings → Trusted Publisher** and link the GitHub Actions publisher:
+     - **Organization / user**: `innovatorved`
+     - **Repository**: `code-lab`
+     - **Workflow filename**: `release.yml`
+     - **Environment name**: `npm-release`
+   - Do **not** configure an `NPM_TOKEN` repository secret; the publish job exchanges a short-lived OIDC token (`id-token: write`) directly with npm (`npm publish --provenance --access public`).
+
+### Preparing a Release Commit on `main`
+
+Before triggering the release workflow, update the version consistently across all synced surfaces and add a `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`:
+
+- `package.json` (`version`)
+- All six private workspace manifests under `packages/*/package.json` (`@code-lab/commands`, `@code-lab/core`, `@code-lab/fs`, `@code-lab/settings`, `@code-lab/sql`, `@code-lab/ui`)
+- `src/index.ts` (line 2 banner comment) and `src/workbench.ts` (`CODELAB_VERSION`)
+- `examples/cloud-ide/package.json`, `examples/cloud-ide/src/pages/index.astro`, `examples/index.html`, `README.md`, and `ARCHITECTURE.md`
+
+Run the full local pre-release verification suite before pushing to `main`:
+
+```bash
+bun install --frozen-lockfile
+bun run typecheck
+bun run typecheck:strict
+bun run lint
+bun run check:boundaries
+bun audit
+bun run build
+bun run check:size
+bun run tests/run-all.js
+node tests/run-all.js
+bun run pack:check
+```
+
+### Triggering `.github/workflows/release.yml`
+
+1. Open **Actions → Release → Run workflow** on the `main` branch.
+2. Optionally run with **`dry_run: true`** first to execute all verification gates and inspect the generated `SHA256SUMS.txt` artifact without publishing.
+3. For a production release, leave `dry_run: false` (and leave `version` blank to use `package.json`, or enter the matching `0.x.y` semver string).
+4. After the `verify` job passes, review the summary and approve the `npm-release` environment gate.
+5. The `publish` job publishes `@innovatorved/code-lab` to npm with `--provenance --access public`, creates and pushes the `v<version>` git tag, and creates a GitHub Release with the `.tgz` tarball, `SHA256SUMS.txt`, and `CHANGELOG.md` notes.
+
+### Verifying a Published Release
+
+Consumers can verify both the npm provenance attestation and tarball checksum:
+
+```bash
+npm audit signatures
+sha256sum -c SHA256SUMS.txt
+```

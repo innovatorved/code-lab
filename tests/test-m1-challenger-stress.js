@@ -91,8 +91,14 @@ async function test(name, fn) {
     assert.strictEqual(result.count, 3);
     assert.strictEqual(result.branch, 'main');
     assert.strictEqual(vfs.readFileSync('/workspace/repo-a/README.md', 'utf8'), '# Repo A');
-    assert.strictEqual(vfs.readFileSync('/workspace/repo-a/src/app.ts', 'utf8'), 'export const app = "running";');
-    assert.strictEqual(vfs.readFileSync('/workspace/repo-a/package.json', 'utf8'), '{"name":"repo-a"}');
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/repo-a/src/app.ts', 'utf8'),
+      'export const app = "running";'
+    );
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/repo-a/package.json', 'utf8'),
+      '{"name":"repo-a"}'
+    );
 
     // Verify phase transitions:
     // Expected phases: connecting -> metadata -> downloading (0) -> downloading (1) -> downloading (2) -> downloading (3) -> mounting -> ready
@@ -100,7 +106,11 @@ async function test(name, fn) {
     assert.strictEqual(events[1].phase, 'metadata');
 
     const downloadEvents = events.filter((e) => e.phase === 'downloading');
-    assert.strictEqual(downloadEvents.length, 4, 'Must have initial 0/3 plus 3 file download events');
+    assert.strictEqual(
+      downloadEvents.length,
+      4,
+      'Must have initial 0/3 plus 3 file download events'
+    );
     assert.strictEqual(downloadEvents[0].loaded, 0);
     assert.strictEqual(downloadEvents[0].total, 3);
     assert.strictEqual(downloadEvents[1].loaded, 1);
@@ -120,9 +130,14 @@ async function test(name, fn) {
 
     // Verify .git metadata was created properly
     assert.ok(vfs.existsSync('/workspace/repo-a/.git/HEAD'));
-    assert.strictEqual(vfs.readFileSync('/workspace/repo-a/.git/HEAD', 'utf8').trim(), 'ref: refs/heads/main');
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/repo-a/.git/HEAD', 'utf8').trim(),
+      'ref: refs/heads/main'
+    );
     assert.ok(vfs.existsSync('/workspace/repo-a/.git/config'));
-    assert.ok(vfs.readFileSync('/workspace/repo-a/.git/config', 'utf8').includes('test-org/repo-a'));
+    assert.ok(
+      vfs.readFileSync('/workspace/repo-a/.git/config', 'utf8').includes('test-org/repo-a')
+    );
   });
 
   await test('1.2 jsDelivr fallback when GitHub API is rate-limited (HTTP 403 / 429)', async () => {
@@ -168,8 +183,14 @@ async function test(name, fn) {
     });
 
     assert.strictEqual(result.count, 2);
-    assert.strictEqual(vfs.readFileSync('/workspace/fallback/index.js', 'utf8'), 'console.log("fallback ok");');
-    assert.strictEqual(vfs.readFileSync('/workspace/fallback/docs/guide.md', 'utf8'), '# Fallback Guide');
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/fallback/index.js', 'utf8'),
+      'console.log("fallback ok");'
+    );
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/fallback/docs/guide.md', 'utf8'),
+      '# Fallback Guide'
+    );
 
     // Ensure phases fired correctly despite fallback
     assert.strictEqual(events[0].phase, 'connecting');
@@ -230,7 +251,10 @@ async function test(name, fn) {
       assert.strictEqual(events[0].phase, 'connecting');
       assert.strictEqual(events[1].phase, 'metadata');
       assert.strictEqual(events[events.length - 1].phase, 'error');
-      assert.ok(events[events.length - 1].message.includes('not found') || events[events.length - 1].message.includes('could not be fetched'));
+      assert.ok(
+        events[events.length - 1].message.includes('not found') ||
+          events[events.length - 1].message.includes('could not be fetched')
+      );
     }
     assert.ok(threw, 'Expected 404 repo to throw');
   });
@@ -272,7 +296,10 @@ async function test(name, fn) {
     });
 
     assert.strictEqual(res.count, 1, 'Only code.js should be downloaded');
-    assert.strictEqual(vfs.readFileSync('/workspace/filter/code.js', 'utf8'), 'console.log("only text");');
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/filter/code.js', 'utf8'),
+      'console.log("only text");'
+    );
     assert.strictEqual(vfs.existsSync('/workspace/filter/image.png'), false);
     assert.strictEqual(vfs.existsSync('/workspace/filter/archive.tar.gz'), false);
     assert.strictEqual(vfs.existsSync('/workspace/filter/giant.txt'), false);
@@ -328,7 +355,10 @@ async function test(name, fn) {
     for (let i = 1; i <= totalFiles; i++) {
       const p = `/workspace/batch-test/src/file_${i.toString().padStart(3, '0')}.ts`;
       assert.strictEqual(vfs.existsSync(p), true);
-      assert.strictEqual(vfs.readFileSync(p, 'utf8'), filesMap[`src/file_${i.toString().padStart(3, '0')}.ts`]);
+      assert.strictEqual(
+        vfs.readFileSync(p, 'utf8'),
+        filesMap[`src/file_${i.toString().padStart(3, '0')}.ts`]
+      );
     }
   });
 
@@ -362,14 +392,24 @@ async function test(name, fn) {
       return { ok: false, status: 404 };
     };
 
-    const res = await cloneGitHubRepository('https://github.com/mono/repo/tree/main/packages/ui', vfs, {
-      targetDir: '/workspace/subpath',
-      fetchImpl: mockFetch
-    });
+    const res = await cloneGitHubRepository(
+      'https://github.com/mono/repo/tree/main/packages/ui',
+      vfs,
+      {
+        targetDir: '/workspace/subpath',
+        fetchImpl: mockFetch
+      }
+    );
 
     assert.strictEqual(res.count, 2);
-    assert.strictEqual(vfs.readFileSync('/workspace/subpath/index.ts', 'utf8'), 'export const UI = true;');
-    assert.strictEqual(vfs.readFileSync('/workspace/subpath/styles.css', 'utf8'), 'body { color: red; }');
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/subpath/index.ts', 'utf8'),
+      'export const UI = true;'
+    );
+    assert.strictEqual(
+      vfs.readFileSync('/workspace/subpath/styles.css', 'utf8'),
+      'body { color: red; }'
+    );
     assert.strictEqual(vfs.existsSync('/workspace/subpath/root.txt'), false);
     assert.strictEqual(vfs.existsSync('/workspace/subpath/packages'), false);
   });
@@ -423,7 +463,10 @@ async function test(name, fn) {
     `;
     const res = await shell.execute(cmd);
     assert.strictEqual(res.code, 0);
-    const lines = res.stdout.trim().split('\n').map((l) => l.trim());
+    const lines = res.stdout
+      .trim()
+      .split('\n')
+      .map((l) => l.trim());
     assert.ok(lines.some((l) => l.includes('1 cherry')));
     assert.ok(lines.some((l) => l.includes('2 apple')));
     assert.ok(lines.some((l) => l.includes('3 banana')));

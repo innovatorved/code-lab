@@ -9,7 +9,8 @@ async function assertDialogKeyboardContainment(page: Page, dialogSelector: strin
     const isModal = el.matches(':modal');
     const hasName = Boolean(
       el.getAttribute('aria-label') ||
-      (el.getAttribute('aria-labelledby') && document.getElementById(el.getAttribute('aria-labelledby')!))
+      (el.getAttribute('aria-labelledby') &&
+        document.getElementById(el.getAttribute('aria-labelledby')!))
     );
     const focusables = Array.from(
       el.querySelectorAll<HTMLElement>(
@@ -91,7 +92,8 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
     }> = [
       {
         name: 'Command Palette',
-        open: () => page.evaluate(() => (window as any).__codelabTest.ide.openCommandPalette('commands')),
+        open: () =>
+          page.evaluate(() => (window as any).__codelabTest.ide.openCommandPalette('commands')),
         selector: '#cl-modal-slot dialog.codelab-dialog.codelab-dialog--palette'
       },
       {
@@ -133,7 +135,8 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
       },
       {
         name: 'Open Recent Workspace',
-        open: () => page.evaluate(() => (window as any).__codelabTest.ide.showOpenRecentWorkspaceModal()),
+        open: () =>
+          page.evaluate(() => (window as any).__codelabTest.ide.showOpenRecentWorkspaceModal()),
         selector: '#cl-modal-slot dialog.codelab-dialog[data-cl-modal="recent-workspaces"]'
       },
       {
@@ -143,7 +146,8 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
       },
       {
         name: 'Keyboard Shortcuts',
-        open: () => page.evaluate(() => (window as any).__codelabTest.ide.showKeyboardShortcutsReference()),
+        open: () =>
+          page.evaluate(() => (window as any).__codelabTest.ide.showKeyboardShortcutsReference()),
         selector: '#cl-modal-slot dialog.codelab-dialog'
       },
       {
@@ -267,5 +271,20 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
     await page.keyboard.press('Escape');
     await expect(overlay).toBeHidden();
     await expect(menuBtn).toBeFocused();
+
+    // Clicking #cloud-ide-launcher-btn reopens native <dialog id="landing-overlay"> as a top-layer modal
+    const launcherBtn = page.locator('#cloud-ide-launcher-btn');
+    await expect(launcherBtn).toBeVisible();
+    await launcherBtn.click();
+    await expect(overlay).toBeVisible();
+    const isTopLayerModal = await overlay.evaluate(
+      (el) => el.hasAttribute('open') && el.matches(':modal')
+    );
+    expect(isTopLayerModal).toBe(true);
+    await assertDialogKeyboardContainment(page, 'dialog#landing-overlay');
+
+    await page.keyboard.press('Escape');
+    await expect(overlay).toBeHidden();
+    await expect(launcherBtn).toBeFocused();
   });
 });

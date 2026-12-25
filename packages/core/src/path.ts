@@ -75,28 +75,238 @@ export const PosixPath = {
   }
 };
 
-export function globToRegExp(pattern: string): RegExp {
-  let regex = '^';
+export const MAX_GLOB_PATTERN_LENGTH = 2048;
+const MAX_GLOB_TOKENS = 256;
+const MAX_REGEX_WILDCARDS = 8;
+
+type GlobToken =
+  | { kind: 'globstar-dir' }
+  | { kind: 'globstar' }
+  | { kind: 'star' }
+  | { kind: 'question' }
+  | { kind: 'literal'; value: string };
+
+/**
+ * Normalizes a glob pattern by collapsing redundant consecutive wildcards
+ * (e.g., repeated stars and repeated globstar directory segments).
+ */
+export function normalizeGlobPattern(pattern: string): string {
+  return pattern
+    .replace(/\*{3,}/g, '**')
+    .replace(/(?:\*\*\/)+/g, '**/')
+    .replace(/\*\*\/\*\*(?!\/)/g, '**');
+}
+
+function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
+  const tokens: GlobToken[] = [];
+  let literalBuf = '';
+
+  const flushLiteral = (): void => {
+    if (literalBuf.length > 0) {
+      tokens.push({ kind: 'literal', value: literalBuf });
+      literalBuf = '';
+    }
+  };
+
   let i = 0;
-  while (i < pattern.length) {
-    const ch = pattern[i];
+  while (i < normalizedPattern.length) {
+    const ch = normalizedPattern[i];
     if (ch === '*') {
-      if (pattern[i + 1] === '*') {
-        if (pattern[i + 2] === '/') {
-          regex += '(?:.*/)?';
+      flushLiteral();
+      if (normalizedPattern[i + 1] === '*') {
+        if (normalizedPattern[i + 2] === '/') {
+          tokens.push({ kind: 'globstar-dir' });
           i += 3;
+        } else {
+          tokens.push({ kind: 'globstar' });
+          i += 2;
+        }
+      } else {
+        tokens.push({ kind: 'star' });
+        i += 1;
+      }
+    } else if (ch === '?') {
+      flushLiteral();
+      tokens.push({ kind: 'question' });
+      i += 1;
+    } else {
+      literalBuf += ch;
+      i += 1;
+    }
+
+    if (tokens.length > MAX_GLOB_TOKENS) {
+      return null;
+    }
+  }
+
+  flushLiteral();
+  return tokens.length > MAX_GLOB_TOKENS ? null : tokens;
+}
+
+/**
+ * Matches a POSIX path against a glob pattern in bounded O(N * T) time
+ * using iterative dynamic programming (zero regex backtracking).
+ */
+export function matchGlobLinear(targetPath: string, pattern: string): boolean {
+  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
+    return false;
+  }
+
+  const normalized = normalizeGlobPattern(pattern);
+  if (normalized === targetPath) return true;
+  if (normalized === '**') return true;
+
+  const tokens = tokenizeGlob(normalized);
+  if (!tokens) return false;
+
+  const n = targetPath.length;
+  let prev = new Uint8Array(n + 1);
+  let next = new Uint8Array(n + 1);
+  prev[0] = 1;
+
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    next.fill(0);
+    let anyReachable = false;
+
+    if (tok.kind === 'globstar-dir') {
+      // Equivalent to `(?:.*/)?`: matches empty string or any prefix ending in `/`
+      let seen = false;
+      for (let k = 0; k <= n; k++) {
+        if (k > 0 && targetPath[k - 1] === '/' && seen) {
+          next[k] = 1;
+          anyReachable = true;
+        }
+        if (prev[k] === 1) {
+          next[k] = 1;
+          seen = true;
+          anyReachable = true;
+        }
+      }
+    } else if (tok.kind === 'globstar') {
+      // Equivalent to `.*`: matches zero or more of any character
+      let seen = false;
+      for (let k = 0; k <= n; k++) {
+        if (prev[k] === 1) {
+          seen = true;
+        }
+        if (seen) {
+          next[k] = 1;
+          anyReachable = true;
+        }
+      }
+    } else if (tok.kind === 'star') {
+      // Equivalent to `[^/]*`: matches zero or more non-`/` characters
+      let active = false;
+      for (let k = 0; k <= n; k++) {
+        if (k > 0 && targetPath[k - 1] === '/') {
+          active = false;
+        }
+        if (prev[k] === 1) {
+          active = true;
+        }
+        if (active) {
+          next[k] = 1;
+          anyReachable = true;
+        }
+      }
+    } else if (tok.kind === 'question') {
+      // Equivalent to `[^/]`: matches a single non-`/` character
+      for (let k = 1; k <= n; k++) {
+        if (prev[k - 1] === 1 && targetPath[k - 1] !== '/') {
+          next[k] = 1;
+          anyReachable = true;
+        }
+      }
+    } else {
+      // Literal substring match (regex metacharacters matched literally)
+      const lit = tok.value;
+      const litLen = lit.length;
+      const limit = n - litLen;
+      for (let k = 0; k <= limit; k++) {
+        if (prev[k] === 1 && targetPath.startsWith(lit, k)) {
+          next[k + litLen] = 1;
+          anyReachable = true;
+        }
+      }
+    }
+
+    if (!anyReachable) {
+      return false;
+    }
+    const tmp = prev;
+    prev = next;
+    next = tmp;
+  }
+
+  return prev[n] === 1;
+}
+
+export interface GlobToRegExpOptions {
+  /** When true (default), `*` and `?` do not cross `/` and `**\/` matches zero or more path segments. */
+  isPath?: boolean;
+  /** When true, `[...]` bracket character classes (including `[!...]`) are compiled into regex classes. Default: false. */
+  characterClasses?: boolean;
+}
+
+export function globToRegExp(pattern: string, options: GlobToRegExpOptions = {}): RegExp {
+  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
+    return /(?!)/;
+  }
+  const isPath = options.isPath ?? true;
+  const characterClasses = options.characterClasses ?? false;
+  const normalized = normalizeGlobPattern(pattern);
+  let regex = '^';
+  let wildcards = 0;
+  let i = 0;
+  while (i < normalized.length) {
+    const ch = normalized[i];
+    if (ch === '*') {
+      wildcards++;
+      if (wildcards > MAX_REGEX_WILDCARDS) {
+        return /(?!)/;
+      }
+      if (isPath) {
+        if (normalized[i + 1] === '*') {
+          if (normalized[i + 2] === '/') {
+            regex += '(?:.*/)?';
+            i += 3;
+            continue;
+          }
+          regex += '.*';
+          i += 2;
           continue;
         }
+        regex += '[^/]*';
+        i++;
+        continue;
+      }
+      if (normalized[i + 1] === '*') {
         regex += '.*';
         i += 2;
         continue;
       }
-      regex += '[^/]*';
+      regex += '.*';
       i++;
       continue;
     }
     if (ch === '?') {
-      regex += '[^/]';
+      regex += isPath ? '[^/]' : '.';
+      i++;
+      continue;
+    }
+    if (ch === '[' && characterClasses) {
+      const close = normalized.indexOf(']', i + 1);
+      if (close !== -1) {
+        let inner = normalized.slice(i + 1, close);
+        if (inner.startsWith('!')) {
+          inner = '^' + inner.slice(1);
+        }
+        regex += '[' + inner + ']';
+        i = close + 1;
+        continue;
+      }
+      regex += '\\[';
       i++;
       continue;
     }
@@ -112,7 +322,13 @@ export function globToRegExp(pattern: string): RegExp {
 }
 
 export function matchesGlob(targetPath: string, pattern: string): boolean {
-  const cleanTarget = targetPath.replace(/^\/+/, '');
-  const cleanPattern = pattern.replace(/^\/+/, '');
-  return globToRegExp(cleanPattern).test(cleanTarget);
+  const cleanTarget = targetPath
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  const cleanPattern = pattern
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  return matchGlobLinear(cleanTarget, cleanPattern);
 }

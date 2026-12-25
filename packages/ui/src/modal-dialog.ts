@@ -452,7 +452,9 @@ export class ModalDialogController implements IDisposable {
       this.pointerDownWasBackdrop = this.isEventOutsideDialogBox(mouseEv);
     };
     this.dialog.addEventListener('pointerdown', onPointerDown);
-    this.activeDisposables.addFn(() => this.dialog.removeEventListener('pointerdown', onPointerDown));
+    this.activeDisposables.addFn(() =>
+      this.dialog.removeEventListener('pointerdown', onPointerDown)
+    );
 
     const onClick = (ev: Event): void => {
       const mouseEv = ev as MouseEvent;

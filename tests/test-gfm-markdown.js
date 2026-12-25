@@ -29,7 +29,7 @@ class DOMNode {
   }
 
   get children() {
-    return this.childNodes.filter(n => n.nodeType === 1);
+    return this.childNodes.filter((n) => n.nodeType === 1);
   }
 
   appendChild(child) {
@@ -75,8 +75,12 @@ class DOMTextNode extends DOMNode {
     this.nodeType = 3;
     this.nodeValue = String(text);
   }
-  get textContent() { return this.nodeValue; }
-  set textContent(v) { this.nodeValue = String(v); }
+  get textContent() {
+    return this.nodeValue;
+  }
+  set textContent(v) {
+    this.nodeValue = String(v);
+  }
 }
 
 class DOMCommentNode extends DOMNode {
@@ -123,7 +127,8 @@ function matchesCompound(el, sel) {
     if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
     rem = rem.slice(tagMatch[0].length);
   }
-  const tokenRegex = /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
+  const tokenRegex =
+    /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
   let m;
   let parsedLen = 0;
   while ((m = tokenRegex.exec(rem)) !== null) {
@@ -151,7 +156,10 @@ function matchesCompound(el, sel) {
 
 function matchesSelector(el, selector) {
   if (el.nodeType !== 1) return false;
-  const branches = selector.split(',').map(s => s.trim()).filter(Boolean);
+  const branches = selector
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   for (const branch of branches) {
     const tokens = splitBranch(branch);
     if (!tokens.length) continue;
@@ -215,7 +223,7 @@ class DOMClassList {
   }
   remove(...classes) {
     let list = this._getClasses();
-    list = list.filter(c => !classes.includes(c));
+    list = list.filter((c) => !classes.includes(c));
     this._setClasses(list);
   }
   toggle(cls, force) {
@@ -249,23 +257,49 @@ class DOMElement extends DOMNode {
     this._value = '';
   }
 
-  get id() { return this.getAttribute('id') || ''; }
-  set id(v) { this.setAttribute('id', v); }
+  get id() {
+    return this.getAttribute('id') || '';
+  }
+  set id(v) {
+    this.setAttribute('id', v);
+  }
 
-  get className() { return this.getAttribute('class') || ''; }
-  set className(v) { this.setAttribute('class', v); }
+  get className() {
+    return this.getAttribute('class') || '';
+  }
+  set className(v) {
+    this.setAttribute('class', v);
+  }
 
-  get value() { return this._value; }
-  set value(v) { this._value = String(v); }
+  get value() {
+    return this._value;
+  }
+  set value(v) {
+    this._value = String(v);
+  }
 
-  get disabled() { return this.hasAttribute('disabled'); }
-  set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
+  get disabled() {
+    return this.hasAttribute('disabled');
+  }
+  set disabled(v) {
+    if (v) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
+  }
 
-  get checked() { return this.hasAttribute('checked'); }
-  set checked(v) { if (v) this.setAttribute('checked', ''); else this.removeAttribute('checked'); }
+  get checked() {
+    return this.hasAttribute('checked');
+  }
+  set checked(v) {
+    if (v) this.setAttribute('checked', '');
+    else this.removeAttribute('checked');
+  }
 
-  get draggable() { return this.getAttribute('draggable') === 'true'; }
-  set draggable(v) { this.setAttribute('draggable', String(v)); }
+  get draggable() {
+    return this.getAttribute('draggable') === 'true';
+  }
+  set draggable(v) {
+    this.setAttribute('draggable', String(v));
+  }
 
   getAttribute(name) {
     return this.attributes.get(name.toLowerCase()) ?? null;
@@ -282,17 +316,28 @@ class DOMElement extends DOMNode {
 
   get dataset() {
     const self = this;
-    return new Proxy({}, {
-      get(_, prop) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        return self.getAttribute(attrName);
-      },
-      set(_, prop, val) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        self.setAttribute(attrName, val);
-        return true;
+    return new Proxy(
+      {},
+      {
+        get(_, prop) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          return self.getAttribute(attrName);
+        },
+        set(_, prop, val) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          self.setAttribute(attrName, val);
+          return true;
+        }
       }
-    });
+    );
   }
 
   get textContent() {
@@ -316,7 +361,9 @@ class DOMElement extends DOMNode {
     parseHTMLTo(html, this, this.ownerDocument);
   }
 
-  matches(sel) { return matchesSelector(this, sel); }
+  matches(sel) {
+    return matchesSelector(this, sel);
+  }
   closest(sel) {
     let cur = this;
     while (cur && cur.nodeType === 1) {
@@ -367,7 +414,10 @@ class DOMElement extends DOMNode {
   removeEventListener(type, fn) {
     const list = this.listeners.get(type);
     if (!list) return;
-    this.listeners.set(type, list.filter(l => l.fn !== fn));
+    this.listeners.set(
+      type,
+      list.filter((l) => l.fn !== fn)
+    );
   }
 
   dispatchEvent(event) {
@@ -417,9 +467,15 @@ class DOMEvent {
     this.altKey = !!opts.altKey;
     this.detail = opts.detail || null;
   }
-  preventDefault() { this.defaultPrevented = true; }
-  stopPropagation() { this._stopped = true; }
-  stopImmediatePropagation() { this._stopped = true; }
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+  stopPropagation() {
+    this._stopped = true;
+  }
+  stopImmediatePropagation() {
+    this._stopped = true;
+  }
 }
 
 function nodeToHTML(node) {
@@ -431,17 +487,56 @@ function nodeToHTML(node) {
   for (const [k, v] of node.attributes) {
     attrs += ` ${k}="${String(v).replace(/"/g, '&quot;')}"`;
   }
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
   if (voidTags.has(tag)) return `<${tag}${attrs}>`;
   return `<${tag}${attrs}>${node.childNodes.map(nodeToHTML).join('')}</${tag}>`;
 }
 
 function parseHTMLTo(html, parent, ownerDoc) {
-  const tagRegex = /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
+  const tagRegex =
+    /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
   let match;
   const stack = [parent];
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-  const svgSelfClosing = new Set(['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
+  const svgSelfClosing = new Set([
+    'path',
+    'circle',
+    'rect',
+    'line',
+    'polyline',
+    'polygon',
+    'ellipse'
+  ]);
 
   while ((match = tagRegex.exec(html)) !== null) {
     const [full, comment, isClosing, tagName, attrStr, isSelfClosingTag, text] = match;
@@ -463,14 +558,22 @@ function parseHTMLTo(html, parent, ownerDoc) {
         let attrMatch;
         while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
           const attrName = attrMatch[1];
-          const attrVal = attrMatch[2] !== undefined ? attrMatch[2] :
-                          attrMatch[3] !== undefined ? attrMatch[3] :
-                          attrMatch[4] !== undefined ? attrMatch[4] : '';
+          const attrVal =
+            attrMatch[2] !== undefined
+              ? attrMatch[2]
+              : attrMatch[3] !== undefined
+                ? attrMatch[3]
+                : attrMatch[4] !== undefined
+                  ? attrMatch[4]
+                  : '';
           el.setAttribute(attrName, attrVal);
         }
       }
       stack[stack.length - 1].appendChild(el);
-      const isVoid = voidTags.has(lowerTag) || isSelfClosingTag === '/' || (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
+      const isVoid =
+        voidTags.has(lowerTag) ||
+        isSelfClosingTag === '/' ||
+        (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
       if (!isVoid) {
         stack.push(el);
       }
@@ -498,10 +601,18 @@ class DOMDocument extends DOMElement {
 const doc = new DOMDocument();
 const localStorageStore = new Map();
 const localStorageMock = {
-  getItem(k) { return localStorageStore.has(k) ? localStorageStore.get(k) : null; },
-  setItem(k, v) { localStorageStore.set(k, String(v)); },
-  removeItem(k) { localStorageStore.delete(k); },
-  clear() { localStorageStore.clear(); }
+  getItem(k) {
+    return localStorageStore.has(k) ? localStorageStore.get(k) : null;
+  },
+  setItem(k, v) {
+    localStorageStore.set(k, String(v));
+  },
+  removeItem(k) {
+    localStorageStore.delete(k);
+  },
+  clear() {
+    localStorageStore.clear();
+  }
 };
 
 globalThis.window = globalThis;
@@ -559,7 +670,10 @@ async function runTestSuite() {
     assert.ok(html.includes('<h2>Step 1: Initialize System</h2>'));
     assert.ok(html.includes('<p>This is the first instruction paragraph.</p>'));
     assert.ok(html.includes('<p>This is the second instruction paragraph.</p>'));
-    assert.ok(!html.includes('Initialize System,This is'), 'Array must not be joined with default comma');
+    assert.ok(
+      !html.includes('Initialize System,This is'),
+      'Array must not be joined with default comma'
+    );
   });
 
   await test('[T1.3] Array with null and undefined elements filters them safely', () => {
@@ -598,8 +712,16 @@ async function runTestSuite() {
     assert.ok(html.includes('<span class="codelab-code-block__lang">TYPESCRIPT</span>'));
     assert.ok(html.includes('data-cl-action="copy-code"'));
     assert.ok(html.includes('class="codelab-copy-code-btn"'));
-    assert.ok(html.includes('<pre class="codelab-code-block__pre"><code class="codelab-code-block__code lang-typescript">'));
-    assert.ok(html.includes('data-cl-code="const%20message%3A%20string%20%3D%20%22hello%22%3B%0Aconsole.log(message)%3B"'));
+    assert.ok(
+      html.includes(
+        '<pre class="codelab-code-block__pre"><code class="codelab-code-block__code lang-typescript">'
+      )
+    );
+    assert.ok(
+      html.includes(
+        'data-cl-code="const%20message%3A%20string%20%3D%20%22hello%22%3B%0Aconsole.log(message)%3B"'
+      )
+    );
   });
 
   await test('[T2.2] Tilde fenced code blocks (~~~) are recognized identically', () => {
@@ -740,7 +862,8 @@ async function runTestSuite() {
   console.log('\n=== Tier 4: GFM Tables with Column Alignments (Phase 4) ===');
 
   await test('[T4.1] Standard table parses header, body, alignments, and wrapper', () => {
-    const md = '| Name | Role | Status |\n| :--- | :---: | ---: |\n| Alice | Lead | Active |\n| Bob | QA | Pending |';
+    const md =
+      '| Name | Role | Status |\n| :--- | :---: | ---: |\n| Alice | Lead | Active |\n| Bob | QA | Pending |';
     const html = renderSimpleMarkdown(md);
     assert.ok(html.includes('<div class="codelab-table-wrap">'));
     assert.ok(html.includes('<table class="codelab-table">'));
@@ -790,7 +913,8 @@ async function runTestSuite() {
   });
 
   await test('[T4.7] Pipe inside inline code span in table does not corrupt columns', () => {
-    const md = '| Command | Description |\n| --- | --- |\n| `cat file | grep pattern` | Pipe output |';
+    const md =
+      '| Command | Description |\n| --- | --- |\n| `cat file | grep pattern` | Pipe output |';
     const html = renderSimpleMarkdown(md);
     assert.ok(html.includes('<code class="codelab-inline-code">cat file | grep pattern</code>'));
     assert.ok(html.includes('<td>Pipe output</td>'));
@@ -799,7 +923,9 @@ async function runTestSuite() {
   await test('[T4.8] Table with zero data rows renders valid <thead> and empty <tbody>', () => {
     const md = '| Header A | Header B |\n| --- | --- |';
     const html = renderSimpleMarkdown(md);
-    assert.ok(html.includes('<thead><tr><th>Header A</th><th>Header B</th></tr></thead><tbody></tbody>'));
+    assert.ok(
+      html.includes('<thead><tr><th>Header A</th><th>Header B</th></tr></thead><tbody></tbody>')
+    );
   });
 
   await test('[T4.9] Delimiter row cell count mismatch falls back to normal paragraph text', () => {
@@ -810,10 +936,15 @@ async function runTestSuite() {
   });
 
   await test('[T4.10] Inline formatting (bold, italic, links, code) renders inside table cells', () => {
-    const md = '| Feature | Spec |\n| --- | --- |\n| **Bold Key** | [Docs](https://example.com) with `token` |';
+    const md =
+      '| Feature | Spec |\n| --- | --- |\n| **Bold Key** | [Docs](https://example.com) with `token` |';
     const html = renderSimpleMarkdown(md);
     assert.ok(html.includes('<td><strong>Bold Key</strong></td>'));
-    assert.ok(html.includes('<a href="https://example.com" class="codelab-link" target="_blank" rel="noopener noreferrer">Docs</a>'));
+    assert.ok(
+      html.includes(
+        '<a href="https://example.com" class="codelab-link" target="_blank" rel="noopener noreferrer">Docs</a>'
+      )
+    );
     assert.ok(html.includes('<code class="codelab-inline-code">token</code>'));
   });
 
@@ -877,7 +1008,8 @@ async function runTestSuite() {
   console.log('\n=== Tier 6: Typography, Spans & Headings (Phases 2, 6, 7) ===');
 
   await test('[T6.1] Headings # and ## map to <h2> for sidebar layout balance, ### to <h3>, etc.', () => {
-    const md = '# H1 Title\n## H2 Title\n### H3 Title\n#### H4 Title\n##### H5 Title\n###### H6 Title';
+    const md =
+      '# H1 Title\n## H2 Title\n### H3 Title\n#### H4 Title\n##### H5 Title\n###### H6 Title';
     const html = renderSimpleMarkdown(md);
     assert.ok(html.includes('<h2>H1 Title</h2>'));
     assert.ok(html.includes('<h2>H2 Title</h2>'));
@@ -910,10 +1042,19 @@ async function runTestSuite() {
   });
 
   await test('[T6.5] Markdown links and autolinks render with target="_blank" and rel', () => {
-    const md = 'Visit [Project Docs](https://github.com/innovatorved/code-lab "Doc Title") or <https://example.com>.';
+    const md =
+      'Visit [Project Docs](https://github.com/innovatorved/code-lab "Doc Title") or <https://example.com>.';
     const html = renderSimpleMarkdown(md);
-    assert.ok(html.includes('<a href="https://github.com/innovatorved/code-lab" class="codelab-link" target="_blank" rel="noopener noreferrer" title="Doc Title">Project Docs</a>'));
-    assert.ok(html.includes('<a href="https://example.com" class="codelab-link" target="_blank" rel="noopener noreferrer">https://example.com</a>'));
+    assert.ok(
+      html.includes(
+        '<a href="https://github.com/innovatorved/code-lab" class="codelab-link" target="_blank" rel="noopener noreferrer" title="Doc Title">Project Docs</a>'
+      )
+    );
+    assert.ok(
+      html.includes(
+        '<a href="https://example.com" class="codelab-link" target="_blank" rel="noopener noreferrer">https://example.com</a>'
+      )
+    );
   });
 
   await test('[T6.6] Horizontal rules (---, ***, ___) render <hr class="codelab-hr">', () => {
@@ -963,7 +1104,8 @@ async function runTestSuite() {
 
   await test('[T7.2] _toggleMarkdownTask does not falsely increment index for task markers inside fenced code', () => {
     const container = document.createElement('div');
-    const initialMd = '```markdown\n- [ ] Code sample task\n```\n- [ ] Real Task 0\n- [ ] Real Task 1';
+    const initialMd =
+      '```markdown\n- [ ] Code sample task\n```\n- [ ] Real Task 0\n- [ ] Real Task 1';
     const bench = new CodeLabWorkbench(container, {
       files: { 'notes.md': initialMd },
       activeFile: 'notes.md'
@@ -971,7 +1113,11 @@ async function runTestSuite() {
 
     // Toggle Real Task 0 (index 0)
     bench._toggleMarkdownTask('notes.md', 0, true);
-    assert.ok(bench.files['notes.md'].includes('```markdown\n- [ ] Code sample task\n```\n- [x] Real Task 0\n- [ ] Real Task 1'));
+    assert.ok(
+      bench.files['notes.md'].includes(
+        '```markdown\n- [ ] Code sample task\n```\n- [x] Real Task 0\n- [ ] Real Task 1'
+      )
+    );
   });
 
   await test('[T7.3] Clicking copy code button extracts raw decoded code and gives feedback', async () => {
@@ -1003,7 +1149,7 @@ async function runTestSuite() {
 
     copyBtn.click();
     // Allow microtask to resolve
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 10));
 
     assert.equal(clipboardWrittenText, 'console.log("copy test");');
     assert.ok(copyBtn.classList.contains('copied'));
@@ -1098,7 +1244,7 @@ async function runTestSuite() {
   }
 }
 
-runTestSuite().catch(err => {
+runTestSuite().catch((err) => {
   console.error('Fatal test runner error:', err);
   process.exit(1);
 });
