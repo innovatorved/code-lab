@@ -55,3 +55,12 @@ export {
 export {
   escapeHtml
 } from './html';
+
+export {
+  type IAriaElementAdapter,
+  type ComboboxAriaOptions,
+  type ComboboxSyncOptions,
+  type ComboboxCollapseOptions,
+  ComboboxAriaController,
+  createComboboxAriaController
+} from './combobox-aria';

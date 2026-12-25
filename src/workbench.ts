@@ -14570,13 +14570,35 @@ int main() {
               <span class="codelab-palette__hint">ESC to close</span>
             </div>
             <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
+            <div id="cl-palette-empty" class="codelab-palette__empty" hidden></div>
+            <div id="cl-palette-status" class="codelab-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
           </div>
         </div>
       `;
 
+      const input = slot.querySelector('#cl-palette-input');
+      const listEl = slot.querySelector('#cl-palette-list');
+      const statusEl = slot.querySelector('#cl-palette-status');
+      const mod = getModular();
+      const toAriaAdapter = el => ({
+        setAttribute: (name, value) => el.setAttribute(name, value),
+        removeAttribute: name => el.removeAttribute(name),
+        setText: text => { el.textContent = text; }
+      });
+      this._paletteAria = (input && listEl && mod && typeof mod.createComboboxAriaController === 'function')
+        ? mod.createComboboxAriaController({
+            input: toAriaAdapter(input),
+            listbox: toAriaAdapter(listEl),
+            status: statusEl ? toAriaAdapter(statusEl) : null,
+            listboxId: 'cl-palette-list',
+            listboxLabel: 'Command Palette results',
+            idPrefix: 'cl-palette',
+            itemLabel: 'result'
+          })
+        : null;
+
       this._renderPaletteList(initialVal);
 
-      const input = slot.querySelector('#cl-palette-input');
       if (input) {
         input.value = initialVal;
         input.focus();
@@ -14764,18 +14786,44 @@ int main() {
         this.paletteSelectedIndex = 0;
       }
 
+      const emptyEl = this.container.querySelector('#cl-palette-empty');
       if (items.length === 0) {
         const kindLabel = isCommandQuery ? 'commands' : (isDocSymbolQuery || isWsSymbolQuery ? 'symbols' : 'files');
-        listEl.innerHTML = `<div class="codelab-palette__empty">No matching ${kindLabel} found</div>`;
+        const emptyMsg = `No matching ${kindLabel} found`;
+        listEl.innerHTML = '';
+        listEl.hidden = true;
+        if (emptyEl) {
+          emptyEl.textContent = emptyMsg;
+          emptyEl.hidden = false;
+        } else {
+          listEl.hidden = false;
+          listEl.innerHTML = `<div class="codelab-palette__empty">${emptyMsg}</div>`;
+        }
+        if (this._paletteAria) {
+          this._paletteAria.syncOpen(0, -1, { emptyMessage: emptyMsg });
+        }
         return;
       }
 
-      listEl.innerHTML = items.map((item, idx) => `
-        <button type="button" class="codelab-palette__item ${idx === this.paletteSelectedIndex ? 'is-selected' : ''}" role="option" aria-selected="${idx === this.paletteSelectedIndex}" data-palette-idx="${idx}" data-palette-id="${escapeHtml(item.id)}">
+      listEl.hidden = false;
+      if (emptyEl) {
+        emptyEl.hidden = true;
+        emptyEl.textContent = '';
+      }
+
+      const kindSingular = isCommandQuery ? 'command' : (isDocSymbolQuery || isWsSymbolQuery ? 'symbol' : 'file');
+      listEl.innerHTML = items.map((item, idx) => {
+        const optId = this._paletteAria ? this._paletteAria.getOptionId(idx) : `cl-palette-opt-${idx}`;
+        return `
+        <button id="${optId}" type="button" class="codelab-palette__item ${idx === this.paletteSelectedIndex ? 'is-selected' : ''}" role="option" aria-selected="${idx === this.paletteSelectedIndex}" data-palette-idx="${idx}" data-palette-id="${escapeHtml(item.id)}">
           <span class="codelab-palette__item-label">${item.labelHtml || escapeHtml(item.label)}</span>
           ${item.shortcut ? `<span class="codelab-palette__item-kbd">${escapeHtml(item.shortcut)}</span>` : ''}
         </button>
-      `).join('');
+      `;
+      }).join('');
+      if (this._paletteAria) {
+        this._paletteAria.syncOpen(items.length, this.paletteSelectedIndex, { itemLabel: kindSingular });
+      }
     }
 
     _executePaletteSelection(index) {
@@ -15992,6 +16040,10 @@ int main() {
 
     closeModal(opts: any = {}) {
       this._lastBackdropPointerDownTarget = null;
+      if (this._paletteAria) {
+        this._paletteAria.collapse();
+        this._paletteAria = null;
+      }
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       const hadModal = Boolean(slot && slot.innerHTML && slot.innerHTML.trim() !== '');
       const prior = this._modalReturnFocusEl || null;

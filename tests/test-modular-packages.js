@@ -655,6 +655,79 @@ async function main() {
     assert.ok(tscErr.stderr.includes('src/broken.ts'), `tsc error should format relative path: ${tscErr.stderr}`);
   });
 
+  await runTest('[M11] ComboboxAriaController manages ARIA 1.2 combobox, listbox, option IDs, and polite status without DOM globals', () => {
+    const { createComboboxAriaController } = Modular;
+    assert.equal(typeof createComboboxAriaController, 'function');
+
+    const makeMockEl = () => {
+      const attrs = new Map();
+      let text = '';
+      return {
+        attrs,
+        get text() { return text; },
+        adapter: {
+          setAttribute(k, v) { attrs.set(k, v); },
+          removeAttribute(k) { attrs.delete(k); },
+          setText(t) { text = t; }
+        }
+      };
+    };
+
+    const inputEl = makeMockEl();
+    inputEl.attrs.set('aria-multiline', 'true');
+    const listEl = makeMockEl();
+    const statusEl = makeMockEl();
+
+    const ctrl = createComboboxAriaController({
+      input: inputEl.adapter,
+      listbox: listEl.adapter,
+      status: statusEl.adapter,
+      listboxId: 'demo-list',
+      listboxLabel: 'Demo suggestions',
+      idPrefix: 'demo',
+      itemLabel: 'suggestion'
+    });
+
+    assert.equal(inputEl.attrs.get('role'), 'combobox');
+    assert.equal(inputEl.attrs.get('aria-haspopup'), 'listbox');
+    assert.equal(inputEl.attrs.get('aria-autocomplete'), 'list');
+    assert.equal(inputEl.attrs.get('aria-controls'), 'demo-list');
+    assert.equal(inputEl.attrs.get('aria-expanded'), 'false');
+    assert.equal(inputEl.attrs.has('aria-activedescendant'), false);
+    assert.equal(inputEl.attrs.has('aria-multiline'), false, 'init removes aria-multiline');
+    assert.equal(listEl.attrs.get('role'), 'listbox');
+    assert.equal(listEl.attrs.get('aria-label'), 'Demo suggestions');
+    assert.equal(statusEl.attrs.get('role'), 'status');
+    assert.equal(statusEl.attrs.get('aria-live'), 'polite');
+    assert.equal(ctrl.getOptionId(2), 'demo-opt-2');
+
+    // Sync open with 3 items, active index 0
+    const active0 = ctrl.syncOpen(3, 0);
+    assert.equal(active0, 'demo-opt-0');
+    assert.equal(ctrl.isOpen, true);
+    assert.equal(inputEl.attrs.get('aria-expanded'), 'true');
+    assert.equal(inputEl.attrs.get('aria-activedescendant'), 'demo-opt-0');
+    assert.equal(statusEl.text, '3 suggestions available');
+
+    // Update active index while open
+    const active2 = ctrl.setActiveIndex(2, 3);
+    assert.equal(active2, 'demo-opt-2');
+    assert.equal(inputEl.attrs.get('aria-activedescendant'), 'demo-opt-2');
+
+    // Zero results clears aria-activedescendant and announces empty state
+    const activeEmpty = ctrl.syncOpen(0, 0, { emptyMessage: 'No matching suggestions found' });
+    assert.equal(activeEmpty, null);
+    assert.equal(inputEl.attrs.has('aria-activedescendant'), false);
+    assert.equal(statusEl.text, 'No matching suggestions found');
+
+    // Collapse sets aria-expanded="false", clears active descendant and status
+    ctrl.collapse();
+    assert.equal(ctrl.isOpen, false);
+    assert.equal(inputEl.attrs.get('aria-expanded'), 'false');
+    assert.equal(inputEl.attrs.has('aria-activedescendant'), false);
+    assert.equal(statusEl.text, '');
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`Modular Architecture Suite FAILED: ${passed} passed, ${failures.length} failed`);

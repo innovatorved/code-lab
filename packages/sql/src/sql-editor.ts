@@ -1,3 +1,4 @@
+import { createComboboxAriaController, type IAriaElementAdapter } from '@code-lab/core';
 import { completeSqlFromTokens } from './completions';
 import { formatSql } from './formatter';
 import { ensureSqlStylesInjected } from './styles';
@@ -145,11 +146,7 @@ export function createSqlEditor(
 
   const textareaEl = docFactory.createElement('textarea');
   textareaEl.className = 'cl-sql-textarea';
-  textareaEl.setAttribute('role', 'textbox');
-  textareaEl.setAttribute('aria-multiline', 'true');
   textareaEl.setAttribute('aria-label', options.ariaLabel ?? `${dialect.toUpperCase()} SQL Editor`);
-  textareaEl.setAttribute('aria-autocomplete', 'list');
-  textareaEl.setAttribute('aria-controls', listboxId);
   textareaEl.setAttribute('spellcheck', 'false');
   textareaEl.setAttribute('autocapitalize', 'off');
   textareaEl.setAttribute('autocomplete', 'off');
@@ -203,8 +200,25 @@ export function createSqlEditor(
   const srStatusEl = docFactory.createElement('div');
   srStatusEl.id = statusId;
   srStatusEl.className = 'cl-sql-sr-only';
-  srStatusEl.setAttribute('aria-live', 'polite');
   rootEl.appendChild(srStatusEl);
+
+  const toAriaAdapter = (el: HTMLElement): IAriaElementAdapter => ({
+    setAttribute: (name: string, value: string): void => el.setAttribute(name, value),
+    removeAttribute: (name: string): void => el.removeAttribute(name),
+    setText: (text: string): void => {
+      el.textContent = text;
+    }
+  });
+
+  const comboboxAria = createComboboxAriaController({
+    input: toAriaAdapter(textareaEl),
+    listbox: toAriaAdapter(completionListEl),
+    status: toAriaAdapter(srStatusEl),
+    listboxId,
+    listboxLabel: 'SQL Completions',
+    idPrefix: uid,
+    itemLabel: 'suggestion'
+  });
 
   let footerSlot: HTMLElement | null = null;
   if (mode === 'playground') {
@@ -377,12 +391,18 @@ export function createSqlEditor(
     updateHeightAndGutter(lineStarts);
   };
 
-  const closeCompletions = (): void => {
+  const closeCompletions = (announceEmpty = false): void => {
+    const wasOpen = comboboxAria.isOpen;
     completions = [];
     activeCompletionIdx = 0;
     completionListEl.setAttribute('data-open', 'false');
     completionListEl.innerHTML = '';
-    textareaEl.removeAttribute('aria-activedescendant');
+    if (announceEmpty && wasOpen) {
+      comboboxAria.collapse({ clearStatus: false });
+      comboboxAria.announce('No SQL suggestions');
+    } else {
+      comboboxAria.collapse();
+    }
   };
 
   const applyCompletion = (item: SqlCompletionItem): void => {
@@ -402,16 +422,14 @@ export function createSqlEditor(
 
   const renderCompletions = (): void => {
     if (completions.length === 0 || readOnly) {
-      closeCompletions();
+      closeCompletions(completions.length === 0 && !readOnly);
       return;
     }
     completionListEl.setAttribute('data-open', 'true');
-    const activeId = `${uid}-opt-${activeCompletionIdx}`;
-    textareaEl.setAttribute('aria-activedescendant', activeId);
 
     completionListEl.innerHTML = completions
       .map((item, idx) => {
-        const optId = `${uid}-opt-${idx}`;
+        const optId = comboboxAria.getOptionId(idx);
         const selected = idx === activeCompletionIdx ? 'true' : 'false';
         const badges: string[] = [];
         if (item.secondaryBadge) {
@@ -434,6 +452,8 @@ export function createSqlEditor(
         );
       })
       .join('');
+
+    comboboxAria.syncOpen(completions.length, activeCompletionIdx);
   };
 
   const updateCompletionsFromCursor = (): void => {
