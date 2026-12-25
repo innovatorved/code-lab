@@ -451,6 +451,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
         .first()
         .click();
     });
+    const replaceAllConfirmBtn = page.locator('#cl-replace-all-confirm-btn');
+    await expect(replaceAllConfirmBtn).toBeVisible();
+    await replaceAllConfirmBtn.click();
 
     // Accidentally corrupt src/do-not-touch.js, then Discard Changes on it in SCM
     await openOrCreateCodeFile(page, 'src/do-not-touch.js');

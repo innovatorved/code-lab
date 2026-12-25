@@ -626,6 +626,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
         .first()
         .click();
     });
+    const replaceAllConfirmBtn = page.locator('#cl-replace-all-confirm-btn');
+    await expect(replaceAllConfirmBtn).toBeVisible();
+    await replaceAllConfirmBtn.click();
 
     await expect
       .poll(async () => (await getPublicWorkbenchFiles(page))['tokens.js'])
@@ -1133,6 +1136,9 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Workspaces, Clone, 
     await withAutoAcceptDialog(page, async () => {
       await resetAllBtn.click();
     });
+    const resetAllConfirmBtn = page.locator('#cl-settings-reset-confirm-btn');
+    await expect(resetAllConfirmBtn).toBeVisible();
+    await resetAllConfirmBtn.click();
 
     const tabAfterResetAll = await page.evaluate(() =>
       (window as any).__codelabIde.configuration.get('editor.tabSize')
