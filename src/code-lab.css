@@ -1587,6 +1587,61 @@ code-lab {
   border-color: var(--cl-focus-border);
 }
 
+/* Editor Groups Container (Single or Dual-Pane Split) */
+.codelab-editor-groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--cl-bg);
+}
+
+.codelab-editor-groups.is-split-horizontal {
+  grid-template-columns:
+    minmax(180px, var(--cl-editor-split-ratio, 50%))
+    5px
+    minmax(180px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.codelab-editor-groups.is-split-vertical {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    minmax(100px, var(--cl-editor-split-ratio, 50%))
+    5px
+    minmax(100px, 1fr);
+}
+
+.codelab-splitter-editor {
+  background: var(--cl-border);
+  transition: background 120ms ease;
+  z-index: 5;
+  position: relative;
+}
+
+.codelab-editor-groups.is-split-horizontal > .codelab-splitter-editor {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid var(--cl-border);
+}
+
+.codelab-editor-groups.is-split-vertical > .codelab-splitter-editor {
+  height: 5px;
+  cursor: row-resize;
+  background: transparent;
+  border-top: 1px solid var(--cl-border);
+}
+
+.codelab-splitter-editor:hover,
+.codelab-splitter-editor.is-dragging {
+  background: var(--cl-accent, var(--cl-border-strong)) !important;
+}
+
 /* Editor Column */
 .codelab-editor-col {
   display: flex;
@@ -1595,6 +1650,44 @@ code-lab {
   min-height: 0;
   overflow: hidden;
   background: var(--cl-bg);
+  position: relative;
+}
+
+.codelab-editor-groups.is-split .codelab-editor-col.is-unfocused .codelab-tab.active,
+.codelab-editor-groups.is-split .codelab-editor-col.is-unfocused .codelab-tab[aria-selected="true"] {
+  opacity: 0.78;
+}
+
+.codelab-editor-groups.is-split .codelab-editor-col.is-focused {
+  box-shadow: inset 0 2px 0 0 var(--cl-accent, var(--cl-focus-border));
+}
+
+.codelab-editor-col.is-drop-target,
+.codelab-tabs.is-drop-target {
+  outline: 2px dashed var(--cl-accent, var(--cl-focus-border));
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--cl-accent, #3b82f6) 8%, var(--cl-bg-elevated));
+}
+
+.codelab-tab-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cl-fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 80ms ease, color 80ms ease;
+}
+
+.codelab-tab-action:hover {
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
 }
 
 /* File Tab Bar (35px VS Code height, WAI-ARIA tablist + sibling actions) */
