@@ -1,6 +1,206 @@
 import { PythonExtensionOptions, PythonExtensionOptionsSchema, PythonToolchainProgress } from '../schemas';
 import type { DiagnosticItem } from '../diagnostics';
 import { CodeLabTestParser, type TestResultItem } from '../runtime/test-harness';
+import type {
+  MonacoNamespaceLike,
+  MonacoPositionLike,
+  MonacoRangeLike,
+  MonacoTextModelLike,
+  MonacoUriLike
+} from '../workbench/intellisense';
+
+export interface PythonDiagnosticItem extends DiagnosticItem {
+  startLineNumber?: number;
+  startColumn?: number;
+}
+
+export interface PythonVfsStatLike {
+  isDirectory?: () => boolean;
+}
+
+export interface PythonVfsLike {
+  existsSync: (path: string) => boolean;
+  mkdirSync?: (path: string, options?: { recursive?: boolean }) => void;
+  writeFileSync: (path: string, content: string | Uint8Array) => void;
+  readFileSync(path: string, encoding: 'utf8' | 'utf-8'): string;
+  readFileSync(path: string): string | Uint8Array;
+  readdirSync: (path: string) => string[];
+  statSync: (path: string) => PythonVfsStatLike;
+  unlinkSync?: (path: string) => void;
+}
+
+export interface PythonSeedableVfsLike {
+  mkdirSync?: (path: string, options?: { recursive?: boolean }) => void;
+  writeFileSync?: (path: string, content: string | Uint8Array) => void;
+  files?: Map<string, string | Uint8Array> | Record<string, string | Uint8Array>;
+  [path: string]: unknown;
+}
+
+export interface PyodideFsLike {
+  files?: Map<string, Uint8Array>;
+  dirs?: Set<string>;
+  mkdirTree: (path: string) => void;
+  writeFile: (path: string, content: string | Uint8Array | ArrayBufferView) => void;
+  readFile: (path: string, opts?: { encoding?: string }) => string | Uint8Array;
+  unlink?: (path: string) => void;
+  readdir?: (dirPath: string) => string[];
+  stat?: (path: string) => { mode: number };
+  isDir?: (mode: number) => boolean;
+}
+
+export interface PyodideInstanceLike {
+  FS: PyodideFsLike;
+  runPythonAsync: (code: string) => Promise<unknown>;
+  loadPackage?: (pkg: string) => Promise<unknown>;
+  setStdout?: (options: { batched: (msg: string) => void }) => void;
+  setStderr?: (options: { batched: (msg: string) => void }) => void;
+  setStdin?: (options: { stdin: () => number | null }) => void;
+  globals?: { get?: (name: string) => unknown };
+}
+
+export interface PythonExecuteRequest {
+  entry?: string;
+  source?: string;
+  vfs?: PythonVfsLike;
+  stdin?: string;
+  testFilter?: string | string[];
+  onStdout?: (msg: string) => void;
+  onStderr?: (msg: string) => void;
+  onRequestStdin?: (prompt: string) => string | null | undefined | Promise<string | null | undefined>;
+}
+
+export interface PythonDiagnosticsStoreLike {
+  clear?: (source?: string) => void;
+  add?: (item: DiagnosticItem) => void;
+  setFileDiagnostics?: (file: string, source: string, items: DiagnosticItem[]) => void;
+}
+
+export interface PythonMonacoModelLike extends MonacoTextModelLike {
+  uri?: MonacoUriLike;
+}
+
+export interface PythonMonacoNamespaceLike extends Omit<MonacoNamespaceLike, 'languages' | 'editor'> {
+  MarkerSeverity: {
+    Error: number;
+    Warning: number;
+    Info?: number;
+    Hint?: number;
+  };
+  editor?: NonNullable<MonacoNamespaceLike['editor']> & {
+    setModelMarkers?: (model: unknown, owner: string, markers: Array<Record<string, unknown>>) => void;
+  };
+  languages?: {
+    CompletionItemKind?: Record<string, number>;
+    CompletionItemInsertTextRule?: Record<string, number>;
+    registerCompletionItemProvider: (
+      lang: string,
+      provider: {
+        triggerCharacters?: string[];
+        provideCompletionItems: (
+          model: PythonMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { suggestions: Array<Record<string, unknown>> };
+      }
+    ) => unknown;
+    registerHoverProvider: (
+      lang: string,
+      provider: {
+        provideHover: (
+          model: PythonMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { range: MonacoRangeLike; contents: Array<{ value: string }> } | null;
+      }
+    ) => unknown;
+    registerSignatureHelpProvider?: (
+      lang: string,
+      provider: {
+        signatureHelpTriggerCharacters?: string[];
+        provideSignatureHelp: (
+          model: PythonMonacoModelLike,
+          position: MonacoPositionLike
+        ) => {
+          value: {
+            signatures: Array<{ label: string; documentation: string; parameters: Array<{ label: string }> }>;
+            activeSignature: number;
+            activeParameter: number;
+          };
+          dispose: () => void;
+        } | null;
+      }
+    ) => unknown;
+    registerDefinitionProvider?: (
+      lang: string,
+      provider: {
+        provideDefinition: (
+          model: PythonMonacoModelLike,
+          position: MonacoPositionLike
+        ) => { uri: MonacoUriLike | undefined; range: MonacoRangeLike } | null;
+      }
+    ) => unknown;
+  };
+}
+
+export type PythonCompilerFn = (req: PythonExecuteRequest) => Promise<PythonCompileResult>;
+
+/** The slice of `CodeLabWorkbench` touched by the Python extension. */
+export interface PythonWorkbenchHost {
+  pythonToolchain?: PythonToolchainManager;
+  pythonCompiler?: PythonCompilerFn;
+  pythonOptions?: ExtendedPythonExtensionOptions;
+  shell?: {
+    options?: {
+      pythonCompiler?: PythonCompilerFn;
+      pythonToolchain?: PythonToolchainManager;
+      [key: string]: unknown;
+    };
+  } | null;
+  files?: Record<string, string>;
+  _monacoReadyHooks?: Array<(monaco: PythonMonacoNamespaceLike) => void>;
+  enabledLanguages?: Set<string>;
+  pyFiles?: Record<string, string>;
+  guidedConfig?: {
+    pyFiles?: Record<string, string>;
+    pyStarterFiles?: Record<string, string>;
+    pySolutionFiles?: Record<string, string>;
+    [key: string]: unknown;
+  };
+  vfs?: PythonSeedableVfsLike;
+  hasMultipleLanguages?: boolean;
+  _diagnosticsStore?: PythonDiagnosticsStoreLike | null;
+  _pyLintHandler?: (file: string, code: string) => void;
+  models?: Map<string, unknown>;
+  activeFile?: string;
+  editor?: { getModel: () => unknown } | null;
+  _appendTerminalOutput?: (stream: 'stdout' | 'stderr', text: string) => void;
+  setLanguage?: (lang: string) => unknown;
+  _refreshToolbarAndTabs?: () => unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+  container?: unknown;
+}
+
+export interface PythonPlugin {
+  (workbench: PythonWorkbenchHost | null, runOptions?: ExtendedPythonExtensionOptions): PythonWorkbenchHost | PythonToolchainManager;
+  extensionName: 'python';
+  languageId: 'py';
+  install: PythonPlugin;
+}
+
+interface PythonGlobalScope {
+  loadPyodide?: (options: { indexURL: string }) => Promise<PyodideInstanceLike>;
+  __codelabPythonCompiler?: PythonCompilerFn;
+  __codelabPythonToolchain?: PythonToolchainManager;
+  monaco?: PythonMonacoNamespaceLike;
+}
+
+function getPythonErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return String(err);
+}
 
 export const DEFAULT_PYTHON_CDN_BASE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.2/full/';
 
@@ -264,7 +464,8 @@ assert_false = ASSERT_FALSE
 export const CODELAB_PYTHON_LIBS = BUILTIN_PYTHON_MODULES;
 
 export interface ExtendedPythonExtensionOptions extends PythonExtensionOptions {
-  [key: string]: any;
+  headlessMock?: boolean;
+  [key: string]: unknown;
 }
 
 export interface PythonCompileResult {
@@ -520,7 +721,7 @@ function collectWorkspacePythonSymbols(currentModelValue: string, currentUriPath
  * Registers Monaco Python completion, hover, signature help, definition, and symbol providers.
  */
 export function registerMonacoPythonLanguageService(
-  monacoInstance: any,
+  monacoInstance: PythonMonacoNamespaceLike | null | undefined,
   getWorkspaceFiles?: () => Record<string, string>
 ): boolean {
   if (typeof getWorkspaceFiles === 'function') {
@@ -536,7 +737,7 @@ export function registerMonacoPythonLanguageService(
 
     monacoInstance.languages.registerCompletionItemProvider('python', {
       triggerCharacters: ['.', ' '],
-      provideCompletionItems(model: any, position: any) {
+      provideCompletionItems(model: PythonMonacoModelLike, position: MonacoPositionLike) {
         const wordInfo = model.getWordUntilPosition(position);
         const range = {
           startLineNumber: position.lineNumber,
@@ -551,7 +752,7 @@ export function registerMonacoPythonLanguageService(
 
         // `self.` attribute & method completion inside classes
         if (/self\.[A-Za-z0-9_]*$/.test(linePrefix)) {
-          const members = new Map<string, { kind: any; detail: string }>();
+          const members = new Map<string, { kind: number; detail: string }>();
           const attrRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=/g;
           let m: RegExpExecArray | null;
           while ((m = attrRe.exec(fullSource)) !== null) {
@@ -610,7 +811,7 @@ export function registerMonacoPythonLanguageService(
     });
 
     monacoInstance.languages.registerHoverProvider('python', {
-      provideHover(model: any, position: any) {
+      provideHover(model: PythonMonacoModelLike, position: MonacoPositionLike) {
         const word = model.getWordAtPosition(position);
         if (!word) return null;
 
@@ -659,7 +860,7 @@ export function registerMonacoPythonLanguageService(
     if (typeof monacoInstance.languages.registerSignatureHelpProvider === 'function') {
       monacoInstance.languages.registerSignatureHelpProvider('python', {
         signatureHelpTriggerCharacters: ['(', ','],
-        provideSignatureHelp(model: any, position: any) {
+        provideSignatureHelp(model: PythonMonacoModelLike, position: MonacoPositionLike) {
           const linePrefix = String(model.getLineContent?.(position.lineNumber) || '').slice(0, position.column - 1);
           const callMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)$/);
           if (!callMatch) return null;
@@ -702,15 +903,16 @@ export function registerMonacoPythonLanguageService(
     }
 
     if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
+      const monacoUri = monacoInstance.Uri;
       monacoInstance.languages.registerDefinitionProvider('python', {
-        provideDefinition(model: any, position: any) {
+        provideDefinition(model: PythonMonacoModelLike, position: MonacoPositionLike) {
           const word = model.getWordAtPosition(position);
           if (!word) return null;
           const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
           const hit = wsDefs.find((d) => d.name === word.word && d.kind !== 'module');
           if (!hit) return null;
-          const uri = typeof monacoInstance.Uri.file === 'function'
-            ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
+          const uri = typeof monacoUri.file === 'function'
+            ? monacoUri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
             : model.uri;
           return {
             uri,
@@ -738,7 +940,7 @@ export function registerMonacoPythonLanguageService(
  * Tier-1 instant Python static AST and syntax checker.
  */
 export function analyzePythonSource(source: string, filename = 'main.py'): DiagnosticItem[] {
-  const diagnostics: DiagnosticItem[] = [];
+  const diagnostics: PythonDiagnosticItem[] = [];
   if (!source || typeof source !== 'string') return diagnostics;
 
   const lines = source.split('\n');
@@ -784,7 +986,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
           severity: 'warning',
           message: 'Inconsistent use of tabs and spaces in indentation.',
           source: 'python-linter'
-        } as any);
+        });
       }
     }
 
@@ -803,7 +1005,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
           severity: 'error',
           message: `IndentationError: expected an indented block after statement on line ${expectIndentAfterLine}.`,
           source: 'python-linter'
-        } as any);
+        });
       }
       expectIndentAfterLine = 0;
     }
@@ -857,7 +1059,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
             severity: 'error',
             message: `Unmatched closing bracket '${ch}'.`,
             source: 'python-linter'
-          } as any);
+          });
         } else if (last.char !== expected) {
           diagnostics.push({
             id: `py-bracket-mismatch-${lineNum}-${c + 1}`,
@@ -869,7 +1071,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
             severity: 'error',
             message: `Mismatched bracket: expected closing for '${last.char}' from line ${last.line}, found '${ch}'.`,
             source: 'python-linter'
-          } as any);
+          });
         }
       }
     }
@@ -885,7 +1087,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
         severity: 'error',
         message: 'SyntaxError: EOL while scanning string literal.',
         source: 'python-linter'
-      } as any);
+      });
     }
 
     // Strip inline comment before checking compound statement header `:`
@@ -912,7 +1114,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
             severity: 'error',
             message: `SyntaxError: expected ':' at end of line.`,
             source: 'python-linter'
-          } as any);
+          });
         }
       } else {
         expectIndentAfterLine = lineNum;
@@ -939,7 +1141,7 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
       severity: 'error',
       message: `SyntaxError: closing parenthesis does not match or unclosed bracket '${unclosed.char}' opened on line ${unclosed.line}.`,
       source: 'python-linter'
-    } as any);
+    });
   }
 
   return diagnostics;
@@ -950,11 +1152,11 @@ export function analyzePythonSource(source: string, filename = 'main.py'): Diagn
  */
 export function applyPythonTracebackDiagnostics(
   stderrText: string,
-  diagnosticsStore?: any,
-  monacoInstance?: any,
-  activeModel?: any
+  diagnosticsStore?: PythonDiagnosticsStoreLike | null,
+  monacoInstance?: PythonMonacoNamespaceLike | null,
+  activeModel?: unknown
 ): DiagnosticItem[] {
-  const diagnostics: DiagnosticItem[] = [];
+  const diagnostics: PythonDiagnosticItem[] = [];
   if (!stderrText || typeof stderrText !== 'string') return diagnostics;
 
   if (diagnosticsStore && typeof diagnosticsStore.clear === 'function') {
@@ -977,7 +1179,7 @@ export function applyPythonTracebackDiagnostics(
   const errLine = lines[lines.length - 1] || 'Python Execution Error';
 
   if (errLine.includes('Error:') || errLine.includes('Exception:') || errLine.includes('Error')) {
-    const item: DiagnosticItem = {
+    const item: PythonDiagnosticItem = {
       id: `python-error-${lastFile}-${lastLine}`,
       file: lastFile,
       line: lastLine,
@@ -987,7 +1189,7 @@ export function applyPythonTracebackDiagnostics(
       severity: 'error',
       message: `[Python] ${errLine.trim()}`,
       source: 'python'
-    } as any;
+    };
     diagnostics.push(item);
     if (diagnosticsStore && typeof diagnosticsStore.add === 'function') {
       diagnosticsStore.add(item);
@@ -1060,13 +1262,13 @@ export function formatPythonSource(code: string): string {
  */
 export class PythonToolchainManager {
   public readonly options: ExtendedPythonExtensionOptions;
-  public pyodide: any = null;
-  private _loadingPromise: Promise<any> | null = null;
+  public pyodide: PyodideInstanceLike | null = null;
+  private _loadingPromise: Promise<PyodideInstanceLike> | null = null;
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = PythonExtensionOptionsSchema.parse(options);
-    this.options = (options as any).headlessMock !== undefined
-      ? { ...parsed, headlessMock: (options as any).headlessMock }
+    this.options = options.headlessMock !== undefined
+      ? { ...parsed, headlessMock: options.headlessMock }
       : parsed;
   }
 
@@ -1074,7 +1276,7 @@ export class PythonToolchainManager {
     return this.pyodide !== null;
   }
 
-  public async preload(): Promise<any> {
+  public async preload(): Promise<PyodideInstanceLike> {
     return this.ensureLoaded();
   }
 
@@ -1092,11 +1294,11 @@ export class PythonToolchainManager {
 
   private static _scriptPromises = new Map<string, Promise<void>>();
 
-  public async ensureLoaded(): Promise<any> {
+  public async ensureLoaded(): Promise<PyodideInstanceLike> {
     if (this.pyodide) return this.pyodide;
     if (this._loadingPromise) return this._loadingPromise;
 
-    this._loadingPromise = (async () => {
+    this._loadingPromise = (async (): Promise<PyodideInstanceLike> => {
       try {
         this._emitProgress({
           stage: 'downloading',
@@ -1105,17 +1307,18 @@ export class PythonToolchainManager {
         });
 
         // Browser environment: load pyodide.js from CDN (deduplicated across concurrent instances)
-        if (typeof window !== 'undefined' && typeof document !== 'undefined' && !(this.options as any).headlessMock) {
+        if (typeof window !== 'undefined' && typeof document !== 'undefined' && !this.options.headlessMock) {
+          const win = window as unknown as PythonGlobalScope;
           const cdn = this.options.cdnBaseUrl || this.options.indexUrl || this.options.pyodideIndexUrl || DEFAULT_PYTHON_CDN_BASE_URL;
           const scriptUrl = `${cdn.replace(/\/+$/, '')}/pyodide.js`;
-          if (!(window as any).loadPyodide) {
+          if (!win.loadPyodide) {
             let scriptPromise = PythonToolchainManager._scriptPromises.get(scriptUrl);
             if (!scriptPromise) {
               scriptPromise = new Promise<void>((resolve, reject) => {
                 const existing = typeof document.querySelector === 'function'
                   ? document.querySelector(`script[data-codelab-pyodide="${scriptUrl}"]`) as HTMLScriptElement | null
                   : null;
-                if (existing && (window as any).loadPyodide) {
+                if (existing && win.loadPyodide) {
                   resolve();
                   return;
                 }
@@ -1140,7 +1343,10 @@ export class PythonToolchainManager {
             message: 'Bootstrapping Python runtime environment...'
           });
 
-          const loadPyodideFn = (window as any).loadPyodide;
+          const loadPyodideFn = win.loadPyodide;
+          if (!loadPyodideFn) {
+            throw new Error(`loadPyodide is unavailable after loading ${scriptUrl}`);
+          }
           this.pyodide = await loadPyodideFn({
             indexURL: cdn
           });
@@ -1165,7 +1371,7 @@ export class PythonToolchainManager {
               mkdirTree(p: string) {
                 ensureDirs(p);
               },
-              writeFile(p: string, content: any) {
+              writeFile(p: string, content: string | Uint8Array | ArrayBufferView) {
                 const slashIdx = p.lastIndexOf('/');
                 if (slashIdx > 0) ensureDirs(p.slice(0, slashIdx));
                 if (content instanceof Uint8Array) {
@@ -1176,7 +1382,7 @@ export class PythonToolchainManager {
                   files.set(p, encoder.encode(typeof content === 'string' ? content : String(content ?? '')));
                 }
               },
-              readFile(p: string, opts?: any) {
+              readFile(p: string, opts?: { encoding?: string }) {
                 const raw = files.get(p);
                 if (!raw) return opts && opts.encoding === 'utf8' ? '' : new Uint8Array(0);
                 if (opts && opts.encoding === 'utf8') {
@@ -1260,22 +1466,14 @@ export class PythonToolchainManager {
         } else if (pyodide.FS) {
           installed.push(pkg);
         }
-      } catch (err: any) {
-        return { ok: false, installed, error: err?.message || String(err) };
+      } catch (err: unknown) {
+        return { ok: false, installed, error: getPythonErrorMessage(err) };
       }
     }
     return { ok: true, installed };
   }
 
-  public async execute(req: {
-    entry?: string;
-    source?: string;
-    vfs?: any;
-    stdin?: string;
-    testFilter?: string | string[];
-    onStdout?: (msg: string) => void;
-    onStderr?: (msg: string) => void;
-  }): Promise<PythonCompileResult> {
+  public async execute(req: PythonExecuteRequest): Promise<PythonCompileResult> {
     const start = performance.now();
     let stdoutAcc = '';
     let stderrAcc = '';
@@ -1320,18 +1518,19 @@ export class PythonToolchainManager {
 
     // 1. Sync VFS files into Pyodide FS (binary-safe + prune files deleted in VFS)
     const vfsSnapshotFiles = new Set<string>();
-    if (req.vfs && pyodide.FS) {
+    const vfs = req.vfs;
+    if (vfs && pyodide.FS) {
       const syncVfsDir = (dirPath: string) => {
         try {
           if (typeof pyodide.FS.mkdirTree === 'function') {
             pyodide.FS.mkdirTree(dirPath);
           }
-          const entries = req.vfs.readdirSync(dirPath);
+          const entries = vfs.readdirSync(dirPath);
           for (const entry of entries) {
             if (!entry || entry === '.' || entry === '..') continue;
             const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
             try {
-              const st = req.vfs.statSync(fullPath);
+              const st = vfs.statSync(fullPath);
               if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
                 syncVfsDir(fullPath);
               } else {
@@ -1339,7 +1538,7 @@ export class PythonToolchainManager {
                 if (typeof pyodide.FS.mkdirTree === 'function') {
                   pyodide.FS.mkdirTree(parentDir);
                 }
-                const rawContent = req.vfs.readFileSync(fullPath);
+                const rawContent = vfs.readFileSync(fullPath);
                 pyodide.FS.writeFile(fullPath, rawContent);
                 vfsSnapshotFiles.add(fullPath);
               }
@@ -1355,9 +1554,11 @@ export class PythonToolchainManager {
 
       // Prune stale files in Pyodide FS that no longer exist in VFS before execution
       if (typeof pyodide.FS.readdir === 'function' && typeof pyodide.FS.unlink === 'function') {
+        const readdir = pyodide.FS.readdir.bind(pyodide.FS);
+        const unlink = pyodide.FS.unlink.bind(pyodide.FS);
         const pruneStalePyodideFiles = (dirPath: string) => {
           try {
-            const pyEntries = pyodide.FS.readdir(dirPath);
+            const pyEntries = readdir(dirPath);
             for (const f of pyEntries) {
               if (!f || f === '.' || f === '..') continue;
               const p = `${dirPath}/${f}`;
@@ -1373,7 +1574,7 @@ export class PythonToolchainManager {
                 pruneStalePyodideFiles(p);
               } else if (!vfsSnapshotFiles.has(p)) {
                 try {
-                  pyodide.FS.unlink(p);
+                  unlink(p);
                 } catch (err) {
                   void err;
                 }
@@ -1400,10 +1601,11 @@ export class PythonToolchainManager {
     }
 
     let codeToRun = req.source;
-    if (!codeToRun && req.entry && req.vfs) {
+    if (!codeToRun && req.entry && vfs) {
       try {
-        codeToRun = req.vfs.readFileSync(req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`, 'utf8');
-      } catch (err: any) {
+        codeToRun = vfs.readFileSync(req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`, 'utf8');
+      } catch (_err: unknown) {
+        void _err;
         handleErr(`FileNotFoundError: [Errno 2] No such file or directory: '${req.entry}'\n`);
         return {
           ok: false,
@@ -1424,16 +1626,16 @@ export class PythonToolchainManager {
     try {
       if (typeof window !== 'undefined' && pyodide.setStdout) {
         pyodide.setStdout({ batched: (msg: string) => handleOut(msg + '\n') });
-        pyodide.setStderr({ batched: (msg: string) => handleErr(msg + '\n') });
+        pyodide.setStderr?.({ batched: (msg: string) => handleErr(msg + '\n') });
         let effectiveStdin = req.stdin || '';
         let prePromptedInteractive = false;
-        if (!effectiveStdin && typeof (req as any).onRequestStdin === 'function' && /\binput\s*\(/.test(codeToRun)) {
+        if (!effectiveStdin && typeof req.onRequestStdin === 'function' && /\binput\s*\(/.test(codeToRun)) {
           const promptMatches = Array.from(codeToRun.matchAll(/\binput\s*\(\s*(?:(['"])((?:\\.|(?!\1).)*)\1)?\s*\)/g));
           const collectedLines: string[] = [];
           const maxPrompts = Math.min(8, Math.max(1, promptMatches.length));
           for (let pi = 0; pi < maxPrompts; pi++) {
             const rawPrompt = promptMatches[pi]?.[2] || '';
-            const ans = await (req as any).onRequestStdin(rawPrompt);
+            const ans = await req.onRequestStdin(rawPrompt);
             if (ans === null || ans === undefined) break;
             collectedLines.push(String(ans));
           }
@@ -1507,8 +1709,8 @@ finally:
           handleOut(`[Python 3.12 Wasm]: Executed ${req.entry || 'snippet'}\n`);
         }
       }
-    } catch (err: any) {
-      const errMsg = err && err.message ? err.message : String(err);
+    } catch (err: unknown) {
+      const errMsg = getPythonErrorMessage(err);
       const isSystemExit = /SystemExit(?::\s*([0-9]+|None)?)?/.test(errMsg);
       if (isSystemExit) {
         const match = errMsg.match(/SystemExit(?::\s*([0-9]+))?/);
@@ -1523,11 +1725,12 @@ finally:
     }
 
     // 2. Sync back files from Pyodide FS into VFS (binary-safe + propagate Python deletions)
-    if (req.vfs && pyodide.FS && typeof pyodide.FS.readdir === 'function') {
+    if (vfs && pyodide.FS && typeof pyodide.FS.readdir === 'function') {
+      const readdir = pyodide.FS.readdir.bind(pyodide.FS);
       const pyFilesAfter = new Set<string>();
       const syncBackPyodideDir = (dirPath: string) => {
         try {
-          const entries = pyodide.FS.readdir(dirPath);
+          const entries = readdir(dirPath);
           for (const f of entries) {
             if (!f || f === '.' || f === '..') continue;
             const p = `${dirPath}/${f}`;
@@ -1538,17 +1741,17 @@ finally:
                 isDir = Boolean(pyodide.FS.isDir(st.mode));
               }
               if (isDir) {
-                if (typeof req.vfs.mkdirSync === 'function' && !req.vfs.existsSync(p)) {
-                  req.vfs.mkdirSync(p, { recursive: true });
+                if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(p)) {
+                  vfs.mkdirSync(p, { recursive: true });
                 }
                 syncBackPyodideDir(p);
               } else {
                 const parentDir = p.slice(0, p.lastIndexOf('/')) || '/workspace';
-                if (typeof req.vfs.mkdirSync === 'function' && !req.vfs.existsSync(parentDir)) {
-                  req.vfs.mkdirSync(parentDir, { recursive: true });
+                if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
+                  vfs.mkdirSync(parentDir, { recursive: true });
                 }
                 const rawBytes = pyodide.FS.readFile(p);
-                req.vfs.writeFileSync(p, rawBytes);
+                vfs.writeFileSync(p, rawBytes);
                 pyFilesAfter.add(p);
               }
             } catch (err) {
@@ -1561,11 +1764,11 @@ finally:
       };
       syncBackPyodideDir('/workspace');
 
-      if (typeof req.vfs.unlinkSync === 'function') {
+      if (typeof vfs.unlinkSync === 'function') {
         for (const existedBefore of vfsSnapshotFiles) {
           if (!pyFilesAfter.has(existedBefore)) {
             try {
-              req.vfs.unlinkSync(existedBefore);
+              vfs.unlinkSync(existedBefore);
             } catch (err) {
               void err;
             }
@@ -1591,7 +1794,7 @@ finally:
 /**
  * Seeds `/usr/lib/python` headers and libraries into the VirtualFS.
  */
-export function seedPythonModulesIntoVfs(vfs: any) {
+export function seedPythonModulesIntoVfs(vfs: PythonSeedableVfsLike | null | undefined) {
   if (!vfs) return;
   for (const [p, content] of Object.entries(BUILTIN_PYTHON_MODULES)) {
     const withoutSlash = p.replace(/^\//, '');
@@ -1626,23 +1829,28 @@ export function seedPythonModulesIntoVfs(vfs: any) {
 /**
  * Registers the Python compiler toolchain on the global runtime.
  */
-export function registerPythonCompilerOnRuntime(toolchain: PythonToolchainManager) {
-  const compilerFn = async (req: any) => {
+export function registerPythonCompilerOnRuntime(toolchain: PythonToolchainManager): PythonCompilerFn {
+  const compilerFn: PythonCompilerFn = async (req: PythonExecuteRequest) => {
     return toolchain.execute(req);
   };
 
   if (typeof globalThis !== 'undefined') {
-    (globalThis as any).__codelabPythonCompiler = compilerFn;
-    (globalThis as any).__codelabPythonToolchain = toolchain;
+    const g = globalThis as unknown as PythonGlobalScope;
+    g.__codelabPythonCompiler = compilerFn;
+    g.__codelabPythonToolchain = toolchain;
   }
   if (typeof window !== 'undefined') {
-    (window as any).__codelabPythonCompiler = compilerFn;
-    (window as any).__codelabPythonToolchain = toolchain;
+    const w = window as unknown as PythonGlobalScope;
+    w.__codelabPythonCompiler = compilerFn;
+    w.__codelabPythonToolchain = toolchain;
   }
   return compilerFn;
 }
 
-function installPythonExtension(workbench: any, options: ExtendedPythonExtensionOptions = {}) {
+function installPythonExtension(
+  workbench: PythonWorkbenchHost | null,
+  options: ExtendedPythonExtensionOptions = {}
+): PythonWorkbenchHost | PythonToolchainManager {
   const toolchain = new PythonToolchainManager(options);
   const compilerFn = registerPythonCompilerOnRuntime(toolchain);
 
@@ -1657,13 +1865,14 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
   }
 
   const getWsFiles = () => (workbench && workbench.files ? workbench.files : {});
-  if (typeof window !== 'undefined' && (window as any).monaco) {
-    registerMonacoPythonLanguageService((window as any).monaco, getWsFiles);
+  const winMonaco = typeof window !== 'undefined' ? (window as unknown as PythonGlobalScope).monaco : undefined;
+  if (winMonaco) {
+    registerMonacoPythonLanguageService(winMonaco, getWsFiles);
   }
   if (!Array.isArray(workbench._monacoReadyHooks)) {
     workbench._monacoReadyHooks = [];
   }
-  workbench._monacoReadyHooks.push((monaco: any) => {
+  workbench._monacoReadyHooks.push((monaco: PythonMonacoNamespaceLike) => {
     registerMonacoPythonLanguageService(monaco, getWsFiles);
   });
 
@@ -1713,7 +1922,8 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
         store.add(d);
       }
     }
-    if (typeof window !== 'undefined' && (window as any).monaco) {
+    const liveMonaco = typeof window !== 'undefined' ? (window as unknown as PythonGlobalScope).monaco : undefined;
+    if (liveMonaco && liveMonaco.editor && typeof liveMonaco.editor.setModelMarkers === 'function') {
       const model =
         (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
         (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
@@ -1726,18 +1936,18 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
           message: d.message,
           severity:
             d.severity === 'error'
-              ? (window as any).monaco.MarkerSeverity.Error
-              : (window as any).monaco.MarkerSeverity.Warning
+              ? liveMonaco.MarkerSeverity.Error
+              : liveMonaco.MarkerSeverity.Warning
         }));
-        (window as any).monaco.editor.setModelMarkers(model, 'python-linter', markers);
+        liveMonaco.editor.setModelMarkers(model, 'python-linter', markers);
       }
     }
   };
 
   if (options.preload) {
-    toolchain.ensureLoaded().catch((err) => {
+    toolchain.ensureLoaded().catch((err: unknown) => {
       if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[Python Toolchain preload warning]: ${err.message || err}\n`);
+        workbench._appendTerminalOutput('stderr', `[Python Toolchain preload warning]: ${getPythonErrorMessage(err)}\n`);
       }
     });
   }
@@ -1758,7 +1968,13 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
 /**
  * Real Python 3.12 (CPython WebAssembly via Pyodide) Extension for CodeLab.
  */
-export function pythonExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedPythonExtensionOptions): any {
+export function pythonExtension(workbench: null, maybeOptions?: ExtendedPythonExtensionOptions): PythonToolchainManager;
+export function pythonExtension(options?: ExtendedPythonExtensionOptions): PythonPlugin;
+export function pythonExtension(workbench: PythonWorkbenchHost, maybeOptions?: ExtendedPythonExtensionOptions): PythonWorkbenchHost;
+export function pythonExtension(
+  workbenchOrOptions?: PythonWorkbenchHost | ExtendedPythonExtensionOptions | null,
+  maybeOptions?: ExtendedPythonExtensionOptions
+): PythonWorkbenchHost | PythonToolchainManager | PythonPlugin {
   if (workbenchOrOptions === null) {
     const toolchain = new PythonToolchainManager(maybeOptions || {});
     registerPythonCompilerOnRuntime(toolchain);
@@ -1772,15 +1988,15 @@ export function pythonExtension(workbenchOrOptions?: any, maybeOptions?: Extende
       !('_renderShell' in workbenchOrOptions))
   ) {
     const opts = (workbenchOrOptions || {}) as ExtendedPythonExtensionOptions;
-    const plugin: any = (wb: any, runOpts: any = {}) => {
+    const plugin = ((wb: PythonWorkbenchHost | null, runOpts: ExtendedPythonExtensionOptions = {}) => {
       return installPythonExtension(wb, { ...opts, ...(runOpts || {}) });
-    };
+    }) as PythonPlugin;
     plugin.extensionName = 'python';
     plugin.languageId = 'py';
     plugin.install = plugin;
     return plugin;
   }
-  return installPythonExtension(workbenchOrOptions, maybeOptions);
+  return installPythonExtension(workbenchOrOptions as PythonWorkbenchHost, maybeOptions);
 }
 
 export function createPythonExtension(options: ExtendedPythonExtensionOptions = {}) {
