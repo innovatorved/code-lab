@@ -27,6 +27,7 @@
     "src/scm.ts",
     "src/schemas.ts",
     "src/modular-kernel.ts",
+    "src/terminal-line-controller.ts",
     "src/workbench/share.ts",
     "src/workbench/icons.ts",
     "src/workbench/xterm-adapter.ts",

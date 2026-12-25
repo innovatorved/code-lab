@@ -11,6 +11,10 @@
 import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
+import {
+  TerminalLineController,
+  sanitizeLogType
+} from '../terminal-line-controller';
 
 interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
@@ -99,21 +103,6 @@ export interface XtermAdapterOptions {
   onOpenUrl?: (url: string) => boolean | void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
-}
-
-const VALID_LOG_TYPES = new Set([
-  'stdout',
-  'stderr',
-  'system',
-  'info',
-  'warn',
-  'error',
-  'success'
-]);
-
-function sanitizeLogType(type?: string): string {
-  const t = String(type || 'stdout').trim();
-  return VALID_LOG_TYPES.has(t) ? t : 'stdout';
 }
 
 export function getXtermTheme(mode: string = 'dark'): ITheme {
@@ -209,14 +198,6 @@ export function canUseXtermInEnvironment(container?: unknown): boolean {
   return true;
 }
 
-interface ReadLineQueueItem {
-  promptText: string;
-  prevPrompt: string | null;
-  _activated: boolean;
-  cleanup: (() => void) | null;
-  resolve: (value: string | null) => void;
-}
-
 const FILE_LINK_RE =
   /(?:\/workspace\/|\.\/)?([A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|cpp|cc|cxx|h|hpp|sql|json|css|html|md))(?::(\d+)(?::(\d+))?|\((\d+),(\d+)\))/g;
 
@@ -247,7 +228,7 @@ export class XtermTerminalEngine {
   public xterm: Terminal | null = null;
   public fitAddon: FitAddon | null = null;
 
-  private _readLineQueue: ReadLineQueueItem[] = [];
+  private readonly _lineController: TerminalLineController;
   private _themeMode: string;
   private _resizeObserver: ResizeObserver | null = null;
   private _fitRaf = 0;
@@ -295,6 +276,7 @@ export class XtermTerminalEngine {
     this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
     this.mode = options.mode === 'raw' ? 'raw' : 'line';
     this.onData = typeof options.onData === 'function' ? options.onData : null;
+    this._lineController = new TerminalLineController(this);
 
     if (this.container) {
       this.mount(this.container);
@@ -314,7 +296,7 @@ export class XtermTerminalEngine {
       this.cursor = 0;
       this.searchMode = false;
       this.isBusy = false;
-      this._drainReadLineQueue(null);
+      this._lineController.drainReadLineQueue(null);
     }
     this.mode = next;
     if (this.xterm) {
@@ -459,7 +441,7 @@ export class XtermTerminalEngine {
 
   public isCommandRunning(): boolean {
     if (this.mode === 'raw') return false;
-    return Boolean(this.isBusy && this._readLineQueue.length === 0);
+    return Boolean(this.isBusy && !this._lineController.hasPendingReadLine());
   }
 
   public fit(): void {
@@ -658,72 +640,8 @@ export class XtermTerminalEngine {
     return [...this.history];
   }
 
-  private _activateNextReadLine(): void {
-    if (this._readLineQueue.length === 0) return;
-    const head = this._readLineQueue[0];
-    if (head && !head._activated) {
-      head._activated = true;
-      head.prevPrompt = this.promptOverride;
-      this.promptOverride = head.promptText;
-    }
-  }
-
-  private _drainReadLineQueue(result: string | null = null): void {
-    if (this._readLineQueue.length === 0) return;
-    const queued = this._readLineQueue.splice(0, this._readLineQueue.length);
-    let restoredPrompt: string | null | undefined = undefined;
-    for (const entry of queued) {
-      if (entry._activated && restoredPrompt === undefined) {
-        restoredPrompt = entry.prevPrompt;
-      }
-      if (entry.cleanup) entry.cleanup();
-    }
-    if (restoredPrompt !== undefined) {
-      this.promptOverride = restoredPrompt;
-    }
-    for (const entry of queued) {
-      try {
-        entry.resolve(result);
-      } catch (_err) {
-        void _err;
-      }
-    }
-  }
-
   public readLine(promptText: string = '', options: { signal?: AbortSignal } = {}): Promise<string | null> {
-    if (options.signal?.aborted) {
-      return Promise.resolve(null);
-    }
-    return new Promise((resolve) => {
-      const item: ReadLineQueueItem = {
-        promptText: String(promptText ?? ''),
-        prevPrompt: null,
-        _activated: false,
-        cleanup: null,
-        resolve
-      };
-      if (options.signal) {
-        const onAbort = () => {
-          const idx = this._readLineQueue.indexOf(item);
-          if (idx !== -1) {
-            this._readLineQueue.splice(idx, 1);
-            if (item._activated) {
-              this.promptOverride = item.prevPrompt;
-              this._activateNextReadLine();
-            }
-            this.updateActiveLine();
-            resolve(null);
-          }
-        };
-        options.signal.addEventListener('abort', onAbort, { once: true });
-        item.cleanup = () => {
-          options.signal?.removeEventListener('abort', onAbort);
-        };
-      }
-      this._readLineQueue.push(item);
-      this._activateNextReadLine();
-      this.updateActiveLine();
-    });
+    return this._lineController.readLine(promptText, options);
   }
 
   public focus(): void {
@@ -985,17 +903,8 @@ export class XtermTerminalEngine {
     }
   }
 
-  private _findReverseSearchMatch(query: string, startIdx?: number): number {
-    if (!query || !this.history.length) return -1;
-    const from = typeof startIdx === 'number' ? Math.min(startIdx, this.history.length - 1) : this.history.length - 1;
-    for (let i = from; i >= 0; i--) {
-      if (this.history[i] && this.history[i].includes(query)) return i;
-    }
-    return -1;
-  }
-
   private _handleInterrupt(): void {
-    const wasBusy = this.isBusy || this._readLineQueue.length > 0;
+    const wasBusy = this.isBusy || this._lineController.hasPendingReadLine();
     this.isBusy = false;
     if (this.xterm) {
       this.xterm.write('^C\r\n');
@@ -1008,7 +917,7 @@ export class XtermTerminalEngine {
     this.searchMode = false;
     this.searchQuery = '';
     this.searchMatchIdx = -1;
-    this._drainReadLineQueue(null);
+    this._lineController.drainReadLineQueue(null);
     if (this.replMode) this.replMode = false;
     if (this.onInterrupt) {
       try {
@@ -1057,7 +966,7 @@ export class XtermTerminalEngine {
         this.searchMatchIdx = -1;
       } else if (this.searchQuery) {
         const nextStart = this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, nextStart);
+        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, nextStart);
         if (mIdx !== -1) {
           this.searchMatchIdx = mIdx;
           this.buffer = this.history[mIdx];
@@ -1078,7 +987,7 @@ export class XtermTerminalEngine {
       }
       if (data === '\x7f' || data === '\b') {
         this.searchQuery = this.searchQuery.slice(0, -1);
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
         this.searchMatchIdx = mIdx;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
@@ -1096,7 +1005,7 @@ export class XtermTerminalEngine {
       }
       if (data >= ' ' && !data.startsWith('\x1b')) {
         this.searchQuery += data;
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
         this.searchMatchIdx = mIdx;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
@@ -1119,12 +1028,12 @@ export class XtermTerminalEngine {
     // Ctrl+D (EOF on empty buffer)
     if (data === '\x04') {
       if (this.buffer === '') {
-        if (this._readLineQueue.length > 0) {
+        if (this._lineController.hasPendingReadLine()) {
           if (this.xterm) {
             this.xterm.write('\r\n');
             this._promptVisibleInXterm = false;
           }
-          this._drainReadLineQueue(null);
+          this._lineController.drainReadLineQueue(null);
           this.updateActiveLine();
           return;
         }
@@ -1404,43 +1313,16 @@ export class XtermTerminalEngine {
   }
 
   public autoComplete(): void {
-    if (!this.getCompletions) return;
-    const res = this.getCompletions(this.buffer, this.cursor);
-    if (!res || !Array.isArray(res.matches) || res.matches.length === 0) return;
-
-    const matches = res.matches;
-    if (matches.length === 1) {
-      const match = matches[0];
-      const appendChar = match.endsWith('/') ? '' : ' ';
-      const before = this.buffer.slice(0, res.tokenStart);
-      const after = this.buffer.slice(this.cursor);
-      this.buffer = before + match + appendChar + after;
-      this.cursor = before.length + match.length + appendChar.length;
+    this._lineController.autoComplete((outcome) => {
+      const candidatesLine = outcome.candidatesLine ?? '';
+      if (this.xterm) {
+        this.xterm.write(`\r\n${candidatesLine}\r\n`);
+        this._promptVisibleInXterm = false;
+      }
+      this._pushMirrorLog('system', `${this.getPrompt()}${this.buffer}`);
+      this._pushMirrorLog('stdout', candidatesLine);
       this.updateActiveLine();
-      return;
-    }
-
-    let lcp = matches[0];
-    for (let i = 1; i < matches.length; i++) {
-      let j = 0;
-      while (j < lcp.length && j < matches[i].length && lcp[j] === matches[i][j]) j++;
-      lcp = lcp.slice(0, j);
-    }
-    if (lcp.length > res.token.length) {
-      const before = this.buffer.slice(0, res.tokenStart);
-      const after = this.buffer.slice(this.cursor);
-      this.buffer = before + lcp + after;
-      this.cursor = before.length + lcp.length;
-    }
-
-    const candidatesLine = matches.join('  ');
-    if (this.xterm) {
-      this.xterm.write(`\r\n${candidatesLine}\r\n`);
-      this._promptVisibleInXterm = false;
-    }
-    this._pushMirrorLog('system', `${this.getPrompt()}${this.buffer}`);
-    this._pushMirrorLog('stdout', candidatesLine);
-    this.updateActiveLine();
+    });
   }
 
   public async pasteText(rawText: string): Promise<void> {
@@ -1448,139 +1330,48 @@ export class XtermTerminalEngine {
       if (this.onData) this.onData(String(rawText).replace(/\r?\n/g, '\r'));
       return;
     }
-    if (!rawText || this.isCommandRunning()) return;
-    const normalized = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if (!normalized.includes('\n')) {
-      this.buffer = this.buffer.slice(0, this.cursor) + normalized + this.buffer.slice(this.cursor);
-      this.cursor += normalized.length;
-      this.updateActiveLine();
-      return;
-    }
-    const parts = normalized.split('\n');
-    for (let i = 0; i < parts.length; i++) {
-      const seg = parts[i];
-      if (i < parts.length - 1) {
-        this.buffer = this.buffer.slice(0, this.cursor) + seg + this.buffer.slice(this.cursor);
-        this.cursor = this.buffer.length;
-        this.updateActiveLine();
-        this.submitLine();
-        while (this.isCommandRunning()) {
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      } else if (seg.length > 0) {
-        this.buffer = seg;
-        this.cursor = seg.length;
-        this.updateActiveLine();
-      }
-    }
+    return this._lineController.pasteText(rawText, {
+      isAlive: () => !this._disposed,
+      beforeSubmit: () => this.updateActiveLine()
+    });
   }
 
   public submitLine(): void {
-    // 1. Resolve interactive stdin readLine request if one is waiting
-    if (this._readLineQueue.length > 0) {
-      const line = this.buffer;
-      const promptSnap = this.getPrompt();
-      if (this.xterm) {
-        this._redrawXtermPromptLine();
-        this.xterm.write('\r\n');
-        this._promptVisibleInXterm = false;
-      }
-      this._pushMirrorLog('system', `${promptSnap}${line}`);
-      this.buffer = '';
-      this.cursor = 0;
-      this.historyIdx = -1;
-      this.searchMode = false;
-      this.searchQuery = '';
-      this.searchMatchIdx = -1;
-
-      const entry = this._readLineQueue.shift();
-      if (entry) {
-        entry.cleanup?.();
-        this.promptOverride = entry.prevPrompt;
-        this._activateNextReadLine();
-        this.updateActiveLine();
-        entry.resolve(line);
-      }
-      return;
-    }
-
-    if (this.isBusy) return;
-
-    const line = this.buffer;
-    const promptSnap = this.getPrompt();
-    if (this.xterm) {
-      this._redrawXtermPromptLine();
-      this.xterm.write('\r\n');
-      this._promptVisibleInXterm = false;
-    }
-
-    this.buffer = '';
-    this.cursor = 0;
-    this.historyIdx = -1;
-    this.searchMode = false;
-    this.searchQuery = '';
-    this.searchMatchIdx = -1;
-    this._pendingMirrorLine = '';
-    this._activeMirrorEl = null;
-
-    this._pushMirrorLog('system', `${promptSnap}${line}`);
-
-    const trimmed = line.trim();
-    if (trimmed && this.history[this.history.length - 1] !== trimmed) {
-      this.history.push(trimmed);
-      if (this.history.length > this.maxHistory) {
-        this.history.splice(0, this.history.length - this.maxHistory);
-      }
-    }
-
-    if (!this.onCommand) {
-      this.updateActiveLine();
-      return;
-    }
-
-    if (!trimmed) {
-      this.updateActiveLine();
-      return;
-    }
-
-    this.isBusy = true;
-    this.updateActiveLine();
-
-    let cmdRes: unknown;
-    try {
-      cmdRes = this.onCommand(line);
-    } catch (err) {
-      this.isBusy = false;
-      this.updateActiveLine();
-      throw err;
-    }
-
-    if (cmdRes && typeof (cmdRes as Promise<unknown>).then === 'function') {
-      Promise.resolve(cmdRes)
-        .catch((err) => {
-          if (typeof console !== 'undefined' && console.debug) {
-            console.debug('[xterm] command execution rejected:', err);
-          }
-        })
-        .finally(() => {
-          if (this._disposed) return;
-          if (this.xterm && this._pendingMirrorLine.length > 0) {
-            this.xterm.write('\r\n');
-            this._pendingMirrorLine = '';
-            this._activeMirrorEl = null;
-          }
-          this.isBusy = false;
-          this.updateActiveLine();
-        });
-    } else {
-      if (this.xterm && this._pendingMirrorLine.length > 0) {
-        this.xterm.write('\r\n');
+    this._lineController.submitLine({
+      onReadLineEcho: (promptSnap, line) => {
+        if (this.xterm) {
+          this._redrawXtermPromptLine();
+          this.xterm.write('\r\n');
+          this._promptVisibleInXterm = false;
+        }
+        this._pushMirrorLog('system', `${promptSnap}${line}`);
+      },
+      onBeforeCommandEcho: () => {
+        if (this.xterm) {
+          this._redrawXtermPromptLine();
+          this.xterm.write('\r\n');
+          this._promptVisibleInXterm = false;
+        }
+      },
+      onCommandEcho: (promptSnap, line) => {
         this._pendingMirrorLine = '';
         this._activeMirrorEl = null;
+        this._pushMirrorLog('system', `${promptSnap}${line}`);
+      },
+      onCommandError: (err) => {
+        if (typeof console !== 'undefined' && console.debug) {
+          console.debug('[xterm] command execution rejected:', err);
+        }
+      },
+      shouldFinalizeAsync: () => !this._disposed,
+      onCommandFinally: () => {
+        if (this.xterm && this._pendingMirrorLine.length > 0) {
+          this.xterm.write('\r\n');
+          this._pendingMirrorLine = '';
+          this._activeMirrorEl = null;
+        }
       }
-      this.isBusy = false;
-      this.updateActiveLine();
-    }
+    });
   }
 
   public updateActiveLine(): void {
@@ -1640,7 +1431,7 @@ export class XtermTerminalEngine {
 
   public destroy(): void {
     this._disposed = true;
-    this._drainReadLineQueue(null);
+    this._lineController.drainReadLineQueue(null);
     this._cleanupDomListeners();
     if (this._fitRaf && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._fitRaf);
