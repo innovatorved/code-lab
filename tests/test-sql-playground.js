@@ -394,6 +394,23 @@ async function main() {
     wbFallback.destroy();
   });
 
+  await runTest('[S8] escapeSqlHtml and highlightSql escape all five HTML characters including single quotes and handle nullish inputs', () => {
+    assert.equal(
+      CodeLabSql.escapeSqlHtml(`& < > " '`),
+      '&amp; &lt; &gt; &quot; &#39;',
+      'escapeSqlHtml must escape &, <, >, ", and single quote'
+    );
+    assert.equal(CodeLabSql.escapeSqlHtml(null), '', 'escapeSqlHtml(null) returns empty string');
+    assert.equal(CodeLabSql.escapeSqlHtml(undefined), '', 'escapeSqlHtml(undefined) returns empty string');
+
+    const highlighted = CodeLabSql.highlightSql("SELECT 'O''Brien' <tag> & \"col\"", 'postgres');
+    assert.ok(highlighted.includes('&#39;'), 'highlightSql escapes single quotes in SQL string literals');
+    assert.ok(highlighted.includes('&lt;'), 'highlightSql escapes <');
+    assert.ok(highlighted.includes('&gt;'), 'highlightSql escapes >');
+    assert.ok(highlighted.includes('&amp;'), 'highlightSql escapes &');
+    assert.ok(highlighted.includes('&quot;'), 'highlightSql escapes "');
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);

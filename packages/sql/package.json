@@ -9,6 +9,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "dependencies": {
+    "@code-lab/core": "workspace:*"
+  },
   "sideEffects": false,
   "license": "MIT"
 }

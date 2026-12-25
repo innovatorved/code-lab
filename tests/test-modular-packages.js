@@ -30,6 +30,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const { doc } = require('./helpers/mock-dom.js');
 const loader = require('./helpers/load.js');
@@ -444,6 +445,76 @@ async function main() {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  await runTest('[M8] Centralized five-character escapeHtml in @code-lab/core, CodeLabHtml, and standalone dist/terminal.js & dist/shell.js', () => {
+    const { escapeHtml } = Modular;
+    assert.equal(typeof escapeHtml, 'function', '@code-lab/core exports escapeHtml');
+
+    // Five-character escaping + nullish handling
+    assert.equal(
+      escapeHtml(`& < > " '`),
+      '&amp; &lt; &gt; &quot; &#39;',
+      '@code-lab/core escapeHtml must escape all five HTML characters including single quote'
+    );
+    assert.equal(escapeHtml(null), '', 'escapeHtml(null) returns empty string');
+    assert.equal(escapeHtml(undefined), '', 'escapeHtml(undefined) returns empty string');
+    assert.equal(escapeHtml(42), '42', 'escapeHtml stringifies non-nullish primitives');
+
+    // CodeLabHtml preserves SafeHtml while delegating raw strings to core
+    const CodeLabHtml = globalThis.CodeLabHtml;
+    assert.ok(CodeLabHtml && typeof CodeLabHtml.escapeHtml === 'function', 'CodeLabHtml is available');
+    assert.equal(CodeLabHtml.escapeHtml(`a'b"c<d>e&f`), 'a&#39;b&quot;c&lt;d&gt;e&amp;f');
+    assert.equal(CodeLabHtml.escapeHtml(null), '');
+    assert.equal(CodeLabHtml.escapeHtml(undefined), '');
+    assert.equal(CodeLabHtml.escapeHtml(CodeLabHtml.raw("<b>'ok'</b>")), "<b>'ok'</b>");
+
+    // Standalone dist/terminal.js loads in an isolated VM without pre-existing CodeLabHtml
+    const termSrc = fs.readFileSync(path.join(loader.DIST, 'terminal.js'), 'utf8');
+    const termSandbox = { console, setTimeout, clearTimeout, setInterval, clearInterval };
+    termSandbox.globalThis = termSandbox;
+    vm.runInNewContext(termSrc, termSandbox, { filename: 'dist/terminal.js' });
+    assert.ok(
+      termSandbox.CodeLabHtml && typeof termSandbox.CodeLabHtml.escapeHtml === 'function',
+      'standalone dist/terminal.js defines CodeLabHtml before factory runs'
+    );
+    assert.ok(
+      termSandbox.CodeLabTerminal && typeof termSandbox.CodeLabTerminal.escapeHtml === 'function',
+      'standalone dist/terminal.js exports CodeLabTerminal.escapeHtml'
+    );
+    assert.equal(termSandbox.CodeLabTerminal.escapeHtml(`& < > " '`), '&amp; &lt; &gt; &quot; &#39;');
+    assert.equal(termSandbox.CodeLabTerminal.escapeHtml(null), '');
+    assert.equal(termSandbox.CodeLabTerminal.escapeHtml(undefined), '');
+    assert.ok(
+      termSandbox.CodeLabTerminal.ansiToHtml("it's <ok>").includes('&#39;') &&
+        termSandbox.CodeLabTerminal.ansiToHtml("it's <ok>").includes('&lt;ok&gt;'),
+      'standalone terminal ansiToHtml escapes single quotes and angle brackets'
+    );
+
+    // Standalone dist/shell.js loads in an isolated VM without pre-existing CodeLabHtml
+    const shellSrc = fs.readFileSync(path.join(loader.DIST, 'shell.js'), 'utf8');
+    const shellSandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      URL,
+      TextEncoder,
+      TextDecoder,
+      Uint8Array
+    };
+    shellSandbox.globalThis = shellSandbox;
+    vm.runInNewContext(shellSrc, shellSandbox, { filename: 'dist/shell.js' });
+    assert.ok(
+      shellSandbox.CodeLabHtml && typeof shellSandbox.CodeLabHtml.escapeHtml === 'function',
+      'standalone dist/shell.js defines CodeLabHtml before factory runs'
+    );
+    assert.ok(
+      shellSandbox.CodeLabShell && typeof shellSandbox.CodeLabShell.createPosixShell === 'function',
+      'standalone dist/shell.js exports CodeLabShell'
+    );
+    assert.equal(shellSandbox.CodeLabHtml.escapeHtml(`/'xss'&"`), '/&#39;xss&#39;&amp;&quot;');
   });
 
   console.log('\n' + '─'.repeat(78));

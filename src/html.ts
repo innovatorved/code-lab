@@ -6,6 +6,8 @@
  * produced by nested `html\`...\`` calls.
  */
 
+import { escapeHtml as escapeHtmlCore } from '../packages/core/src/html';
+
 const SAFE_HTML_BRAND = Symbol.for('codelab.SafeHtml');
 
 export interface SafeHtml {
@@ -39,12 +41,7 @@ export function isSafeHtml(value: unknown): value is SafeHtml {
 export function escapeHtml(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (isSafeHtml(value)) return value.__html;
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return escapeHtmlCore(value);
 }
 
 export function raw(trustedHtml: string): SafeHtml {

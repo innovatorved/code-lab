@@ -47,3 +47,7 @@ export {
   type ContributionChangeEvent,
   ContributionRegistry
 } from './registry';
+
+export {
+  escapeHtml
+} from './html';

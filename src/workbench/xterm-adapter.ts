@@ -11,6 +11,7 @@
 import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
+import { escapeHtml } from '../../packages/core/src/html';
 
 interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
@@ -43,23 +44,12 @@ function getXtermRuntimeClasses(): XtermRuntimeClasses {
 
 interface SharedTerminalHelpers {
   ansiToHtml?: (text: string) => string;
-  escapeHtml?: (str: string) => string;
   resolveAnsiControlCodes?: (text: string) => string;
 }
 
 function getTerminalHelpers(): SharedTerminalHelpers {
   const g = globalThis as unknown as { CodeLabTerminal?: SharedTerminalHelpers };
   return g.CodeLabTerminal || {};
-}
-
-function escapeHtml(str: string): string {
-  const fn = getTerminalHelpers().escapeHtml;
-  if (typeof fn === 'function') return fn(str);
-  return String(str == null ? '' : str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function ansiToHtml(text: string): string {
