@@ -64,7 +64,7 @@ test('drawer tab navigation switches active panels', async ({ page }) => {
   await expect(page.locator('[data-cl-drawertab="tests"]')).toHaveClass(/active/);
 });
 
-test('preview docks into a right split pane and back to the bottom drawer', async ({ page }) => {
+test('preview docks into a right split pane by default on desktop and toggles to bottom drawer', async ({ page }) => {
   await page.evaluate(async () => {
     const ide = (window as any).__codelabTest.ide;
     ide.portTable.registerServer(3000, {
@@ -79,17 +79,15 @@ test('preview docks into a right split pane and back to the bottom drawer', asyn
   const splitter = page.locator('#cl-splitter-preview');
   const dockToggle = page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first();
 
-  await expect(page.locator('.codelab-preview')).toBeVisible();
-  await expect(workspace).not.toHaveClass(/has-preview-split/);
-  await expect(split).toBeHidden();
-
-  // Dock to the right split pane.
-  await dockToggle.click();
+  // On 1280px desktop, web preview opens in the right split pane by default while keeping terminal visible.
   await expect(workspace).toHaveClass(/has-preview-split/);
   await expect(split).toBeVisible();
   await expect(splitter).toBeVisible();
   await expect(split.locator('.codelab-preview')).toBeVisible();
   await expect(page.locator('.codelab-editor-col')).toBeVisible();
+  await expect(dockToggle).toContainText('Dock Bottom');
+  const activeDrawerTab = await page.evaluate(() => (window as any).__codelabTest.ide.drawerTab);
+  expect(activeDrawerTab).toBe('terminal');
 
   // It must be a real grid column next to the editor, not an overlay on top.
   const geometry = await page.evaluate(() => {
@@ -122,11 +120,18 @@ test('preview docks into a right split pane and back to the bottom drawer', asyn
     .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.previewSplitWidth))
     .toBe(0);
 
-  // Dock back to the bottom drawer.
+  // Dock to the bottom drawer.
   await dockToggle.click();
   await expect(workspace).not.toHaveClass(/has-preview-split/);
   await expect(split).toBeHidden();
   await expect(page.locator('.codelab-preview')).toBeVisible();
+  await expect(dockToggle).toContainText('Dock Right');
+
+  // Dock back to the right split pane.
+  await dockToggle.click();
+  await expect(workspace).toHaveClass(/has-preview-split/);
+  await expect(split).toBeVisible();
+  await expect(dockToggle).toContainText('Dock Bottom');
 });
 
 test('a narrow viewport stacks the split preview instead of overflowing', async ({ page }) => {
@@ -200,8 +205,8 @@ test('port listener registers server and displays toast notification with previe
   await expect(previewBtn).toBeVisible();
   await previewBtn.click();
 
-  // Clicking toast preview button opens Web Preview tab for port 8080
-  await expect(page.locator('[data-cl-drawertab="preview"]')).toHaveClass(/active/);
+  // Clicking toast preview button opens Web Preview in the right split pane on desktop for port 8080
+  await expect(page.locator('#cl-preview-split')).toBeVisible();
   const urlInput = page.locator('#cl-preview-url-input');
   await expect(urlInput).toHaveValue('http://127.0.0.1:8080/');
 });

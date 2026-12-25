@@ -361,14 +361,15 @@ test.describe('Tier 2 — Boundary, Negative & Corner Cases: Layout, Menus, Spli
       ide.toggleWebPreview();
     });
 
+    const splitPane = page.locator('#cl-preview-split');
     const dockToggle = page
       .locator('[data-cl-action="preview-dock-toggle"]')
       .filter({ visible: true })
       .first();
     await expect(dockToggle).toBeVisible();
-    await dockToggle.click();
-
-    const splitPane = page.locator('#cl-preview-split');
+    if (!(await splitPane.isVisible())) {
+      await dockToggle.click();
+    }
     await expect(splitPane).toBeVisible();
     await workbenchLocators.drawerTab(page, 'terminal').click();
 

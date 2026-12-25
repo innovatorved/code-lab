@@ -279,13 +279,28 @@ async function runSuite() {
     assert.equal(lastUrl, 'http://127.0.0.1:3000/status');
   });
 
-  await test('C6 pop-out returns the /__preview/:port/ virtual loopback URL', async () => {
+  await test('C6 pop-out is guarded by _previewSwReady and opens /__preview/:port/ only when ready', async () => {
     const wb = workbenchWithServer('m3-popout', 3000, '<html><head></head><body>x</body></html>');
     let opened = null;
     const prevOpen = globalThis.window.open;
     globalThis.window.open = (url) => { opened = url; };
     try {
+      wb._previewSwReady = false;
       await wb._openWebPreview(3000);
+      const popoutBtn = wb.container.querySelector('[data-cl-action="preview-popout"]');
+      assert.ok(popoutBtn, 'pop-out button should exist');
+      assert.equal(popoutBtn.disabled, true, 'pop-out button should be disabled when SW is not ready');
+      assert.match(popoutBtn.getAttribute('title') || '', /service worker/i, 'disabled tooltip explains service worker requirement');
+      const hint = wb.container.querySelector('#cl-preview-hint');
+      assert.ok(hint && /service worker/i.test(hint.textContent || ''), 'status hint explains disabled pop-out');
+
+      const blocked = wb._popoutPreview();
+      assert.equal(blocked, null, '_popoutPreview returns null when SW is not ready');
+      assert.equal(opened, null, 'window.open must not be called when SW is not ready');
+
+      wb._previewSwReady = true;
+      wb._updatePreviewPopoutUI();
+      assert.equal(popoutBtn.disabled, false, 'pop-out button enables once SW is ready');
       const popout = wb._popoutPreview();
       assert.equal(popout, '/__preview/3000/');
       assert.equal(opened, '/__preview/3000/');
@@ -408,6 +423,123 @@ async function runSuite() {
       mapped === undefined || mapped === 'https://cdn.jsdelivr.net/npm/react@19.3.1/+esm',
       `a pinned version must not be rewritten to @latest (got ${mapped})`
     );
+  });
+
+  await test('C13 responsive dockMode defaults to split on >= 1024px and bottom on < 1024px while honoring overrides & saved prefs', async () => {
+    const prevInnerWidth = globalThis.window.innerWidth;
+    try {
+      // Desktop container >= 1024px -> split, terminal stays active
+      globalThis.window.innerWidth = 1280;
+      const desktopContainer = makeContainer();
+      desktopContainer.clientWidth = 1280;
+      const desktopWb = new CodeLabWorkbench(desktopContainer, { labId: 'm3-resp-desktop', files: { 'index.js': '' } });
+      assert.equal(desktopWb.previewState.dockMode, 'split', '1280px defaults to split');
+      desktopWb.portTable.registerServer(3000, {
+        name: 'http-server',
+        fetch: () => new Response('<html><body>Desktop</body></html>', { headers: { 'Content-Type': 'text/html' } })
+      });
+      await desktopWb._openWebPreview(3000);
+      assert.equal(desktopWb.drawerTab, 'terminal', 'terminal tab remains visible when docked to split');
+      assert.ok(desktopWb.container.querySelector('.codelab-workspace').classList.contains('has-preview-split'));
+      const splitToggle = desktopWb.container.querySelector('[data-cl-action="preview-dock-toggle"]');
+      assert.match(splitToggle.textContent || '', /Dock Bottom/);
+
+      // Toggle to bottom -> updates label to Dock Right and persists saved dock preference
+      desktopWb._togglePreviewDock();
+      assert.equal(desktopWb.previewState.dockMode, 'bottom');
+      assert.equal(desktopWb.drawerTab, 'preview');
+      const bottomToggle = desktopWb.container.querySelector('[data-cl-action="preview-dock-toggle"]');
+      assert.match(bottomToggle.textContent || '', /Dock Right/);
+      desktopWb._saveState();
+
+      // Reloading same labId on 1280px respects saved 'bottom' user preference
+      const reloadedContainer = doc.createElement('div');
+      reloadedContainer.clientWidth = 1280;
+      const reloadedWb = new CodeLabWorkbench(reloadedContainer, { labId: 'm3-resp-desktop', files: { 'index.js': '' } });
+      assert.equal(reloadedWb.previewState.dockMode, 'bottom', 'saved user dock preference overrides responsive default');
+
+      // Explicit options.previewDock overrides both viewport and saved preference
+      const overrideContainer = makeContainer();
+      overrideContainer.clientWidth = 1280;
+      const overrideBottomWb = new CodeLabWorkbench(overrideContainer, {
+        labId: 'm3-resp-override',
+        previewDock: 'bottom',
+        files: { 'index.js': '' }
+      });
+      assert.equal(overrideBottomWb.previewState.dockMode, 'bottom', 'explicit previewDock: bottom respected on desktop');
+
+      // Narrow viewport < 1024px -> bottom
+      globalThis.window.innerWidth = 768;
+      const narrowContainer = makeContainer();
+      narrowContainer.clientWidth = 768;
+      const narrowWb = new CodeLabWorkbench(narrowContainer, { labId: 'm3-resp-narrow', files: { 'index.js': '' } });
+      assert.equal(narrowWb.previewState.dockMode, 'bottom', '768px defaults to bottom');
+
+      // Explicit previewDock: split respected on narrow viewport
+      const narrowSplitContainer = makeContainer();
+      narrowSplitContainer.clientWidth = 768;
+      const narrowSplitWb = new CodeLabWorkbench(narrowSplitContainer, {
+        labId: 'm3-resp-narrow-split',
+        previewDock: 'split',
+        files: { 'index.js': '' }
+      });
+      assert.equal(narrowSplitWb.previewState.dockMode, 'split', 'explicit previewDock: split respected on 768px');
+    } finally {
+      globalThis.window.innerWidth = prevInnerWidth;
+    }
+  });
+
+  await test('C14 Auto-Reload toolbar toggle pauses 300ms reload, shows pending badge, and clears on Reload or resume', async () => {
+    let fetchCount = 0;
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-autoreload-toggle',
+      files: { 'index.html': '<h1>v1</h1>' }
+    });
+    wb.portTable.registerServer(3000, {
+      name: 'http-server',
+      fetch: () => {
+        fetchCount++;
+        return new Response(`<html><body>render #${fetchCount}</body></html>`, { headers: { 'Content-Type': 'text/html' } });
+      }
+    });
+    await wb._openWebPreview(3000);
+    assert.equal(fetchCount, 1);
+
+    const toggleBtn = wb.container.querySelector('[data-cl-action="preview-auto-reload-toggle"]');
+    const reloadBtn = wb.container.querySelector('[data-cl-action="preview-reload"]');
+    const badge = wb.container.querySelector('#cl-preview-reload-badge');
+    assert.ok(toggleBtn, 'Auto-Reload toggle button should exist');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(badge.hasAttribute('hidden'), true, 'pending badge hidden initially');
+
+    // Pause Auto-Reload
+    wb._togglePreviewAutoReload();
+    assert.equal(wb.configuration.get('preview.autoReload'), false);
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+
+    // Edit a file -> should NOT auto-reload after 350ms, should mark Reload button stale
+    wb._notifyCodeChange('index.html', '<h1>v2</h1>');
+    await new Promise((r) => setTimeout(r, 380));
+    assert.equal(fetchCount, 1, 'paused Auto-Reload must suppress 300ms reload');
+    assert.equal(wb.previewState.stale, true);
+    assert.ok(reloadBtn.classList.contains('has-pending-changes'), 'Reload button highlighted when stale');
+    assert.equal(badge.hasAttribute('hidden'), false, 'pending badge visible when stale');
+
+    // Manual Reload clears pending badge and fetches latest
+    await wb._previewReload();
+    assert.equal(fetchCount, 2, 'manual Reload fetches fresh preview');
+    assert.equal(wb.previewState.stale, false);
+    assert.equal(reloadBtn.classList.contains('has-pending-changes'), false);
+    assert.equal(badge.hasAttribute('hidden'), true);
+
+    // Edit again while paused, then resume Auto-Reload -> triggers reload and clears stale
+    wb._notifyCodeChange('index.html', '<h1>v3</h1>');
+    assert.equal(wb.previewState.stale, true);
+    wb._togglePreviewAutoReload();
+    await (wb._previewLoadPromise || Promise.resolve());
+    assert.equal(wb.configuration.get('preview.autoReload'), true);
+    assert.equal(fetchCount, 3, 'resuming Auto-Reload with pending edits triggers reload');
+    assert.equal(wb.previewState.stale, false);
   });
 
 

@@ -217,6 +217,7 @@ async function runSuite() {
     const prevOpen = globalThis.window.open;
     globalThis.window.open = (url) => { opened = url; };
     try {
+      wb._previewSwReady = true;
       await wb._openWebPreview(3000);
       const popout = wb._popoutPreview();
       assert.equal(popout, '/__preview/3000/');
