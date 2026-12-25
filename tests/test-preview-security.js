@@ -195,11 +195,13 @@ async function runSuite() {
     assert.equal((srcdoc.match(/data-codelab-preview-shims/g) || []).length, 1);
   });
 
-  await test('P8 an existing CSP meta is not duplicated', () => {
+  await test('P8 workbench CSP meta is always injected alongside an existing page CSP meta', () => {
     const wb = makeWorkbench();
     const html = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head><body>x</body></html>';
     const out = wb._injectPreviewCsp(html, 3000);
-    assert.equal((out.match(/Content-Security-Policy/g) || []).length, 1);
+    assert.equal((out.match(/http-equiv="Content-Security-Policy"/g) || []).length, 2);
+    assert.match(out, /data-codelab-http-policy=/);
+    assert.match(out, /default-src 'none'/);
   });
 
   await test('P9 CSP is still injected when the document has no <head>', () => {
@@ -546,6 +548,104 @@ async function runSuite() {
     assert.equal(panelEl.querySelectorAll('.injected-size').length, 0, 'size must not inject HTML');
 
     wb.destroy();
+  });
+
+  console.log('\n--- Unconditional preview CSP enforcement ---');
+
+  await test('P20 non-HTML (text/plain and missing Content-Type) responses are escaped inside <pre> and carry workbench CSP', async () => {
+    const restoreLocation = defineGlobal('location', { origin: HOST_ORIGIN });
+    try {
+      for (const headers of [{ 'Content-Type': 'text/plain' }, {}]) {
+        const wb = makeWorkbench({ previewCsp: 'strict' });
+        wb.portTable.registerServer(3000, {
+          name: 'text-server',
+          pid: 8,
+          fetch: () => new Response(
+            '<!doctype html><html><body><script>alert(1)</script>preview-marker-1</body></html>',
+            { headers }
+          )
+        });
+        await wb._openWebPreview(3000);
+        const iframe = wb.container.querySelector('#cl-preview-iframe');
+        const srcdoc = iframe.getAttribute('srcdoc') || '';
+        assert.match(srcdoc, /http-equiv="Content-Security-Policy"/);
+        assert.match(srcdoc, /data-codelab-http-policy=/);
+        assert.match(srcdoc, /<pre\b[^>]*>&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;preview-marker-1&lt;\/body&gt;&lt;\/html&gt;<\/pre>/);
+        assert.ok(!srcdoc.includes('<script>alert(1)</script>'), 'raw script tag must be escaped');
+        wb.destroy();
+      }
+    } finally {
+      restoreLocation();
+    }
+  });
+
+  await test('P21 application/xhtml+xml and uppercase TEXT/HTML are treated as HTML and receive workbench CSP', async () => {
+    const restoreLocation = defineGlobal('location', { origin: HOST_ORIGIN });
+    try {
+      for (const contentType of ['application/xhtml+xml', 'TEXT/HTML; charset=UTF-8']) {
+        const wb = makeWorkbench({ previewCsp: 'strict' });
+        wb.portTable.registerServer(3000, {
+          name: 'xhtml-server',
+          pid: 9,
+          fetch: () => new Response(
+            '<!doctype html><html><head><title>X</title></head><body><p>ok-markup</p></body></html>',
+            { headers: { 'CONTENT-TYPE': contentType } }
+          )
+        });
+        await wb._openWebPreview(3000);
+        const iframe = wb.container.querySelector('#cl-preview-iframe');
+        const srcdoc = iframe.getAttribute('srcdoc') || '';
+        assert.match(srcdoc, /http-equiv="Content-Security-Policy"/);
+        assert.match(srcdoc, /<p>ok-markup<\/p>/);
+        assert.ok(!srcdoc.includes('&lt;p&gt;ok-markup'), 'HTML/XHTML must not be escaped');
+        wb.destroy();
+      }
+    } finally {
+      restoreLocation();
+    }
+  });
+
+  await test('P22 commented CSP meta, base, and shim markers do not suppress injection', () => {
+    const wb = makeWorkbench({ previewCsp: 'strict' });
+    const html = '<!-- <meta http-equiv="Content-Security-Policy"> <base> data-codelab-preview-shims --><p>preview-marker-2</p>';
+    const out = wb._injectPreviewCsp(html, 3000);
+    const stripped = out.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+    assert.match(stripped, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+    assert.match(stripped, /<base href="\/__preview\/3000\/">/);
+    assert.match(stripped, /<script data-codelab-preview-shims>/);
+    assert.match(stripped, /<p>preview-marker-2<\/p>/);
+  });
+
+  await test('P23 empty attacker-supplied CSP meta does not suppress workbench CSP meta', () => {
+    const wb = makeWorkbench({ previewCsp: 'strict' });
+    const html = '<meta http-equiv="Content-Security-Policy" content=""><p>preview-marker-3</p>';
+    const out = wb._injectPreviewCsp(html, 3000);
+    assert.equal((out.match(/http-equiv="Content-Security-Policy"/g) || []).length, 2);
+    assert.match(out, /<meta http-equiv="Content-Security-Policy" content="[^"]*object-src 'none'[^"]*" data-codelab-http-policy=/);
+  });
+
+  await test('P24 commented <head> and unclosed comments do not trap injected CSP meta inside comments', () => {
+    const wb = makeWorkbench({ previewCsp: 'strict' });
+    const commentedHead = '<!-- <head> --><html><body>preview-marker-4</body></html>';
+    const out1 = wb._injectPreviewCsp(commentedHead, 3000);
+    const stripped1 = out1.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+    assert.match(stripped1, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+    assert.match(stripped1, /<base href="\/__preview\/3000\/">/);
+    assert.match(stripped1, /<script data-codelab-preview-shims>/);
+
+    const unclosedComment = '<!-- <head> <meta http-equiv="Content-Security-Policy">';
+    const out2 = wb._injectPreviewCsp(unclosedComment, 3000);
+    const stripped2 = out2.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+    assert.match(stripped2, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+  });
+
+  await test('P25 leading <!doctype html> and BOM are preserved before injected tags', () => {
+    const wb = makeWorkbench({ previewCsp: 'strict' });
+    const out1 = wb._injectPreviewCsp('<!doctype html><p>standards</p>', 3000);
+    assert.ok(out1.startsWith('<!doctype html><head>'), `expected doctype first, got: ${out1.slice(0, 60)}`);
+
+    const out2 = wb._injectPreviewCsp('\uFEFF<!DOCTYPE html><p>bom</p>', 3000);
+    assert.ok(out2.startsWith('\uFEFF<!DOCTYPE html><head>'), `expected BOM + doctype first, got: ${out2.slice(0, 60)}`);
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

@@ -208,7 +208,7 @@ async function run() {
     assert.match(body, /codelab:preview-violation/);
   });
 
-  await test('SW13 a page that already declares a CSP is not given a second one', async () => {
+  await test('SW13 workbench CSP meta is always injected alongside a page-supplied CSP meta', async () => {
     const { listeners } = loadWorker({
       onDispatch: (msg, port) => port.postMessage({
         status: 200,
@@ -219,7 +219,8 @@ async function run() {
     });
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
     const body = await res.text();
-    assert.equal((body.match(/http-equiv="Content-Security-Policy"/g) || []).length, 1);
+    assert.equal((body.match(/http-equiv="Content-Security-Policy"/g) || []).length, 2);
+    assert.match(body, /default-src https:\/\/example\.com/);
     assert.match(body, /default-src 'none'/);
   });
 
@@ -325,6 +326,70 @@ async function run() {
     assert.ok(res, 'valid same-origin preview navigate referrer should be intercepted');
     assert.equal(res.status, 302);
     assert.equal(res.headers.get('location'), 'https://example.com/__preview/4100/about?tab=1');
+  });
+
+  await test('SW19 commented CSP meta, base, and shim markers do not suppress injection', async () => {
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => port.postMessage({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        body: '<!-- <meta http-equiv="Content-Security-Policy"> <base> data-codelab-preview-shims --><p>sw-marker-2</p>'
+      })
+    });
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    const body = await res.text();
+    const stripped = body.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+    assert.match(stripped, /<meta http-equiv="Content-Security-Policy" content="[^"]*default-src https:\/\/example\.com/);
+    assert.match(stripped, /<base href="\/__preview\/3000\/">/);
+    assert.match(stripped, /<script data-codelab-preview-shims>/);
+    assert.match(stripped, /<p>sw-marker-2<\/p>/);
+  });
+
+  await test('SW20 empty attacker-supplied CSP meta does not suppress workbench CSP meta', async () => {
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => port.postMessage({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        body: '<meta http-equiv="Content-Security-Policy" content=""><p>sw-marker-3</p>'
+      })
+    });
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    const body = await res.text();
+    assert.equal((body.match(/http-equiv="Content-Security-Policy"/g) || []).length, 2);
+    assert.match(body, /default-src https:\/\/example\.com/);
+  });
+
+  await test('SW21 commented <head> does not trap injected CSP meta inside comments', async () => {
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => port.postMessage({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        body: '<!-- <head> --><html><body>sw-marker-4</body></html>'
+      })
+    });
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    const body = await res.text();
+    const stripped = body.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+    assert.match(stripped, /<meta http-equiv="Content-Security-Policy" content="[^"]*default-src https:\/\/example\.com/);
+    assert.match(stripped, /<base href="\/__preview\/3000\/">/);
+    assert.match(stripped, /<script data-codelab-preview-shims>/);
+  });
+
+  await test('SW22 leading <!doctype html> is preserved before injected tags', async () => {
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => port.postMessage({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        body: '<!doctype html><p>standards</p>'
+      })
+    });
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    const body = await res.text();
+    assert.ok(body.startsWith('<!doctype html><head>'), `expected doctype first, got: ${body.slice(0, 60)}`);
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
