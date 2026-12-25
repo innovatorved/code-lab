@@ -312,117 +312,6 @@
     return new RegExp(regStr);
   }
 
-  function expandBraces(str) {
-    if (typeof str !== 'string' || !str.includes('{') || !str.includes('}')) {
-      return [str];
-    }
-
-    // Find first top-level balanced brace pair that contains a comma or range '..'
-    let openIdx = -1;
-    let closeIdx = -1;
-    let depth = 0;
-    for (let i = 0; i < str.length; i++) {
-      if (str[i] === '\\') { i++; continue; }
-      if (str[i] === '{') {
-        if (depth === 0) openIdx = i;
-        depth++;
-      } else if (str[i] === '}') {
-        if (depth > 0) {
-          depth--;
-          if (depth === 0) {
-            const inner = str.slice(openIdx + 1, i);
-            if (hasTopLevelComma(inner) || /^-?\d+\.\.-?\d+(?:\.\.-?\d+)?$/.test(inner) || /^[a-zA-Z]\.\.[a-zA-Z](?:\.\.-?\d+)?$/.test(inner)) {
-              closeIdx = i;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if (openIdx === -1 || closeIdx === -1) return [str];
-
-    const prefix = str.slice(0, openIdx);
-    const body = str.slice(openIdx + 1, closeIdx);
-    const suffix = str.slice(closeIdx + 1);
-
-    let options = [];
-    const numMatch = body.match(/^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$/);
-    const charMatch = body.match(/^([a-zA-Z])\.\.([a-zA-Z])(?:\.\.(-?\d+))?$/);
-
-    if (numMatch && !hasTopLevelComma(body)) {
-      const rawStart = numMatch[1];
-      const rawEnd = numMatch[2];
-      const start = parseInt(rawStart, 10);
-      const end = parseInt(rawEnd, 10);
-      let step = numMatch[3] !== undefined ? parseInt(numMatch[3], 10) : (start <= end ? 1 : -1);
-      if (step === 0) step = 1;
-      if ((start <= end && step < 0) || (start > end && step > 0)) step = -step;
-      const padWidth = (rawStart.startsWith('0') && rawStart.length > 1) || (rawEnd.startsWith('0') && rawEnd.length > 1)
-        ? Math.max(rawStart.length, rawEnd.length)
-        : 0;
-      for (let v = start; step > 0 ? v <= end : v >= end; v += step) {
-        let s = String(Math.abs(v));
-        if (padWidth > 0) s = s.padStart(padWidth - (v < 0 ? 1 : 0), '0');
-        options.push(v < 0 ? '-' + s : s);
-      }
-    } else if (charMatch && !hasTopLevelComma(body)) {
-      const startCode = charMatch[1].charCodeAt(0);
-      const endCode = charMatch[2].charCodeAt(0);
-      let step = charMatch[3] !== undefined ? Math.abs(parseInt(charMatch[3], 10)) || 1 : 1;
-      if (startCode > endCode) step = -step;
-      for (let c = startCode; step > 0 ? c <= endCode : c >= endCode; c += step) {
-        options.push(String.fromCharCode(c));
-      }
-    } else {
-      options = splitTopLevelComma(body);
-    }
-
-    const results = [];
-    for (const opt of options) {
-      for (const expandedOpt of expandBraces(opt)) {
-        for (const expandedRest of expandBraces(suffix)) {
-          results.push(prefix + expandedOpt + expandedRest);
-        }
-      }
-    }
-    return results;
-  }
-
-  function hasTopLevelComma(s) {
-    let d = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === '\\') { i++; continue; }
-      if (s[i] === '{') d++;
-      else if (s[i] === '}') d = Math.max(0, d - 1);
-      else if (s[i] === ',' && d === 0) return true;
-    }
-    return false;
-  }
-
-  function splitTopLevelComma(s) {
-    const parts = [];
-    let cur = '';
-    let d = 0;
-    for (let i = 0; i < s.length; i++) {
-      if (s[i] === '\\' && i + 1 < s.length) {
-        cur += s[i] + s[i + 1];
-        i++;
-        continue;
-      }
-      if (s[i] === '{') { d++; cur += s[i]; }
-      else if (s[i] === '}') { d = Math.max(0, d - 1); cur += s[i]; }
-      else if (s[i] === ',' && d === 0) {
-        parts.push(cur);
-        cur = '';
-      } else {
-        cur += s[i];
-      }
-    }
-    parts.push(cur);
-    return parts;
-  }
-
   /**
    * Pure-JS CSP-safe arithmetic evaluator for $(( ... ))
    */
@@ -1026,7 +915,6 @@
       const segments = [];
       let rawWord = '';
       let hasWildcard = false;
-      let hasBraces = false;
 
       while (i < len) {
         const c = commandLine[i];
@@ -1266,12 +1154,9 @@
           continue;
         }
 
-        // Wildcard and brace detection
+        // Wildcard detection
         if (c === '*' || c === '?' || c === '[') {
           hasWildcard = true;
-        }
-        if (c === '{' || c === '}') {
-          hasBraces = true;
         }
 
         // Normal character outside quotes
@@ -1284,8 +1169,7 @@
         type: 'WORD',
         segments,
         raw: rawWord,
-        hasWildcard,
-        hasBraces
+        hasWildcard
       });
     }
 
