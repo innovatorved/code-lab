@@ -79,6 +79,12 @@ async function main() {
         assert.equal(primaryBtn.querySelectorAll('button, [role="button"], [tabindex]').length, 0, 'Primary tab button must have no nested interactive controls');
         assert.ok((closeBtn.getAttribute('aria-label') || '').startsWith('Close '), 'Close button must have explicit aria-label');
         assert.equal(primaryBtn.getAttribute('aria-controls'), 'cl-editor-panel');
+        const expectedTabKey = wrap.getAttribute('data-cl-file') || wrap.getAttribute('data-cl-tab');
+        assert.equal(
+          primaryBtn.getAttribute('data-tab-file'),
+          expectedTabKey,
+          'Primary [role="tab"] button must carry data-tab-file matching its tab key'
+        );
       }
 
       const panel = host.querySelector('#cl-editor-panel');

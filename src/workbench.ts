@@ -6330,8 +6330,8 @@ int main() {
             tabIds.push(welcomeTabId);
             const isActive = effectiveActiveTab === '__welcome__';
             return `
-          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__welcome__" data-tab-file="__welcome__">
-            <button type="button" role="tab" id="${escapeHtml(welcomeTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" class="codelab-tab__btn">
+          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__welcome__">
+            <button type="button" role="tab" id="${escapeHtml(welcomeTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="__welcome__" class="codelab-tab__btn">
               <span class="codelab-tab__ext codelab-tab__ext--md" aria-hidden="true">${CL_ICONS.code}</span>
               <span class="codelab-tab__label">Welcome</span>
             </button>
@@ -6350,8 +6350,8 @@ int main() {
         const tabId = `${tabIdPrefix}-editor-tab-${idx}`;
         tabIds.push(tabId);
         return `
-          <div role="presentation"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}" data-tab-file="${escapeHtml(f)}">
-            <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" class="codelab-tab__btn">
+          <div role="presentation"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}">
+            <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="${escapeHtml(f)}" class="codelab-tab__btn">
               <span class="codelab-tab__ext codelab-tab__ext--${ext}" aria-hidden="true">${tabIconHtml}</span>
               <span class="codelab-tab__label">${escapeHtml(f)}</span>
               ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
@@ -6365,8 +6365,8 @@ int main() {
             tabIds.push(settingsTabId);
             const isActive = effectiveActiveTab === '__settings__';
             return `
-          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__settings__" data-tab-file="__settings__">
-            <button type="button" role="tab" id="${escapeHtml(settingsTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" class="codelab-tab__btn">
+          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__settings__">
+            <button type="button" role="tab" id="${escapeHtml(settingsTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="__settings__" class="codelab-tab__btn">
               <span class="codelab-tab__ext codelab-tab__ext--json" aria-hidden="true">${CL_ICONS.settings}</span>
               <span class="codelab-tab__label">Settings</span>
             </button>
