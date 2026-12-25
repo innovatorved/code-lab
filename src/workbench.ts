@@ -2928,16 +2928,10 @@ int main() {
       this._syncGitHeadState(gs, rawHead);
       if (gs.staged && typeof gs.staged.clear === 'function') gs.staged.clear();
       if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
-      if (Array.isArray(savedGit.stagedEntries) && gs.staged) {
-        if (gs.staged instanceof Map) {
-          for (const entry of savedGit.stagedEntries) {
-            if (Array.isArray(entry) && entry.length >= 2) {
-              gs.staged.set(entry[0], entry[1]);
-            }
-          }
-        } else if (typeof gs.staged.add === 'function') {
-          for (const entry of savedGit.stagedEntries) {
-            if (Array.isArray(entry) && entry[0]) gs.staged.add(entry[0]);
+      if (Array.isArray(savedGit.stagedEntries) && gs.staged instanceof Map) {
+        for (const entry of savedGit.stagedEntries) {
+          if (Array.isArray(entry) && entry.length >= 2) {
+            gs.staged.set(entry[0], entry[1]);
           }
         }
       }
@@ -18961,17 +18955,11 @@ int main() {
       if (!gs) return false;
       const scmMod = root.CodeLabScm;
       const skipSave = Boolean(opts && opts.skipSave);
-      if (scmMod && typeof scmMod.stageFile === 'function' && (gs.stagedFiles instanceof Map || gs.staged instanceof Map || (this.shell && this.shell.gitState === gs))) {
-        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
+      const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
+      if (scmMod && typeof scmMod.stageFile === 'function') {
         scmMod.stageFile(gs, relPath, currentContent);
-        if (!skipSave) this._saveState();
-        return true;
-      }
-      if (gs.staged instanceof Set) {
-        gs.staged.add(relPath);
-      } else if (scmMod && typeof scmMod.stageFile === 'function') {
-        const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
-        scmMod.stageFile(gs, relPath, currentContent);
+      } else if (gs.staged instanceof Map) {
+        gs.staged.set(relPath, currentContent);
       }
       if (!skipSave) this._saveState();
       return true;

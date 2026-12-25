@@ -2223,71 +2223,49 @@
     return {};
   }
 
-  function attachShellStagedMapShim(map, vfsRef, getRepoRoot, getGitState) {
-    if (!(map instanceof Map)) return map;
-    if (!map._hasShellStagedShim) {
-      Object.defineProperty(map, '_hasShellStagedShim', {
-        value: true,
-        enumerable: false,
-        configurable: true,
-        writable: true
-      });
-      Object.defineProperty(map, 'add', {
-        value(rawPath) {
-          const gs = typeof getGitState === 'function' ? getGitState() : null;
-          const root =
-            typeof getRepoRoot === 'function'
-              ? getRepoRoot()
-              : ((gs && gs.repoRoot) || '/workspace');
-          const rel = normalizeGitRelPath(rawPath, root);
-          if (!rel) return map;
-          let content = null;
-          if (vfsRef && typeof vfsRef.existsSync === 'function') {
-            const abs = PosixPath.join(root, rel);
-            if (vfsRef.existsSync(abs)) {
-              if (typeof vfsRef.statSync === 'function') {
-                try {
-                  if (vfsRef.statSync(abs).isDirectory()) return map;
-                } catch (err) {
-                  _shellLogger.debug('Failed statting staged path in VFS.', abs, err);
-                }
-              }
-              if (typeof vfsRef.readFileSync === 'function') {
-                try {
-                  content = String(vfsRef.readFileSync(abs, 'utf8'));
-                } catch (err) {
-                  _shellLogger.debug('Failed reading staged file from VFS.', abs, err);
-                  return map;
-                }
-              }
-            }
-          }
-          if (gs) {
-            applyShellStagedEntry(gs, map, rel, content);
-          } else {
-            map.set(rel, content);
-          }
-          return map;
-        },
-        enumerable: false,
-        configurable: true,
-        writable: true
-      });
-    }
-    return map;
+  function createShellVfsContentResolver(vfsRef, fallbackRoot) {
+    return (relPath, repoRoot) => {
+      const root = repoRoot || fallbackRoot || '/workspace';
+      if (!vfsRef || typeof vfsRef.existsSync !== 'function') return null;
+      const abs = PosixPath.join(root, relPath);
+      if (!vfsRef.existsSync(abs)) return null;
+      if (typeof vfsRef.statSync === 'function') {
+        try {
+          if (vfsRef.statSync(abs).isDirectory()) return undefined;
+        } catch (err) {
+          _shellLogger.debug('Failed statting staged path in VFS.', abs, err);
+        }
+      }
+      if (typeof vfsRef.readFileSync === 'function') {
+        try {
+          return String(vfsRef.readFileSync(abs, 'utf8'));
+        } catch (err) {
+          _shellLogger.debug('Failed reading staged file from VFS.', abs, err);
+          return undefined;
+        }
+      }
+      return null;
+    };
   }
 
   function ensureShellStagedMap(gitState, vfsRef, repoRoot) {
-    const getRoot = () => (gitState && gitState.repoRoot) || repoRoot || '/workspace';
-    const getGs = () => gitState;
+    const fallbackRoot = (gitState && gitState.repoRoot) || repoRoot || '/workspace';
+    const resolveContent = createShellVfsContentResolver(vfsRef, fallbackRoot);
+    const scmMod = getScmModule();
+    const attachShim = (map) =>
+      scmMod && typeof scmMod.attachSetCompatShim === 'function'
+        ? scmMod.attachSetCompatShim(map, gitState, resolveContent, true)
+        : map;
+
     if (gitState.staged instanceof Map) {
-      attachShellStagedMapShim(gitState.staged, vfsRef, getRoot, getGs);
-      pruneShellStagedMap(gitState, gitState.staged);
-      gitState.stagedFiles = gitState.staged;
-      return gitState.staged;
+      const shimmed = attachShim(gitState.staged);
+      pruneShellStagedMap(gitState, shimmed);
+      gitState.stagedFiles = shimmed;
+      return shimmed;
     }
-    const nextMap = attachShellStagedMapShim(new Map(), vfsRef, getRoot, getGs);
+    const nextMap = attachShim(new Map());
     if (gitState.staged && typeof gitState.staged[Symbol.iterator] === 'function') {
+      const activeRoot = (gitState && gitState.repoRoot) || fallbackRoot;
       for (const item of gitState.staged) {
         if (Array.isArray(item) && item.length >= 2) {
           applyShellStagedEntry(
@@ -2297,7 +2275,11 @@
             item[1] === null ? null : String(item[1])
           );
         } else if (typeof item === 'string') {
-          nextMap.add(item);
+          const rel = normalizeGitRelPath(item, activeRoot);
+          if (!rel) continue;
+          const content = resolveContent(rel, activeRoot);
+          if (content === undefined) continue;
+          applyShellStagedEntry(gitState, nextMap, rel, content);
         }
       }
     }
@@ -2339,161 +2321,65 @@
           vfs.existsSync('/workspace/.git/HEAD'))
     );
 
-    let _initialized = Boolean(options.gitInitialized === true || hasDotGit);
-    let _repoRoot = cleanCwd;
+    const isInitialized = Boolean(options.gitInitialized === true || hasDotGit);
     const detectedBranch = hasDotGit ? parseGitHeadBranch(vfs, cleanCwd) : null;
     const initialBranch = detectedBranch || 'main';
+    const initialFiles = isInitialized ? snapshotWorktree(vfs, cleanCwd) : {};
+    const resolveContent = createShellVfsContentResolver(vfs, cleanCwd);
+    const checkInitialized = (root) => {
+      const targetRoot = root || cleanCwd;
+      return Boolean(
+        vfs &&
+          typeof vfs.existsSync === 'function' &&
+          (vfs.existsSync(PosixPath.join(targetRoot, '.git')) ||
+            vfs.existsSync(PosixPath.join(targetRoot, '.git/HEAD')))
+      );
+    };
 
-    let _headFiles = _initialized ? snapshotWorktree(vfs, cleanCwd) : {};
-    let _headCommit = _initialized
-      ? computeGitShortHash(JSON.stringify(_headFiles) + ':init')
+    const scmMod = getScmModule();
+    if (scmMod && typeof scmMod.createGitState === 'function') {
+      const gs = scmMod.createGitState(initialFiles, initialBranch, {
+        initialized: isInitialized,
+        repoRoot: cleanCwd,
+        resolveContent,
+        checkInitialized
+      });
+      gs.branches = new Set([initialBranch]);
+      return gs;
+    }
+
+    const headFiles = isInitialized ? initialFiles : {};
+    const headCommit = isInitialized
+      ? computeGitShortHash(JSON.stringify(headFiles) + ':init')
       : '';
     const initTs = Date.now();
-    let _commits = _initialized
+    const commits = isInitialized
       ? [
           {
-            hash: _headCommit,
+            hash: headCommit,
             author: 'CodeLab Developer <dev@codelab.internal>',
             date: new Date(initTs).toUTCString(),
             timestamp: initTs,
             message: 'Initial commit',
-            files: Object.assign({}, _headFiles)
+            files: Object.assign({}, headFiles)
           }
         ]
       : [];
-
-    const gs = {
+    const stagedMap = new Map();
+    return {
+      initialized: isInitialized,
+      repoRoot: cleanCwd,
       branch: initialBranch,
       branches: new Set([initialBranch]),
+      headCommit,
+      headFiles,
+      headSnapshot: headFiles,
+      staged: stagedMap,
+      stagedFiles: stagedMap,
+      commits,
       remoteUrl: null,
       remotes: {}
     };
-
-    let _stagedMap = attachShellStagedMapShim(new Map(), vfs, () => _repoRoot, () => gs);
-
-    Object.defineProperties(gs, {
-      initialized: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          if (_initialized) return true;
-          const root = _repoRoot || cleanCwd;
-          if (
-            vfs &&
-            typeof vfs.existsSync === 'function' &&
-            (vfs.existsSync(PosixPath.join(root, '.git')) ||
-              vfs.existsSync(PosixPath.join(root, '.git/HEAD')))
-          ) {
-            _initialized = true;
-            return true;
-          }
-          return false;
-        },
-        set(v) {
-          _initialized = Boolean(v);
-        }
-      },
-      repoRoot: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _repoRoot;
-        },
-        set(v) {
-          _repoRoot = PosixPath.normalize(String(v || cleanCwd));
-        }
-      },
-      headCommit: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _headCommit;
-        },
-        set(v) {
-          _headCommit = String(v || '');
-        }
-      },
-      headSnapshot: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _headFiles;
-        },
-        set(v) {
-          _headFiles = v && typeof v === 'object' ? v : {};
-        }
-      },
-      headFiles: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _headFiles;
-        },
-        set(v) {
-          _headFiles = v && typeof v === 'object' ? v : {};
-        }
-      },
-      staged: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _stagedMap;
-        },
-        set(v) {
-          if (v instanceof Map) {
-            _stagedMap = attachShellStagedMapShim(v, vfs, () => _repoRoot, () => gs);
-            pruneShellStagedMap(gs, _stagedMap);
-          } else {
-            const converted = attachShellStagedMapShim(new Map(), vfs, () => _repoRoot, () => gs);
-            if (v && typeof v[Symbol.iterator] === 'function') {
-              for (const item of v) {
-                if (typeof item === 'string') {
-                  converted.add(item);
-                } else if (Array.isArray(item) && item.length >= 2) {
-                  applyShellStagedEntry(
-                    gs,
-                    converted,
-                    item[0],
-                    item[1] === null ? null : String(item[1])
-                  );
-                }
-              }
-            }
-            _stagedMap = converted;
-          }
-        }
-      },
-      stagedFiles: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _stagedMap;
-        },
-        set(v) {
-          if (v instanceof Map) {
-            _stagedMap = attachShellStagedMapShim(v, vfs, () => _repoRoot, () => gs);
-            pruneShellStagedMap(gs, _stagedMap);
-          }
-        }
-      },
-      commits: {
-        enumerable: true,
-        configurable: true,
-        get() {
-          return _commits;
-        },
-        set(v) {
-          _commits = Array.isArray(v) ? v : [];
-          if (_commits.length > 0 && _commits[0] && _commits[0].hash) {
-            _headCommit = String(_commits[0].hash);
-          } else if (_commits.length === 0) {
-            _headCommit = '';
-          }
-        }
-      }
-    });
-
-    return gs;
   }
 
   const BINARY_OR_HEAVY_EXT_RE = /\.(png|jpg|jpeg|gif|webp|ico|bmp|tiff|woff|woff2|ttf|eot|otf|mp3|mp4|wav|ogg|webm|avi|mov|pdf|zip|tar|gz|tgz|bz2|7z|rar|exe|dll|so|dylib|wasm|pyc|pyo|class|jar|war|ear|bin|dat|iso|dmg|pkg|deb|rpm|o|a|lib|DS_Store)$/i;
