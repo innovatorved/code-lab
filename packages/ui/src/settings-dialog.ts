@@ -640,7 +640,7 @@ export class SettingsDialogController implements IDisposable {
     const bodyModeClass = mode === 'dialog' ? 'cl-settings-body--dialog' : 'cl-settings-body--inline';
     const closeBtnHtml =
       mode === 'dialog'
-        ? `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="close" aria-label="Close Settings">✕</button>`
+        ? `<button type="button" class="codelab-btn codelab-btn--icon codelab-modal__close cl-ui-btn" data-settings-action="close" aria-label="Close" title="Close (Esc)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="12" y1="4" x2="4" y2="12"/><line x1="4" y1="4" x2="12" y2="12"/></svg></button>`
         : '';
 
     return (
@@ -884,6 +884,9 @@ export class SettingsDialogController implements IDisposable {
             this.validationErrors.delete(k);
           }
         }
+        if (mode === 'dialog' && this.dialogEl && (!evt || evt.affectsConfiguration('workbench.colorTheme'))) {
+          this.syncTheme();
+        }
         if (mode === 'dialog' && this.isOpen && this.dialogEl) {
           this.renderItems(this.dialogEl, 'dialog');
         } else if (mode === 'inline' && this.isInlineMounted && this.inlineRootEl) {
@@ -891,6 +894,49 @@ export class SettingsDialogController implements IDisposable {
         }
       })
     );
+  }
+
+  private resolveTheme(explicitTheme?: string): 'light' | 'dark' | 'high-contrast' {
+    if (explicitTheme === 'light' || explicitTheme === 'dark' || explicitTheme === 'high-contrast') {
+      return explicitTheme;
+    }
+    const cfgTheme = this.config.get<string>('workbench.colorTheme');
+    if (cfgTheme === 'light' || cfgTheme === 'dark' || cfgTheme === 'high-contrast') {
+      return cfgTheme;
+    }
+    const host = this.hostRoot;
+    if (host) {
+      const themedHost =
+        typeof host.closest === 'function' ? host.closest('[data-cl-theme], [data-theme]') : null;
+      const hostAttr =
+        host.getAttribute?.('data-cl-theme') ??
+        host.getAttribute?.('data-theme') ??
+        themedHost?.getAttribute?.('data-cl-theme') ??
+        themedHost?.getAttribute?.('data-theme');
+      if (hostAttr === 'light' || hostAttr === 'dark' || hostAttr === 'high-contrast') {
+        return hostAttr;
+      }
+      const docEl = host.ownerDocument?.documentElement;
+      const docTheme = docEl?.getAttribute?.('data-cl-theme') ?? docEl?.getAttribute?.('data-theme');
+      if (docTheme === 'light' || docTheme === 'dark' || docTheme === 'high-contrast') {
+        return docTheme;
+      }
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+      const docTheme =
+        document.documentElement.getAttribute('data-cl-theme') ??
+        document.documentElement.getAttribute('data-theme');
+      if (docTheme === 'light' || docTheme === 'dark' || docTheme === 'high-contrast') {
+        return docTheme;
+      }
+    }
+    return 'dark';
+  }
+
+  public syncTheme(theme?: string): void {
+    if (!this.dialogEl) return;
+    const resolved = this.resolveTheme(theme);
+    this.dialogEl.setAttribute('data-cl-theme', resolved);
   }
 
   private mountDialog(hostRoot: HTMLElement): void {
@@ -901,6 +947,7 @@ export class SettingsDialogController implements IDisposable {
     const dialog = doc.createElement('dialog');
     dialog.className = 'codelab-dialog cl-settings-dialog';
     dialog.setAttribute('closedby', 'any');
+    dialog.setAttribute('data-cl-theme', this.resolveTheme());
     dialog.setAttribute('aria-labelledby', 'cl-settings-dialog-title');
     dialog.innerHTML = this.buildSurfaceInnerHtml('dialog');
 
@@ -954,6 +1001,7 @@ export class SettingsDialogController implements IDisposable {
       this.mountDialog(fallbackHost);
     }
     if (!this.dialogEl) return;
+    this.syncTheme();
     this.renderScopes(this.dialogEl);
     this.renderCategories(this.dialogEl);
     this.renderItems(this.dialogEl, 'dialog');
