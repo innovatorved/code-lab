@@ -1953,4 +1953,95 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('menubar edit:undo and edit:redo dispatch directly for SQL editor and fallback editor without execCommand', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // Spy on document.execCommand to ensure neither undo nor redo ever calls it
+    await page.evaluate(() => {
+      const calls: string[] = [];
+      (window as any).__execCommandCalls = calls;
+      const orig = document.execCommand ? document.execCommand.bind(document) : null;
+      document.execCommand = ((cmd: string, ...args: unknown[]) => {
+        calls.push(String(cmd));
+        return orig ? orig(cmd, ...(args as [boolean?, string?])) : false;
+      }) as typeof document.execCommand;
+    });
+
+    // 1. Open a SQL file in the workbench (uses lightweight inline SQL editor)
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.setFile('query.sql', 'select id from orders;', { open: true });
+      ide.setFile('other.sql', 'SELECT 42 AS answer;', { open: false });
+    });
+
+    const sqlTa = page.locator('#cl-sql-editor-host .cl-sql-textarea');
+    await expect(sqlTa).toBeVisible();
+    await expect(sqlTa).toHaveValue('select id from orders;');
+
+    // Programmatic format edit via Shift+Alt+F, then undo/redo via menubar
+    await sqlTa.focus();
+    await page.keyboard.press('Shift+Alt+F');
+    const formattedVal = await sqlTa.inputValue();
+    expect(formattedVal).toMatch(/^SELECT\s+id\nFROM orders;/);
+
+    await openAppMenu(page);
+    await page.click('#cl-menubar [data-cl-menu="edit"]');
+    await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+    await expect(sqlTa).toHaveValue('select id from orders;');
+
+    await openAppMenu(page);
+    await page.click('#cl-menubar [data-cl-menu="edit"]');
+    await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:redo"]').click();
+    await expect(sqlTa).toHaveValue(formattedVal);
+
+    // Manual input edit + menubar undo/redo
+    await sqlTa.fill('SELECT id, total_cents FROM orders;');
+    await openAppMenu(page);
+    await page.click('#cl-menubar [data-cl-menu="edit"]');
+    await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+    await expect(sqlTa).toHaveValue(formattedVal);
+
+    // Switching SQL tabs resets SQL undo baseline cleanly
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide.openFile('other.sql');
+    });
+    await expect(sqlTa).toHaveValue('SELECT 42 AS answer;');
+    await openAppMenu(page);
+    await page.click('#cl-menubar [data-cl-menu="edit"]');
+    await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+    await expect(sqlTa).toHaveValue('SELECT 42 AS answer;');
+
+    // 2. Fallback editor menubar undo/redo + empty-stack no-op without execCommand
+    const usingFallback = await page.evaluate(() => !(window as any).__codelabTest.ide.editor);
+    if (usingFallback) {
+      await page.evaluate(() => {
+        (window as any).__codelabTest.ide.setFile('plain.txt', 'alpha\n', { open: true });
+      });
+      const fb = page.locator('#cl-fallback-editor');
+      await expect(fb).toBeVisible();
+
+      // Empty stack no-op
+      await openAppMenu(page);
+      await page.click('#cl-menubar [data-cl-menu="edit"]');
+      await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+      await expect(fb).toHaveValue('alpha\n');
+
+      await fb.fill('beta\n');
+      await openAppMenu(page);
+      await page.click('#cl-menubar [data-cl-menu="edit"]');
+      await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+      await expect(fb).toHaveValue('alpha\n');
+
+      await openAppMenu(page);
+      await page.click('#cl-menubar [data-cl-menu="edit"]');
+      await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:redo"]').click();
+      await expect(fb).toHaveValue('beta\n');
+    }
+
+    const execCalls: string[] = await page.evaluate(() => (window as any).__execCommandCalls);
+    expect(execCalls.filter((c) => c === 'undo' || c === 'redo')).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });
