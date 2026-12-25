@@ -57,20 +57,26 @@ test('the bundler reads the TypeScript sources', () => {
   const bundle = read('tools/bundle.js');
   for (const engine of ENGINES) {
     assert.ok(
-      bundle.includes(`SRC_DIR, '${engine}.ts'`),
+      bundle.includes(`SRC_DIR, '${engine}.ts'`) || bundle.includes(`'src/${engine}.ts'`),
       `tools/bundle.js must read src/${engine}.ts`
     );
     assert.ok(
-      !bundle.includes(`SRC_DIR, '${engine}.js'`),
+      !bundle.includes(`SRC_DIR, '${engine}.js'`) && !bundle.includes(`'src/${engine}.js'`),
       `tools/bundle.js still reads src/${engine}.js`
     );
   }
 });
 
-test('TypeScript-only export footers are stripped before bundling', () => {
+test('legacy TypeScript-only export footers are removed and no ES exports leak into browser bundles', () => {
   const bundle = read('tools/bundle.js');
-  assert.ok(bundle.includes('TS_MODULE_SURFACE'), 'missing export-footer marker');
-  assert.ok(bundle.includes('stripTypeScriptModuleSurface'), 'missing footer stripper');
+  assert.ok(!bundle.includes('TS_MODULE_SURFACE'), 'legacy TS_MODULE_SURFACE marker must be removed from tools/bundle.js');
+  assert.ok(!bundle.includes('stripTypeScriptModuleSurface'), 'legacy stripTypeScriptModuleSurface helper must be removed from tools/bundle.js');
+  assert.ok(!bundle.includes('minifyClassicScript'), 'legacy minifyClassicScript helper must be removed from tools/bundle.js');
+
+  for (const engine of ENGINES) {
+    const src = read(`src/${engine}.ts`);
+    assert.ok(!src.includes('TypeScript module surface'), `src/${engine}.ts must not contain a legacy TS_MODULE_SURFACE footer`);
+  }
 
   const built = read('dist/code-lab.js');
   assert.ok(!built.includes('TypeScript module surface'), 'footer leaked into the browser bundle');

@@ -1,11 +1,23 @@
-// @ts-nocheck
 /* ═══════════════════════════════════════════════════════════════════════════
    @innovatorved/code-lab — Interactive Monaco IDE Workbench & Guided Lab UI
    Supports <code-lab> Custom Element + window.CodeLab.mount() API
    ═══════════════════════════════════════════════════════════════════════════ */
 
-(function (root) {
-  'use strict';
+declare const CodeLabLogger: any;
+declare const CodeLabHtml: any;
+declare const CodeLabCsp: any;
+declare const CodeLabZip: any;
+declare const CodeLabStorage: any;
+declare const CodeLabSearch: any;
+declare const CodeLabDiagnostics: any;
+declare const CodeLabScm: any;
+declare const CodeLabModular: any;
+declare const CodeLabSql: any;
+declare const CodeLabWorkbenchComponents: any;
+declare const __CODELAB_VERSION__: string | undefined;
+
+const root: any = typeof window !== 'undefined' ? window : globalThis;
+const _dynRequire = (spec: string): any => (typeof require === 'function' ? require(spec) : null);
 
   const _sharedLoggerMod = (typeof CodeLabLogger !== 'undefined' && CodeLabLogger) ||
     (root && root.CodeLabLogger) ||
@@ -26,13 +38,13 @@
     if (_cachedModularModule) return _cachedModularModule;
     if (typeof require === 'function') {
       try {
-        _cachedModularModule = require('./modular-kernel');
+        _cachedModularModule = _dynRequire('./modular-kernel');
         return _cachedModularModule;
       } catch (err) {
         void err;
       }
       try {
-        _cachedModularModule = require('./modular-kernel.js');
+        _cachedModularModule = _dynRequire('./modular-kernel.js');
         return _cachedModularModule;
       } catch (err) {
         void err;
@@ -491,7 +503,7 @@
     return html;
   }
 
-  function renderSimpleMarkdown(md, options = {}) {
+  function renderSimpleMarkdown(md, options: any = {}) {
     // Phase 0: Normalization & Array Joining
     if (md === null || md === undefined) return '';
     let text = Array.isArray(md)
@@ -982,7 +994,7 @@ int main() {
   }
 
   const { LOG_PREFIX, CodeLabError, isCodeLabError } = _sharedLoggerMod;
-  const createLogger = (options = {}) => _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
+  const createLogger = (options: any = {}) => _sharedLoggerMod.createLogger({ module: 'workbench', ...options });
 
   const DEFAULT_LOGGER = createLogger();
 
@@ -1012,9 +1024,9 @@ int main() {
       if (typeof onError === 'function') {
         onError(err);
       }
-      if (!safeStorageSet._warnedKeys) safeStorageSet._warnedKeys = new Set();
-      if (!safeStorageSet._warnedKeys.has(key)) {
-        safeStorageSet._warnedKeys.add(key);
+      if (!(safeStorageSet as any)._warnedKeys) (safeStorageSet as any)._warnedKeys = new Set();
+      if (!(safeStorageSet as any)._warnedKeys.has(key)) {
+        (safeStorageSet as any)._warnedKeys.add(key);
         logger.warn(
           `localStorage.setItem("${key}") failed; keeping state in memory for this session.`,
           err && err.message ? err.message : err
@@ -1027,7 +1039,9 @@ int main() {
 
   // ── CodeLabWorkbench Instance Class ──────────────────────────────────────
   class CodeLabWorkbench {
-    constructor(container, options = {}) {
+    [key: string]: any;
+    static [key: string]: any;
+    constructor(container, options: any = {}) {
       this.container = typeof container === 'string' ? document.querySelector(container) : container;
       if (!this.container) {
         throw new Error('CodeLabWorkbench requires a valid DOM container element.');
@@ -1945,7 +1959,7 @@ int main() {
         ? this.portTable.dispatchRequest.bind(this.portTable)
         : null;
       if (origDispatch) {
-        this.portTable.dispatchRequest = async (url, init = {}) => {
+        this.portTable.dispatchRequest = async (url, init: any = {}) => {
           if (this._inHttpClientDispatch) {
             return origDispatch(url, init);
           }
@@ -2396,7 +2410,7 @@ int main() {
       return out;
     }
 
-    _syncFilesToShellVfs(opts = {}) {
+    _syncFilesToShellVfs(opts: any = {}) {
       if (opts && opts.pruneExtraneous) {
         this._pruneWorkspaceVfs(Boolean(opts.keepGitDir));
       }
@@ -2461,7 +2475,7 @@ int main() {
         for (const key of new Set([name, shortName, fullName])) {
           const handlers = this._eventListeners.get(key);
           if (handlers) {
-            for (const fn of Array.from(handlers)) {
+            for (const fn of Array.from(handlers) as any[]) {
               try { fn(detail); } catch (err) { this.logger.error(`Listener for "${key}" threw.`, err); }
             }
           }
@@ -2779,7 +2793,7 @@ int main() {
       return root.CodeLabStorage || root.CodeLabWorkspaceStorage || null;
     }
 
-    _registerWorkspaceMetaInStorage(metaOverrides = {}) {
+    _registerWorkspaceMetaInStorage(metaOverrides: any = {}) {
       if (!this.persistState) return null;
       const wsMod = this._getWorkspaceStorageMod();
       if (!wsMod || typeof wsMod.upsertWorkspaceMeta !== 'function') return null;
@@ -2832,7 +2846,7 @@ int main() {
       }
       const branchHeads = {};
       if (gs.branchHeads && typeof gs.branchHeads === 'object') {
-        for (const [bName, bInfo] of Object.entries(gs.branchHeads)) {
+        for (const [bName, bInfo] of Object.entries(gs.branchHeads) as [string, any][]) {
           if (bInfo && typeof bInfo === 'object') {
             branchHeads[bName] = {
               headCommit: String(bInfo.headCommit || ''),
@@ -2856,7 +2870,7 @@ int main() {
       };
     }
 
-    _syncGitHeadState(gs, nextSnapshot) {
+    _syncGitHeadState(gs, nextSnapshot?) {
       if (!gs || typeof gs !== 'object') return {};
       const scmMod = root.CodeLabScm;
       if (scmMod && typeof scmMod.syncGitHead === 'function') {
@@ -2937,7 +2951,7 @@ int main() {
       if (!this.persistState || (this.options && this.options.persistState === false)) {
         return {};
       }
-      let parsed = {};
+      let parsed: any = {};
       try {
         const raw = safeStorageGet(this._storageKey(), this.logger) || safeStorageGet('sd_codelab_' + this.labId, this.logger);
         parsed = raw ? JSON.parse(raw) : {};
@@ -2997,7 +3011,7 @@ int main() {
       return error;
     }
 
-    _buildSavedStateSnapshot(opts = {}) {
+    _buildSavedStateSnapshot(opts: any = {}) {
       const key = `${this.mode}:${this.lang}`;
       const autoSaveMode = this.configuration
         ? this.configuration.get('files.autoSave', 'afterDelay')
@@ -3089,7 +3103,7 @@ int main() {
       }
     }
 
-    _clearFileDirty(filename) {
+    _clearFileDirty(filename?) {
       if (!this._dirtyFiles || this._dirtyFiles.size === 0) return;
       let changed = false;
       if (filename === undefined || filename === null) {
@@ -3104,7 +3118,7 @@ int main() {
       }
     }
 
-    saveActiveFile(opts = {}) {
+    saveActiveFile(opts: any = {}) {
       const manual = !opts || opts.manual !== false;
       const saveAll = Boolean(opts && opts.all);
       const targetFile = (!saveAll && this.activeTab !== '__settings__' && this.activeFile) ? this.activeFile : null;
@@ -3189,7 +3203,7 @@ int main() {
       }
     }
 
-    _hydrateFromAsyncStorage(opts = {}) {
+    _hydrateFromAsyncStorage(opts: any = {}) {
       if (!this.persistState || (this.options && this.options.persistState === false)) {
         return Promise.resolve(false);
       }
@@ -3308,7 +3322,7 @@ int main() {
       }
     }
 
-    _saveState(opts = {}) {
+    _saveState(opts: any = {}) {
       try {
         if (this._saveDebounceTimer) {
           clearTimeout(this._saveDebounceTimer);
@@ -3332,8 +3346,8 @@ int main() {
         }
         this._emitEvent('save-state', { status: 'saving', state: 'saving', labId: this.labId });
         const serialized = JSON.stringify(state);
-        safeStorageSet._lastError = null;
-        const recordErr = (err) => { safeStorageSet._lastError = err; };
+        (safeStorageSet as any)._lastError = null;
+        const recordErr = (err) => { (safeStorageSet as any)._lastError = err; };
         const savedAt = (typeof state.updatedAt === 'number' && Number.isFinite(state.updatedAt))
           ? state.updatedAt
           : Date.now();
@@ -3435,7 +3449,7 @@ int main() {
           }
         }
         if (persisted.includes(false)) {
-          this._reportPersistenceFailure(safeStorageSet._lastError);
+          this._reportPersistenceFailure((safeStorageSet as any)._lastError);
         } else {
           if (shouldFlushFiles) {
             this._clearFileDirty();
@@ -4573,7 +4587,7 @@ int main() {
         this.configuration && this.configuration.get('workbench.statusBar.visible', true) === false
       );
       const pluginBottomPanelsHtml = (this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function')
-        ? Array.from(this.plugins.panels.values())
+        ? (Array.from(this.plugins.panels.values()) as any[])
             .filter(panel => panel && panel.id && panel.location !== 'sidebar')
             .map((panel) => `
               <button type="button" role="tab" tabindex="${this.drawerTab === panel.id ? '0' : '-1'}" aria-selected="${this.drawerTab === panel.id}" class="codelab-drawer__tab ${this.drawerTab === panel.id ? 'active' : ''}" data-cl-drawertab="${escapeHtml(panel.id)}" data-cl-plugin-tab="true">
@@ -4582,7 +4596,7 @@ int main() {
             `).join('')
         : '';
       const pluginSidebarBtnsHtml = (this.plugins && this.plugins.panels && typeof this.plugins.panels.values === 'function')
-        ? Array.from(this.plugins.panels.values())
+        ? (Array.from(this.plugins.panels.values()) as any[])
             .filter(panel => panel && panel.id && panel.location === 'sidebar')
             .map((panel) => {
               const viewId = `plugin:${panel.id}`;
@@ -5156,7 +5170,7 @@ int main() {
                 <span class="codelab-folder-switcher__name">workspace</span>
                 <span class="codelab-folder-switcher__path">/</span>
               </button>
-              ${folderOptions.map(f => {
+              ${(folderOptions as string[]).map(f => {
                 const fDepth = f.split('/').length;
                 const fName = f.split('/').pop();
                 return `
@@ -5312,7 +5326,7 @@ int main() {
       const progressPct = Math.round((this.completedSteps.size / Math.max(1, this.steps.length)) * 100);
 
       // Match step test results
-      const stepResultsMap = new Map(this.lastTestResults.map(r => [r.name, r]));
+      const stepResultsMap = new Map<any, any>(this.lastTestResults.map(r => [r.name, r]));
 
       contentEl.innerHTML = `
         <div class="codelab-step-header">
@@ -5549,7 +5563,7 @@ int main() {
           if (!this._isPathExcluded(running)) set.add(running);
         }
       }
-      return Array.from(set).sort((a, b) => a.localeCompare(b));
+      return (Array.from(set) as string[]).sort((a, b) => a.localeCompare(b));
     }
 
     _resolveFolderNode(rootNode, folderPath) {
@@ -5584,7 +5598,7 @@ int main() {
       let treeHtml = '';
 
       const renderNode = (node, depth) => {
-        const sortedFolders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+        const sortedFolders = (Array.from(node.folders.values()) as any[]).sort((a, b) => a.name.localeCompare(b.name));
         for (const fNode of sortedFolders) {
           const isCollapsed = this.collapsedFolders.has(fNode.fullPath);
           const indent = depth * 14 + 10;
@@ -5654,7 +5668,7 @@ int main() {
             }
           } catch (_e) { void _e; }
         }
-        const sortedFiles = Array.from(node.files.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+        const sortedFiles = (Array.from(node.files.entries()) as [string, string][]).sort((a, b) => a[0].localeCompare(b[0]));
         for (const [baseName, fullPath] of sortedFiles) {
           const isActive = fullPath === this.activeFile;
           const badge = fullPath.endsWith('.md') ? 'DOC' : fullPath.endsWith('.json') ? 'PKG' : /\.sql$/i.test(fullPath) ? 'SQL' : /(^|\/)test\./i.test(fullPath) ? 'TEST' : /(^|\/)(demo|main)\./i.test(fullPath) ? 'DEMO' : /\.(hpp|h)$/i.test(fullPath) ? 'HDR' : 'SRC';
@@ -6220,7 +6234,7 @@ int main() {
       return set;
     }
 
-    _hasPathConflict(candidatePath, opts = {}) {
+    _hasPathConflict(candidatePath, opts: any = {}) {
       const clean = this._normalizeWorkspaceRelPath(candidatePath);
       if (!clean) return 'invalid';
       const ignoreKind = opts && opts.ignoreKind === 'folder' ? 'folder' : 'file';
@@ -6257,7 +6271,7 @@ int main() {
           return 'has-descendants';
         }
       }
-      for (const fd of knownFolders) {
+      for (const fd of knownFolders as Set<string>) {
         if (fd.startsWith(descPrefix)) {
           return 'has-descendants';
         }
@@ -6294,7 +6308,7 @@ int main() {
       this._renderFileLists();
     }
 
-    moveFile(srcPath, dest, opts = {}) {
+    moveFile(srcPath, dest, opts: any = {}) {
       const cleanSrc = this._normalizeWorkspaceRelPath(srcPath);
       if (!cleanSrc || this.files[cleanSrc] === undefined) return false;
       const baseName = cleanSrc.split('/').pop();
@@ -6671,7 +6685,7 @@ int main() {
       });
     }
 
-    deleteFolder(folderPath, opts = {}) {
+    deleteFolder(folderPath, opts: any = {}) {
       const clean = this._normalizeWorkspaceRelPath(folderPath);
       if (!clean) return false;
       if (clean === '.git' || clean.startsWith('.git/')) return false;
@@ -6686,13 +6700,13 @@ int main() {
       }
       this._userEditSeq = (this._userEditSeq || 0) + 1;
 
-      for (const f of Array.from(this.folders)) {
+      for (const f of Array.from(this.folders) as string[]) {
         if (f === clean || f.startsWith(clean + '/')) {
           this.folders.delete(f);
         }
       }
 
-      for (const cf of Array.from(this.collapsedFolders)) {
+      for (const cf of Array.from(this.collapsedFolders) as string[]) {
         if (cf === clean || cf.startsWith(clean + '/')) {
           this.collapsedFolders.delete(cf);
         }
@@ -6876,7 +6890,7 @@ int main() {
       this._syncActiveFileToView();
     }
 
-    deleteFile(filename, opts = {}) {
+    deleteFile(filename, opts: any = {}) {
       const clean = this._normalizeWorkspaceRelPath(filename);
       if (!clean || this.files[clean] === undefined) return false;
       if (opts && opts.confirm === true && !opts.force) {
@@ -7870,7 +7884,7 @@ int main() {
 
     _handlePtyTabCompletion(input) {
       const currentInput = (input && input.value !== undefined) ? input.value : ((this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || ''));
-      const candidates = this._getCompletionCandidates(currentInput);
+      const candidates = this._getCompletionCandidates(currentInput) as string[];
       if (!candidates || candidates.length === 0) return;
 
       const lastSpaceIdx = currentInput.lastIndexOf(' ');
@@ -8831,7 +8845,7 @@ int main() {
           }
         }
 
-        const init = {
+        const init: any = {
           method,
           headers: reqHeaders
         };
@@ -8848,7 +8862,7 @@ int main() {
             this._inHttpClientDispatch = false;
           }
         } else {
-          const err = new Error(`connect ECONNREFUSED 127.0.0.1:${parsedPort}`);
+          const err: any = new Error(`connect ECONNREFUSED 127.0.0.1:${parsedPort}`);
           err.code = 'ECONNREFUSED';
           throw err;
         }
@@ -9205,7 +9219,7 @@ int main() {
       }
     }
 
-    switchDrawerTab(tab, opts = {}) {
+    switchDrawerTab(tab, opts: any = {}) {
       if (!tab) return;
       if (!opts || !opts.fromConfig) {
         this._userSwitchedDrawerTab = true;
@@ -9254,7 +9268,7 @@ int main() {
       }
     }
 
-    setPanelVisible(visible, opts = {}) {
+    setPanelVisible(visible, opts: any = {}) {
       const next = Boolean(visible);
       if (!next && this.panelHeight >= 100) {
         this._savedPanelHeight = this.panelHeight;
@@ -9538,7 +9552,7 @@ int main() {
 
     async _dispatchPreviewRequest({ port, url, method = 'GET', headers = {}, body = null }) {
       const targetUrl = url || `http://127.0.0.1:${port}/`;
-      const init = { method, headers: headers || {} };
+      const init: any = { method, headers: headers || {} };
       if (body !== null && body !== undefined && !['GET', 'HEAD'].includes(String(method).toUpperCase())) {
         init.body = body;
       }
@@ -10291,7 +10305,7 @@ int main() {
         });
     }
 
-    _syncVfsSnapshot(fsSnapshot, syncDeletionsFromShell = false, opts = {}) {
+    _syncVfsSnapshot(fsSnapshot, syncDeletionsFromShell = false, opts: any = {}) {
       let changed = false;
       const hiddenVfsSegRe = /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/;
       const suppressAuto = Boolean(opts && opts.suppressAutoOpenTabs);
@@ -11233,7 +11247,7 @@ int main() {
     _syncAllModels() {
       if (!this.monaco) return;
       const activeSet = new Set(Object.keys(this.files || {}));
-      for (const [filename, model] of Array.from(this.models.entries())) {
+      for (const [filename, model] of Array.from(this.models.entries()) as [string, any][]) {
         if (!activeSet.has(filename)) {
           if (model && typeof model.dispose === 'function') {
             try { model.dispose(); } catch (err) { this.logger.debug('Stale model dispose skipped.', err); }
@@ -11763,7 +11777,7 @@ int main() {
         }
       }
       this._containerListeners = [];
-      const onContainer = (type, fn, opts) => {
+      const onContainer = (type, fn, opts?) => {
         if (!this.container || typeof this.container.addEventListener !== 'function') return;
         this.container.addEventListener(type, fn, opts);
         this._containerListeners.push([type, fn, opts]);
@@ -12177,7 +12191,7 @@ int main() {
         // WAI-ARIA Menubar keyboard navigation
         if (hasClosest && target.closest('#cl-menubar')) {
           const menubar = this.container.querySelector('#cl-menubar');
-          const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
+          const triggers: any[] = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
           if (triggers.length > 0) {
             const curTrigger = target.closest('.codelab-menubar__trigger') || triggers[0];
             const idx = Math.max(0, triggers.indexOf(curTrigger));
@@ -12259,8 +12273,8 @@ int main() {
             return;
           }
           const menuScope = inSubmenu || (slot && slot.querySelector('.codelab-topbar-menu'));
-          const allItems = menuScope
-            ? Array.from(menuScope.querySelectorAll('.codelab-topbar-menu__item')).filter(el => {
+          const allItems: any[] = menuScope
+            ? (Array.from(menuScope.querySelectorAll('.codelab-topbar-menu__item')) as any[]).filter(el => {
                 if (el.disabled) return false;
                 if (!inSubmenu && el.closest('.codelab-topbar-submenu')) return false;
                 return true;
@@ -12309,7 +12323,7 @@ int main() {
             }
             const menubar = this.container.querySelector('#cl-menubar');
             if (menubar && menubar.getAttribute('aria-orientation') === 'vertical') return;
-            const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
+            const triggers: any[] = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
             const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
             if (triggers.length > 0) {
               const nextTrigger = triggers[(activeTriggerIdx + 1) % triggers.length];
@@ -12336,7 +12350,7 @@ int main() {
               this._closeTopbarMenu({ restoreFocus: true });
               return;
             }
-            const triggers = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
+            const triggers: any[] = menubar ? Array.from(menubar.querySelectorAll('.codelab-menubar__trigger')) : [];
             const activeTriggerIdx = triggers.findIndex(b => b.dataset.clMenu === this._activeTopMenu);
             if (triggers.length > 0) {
               const prevTrigger = triggers[(activeTriggerIdx - 1 + triggers.length) % triggers.length];
@@ -12393,14 +12407,14 @@ int main() {
               if (fname) this.closeTab(fname);
             }
             const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-            const afterTabs = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
+            const afterTabs: any[] = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
             const nextTab = afterTabs[Math.min(closedIdx, afterTabs.length - 1)];
             if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
             else this._restoreWorkbenchFocus(null);
             return;
           }
           const tabEl = target.closest('.codelab-tab');
-          const tabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
+          const tabs: any[] = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
           if (tabEl && tabs.length > 0) {
             const idx = Math.max(0, tabs.indexOf(tabEl));
             const activateTabAt = (nextIdx) => {
@@ -12413,7 +12427,7 @@ int main() {
                 this.openFile(nextEl.dataset.clFile);
               }
               const refreshedStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const refreshedTabs = refreshedStrip ? Array.from(refreshedStrip.querySelectorAll('.codelab-tab')) : [];
+              const refreshedTabs: any[] = refreshedStrip ? Array.from(refreshedStrip.querySelectorAll('.codelab-tab')) : [];
               const matchEl = refreshedTabs[nextIdx] || refreshedTabs[0];
               if (matchEl && typeof matchEl.focus === 'function') matchEl.focus();
             };
@@ -12445,7 +12459,7 @@ int main() {
                 this.closeTab(tabEl.dataset.clFile);
               }
               const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const afterTabs = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
+              const afterTabs: any[] = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
               const nextTab = afterTabs[Math.min(idx, afterTabs.length - 1)];
               if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
               else this._restoreWorkbenchFocus(null);
@@ -12462,8 +12476,8 @@ int main() {
         // WAI-ARIA Bottom Panel Tab Strip keyboard navigation (.codelab-drawer__tabs)
         if (hasClosest && target.closest('.codelab-drawer__tabs')) {
           const drawerStrip = target.closest('.codelab-drawer__tabs');
-          const visibleDrawerTabs = drawerStrip
-            ? Array.from(drawerStrip.querySelectorAll('[role="tab"][data-cl-drawertab]')).filter(btn => {
+          const visibleDrawerTabs: any[] = drawerStrip
+            ? (Array.from(drawerStrip.querySelectorAll('[role="tab"][data-cl-drawertab]')) as any[]).filter(btn => {
                 if (btn.hidden || btn.disabled) return false;
                 if (btn.style && btn.style.display === 'none') return false;
                 if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
@@ -12511,7 +12525,7 @@ int main() {
         // WAI-ARIA Guided Lab Tab Strip & Mode Switch keyboard navigation
         if (hasClosest && (target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch'))) {
           const strip = target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch');
-          const roleTabs = strip ? Array.from(strip.querySelectorAll('[role="tab"]')).filter(btn => !btn.hidden && !btn.disabled) : [];
+          const roleTabs: any[] = strip ? (Array.from(strip.querySelectorAll('[role="tab"]')) as any[]).filter(btn => !btn.hidden && !btn.disabled) : [];
           const curBtn = target.closest('[role="tab"]');
           if (curBtn && roleTabs.length > 0) {
             const idx = Math.max(0, roleTabs.indexOf(curBtn));
@@ -12523,7 +12537,7 @@ int main() {
               const liveStrip = strip.classList.contains('codelab-guide__tabs')
                 ? this.container.querySelector('.codelab-guide__tabs')
                 : this.container.querySelector('.codelab-mode-switch');
-              const liveTabs = liveStrip ? Array.from(liveStrip.querySelectorAll('[role="tab"]')).filter(b => !b.hidden && !b.disabled) : [];
+              const liveTabs: any[] = liveStrip ? (Array.from(liveStrip.querySelectorAll('[role="tab"]')) as any[]).filter(b => !b.hidden && !b.disabled) : [];
               const liveBtn = liveTabs[nextIdx] || nextBtn;
               if (liveBtn && typeof liveBtn.focus === 'function') liveBtn.focus();
             };
@@ -13469,7 +13483,7 @@ int main() {
               if (tpl && tpl.files && typeof tpl.files === 'object') {
                 this.closeWelcomeTab();
                 if (tpl.language) this.lang = tpl.language;
-                if (tpl.entry) this.entry = tpl.entry;
+                if (tpl.entry) (this as any).entry = tpl.entry;
                 if (tpl.title) this.title = tpl.title;
                 this.setFiles(tpl.files);
                 this._updateTopbarBrandTitle();
@@ -13918,7 +13932,7 @@ int main() {
       }
     }
 
-    closeContextMenu(opts = {}) {
+    closeContextMenu(opts: any = {}) {
       const slot = this.container ? this.container.querySelector('#cl-context-menu-slot') : null;
       const hadMenu = Boolean(slot && slot.innerHTML && slot.innerHTML.trim() !== '');
       const prior = this._contextMenuReturnFocusEl || null;
@@ -14347,7 +14361,7 @@ int main() {
           null;
         if (!DiffManagerCls && typeof require === 'function') {
           try {
-            const mod = require('./workbench/diff-editor');
+            const mod = _dynRequire('./workbench/diff-editor');
             DiffManagerCls = mod.CodeLabDiffEditorManager;
           } catch (err) {
             void err;
@@ -14357,7 +14371,7 @@ int main() {
           this._diffManager = new DiffManagerCls(this);
         }
       }
-      if (this._diffManager && typeof window !== 'undefined' && window.monaco && window.monaco.editor && typeof window.monaco.editor.createDiffEditor === 'function') {
+      if (this._diffManager && typeof window !== 'undefined' && (window as any).monaco && (window as any).monaco.editor && typeof (window as any).monaco.editor.createDiffEditor === 'function') {
         const ok = this._diffManager.openInlineDiff(file, compareTarget);
         if (ok) return;
       }
@@ -14477,7 +14491,7 @@ int main() {
       }
     }
 
-    _attachSplitterDrag(splitterEl, { resizeClass, onStart, onMove, onEnd }) {
+    _attachSplitterDrag(splitterEl, { resizeClass, onStart, onMove, onEnd }: { resizeClass?: any; onStart?: any; onMove?: any; onEnd?: any }) {
       if (!splitterEl || splitterEl._clSplitterBound) return;
       splitterEl._clSplitterBound = true;
 
@@ -15015,7 +15029,7 @@ int main() {
       return this.setMode(newMode);
     }
 
-    configure({ mode, lang, stepIndex, onClose } = {}) {
+    configure({ mode, lang, stepIndex, onClose }: any = {}) {
       if (typeof onClose === 'function') {
         this.onClose = onClose;
         const rightBar = this.container.querySelector('.codelab-editor-actions__run');
@@ -15088,7 +15102,7 @@ int main() {
      * Imports local OS files dropped into the Explorer into the workspace and VFS.
      */
     async importDroppedFiles(fileList, targetFolder = '') {
-      const items = fileList ? Array.from(fileList) : [];
+      const items: any[] = fileList ? Array.from(fileList) : [];
       if (items.length === 0) return [];
       const prefix = String(targetFolder || '').replace(/^\/+|\/+$/g, '');
       const reservedRe = /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/;
@@ -15220,7 +15234,7 @@ int main() {
       return false;
     }
 
-    resetLab(opts = {}) {
+    resetLab(opts: any = {}) {
       const force = Boolean(opts && opts.force);
       const isInteractiveBrowser = Boolean((opts && opts.ui) || this._isRealBrowserDom());
       if (!force && isInteractiveBrowser && this._hasModifiedOrCustomFiles()) {
@@ -15487,7 +15501,7 @@ int main() {
       return dlg;
     }
 
-    closeModal(opts = {}) {
+    closeModal(opts: any = {}) {
       this._lastBackdropPointerDownTarget = null;
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       const hadModal = Boolean(slot && slot.innerHTML && slot.innerHTML.trim() !== '');
@@ -16036,7 +16050,7 @@ int main() {
           null;
         if (!formatter && typeof require === 'function') {
           try {
-            const mod = require('./workbench/editor');
+            const mod = _dynRequire('./workbench/editor');
             formatter = mod.formatCppSource;
           } catch (err) {
             void err;
@@ -16047,11 +16061,11 @@ int main() {
         }
       } else if (file.endsWith('.py')) {
         let formatter = (root && root.CodeLabPython && root.CodeLabPython.formatPythonSource) ||
-          (typeof globalThis !== 'undefined' && globalThis.CodeLabPython && globalThis.CodeLabPython.formatPythonSource) ||
+          (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabPython && (globalThis as any).CodeLabPython.formatPythonSource) ||
           null;
         if (!formatter && typeof require === 'function') {
           try {
-            const mod = require('./extensions/python');
+            const mod = _dynRequire('./extensions/python');
             formatter = mod.formatPythonSource;
           } catch (err) {
             void err;
@@ -16069,7 +16083,7 @@ int main() {
         null;
       if (!compressor && typeof require === 'function') {
         try {
-          const mod = require('./workbench/share');
+          const mod = _dynRequire('./workbench/share');
           compressor = mod.compressWorkspaceSnapshot;
         } catch (err) {
           void err;
@@ -16118,7 +16132,7 @@ int main() {
         null;
       if (!decompressor && typeof require === 'function') {
         try {
-          const mod = require('./workbench/share');
+          const mod = _dynRequire('./workbench/share');
           decompressor = mod.decompressWorkspaceSnapshot;
         } catch (err) {
           void err;
@@ -17321,7 +17335,7 @@ int main() {
       return this._diagnosticsStore;
     }
 
-    _syncDotCodelabConfig({ isInitialMount = false } = {}) {
+    _syncDotCodelabConfig({ isInitialMount = false }: any = {}) {
       const mod = getModular();
       if (!mod || !this.configuration) return;
 
@@ -17620,7 +17634,7 @@ int main() {
       }
     }
 
-    _persistWorkspaceSettingsFromUi(nextWsRecord) {
+    _persistWorkspaceSettingsFromUi(nextWsRecord?) {
       if (this._syncingWorkspaceSettingsFile) return;
       this._syncingWorkspaceSettingsFile = true;
       try {
@@ -17727,7 +17741,7 @@ int main() {
       }
     }
 
-    openSettings(opts = {}) {
+    openSettings(opts: any = {}) {
       const mod = getModular();
       if (!mod || typeof mod.SettingsDialogController !== 'function' || !this.configuration) {
         return this.openWorkspaceSettingsJson();
@@ -18178,7 +18192,7 @@ int main() {
       return content;
     }
 
-    exportWorkspace(options = {}) {
+    exportWorkspace(options: any = {}) {
       const snapshot = {
         labId: this.labId,
         title: this.title,
@@ -18241,7 +18255,7 @@ int main() {
       return true;
     }
 
-    exportProjectZip(options = {}) {
+    exportProjectZip(options: any = {}) {
       const zipMod = root.CodeLabZip;
       if (!zipMod || typeof zipMod.createZip !== 'function') {
         throw new Error('CodeLabZip engine is not loaded');
@@ -18265,11 +18279,11 @@ int main() {
       return bytes;
     }
 
-    exportZip(options = {}) {
+    exportZip(options: any = {}) {
       return this.exportProjectZip(options);
     }
 
-    importProjectZip(zipBytes, options = {}) {
+    importProjectZip(zipBytes, options: any = {}) {
       const zipMod = root.CodeLabZip;
       if (!zipMod || typeof zipMod.extractZip !== 'function') {
         throw new Error('CodeLabZip engine is not loaded');
@@ -18281,7 +18295,7 @@ int main() {
       return true;
     }
 
-    importZip(zipBytes, options = {}) {
+    importZip(zipBytes, options: any = {}) {
       const zipMod = root.CodeLabZip;
       if (!zipMod || typeof zipMod.extractZip !== 'function') {
         throw new Error('CodeLabZip engine is not loaded');
@@ -18897,7 +18911,7 @@ int main() {
       }));
     }
 
-    openScmDiff(relPath, opts = {}) {
+    openScmDiff(relPath, opts: any = {}) {
       const cleanRel = String(relPath || '').trim().replace(/^\/+/, '');
       if (!cleanRel) return false;
       if (this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
@@ -19028,7 +19042,7 @@ int main() {
     }
 
     // ── Primary Side Bar, Activity Bar & Non-Modal View Controllers ─────────
-    setSidebarVisible(visible, opts = {}) {
+    setSidebarVisible(visible, opts: any = {}) {
       const next = Boolean(visible);
       this.sidebarVisible = next;
       const shellEl = this.container ? this.container.querySelector('.codelab') : null;
@@ -19070,7 +19084,7 @@ int main() {
       this.setSidebarVisible(!this.sidebarVisible);
     }
 
-    setSidebarView(viewId, opts = {}) {
+    setSidebarView(viewId, opts: any = {}) {
       const target = String(viewId || 'explorer');
       if (target === 'settings') {
         this.openSettings();
@@ -19418,7 +19432,7 @@ int main() {
       );
     }
 
-    openSearchView(opts = {}) {
+    openSearchView(opts: any = {}) {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (slot && slot.innerHTML) slot.innerHTML = '';
       if (!this._searchState) {
@@ -19768,7 +19782,7 @@ int main() {
       };
     }
 
-    _openTopbarMenu(menuId, opts = {}) {
+    _openTopbarMenu(menuId, opts: any = {}) {
       if (!this.container) return;
       const defs = this._getTopbarMenuDefinitions();
       const items = defs[menuId];
@@ -19795,7 +19809,7 @@ int main() {
       this._activeTopMenuOpenedAt = (typeof performance !== 'undefined' && typeof performance.now === 'function')
         ? performance.now()
         : Date.now();
-      const triggers = Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'));
+      const triggers: any[] = Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'));
       let activeTrigger = null;
       triggers.forEach(btn => {
         const isTarget = btn.dataset.clMenu === menuId;
@@ -19856,7 +19870,7 @@ int main() {
       return Boolean(menubar && menubar.classList.contains('is-open'));
     }
 
-    _setAppMenuOpen(open, opts = {}) {
+    _setAppMenuOpen(open, opts: any = {}) {
       if (!this.container) return;
       const menubar = this.container.querySelector('#cl-menubar.codelab-menubar--compact');
       const btn = this.container.querySelector('#cl-app-menu-btn');
@@ -19882,7 +19896,7 @@ int main() {
       }
     }
 
-    _closeTopbarMenu(opts = {}) {
+    _closeTopbarMenu(opts: any = {}) {
       const prevMenu = this._activeTopMenu;
       this._activeTopMenu = null;
       if (!this.container) return;
@@ -20117,7 +20131,7 @@ int main() {
       return Object.keys(this.files || {}).length > 0;
     }
 
-    _showWorkspaceConfirmModal(opts = {}) {
+    _showWorkspaceConfirmModal(opts: any = {}) {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) return Promise.resolve('isolated');
       const titleText = opts.title || 'Open New Workspace';
@@ -20322,7 +20336,7 @@ int main() {
       return this.labId;
     }
 
-    async openBlankWorkspace(opts = {}) {
+    async openBlankWorkspace(opts: any = {}) {
       const force = Boolean(opts && opts.force);
       const isInteractiveBrowser = Boolean((opts && opts.ui) || this._isRealBrowserDom());
       if (!force && isInteractiveBrowser && this._needsWorkspaceConfirm()) {
@@ -20347,7 +20361,7 @@ int main() {
       return this._createIsolatedBlankWorkspace(titleOverride);
     }
 
-    async switchWorkspace(targetLabId, opts = {}) {
+    async switchWorkspace(targetLabId, opts: any = {}) {
       const cleanId = String(targetLabId || '').trim();
       if (!cleanId) return false;
       if (cleanId === this.labId && !(opts && opts.forceReload)) return true;
@@ -20546,7 +20560,7 @@ int main() {
       return true;
     }
 
-    openCloneDialog(opts) {
+    openCloneDialog(opts?) {
       return this.showCloneRepoModal(opts);
     }
 
@@ -20829,7 +20843,7 @@ int main() {
       }));
     }
 
-    createTerminalSession(name) {
+    createTerminalSession(name?) {
       const sessions = this._ensureTerminalSessions();
       this._saveActiveTerminalSessionState();
       const nextNum = sessions.length + 1;
@@ -20956,7 +20970,7 @@ int main() {
       return { ...this.files };
     }
 
-    setFiles(filesMap, opts = {}) {
+    setFiles(filesMap, opts: any = {}) {
       if (!filesMap || typeof filesMap !== 'object') return;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       if (this._fallbackHistory) this._fallbackHistory.clear();
@@ -20989,7 +21003,7 @@ int main() {
       }
       this._savedSnapshot = { ...this.files };
       if (this._dirtyFiles) {
-        for (const df of Array.from(this._dirtyFiles)) {
+        for (const df of Array.from(this._dirtyFiles) as string[]) {
           if (this.files[df] === undefined) this._dirtyFiles.delete(df);
         }
       }
@@ -21042,7 +21056,7 @@ int main() {
       return this.files ? this.files[clean] : undefined;
     }
 
-    setFile(path, content, options = {}) {
+    setFile(path, content, options: any = {}) {
       const clean = String(path || '').trim().replace(/^\/+/, '');
       if (!clean) return;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
@@ -21068,7 +21082,7 @@ int main() {
       this._syncActiveFileToView();
     }
 
-    toggleMarkdownPreview(force) {
+    toggleMarkdownPreview(force?) {
       this._mdPreviewOpen = typeof force === 'boolean' ? force : !this._mdPreviewOpen;
       this._syncActiveFileToView();
       if (!this._mdPreviewOpen) {
@@ -21196,7 +21210,7 @@ int main() {
       return parsed;
     }
 
-    showCloneRepoModal(initialOpts = {}) {
+    showCloneRepoModal(initialOpts: any = {}) {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) return;
       if (initialOpts && initialOpts.returnFocusEl) {
@@ -21380,7 +21394,7 @@ int main() {
             this.showCloneRepoModal({ repo: repoVal, branch: branchVal, skipReturnFocusCapture: true, returnFocusEl: savedReturnFocus });
             return;
           }
-          resolution = choice;
+          resolution = String(choice);
           this.showCloneRepoModal({ repo: repoVal, branch: branchVal, skipReturnFocusCapture: true, returnFocusEl: savedReturnFocus });
           const nextSubmit = this._activeCloneModalExecute;
           if (typeof nextSubmit === 'function') {
@@ -21431,7 +21445,7 @@ int main() {
       }
     }
 
-    async cloneRepo(repoInput, options = {}) {
+    async cloneRepo(repoInput, options: any = {}) {
       if (!parseGitHubRepoUrl || !cloneGitHubRepository) {
         throw new Error('CodeLabShell GitHub clone engine is not loaded');
       }
@@ -21509,7 +21523,7 @@ int main() {
 
       let failedBlobs = 0;
       let blobAbortError = null;
-      const wrappedFetch = baseFetch ? async (url, init = {}) => {
+      const wrappedFetch = baseFetch ? async (url, init: any = {}) => {
         const urlStr = String(url || '');
         const isJsDelivrFallback = urlStr.includes('cdn.jsdelivr.net/gh/');
         try {
@@ -21772,7 +21786,7 @@ int main() {
       }
     }
 
-    use(plugin, pluginOptions = {}) {
+    use(plugin, pluginOptions: any = {}) {
       if (!plugin) return this;
       if (typeof plugin === 'function') {
         plugin(this, pluginOptions);
@@ -22017,6 +22031,7 @@ int main() {
   let CodeLabElementClass = null;
   if (typeof HTMLElement !== 'undefined') {
     CodeLabElementClass = class CodeLabElement extends HTMLElement {
+      [key: string]: any;
       static get observedAttributes() {
         return ['theme', 'mode', 'language', 'lang', 'title', 'repo'];
       }
@@ -22049,7 +22064,7 @@ int main() {
         }
 
         // Parse optional declarative <script type="application/json"> child config
-        let inlineConfig = {};
+        let inlineConfig: any = {};
         const jsonScript = this.querySelector('script[type="application/json"]');
         if (jsonScript && jsonScript.textContent) {
           try {
@@ -22216,7 +22231,7 @@ int main() {
   }
 
   // ── Public SDK API ───────────────────────────────────────────────────────
-  function mountCodeLab(container, options = {}) {
+  function mountCodeLab(container, options: any = {}) {
     const el = typeof container === 'string' ? document.querySelector(container) : container;
     if (!el) return null;
     if (el._codeLabInstance) {
@@ -22228,7 +22243,7 @@ int main() {
   }
 
   const CodeLabSDK = {
-    version: CODELAB_VERSION,
+    version: typeof __CODELAB_VERSION__ !== 'undefined' ? __CODELAB_VERSION__ : CODELAB_VERSION,
     Workbench: CodeLabWorkbench,
     CodeLabWorkbench,
     CodeLabElement: CodeLabElementClass,
@@ -22301,31 +22316,10 @@ int main() {
   CodeLabWorkbench.prototype.renderMarkdown = renderSimpleMarkdown;
   CodeLabWorkbench.prototype.renderSimpleMarkdown = renderSimpleMarkdown;
 
-  root.CodeLab = CodeLabSDK;
-  root.CodeLabWorkbench = CodeLabWorkbench;
-  if (CodeLabElementClass) {
-    root.CodeLabElement = CodeLabElementClass;
-  }
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = CodeLabSDK;
-  }
-})(typeof window !== 'undefined' ? window : globalThis);
-
-// ── TypeScript module surface (stripped from browser bundles) ──────────────
-const _hostWorkbench: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabWorkbench : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLabWorkbench : undefined)
-  || (typeof module !== 'undefined' && module.exports && (module.exports.CodeLabWorkbench || module.exports) ? (module.exports.CodeLabWorkbench || module.exports) : undefined);
-
-const _hostElement: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabElement : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLabElement : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports.CodeLabElement : undefined);
-
-const _hostSDK: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLab : undefined)
-  || (typeof window !== 'undefined' ? (window as any).CodeLab : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
-
-export const CodeLabWorkbench: any = _hostWorkbench;
-export const Workbench: any = _hostWorkbench;
-export const CodeLabElement: any = _hostElement;
-export const CodeLab: any = _hostSDK;
-export default _hostSDK;
+  export {
+    CodeLabWorkbench,
+    CodeLabWorkbench as Workbench,
+    CodeLabElementClass as CodeLabElement,
+    CodeLabSDK as CodeLab
+  };
+  export default CodeLabSDK;

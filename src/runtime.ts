@@ -1,7 +1,9 @@
-// @ts-nocheck
-'use strict';
-if (typeof globalThis !== 'undefined' && typeof globalThis.Bun === 'undefined') {
-  globalThis.Bun = { version: '1.1.20' };
+import { createLogger } from './logger';
+
+declare function importScripts(...urls: string[]): void;
+
+if (typeof globalThis !== 'undefined' && typeof (globalThis as any).Bun === 'undefined') {
+  (globalThis as any).Bun = { version: '1.1.20' };
 }
 /**
  * Virtual Node.js Web Worker Runtime & Multi-File JS/TS Execution Engine
@@ -161,11 +163,13 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class VirtualBuffer extends Uint8Array {
-    constructor(arg, byteOffset, length) {
+    [key: string]: any;
+    static [key: string]: any;
+    constructor(arg, byteOffset?, length?) {
       if (typeof arg === 'number') {
         super(arg);
       } else if (arg instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && arg instanceof SharedArrayBuffer)) {
-        super(arg, byteOffset, length);
+        super(arg as any, byteOffset, length);
       } else if (arg !== undefined) {
         super(arg);
       } else {
@@ -187,7 +191,7 @@ function __initVirtualRuntime(rootScope) {
       return ['utf8', 'utf-8', 'hex', 'base64', 'base64url', 'ascii', 'latin1', 'binary', 'ucs2', 'ucs-2', 'utf16le', 'utf-16le'].includes(encoding.toLowerCase());
     }
 
-    static from(value, encodingOrOffset, length) {
+    static from(value, encodingOrOffset?, length?) {
       if (typeof value === 'string') {
         const enc = (typeof encodingOrOffset === 'string' ? encodingOrOffset : 'utf8').toLowerCase();
         let bytes;
@@ -215,7 +219,7 @@ function __initVirtualRuntime(rootScope) {
         return buf;
       }
       if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer)) {
-        const view = new Uint8Array(value, encodingOrOffset || 0, length !== undefined ? length : value.byteLength - (encodingOrOffset || 0));
+        const view: any = new Uint8Array(value, encodingOrOffset || 0, length !== undefined ? length : value.byteLength - (encodingOrOffset || 0));
         Object.setPrototypeOf(view, VirtualBuffer.prototype);
         view._isVirtualBuffer = true;
         return view;
@@ -237,7 +241,7 @@ function __initVirtualRuntime(rootScope) {
       throw new TypeError('First argument must be a string, Buffer, ArrayBuffer, Array, or array-like object');
     }
 
-    static alloc(size, fill, encoding) {
+    static alloc(size, fill?, encoding?) {
       if (typeof size !== 'number' || size < 0 || !Number.isFinite(size)) {
         throw new RangeError('Invalid buffer size');
       }
@@ -256,7 +260,7 @@ function __initVirtualRuntime(rootScope) {
       return VirtualBuffer.alloc(size);
     }
 
-    static concat(list, totalLength) {
+    static concat(list, totalLength?) {
       if (!Array.isArray(list)) throw new TypeError('list argument must be an Array');
       if (list.length === 0) return VirtualBuffer.alloc(0);
       let len = totalLength;
@@ -691,12 +695,13 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Hash {
+    [key: string]: any;
     constructor(algorithm) {
       this.algorithm = algorithm;
       this.chunks = [];
       this.digested = false;
     }
-    update(data, inputEncoding) {
+    update(data, inputEncoding?) {
       if (this.digested) throw new Error('Digest already called');
       const buf = typeof data === 'string'
         ? VirtualBuffer.from(data, inputEncoding || 'utf8')
@@ -715,6 +720,7 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Hmac {
+    [key: string]: any;
     constructor(algorithm, key) {
       this.algorithm = algorithm;
       let keyBuf = typeof key === 'string' ? VirtualBuffer.from(key, 'utf8') : VirtualBuffer.from(key);
@@ -769,7 +775,7 @@ function __initVirtualRuntime(rootScope) {
       }
       return diff === 0;
     },
-    randomBytes(size, cb) {
+    randomBytes(size, cb?) {
       const buf = VirtualBuffer.alloc(size);
       if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
         crypto.getRandomValues(buf);
@@ -808,7 +814,7 @@ function __initVirtualRuntime(rootScope) {
     return t;
   })();
 
-  const VirtualZlib = {
+  const VirtualZlib: any = {
     crc32(data, value = 0) {
       const bytes = typeof data === 'string'
         ? utf8Encode(data)
@@ -895,7 +901,7 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   let _activeCwdGetter = () => '/workspace';
 
-  const VirtualPath = {
+  const VirtualPath: any = {
     sep: '/',
     delimiter: ':',
     normalize(p) {
@@ -964,7 +970,7 @@ function __initVirtualRuntime(rootScope) {
       if (idx === 0) return '/';
       return clean.slice(0, idx);
     },
-    basename(p, ext) {
+    basename(p, ext?) {
       if (typeof p !== 'string') throw new TypeError('Path must be a string');
       const clean = p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
       const idx = clean.lastIndexOf('/');
@@ -1053,7 +1059,7 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   // 5. VIRTUAL IN-MEMORY POSIX FILESYSTEM (node:fs)
   // =========================================================================
-  function createVirtualFs(initialFiles = {}, vfsOptions = {}) {
+  function createVirtualFs(initialFiles: any = {}, vfsOptions: any = {}) {
     const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
     const files = new Map();       // normalizedPath -> { data: Uint8Array, mtimeMs, ctimeMs, ino }
     const deletedInspectorCache = new Map(); // normalizedPath -> { data: Uint8Array, mtimeMs, deletedAtMs }
@@ -1080,7 +1086,7 @@ function __initVirtualRuntime(rootScope) {
 
     function normPath(p) {
       if (typeof p !== 'string' || !p) {
-        const err = new TypeError('path must be a non-empty string');
+        const err: any = new TypeError('path must be a non-empty string');
         err.code = 'ERR_INVALID_ARG_TYPE';
         throw err;
       }
@@ -1092,7 +1098,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     function fsError(code, syscall, p, msg) {
-      const err = new Error(`${code}: ${msg || code}, ${syscall} '${p}'`);
+      const err: any = new Error(`${code}: ${msg || code}, ${syscall} '${p}'`);
       err.code = code;
       err.syscall = syscall;
       err.path = p;
@@ -1145,7 +1151,7 @@ function __initVirtualRuntime(rootScope) {
         fullPath = normPath(`/workspace/${safeSub || 'file'}`);
       }
       ensureParentDirs(fullPath);
-      const bytes = typeof content === 'string' ? utf8Encode(content) : new Uint8Array(content);
+      const bytes = typeof content === 'string' ? utf8Encode(content) : new Uint8Array(content as any);
       files.set(fullPath, {
         data: bytes,
         mtimeMs: Date.now(),
@@ -1158,7 +1164,7 @@ function __initVirtualRuntime(rootScope) {
 
     let _activeStdin = '';
 
-    const fsShim = {
+    const fsShim: any = {
       _setActiveStdin(text) {
         _activeStdin = text !== undefined && text !== null ? String(text) : '';
       },
@@ -1335,7 +1341,7 @@ function __initVirtualRuntime(rootScope) {
         return fsShim.fsyncSync(fd);
       },
 
-      writeSync(fd, bufOrStr, offsetOrPosition, length, position) {
+      writeSync(fd, bufOrStr, offsetOrPosition, length, position?) {
         const entry = fdTable.get(fd);
         if (!entry || entry.isDirectory) throw fsError('EBADF', 'write', String(fd), 'bad file descriptor');
         let chunk;
@@ -1402,7 +1408,7 @@ function __initVirtualRuntime(rootScope) {
         return encoding ? buf.toString(encoding) : buf;
       },
 
-      writeFileSync(p, data, opts) {
+      writeFileSync(p, data, opts?) {
         const np = normPath(p);
         if (dirs.has(np)) throw fsError('EISDIR', 'open', p, 'illegal operation on a directory');
         const parent = VirtualPath.dirname(np);
@@ -1541,7 +1547,7 @@ function __initVirtualRuntime(rootScope) {
         files.delete(np);
       },
 
-      rmSync(p, opts = {}) {
+      rmSync(p, opts: any = {}) {
         const np = normPath(p);
         const recursive = Boolean(opts && opts.recursive);
         const force = Boolean(opts && opts.force);
@@ -1570,11 +1576,11 @@ function __initVirtualRuntime(rootScope) {
         if (!force) throw fsError('ENOENT', 'rm', p, 'no such file or directory');
       },
 
-      rmdirSync(p, opts = {}) {
+      rmdirSync(p, opts: any = {}) {
         return fsShim.rmSync(p, { ...opts, recursive: Boolean(opts && opts.recursive) });
       },
 
-      accessSync(p) {
+      accessSync(p, _mode?: any) {
         const np = normPath(p);
         if (!dirs.has(np) && !files.has(np)) {
           throw fsError('ENOENT', 'access', p, 'no such file or directory');
@@ -1602,7 +1608,7 @@ function __initVirtualRuntime(rootScope) {
         fsShim.writeFileSync(destNorm, srcInode.data.slice());
       },
 
-      createReadStream(p, opts = {}) {
+      createReadStream(p, opts: any = {}) {
         if (typeof opts === 'string') opts = { encoding: opts };
         const np = normPath(p);
         const start = typeof opts.start === 'number' ? opts.start : 0;
@@ -1637,7 +1643,7 @@ function __initVirtualRuntime(rootScope) {
         return stream;
       },
 
-      createWriteStream(p, opts = {}) {
+      createWriteStream(p, opts: any = {}) {
         if (typeof opts === 'string') opts = { encoding: opts };
         const np = normPath(p);
         const flags = (opts && opts.flags) || 'w';
@@ -1822,6 +1828,7 @@ function __initVirtualRuntime(rootScope) {
     };
 
     class VirtualFileHandle {
+      [key: string]: any;
       constructor(fd, path) {
         this.fd = fd;
         this.path = path;
@@ -1924,6 +1931,8 @@ function __initVirtualRuntime(rootScope) {
   // 5B. EVENT EMITTER (node:events), UTIL (node:util), URL, QUERYSTRING, STREAM
   // =========================================================================
   class EventEmitter {
+    [key: string]: any;
+    static [key: string]: any;
     constructor() {
       this._events = new Map();
       this._maxListeners = EventEmitter.defaultMaxListeners;
@@ -2050,7 +2059,7 @@ function __initVirtualRuntime(rootScope) {
   const MiniEventEmitter = EventEmitter;
 
   // --- node:querystring ---
-  const VirtualQuerystring = {
+  const VirtualQuerystring: any = {
     escape(str) {
       return encodeURIComponent(String(str));
     },
@@ -2218,7 +2227,9 @@ function __initVirtualRuntime(rootScope) {
 
   // --- node:stream ---
   class Stream extends EventEmitter {
-    pipe(dest, options = {}) {
+    [key: string]: any;
+    static [key: string]: any;
+    pipe(dest, options: any = {}) {
       const onData = (chunk) => {
         if (!dest.destroyed && !dest.writableFinished) dest.write(chunk);
       };
@@ -2237,7 +2248,8 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Readable extends Stream {
-    constructor(opts = {}) {
+    [key: string]: any;
+    constructor(opts: any = {}) {
       super();
       this.readable = true;
       this.readableEnded = false;
@@ -2250,12 +2262,12 @@ function __initVirtualRuntime(rootScope) {
       if (typeof opts.read === 'function') this._read = opts.read;
       if (typeof opts.destroy === 'function') this._destroy = opts.destroy;
     }
-    _read() {}
+    _read(_size?: any) {}
     setEncoding(enc) {
       this._encoding = enc;
       return this;
     }
-    push(chunk, encoding) {
+    push(chunk, encoding?) {
       if (this.destroyed || this.readableEnded) return false;
       if (chunk === null) {
         this.readableEnded = true;
@@ -2365,7 +2377,7 @@ function __initVirtualRuntime(rootScope) {
       }
       if (error) throw error;
     }
-    static from(iterable, opts = {}) {
+    static from(iterable, opts: any = {}) {
       const r = new Readable({ objectMode: true, ...opts });
       queueMicrotask(async () => {
         try {
@@ -2382,7 +2394,8 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Writable extends Stream {
-    constructor(opts = {}) {
+    [key: string]: any;
+    constructor(opts: any = {}) {
       super();
       this.writable = true;
       this.writableFinished = false;
@@ -2394,7 +2407,7 @@ function __initVirtualRuntime(rootScope) {
     _write(chunk, encoding, cb) {
       if (typeof cb === 'function') cb();
     }
-    write(chunk, encoding, cb) {
+    write(chunk, encoding, cb?) {
       if (typeof encoding === 'function') { cb = encoding; encoding = 'utf8'; }
       if (this.destroyed || this.writableFinished) return false;
       const item = (!this._objectMode && typeof chunk === 'string')
@@ -2443,7 +2456,8 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Duplex extends Readable {
-    constructor(opts = {}) {
+    [key: string]: any;
+    constructor(opts: any = {}) {
       super(opts);
       this.writable = true;
       this.writableFinished = false;
@@ -2453,7 +2467,7 @@ function __initVirtualRuntime(rootScope) {
     _write(chunk, encoding, cb) {
       if (typeof cb === 'function') cb();
     }
-    write(chunk, encoding, cb) {
+    write(chunk, encoding?, cb?) {
       return Writable.prototype.write.call(this, chunk, encoding, cb);
     }
     end(chunk, encoding, cb) {
@@ -2462,7 +2476,8 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class Transform extends Duplex {
-    constructor(opts = {}) {
+    [key: string]: any;
+    constructor(opts: any = {}) {
       super(opts);
       if (typeof opts.transform === 'function') this._transform = opts.transform;
       if (typeof opts.flush === 'function') this._flush = opts.flush;
@@ -2481,13 +2496,13 @@ function __initVirtualRuntime(rootScope) {
         if (typeof cb === 'function') cb();
       });
     }
-    end(chunk, encoding, cb) {
+    end(chunk?, encoding?, cb?) {
       if (typeof chunk === 'function') { cb = chunk; chunk = undefined; encoding = undefined; }
       else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
       if (chunk !== undefined && chunk !== null) {
         this.write(chunk, encoding);
       }
-      const done = (err, out) => {
+      const done = (err?, out?) => {
         if (err) this.emit('error', err);
         if (out !== undefined && out !== null) this.push(out);
         this.push(null);
@@ -2508,7 +2523,7 @@ function __initVirtualRuntime(rootScope) {
 
   class PassThrough extends Transform {}
 
-  function finished(stream, optsOrCb, maybeCb) {
+  function finished(stream, optsOrCb, maybeCb?) {
     const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
     let called = false;
     const done = (err) => {
@@ -2527,7 +2542,7 @@ function __initVirtualRuntime(rootScope) {
     const hasCb = typeof args[args.length - 1] === 'function';
     const cb = hasCb ? args.pop() : null;
     const streams = args.flat();
-    const run = new Promise((resolve, reject) => {
+    const run = new Promise<void>((resolve, reject) => {
       if (streams.length < 2) {
         resolve();
         return;
@@ -2562,8 +2577,8 @@ function __initVirtualRuntime(rootScope) {
   }
 
   const VirtualStreamPromises = {
-    pipeline: (...streams) => new Promise((res, rej) => pipeline(...streams, (err) => (err ? rej(err) : res()))),
-    finished: (stream, opts) => new Promise((res, rej) => finished(stream, opts, (err) => (err ? rej(err) : res())))
+    pipeline: (...streams) => new Promise<void>((res, rej) => pipeline(...streams, (err) => (err ? rej(err) : res()))),
+    finished: (stream, opts) => new Promise<void>((res, rej) => finished(stream, opts, (err) => (err ? rej(err) : res())))
   };
 
   Stream.Stream = Stream;
@@ -2585,7 +2600,7 @@ function __initVirtualRuntime(rootScope) {
     function emit(event, ...args) {
       const set = listeners.get(event);
       if (!set) return;
-      for (const fn of Array.from(set)) {
+      for (const fn of Array.from(set) as any[]) {
         try {
           fn(...args);
         } catch (err) {
@@ -2596,7 +2611,7 @@ function __initVirtualRuntime(rootScope) {
       }
     }
 
-    function normalizeChaosRule(port, partial = {}, existing = null) {
+    function normalizeChaosRule(port, partial: any = {}, existing = null) {
       const p = Number(port);
       const base = existing || {
         port: p,
@@ -2648,7 +2663,7 @@ function __initVirtualRuntime(rootScope) {
         if (set) set.delete(fn);
       },
       emit,
-      registerServer(port, info = {}) {
+      registerServer(port, info: any = {}) {
         const p = Number(port);
         if (table.has(p)) {
           throw new Error(`Port ${p} is already in use`);
@@ -2698,7 +2713,7 @@ function __initVirtualRuntime(rootScope) {
       listServers() {
         return Array.from(table.values());
       },
-      setChaosRule(port, partial = {}) {
+      setChaosRule(port, partial: any = {}) {
         const p = Number(port);
         const updated = normalizeChaosRule(p, partial, chaosRules.get(p) || null);
         if (isRuleActive(updated)) {
@@ -2726,7 +2741,7 @@ function __initVirtualRuntime(rootScope) {
         emit('chaos', null, null);
         return true;
       },
-      async dispatchRequest(url, init = {}) {
+      async dispatchRequest(url, init: any = {}) {
         const parsed = new URL(url);
         const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
         const rawHdrs = (init && init.headers) || {};
@@ -2749,7 +2764,7 @@ function __initVirtualRuntime(rootScope) {
           }
 
           if (rule.crashed) {
-            const err = new Error(`connect ECONNREFUSED 127.0.0.1:${port} (chaos: node crashed)`);
+            const err: any = new Error(`connect ECONNREFUSED 127.0.0.1:${port} (chaos: node crashed)`);
             err.code = 'ECONNREFUSED';
             err.chaosEffect = 'CRASHED';
             err.fromPort = fromPort;
@@ -2757,7 +2772,7 @@ function __initVirtualRuntime(rootScope) {
           }
 
           if (fromPort && Array.isArray(rule.partitionFromPorts) && rule.partitionFromPorts.includes(fromPort)) {
-            const err = new Error(`connect EHOSTUNREACH 127.0.0.1:${port} (chaos: network partition from :${fromPort})`);
+            const err: any = new Error(`connect EHOSTUNREACH 127.0.0.1:${port} (chaos: network partition from :${fromPort})`);
             err.code = 'EHOSTUNREACH';
             err.chaosEffect = `PARTITION(:${fromPort}-x->:${port})`;
             err.fromPort = fromPort;
@@ -2765,7 +2780,7 @@ function __initVirtualRuntime(rootScope) {
           }
 
           if (rule.dropRate > 0 && Math.random() < rule.dropRate) {
-            const err = new Error(`socket hang up 127.0.0.1:${port} (chaos: packet dropped)`);
+            const err: any = new Error(`socket hang up 127.0.0.1:${port} (chaos: packet dropped)`);
             err.code = 'ETIMEDOUT';
             err.chaosEffect = 'DROPPED';
             err.fromPort = fromPort;
@@ -2778,7 +2793,7 @@ function __initVirtualRuntime(rootScope) {
               ? 'Too Many Requests'
               : (status === 504 ? 'Gateway Timeout' : 'Service Unavailable');
             const chaosTag = appliedDelayMs > 0 ? `ERROR_${status}+${appliedDelayMs}ms` : `ERROR_${status}`;
-            const res = new Response(
+            const res: any = new Response(
               JSON.stringify({ error: `${statusText} (Chaos Injected)`, chaos: true, port, status }),
               {
                 status,
@@ -2797,7 +2812,7 @@ function __initVirtualRuntime(rootScope) {
 
         const entry = table.get(port);
         if (!entry) {
-          const err = new Error(`connect ECONNREFUSED 127.0.0.1:${port}`);
+          const err: any = new Error(`connect ECONNREFUSED 127.0.0.1:${port}`);
           err.code = 'ECONNREFUSED';
           err.fromPort = fromPort;
           throw err;
@@ -2828,7 +2843,7 @@ function __initVirtualRuntime(rootScope) {
     const httpTrace = [];
     let nextEphemeralPort = 31000;
 
-    function lowercaseHeaders(hdrs = {}) {
+    function lowercaseHeaders(hdrs: any = {}) {
       const out = {};
       for (const [k, v] of Object.entries(hdrs)) {
         if (v !== undefined) out[k.toLowerCase()] = String(v);
@@ -2837,7 +2852,8 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class IncomingMessage extends MiniEventEmitter {
-      constructor({ method = 'GET', url = '/', statusCode = 200, headers = {}, socket = null } = {}) {
+      [key: string]: any;
+      constructor({ method = 'GET', url = '/', statusCode = 200, headers = {}, socket = null }: any = {}) {
         super();
         this.method = method;
         this.url = url;
@@ -2931,6 +2947,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class ServerResponse extends MiniEventEmitter {
+      [key: string]: any;
       constructor(clientReq, traceEntry) {
         super();
         this._clientReq = clientReq;
@@ -2958,7 +2975,7 @@ function __initVirtualRuntime(rootScope) {
         delete this._headers[String(name).toLowerCase()];
       }
 
-      writeHead(statusCode, statusMessage, headers) {
+      writeHead(statusCode, statusMessage, headers?) {
         if (this.headersSent) return this;
         this.statusCode = Number(statusCode) || 200;
         let hdrs = headers;
@@ -3038,6 +3055,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class ClientRequest extends MiniEventEmitter {
+      [key: string]: any;
       constructor(options, resCallback) {
         super();
         if (typeof options === 'string' || (typeof URL !== 'undefined' && options instanceof URL)) {
@@ -3115,7 +3133,7 @@ function __initVirtualRuntime(rootScope) {
         return true;
       }
 
-      end(chunk, encoding, cb) {
+      end(chunk?, encoding?, cb?) {
         if (typeof chunk === 'function') { cb = chunk; chunk = undefined; }
         else if (typeof encoding === 'function') { cb = encoding; encoding = undefined; }
         if (this._ended || this.destroyed) return this;
@@ -3125,7 +3143,7 @@ function __initVirtualRuntime(rootScope) {
         this._ended = true;
         if (typeof cb === 'function') queueMicrotask(cb);
 
-        const traceEntry = {
+        const traceEntry: any = {
           id: httpTrace.length + 1,
           method: this.method,
           host: this.host,
@@ -3222,7 +3240,7 @@ function __initVirtualRuntime(rootScope) {
             return;
           }
           if (!server || !server._listening) {
-            const err = new Error(`connect ECONNREFUSED ${this.host}:${this.port}`);
+            const err: any = new Error(`connect ECONNREFUSED ${this.host}:${this.port}`);
             err.code = 'ECONNREFUSED';
             err.errno = -61;
             err.syscall = 'connect';
@@ -3295,6 +3313,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class VirtualServer extends MiniEventEmitter {
+      [key: string]: any;
       constructor(requestListener) {
         super();
         if (typeof requestListener === 'function') {
@@ -3359,12 +3378,12 @@ function __initVirtualRuntime(rootScope) {
         return this;
       }
 
-      async dispatchRequest(url, init = {}) {
+      async dispatchRequest(url, init: any = {}) {
         return new Promise((resolve, reject) => {
           try {
             const parsed = new URL(url);
             let rawHeaders = init.headers || {};
-            let hdrs = {};
+            let hdrs: Record<string, string> = {};
             if (rawHeaders instanceof Headers || (rawHeaders && typeof rawHeaders.entries === 'function')) {
               for (const [k, v] of rawHeaders.entries()) {
                 hdrs[k.toLowerCase()] = String(v);
@@ -3421,7 +3440,7 @@ function __initVirtualRuntime(rootScope) {
                 const totalBuf = VirtualBuffer.concat(chunks);
                 const outHeaders = new Headers();
                 for (const [k, v] of Object.entries(serverRes._headers)) {
-                  outHeaders.set(k, v);
+                  outHeaders.set(k, String(v));
                 }
                 const response = new Response(totalBuf, {
                   status: serverRes.statusCode || 200,
@@ -3456,7 +3475,8 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class Agent {
-      constructor(opts = {}) {
+      [key: string]: any;
+      constructor(opts: any = {}) {
         this.options = opts;
         this.keepAlive = Boolean(opts.keepAlive);
         this.maxSockets = opts.maxSockets || Infinity;
@@ -3501,6 +3521,7 @@ function __initVirtualRuntime(rootScope) {
   // 7. COMPLETE ASSERTION LIBRARY (node:assert & node:assert/strict)
   // =========================================================================
   class AssertionError extends Error {
+    [key: string]: any;
     constructor({ message, actual, expected, operator }) {
       const msg = message || `Assertion failed: ${formatValue(actual)} ${operator || '!='} ${formatValue(expected)}`;
       super(msg);
@@ -3724,7 +3745,7 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   const kCustomPromisifiedSymbol = Symbol.for('nodejs.util.promisify.custom');
 
-  function utilInspect(val, opts = {}) {
+  function utilInspect(val, opts: any = {}) {
     const maxDepth = opts && typeof opts.depth === 'number' ? opts.depth : 4;
     const seen = new WeakSet();
     function fmt(v, depth) {
@@ -3911,6 +3932,7 @@ function __initVirtualRuntime(rootScope) {
 
   // --- node:string_decoder ---
   class StringDecoder {
+    [key: string]: any;
     constructor(encoding = 'utf8') {
       const enc = String(encoding || 'utf8').toLowerCase().replace(/[-_]/g, '');
       this.encoding = enc === 'utf8' || enc === 'utf' ? 'utf8' : (enc === 'ucs2' || enc === 'utf16le' ? 'utf16le' : (enc === 'latin1' || enc === 'binary' ? 'latin1' : enc));
@@ -3994,8 +4016,8 @@ function __initVirtualRuntime(rootScope) {
       if (hostname === 'example.com') return ['93.184.216.34'];
       return ['127.0.0.1'];
     },
-    async resolve6() { return ['::1']; },
-    async reverse() { return ['localhost']; }
+    async resolve6(_hostname?: any) { return ['::1']; },
+    async reverse(_ip?: any) { return ['localhost']; }
   };
 
   function dnsLookup(hostname, options, callback) {
@@ -4038,7 +4060,8 @@ function __initVirtualRuntime(rootScope) {
     let nextPort = 40000;
 
     class Socket extends Duplex {
-      constructor(options = {}) {
+      [key: string]: any;
+      constructor(options: any = {}) {
         super(options);
         this.connecting = false;
         this.destroyed = false;
@@ -4114,7 +4137,7 @@ function __initVirtualRuntime(rootScope) {
           const srv = servers.get(port);
           if (!srv || !srv.listening) {
             this.connecting = false;
-            const err = new Error(`connect ECONNREFUSED ${host}:${port}`);
+            const err: any = new Error(`connect ECONNREFUSED ${host}:${port}`);
             err.code = 'ECONNREFUSED';
             err.errno = -111;
             err.syscall = 'connect';
@@ -4151,11 +4174,11 @@ function __initVirtualRuntime(rootScope) {
         return this;
       }
 
-      write(chunk, encoding, cb) {
+      write(chunk, encoding, cb?) {
         const callback = typeof encoding === 'function' ? encoding : cb;
         const enc = typeof encoding === 'string' ? encoding : 'utf8';
         if (this.destroyed) {
-          const err = new Error('This socket has been ended by the other party');
+          const err: any = new Error('This socket has been ended by the other party');
           err.code = 'EPIPE';
           if (typeof callback === 'function') queueMicrotask(() => callback(err));
           return false;
@@ -4198,7 +4221,7 @@ function __initVirtualRuntime(rootScope) {
         return this;
       }
 
-      destroy(err) {
+      destroy(err?) {
         if (this.destroyed) return this;
         this.destroyed = true;
         if (this._timeoutId) {
@@ -4223,6 +4246,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     class Server extends EventEmitter {
+      [key: string]: any;
       constructor(options, connectionListener) {
         super();
         const cb = typeof options === 'function' ? options : connectionListener;
@@ -4371,7 +4395,7 @@ function __initVirtualRuntime(rootScope) {
   const JSX_NAME_CHAR_RE = /[A-Za-z0-9_$:.\-]/;
 
   function jsxThrow(message) {
-    const err = new Error(message);
+    const err: any = new Error(message);
     err.jsxParse = true;
     throw err;
   }
@@ -4643,7 +4667,7 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   // 8. FAST TYPESCRIPT & ESM-TO-CJS TRANSPILER
   // =========================================================================
-  function transpileTS(source, filename = 'module.ts', opts = {}) {
+  function transpileTS(source, filename = 'module.ts', opts: any = {}) {
     // `keepEsm` leaves `import`/`export` statements intact so the output can run
     // natively in a browser as an ES module (used by the built-in preview server).
     const keepEsm = Boolean(opts && (opts.keepEsm || opts.expressionOnly));
@@ -5468,6 +5492,7 @@ function __initVirtualRuntime(rootScope) {
   // 10. VIRTUAL RUNTIME EXECUTION ENGINE (`executeInVirtualRuntime`)
   // =========================================================================
   class ProcessExitSignal extends Error {
+    [key: string]: any;
     constructor(code) {
       super(`process.exit(${code})`);
       this.name = 'ProcessExitSignal';
@@ -5479,7 +5504,7 @@ function __initVirtualRuntime(rootScope) {
   const _npmPackageCache = new Map();
   const _npmMetadataCache = new Map();
 
-  async function preloadNpmPackages(files = {}, secondArg = null, thirdArg = null) {
+  async function preloadNpmPackages(files: any = {}, secondArg = null, thirdArg = null) {
     // The 2nd/3rd arguments are overloaded for backwards compatibility:
     //   preloadNpmPackages(files)
     //   preloadNpmPackages(files, onProgress)                // progress callback (used by the Workbench)
@@ -5564,8 +5589,8 @@ function __initVirtualRuntime(rootScope) {
       }
     }
 
-    const loaded = {};
-    for (const pkg of specs) {
+    const loaded: Record<string, any> = {};
+    for (const pkg of specs as Set<string>) {
       const nmKey = `node_modules/${pkg}/index.js`;
       if (files[nmKey] || files[`/workspace/${nmKey}`]) continue;
       if (existingCache.has(pkg)) {
@@ -5592,6 +5617,7 @@ function __initVirtualRuntime(rootScope) {
   }
 
   class WasiExitSignal extends Error {
+    [key: string]: any;
     constructor(code) {
       super(`WASI proc_exit(${code})`);
       this.name = 'WasiExitSignal';
@@ -5600,9 +5626,10 @@ function __initVirtualRuntime(rootScope) {
     }
   }
 
-  function createVirtualWasi(defaults = {}) {
+  function createVirtualWasi(defaults: any = {}) {
     class WASI {
-      constructor(options = {}) {
+      [key: string]: any;
+      constructor(options: any = {}) {
         const merged = Object.assign({}, defaults, options);
         this.args = Array.isArray(merged.args) ? merged.args.map(String) : ['wasm'];
         this.env = merged.env && typeof merged.env === 'object' ? Object.assign({}, merged.env) : {};
@@ -5648,7 +5675,7 @@ function __initVirtualRuntime(rootScope) {
         this.wasiImport = this._createImports();
       }
 
-      _getMem(instance) {
+      _getMem(instance?) {
         const mem = (instance && instance.exports && instance.exports.memory) || this.memory;
         if (!mem) throw new Error('WASI instance does not export WebAssembly.Memory');
         return {
@@ -6241,7 +6268,7 @@ function __initVirtualRuntime(rootScope) {
     return defaultWasi;
   }
 
-  async function executeWasiModule(wasmBytesOrModule, options = {}) {
+  async function executeWasiModule(wasmBytesOrModule, options: any = {}) {
     const startTime = performance.now();
     const stdoutChunks = [];
     const stderrChunks = [];
@@ -6300,7 +6327,7 @@ function __initVirtualRuntime(rootScope) {
     };
   }
 
-  async function executeInVirtualRuntime(options = {}) {
+  async function executeInVirtualRuntime(options: any = {}) {
     const {
       files = {},
       packages = {},
@@ -6337,7 +6364,7 @@ function __initVirtualRuntime(rootScope) {
 
     const resourceTracker = {
       activeTimers: new Set(),
-      allTimers: new Set(),
+      allTimers: new Set<any>(),
       activeImmediates: new Set(),
       inFlightHttp: new Set(),
       pendingTests: new Set(),
@@ -6976,12 +7003,12 @@ function __initVirtualRuntime(rootScope) {
       chdir: (dir) => {
         const target = VirtualPath.resolve(currentCwd, String(dir));
         if (!vfs.existsSync(target)) {
-          const err = new Error(`ENOENT: no such file or directory, chdir '${dir}'`);
+          const err: any = new Error(`ENOENT: no such file or directory, chdir '${dir}'`);
           err.code = 'ENOENT';
           throw err;
         }
         if (!vfs.statSync(target).isDirectory()) {
-          const err = new Error(`ENOTDIR: not a directory, chdir '${dir}'`);
+          const err: any = new Error(`ENOTDIR: not a directory, chdir '${dir}'`);
           err.code = 'ENOTDIR';
           throw err;
         }
@@ -7003,7 +7030,7 @@ function __initVirtualRuntime(rootScope) {
         return cur;
       },
       emitWarning: (warning, type, code) => {
-        const warnObj = warning instanceof Error ? warning : new Error(String(warning));
+        const warnObj: any = warning instanceof Error ? warning : new Error(String(warning));
         if (typeof type === 'string') warnObj.name = type;
         if (typeof code === 'string') warnObj.code = code;
         sandboxProcess.emit('warning', warnObj);
@@ -7178,7 +7205,7 @@ function __initVirtualRuntime(rootScope) {
       return task;
     }
 
-    function nodeTestFn(name, optsOrFn, maybeFn) {
+    function nodeTestFn(name, optsOrFn, maybeFn?) {
       const fn = typeof optsOrFn === 'function' ? optsOrFn : maybeFn;
       const opts = typeof optsOrFn === 'object' && optsOrFn !== null ? optsOrFn : {};
       if (opts.skip || typeof fn !== 'function') return Promise.resolve();
@@ -7193,7 +7220,7 @@ function __initVirtualRuntime(rootScope) {
       return enqueueNodeTest(fullName, fn, hooksSnapshot);
     }
 
-    function nodeDescribeFn(suiteName, optsOrFn, maybeFn) {
+    function nodeDescribeFn(suiteName, optsOrFn, maybeFn?) {
       const suiteFn = typeof optsOrFn === 'function' ? optsOrFn : maybeFn;
       const opts = typeof optsOrFn === 'object' && optsOrFn !== null ? optsOrFn : {};
       if (opts.skip || typeof suiteFn !== 'function') return;
@@ -7235,7 +7262,7 @@ function __initVirtualRuntime(rootScope) {
     nodeTestFn.afterEach = (fn) => { const s = currentSuite(); if (s && typeof fn === 'function') s.afterEach.push(fn); };
     nodeTestFn.mock = mockObject;
 
-    const VirtualTimers = {
+    const VirtualTimers: any = {
       setTimeout: sandboxSetTimeout,
       clearTimeout: sandboxClearTimeout,
       setInterval: sandboxSetInterval,
@@ -7251,7 +7278,7 @@ function __initVirtualRuntime(rootScope) {
     VirtualTimers.promises = VirtualTimersPromises;
 
     const perfEntries = [];
-    const perfObservers = new Set();
+    const perfObservers = new Set<any>();
     function notifyPerfObservers(entry) {
       for (const obs of perfObservers) {
         if (!obs._entryTypes || obs._entryTypes.includes(entry.entryType)) {
@@ -7269,7 +7296,7 @@ function __initVirtualRuntime(rootScope) {
     const virtualPerformance = {
       now: () => performance.now() - startTime,
       timeOrigin: performance.timeOrigin || Date.now(),
-      mark(name, opts = {}) {
+      mark(name, opts: any = {}) {
         const entry = {
           name: String(name),
           entryType: 'mark',
@@ -7349,12 +7376,13 @@ function __initVirtualRuntime(rootScope) {
     };
 
     class VirtualPerformanceObserver {
+      [key: string]: any;
       constructor(cb) {
         this._cb = cb;
         this._entryTypes = null;
         this._records = [];
       }
-      observe(opts = {}) {
+      observe(opts: any = {}) {
         if (Array.isArray(opts.entryTypes)) this._entryTypes = opts.entryTypes;
         else if (opts.type) this._entryTypes = [opts.type];
         perfObservers.add(this);
@@ -7424,7 +7452,7 @@ function __initVirtualRuntime(rootScope) {
       return tokens;
     }
 
-    function executeSubCommandSync(command, args = [], opts = {}) {
+    function executeSubCommandSync(command, args = [], opts: any = {}) {
       const cwd = opts.cwd ? VirtualPath.resolve(currentCwd, opts.cwd) : currentCwd;
       const env = Object.assign({}, sandboxProcess.env, opts.env || {});
       let out = '';
@@ -7567,20 +7595,20 @@ function __initVirtualRuntime(rootScope) {
       return { status, stdout: out, stderr: err, pid: nextChildPid++ };
     }
 
-    function runShellStringSync(cmdStr, opts = {}) {
+    function runShellStringSync(cmdStr, opts: any = {}) {
       const tokens = parseCommandArgs(String(cmdStr).trim());
       if (tokens.length === 0) return { status: 0, stdout: '', stderr: '', pid: nextChildPid++ };
       return executeSubCommandSync(tokens[0], tokens.slice(1), opts);
     }
 
     const vchildProcess = {
-      execSync(cmd, opts = {}) {
+      execSync(cmd, opts: any = {}) {
         const res = runShellStringSync(cmd, opts);
         const enc = typeof opts === 'string' ? opts : opts && opts.encoding;
         const outVal = enc && enc !== 'buffer' ? res.stdout : VirtualBuffer.from(res.stdout);
         const errVal = enc && enc !== 'buffer' ? res.stderr : VirtualBuffer.from(res.stderr);
         if (res.status !== 0) {
-          const error = new Error(`Command failed: ${cmd}\n${res.stderr}`);
+          const error: any = new Error(`Command failed: ${cmd}\n${res.stderr}`);
           error.status = res.status;
           error.stdout = outVal;
           error.stderr = errVal;
@@ -7588,7 +7616,7 @@ function __initVirtualRuntime(rootScope) {
         }
         return outVal;
       },
-      spawnSync(command, args = [], opts = {}) {
+      spawnSync(command, args = [], opts: any = {}) {
         if (!Array.isArray(args)) { opts = args || {}; args = []; }
         const res = opts.shell ? runShellStringSync([command, ...args].join(' '), opts) : executeSubCommandSync(command, args, opts);
         const enc = opts && opts.encoding;
@@ -7625,7 +7653,7 @@ function __initVirtualRuntime(rootScope) {
           child.emit('close', res.status, null);
           if (typeof cb === 'function') {
             if (res.status !== 0) {
-              const error = new Error(`Command failed: ${cmd}\n${res.stderr}`);
+              const error: any = new Error(`Command failed: ${cmd}\n${res.stderr}`);
               error.code = res.status;
               cb(error, res.stdout, res.stderr);
             } else {
@@ -7651,7 +7679,7 @@ function __initVirtualRuntime(rootScope) {
         }
         return vchildProcess.exec([file, ...args].join(' '), opts, cb);
       },
-      spawn(command, args = [], opts = {}) {
+      spawn(command, args = [], opts: any = {}) {
         if (!Array.isArray(args)) { opts = args || {}; args = []; }
         const child = Object.assign(new EventEmitter(), {
           pid: nextChildPid++,
@@ -7673,7 +7701,7 @@ function __initVirtualRuntime(rootScope) {
         return child;
       }
     };
-    vchildProcess.exec[utilPromisify.custom] = (cmd, opts = {}) => new Promise((resolve, reject) => {
+    vchildProcess.exec[utilPromisify.custom] = (cmd, opts: any = {}) => new Promise((resolve, reject) => {
       vchildProcess.exec(cmd, opts, (err, stdout, stderr) => {
         if (err) {
           err.stdout = stdout;
@@ -7684,7 +7712,7 @@ function __initVirtualRuntime(rootScope) {
         }
       });
     });
-    vchildProcess.execFile[utilPromisify.custom] = (file, args = [], opts = {}) => new Promise((resolve, reject) => {
+    vchildProcess.execFile[utilPromisify.custom] = (file, args = [], opts: any = {}) => new Promise((resolve, reject) => {
       vchildProcess.execFile(file, args, opts, (err, stdout, stderr) => {
         if (err) {
           err.stdout = stdout;
@@ -7716,11 +7744,11 @@ function __initVirtualRuntime(rootScope) {
       return isDeepEqual(a, b, true);
     }
 
-    const activeBunServers = new Set();
+    const activeBunServers = new Set<any>();
 
     const BunObj = {
       version: '1.1.0',
-      serve(opts = {}) {
+      serve(opts: any = {}) {
         const port = Number(opts.port || 3000);
         const hostname = opts.hostname || '127.0.0.1';
         const serverObj = {
@@ -7802,14 +7830,14 @@ function __initVirtualRuntime(rootScope) {
 
     const bunTestModule = (() => {
       function makeExpect(actual, isNot = false) {
-        const pass = (condition, msg) => {
+        const pass = (condition, msg?) => {
           const ok = isNot ? !condition : condition;
           if (!ok) {
             throw new Error(msg || `expect assertion failed: actual=${actual}`);
           }
         };
 
-        const matchers = {
+        const matchers: any = {
           toBe(expected) {
             pass(Object.is(actual, expected), `Expected ${actual} to be ${expected}`);
           },
@@ -7933,6 +7961,7 @@ function __initVirtualRuntime(rootScope) {
       isatty() { return false; },
       ReadStream: class TtyReadStream extends EventEmitter {},
       WriteStream: class TtyWriteStream extends EventEmitter {
+        [key: string]: any;
         constructor(fd) { super(); this.fd = fd; this.columns = 80; this.rows = 24; this.isTTY = false; }
         getColorDepth() { return 1; }
         hasColors() { return false; }
@@ -8013,7 +8042,7 @@ function __initVirtualRuntime(rootScope) {
         }
         return iface;
       };
-      iface[Symbol.asyncIterator] = async function* () {
+      (iface as any)[Symbol.asyncIterator] = async function* () {
         while (!closed && !hasExited) {
           const ln = await readNextStdinLine('');
           if (ln === null) break;
@@ -8056,6 +8085,7 @@ function __initVirtualRuntime(rootScope) {
 
     const VirtualAsyncHooks = {
       AsyncLocalStorage: class AsyncLocalStorage {
+        [key: string]: any;
         constructor() { this._store = undefined; }
         getStore() { return this._store; }
         run(store, fn, ...args) {
@@ -8072,6 +8102,7 @@ function __initVirtualRuntime(rootScope) {
         disable() { this._store = undefined; }
       },
       AsyncResource: class AsyncResource {
+        [key: string]: any;
         constructor(type) { this.type = type || 'AsyncResource'; }
         runInAsyncScope(fn, thisArg, ...args) { return fn.apply(thisArg, args); }
         emitDestroy() { return this; }
@@ -8094,6 +8125,7 @@ function __initVirtualRuntime(rootScope) {
       SHARE_ENV: Symbol('nodejs.worker_threads.SHARE_ENV'),
       receiveMessageOnPort() { return undefined; },
       Worker: class Worker extends EventEmitter {
+        [key: string]: any;
         constructor(filename) {
           super();
           this.threadId = -1;
@@ -8124,12 +8156,14 @@ function __initVirtualRuntime(rootScope) {
       setFlagsFromString() {},
       cachedDataVersionTag() { return 0; },
       Serializer: class Serializer {
+        [key: string]: any;
         constructor() { this._value = undefined; }
         writeHeader() {}
         writeValue(value) { this._value = value; }
         releaseBuffer() { return VirtualBuffer.from(JSON.stringify(this._value === undefined ? null : this._value), 'utf8'); }
       },
       Deserializer: class Deserializer {
+        [key: string]: any;
         constructor(buffer) { this._buffer = buffer; }
         readHeader() { return true; }
         readValue() { try { return JSON.parse(String(this._buffer)); } catch (_) { return undefined; } }
@@ -8145,6 +8179,7 @@ function __initVirtualRuntime(rootScope) {
       runInThisContext() { throw new Error('vm.runInThisContext is not supported in the virtual runtime.'); },
       compileFunction() { throw new Error('vm.compileFunction is not supported in the virtual runtime.'); },
       Script: class Script {
+        [key: string]: any;
         runInThisContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
         runInContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
         runInNewContext() { throw new Error('vm.Script is not supported in the virtual runtime.'); }
@@ -8388,8 +8423,8 @@ function __initVirtualRuntime(rootScope) {
         return req;
       }
     };
-    builtinModules.module = VirtualModule;
-    builtinModules['node:module'] = VirtualModule;
+    (builtinModules as any).module = VirtualModule;
+    (builtinModules as any)['node:module'] = VirtualModule;
 
     const moduleCache = new Map();
     let mainModule = null;
@@ -8505,7 +8540,7 @@ function __initVirtualRuntime(rootScope) {
         }
       }
 
-      const err = new Error(`Cannot find module '${request}' from '${fromDir}'`);
+      const err: any = new Error(`Cannot find module '${request}' from '${fromDir}'`);
       err.code = 'MODULE_NOT_FOUND';
       throw err;
     }
@@ -8514,7 +8549,7 @@ function __initVirtualRuntime(rootScope) {
     const globalTest = (name, optsOrFn, maybeFn) => nodeTestFn(name, optsOrFn, maybeFn);
     const globalDescribe = (suiteName, optsOrFn, maybeFn) => nodeDescribeFn(suiteName, optsOrFn, maybeFn);
 
-    const virtualFetch = async (urlOrReq, init = {}) => {
+    const virtualFetch = async (urlOrReq, init: any = {}) => {
       let urlStr;
       let finalInit = init || {};
       if (typeof urlOrReq === 'string') {
@@ -8557,7 +8592,7 @@ function __initVirtualRuntime(rootScope) {
       throw new Error(`fetch failed for ${urlStr}`);
     };
 
-    const sandboxGlobal = {
+    const sandboxGlobal: any = {
       Buffer: VirtualBuffer,
       process: sandboxProcess,
       console: sandboxConsole,
@@ -8758,7 +8793,7 @@ function __initVirtualRuntime(rootScope) {
       // Absorb late rejections after abort to avoid unhandled promise rejection warnings
       promise.catch(() => {});
 
-      return new Promise((resolve, reject) => {
+      return new Promise<void>((resolve, reject) => {
         let timer = null;
         let settled = false;
 
@@ -9248,6 +9283,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     return class SqliteDatabase {
+      [key: string]: any;
       constructor(filename = ':memory:') {
         this.filename = filename || ':memory:';
         this.tables = new Map();
@@ -10046,19 +10082,13 @@ function __workerMessageLoop(workerScope) {
 }
 
 function createWorkerRuntimeSource() {
-  return `'use strict';\nself.__virtualRuntime = (${__initVirtualRuntime.toString()})(self);\n(${__workerMessageLoop.toString()})(self);\n`;
+  return `'use strict';\nconst __initVirtualRuntime = (${__initVirtualRuntime.toString()});\nself.__virtualRuntime = __initVirtualRuntime(self);\n(${__workerMessageLoop.toString()})(self);\n`;
 }
 
-const _hostScope = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : global);
-const _hostLogger = (_hostScope && _hostScope.CodeLabLogger && typeof _hostScope.CodeLabLogger.createLogger === 'function')
-  ? _hostScope.CodeLabLogger.createLogger()
-  : {
-      debug() {},
-      info() {},
-      warn(msg, meta) { if (typeof console !== 'undefined' && console.warn) console.warn('[CodeLab]', msg, meta || ''); },
-      error(msg, meta) { if (typeof console !== 'undefined' && console.error) console.error('[CodeLab]', msg, meta || ''); }
-    };
-const _hostRuntime = __initVirtualRuntime(_hostScope);
+const _hostScope: any = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : global);
+const _hostLogger = createLogger();
+const _baseRuntime = __initVirtualRuntime(_hostScope);
+const _hostRuntime: any = _baseRuntime;
 _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 
 let _cachedWorkerUrl = null;
@@ -10220,7 +10250,7 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
   }
 }
 
-_hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
+_hostRuntime.executeInWorker = async function executeInWorker(options: any = {}) {
   const isNonJs =
     Boolean(options.wasmBinary) ||
     Boolean(options.cppCompiler) ||
@@ -10508,61 +10538,39 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
   });
 };
 
-if (typeof window !== 'undefined') {
-  window.VirtualNodeRuntime = _hostRuntime;
-  window.CodeLabRuntime = _hostRuntime;
-}
-if (typeof globalThis !== 'undefined') {
-  globalThis.CodeLabRuntime = _hostRuntime;
-}
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = _hostRuntime;
-}
+export const {
+  VirtualBuffer,
+  VirtualCrypto,
+  VirtualZlib,
+  VirtualPath,
+  VirtualOs,
+  VirtualAssert,
+  EventEmitter,
+  VirtualUrl,
+  VirtualQuerystring,
+  VirtualStream,
+  VirtualStreamPromises,
+  VirtualStringDecoder,
+  createVirtualFs,
+  createVirtualHttp,
+  createVirtualNet,
+  createSqliteDatabase,
+  transpileTS,
+  transpileForBrowser,
+  preloadNpmPackages,
+  createVirtualPortTable,
+  createVirtualWasi,
+  executeWasiModule,
+  executeInVirtualRuntime,
+  clearReplSession
+} = _baseRuntime;
 
+export const VirtualUtil: Record<string, any> = _baseRuntime.VirtualUtil;
+export const VirtualDns: Record<string, any> = _baseRuntime.VirtualDns;
 
-// ── TypeScript module surface (stripped from browser bundles) ──────────────
-// The implementation above is a UMD script that attaches itself to the global
-// object. These aliases give TypeScript consumers named exports without
-// duplicating the implementation. tools/bundle.js removes this footer before
-// concatenating the script into the browser bundle.
-const _runtimeApi: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabRuntime : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
-
-export const VirtualBuffer: any = _runtimeApi.VirtualBuffer;
-export const VirtualCrypto: any = _runtimeApi.VirtualCrypto;
-export const VirtualZlib: any = _runtimeApi.VirtualZlib;
-export const VirtualPath: any = _runtimeApi.VirtualPath;
-export const VirtualOs: any = _runtimeApi.VirtualOs;
-export const VirtualAssert: any = _runtimeApi.VirtualAssert;
-export const EventEmitter: any = _runtimeApi.EventEmitter;
-export const VirtualUtil: any = _runtimeApi.VirtualUtil;
-export const VirtualUrl: any = _runtimeApi.VirtualUrl;
-export const VirtualQuerystring: any = _runtimeApi.VirtualQuerystring;
-export const VirtualStream: any = _runtimeApi.VirtualStream;
-export const VirtualStreamPromises: any = _runtimeApi.VirtualStreamPromises;
-export const VirtualStringDecoder: any = _runtimeApi.VirtualStringDecoder;
-export const VirtualDns: any = _runtimeApi.VirtualDns;
-export const createVirtualFs: (files?: any, options?: any) => any = _runtimeApi.createVirtualFs;
-export const createVirtualHttp: (resourceTracker?: any, portTable?: any) => any = _runtimeApi.createVirtualHttp;
-export const createVirtualNet: (resourceTracker?: any, httpTrace?: any) => any = _runtimeApi.createVirtualNet;
-export const createSqliteDatabase: (vfs?: any, getCwd?: () => string) => any = _runtimeApi.createSqliteDatabase;
-export const transpileTS: (code: string, filename?: string) => string = _runtimeApi.transpileTS;
-export const transpileForBrowser: (source: string, filename?: string) => string = _runtimeApi.transpileForBrowser;
-export const preloadNpmPackages: (
-  files?: Record<string, any>,
-  onProgressOrCache?: ((pkg: string) => void) | Map<string, string>,
-  onProgress?: (pkg: string) => void
-) => Promise<Record<string, string>> = _runtimeApi.preloadNpmPackages;
-export const createVirtualPortTable: () => any = _runtimeApi.createVirtualPortTable;
-export const createVirtualWasi: (options?: any) => any = _runtimeApi.createVirtualWasi;
-export const executeWasiModule: (wasmBytesOrModule: Uint8Array | ArrayBuffer | WebAssembly.Module, options?: any) => Promise<{ exitCode: number; stdout: string; stderr: string }> = _runtimeApi.executeWasiModule;
-export const WasiExitSignal: any = _runtimeApi.WasiExitSignal;
-export const executeInVirtualRuntime: (options?: any) => Promise<any> = _runtimeApi.executeInVirtualRuntime;
-const createWorkerRuntimeSourceExport: () => string = _runtimeApi.createWorkerRuntimeSource;
-export { createWorkerRuntimeSourceExport as createWorkerRuntimeSource };
-export const cancelWorkerExecution: (reason?: string, instanceId?: string) => boolean = _runtimeApi.cancelWorkerExecution;
-export const destroyWorkerPool: () => void = _runtimeApi.destroyWorkerPool;
-export const clearReplSession: (sessionId?: string) => void = _runtimeApi.clearReplSession;
-export const executeInWorker: (options?: any) => Promise<any> = _runtimeApi.executeInWorker;
-
-export default _runtimeApi;
+export const WasiExitSignal: any = _hostRuntime.WasiExitSignal;
+export const cancelWorkerExecution: (reason?: string, instanceId?: string) => boolean = _hostRuntime.cancelWorkerExecution;
+export const destroyWorkerPool: () => void = _hostRuntime.destroyWorkerPool;
+export const executeInWorker: (options?: any) => Promise<any> = _hostRuntime.executeInWorker;
+export { createWorkerRuntimeSource };
+export default _hostRuntime;
