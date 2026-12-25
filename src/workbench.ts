@@ -13646,12 +13646,21 @@ class CodeLabWorkbench {
         this.portTable.on('listen', (entry) => {
           this._updatePortsPill();
           if (this.drawerTab === 'ports') this._renderDrawerBody();
+          const splitHost = this.container
+            ? this.container.querySelector('#cl-preview-split')
+            : null;
+          const ws = this.container ? this.container.querySelector('.codelab-workspace') : null;
+          const isSplitVisible = Boolean(
+            (ws && ws.classList && ws.classList.contains('has-preview-split')) ||
+            (splitHost && splitHost.style && splitHost.style.display === 'flex')
+          );
+          const explicitSplitDock = Boolean(this.options && this.options.previewDock === 'split');
           const previewOpen = Boolean(
             this._openingWebPreview ||
             (this.panelVisible && this.drawerTab === 'preview') ||
             (this.previewState &&
               this.previewState.dockMode === 'split' &&
-              this.previewState.port != null)
+              (this.previewState.port != null || isSplitVisible || explicitSplitDock))
           );
           if (entry && entry.port !== undefined && !previewOpen) this._showPortToast(entry);
         })
