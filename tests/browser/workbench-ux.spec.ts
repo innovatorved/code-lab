@@ -1346,7 +1346,7 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   // 2. Backdrop drag-out guard: pointerdown inside input + click on backdrop MUST NOT dismiss Clone modal
   await page.evaluate(() => {
     const input = document.querySelector('#cl-clone-repo-input')!;
-    const backdrop = document.querySelector('.codelab-modal-backdrop')!;
+    const backdrop = document.querySelector('dialog.codelab-dialog[data-cl-modal="clone-repo"]')!;
     input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });

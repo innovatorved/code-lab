@@ -6625,8 +6625,8 @@ int main() {
         };
 
         slot.innerHTML = `
-          <div class="codelab-modal-backdrop" data-cl-backdrop="delete-confirm">
-            <div class="codelab-modal codelab-confirm-modal" id="delete-confirm-modal" data-cl-modal="delete-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-delete-modal-title" aria-describedby="cl-delete-modal-desc" style="max-width:440px;">
+          <dialog class="codelab-dialog" id="delete-confirm-modal" data-cl-modal="delete-confirm" data-cl-backdrop="delete-confirm" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-delete-modal-title" aria-describedby="cl-delete-modal-desc" style="max-width:440px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
               <div class="codelab-modal__header">
                 <h3 id="cl-delete-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
                 <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
@@ -6639,22 +6639,10 @@ int main() {
                 </div>
               </div>
             </div>
-          </div>
+          </dialog>
         `;
 
-        const backdrop = slot.querySelector('.codelab-modal-backdrop');
-        let pointerStartedOnBackdrop = false;
-        if (backdrop) {
-          backdrop.addEventListener('pointerdown', (ev) => {
-            pointerStartedOnBackdrop = ev.target === backdrop;
-          });
-          backdrop.addEventListener('click', (ev) => {
-            if (ev.target === backdrop && pointerStartedOnBackdrop) {
-              finish(false);
-            }
-            pointerStartedOnBackdrop = false;
-          });
-        }
+        this._openModalDialog(slot, { initialFocus: '[data-cl-action="cancel-delete"]' });
         const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete"]');
         const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete"]');
         const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
@@ -12919,14 +12907,6 @@ int main() {
           return;
         }
 
-        if (e.target.classList && (e.target.classList.contains('codelab-palette-backdrop') || e.target.classList.contains('codelab-modal-backdrop'))) {
-          const pointerDownTarget = this._lastBackdropPointerDownTarget;
-          this._lastBackdropPointerDownTarget = null;
-          if (pointerDownTarget && pointerDownTarget !== e.target) return;
-          if (this._cloneInFlight) return;
-          this.closeModal();
-          return;
-        }
         this._lastBackdropPointerDownTarget = null;
 
         const copyBtn = e.target.closest('[data-cl-action="copy-code"], .codelab-copy-code-btn');
@@ -14059,8 +14039,8 @@ int main() {
       const initialVal = this.paletteMode === 'commands' ? '> ' : '';
 
       slot.innerHTML = `
-        <div class="codelab-palette-backdrop">
-          <div class="codelab-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+        <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
+          <div class="codelab-palette">
             <div class="codelab-palette__header">
               <span class="codelab-palette__icon">${CL_ICONS.search}</span>
               <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${this.paletteMode === 'commands' ? 'Type a command or remove > to search files…' : 'Search files by name (type > for commands)…'}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
@@ -14068,9 +14048,10 @@ int main() {
             </div>
             <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
           </div>
-        </div>
+        </dialog>
       `;
 
+      this._openModalDialog(slot, { initialFocus: '#cl-palette-input' });
       this._renderPaletteList(initialVal);
 
       const input = slot.querySelector('#cl-palette-input');
@@ -14435,8 +14416,8 @@ int main() {
       }
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal codelab-diff-modal" role="dialog" aria-modal="true" aria-label="Diff Viewer — ${escapeHtml(file)}">
+        <dialog class="codelab-dialog codelab-dialog--diff" closedby="any" aria-label="Diff Viewer — ${escapeHtml(file)}">
+          <div class="codelab-modal codelab-diff-modal" role="document">
             <div class="codelab-modal__header">
               <div style="display:flex;align-items:center;gap:10px;">
                 <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.diff}<span>Diff — ${escapeHtml(file)} (${isStarter ? 'vs Starter' : 'vs Solution'})</span></span>
@@ -14458,8 +14439,9 @@ int main() {
               ${diffBodyHtml}
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
     }
 
     _setShellCssVar(shell, prop, val) {
@@ -15228,8 +15210,8 @@ int main() {
         if (slot) {
           this._captureModalReturnFocus();
           slot.innerHTML = `
-            <div class="codelab-modal-backdrop" data-cl-backdrop="reset-confirm">
-              <div class="codelab-modal codelab-confirm-modal" id="reset-confirm-modal" data-cl-modal="reset-confirm" role="alertdialog" aria-modal="true" aria-labelledby="cl-reset-confirm-title" aria-describedby="cl-reset-confirm-desc" style="max-width:440px;">
+            <dialog class="codelab-dialog" id="reset-confirm-modal" data-cl-modal="reset-confirm" data-cl-backdrop="reset-confirm" role="alertdialog" aria-modal="true" closedby="any" aria-labelledby="cl-reset-confirm-title" aria-describedby="cl-reset-confirm-desc" style="max-width:440px;">
+              <div class="codelab-modal codelab-confirm-modal" role="document">
                 <div class="codelab-modal__header">
                   <span id="cl-reset-confirm-title">Reset Workspace</span>
                   <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
@@ -15244,8 +15226,9 @@ int main() {
                   </div>
                 </div>
               </div>
-            </div>
+            </dialog>
           `;
+          this._openModalDialog(slot, { initialFocus: '[data-cl-confirm="cancel"]' });
           const confirmBtn = slot.querySelector('#cl-confirm-reset-btn');
           if (confirmBtn) {
             confirmBtn.addEventListener('click', (ev) => {
@@ -15328,8 +15311,8 @@ int main() {
       ];
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Packages & Node Runtime">
+        <dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Packages & Node Runtime">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.box}<span>Packages &amp; Virtual Node Runtime</span></span>
               <div style="display:flex;gap:8px;">
@@ -15373,8 +15356,10 @@ int main() {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+
+      this._openModalDialog(slot, { initialFocus: '#cl-pkg-input' });
 
       const input = slot.querySelector('#cl-pkg-input');
       if (input) {
@@ -15428,8 +15413,8 @@ int main() {
       const refCode = refFiles[targetFile] || '// Reference solution not found';
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Reference Solution">
+        <dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Reference Solution">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.lightbulb}<span>Reference Solution — ${escapeHtml(targetFile)}</span></span>
               <div style="display:flex;gap:8px;">
@@ -15446,14 +15431,65 @@ int main() {
               <pre style="margin:0;white-space:pre-wrap;color:var(--cl-fg);">${escapeHtml(refCode)}</pre>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
     }
 
-    _openModalDialog(slot) {
+    _openModalDialog(slot, opts = {}) {
       if (!slot || typeof slot.querySelector !== 'function') return null;
       const dlg = slot.querySelector('dialog.codelab-dialog');
       if (!dlg) return null;
+
+      if (this._activeModalController) {
+        const prevCtrl = this._activeModalController;
+        this._activeModalController = null;
+        try { prevCtrl.dispose(); } catch (_err) { void _err; }
+      }
+
+      const mod = getModular();
+      const ModalCtrl = mod && typeof mod.ModalDialogController === 'function' ? mod.ModalDialogController : null;
+      if (ModalCtrl) {
+        const ctrl = new ModalCtrl(dlg, {
+          inertScopeRoot: this.container || undefined,
+          shouldCaptureFocus: (el) => {
+            if (!this.container || typeof this.container.contains !== 'function') return false;
+            if (!this.container.contains(el)) return false;
+            if (el.closest && el.closest('#cl-modal-slot, #cl-context-menu-slot, #cl-topbar-menu-slot')) return false;
+            return true;
+          },
+          onRequestClose: (reason) => {
+            if (opts && typeof opts.onRequestClose === 'function') {
+              const allowed = opts.onRequestClose(reason);
+              if (allowed === false) return false;
+            }
+            if (reason === 'backdrop' && this._cloneInFlight) {
+              return false;
+            }
+            if (reason === 'escape' && this._cloneInFlight && typeof this.cancelClone === 'function') {
+              this.cancelClone();
+            }
+            this.closeModal();
+            return false;
+          },
+          onAfterClose: () => {
+            if (this._activeModalController === ctrl) {
+              this.closeModal();
+            }
+          },
+          onRestoreFocus: (prev) => {
+            this._restoreWorkbenchFocus(prev || this._modalReturnFocusEl || null);
+            return true;
+          }
+        });
+        this._activeModalController = ctrl;
+        ctrl.open({
+          returnFocusEl: this._modalReturnFocusEl || null,
+          initialFocus: opts && opts.initialFocus !== undefined ? opts.initialFocus : undefined
+        });
+        return dlg;
+      }
+
       if (typeof dlg.showModal === 'function') {
         try {
           if (!dlg.open) dlg.showModal();
@@ -15490,11 +15526,17 @@ int main() {
     closeModal(opts = {}) {
       this._lastBackdropPointerDownTarget = null;
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
-      const hadModal = Boolean(slot && slot.innerHTML && slot.innerHTML.trim() !== '');
-      const prior = this._modalReturnFocusEl || null;
+      const ctrl = this._activeModalController || null;
+      this._activeModalController = null;
+      const hadModal = Boolean(ctrl || (slot && slot.innerHTML && slot.innerHTML.trim() !== ''));
+      const prior = this._modalReturnFocusEl || (ctrl && typeof ctrl.getReturnFocusElement === 'function' ? ctrl.getReturnFocusElement() : null) || null;
       this._modalReturnFocusEl = null;
       const onCloseCb = this._onModalClosedCallback || null;
       this._onModalClosedCallback = null;
+      if (ctrl) {
+        try { ctrl.close({ restoreFocus: false }); } catch (_err) { void _err; }
+        try { ctrl.dispose(); } catch (_err) { void _err; }
+      }
       if (slot) {
         const openDlg = typeof slot.querySelector === 'function' ? slot.querySelector('dialog.codelab-dialog[open]') : null;
         if (openDlg && typeof openDlg.close === 'function') {
@@ -20135,8 +20177,8 @@ int main() {
         };
         this._onModalClosedCallback = () => finish('cancel');
         slot.innerHTML = `
-          <div class="codelab-modal-backdrop" data-cl-backdrop="workspace-confirm">
-            <div class="codelab-modal codelab-confirm-modal" id="workspace-confirm-modal" data-cl-modal="workspace-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-ws-confirm-title" aria-describedby="cl-ws-confirm-desc" style="max-width:480px;">
+          <dialog class="codelab-dialog" id="workspace-confirm-modal" data-cl-modal="workspace-confirm" data-cl-backdrop="workspace-confirm" closedby="any" aria-labelledby="cl-ws-confirm-title" aria-describedby="cl-ws-confirm-desc" style="max-width:480px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
               <div class="codelab-modal__header">
                 <span id="cl-ws-confirm-title">${escapeHtml(titleText)}</span>
                 <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
@@ -20152,8 +20194,9 @@ int main() {
                 </div>
               </div>
             </div>
-          </div>
+          </dialog>
         `;
+        this._openModalDialog(slot, { initialFocus: '[data-cl-confirm="isolated"]' });
         const isoBtn = slot.querySelector('[data-cl-confirm="isolated"]');
         const repBtn = slot.querySelector('[data-cl-confirm="replace"]');
         const canBtn = slot.querySelector('[data-cl-confirm="cancel"]');
@@ -20206,8 +20249,8 @@ int main() {
           `).join('')
         : '<p style="margin:0;color:var(--cl-fg-muted);">No saved workspaces found yet.</p>';
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" data-cl-modal="recent-workspaces" role="dialog" aria-modal="true" aria-labelledby="cl-recent-ws-title" style="max-width:480px;">
+        <dialog class="codelab-dialog" data-cl-modal="recent-workspaces" closedby="any" aria-labelledby="cl-recent-ws-title" style="max-width:480px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span id="cl-recent-ws-title">Open Recent Workspace</span>
               <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
@@ -20216,8 +20259,9 @@ int main() {
               ${rowsHtml}
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
       slot.querySelectorAll('[data-cl-workspace]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.preventDefault();
@@ -20565,8 +20609,8 @@ int main() {
       const curLn = (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
       const curCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Go to Line and Column" style="max-width:380px;">
+        <dialog class="codelab-dialog" closedby="any" aria-label="Go to Line and Column" style="max-width:380px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>Go to Line/Column</span>
               <button type="button" class="codelab-btn" data-cl-action="close-modal">Close</button>
@@ -20578,8 +20622,9 @@ int main() {
               </form>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot, { initialFocus: '#cl-goto-line-input' });
       const form = slot.querySelector('#cl-goto-line-form');
       const input = slot.querySelector('#cl-goto-line-input');
       if (input && typeof input.focus === 'function') {
@@ -20659,8 +20704,8 @@ int main() {
         ['Run Code', '⌘↵']
       ];
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+        <dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Keyboard Shortcuts">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>Keyboard Shortcuts</span>
               <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
@@ -20671,8 +20716,9 @@ int main() {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot, { initialFocus: '[data-cl-action="close-modal"]' });
       const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
       if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
     }
@@ -21208,8 +21254,8 @@ int main() {
       const presetBranch = (initialOpts && typeof initialOpts.branch === 'string') ? initialOpts.branch : '';
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop" data-cl-backdrop="clone-repo">
-          <div class="codelab-modal codelab-clone-modal" data-cl-modal="clone-repo" role="dialog" aria-modal="true" aria-labelledby="cl-clone-modal-title" aria-describedby="cl-clone-modal-desc" style="max-width:520px;">
+        <dialog class="codelab-dialog" data-cl-modal="clone-repo" data-cl-backdrop="clone-repo" closedby="any" aria-labelledby="cl-clone-modal-title" aria-describedby="cl-clone-modal-desc" style="max-width:520px;">
+          <div class="codelab-modal codelab-clone-modal" role="document">
             <div class="codelab-modal__header">
               <span id="cl-clone-modal-title" style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.gitBranch || CL_ICONS.terminal || CL_ICONS.folder}<span>Clone Public GitHub Repository</span></span>
               <button type="button" class="codelab-btn" id="cl-clone-close-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
@@ -21239,8 +21285,12 @@ int main() {
               </form>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+
+      const cloneDialogEl = this._openModalDialog(slot, {
+        initialFocus: (!initialOpts || initialOpts.autoFocus !== false) ? '#cl-clone-repo-input' : null
+      });
 
       const form = slot.querySelector('#cl-clone-repo-form');
       const repoInputEl = slot.querySelector('#cl-clone-repo-input');
@@ -21285,6 +21335,9 @@ int main() {
       };
 
       const setInFlightUi = (inFlight) => {
+        if (cloneDialogEl) {
+          cloneDialogEl.setAttribute('closedby', inFlight ? 'closerequest' : 'any');
+        }
         if (repoInputEl) repoInputEl.disabled = inFlight;
         if (branchInputEl) branchInputEl.disabled = inFlight;
         if (submitBtn) {
