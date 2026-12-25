@@ -31,7 +31,16 @@
     "src/workbench/icons.ts",
     "src/workbench/xterm-adapter.ts",
     "src/workbench/intellisense.ts",
+    "src/workbench/command-palette.ts",
+    "src/workbench/editor.ts",
+    "src/workbench/index.ts",
+    "src/runtime/test-harness.ts",
     "src/extensions/linux.ts",
+    "src/extensions/umbrella.ts",
+    "src/extensions/guided-lab.ts",
+    "src/extensions/javascript.ts",
+    "src/extensions/typescript.ts",
+    "src/index.ts",
     "src/linux-options.ts",
     "packages/*/src/**/*.ts"
   ]
