@@ -154,7 +154,9 @@ function makeContainer() {
     assert.equal(emptyRes.ok, false);
     assert.equal(emptyRes.code, 'empty');
 
-    const tooLargeRes = await detailed('A'.repeat(CodeLabWorkbenchComponents.URL_SNAPSHOT_MAX_LENGTH + 1));
+    const tooLargeRes = await detailed(
+      'A'.repeat(CodeLabWorkbenchComponents.URL_SNAPSHOT_MAX_LENGTH + 1)
+    );
     assert.equal(tooLargeRes.ok, false);
     assert.equal(tooLargeRes.code, 'too_large');
 
@@ -167,7 +169,10 @@ function makeContainer() {
       lang: 'js',
       activeFile: 'main.js',
       files: {
-        'main.js': 'function fib(n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\nconsole.log(fib(10));\n'.repeat(12)
+        'main.js':
+          'function fib(n) { return n <= 1 ? n : fib(n - 1) + fib(n - 2); }\nconsole.log(fib(10));\n'.repeat(
+            12
+          )
       },
       stdin: ''
     });
@@ -175,10 +180,15 @@ function makeContainer() {
     const truncRes = await detailed(truncatedToken);
     assert.equal(truncRes.ok, false);
     assert.equal(truncRes.code, 'corrupted_or_truncated');
-    assert.equal(await CodeLabWorkbenchComponents.decompressWorkspaceSnapshot(truncatedToken), null);
+    assert.equal(
+      await CodeLabWorkbenchComponents.decompressWorkspaceSnapshot(truncatedToken),
+      null
+    );
 
     // Valid Base64url JSON missing required files object
-    const invalidPayloadToken = Buffer.from(JSON.stringify({ lang: 'js', notFiles: 123 })).toString('base64url');
+    const invalidPayloadToken = Buffer.from(JSON.stringify({ lang: 'js', notFiles: 123 })).toString(
+      'base64url'
+    );
     const invalidPayloadRes = await detailed(invalidPayloadToken);
     assert.equal(invalidPayloadRes.ok, false);
     assert.equal(invalidPayloadRes.code, 'invalid_payload');
@@ -228,6 +238,7 @@ function makeContainer() {
 
     assert.ok(targetWb.files['demo.js']);
     assert.equal(targetWb.files['demo.js'], 'console.log("snapshot demo");');
+    global.window.location.hash = '';
   });
 
   await test('workbench.shareSnapshot isolates clipboard rejection and opens manual copy dialog', async () => {
@@ -248,7 +259,11 @@ function makeContainer() {
       let replacedUrl = '';
       global.window = {
         location: { origin: 'https://codelab.local', pathname: '/embed', hash: '' },
-        history: { replaceState: (_s, _t, u) => { replacedUrl = u; } }
+        history: {
+          replaceState: (_s, _t, u) => {
+            replacedUrl = u;
+          }
+        }
       };
 
       const container = makeContainer();
@@ -258,7 +273,9 @@ function makeContainer() {
       });
 
       const toasts = [];
-      wb._showToast = (msg, kind) => { toasts.push({ msg, kind }); };
+      wb._showToast = (msg, kind) => {
+        toasts.push({ msg, kind });
+      };
 
       await wb.shareSnapshot();
 
@@ -303,7 +320,11 @@ function makeContainer() {
       let replacedUrl = '';
       global.window = {
         location: { origin: 'https://codelab.local', pathname: '/app', hash: '' },
-        history: { replaceState: (_s, _t, u) => { replacedUrl = u; } }
+        history: {
+          replaceState: (_s, _t, u) => {
+            replacedUrl = u;
+          }
+        }
       };
 
       const warnContainer = makeContainer();
@@ -328,7 +349,11 @@ function makeContainer() {
       let hardCapReplaced = false;
       global.window = {
         location: { origin: 'https://codelab.local', pathname: '/app', hash: '' },
-        history: { replaceState: () => { hardCapReplaced = true; } }
+        history: {
+          replaceState: () => {
+            hardCapReplaced = true;
+          }
+        }
       };
 
       const maxContainer = makeContainer();
@@ -348,8 +373,12 @@ function makeContainer() {
       // Verify ZIP export trigger and graceful fallback when CodeLabZip is absent
       let zipCalledWith = null;
       let jsonCalledWith = null;
-      maxWb.exportProjectZip = (opts) => { zipCalledWith = opts; };
-      maxWb.exportWorkspace = (opts) => { jsonCalledWith = opts; };
+      maxWb.exportProjectZip = (opts) => {
+        zipCalledWith = opts;
+      };
+      maxWb.exportWorkspace = (opts) => {
+        jsonCalledWith = opts;
+      };
       const origZip = globalThis.CodeLabZip;
       try {
         globalThis.CodeLabZip = { createZip: () => new Uint8Array([1, 2, 3]) };
@@ -374,7 +403,9 @@ function makeContainer() {
         files: { 'huge.txt': makeIncompressible(45000) }
       });
       let headlessToast = null;
-      headlessWb._showToast = (msg, kind) => { headlessToast = { msg, kind }; };
+      headlessWb._showToast = (msg, kind) => {
+        headlessToast = { msg, kind };
+      };
       await headlessWb.shareSnapshot();
       assert.ok(headlessToast && headlessToast.kind === 'error');
       assert.match(headlessToast.msg, /limit|ZIP/i);
@@ -404,7 +435,9 @@ function makeContainer() {
           hash: `#codelab=${truncatedToken}`
         },
         history: {
-          replaceState: (_s, _t, u) => { replacedCleanUrl = u; }
+          replaceState: (_s, _t, u) => {
+            replacedCleanUrl = u;
+          }
         }
       };
 
@@ -572,7 +605,13 @@ function makeContainer() {
       }
     };
     let prevented = false;
-    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    wb._escHandler({
+      key: 'Escape',
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      }
+    });
     assert.equal(inlineDiffClosed, 1);
     assert.equal(prevented, true);
     assert.equal(wb.isFullscreen, true);
@@ -587,7 +626,13 @@ function makeContainer() {
       return origCloseScmDiff();
     };
     prevented = false;
-    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    wb._escHandler({
+      key: 'Escape',
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      }
+    });
     assert.equal(scmDiffClosed, 1);
     assert.equal(wb._activeScmDiffFile, null);
     assert.equal(prevented, true);
@@ -604,7 +649,13 @@ function makeContainer() {
       }
     };
     prevented = false;
-    wb._escHandler({ key: 'Escape', defaultPrevented: false, preventDefault: () => { prevented = true; } });
+    wb._escHandler({
+      key: 'Escape',
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      }
+    });
     assert.equal(scmManagerClosed, 1);
     assert.equal(prevented, true);
     assert.equal(wb.isFullscreen, true);
@@ -627,7 +678,9 @@ function makeContainer() {
         files: { 'default.js': 'console.log("default");' }
       });
       const toasts1 = [];
-      wb1._showToast = (message, kind) => { toasts1.push({ message, kind }); };
+      wb1._showToast = (message, kind) => {
+        toasts1.push({ message, kind });
+      };
       global.window = {
         location: {
           origin: 'https://codelab.local',
@@ -643,13 +696,16 @@ function makeContainer() {
       assert.match(toasts1[0].message, /Could not restore shared workspace link/i);
 
       // Case 2: Decompressor throws an unexpected error
+      global.window.location.hash = '';
       const container2 = makeContainer();
       const wb2 = new CodeLab.CodeLabWorkbench(container2, {
         labId: 'bad-snapshot-throw',
         files: { 'default.js': 'console.log("default");' }
       });
       const toasts2 = [];
-      wb2._showToast = (message, kind) => { toasts2.push({ message, kind }); };
+      wb2._showToast = (message, kind) => {
+        toasts2.push({ message, kind });
+      };
       globalThis.CodeLabWorkbenchComponents = {
         ...CodeLabWorkbenchComponents,
         decompressWorkspaceSnapshot: async () => {
@@ -677,7 +733,9 @@ function makeContainer() {
       const appended = [];
       const container = makeContainer();
       const toastHost = container.querySelector('#cl-toast-container');
-      toastHost.appendChild = (el) => { appended.push(el); };
+      toastHost.appendChild = (el) => {
+        appended.push(el);
+      };
 
       const wb = new CodeLab.CodeLabWorkbench(container, { labId: 'toast-variants-test' });
       global.document = {
@@ -706,9 +764,18 @@ function makeContainer() {
       // Success uses check icon polyline, warning uses warning triangle path, and icons differ across kinds
       assert.match(appended[1].innerHTML, /polyline points="13\.5 4\.5 6\.5 11\.5 2\.5 7\.5"/);
       assert.match(appended[2].innerHTML, /M7\.15 2\.5a1 1 0 0 1 1\.7 0/);
-      assert.notEqual(appended[0].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
-      assert.notEqual(appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
-      assert.notEqual(appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0], appended[3].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]);
+      assert.notEqual(
+        appended[0].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0],
+        appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]
+      );
+      assert.notEqual(
+        appended[1].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0],
+        appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]
+      );
+      assert.notEqual(
+        appended[2].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0],
+        appended[3].innerHTML.match(/<svg[\s\S]*?<\/svg>/)?.[0]
+      );
     } finally {
       global.document = prevDocument;
       global.setTimeout = prevSetTimeout;
@@ -732,18 +799,30 @@ function makeContainer() {
       };
       let toastMsg = '';
       let toastKind = '';
-      wb._showToast = (msg, kind) => { toastMsg = msg; toastKind = kind; };
+      wb._showToast = (msg, kind) => {
+        toastMsg = msg;
+        toastKind = kind;
+      };
 
       await wb.shareSnapshot();
       assert.equal(toastKind, 'success');
       assert.match(toastMsg, /Snapshot link/);
-      assert.ok(!toastMsg.includes('#codelab='), `Toast should not expose raw #codelab= syntax: ${toastMsg}`);
+      assert.ok(
+        !toastMsg.includes('#codelab='),
+        `Toast should not expose raw #codelab= syntax: ${toastMsg}`
+      );
 
       const commands = wb._getPaletteCommands();
       const shareCmd = commands.find((c) => c.id === 'share-snapshot');
       assert.ok(shareCmd, 'share-snapshot command should exist');
-      assert.ok(!shareCmd.label.includes('#codelab='), `Command label should not expose raw #codelab= syntax: ${shareCmd.label}`);
-      assert.ok(!container.innerHTML.includes('#codelab='), 'Rendered toolbar should not expose raw #codelab= syntax');
+      assert.ok(
+        !shareCmd.label.includes('#codelab='),
+        `Command label should not expose raw #codelab= syntax: ${shareCmd.label}`
+      );
+      assert.ok(
+        !container.innerHTML.includes('#codelab='),
+        'Rendered toolbar should not expose raw #codelab= syntax'
+      );
     } finally {
       global.window = prevWindow;
     }

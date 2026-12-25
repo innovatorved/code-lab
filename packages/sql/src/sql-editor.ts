@@ -36,10 +36,11 @@ interface SqlHistorySnapshot {
   readonly selEnd: number;
 }
 
-const AUTO_INDENT_CLAUSES = /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
+const AUTO_INDENT_CLAUSES =
+  /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
 const PAIR_MAP: Readonly<Record<string, string>> = {
   '(': ')',
-  '\'': '\'',
+  "'": "'",
   '"': '"'
 };
 
@@ -92,7 +93,8 @@ export function createSqlEditor(
     throw new Error('createSqlEditor requires a valid container element');
   }
 
-  const ownerDoc = containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  const ownerDoc =
+    containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
   ensureSqlStylesInjected(ownerDoc);
 
   const uid = `cl-sql-${++instanceSeq}`;
@@ -118,7 +120,7 @@ export function createSqlEditor(
 
   const minLines = Math.max(1, options.minLines ?? (mode === 'playground' ? 10 : 3));
   const maxLines = Math.max(minLines, options.maxLines ?? (mode === 'playground' ? 28 : 16));
-  const showToolbar = options.showToolbar ?? (mode === 'playground');
+  const showToolbar = options.showToolbar ?? mode === 'playground';
 
   const docFactory = ownerDoc ?? document;
   const rootEl = docFactory.createElement('div');
@@ -427,10 +429,7 @@ export function createSqlEditor(
       }
     }
 
-    if (
-      lineCount === lastGutterLineCount &&
-      sameSeverityMap(lineSeverity, lastGutterSeverity)
-    ) {
+    if (lineCount === lastGutterLineCount && sameSeverityMap(lineSeverity, lastGutterSeverity)) {
       return;
     }
 
@@ -524,7 +523,10 @@ export function createSqlEditor(
   };
 
   const syncSelectionTracker = (): void => {
-    const start = clampOffset(textareaEl.selectionStart ?? currentValue.length, currentValue.length);
+    const start = clampOffset(
+      textareaEl.selectionStart ?? currentValue.length,
+      currentValue.length
+    );
     const end = clampOffset(textareaEl.selectionEnd ?? start, currentValue.length);
     lastSelStart = start;
     lastSelEnd = end;
@@ -546,7 +548,10 @@ export function createSqlEditor(
     if (nextValue === currentValue) {
       return false;
     }
-    const prevSelStart = clampOffset(textareaEl.selectionStart ?? lastSelStart, currentValue.length);
+    const prevSelStart = clampOffset(
+      textareaEl.selectionStart ?? lastSelStart,
+      currentValue.length
+    );
     const prevSelEnd = clampOffset(textareaEl.selectionEnd ?? lastSelEnd, currentValue.length);
     pushUndoSnapshot(currentValue, prevSelStart, prevSelEnd);
     currentValue = nextValue;
@@ -647,7 +652,8 @@ export function createSqlEditor(
     const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 768;
     const popupWidth = completionListEl.offsetWidth || Math.min(380, Math.max(220, vw - 16));
-    const popupHeight = completionListEl.offsetHeight || Math.min(210, completions.length * 30 + 10);
+    const popupHeight =
+      completionListEl.offsetHeight || Math.min(210, completions.length * 30 + 10);
 
     const left = Math.max(8, Math.min(caretLeft, vw - popupWidth - 8));
     const spaceBelow = vh - caretBottom - 8;
@@ -684,7 +690,9 @@ export function createSqlEditor(
         const selected = idx === activeCompletionIdx ? 'true' : 'false';
         const badges: string[] = [];
         if (item.secondaryBadge) {
-          badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`);
+          badges.push(
+            `<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`
+          );
         }
         if (item.badge) {
           badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.badge)}</span>`);
@@ -1012,14 +1020,15 @@ export function createSqlEditor(
       if (end > start) {
         event.preventDefault();
         const selected = currentValue.slice(start, end);
-        const nextVal = currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
+        const nextVal =
+          currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
         commitEdit(nextVal, start + 1, end + 1);
         renderHighlight();
         options.onChange?.(currentValue);
         return;
       }
       // Skip over closing quote/paren if already right ahead
-      if ((openChar === '\'' || openChar === '"') && currentValue[start] === closeChar) {
+      if ((openChar === "'" || openChar === '"') && currentValue[start] === closeChar) {
         event.preventDefault();
         setTextareaSelection(start + 1, start + 1);
         syncSelectionTracker();
@@ -1028,7 +1037,8 @@ export function createSqlEditor(
       const nextCh = currentValue[start] ?? '';
       if (!nextCh || /[\s),;]/.test(nextCh)) {
         event.preventDefault();
-        const nextVal = currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
+        const nextVal =
+          currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
         commitEdit(nextVal, start + 1, start + 1);
         renderHighlight();
         options.onChange?.(currentValue);

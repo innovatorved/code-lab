@@ -73,7 +73,10 @@ test.describe('WCAG 2.2 Keyboard Escape-then-Tab across workbench and SQL surfac
       // Verify diagnostics add/clear preserves the hint ID
       const diagCheck = await page.evaluate(
         ({ expr, sel, expectedHintId }) => {
-          const ed = (expr === 'window.__sqlEditor' ? (window as any).__sqlEditor : (window as any).__sqlInlineEditor);
+          const ed =
+            expr === 'window.__sqlEditor'
+              ? (window as any).__sqlEditor
+              : (window as any).__sqlInlineEditor;
           const ta = document.querySelector(sel) as HTMLTextAreaElement;
           ed.setDiagnostics([{ severity: 'error', message: 'column missing', line: 1 }]);
           const during = (ta.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
@@ -104,9 +107,9 @@ test.describe('WCAG 2.2 Keyboard Escape-then-Tab across workbench and SQL surfac
       // Escape enables Tab-moves-focus and updates polite role="status" live region
       await page.keyboard.press('Escape');
       const rootSelector = label === 'playground' ? '#sql-playground' : '#sql-inline-host';
-      await expect(page.locator(`${rootSelector} [role="status"][aria-live="polite"].cl-sql-sr-only`)).toContainText(
-        /Tab moves focus/i
-      );
+      await expect(
+        page.locator(`${rootSelector} [role="status"][aria-live="polite"].cl-sql-sr-only`)
+      ).toContainText(/Tab moves focus/i);
 
       // Tab moves focus cleanly out of the SQL textarea
       await page.keyboard.press('Tab');
@@ -117,7 +120,9 @@ test.describe('WCAG 2.2 Keyboard Escape-then-Tab across workbench and SQL surfac
       await textarea.click();
       await page.keyboard.press('Escape');
       await page.keyboard.press('Shift+Tab');
-      const stillFocusedAfterShiftTab = await textarea.evaluate((el) => document.activeElement === el);
+      const stillFocusedAfterShiftTab = await textarea.evaluate(
+        (el) => document.activeElement === el
+      );
       expect(stillFocusedAfterShiftTab).toBe(false);
     }
 

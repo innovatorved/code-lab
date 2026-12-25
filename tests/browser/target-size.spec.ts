@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('WCAG 2.5.8 Target Size (Minimum 24px)', () => {
-  test('workbench controls and splitters meet >= 24px target size without blocking neighbors', async ({ page }) => {
+  test('workbench controls and splitters meet >= 24px target size without blocking neighbors', async ({
+    page
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/workbench?theme=dark&persist=0', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.codelab-file-item');
@@ -67,7 +69,7 @@ test.describe('WCAG 2.5.8 Target Size (Minimum 24px)', () => {
     expect(hSplitterBox!.height).toBeGreaterThanOrEqual(24);
 
     // Verify splitter hit areas do not block clicking adjacent explorer buttons or panel tabs
-    const lastExplorerBtn = page.locator('.codelab-explorer__btn').last();
+    const lastExplorerBtn = page.locator('.codelab-explorer__btn:visible').last();
     await lastExplorerBtn.click();
 
     const problemsTab = page.locator('.codelab-panel__tab', { hasText: /Problems/i }).first();
@@ -84,9 +86,13 @@ test.describe('WCAG 2.5.8 Target Size (Minimum 24px)', () => {
     expect(editorHeight).toBeGreaterThanOrEqual(488);
   });
 
-  test('guided mode vertical splitter, preview splitter, and task checkboxes meet >= 24px target size', async ({ page }) => {
+  test('guided mode vertical splitter, preview splitter, and task checkboxes meet >= 24px target size', async ({
+    page
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/workbench?mode=guided&theme=dark&persist=0&nomount=1', { waitUntil: 'domcontentloaded' });
+    await page.goto('/workbench?mode=guided&theme=dark&persist=0&nomount=1', {
+      waitUntil: 'domcontentloaded'
+    });
     await page.evaluate(() => {
       (window as any).__codelabTest.mount({
         mode: 'guided',
@@ -137,7 +143,9 @@ test.describe('WCAG 2.5.8 Target Size (Minimum 24px)', () => {
     expect(previewSplitterWidth).toBeGreaterThanOrEqual(24);
   });
 
-  test('settings UI defines --cl-target-min and sizes .cl-ui-checkbox to >= 24x24px', async ({ page }) => {
+  test('settings UI defines --cl-target-min and sizes .cl-ui-checkbox to >= 24x24px', async ({
+    page
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/workbench?theme=dark&persist=0', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.codelab-file-item');

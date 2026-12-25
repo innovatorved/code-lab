@@ -900,7 +900,9 @@ async function runTestSuite() {
   // ───────────────────────────────────────────────────────────────────────────
   // Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete
   // ───────────────────────────────────────────────────────────────────────────
-  console.log('\n=== Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete ===');
+  console.log(
+    '\n=== Tier 7: Frame-Batched DOM Updates, Ring Scrollback & Incremental AutoComplete ==='
+  );
 
   function createInstrumentedDom({ withFragment = true } = {}) {
     const stats = {
@@ -923,9 +925,15 @@ async function runTestSuite() {
         parentNode: null,
         style: {},
         attrs: {},
-        setAttribute(k, v) { this.attrs[k] = v; },
-        removeAttribute(k) { delete this.attrs[k]; },
-        get innerHTML() { return _innerHTML; },
+        setAttribute(k, v) {
+          this.attrs[k] = v;
+        },
+        removeAttribute(k) {
+          delete this.attrs[k];
+        },
+        get innerHTML() {
+          return _innerHTML;
+        },
         set innerHTML(val) {
           const s = String(val);
           stats.innerHtmlWrites++;
@@ -937,7 +945,9 @@ async function runTestSuite() {
 
     const logEl = {
       children: [],
-      get firstChild() { return this.children[0] || null; },
+      get firstChild() {
+        return this.children[0] || null;
+      },
       appendChild(node) {
         stats.logAppendChildCalls++;
         if (node && node._isFragment) {
@@ -961,7 +971,9 @@ async function runTestSuite() {
         }
         return node;
       },
-      get innerHTML() { return this.children.map((c) => c.innerHTML).join(''); },
+      get innerHTML() {
+        return this.children.map((c) => c.innerHTML).join('');
+      },
       set innerHTML(val) {
         if (val === '') {
           for (const c of this.children) c.parentNode = null;
@@ -984,7 +996,9 @@ async function runTestSuite() {
     const inputEl = { value: '', focus() {}, addEventListener() {}, removeEventListener() {} };
     let _containerHtml = '';
     const container = {
-      get innerHTML() { return _containerHtml; },
+      get innerHTML() {
+        return _containerHtml;
+      },
       set innerHTML(val) {
         stats.containerInnerHtmlWrites++;
         _containerHtml = String(val);
@@ -1113,17 +1127,33 @@ async function runTestSuite() {
       assert.equal(engine.logs.length, 1);
       assert.equal(engine.logs[0].text.length, 500);
       assert.equal(rafQueue.size, 1, 'Expected exactly 1 scheduled requestAnimationFrame');
-      assert.equal(env.logEl.children.length, 0, 'DOM must not mutate before animation frame fires');
+      assert.equal(
+        env.logEl.children.length,
+        0,
+        'DOM must not mutate before animation frame fires'
+      );
       assert.equal(env.stats.scrollHeightReads, 0, 'scrollHeight must not be read before flush');
 
       flushFrame();
 
       assert.equal(env.logEl.children.length, 1);
       assert.equal(env.logEl.children[0].innerHTML.length, 500);
-      assert.equal(env.stats.innerHtmlWrites, 1, '500 single-line chunks must only write innerHTML once per frame');
+      assert.equal(
+        env.stats.innerHtmlWrites,
+        1,
+        '500 single-line chunks must only write innerHTML once per frame'
+      );
       assert.equal(env.stats.innerHtmlBytes, 500, 'Expected O(N) HTML bytes written, not O(N^2)');
-      assert.equal(env.stats.scrollHeightReads, 1, 'Expected exactly 1 scrollHeight read per frame');
-      assert.equal(env.stats.querySelectorCalls, queriesAfterMount, 'Expected 0 querySelector calls during flush');
+      assert.equal(
+        env.stats.scrollHeightReads,
+        1,
+        'Expected exactly 1 scrollHeight read per frame'
+      );
+      assert.equal(
+        env.stats.querySelectorCalls,
+        queriesAfterMount,
+        'Expected 0 querySelector calls during flush'
+      );
 
       // Multi-line burst uses DocumentFragment for single logEl.appendChild
       env.stats.scrollHeightReads = 0;
@@ -1138,9 +1168,17 @@ async function runTestSuite() {
       flushFrame();
 
       assert.equal(env.logEl.children.length, 26);
-      assert.equal(env.stats.createFragmentCalls, 1, 'Expected 1 DocumentFragment for multi-line append');
+      assert.equal(
+        env.stats.createFragmentCalls,
+        1,
+        'Expected 1 DocumentFragment for multi-line append'
+      );
       assert.equal(env.stats.logAppendChildCalls, 1, 'Expected 1 logEl.appendChild(fragment) call');
-      assert.equal(env.stats.scrollHeightReads, 1, 'Expected 1 scrollHeight read for the entire burst');
+      assert.equal(
+        env.stats.scrollHeightReads,
+        1,
+        'Expected 1 scrollHeight read for the entire burst'
+      );
 
       // Pending rAF cancellation on clear(), render(), and destroy()
       engine.writeStreamChunk('stale-before-clear\n');
@@ -1197,12 +1235,19 @@ async function runTestSuite() {
       assert.equal(engine.logs.length, maxScrollback, `Expected logs.length === ${maxScrollback}`);
       assert.equal(engine.logs[0].text, 'line-80\n');
       assert.equal(engine.logs[maxScrollback - 1].text, 'line-129\n');
-      assert.equal(env.logEl.children.length, maxScrollback, 'DOM children must be pruned to maxScrollback');
+      assert.equal(
+        env.logEl.children.length,
+        maxScrollback,
+        'DOM children must be pruned to maxScrollback'
+      );
       assert.equal(env.logEl.children[0].innerHTML, 'line-80\n');
       assert.equal(env.logEl.children[maxScrollback - 1].innerHTML, 'line-129\n');
 
       // Public logs setter contract
-      engine.logs = [{ type: 'stdout', text: 'reset-0' }, { type: 'stderr', text: 'reset-1' }];
+      engine.logs = [
+        { type: 'stdout', text: 'reset-0' },
+        { type: 'stderr', text: 'reset-1' }
+      ];
       assert.equal(engine.logs.length, 2);
       assert.equal(engine.logs[0].text, 'reset-0');
       assert.equal(engine.logs[1].type, 'stderr');
@@ -1258,7 +1303,11 @@ async function runTestSuite() {
         'autoComplete must not rewrite container.innerHTML'
       );
       assert.equal(env.logEl.children.length, 22, 'autoComplete must append 2 completion lines');
-      assert.equal(env.logEl.children[0], firstExistingNode, 'Existing scrollback DOM nodes must be preserved');
+      assert.equal(
+        env.logEl.children[0],
+        firstExistingNode,
+        'Existing scrollback DOM nodes must be preserved'
+      );
       assert.equal(env.logEl.children[20].innerHTML.includes('codelab:/workspace$ e'), true);
       assert.equal(env.logEl.children[21].innerHTML, 'echo  env  export');
       assert.equal(engine.logs.length, 22);
@@ -1284,7 +1333,14 @@ async function runTestSuite() {
   const repoRoot = path.resolve(__dirname, '..');
   execFileSync(
     path.join(repoRoot, 'node_modules', '.bin', 'esbuild'),
-    ['src/workbench/xterm-adapter.ts', '--bundle', '--format=cjs', '--platform=node', `--outfile=${xtermBundleOut}`, '--log-level=warning'],
+    [
+      'src/workbench/xterm-adapter.ts',
+      '--bundle',
+      '--format=cjs',
+      '--platform=node',
+      `--outfile=${xtermBundleOut}`,
+      '--log-level=warning'
+    ],
     { cwd: repoRoot, stdio: 'inherit' }
   );
   const { XtermTerminalEngine } = require(xtermBundleOut);
@@ -1296,9 +1352,15 @@ async function runTestSuite() {
       rows,
       writes,
       options: { convertEol: true },
-      write(chunk) { writes.push(String(chunk)); },
-      reset() { writes.push('<RESET>'); },
-      clear() { writes.push('<CLEAR>'); },
+      write(chunk) {
+        writes.push(String(chunk));
+      },
+      reset() {
+        writes.push('<RESET>');
+      },
+      clear() {
+        writes.push('<CLEAR>');
+      },
       focus() {},
       dispose() {}
     };
@@ -1330,8 +1392,16 @@ async function runTestSuite() {
       eng.cursor = 7;
       eng.updateActiveLine();
       const midWrite = mockXterm.writes[mockXterm.writes.length - 1];
-      assert.equal(midWrite.startsWith('\x1b[1A\r\x1b[J'), true, `Expected move-up and erase down, got: ${JSON.stringify(midWrite)}`);
-      assert.equal(midWrite.endsWith('\r\x1b[1A\x1b[10G'), true, `Expected row 0 col 10 cursor restore, got: ${JSON.stringify(midWrite)}`);
+      assert.equal(
+        midWrite.startsWith('\x1b[1A\r\x1b[J'),
+        true,
+        `Expected move-up and erase down, got: ${JSON.stringify(midWrite)}`
+      );
+      assert.equal(
+        midWrite.endsWith('\r\x1b[1A\x1b[10G'),
+        true,
+        `Expected row 0 col 10 cursor restore, got: ${JSON.stringify(midWrite)}`
+      );
       assert.equal(eng._promptCursorRow, 0);
       assert.equal(eng._promptRowCount, 2);
 
@@ -1340,7 +1410,11 @@ async function runTestSuite() {
       eng.cursor = 8;
       eng.updateActiveLine();
       const shrinkWrite = mockXterm.writes[mockXterm.writes.length - 1];
-      assert.equal(shrinkWrite.startsWith('\r\x1b[J'), true, `Expected erase down when shrinking from 2 rows, got: ${JSON.stringify(shrinkWrite)}`);
+      assert.equal(
+        shrinkWrite.startsWith('\r\x1b[J'),
+        true,
+        `Expected erase down when shrinking from 2 rows, got: ${JSON.stringify(shrinkWrite)}`
+      );
       assert.equal(eng._promptRowCount, 1);
       assert.equal(eng._promptCursorRow, 0);
 
@@ -1363,7 +1437,11 @@ async function runTestSuite() {
       eng.clear();
       const postClearWrites = mockXterm.writes.slice(writesBeforeClear);
       assert.equal(postClearWrites[0], '<RESET>');
-      assert.equal(postClearWrites[1].includes('\x1b[1A'), false, 'Redraw after clear() must not move cursor up');
+      assert.equal(
+        postClearWrites[1].includes('\x1b[1A'),
+        false,
+        'Redraw after clear() must not move cursor up'
+      );
       assert.equal(eng._promptRowCount, 1);
       assert.equal(eng._promptCursorRow, 0);
     });
@@ -1384,7 +1462,9 @@ async function runTestSuite() {
 
       assert.equal(eng.isBusy, false, 'isBusy should reset after rejected promise');
       assert.equal(
-        mockXterm.writes.some((w) => w.includes('\x1b[31m') && w.includes('simulated command failure')),
+        mockXterm.writes.some(
+          (w) => w.includes('\x1b[31m') && w.includes('simulated command failure')
+        ),
         true,
         'Expected red ANSI stderr error output in xterm writes'
       );
@@ -1407,7 +1487,11 @@ async function runTestSuite() {
       eng._handleXtermData('z');
       eng._handleXtermData('z');
       const failedWrite = mockXterm.writes[mockXterm.writes.length - 1];
-      assert.equal(failedWrite.includes('(failed reverse-i-search)'), true, `Expected failed indicator, got: ${JSON.stringify(failedWrite)}`);
+      assert.equal(
+        failedWrite.includes('(failed reverse-i-search)'),
+        true,
+        `Expected failed indicator, got: ${JSON.stringify(failedWrite)}`
+      );
 
       // Backspace to empty and search for matching command
       eng._handleXtermData('\x7f');
@@ -1415,7 +1499,11 @@ async function runTestSuite() {
       eng._handleXtermData('e');
       eng._handleXtermData('c');
       const matchedWrite = mockXterm.writes[mockXterm.writes.length - 1];
-      assert.equal(matchedWrite.includes('(failed reverse-i-search)'), false, 'Matched search should not show failed indicator');
+      assert.equal(
+        matchedWrite.includes('(failed reverse-i-search)'),
+        false,
+        'Matched search should not show failed indicator'
+      );
       assert.equal(matchedWrite.includes('(reverse-i-search)'), true);
       assert.equal(eng.buffer, 'echo hello');
     });
@@ -1436,8 +1524,16 @@ async function runTestSuite() {
       eng._handleXtermData('\x03');
       await pastePromise;
 
-      assert.deepEqual(executed, ['first'], 'Only the first command should have executed before Ctrl+C');
-      assert.equal(eng.buffer, '', 'Trailing pasted text should not be inserted after Ctrl+C abort');
+      assert.deepEqual(
+        executed,
+        ['first'],
+        'Only the first command should have executed before Ctrl+C'
+      );
+      assert.equal(
+        eng.buffer,
+        '',
+        'Trailing pasted text should not be inserted after Ctrl+C abort'
+      );
     });
   } finally {
     fs.rmSync(xtermTmp, { recursive: true, force: true });

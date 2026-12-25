@@ -202,273 +202,323 @@ async function main() {
   console.log('   Dual-Pane Split Editor Groups Verification Suite');
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
-  await runTest('[1] starts in single-pane mode with one editor group and one .codelab-editor-col', () => {
-    const { host, wb, cleanup } = mountWorkbench();
-    try {
-      assert.equal(wb.editorGroups.length, 1);
-      assert.equal(wb._isSplitOpen(), false);
-      assert.equal(wb.activeGroupId, 'primary');
-      assert.equal(wb.activeFile, 'main.js');
-      assert.equal(host.querySelectorAll('.codelab-editor-col').length, 1);
-      assert.equal(host.querySelector('#cl-splitter-editor'), null);
-      assert.equal(host.querySelector('#cl-editor-group-secondary'), null);
-    } finally {
-      cleanup();
+  await runTest(
+    '[1] starts in single-pane mode with one editor group and one .codelab-editor-col',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        assert.equal(wb.editorGroups.length, 1);
+        assert.equal(wb._isSplitOpen(), false);
+        assert.equal(wb.activeGroupId, 'primary');
+        assert.equal(wb.activeFile, 'main.js');
+        assert.equal(host.querySelectorAll('.codelab-editor-col').length, 1);
+        assert.equal(host.querySelector('#cl-splitter-editor'), null);
+        assert.equal(host.querySelector('#cl-editor-group-secondary'), null);
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 
-  await runTest('[2] splitEditor opens secondary pane, caps at 2 groups, and delegates activeFile/openTabs/editor', () => {
-    const { host, wb, cleanup } = mountWorkbench();
-    try {
-      // Narrow primary tabs to just main.js so we can clearly verify group isolation
-      wb.closeOtherTabs('main.js', 'primary');
-      assert.deepEqual(wb.openTabs, ['main.js']);
+  await runTest(
+    '[2] splitEditor opens secondary pane, caps at 2 groups, and delegates activeFile/openTabs/editor',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        // Narrow primary tabs to just main.js so we can clearly verify group isolation
+        wb.closeOtherTabs('main.js', 'primary');
+        assert.deepEqual(wb.openTabs, ['main.js']);
 
-      wb.splitEditor('horizontal', 'utils.js');
-      assert.equal(wb.editorGroups.length, 2);
-      assert.equal(wb._isSplitOpen(), true);
-      assert.equal(wb.splitOrientation, 'horizontal');
-      assert.equal(wb.activeGroupId, 'secondary');
-      assert.equal(wb.activeFile, 'utils.js');
-      assert.deepEqual(wb.openTabs, ['utils.js']);
-      assert.equal(host.querySelectorAll('.codelab-editor-col').length, 2);
-      assert.ok(host.querySelector('#cl-splitter-editor'));
+        wb.splitEditor('horizontal', 'utils.js');
+        assert.equal(wb.editorGroups.length, 2);
+        assert.equal(wb._isSplitOpen(), true);
+        assert.equal(wb.splitOrientation, 'horizontal');
+        assert.equal(wb.activeGroupId, 'secondary');
+        assert.equal(wb.activeFile, 'utils.js');
+        assert.deepEqual(wb.openTabs, ['utils.js']);
+        assert.equal(host.querySelectorAll('.codelab-editor-col').length, 2);
+        assert.ok(host.querySelector('#cl-splitter-editor'));
 
-      // Splitting again switches orientation to vertical without adding a 3rd group
-      wb.splitEditor('vertical', 'styles.css');
-      assert.equal(wb.editorGroups.length, 2);
-      assert.equal(wb.splitOrientation, 'vertical');
-      assert.equal(wb.activeGroupId, 'secondary');
-      assert.equal(wb.activeFile, 'styles.css');
-      assert.ok(wb.openTabs.includes('utils.js'));
-      assert.ok(wb.openTabs.includes('styles.css'));
+        // Splitting again switches orientation to vertical without adding a 3rd group
+        wb.splitEditor('vertical', 'styles.css');
+        assert.equal(wb.editorGroups.length, 2);
+        assert.equal(wb.splitOrientation, 'vertical');
+        assert.equal(wb.activeGroupId, 'secondary');
+        assert.equal(wb.activeFile, 'styles.css');
+        assert.ok(wb.openTabs.includes('utils.js'));
+        assert.ok(wb.openTabs.includes('styles.css'));
 
-      // Focusing primary delegates activeFile/openTabs back to primary group
-      wb.focusEditorGroup('primary');
-      assert.equal(wb.activeGroupId, 'primary');
-      assert.equal(wb.activeFile, 'main.js');
-      assert.deepEqual(wb.openTabs, ['main.js']);
-    } finally {
-      cleanup();
+        // Focusing primary delegates activeFile/openTabs back to primary group
+        wb.focusEditorGroup('primary');
+        assert.equal(wb.activeGroupId, 'primary');
+        assert.equal(wb.activeFile, 'main.js');
+        assert.deepEqual(wb.openTabs, ['main.js']);
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 
-  await runTest('[3] lazily creates secondary Monaco editor, shares ITextModel, propagates config, and disposes cleanly', () => {
-    const { wb, cleanup } = mountWorkbench();
-    try {
-      const mockMonaco = createMockMonaco();
-      wb.monaco = mockMonaco;
+  await runTest(
+    '[3] lazily creates secondary Monaco editor, shares ITextModel, propagates config, and disposes cleanly',
+    () => {
+      const { wb, cleanup } = mountWorkbench();
+      try {
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
 
-      // Mount primary Monaco manually as if _initEditor loaded Monaco
-      const primaryModel = wb._getOrCreateModel('main.js');
-      const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
-        ...wb._getMonacoEditorOptions(),
-        model: primaryModel
-      });
-      wb._getPrimaryGroup().editor = primaryEditor;
-      wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+        // Mount primary Monaco manually as if _initEditor loaded Monaco
+        const primaryModel = wb._getOrCreateModel('main.js');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model: primaryModel
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
 
-      assert.equal(mockMonaco.editor._editors.length, 1, 'only primary editor created before split');
+        assert.equal(
+          mockMonaco.editor._editors.length,
+          1,
+          'only primary editor created before split'
+        );
 
-      // Split with the same file ('main.js') -> secondary Monaco is lazily created and shares the exact model
-      wb.splitEditor('horizontal', 'main.js');
-      assert.equal(mockMonaco.editor._editors.length, 2, 'secondary Monaco editor created lazily on split');
-      const secondaryEditor = wb._getSecondaryGroup().editor;
-      assert.ok(secondaryEditor);
-      assert.strictEqual(wb.editor, secondaryEditor, 'wb.editor delegates to focused secondary group');
-      assert.strictEqual(
-        primaryEditor.getModel(),
-        secondaryEditor.getModel(),
-        'primary and secondary editors must share the exact same Monaco ITextModel'
-      );
+        // Split with the same file ('main.js') -> secondary Monaco is lazily created and shares the exact model
+        wb.splitEditor('horizontal', 'main.js');
+        assert.equal(
+          mockMonaco.editor._editors.length,
+          2,
+          'secondary Monaco editor created lazily on split'
+        );
+        const secondaryEditor = wb._getSecondaryGroup().editor;
+        assert.ok(secondaryEditor);
+        assert.strictEqual(
+          wb.editor,
+          secondaryEditor,
+          'wb.editor delegates to focused secondary group'
+        );
+        assert.strictEqual(
+          primaryEditor.getModel(),
+          secondaryEditor.getModel(),
+          'primary and secondary editors must share the exact same Monaco ITextModel'
+        );
 
-      // Editing via shared model is immediately reflected in both editors
-      secondaryEditor.setValue('console.log("synced");\n');
-      assert.equal(primaryEditor.getValue(), 'console.log("synced");\n');
+        // Editing via shared model is immediately reflected in both editors
+        secondaryEditor.setValue('console.log("synced");\n');
+        assert.equal(primaryEditor.getValue(), 'console.log("synced");\n');
 
-      // Configuration changes propagate to ALL mounted Monaco instances
-      wb.configuration.setUserSetting('editor.fontSize', 18);
-      wb.configuration.setUserSetting('editor.wordWrap', 'off');
-      wb.configuration.setUserSetting('editor.minimap.enabled', true);
-      wb.configuration.setUserSetting('editor.tabSize', 4);
-      wb._applyConfigurationChanges(null);
+        // Configuration changes propagate to ALL mounted Monaco instances
+        wb.configuration.setUserSetting('editor.fontSize', 18);
+        wb.configuration.setUserSetting('editor.wordWrap', 'off');
+        wb.configuration.setUserSetting('editor.minimap.enabled', true);
+        wb.configuration.setUserSetting('editor.tabSize', 4);
+        wb._applyConfigurationChanges(null);
 
-      assert.equal(primaryEditor._getOptions().fontSize, 18);
-      assert.equal(secondaryEditor._getOptions().fontSize, 18);
-      assert.equal(primaryEditor._getOptions().wordWrap, 'off');
-      assert.equal(secondaryEditor._getOptions().wordWrap, 'off');
-      assert.deepEqual(primaryEditor._getOptions().minimap, { enabled: true });
-      assert.deepEqual(secondaryEditor._getOptions().minimap, { enabled: true });
-      assert.equal(primaryEditor._getOptions().tabSize, 4);
-      assert.equal(secondaryEditor._getOptions().tabSize, 4);
+        assert.equal(primaryEditor._getOptions().fontSize, 18);
+        assert.equal(secondaryEditor._getOptions().fontSize, 18);
+        assert.equal(primaryEditor._getOptions().wordWrap, 'off');
+        assert.equal(secondaryEditor._getOptions().wordWrap, 'off');
+        assert.deepEqual(primaryEditor._getOptions().minimap, { enabled: true });
+        assert.deepEqual(secondaryEditor._getOptions().minimap, { enabled: true });
+        assert.equal(primaryEditor._getOptions().tabSize, 4);
+        assert.equal(secondaryEditor._getOptions().tabSize, 4);
 
-      // Closing the secondary group disposes the secondary Monaco instance cleanly
-      wb.closeEditorGroup('secondary');
-      assert.equal(secondaryEditor._isDisposed(), true, 'secondary Monaco editor disposed on close');
-      assert.equal(primaryEditor._isDisposed(), false, 'primary Monaco editor remains alive');
-      assert.equal(wb.editorGroups.length, 1);
-      assert.strictEqual(wb.editor, primaryEditor);
-    } finally {
-      cleanup();
+        // Closing the secondary group disposes the secondary Monaco instance cleanly
+        wb.closeEditorGroup('secondary');
+        assert.equal(
+          secondaryEditor._isDisposed(),
+          true,
+          'secondary Monaco editor disposed on close'
+        );
+        assert.equal(primaryEditor._isDisposed(), false, 'primary Monaco editor remains alive');
+        assert.equal(wb.editorGroups.length, 1);
+        assert.strictEqual(wb.editor, primaryEditor);
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 
-  await runTest('[4] moveTabToGroup, moveEditorToNextGroup, and closing last secondary tab collapse cleanly', () => {
-    const { host, wb, cleanup } = mountWorkbench();
-    try {
-      wb.closeOtherTabs('main.js', 'primary');
-      wb.openFile('utils.js');
-      wb.splitEditor('horizontal', 'styles.css');
-      assert.equal(wb.editorGroups.length, 2);
+  await runTest(
+    '[4] moveTabToGroup, moveEditorToNextGroup, and closing last secondary tab collapse cleanly',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.closeOtherTabs('main.js', 'primary');
+        wb.openFile('utils.js');
+        wb.splitEditor('horizontal', 'styles.css');
+        assert.equal(wb.editorGroups.length, 2);
 
-      // Move utils.js from primary to secondary
-      wb.moveTabToGroup('utils.js', 'primary', 'secondary');
-      assert.ok(!wb._getPrimaryGroup().openTabs.includes('utils.js'));
-      assert.ok(wb._getSecondaryGroup().openTabs.includes('utils.js'));
-      assert.equal(wb.activeGroupId, 'secondary');
-      assert.equal(wb.activeFile, 'utils.js');
+        // Move utils.js from primary to secondary
+        wb.moveTabToGroup('utils.js', 'primary', 'secondary');
+        assert.ok(!wb._getPrimaryGroup().openTabs.includes('utils.js'));
+        assert.ok(wb._getSecondaryGroup().openTabs.includes('utils.js'));
+        assert.equal(wb.activeGroupId, 'secondary');
+        assert.equal(wb.activeFile, 'utils.js');
 
-      // Move active secondary tab back to primary via moveEditorToNextGroup
-      wb.moveEditorToNextGroup();
-      assert.equal(wb.activeGroupId, 'primary');
-      assert.ok(wb._getPrimaryGroup().openTabs.includes('utils.js'));
-      assert.ok(!wb._getSecondaryGroup().openTabs.includes('utils.js'));
+        // Move active secondary tab back to primary via moveEditorToNextGroup
+        wb.moveEditorToNextGroup();
+        assert.equal(wb.activeGroupId, 'primary');
+        assert.ok(wb._getPrimaryGroup().openTabs.includes('utils.js'));
+        assert.ok(!wb._getSecondaryGroup().openTabs.includes('utils.js'));
 
-      // Close remaining tab ('styles.css') in secondary -> secondary group collapses automatically
-      wb.closeTab('styles.css', 'secondary');
-      assert.equal(wb.editorGroups.length, 1);
-      assert.equal(wb._isSplitOpen(), false);
-      assert.equal(wb.activeGroupId, 'primary');
-      assert.equal(host.querySelectorAll('.codelab-editor-col').length, 1);
-    } finally {
-      cleanup();
+        // Close remaining tab ('styles.css') in secondary -> secondary group collapses automatically
+        wb.closeTab('styles.css', 'secondary');
+        assert.equal(wb.editorGroups.length, 1);
+        assert.equal(wb._isSplitOpen(), false);
+        assert.equal(wb.activeGroupId, 'primary');
+        assert.equal(host.querySelectorAll('.codelab-editor-col').length, 1);
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 
-  await runTest('[5] file rename and deletion update both primary and secondary groups consistently', () => {
-    const { wb, cleanup } = mountWorkbench();
-    try {
-      wb.splitEditor('horizontal', 'utils.js');
-      assert.equal(wb._getSecondaryGroup().activeFile, 'utils.js');
+  await runTest(
+    '[5] file rename and deletion update both primary and secondary groups consistently',
+    () => {
+      const { wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        assert.equal(wb._getSecondaryGroup().activeFile, 'utils.js');
 
-      // Rename utils.js -> helpers.js
-      wb.moveFile('utils.js', 'helpers.js');
-      assert.equal(wb._getSecondaryGroup().activeFile, 'helpers.js');
-      assert.ok(wb._getSecondaryGroup().openTabs.includes('helpers.js'));
+        // Rename utils.js -> helpers.js
+        wb.moveFile('utils.js', 'helpers.js');
+        assert.equal(wb._getSecondaryGroup().activeFile, 'helpers.js');
+        assert.ok(wb._getSecondaryGroup().openTabs.includes('helpers.js'));
 
-      // Deleting the only file open in secondary collapses secondary cleanly
-      wb.deleteFile('helpers.js');
-      assert.equal(wb.editorGroups.length, 1);
-      assert.equal(wb.activeGroupId, 'primary');
-    } finally {
-      cleanup();
+        // Deleting the only file open in secondary collapses secondary cleanly
+        wb.deleteFile('helpers.js');
+        assert.equal(wb.editorGroups.length, 1);
+        assert.equal(wb.activeGroupId, 'primary');
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 
-  await runTest('[6] registers all 6 split-editor commands in palette & commands map plus Mod+\\ keybinding', async () => {
-    const { wb, cleanup } = mountWorkbench();
-    try {
-      const requiredCommands = [
-        ['workbench.action.splitEditorRight', 'View: Split Editor Right'],
-        ['workbench.action.splitEditorDown', 'View: Split Editor Down'],
-        ['workbench.action.focusFirstEditorGroup', 'View: Focus First Editor Group'],
-        ['workbench.action.focusSecondEditorGroup', 'View: Focus Second Editor Group'],
-        ['workbench.action.moveEditorToNextGroup', 'View: Move Editor into Next Group'],
-        ['workbench.action.closeEditorGroup', 'View: Close Editor Group']
-      ];
-      const palette = wb._getPaletteCommands();
-      for (const [id, label] of requiredCommands) {
-        assert.ok(wb.commands.hasCommand(id), `command "${id}" must be registered in wb.commands`);
-        const entry = palette.find((c) => c.label === label);
-        assert.ok(entry, `palette entry for "${label}" must exist`);
+  await runTest(
+    '[6] registers all 6 split-editor commands in palette & commands map plus Mod+\\ keybinding',
+    async () => {
+      const { wb, cleanup } = mountWorkbench();
+      try {
+        const requiredCommands = [
+          ['workbench.action.splitEditorRight', 'View: Split Editor Right'],
+          ['workbench.action.splitEditorDown', 'View: Split Editor Down'],
+          ['workbench.action.focusFirstEditorGroup', 'View: Focus First Editor Group'],
+          ['workbench.action.focusSecondEditorGroup', 'View: Focus Second Editor Group'],
+          ['workbench.action.moveEditorToNextGroup', 'View: Move Editor into Next Group'],
+          ['workbench.action.closeEditorGroup', 'View: Close Editor Group']
+        ];
+        const palette = wb._getPaletteCommands();
+        for (const [id, label] of requiredCommands) {
+          assert.ok(
+            wb.commands.hasCommand(id),
+            `command "${id}" must be registered in wb.commands`
+          );
+          const entry = palette.find((c) => c.label === label);
+          assert.ok(entry, `palette entry for "${label}" must exist`);
+        }
+
+        // Check Mod+\ keybinding resolves to workbench.action.splitEditorRight
+        const boundKey = wb.keybindings.lookupKeybinding('workbench.action.splitEditorRight');
+        assert.equal(
+          boundKey,
+          'Mod+\\',
+          'Mod+\\ keybinding must be registered for splitEditorRight'
+        );
+        const resolved = wb.keybindings.resolve({
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+          key: '\\'
+        });
+        assert.ok(resolved, 'Ctrl+\\ event must resolve to a keybinding rule');
+        assert.equal(resolved.command, 'workbench.action.splitEditorRight');
+
+        // Execute commands end-to-end
+        await wb.commands.executeCommand('workbench.action.splitEditorRight');
+        assert.equal(wb.editorGroups.length, 2);
+        assert.equal(wb.splitOrientation, 'horizontal');
+
+        await wb.commands.executeCommand('workbench.action.focusFirstEditorGroup');
+        assert.equal(wb.activeGroupId, 'primary');
+
+        await wb.commands.executeCommand('workbench.action.focusSecondEditorGroup');
+        assert.equal(wb.activeGroupId, 'secondary');
+
+        await wb.commands.executeCommand('workbench.action.splitEditorDown');
+        assert.equal(wb.splitOrientation, 'vertical');
+
+        await wb.commands.executeCommand('workbench.action.closeEditorGroup');
+        assert.equal(wb.editorGroups.length, 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[7] persists split layout in snapshot and restores cleanly; handles legacy single-pane snapshots',
+    () => {
+      const labId = `split-persist-${Date.now()}`;
+      let storageKey = '';
+
+      // 1. Mount, split, adjust ratio, and save snapshot
+      const m1 = mountWorkbench({ labId, persistState: true });
+      try {
+        storageKey = m1.wb._storageKey();
+        localStorageMock.removeItem(storageKey);
+        m1.wb.splitEditor('vertical', 'utils.js');
+        m1.wb.splitRatio = 0.62;
+        const { state: snap } = m1.wb._buildSavedStateSnapshot();
+        assert.ok(snap.editorLayout, 'snapshot state must include editorLayout when split is open');
+        assert.equal(snap.editorLayout.orientation, 'vertical');
+        assert.equal(snap.editorLayout.ratio, 0.62);
+        assert.deepEqual(snap.editorLayout.secondary.openTabs, ['utils.js']);
+        assert.equal(snap.editorLayout.secondary.activeFile, 'utils.js');
+        localStorageMock.setItem(storageKey, JSON.stringify(snap));
+      } finally {
+        m1.cleanup();
       }
 
-      // Check Mod+\ keybinding resolves to workbench.action.splitEditorRight
-      const boundKey = wb.keybindings.lookupKeybinding('workbench.action.splitEditorRight');
-      assert.equal(boundKey, 'Mod+\\', 'Mod+\\ keybinding must be registered for splitEditorRight');
-      const resolved = wb.keybindings.resolve({ ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: '\\' });
-      assert.ok(resolved, 'Ctrl+\\ event must resolve to a keybinding rule');
-      assert.equal(resolved.command, 'workbench.action.splitEditorRight');
+      // 2. Remount and verify dual-pane state restored
+      const m2 = mountWorkbench({ labId, persistState: true });
+      try {
+        assert.equal(m2.wb.editorGroups.length, 2);
+        assert.equal(m2.wb.splitOrientation, 'vertical');
+        assert.equal(m2.wb.splitRatio, 0.62);
+        assert.deepEqual(m2.wb._getSecondaryGroup().openTabs, ['utils.js']);
+        assert.equal(m2.wb._getSecondaryGroup().activeFile, 'utils.js');
+      } finally {
+        m2.cleanup();
+      }
 
-      // Execute commands end-to-end
-      await wb.commands.executeCommand('workbench.action.splitEditorRight');
-      assert.equal(wb.editorGroups.length, 2);
-      assert.equal(wb.splitOrientation, 'horizontal');
-
-      await wb.commands.executeCommand('workbench.action.focusFirstEditorGroup');
-      assert.equal(wb.activeGroupId, 'primary');
-
-      await wb.commands.executeCommand('workbench.action.focusSecondEditorGroup');
-      assert.equal(wb.activeGroupId, 'secondary');
-
-      await wb.commands.executeCommand('workbench.action.splitEditorDown');
-      assert.equal(wb.splitOrientation, 'vertical');
-
-      await wb.commands.executeCommand('workbench.action.closeEditorGroup');
-      assert.equal(wb.editorGroups.length, 1);
-    } finally {
-      cleanup();
+      // 3. Legacy single-pane snapshot (no editorLayout field) restores cleanly
+      const legacyLabId = `split-legacy-${Date.now()}`;
+      const legacyKey = storageKey.replace(labId, legacyLabId);
+      localStorageMock.setItem(
+        legacyKey,
+        JSON.stringify({
+          files: { 'main.js': 'console.log("legacy");\n', 'utils.js': 'export const x = 1;\n' },
+          activeFile: 'main.js',
+          openTabs: ['main.js', 'utils.js']
+        })
+      );
+      const m3 = mountWorkbench({ labId: legacyLabId, persistState: true });
+      try {
+        assert.equal(m3.wb.editorGroups.length, 1);
+        assert.equal(m3.wb._isSplitOpen(), false);
+        assert.equal(m3.wb.activeGroupId, 'primary');
+        assert.equal(m3.wb.activeFile, 'main.js');
+        assert.deepEqual(m3.wb.openTabs, ['main.js', 'utils.js']);
+      } finally {
+        m3.cleanup();
+        localStorageMock.removeItem(storageKey);
+        localStorageMock.removeItem(legacyKey);
+      }
     }
-  });
-
-  await runTest('[7] persists split layout in snapshot and restores cleanly; handles legacy single-pane snapshots', () => {
-    const labId = `split-persist-${Date.now()}`;
-    let storageKey = '';
-
-    // 1. Mount, split, adjust ratio, and save snapshot
-    const m1 = mountWorkbench({ labId, persistState: true });
-    try {
-      storageKey = m1.wb._storageKey();
-      localStorageMock.removeItem(storageKey);
-      m1.wb.splitEditor('vertical', 'utils.js');
-      m1.wb.splitRatio = 0.62;
-      const { state: snap } = m1.wb._buildSavedStateSnapshot();
-      assert.ok(snap.editorLayout, 'snapshot state must include editorLayout when split is open');
-      assert.equal(snap.editorLayout.orientation, 'vertical');
-      assert.equal(snap.editorLayout.ratio, 0.62);
-      assert.deepEqual(snap.editorLayout.secondary.openTabs, ['utils.js']);
-      assert.equal(snap.editorLayout.secondary.activeFile, 'utils.js');
-      localStorageMock.setItem(storageKey, JSON.stringify(snap));
-    } finally {
-      m1.cleanup();
-    }
-
-    // 2. Remount and verify dual-pane state restored
-    const m2 = mountWorkbench({ labId, persistState: true });
-    try {
-      assert.equal(m2.wb.editorGroups.length, 2);
-      assert.equal(m2.wb.splitOrientation, 'vertical');
-      assert.equal(m2.wb.splitRatio, 0.62);
-      assert.deepEqual(m2.wb._getSecondaryGroup().openTabs, ['utils.js']);
-      assert.equal(m2.wb._getSecondaryGroup().activeFile, 'utils.js');
-    } finally {
-      m2.cleanup();
-    }
-
-    // 3. Legacy single-pane snapshot (no editorLayout field) restores cleanly
-    const legacyLabId = `split-legacy-${Date.now()}`;
-    const legacyKey = storageKey.replace(labId, legacyLabId);
-    localStorageMock.setItem(
-      legacyKey,
-      JSON.stringify({
-        files: { 'main.js': 'console.log("legacy");\n', 'utils.js': 'export const x = 1;\n' },
-        activeFile: 'main.js',
-        openTabs: ['main.js', 'utils.js']
-      })
-    );
-    const m3 = mountWorkbench({ labId: legacyLabId, persistState: true });
-    try {
-      assert.equal(m3.wb.editorGroups.length, 1);
-      assert.equal(m3.wb._isSplitOpen(), false);
-      assert.equal(m3.wb.activeGroupId, 'primary');
-      assert.equal(m3.wb.activeFile, 'main.js');
-      assert.deepEqual(m3.wb.openTabs, ['main.js', 'utils.js']);
-    } finally {
-      m3.cleanup();
-      localStorageMock.removeItem(storageKey);
-      localStorageMock.removeItem(legacyKey);
-    }
-  });
+  );
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`  Results: ${passed} passed, ${failed} failed`);

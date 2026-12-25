@@ -13,7 +13,12 @@ interface TestWindow extends Window {
       openWorkspaceKeybindingsJson: () => void;
       setFile: (path: string, content: string, opts?: Record<string, unknown>) => void;
       keybindings: {
-        getEffectiveRules: () => Array<{ key: string; command: string; when?: string; source?: string }>;
+        getEffectiveRules: () => Array<{
+          key: string;
+          command: string;
+          when?: string;
+          source?: string;
+        }>;
       };
       commands: {
         getCommands: () => Array<{ id: string; title: string }>;
@@ -29,7 +34,10 @@ async function openShortcutsViaPalette(page: Page): Promise<void> {
   const paletteInput = page.locator('#cl-palette-input');
   await expect(paletteInput).toBeVisible();
   await paletteInput.fill('> Preferences: Open Keyboard Shortcuts');
-  const firstMatch = page.getByRole('option', { name: 'Preferences: Open Keyboard Shortcuts', exact: true });
+  const firstMatch = page.getByRole('option', {
+    name: 'Preferences: Open Keyboard Shortcuts',
+    exact: true
+  });
   await expect(firstMatch).toBeVisible();
   await firstMatch.click();
   await expect(page.locator('[data-cl-kb-dialog="true"]')).toBeVisible();
@@ -127,7 +135,9 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
 
     // Verify @source:user now shows the rebound command
     await searchInput.fill('@source:user');
-    await expect(page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"]')).toBeVisible();
+    await expect(
+      page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"]')
+    ).toBeVisible();
 
     // Close modal with Escape and verify the new shortcut works immediately without page reload
     await page.keyboard.press('Escape');
@@ -148,16 +158,22 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
     });
     await expect(page.locator('[data-cl-kb-dialog="true"]')).toBeVisible();
     await page.locator('[data-cl-kb-role="search"]').fill('workbench.action.togglePanel');
-    await page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="reset"]').click();
+    await page
+      .locator('tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="reset"]')
+      .click();
 
     const kbFileAfterReset = await page.evaluate(
       () => (window as unknown as TestWindow).__codelabTest.ide.files['.codelab/keybindings.json']
     );
     expect(kbFileAfterReset.trim()).toBe('[]');
-    await expect(page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"] .cl-kb-source')).toHaveText('default');
+    await expect(
+      page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"] .cl-kb-source')
+    ).toHaveText('default');
 
     // 5. Unbind a default shortcut and verify -command entry is written
-    await page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="unbind"]').click();
+    await page
+      .locator('tr[data-cl-kb-command="workbench.action.togglePanel"] [data-cl-kb-action="unbind"]')
+      .click();
     const kbFileAfterUnbind = await page.evaluate(
       () => (window as unknown as TestWindow).__codelabTest.ide.files['.codelab/keybindings.json']
     );
@@ -193,7 +209,9 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
     await page.goto('/tests/browser/fixtures/');
 
     // Focus a known element before opening modal so we can verify focus restoration
-    const settingsBtn = page.locator('#cl-activitybar [data-cl-activity="settings"], button[aria-label="Settings"]').first();
+    const settingsBtn = page
+      .locator('#cl-activitybar [data-cl-activity="settings"], button[aria-label="Settings"]')
+      .first();
     if (await settingsBtn.count()) {
       await settingsBtn.focus();
     }
@@ -230,7 +248,10 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
       (window as unknown as TestWindow).__codelabTest.ide.toggleCommandPalette(true, 'commands');
     });
     await page.locator('#cl-palette-input').fill('> Preferences: Open Keyboard Shortcuts (JSON)');
-    const jsonOption = page.getByRole('option', { name: 'Preferences: Open Keyboard Shortcuts (JSON)', exact: true });
+    const jsonOption = page.getByRole('option', {
+      name: 'Preferences: Open Keyboard Shortcuts (JSON)',
+      exact: true
+    });
     await expect(jsonOption).toBeVisible();
     await jsonOption.click();
     const activeFile = await page.evaluate(

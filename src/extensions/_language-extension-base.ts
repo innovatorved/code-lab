@@ -25,38 +25,143 @@ export interface MonacoWordRange {
   endColumn: number;
 }
 
+export type MonacoEnumRecord = Record<string, number>;
+
 export interface MemberCompletionContext {
   fullSource: string;
   linePrefix: string;
   range: MonacoWordRange;
-  CIK: any;
-  CITR: any;
+  CIK: MonacoEnumRecord;
+  CITR: MonacoEnumRecord;
+}
+
+export interface MonacoPositionLike {
+  lineNumber: number;
+  column: number;
+}
+
+export interface MonacoWordInfoLike {
+  word: string;
+  startColumn: number;
+  endColumn: number;
+}
+
+export interface MonacoModelLike {
+  uri?: { path?: string };
+  getWordUntilPosition: (position: MonacoPositionLike) => MonacoWordInfoLike;
+  getWordAtPosition: (position: MonacoPositionLike) => MonacoWordInfoLike | null;
+  getValue: () => string;
+  getLineContent: (lineNumber: number) => string;
 }
 
 export interface MonacoSignatureHelpProviderConfig {
   signatureHelpTriggerCharacters: string[];
-  provideSignatureHelp: (model: any, position: any) => any;
+  provideSignatureHelp: (model: MonacoModelLike, position: MonacoPositionLike) => unknown;
 }
 
-export interface MonacoLanguageServiceConfig<TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol> {
+export interface MonacoLanguageServiceInstance {
+  languages?: {
+    CompletionItemKind?: MonacoEnumRecord;
+    CompletionItemInsertTextRule?: MonacoEnumRecord;
+    registerCompletionItemProvider: (
+      languageId: string,
+      provider: {
+        triggerCharacters: string[];
+        provideCompletionItems: (
+          model: MonacoModelLike,
+          position: MonacoPositionLike
+        ) => { suggestions: Array<Record<string, unknown>> };
+      }
+    ) => unknown;
+    registerHoverProvider: (
+      languageId: string,
+      provider: {
+        provideHover: (
+          model: MonacoModelLike,
+          position: MonacoPositionLike
+        ) => { range: MonacoWordRange; contents: Array<{ value: string }> } | null;
+      }
+    ) => unknown;
+    registerSignatureHelpProvider?: (
+      languageId: string,
+      provider: MonacoSignatureHelpProviderConfig
+    ) => unknown;
+    registerDefinitionProvider?: (
+      languageId: string,
+      provider: {
+        provideDefinition: (
+          model: MonacoModelLike,
+          position: MonacoPositionLike
+        ) => { uri: unknown; range: MonacoWordRange } | null;
+      }
+    ) => unknown;
+  };
+  Uri?: {
+    file?: (path: string) => unknown;
+  };
+}
+
+interface WindowWithMonacoMarkers {
+  monaco?: MonacoLanguageServiceInstance & {
+    MarkerSeverity: { Error: number; Warning: number };
+    editor: {
+      setModelMarkers: (
+        model: unknown,
+        owner: string,
+        markers: Array<Record<string, unknown>>
+      ) => void;
+    };
+  };
+}
+
+export interface LanguageWorkbenchHostLike {
+  files?: Record<string, string>;
+  enabledLanguages?: Set<string>;
+  guidedConfig?: Record<string, unknown>;
+  _diagnosticsStore?: {
+    setFileDiagnostics?: (file: string, sourceKey: string, items: DiagnosticItem[]) => void;
+    clear?: (sourceKey?: string) => void;
+    add?: (item: DiagnosticItem) => void;
+  } | null;
+  models?: { get?: (file: string) => unknown } | null;
+  activeFile?: string;
+  editor?: { getModel: () => unknown } | null;
+  _monacoReadyHooks?: Array<(monaco: never) => void>;
+  _appendTerminalOutput?: (stream: 'stdout' | 'stderr', text: string) => void;
+  setLanguage?: (lang: string) => unknown;
+  _refreshToolbarAndTabs?: () => unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+  container?: unknown;
+}
+
+export interface MonacoLanguageServiceConfig<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+> {
   languageId: string;
   displayName: string;
   defaultFilename: string;
   triggerCharacters: string[];
   builtins: Record<string, LanguageSymbolDoc>;
   collectWorkspaceSymbols: (source: string, uriPath?: string) => TSym[];
-  resolveWorkspaceSymbolKind: (kind: string, CIK: any) => any;
-  provideMemberCompletions?: (ctx: MemberCompletionContext) => any[] | null | undefined;
-  lookupBuiltinHover?: (word: string, builtins: Record<string, LanguageSymbolDoc>) => LanguageSymbolDoc | null;
+  resolveWorkspaceSymbolKind: (kind: string, CIK: MonacoEnumRecord) => number;
+  provideMemberCompletions?: (
+    ctx: MemberCompletionContext
+  ) => Array<Record<string, unknown>> | null | undefined;
+  lookupBuiltinHover?: (
+    word: string,
+    builtins: Record<string, LanguageSymbolDoc>
+  ) => LanguageSymbolDoc | null;
   filterWorkspaceSymbol?: (sym: TSym) => boolean;
   signatureHelpProvider?: MonacoSignatureHelpProviderConfig;
   onWorkspaceFilesGetter?: (getter: () => Record<string, string>) => void;
 }
 
-export interface LanguageLintHandlerOptions {
+export interface LanguageLintHandlerOptions<TWorkbench = LanguageWorkbenchHostLike> {
   filePattern: RegExp;
   sourceKey: string;
-  analyze: (code: string, file: string, workbench: any) => DiagnosticItem[];
+  analyze: (code: string, file: string, workbench: TWorkbench) => DiagnosticItem[];
 }
 
 export interface LanguageWorkbenchFilesOptions {
@@ -65,11 +170,23 @@ export interface LanguageWorkbenchFilesOptions {
   solutionFiles?: Record<string, string>;
 }
 
-export interface LanguageExtensionFactoryConfig<TOptions, TToolchain> {
+export interface LanguageExtensionPlugin<TWorkbench, TOptions, TResult = unknown> {
+  (workbench: TWorkbench, runOpts?: TOptions): TResult;
+  extensionName: string;
+  languageId: string;
+  install: LanguageExtensionPlugin<TWorkbench, TOptions, TResult>;
+}
+
+export interface LanguageExtensionFactoryConfig<
+  TOptions,
+  TToolchain,
+  TWorkbench = never,
+  TInstallResult = unknown
+> {
   extensionName: string;
   languageId: string;
   createHeadlessToolchain: (options: TOptions) => TToolchain;
-  install: (workbench: any, options?: TOptions) => any;
+  install: (workbench: TWorkbench, options?: TOptions) => TInstallResult;
 }
 
 const _monacoInstancesByLanguage = new Map<string, WeakSet<object>>();
@@ -94,30 +211,33 @@ function defaultBuiltinHoverLookup(
  * Registers Monaco completion, hover, optional signature help, and workspace definition
  * providers for a language extension with per-language WeakSet idempotency guarding.
  */
-export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol>(
-  monacoInstance: any,
+export function registerMonacoLanguageService<
+  TSym extends WorkspaceLanguageSymbol = WorkspaceLanguageSymbol
+>(
+  monacoInstance: unknown,
   config: MonacoLanguageServiceConfig<TSym>,
   getWorkspaceFiles?: () => Record<string, string>
 ): boolean {
   if (typeof getWorkspaceFiles === 'function' && config.onWorkspaceFilesGetter) {
     config.onWorkspaceFilesGetter(getWorkspaceFiles);
   }
-  if (!monacoInstance || !monacoInstance.languages) return false;
+  const monaco = monacoInstance as MonacoLanguageServiceInstance | null | undefined;
+  if (!monaco || !monaco.languages) return false;
 
   const instances = getLanguageInstances(config.languageId);
-  if (instances.has(monacoInstance)) return true;
-  instances.add(monacoInstance);
+  if (instances.has(monaco)) return true;
+  instances.add(monaco);
 
   const symbolFilter = config.filterWorkspaceSymbol || (() => true);
   const builtinHoverLookup = config.lookupBuiltinHover || defaultBuiltinHoverLookup;
 
   try {
-    const CIK = monacoInstance.languages.CompletionItemKind || {};
-    const CITR = monacoInstance.languages.CompletionItemInsertTextRule || {};
+    const CIK = monaco.languages.CompletionItemKind || {};
+    const CITR = monaco.languages.CompletionItemInsertTextRule || {};
 
-    monacoInstance.languages.registerCompletionItemProvider(config.languageId, {
+    monaco.languages.registerCompletionItemProvider(config.languageId, {
       triggerCharacters: config.triggerCharacters,
-      provideCompletionItems(model: any, position: any) {
+      provideCompletionItems(model: MonacoModelLike, position: MonacoPositionLike) {
         const wordInfo = model.getWordUntilPosition(position);
         const range: MonacoWordRange = {
           startLineNumber: position.lineNumber,
@@ -145,21 +265,26 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
         }
 
         const seen = new Set<string>();
-        const suggestions = Object.keys(config.builtins).map((key) => {
-          const item = config.builtins[key];
-          seen.add(item.label);
-          return {
-            label: item.label,
-            kind: CIK.Function ?? 1,
-            detail: item.detail,
-            documentation: { value: item.documentation },
-            insertText: item.insertText || item.label,
-            insertTextRules: CITR.InsertAsSnippet,
-            range
-          };
-        });
+        const suggestions: Array<Record<string, unknown>> = Object.keys(config.builtins).map(
+          (key) => {
+            const item = config.builtins[key];
+            seen.add(item.label);
+            return {
+              label: item.label,
+              kind: CIK.Function ?? 1,
+              detail: item.detail,
+              documentation: { value: item.documentation },
+              insertText: item.insertText || item.label,
+              insertTextRules: CITR.InsertAsSnippet,
+              range
+            };
+          }
+        );
 
-        const wsSyms = config.collectWorkspaceSymbols(fullSource, model.uri?.path || config.defaultFilename);
+        const wsSyms = config.collectWorkspaceSymbols(
+          fullSource,
+          model.uri?.path || config.defaultFilename
+        );
         for (const sym of wsSyms) {
           if (seen.has(sym.name)) continue;
           seen.add(sym.name);
@@ -168,7 +293,8 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
             kind: config.resolveWorkspaceSymbolKind(sym.kind, CIK),
             detail: sym.detail,
             documentation: { value: sym.doc ?? `Defined in \`${sym.file}:${sym.line}\`` },
-            insertText: sym.kind === 'function' ? `${sym.name}(${sym.params.length ? '$1' : ''})` : sym.name,
+            insertText:
+              sym.kind === 'function' ? `${sym.name}(${sym.params.length ? '$1' : ''})` : sym.name,
             insertTextRules: CITR.InsertAsSnippet,
             range
           });
@@ -178,8 +304,8 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
       }
     });
 
-    monacoInstance.languages.registerHoverProvider(config.languageId, {
-      provideHover(model: any, position: any) {
+    monaco.languages.registerHoverProvider(config.languageId, {
+      provideHover(model: MonacoModelLike, position: MonacoPositionLike) {
         const word = model.getWordAtPosition(position);
         if (!word) return null;
 
@@ -224,17 +350,17 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
 
     if (
       config.signatureHelpProvider &&
-      typeof monacoInstance.languages.registerSignatureHelpProvider === 'function'
+      typeof monaco.languages.registerSignatureHelpProvider === 'function'
     ) {
-      monacoInstance.languages.registerSignatureHelpProvider(
+      monaco.languages.registerSignatureHelpProvider(
         config.languageId,
         config.signatureHelpProvider
       );
     }
 
-    if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
-      monacoInstance.languages.registerDefinitionProvider(config.languageId, {
-        provideDefinition(model: any, position: any) {
+    if (typeof monaco.languages.registerDefinitionProvider === 'function' && monaco.Uri) {
+      monaco.languages.registerDefinitionProvider(config.languageId, {
+        provideDefinition(model: MonacoModelLike, position: MonacoPositionLike) {
           const word = model.getWordAtPosition(position);
           if (!word) return null;
           const wsSyms = config.collectWorkspaceSymbols(
@@ -244,8 +370,8 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
           const hit = wsSyms.find((s) => s.name === word.word && symbolFilter(s));
           if (!hit) return null;
           const uri =
-            typeof monacoInstance.Uri.file === 'function'
-              ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
+            typeof monaco.Uri?.file === 'function'
+              ? monaco.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
               : model.uri;
           return {
             uri,
@@ -273,9 +399,9 @@ export function registerMonacoLanguageService<TSym extends WorkspaceLanguageSymb
  * Builds a synchronous static lint handler that dispatches diagnostics to
  * `workbench._diagnosticsStore` and mirrors them onto Monaco model markers.
  */
-export function createLanguageLintHandler(
-  workbench: any,
-  options: LanguageLintHandlerOptions
+export function createLanguageLintHandler<TWorkbench extends LanguageWorkbenchHostLike>(
+  workbench: TWorkbench,
+  options: LanguageLintHandlerOptions<TWorkbench>
 ): (file: string, code: string) => void {
   return (file: string, code: string) => {
     if (!file || !options.filePattern.test(file)) return;
@@ -289,9 +415,13 @@ export function createLanguageLintHandler(
         store.add(d);
       }
     }
-    if (typeof window !== 'undefined' && (window as any).monaco) {
+    const winMonaco =
+      typeof window !== 'undefined' ? (window as unknown as WindowWithMonacoMarkers).monaco : null;
+    if (winMonaco) {
       const model =
-        (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
+        (workbench.models &&
+          typeof workbench.models.get === 'function' &&
+          workbench.models.get(file)) ||
         (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
       if (model) {
         const markers = diags.map((d) => ({
@@ -302,10 +432,10 @@ export function createLanguageLintHandler(
           message: d.message,
           severity:
             d.severity === 'error'
-              ? (window as any).monaco.MarkerSeverity.Error
-              : (window as any).monaco.MarkerSeverity.Warning
+              ? winMonaco.MarkerSeverity.Error
+              : winMonaco.MarkerSeverity.Warning
         }));
-        (window as any).monaco.editor.setModelMarkers(model, options.sourceKey, markers);
+        winMonaco.editor.setModelMarkers(model, options.sourceKey, markers);
       }
     }
   };
@@ -315,18 +445,20 @@ export function createLanguageLintHandler(
  * Registers a Monaco language service immediately (if `window.monaco` is ready)
  * and queues it on `workbench._monacoReadyHooks` for async Monaco loads.
  */
-export function attachMonacoLanguageService(
-  workbench: any,
-  registerFn: (monacoInstance: any, getWorkspaceFiles?: () => Record<string, string>) => boolean
+export function attachMonacoLanguageService<TMonaco = unknown>(
+  workbench: LanguageWorkbenchHostLike,
+  registerFn: (monacoInstance: TMonaco, getWorkspaceFiles?: () => Record<string, string>) => boolean
 ): void {
   const getWsFiles = () => (workbench && workbench.files ? workbench.files : {});
-  if (typeof window !== 'undefined' && (window as any).monaco) {
-    registerFn((window as any).monaco, getWsFiles);
+  const winMonaco =
+    typeof window !== 'undefined' ? (window as unknown as WindowWithMonacoMarkers).monaco : null;
+  if (winMonaco) {
+    registerFn(winMonaco as unknown as TMonaco, getWsFiles);
   }
   if (!Array.isArray(workbench._monacoReadyHooks)) {
     workbench._monacoReadyHooks = [];
   }
-  workbench._monacoReadyHooks.push((monaco: any) => {
+  workbench._monacoReadyHooks.push((monaco: TMonaco) => {
     registerFn(monaco, getWsFiles);
   });
 }
@@ -335,7 +467,10 @@ export function attachMonacoLanguageService(
  * Adds `languageId` to `workbench.enabledLanguages`, initializing the Set with `['js', languageId]`
  * if not already present.
  */
-export function registerWorkbenchLanguage(workbench: any, languageId: string): void {
+export function registerWorkbenchLanguage(
+  workbench: LanguageWorkbenchHostLike,
+  languageId: string
+): void {
   if (!workbench.enabledLanguages || !(workbench.enabledLanguages instanceof Set)) {
     workbench.enabledLanguages = new Set(['js', languageId]);
   } else {
@@ -348,31 +483,38 @@ export function registerWorkbenchLanguage(workbench: any, languageId: string): v
  * and its `guidedConfig` using the given language key prefix (`'cpp'` or `'py'`).
  */
 export function mergeLanguageWorkbenchFiles(
-  workbench: any,
+  workbench: LanguageWorkbenchHostLike,
   keyPrefix: string,
   options: LanguageWorkbenchFilesOptions
 ): void {
+  const wbRecord = workbench as unknown as Record<string, unknown>;
   const filesKey = `${keyPrefix}Files`;
   const starterKey = `${keyPrefix}StarterFiles`;
   const solutionKey = `${keyPrefix}SolutionFiles`;
 
   if (options.files && typeof options.files === 'object') {
-    workbench[filesKey] = { ...(workbench[filesKey] || {}), ...options.files };
+    wbRecord[filesKey] = {
+      ...((wbRecord[filesKey] as Record<string, string> | undefined) || {}),
+      ...options.files
+    };
     if (workbench.guidedConfig) {
-      workbench.guidedConfig[filesKey] = { ...(workbench.guidedConfig[filesKey] || {}), ...options.files };
+      workbench.guidedConfig[filesKey] = {
+        ...((workbench.guidedConfig[filesKey] as Record<string, string> | undefined) || {}),
+        ...options.files
+      };
     }
   }
   if (options.starterFiles && typeof options.starterFiles === 'object') {
     if (!workbench.guidedConfig) workbench.guidedConfig = {};
     workbench.guidedConfig[starterKey] = {
-      ...(workbench.guidedConfig[starterKey] || {}),
+      ...((workbench.guidedConfig[starterKey] as Record<string, string> | undefined) || {}),
       ...options.starterFiles
     };
   }
   if (options.solutionFiles && typeof options.solutionFiles === 'object') {
     if (!workbench.guidedConfig) workbench.guidedConfig = {};
     workbench.guidedConfig[solutionKey] = {
-      ...(workbench.guidedConfig[solutionKey] || {}),
+      ...((workbench.guidedConfig[solutionKey] as Record<string, string> | undefined) || {}),
       ...options.solutionFiles
     };
   }
@@ -382,15 +524,19 @@ export function mergeLanguageWorkbenchFiles(
  * Triggers optional toolchain preloading and logs preload warnings to the workbench terminal.
  */
 export function preloadToolchainWithWarning(
-  workbench: any,
-  toolchain: { ensureLoaded: () => Promise<any> },
+  workbench: LanguageWorkbenchHostLike,
+  toolchain: { ensureLoaded: () => Promise<unknown> },
   options: { preload?: boolean },
   displayName: string
 ): void {
   if (options.preload) {
-    toolchain.ensureLoaded().catch((err: any) => {
+    toolchain.ensureLoaded().catch((err: unknown) => {
       if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[${displayName} Toolchain preload warning]: ${err.message || err}\n`);
+        const msg = err instanceof Error ? err.message : String(err);
+        workbench._appendTerminalOutput(
+          'stderr',
+          `[${displayName} Toolchain preload warning]: ${msg}\n`
+        );
       }
     });
   }
@@ -400,7 +546,7 @@ export function preloadToolchainWithWarning(
  * Activates the language or refreshes workbench toolbar/tabs/shell after extension installation.
  */
 export function finalizeWorkbenchLanguageInstall(
-  workbench: any,
+  workbench: LanguageWorkbenchHostLike,
   languageId: string,
   options: { activate?: boolean }
 ): void {
@@ -421,10 +567,18 @@ export function finalizeWorkbenchLanguageInstall(
  * 2. Plugin factory mode (`undefined` or options object) with `extensionName`, `languageId`, and `install`
  * 3. Direct workbench installation mode
  */
-export function createLanguageExtensionFactory<TOptions, TToolchain>(
-  config: LanguageExtensionFactoryConfig<TOptions, TToolchain>
-): (workbenchOrOptions?: any, maybeOptions?: TOptions) => any {
-  return (workbenchOrOptions?: any, maybeOptions?: TOptions): any => {
+export function createLanguageExtensionFactory<
+  TOptions,
+  TToolchain,
+  TWorkbench = never,
+  TInstallResult = unknown
+>(
+  config: LanguageExtensionFactoryConfig<TOptions, TToolchain, TWorkbench, TInstallResult>
+): (
+  workbenchOrOptions?: unknown,
+  maybeOptions?: TOptions
+) => TInstallResult | TToolchain | LanguageExtensionPlugin<TWorkbench, TOptions, TInstallResult> {
+  return (workbenchOrOptions?: unknown, maybeOptions?: TOptions) => {
     if (workbenchOrOptions === null) {
       return config.createHeadlessToolchain((maybeOptions || {}) as TOptions);
     }
@@ -436,14 +590,15 @@ export function createLanguageExtensionFactory<TOptions, TToolchain>(
         !('_renderShell' in workbenchOrOptions))
     ) {
       const opts = (workbenchOrOptions || {}) as TOptions;
-      const plugin: any = (wb: any, runOpts: any = {}) => {
+      const pluginFn = (wb: TWorkbench, runOpts?: TOptions): TInstallResult => {
         return config.install(wb, { ...opts, ...(runOpts || {}) } as TOptions);
       };
+      const plugin = pluginFn as LanguageExtensionPlugin<TWorkbench, TOptions, TInstallResult>;
       plugin.extensionName = config.extensionName;
       plugin.languageId = config.languageId;
       plugin.install = plugin;
       return plugin;
     }
-    return config.install(workbenchOrOptions, maybeOptions);
+    return config.install(workbenchOrOptions as TWorkbench, maybeOptions);
   };
 }

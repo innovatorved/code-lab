@@ -15,7 +15,9 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/tests/browser/fixtures/');
 });
 
-test('all four workbench splitters expose WAI-ARIA range attributes and support keyboard resizing', async ({ page }) => {
+test('all four workbench splitters expose WAI-ARIA range attributes and support keyboard resizing', async ({
+  page
+}) => {
   // Remount with guided lab steps so #cl-splitter-v is rendered alongside files, preview, and bottom splitters
   await page.evaluate(() => {
     const t = (window as any).__codelabTest;
@@ -120,7 +122,9 @@ test('all four workbench splitters expose WAI-ARIA range attributes and support 
       fetch: () => new Response('<h1>Preview</h1>', { headers: { 'Content-Type': 'text/html' } })
     });
     await ide._openWebPreview(3000);
-    ide._togglePreviewDock();
+    if (ide.previewState?.dockMode !== 'split') {
+      ide._togglePreviewDock();
+    }
   });
 
   await expect(previewSplitter).toBeVisible();
@@ -139,7 +143,9 @@ test('all four workbench splitters expose WAI-ARIA range attributes and support 
   expect(resetWidth).toBe(0);
 });
 
-test('context menus open via Shift+F10/ContextMenu, support roving arrow navigation, and restore focus on Escape/Tab', async ({ page }) => {
+test('context menus open via Shift+F10/ContextMenu, support roving arrow navigation, and restore focus on Escape/Tab', async ({
+  page
+}) => {
   await page.evaluate(() => {
     const t = (window as any).__codelabTest;
     t.unmount();
@@ -202,11 +208,15 @@ test('context menus open via Shift+F10/ContextMenu, support roving arrow navigat
   await page.keyboard.press('Tab');
   await expect(menu).toHaveCount(0);
   // Focus should have moved out of the closed menu (not trapped)
-  const inClosedMenu = await page.evaluate(() => Boolean(document.activeElement?.closest('.codelab-context-menu')));
+  const inClosedMenu = await page.evaluate(() =>
+    Boolean(document.activeElement?.closest('.codelab-context-menu'))
+  );
   expect(inClosedMenu).toBe(false);
 
   // 3. Editor tab: Shift+F10 opens tab context menu & Escape returns focus to tab
-  const tabItem = page.locator('#cl-tabs .codelab-tab[data-cl-file="index.js"]').first();
+  const tabItem = page
+    .locator('#cl-tabs .codelab-tab[data-cl-file="index.js"] [role="tab"]')
+    .first();
   await tabItem.focus();
   await page.keyboard.press('Shift+F10');
   await expect(menu).toBeVisible();
@@ -217,7 +227,9 @@ test('context menus open via Shift+F10/ContextMenu, support roving arrow navigat
   await expect(tabItem).toBeFocused();
 });
 
-test('network trace rows expose focusable buttons, keyboard Enter/Space inspection, and focus preservation', async ({ page }) => {
+test('network trace rows expose focusable buttons, keyboard Enter/Space inspection, and focus preservation', async ({
+  page
+}) => {
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.panelHeight = 360;

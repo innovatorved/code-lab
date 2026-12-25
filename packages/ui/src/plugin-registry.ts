@@ -143,7 +143,9 @@ export class PluginRegistry implements IPluginRegistry {
     }
     if (contributes?.themes) {
       const syncThemesToConfig = (): void => {
-        const existing = this.configuration.getDescriptors().find((d) => d.key === 'workbench.colorTheme');
+        const existing = this.configuration
+          .getDescriptors()
+          .find((d) => d.key === 'workbench.colorTheme');
         if (!existing) return;
         const registeredThemes = this.themes.getThemes();
         const themeIds = registeredThemes.map((item) => item.id);

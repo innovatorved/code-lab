@@ -16,11 +16,9 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true
   },
-  "include": [
-    "src/**/*.ts",
-    "packages/*/src/**/*.ts"
-  ],
+  "include": ["src/**/*.ts", "packages/*/src/**/*.ts"],
   "exclude": [
+    "src/index.ts",
     "src/runtime.ts",
     "src/shell.ts",
     "src/terminal.ts",

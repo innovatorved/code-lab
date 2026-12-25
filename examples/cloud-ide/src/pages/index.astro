@@ -18,7 +18,9 @@
         if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
           document.documentElement.setAttribute('data-theme', saved);
         }
-      } catch (_) {}
+      } catch (_err) {
+        void _err;
+      }
     })();
   </script>
   
@@ -210,13 +212,19 @@
       padding: 0;
     }
 
+    html {
+      overflow-x: hidden;
+      max-width: 100%;
+    }
+
     body {
       background: var(--bg);
       color: var(--fg);
       font-family: var(--font-sans);
       font-feature-settings: "calt", "kern", "liga";
       height: 100dvh;
-      width: 100vw;
+      width: 100%;
+      max-width: 100%;
       overflow: hidden;
       display: flex;
       flex-direction: column;
@@ -293,6 +301,8 @@
       border-bottom: 1px solid var(--border-subtle);
       color: var(--fg);
       z-index: 100;
+      max-width: 100%;
+      overflow-x: hidden;
     }
 
     .cloud-topbar__left,
@@ -1509,7 +1519,9 @@
         if (persist) {
           try {
             localStorage.setItem(THEME_STORAGE_KEY, resolved);
-          } catch (_) {}
+          } catch (_err) {
+            void _err;
+          }
         }
         return resolved;
       }
@@ -1749,7 +1761,7 @@
             if (choice === 'isolated') {
               targetLabId = `${labId}-${Date.now().toString(36)}`;
             }
-            landingOverlay.classList.remove('hidden');
+            showLandingOverlay();
           }
         }
 
@@ -1763,7 +1775,11 @@
         logProgress('connecting', `Connecting to GitHub API for ${targetRepo}...`);
 
         if (activeCloneController) {
-          try { activeCloneController.abort(); } catch (_) {}
+          try {
+            activeCloneController.abort();
+          } catch (_err) {
+            void _err;
+          }
         }
         const controller = new AbortController();
         activeCloneController = controller;

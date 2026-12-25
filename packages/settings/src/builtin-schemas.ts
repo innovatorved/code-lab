@@ -1,13 +1,7 @@
 import type { JsonSchema } from './schema';
 
 export type SettingCategory =
-  | 'Editor'
-  | 'Workbench'
-  | 'Files'
-  | 'Terminal'
-  | 'Preview'
-  | 'Runtime'
-  | 'SQL';
+  'Editor' | 'Workbench' | 'Files' | 'Terminal' | 'Preview' | 'Runtime' | 'SQL';
 
 export interface SettingDescriptor<T = unknown> {
   readonly key: string;
@@ -183,7 +177,11 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     title: 'Excluded Files and Folders',
     description: 'Patterns for files and folders to hide from the Explorer and Search.',
     defaultValue: ['**/node_modules/**', '**/.git/**'],
-    schema: { type: 'array', items: { type: 'string' }, default: ['**/node_modules/**', '**/.git/**'] }
+    schema: {
+      type: 'array',
+      items: { type: 'string' },
+      default: ['**/node_modules/**', '**/.git/**']
+    }
   },
   {
     key: 'terminal.fontSize',
@@ -213,7 +211,8 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'runtime.timeoutMs',
     category: 'Runtime',
     title: 'Execution Timeout (ms)',
-    description: 'Maximum time in milliseconds a program can run before it is stopped automatically.',
+    description:
+      'Maximum time in milliseconds a program can run before it is stopped automatically.',
     defaultValue: 8000,
     schema: { type: 'integer', minimum: 500, maximum: 120000, default: 8000 }
   },
@@ -258,8 +257,16 @@ export const KEYBINDINGS_JSON_SCHEMA: JsonSchema = {
     type: 'object',
     required: ['key', 'command'],
     properties: {
-      key: { type: 'string', minLength: 1, description: 'Key chord such as Mod+Enter or Shift+Alt+F' },
-      command: { type: 'string', minLength: 1, description: 'Command ID (prefix with - to unbind)' },
+      key: {
+        type: 'string',
+        minLength: 1,
+        description: 'Key chord such as Mod+Enter or Shift+Alt+F'
+      },
+      command: {
+        type: 'string',
+        minLength: 1,
+        description: 'Command ID (prefix with - to unbind)'
+      },
       when: { type: 'string', description: 'Optional context-key expression' }
     },
     additionalProperties: true

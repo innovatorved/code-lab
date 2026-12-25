@@ -5,14 +5,7 @@
  */
 
 import { Buffer as BrowserBuffer } from 'buffer';
-import {
-  init,
-  add,
-  commit,
-  currentBranch,
-  listBranches,
-  log
-} from 'isomorphic-git';
+import { init, add, commit, currentBranch, listBranches, log } from 'isomorphic-git';
 
 if (typeof globalThis !== 'undefined') {
   const g = globalThis as unknown as Record<string, unknown>;
@@ -21,15 +14,7 @@ if (typeof globalThis !== 'undefined') {
   }
 }
 
-export {
-  BrowserBuffer as Buffer,
-  init,
-  add,
-  commit,
-  currentBranch,
-  listBranches,
-  log
-};
+export { BrowserBuffer as Buffer, init, add, commit, currentBranch, listBranches, log };
 
 export default {
   Buffer: BrowserBuffer,

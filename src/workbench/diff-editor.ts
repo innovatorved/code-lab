@@ -4,7 +4,11 @@
 
 import { escapeHtml } from '../html';
 import { CL_ICONS } from './icons';
-import { getMonacoLanguageForFile, getMonacoThemeName, type MonacoNamespaceLike } from './intellisense';
+import {
+  getMonacoLanguageForFile,
+  getMonacoThemeName,
+  type MonacoNamespaceLike
+} from './intellisense';
 
 export interface DiffMonacoDisposableLike {
   dispose: () => void;
@@ -18,13 +22,19 @@ export interface DiffMonacoTextModelLike {
 }
 
 export interface DiffMonacoEditorLike {
-  setModel: (model: { original: DiffMonacoTextModelLike; modified: DiffMonacoTextModelLike }) => void;
+  setModel: (model: {
+    original: DiffMonacoTextModelLike;
+    modified: DiffMonacoTextModelLike;
+  }) => void;
   dispose: () => void;
 }
 
 export interface DiffMonacoNamespaceLike extends MonacoNamespaceLike {
   editor?: NonNullable<MonacoNamespaceLike['editor']> & {
-    createDiffEditor?: (container: HTMLElement, options: Record<string, unknown>) => DiffMonacoEditorLike;
+    createDiffEditor?: (
+      container: HTMLElement,
+      options: Record<string, unknown>
+    ) => DiffMonacoEditorLike;
     createModel?: (value: string, language?: string) => DiffMonacoTextModelLike;
   };
 }
@@ -48,7 +58,10 @@ export interface DiffWorkbenchHost {
   shell?: { vfs?: { writeFileSync?: (path: string, content: string) => void } } | null;
   logger?: { debug?: (msg: string, err?: unknown) => void } | null;
   _resolvedTheme?: () => string;
-  _getBaseFilesForModeAndLang?: (mode: 'guided' | 'sandbox', lang?: string) => Record<string, string>;
+  _getBaseFilesForModeAndLang?: (
+    mode: 'guided' | 'sandbox',
+    lang?: string
+  ) => Record<string, string>;
   showDiffModalFallback?: (file: string, target: 'starter' | 'solution') => void;
   setFile?: (file: string, content: string) => void;
   openFile?: (file: string) => void;
@@ -56,6 +69,18 @@ export interface DiffWorkbenchHost {
   _saveState?: () => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
+  _openConfirmDialog?: (options: {
+    title: string;
+    description: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    danger?: boolean;
+    idPrefix?: string;
+    triggerEl?: HTMLElement | null;
+    restoreFocusOnConfirm?: boolean;
+    focusAfterConfirm?: () => void;
+    onConfirm: () => void | Promise<void>;
+  }) => void;
 }
 
 interface WindowWithMonaco {
@@ -63,11 +88,18 @@ interface WindowWithMonaco {
 }
 
 function getGlobalMonaco(): DiffMonacoNamespaceLike | null {
-  return typeof window !== 'undefined' ? ((window as unknown as WindowWithMonaco).monaco ?? null) : null;
+  return typeof window !== 'undefined'
+    ? ((window as unknown as WindowWithMonaco).monaco ?? null)
+    : null;
 }
 
 export interface DiffComputeResult {
-  hunks: Array<{ type: 'context' | 'add' | 'del'; text: string; oldLine: number | null; newLine: number | null }>;
+  hunks: Array<{
+    type: 'context' | 'add' | 'del';
+    text: string;
+    oldLine: number | null;
+    newLine: number | null;
+  }>;
   added: number;
   removed: number;
 }
@@ -85,7 +117,12 @@ export interface GitDiffOpenOptions {
 export function computeSimpleDiff(oldText: string, newText: string): DiffComputeResult {
   const oldLines = String(oldText || '').split('\n');
   const newLines = String(newText || '').split('\n');
-  const hunks: Array<{ type: 'context' | 'add' | 'del'; text: string; oldLine: number | null; newLine: number | null }> = [];
+  const hunks: Array<{
+    type: 'context' | 'add' | 'del';
+    text: string;
+    oldLine: number | null;
+    newLine: number | null;
+  }> = [];
   let added = 0;
   let removed = 0;
 
@@ -98,7 +135,12 @@ export function computeSimpleDiff(oldText: string, newText: string): DiffCompute
 
   while (i < m && j < n) {
     if (oldLines[i] === newLines[j]) {
-      hunks.push({ type: 'context', text: oldLines[i], oldLine: oldLineNum++, newLine: newLineNum++ });
+      hunks.push({
+        type: 'context',
+        text: oldLines[i],
+        oldLine: oldLineNum++,
+        newLine: newLineNum++
+      });
       i++;
       j++;
     } else {
@@ -138,18 +180,22 @@ function renderFallbackUnifiedDiffHtml(oldText: string, newText: string): string
   if (diff.added === 0 && diff.removed === 0) {
     return `<div class="codelab-diff-empty">No textual changes between versions.</div>`;
   }
-  const rows = diff.hunks.map((h) => {
-    const cls = h.type === 'add' ? 'is-add' : h.type === 'del' ? 'is-del' : 'is-ctx';
-    const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
-    const oldNum = h.oldLine !== null ? String(h.oldLine) : '';
-    const newNum = h.newLine !== null ? String(h.newLine) : '';
-    return `<div class="codelab-diff-fallback-row ${cls}">` +
-      `<span class="codelab-diff-ln">${oldNum}</span>` +
-      `<span class="codelab-diff-ln">${newNum}</span>` +
-      `<span class="codelab-diff-sign">${prefix}</span>` +
-      `<span class="codelab-diff-code">${escapeHtml(h.text)}</span>` +
-      `</div>`;
-  }).join('');
+  const rows = diff.hunks
+    .map((h) => {
+      const cls = h.type === 'add' ? 'is-add' : h.type === 'del' ? 'is-del' : 'is-ctx';
+      const prefix = h.type === 'add' ? '+' : h.type === 'del' ? '-' : ' ';
+      const oldNum = h.oldLine !== null ? String(h.oldLine) : '';
+      const newNum = h.newLine !== null ? String(h.newLine) : '';
+      return (
+        `<div class="codelab-diff-fallback-row ${cls}">` +
+        `<span class="codelab-diff-ln">${oldNum}</span>` +
+        `<span class="codelab-diff-ln">${newNum}</span>` +
+        `<span class="codelab-diff-sign">${prefix}</span>` +
+        `<span class="codelab-diff-code">${escapeHtml(h.text)}</span>` +
+        `</div>`
+      );
+    })
+    .join('');
   return `<div class="codelab-diff-fallback" role="region" aria-label="Unified diff view">${rows}</div>`;
 }
 
@@ -171,12 +217,15 @@ export class CodeLabDiffEditorManager {
     editorHost: HTMLElement;
     fallbackTextarea: HTMLTextAreaElement | null;
   } | null {
-    const editorHost = this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host')
-      || this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
-    const fallbackTextarea = this.workbench.container?.querySelector<HTMLTextAreaElement>('#cl-fallback-editor') || null;
+    const editorHost =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') ||
+      this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
+    const fallbackTextarea =
+      this.workbench.container?.querySelector<HTMLTextAreaElement>('#cl-fallback-editor') || null;
     if (!editorHost) return null;
 
-    let diffContainer = this.workbench.container?.querySelector<HTMLElement>('#cl-inline-diff-container') || null;
+    let diffContainer =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-inline-diff-container') || null;
     if (!diffContainer) {
       diffContainer = document.createElement('div');
       diffContainer.id = 'cl-inline-diff-container';
@@ -198,15 +247,27 @@ export class CodeLabDiffEditorManager {
 
   private _disposeEditorModels(): void {
     if (this.diffEditor) {
-      try { this.diffEditor.dispose(); } catch (_err) { void _err; }
+      try {
+        this.diffEditor.dispose();
+      } catch (_err) {
+        void _err;
+      }
       this.diffEditor = null;
     }
     if (this.originalModel) {
-      try { this.originalModel.dispose(); } catch (_err) { void _err; }
+      try {
+        this.originalModel.dispose();
+      } catch (_err) {
+        void _err;
+      }
       this.originalModel = null;
     }
     if (this.modifiedModel) {
-      try { this.modifiedModel.dispose(); } catch (_err) { void _err; }
+      try {
+        this.modifiedModel.dispose();
+      } catch (_err) {
+        void _err;
+      }
       this.modifiedModel = null;
     }
   }
@@ -235,9 +296,12 @@ export class CodeLabDiffEditorManager {
           <span>${safeTitle}</span>
         </span>
         <div class="codelab-diff-toolbar__actions">
-          ${staged
-            ? (opts.onUnstage ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-unstage-btn" title="Unstage Changes">${CL_ICONS.minus || '−'} Unstage</button>` : '')
-            : `${opts.onDiscard ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-discard-btn" title="Discard Changes">${CL_ICONS.discard || CL_ICONS.refresh} Discard</button>` : ''}
+          ${
+            staged
+              ? opts.onUnstage
+                ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-unstage-btn" title="Unstage Changes">${CL_ICONS.minus || '−'} Unstage</button>`
+                : ''
+              : `${opts.onDiscard ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-discard-btn" title="Discard Changes">${CL_ICONS.discard || CL_ICONS.refresh} Discard</button>` : ''}
                ${opts.onStage ? `<button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-git-diff-stage-btn" title="Stage Changes">${CL_ICONS.plus || '+'} Stage</button>` : ''}`
           }
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-open-file-btn" title="Open File">Open File</button>
@@ -248,10 +312,16 @@ export class CodeLabDiffEditorManager {
     `;
 
     const slot = diffContainer.querySelector<HTMLElement>('#cl-diff-editor-slot');
-    if (monaco?.editor && typeof monaco.editor.createDiffEditor === 'function' && typeof monaco.editor.createModel === 'function' && slot) {
-      const resolvedTheme = typeof this.workbench._resolvedTheme === 'function'
-        ? this.workbench._resolvedTheme()
-        : (this.workbench.theme || 'dark');
+    if (
+      monaco?.editor &&
+      typeof monaco.editor.createDiffEditor === 'function' &&
+      typeof monaco.editor.createModel === 'function' &&
+      slot
+    ) {
+      const resolvedTheme =
+        typeof this.workbench._resolvedTheme === 'function'
+          ? this.workbench._resolvedTheme()
+          : this.workbench.theme || 'dark';
       const monacoTheme = getMonacoThemeName(resolvedTheme, monaco);
       const lang = getMonacoLanguageForFile(file, this.workbench.lang);
 
@@ -263,7 +333,8 @@ export class CodeLabDiffEditorManager {
         automaticLayout: true,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
-        fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+        fontFamily:
+          '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
         fontSize: Number(this.workbench._editorFontSize) || 13
       });
 
@@ -325,7 +396,12 @@ export class CodeLabDiffEditorManager {
     }
   ): boolean {
     const monaco = this.workbench?.monaco || getGlobalMonaco();
-    if (!slotEl || !monaco?.editor || typeof monaco.editor.createDiffEditor !== 'function' || typeof monaco.editor.createModel !== 'function') {
+    if (
+      !slotEl ||
+      !monaco?.editor ||
+      typeof monaco.editor.createDiffEditor !== 'function' ||
+      typeof monaco.editor.createModel !== 'function'
+    ) {
       return false;
     }
     this._disposeEditorModels();
@@ -333,9 +409,10 @@ export class CodeLabDiffEditorManager {
     this.activeFile = opts.relPath;
     this.currentTarget = 'git';
 
-    const resolvedTheme = typeof this.workbench?._resolvedTheme === 'function'
-      ? this.workbench._resolvedTheme()
-      : (this.workbench?.theme || 'dark');
+    const resolvedTheme =
+      typeof this.workbench?._resolvedTheme === 'function'
+        ? this.workbench._resolvedTheme()
+        : this.workbench?.theme || 'dark';
     const monacoTheme = getMonacoThemeName(resolvedTheme, monaco);
     const lang = getMonacoLanguageForFile(opts.relPath, this.workbench?.lang);
 
@@ -348,7 +425,8 @@ export class CodeLabDiffEditorManager {
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+      fontFamily:
+        '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
       fontSize: Number(this.workbench?._editorFontSize) || 13
     });
 
@@ -368,13 +446,23 @@ export class CodeLabDiffEditorManager {
 
     const isStarter = target === 'starter';
     const baseFiles = this.workbench._getBaseFilesForModeAndLang
-      ? this.workbench._getBaseFilesForModeAndLang(isStarter ? 'guided' : 'sandbox', this.workbench.lang)
-      : (isStarter ? (this.workbench.starterFiles || {}) : (this.workbench.solutionFiles || {}));
+      ? this.workbench._getBaseFilesForModeAndLang(
+          isStarter ? 'guided' : 'sandbox',
+          this.workbench.lang
+        )
+      : isStarter
+        ? this.workbench.starterFiles || {}
+        : this.workbench.solutionFiles || {};
 
     const refCode = baseFiles[file] !== undefined ? baseFiles[file] : '';
     const currentCode = this.workbench.files[file] !== undefined ? this.workbench.files[file] : '';
 
-    if (!monaco || !monaco.editor || typeof monaco.editor.createDiffEditor !== 'function' || typeof monaco.editor.createModel !== 'function') {
+    if (
+      !monaco ||
+      !monaco.editor ||
+      typeof monaco.editor.createDiffEditor !== 'function' ||
+      typeof monaco.editor.createModel !== 'function'
+    ) {
       if (typeof this.workbench.showDiffModalFallback === 'function') {
         this.workbench.showDiffModalFallback(file, target);
       }
@@ -387,8 +475,14 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
 
     const safeFile = escapeHtml(file);
-    const starterMap = this.workbench.starterFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang) : {});
-    const hasStarterSnapshot = Boolean(starterMap && Object.prototype.hasOwnProperty.call(starterMap, file));
+    const starterMap =
+      this.workbench.starterFiles ||
+      (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
+        ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
+        : {});
+    const hasStarterSnapshot = Boolean(
+      starterMap && Object.prototype.hasOwnProperty.call(starterMap, file)
+    );
     const revertTitle = hasStarterSnapshot
       ? 'Revert file to its original starter version'
       : 'No starter snapshot is available for this file';
@@ -413,9 +507,10 @@ export class CodeLabDiffEditorManager {
 
     const slot = diffContainer.querySelector<HTMLElement>('#cl-diff-editor-slot');
     if (!slot) return false;
-    const resolvedTheme = typeof this.workbench._resolvedTheme === 'function'
-      ? this.workbench._resolvedTheme()
-      : (this.workbench.theme || 'dark');
+    const resolvedTheme =
+      typeof this.workbench._resolvedTheme === 'function'
+        ? this.workbench._resolvedTheme()
+        : this.workbench.theme || 'dark';
     const monacoTheme = getMonacoThemeName(resolvedTheme, monaco);
     this.diffEditor = monaco.editor.createDiffEditor(slot, {
       readOnly: false,
@@ -425,7 +520,8 @@ export class CodeLabDiffEditorManager {
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
-      fontFamily: '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+      fontFamily:
+        '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
       fontSize: Number(this.workbench._editorFontSize) || 13
     });
 
@@ -450,9 +546,15 @@ export class CodeLabDiffEditorManager {
     diffContainer.querySelector('#cl-diff-toggle-solution')?.addEventListener('click', () => {
       this.openInlineDiff(file, 'solution');
     });
-    const revertBtn = diffContainer.querySelector('#cl-diff-revert-btn') as HTMLButtonElement | null;
+    const revertBtn = diffContainer.querySelector(
+      '#cl-diff-revert-btn'
+    ) as HTMLButtonElement | null;
     revertBtn?.addEventListener('click', () => {
-      const currentStarterMap = this.workbench.starterFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang) : {});
+      const currentStarterMap =
+        this.workbench.starterFiles ||
+        (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
+          ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
+          : {});
       if (!currentStarterMap || !Object.prototype.hasOwnProperty.call(currentStarterMap, file)) {
         return;
       }
@@ -464,7 +566,7 @@ export class CodeLabDiffEditorManager {
           this.syncFileToWorkbench(file, starterCode);
         }
         this.closeInlineDiff();
-        this.workbench.openFile(file);
+        this.workbench.openFile?.(file);
       };
       if (typeof this.workbench._openConfirmDialog === 'function') {
         this.workbench._openConfirmDialog({
@@ -484,7 +586,11 @@ export class CodeLabDiffEditorManager {
         this.workbench.applyReferenceSolution();
         return;
       }
-      const solutionMap = this.workbench.solutionFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang) : {});
+      const solutionMap =
+        this.workbench.solutionFiles ||
+        (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
+          ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
+          : {});
       const solutionCode = (solutionMap && solutionMap[file]) || '';
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
@@ -507,13 +613,17 @@ export class CodeLabDiffEditorManager {
     if (mainModel && typeof mainModel.getValue === 'function' && mainModel.getValue() !== nextVal) {
       mainModel.setValue(nextVal);
     }
-    const fallbackEl = this.workbench.container?.querySelector<HTMLTextAreaElement>('#cl-fallback-editor');
+    const fallbackEl =
+      this.workbench.container?.querySelector<HTMLTextAreaElement>('#cl-fallback-editor');
     if (fallbackEl && this.workbench.activeFile === file) {
       fallbackEl.value = nextVal;
     }
     if (this.workbench.shell?.vfs && typeof this.workbench.shell.vfs.writeFileSync === 'function') {
       try {
-        this.workbench.shell.vfs.writeFileSync('/workspace/' + String(file).replace(/^\/+/, ''), nextVal);
+        this.workbench.shell.vfs.writeFileSync(
+          '/workspace/' + String(file).replace(/^\/+/, ''),
+          nextVal
+        );
       } catch (err) {
         if (this.workbench.logger && typeof this.workbench.logger.debug === 'function') {
           this.workbench.logger.debug('Diff VFS sync skipped.', err);
@@ -533,15 +643,20 @@ export class CodeLabDiffEditorManager {
 
   public closeInlineDiff(): void {
     this.isActive = false;
-    const diffContainer = this.workbench.container?.querySelector<HTMLElement>('#cl-inline-diff-container');
+    const diffContainer = this.workbench.container?.querySelector<HTMLElement>(
+      '#cl-inline-diff-container'
+    );
     if (diffContainer) {
       diffContainer.hidden = true;
       diffContainer.style.display = 'none';
     }
     const isWelcomeActive = this.workbench.activeFile === '__welcome__';
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
-    const editorHost = this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') || this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
-    const fallbackTextarea = this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-editor');
+    const editorHost =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-editor-host') ||
+      this.workbench.container?.querySelector<HTMLElement>('#cl-monaco-host');
+    const fallbackTextarea =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-editor');
     if (isWelcomeActive && welcomeHost) {
       welcomeHost.style.display = 'flex';
     } else {

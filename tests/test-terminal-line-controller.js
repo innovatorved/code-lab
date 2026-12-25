@@ -110,16 +110,28 @@ async function run() {
 
       // Empty promptText must NOT blank the active prompt
       const p1 = engine.readLine('');
-      assert.equal(engine.getPrompt(), initialPrompt, `${label} must preserve default prompt on readLine("")`);
+      assert.equal(
+        engine.getPrompt(),
+        initialPrompt,
+        `${label} must preserve default prompt on readLine("")`
+      );
       engine.buffer = 'answer-1';
       engine.submitLine();
       assert.equal(await p1, 'answer-1');
-      assert.equal(engine.getPrompt(), initialPrompt, `${label} must keep prompt after readLine("") resolves`);
+      assert.equal(
+        engine.getPrompt(),
+        initialPrompt,
+        `${label} must keep prompt after readLine("") resolves`
+      );
 
       // Custom promptOverride is also preserved on readLine("")
       engine.setPrompt('custom> ');
       const p2 = engine.readLine('');
-      assert.equal(engine.getPrompt(), 'custom> ', `${label} must preserve custom promptOverride on readLine("")`);
+      assert.equal(
+        engine.getPrompt(),
+        'custom> ',
+        `${label} must preserve custom promptOverride on readLine("")`
+      );
       engine.buffer = 'answer-2';
       engine.submitLine();
       assert.equal(await p2, 'answer-2');
@@ -127,16 +139,28 @@ async function run() {
 
       // Non-empty promptText overrides and restores on resolution and AbortSignal
       const p3 = engine.readLine('Password: ');
-      assert.equal(engine.getPrompt(), 'Password: ', `${label} must apply non-empty readLine prompt`);
+      assert.equal(
+        engine.getPrompt(),
+        'Password: ',
+        `${label} must apply non-empty readLine prompt`
+      );
       const ac = new AbortController();
       const p4 = engine.readLine('Confirm: ', { signal: ac.signal });
       ac.abort();
       assert.equal(await p4, null, `${label} aborted queued readLine must resolve null`);
-      assert.equal(engine.getPrompt(), 'Password: ', `${label} active prompt remains intact when queued item aborts`);
+      assert.equal(
+        engine.getPrompt(),
+        'Password: ',
+        `${label} active prompt remains intact when queued item aborts`
+      );
       engine.buffer = 'secret';
       engine.submitLine();
       assert.equal(await p3, 'secret');
-      assert.equal(engine.getPrompt(), 'custom> ', `${label} restores prior prompt after readLine resolves`);
+      assert.equal(
+        engine.getPrompt(),
+        'custom> ',
+        `${label} restores prior prompt after readLine resolves`
+      );
     }
   });
 
@@ -166,11 +190,20 @@ async function run() {
     xtermEngine.destroy();
     await Promise.race([
       pastePromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('pasteText did not terminate after destroy()')), 300))
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('pasteText did not terminate after destroy()')), 300)
+      )
     ]);
     const elapsed = Date.now() - t0;
-    assert.ok(elapsed < 250, `Expected pasteText to stop promptly after destroy(), took ${elapsed}ms`);
-    assert.deepEqual(executed, ['echo first'], 'Subsequent pasted lines must not execute after destroy()');
+    assert.ok(
+      elapsed < 250,
+      `Expected pasteText to stop promptly after destroy(), took ${elapsed}ms`
+    );
+    assert.deepEqual(
+      executed,
+      ['echo first'],
+      'Subsequent pasted lines must not execute after destroy()'
+    );
 
     // Resolving the orphaned command promise after destroy() must not throw
     if (releaseFirst) releaseFirst();
@@ -196,7 +229,11 @@ async function run() {
 
       engine.buffer = '   \t  ';
       engine.submitLine();
-      assert.equal(commands.length, 0, `${label} must not invoke onCommand for whitespace-only line`);
+      assert.equal(
+        commands.length,
+        0,
+        `${label} must not invoke onCommand for whitespace-only line`
+      );
       assert.equal(engine.isBusy, false);
       assert.equal(engine.history.length, 0);
 
@@ -220,12 +257,19 @@ async function run() {
 
   await test('Tab completion and reverse search work consistently across both engines', () => {
     for (const [label, engine] of [
-      ['PTYTerminalEngine', new PTYTerminalEngine(null, { history: ['echo alpha', 'git status', 'echo beta'] })],
-      ['XtermTerminalEngine', new XtermTerminalEngine(null, { history: ['echo alpha', 'git status', 'echo beta'] })]
+      [
+        'PTYTerminalEngine',
+        new PTYTerminalEngine(null, { history: ['echo alpha', 'git status', 'echo beta'] })
+      ],
+      [
+        'XtermTerminalEngine',
+        new XtermTerminalEngine(null, { history: ['echo alpha', 'git status', 'echo beta'] })
+      ]
     ]) {
       engine.getCompletions = (buf) => {
         if (buf === 'ec') return { matches: ['echo'], token: 'ec', tokenStart: 0 };
-        if (buf === 'src/f') return { matches: ['src/foo-a.ts', 'src/foo-b.ts'], token: 'src/f', tokenStart: 0 };
+        if (buf === 'src/f')
+          return { matches: ['src/foo-a.ts', 'src/foo-b.ts'], token: 'src/f', tokenStart: 0 };
         return null;
       };
 
@@ -241,7 +285,9 @@ async function run() {
       assert.equal(engine.buffer, 'src/foo-', `${label} multi-match LCP completion`);
       assert.equal(engine.cursor, 8);
       assert.ok(
-        engine.logs.some((l) => l.type === 'stdout' && l.text.includes('src/foo-a.ts  src/foo-b.ts')),
+        engine.logs.some(
+          (l) => l.type === 'stdout' && l.text.includes('src/foo-a.ts  src/foo-b.ts')
+        ),
         `${label} prints candidate matches`
       );
     }
@@ -253,10 +299,26 @@ async function run() {
 
     const cjsSrc = fs.readFileSync(cjsPath, 'utf8');
     const esmSrc = fs.readFileSync(esmPath, 'utf8');
-    assert.equal(cjsSrc.includes('XtermTerminalEngine'), false, 'dist/terminal.js must not include XtermTerminalEngine');
-    assert.equal(esmSrc.includes('XtermTerminalEngine'), false, 'dist/terminal.esm.js must not include XtermTerminalEngine');
-    assert.equal(cjsSrc.includes('@xterm/xterm'), false, 'dist/terminal.js must not include @xterm/xterm');
-    assert.equal(esmSrc.includes('@xterm/xterm'), false, 'dist/terminal.esm.js must not include @xterm/xterm');
+    assert.equal(
+      cjsSrc.includes('XtermTerminalEngine'),
+      false,
+      'dist/terminal.js must not include XtermTerminalEngine'
+    );
+    assert.equal(
+      esmSrc.includes('XtermTerminalEngine'),
+      false,
+      'dist/terminal.esm.js must not include XtermTerminalEngine'
+    );
+    assert.equal(
+      cjsSrc.includes('@xterm/xterm'),
+      false,
+      'dist/terminal.js must not include @xterm/xterm'
+    );
+    assert.equal(
+      esmSrc.includes('@xterm/xterm'),
+      false,
+      'dist/terminal.esm.js must not include @xterm/xterm'
+    );
 
     // Exercise CJS standalone bundle
     const standaloneCjs = require(cjsPath);

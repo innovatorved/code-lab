@@ -13,7 +13,7 @@ class DOMNode {
   }
 
   get children() {
-    return this.childNodes.filter(n => n.nodeType === 1);
+    return this.childNodes.filter((n) => n.nodeType === 1);
   }
 
   appendChild(child) {
@@ -59,8 +59,12 @@ class DOMTextNode extends DOMNode {
     this.nodeType = 3;
     this.nodeValue = String(text);
   }
-  get textContent() { return this.nodeValue; }
-  set textContent(v) { this.nodeValue = String(v); }
+  get textContent() {
+    return this.nodeValue;
+  }
+  set textContent(v) {
+    this.nodeValue = String(v);
+  }
 }
 
 class DOMCommentNode extends DOMNode {
@@ -107,7 +111,8 @@ function matchesCompound(el, sel) {
     if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
     rem = rem.slice(tagMatch[0].length);
   }
-  const tokenRegex = /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
+  const tokenRegex =
+    /(?:#([a-zA-Z0-9_-]+))|(?:\.([a-zA-Z0-9_-]+))|(?:\[([a-zA-Z0-9_:-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\]]+)))?\])/g;
   let m;
   let parsedLen = 0;
   while ((m = tokenRegex.exec(rem)) !== null) {
@@ -135,7 +140,10 @@ function matchesCompound(el, sel) {
 
 function matchesSelector(el, selector) {
   if (el.nodeType !== 1) return false;
-  const branches = selector.split(',').map(s => s.trim()).filter(Boolean);
+  const branches = selector
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   for (const branch of branches) {
     const tokens = splitBranch(branch);
     if (!tokens.length) continue;
@@ -199,7 +207,7 @@ class DOMClassList {
   }
   remove(...classes) {
     let list = this._getClasses();
-    list = list.filter(c => !classes.includes(c));
+    list = list.filter((c) => !classes.includes(c));
     this._setClasses(list);
   }
   toggle(cls, force) {
@@ -232,23 +240,51 @@ class DOMElement extends DOMNode {
     this._selected = false;
   }
 
-  get id() { return this.getAttribute('id') || ''; }
-  set id(v) { this.setAttribute('id', v); }
+  get id() {
+    return this.getAttribute('id') || '';
+  }
+  set id(v) {
+    this.setAttribute('id', v);
+  }
 
-  get className() { return this.getAttribute('class') || ''; }
-  set className(v) { this.setAttribute('class', v); }
+  get className() {
+    return this.getAttribute('class') || '';
+  }
+  set className(v) {
+    this.setAttribute('class', v);
+  }
 
-  get value() { return (this._value !== undefined && this._value !== '') ? this._value : (this.getAttribute('value') || ''); }
-  set value(v) { this._value = String(v); }
+  get value() {
+    return this._value !== undefined && this._value !== ''
+      ? this._value
+      : this.getAttribute('value') || '';
+  }
+  set value(v) {
+    this._value = String(v);
+  }
 
-  get disabled() { return this.hasAttribute('disabled'); }
-  set disabled(v) { if (v) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
+  get disabled() {
+    return this.hasAttribute('disabled');
+  }
+  set disabled(v) {
+    if (v) this.setAttribute('disabled', '');
+    else this.removeAttribute('disabled');
+  }
 
-  get checked() { return this.hasAttribute('checked'); }
-  set checked(v) { if (v) this.setAttribute('checked', ''); else this.removeAttribute('checked'); }
+  get checked() {
+    return this.hasAttribute('checked');
+  }
+  set checked(v) {
+    if (v) this.setAttribute('checked', '');
+    else this.removeAttribute('checked');
+  }
 
-  get draggable() { return this.getAttribute('draggable') === 'true'; }
-  set draggable(v) { this.setAttribute('draggable', String(v)); }
+  get draggable() {
+    return this.getAttribute('draggable') === 'true';
+  }
+  set draggable(v) {
+    this.setAttribute('draggable', String(v));
+  }
 
   select() {
     this._selected = true;
@@ -273,17 +309,28 @@ class DOMElement extends DOMNode {
 
   get dataset() {
     const self = this;
-    return new Proxy({}, {
-      get(_, prop) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        return self.getAttribute(attrName);
-      },
-      set(_, prop, val) {
-        const attrName = 'data-' + String(prop).replace(/([A-Z])/g, '-$1').toLowerCase();
-        self.setAttribute(attrName, val);
-        return true;
+    return new Proxy(
+      {},
+      {
+        get(_, prop) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          return self.getAttribute(attrName);
+        },
+        set(_, prop, val) {
+          const attrName =
+            'data-' +
+            String(prop)
+              .replace(/([A-Z])/g, '-$1')
+              .toLowerCase();
+          self.setAttribute(attrName, val);
+          return true;
+        }
       }
-    });
+    );
   }
 
   get textContent() {
@@ -307,7 +354,9 @@ class DOMElement extends DOMNode {
     parseHTMLTo(html, this, this.ownerDocument);
   }
 
-  matches(sel) { return matchesSelector(this, sel); }
+  matches(sel) {
+    return matchesSelector(this, sel);
+  }
   closest(sel) {
     let cur = this;
     while (cur && cur.nodeType === 1) {
@@ -358,7 +407,10 @@ class DOMElement extends DOMNode {
   removeEventListener(type, fn) {
     const list = this.listeners.get(type);
     if (!list) return;
-    this.listeners.set(type, list.filter(l => l.fn !== fn));
+    this.listeners.set(
+      type,
+      list.filter((l) => l.fn !== fn)
+    );
   }
 
   dispatchEvent(event) {
@@ -408,9 +460,15 @@ class DOMEvent {
     this.altKey = !!opts.altKey;
     this.detail = opts.detail || null;
   }
-  preventDefault() { this.defaultPrevented = true; }
-  stopPropagation() { this._stopped = true; }
-  stopImmediatePropagation() { this._stopped = true; }
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+  stopPropagation() {
+    this._stopped = true;
+  }
+  stopImmediatePropagation() {
+    this._stopped = true;
+  }
 }
 
 function nodeToHTML(node) {
@@ -422,17 +480,56 @@ function nodeToHTML(node) {
   for (const [k, v] of node.attributes) {
     attrs += ` ${k}="${String(v).replace(/"/g, '&quot;')}"`;
   }
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
   if (voidTags.has(tag)) return `<${tag}${attrs}>`;
   return `<${tag}${attrs}>${node.childNodes.map(nodeToHTML).join('')}</${tag}>`;
 }
 
 function parseHTMLTo(html, parent, ownerDoc) {
-  const tagRegex = /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
+  const tagRegex =
+    /<!--([\s\S]*?)-->|<(\/)?([a-zA-Z0-9:-]+)((?:\s+[^=>\s/]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/)?>|([^<]+)/g;
   let match;
   const stack = [parent];
-  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-  const svgSelfClosing = new Set(['path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse']);
+  const voidTags = new Set([
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr'
+  ]);
+  const svgSelfClosing = new Set([
+    'path',
+    'circle',
+    'rect',
+    'line',
+    'polyline',
+    'polygon',
+    'ellipse'
+  ]);
 
   while ((match = tagRegex.exec(html)) !== null) {
     const [full, comment, isClosing, tagName, attrStr, isSelfClosingTag, text] = match;
@@ -460,14 +557,22 @@ function parseHTMLTo(html, parent, ownerDoc) {
         let attrMatch;
         while ((attrMatch = attrRegex.exec(attrStr)) !== null) {
           const attrName = attrMatch[1];
-          const attrVal = attrMatch[2] !== undefined ? attrMatch[2] :
-                          attrMatch[3] !== undefined ? attrMatch[3] :
-                          attrMatch[4] !== undefined ? attrMatch[4] : '';
+          const attrVal =
+            attrMatch[2] !== undefined
+              ? attrMatch[2]
+              : attrMatch[3] !== undefined
+                ? attrMatch[3]
+                : attrMatch[4] !== undefined
+                  ? attrMatch[4]
+                  : '';
           el.setAttribute(attrName, attrVal);
         }
       }
       stack[stack.length - 1].appendChild(el);
-      const isVoid = voidTags.has(lowerTag) || isSelfClosingTag === '/' || (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
+      const isVoid =
+        voidTags.has(lowerTag) ||
+        isSelfClosingTag === '/' ||
+        (svgSelfClosing.has(lowerTag) && isSelfClosingTag === '/');
       if (!isVoid) {
         stack.push(el);
       }
@@ -501,10 +606,18 @@ class DOMDocument extends DOMElement {
 const doc = new DOMDocument();
 const localStorageStore = new Map();
 const localStorageMock = {
-  getItem(k) { return localStorageStore.has(k) ? localStorageStore.get(k) : null; },
-  setItem(k, v) { localStorageStore.set(k, String(v)); },
-  removeItem(k) { localStorageStore.delete(k); },
-  clear() { localStorageStore.clear(); }
+  getItem(k) {
+    return localStorageStore.has(k) ? localStorageStore.get(k) : null;
+  },
+  setItem(k, v) {
+    localStorageStore.set(k, String(v));
+  },
+  removeItem(k) {
+    localStorageStore.delete(k);
+  },
+  clear() {
+    localStorageStore.clear();
+  }
 };
 
 globalThis.window = globalThis;
@@ -520,7 +633,10 @@ globalThis.addEventListener = function addEventListener(type, fn, opts) {
 globalThis.removeEventListener = function removeEventListener(type, fn) {
   const list = windowListeners.get(type);
   if (!list) return;
-  windowListeners.set(type, list.filter(l => l.fn !== fn));
+  windowListeners.set(
+    type,
+    list.filter((l) => l.fn !== fn)
+  );
 };
 globalThis.dispatchEvent = function dispatchEvent(event) {
   if (!event || !event.type) return true;
@@ -537,4 +653,15 @@ globalThis.dispatchEvent = function dispatchEvent(event) {
   return !event.defaultPrevented;
 };
 
-module.exports = { DOMNode, DOMTextNode, DOMCommentNode, DOMClassList, DOMElement, DOMDocument, DOMEvent, doc, localStorageMock, localStorageStore };
+module.exports = {
+  DOMNode,
+  DOMTextNode,
+  DOMCommentNode,
+  DOMClassList,
+  DOMElement,
+  DOMDocument,
+  DOMEvent,
+  doc,
+  localStorageMock,
+  localStorageStore
+};

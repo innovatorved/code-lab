@@ -40,9 +40,14 @@ class MemoryWorkspaceStorage {
     this.projects = new Map();
   }
   async saveProject(project) {
-    if (!project || !project.id) return { ok: false, backend: 'memory', reason: 'Invalid project id' };
+    if (!project || !project.id)
+      return { ok: false, backend: 'memory', reason: 'Invalid project id' };
     this.projects.set(project.id, JSON.parse(JSON.stringify(project)));
-    return { ok: false, backend: 'memory', reason: 'Durable storage unavailable; saved in memory only' };
+    return {
+      ok: false,
+      backend: 'memory',
+      reason: 'Durable storage unavailable; saved in memory only'
+    };
   }
   async loadProject(id) {
     if (!this.projects.has(id)) return null;
@@ -118,7 +123,10 @@ async function run() {
 
     const saved = await storage.saveProject(project);
     assert.equal(typeof saved, 'object', 'saveProject must return a SaveProjectResult object');
-    assert.ok(['indexeddb', 'localstorage', 'memory'].includes(saved.backend), 'SaveProjectResult must include backend');
+    assert.ok(
+      ['indexeddb', 'localstorage', 'memory'].includes(saved.backend),
+      'SaveProjectResult must include backend'
+    );
     if (saved.backend === 'memory') {
       assert.equal(saved.ok, false, 'memory-only save must report ok: false');
       assert.equal(typeof saved.reason, 'string', 'memory-only save must include a reason');
@@ -278,9 +286,15 @@ async function run() {
       let failQuota = false;
 
       globalThis.localStorage = {
-        get length() { return backing.size; },
-        key(idx) { return Array.from(backing.keys())[idx] ?? null; },
-        getItem(k) { return backing.has(k) ? backing.get(k) : null; },
+        get length() {
+          return backing.size;
+        },
+        key(idx) {
+          return Array.from(backing.keys())[idx] ?? null;
+        },
+        getItem(k) {
+          return backing.has(k) ? backing.get(k) : null;
+        },
         setItem(k, v) {
           if (failQuota && !String(k).endsWith('__probe__')) {
             const err = new Error('The quota has been exceeded.');
@@ -289,8 +303,12 @@ async function run() {
           }
           backing.set(k, String(v));
         },
-        removeItem(k) { backing.delete(k); },
-        clear() { backing.clear(); }
+        removeItem(k) {
+          backing.delete(k);
+        },
+        clear() {
+          backing.clear();
+        }
       };
 
       try {
@@ -314,7 +332,11 @@ async function run() {
           updatedAt: 2000
         });
         assert.equal(failRes.ok, false, 'QuotaExceededError must return ok: false');
-        assert.equal(failRes.backend, 'memory', 'QuotaExceededError must degrade backend to memory');
+        assert.equal(
+          failRes.backend,
+          'memory',
+          'QuotaExceededError must degrade backend to memory'
+        );
         assert.ok(
           typeof failRes.reason === 'string' && failRes.reason.includes('QuotaExceededError'),
           `Expected QuotaExceededError reason, got: ${failRes.reason}`

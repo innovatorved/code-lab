@@ -47,14 +47,9 @@ export {
   matchesGlob
 } from './path';
 
-export {
-  type ContributionChangeEvent,
-  ContributionRegistry
-} from './registry';
+export { type ContributionChangeEvent, ContributionRegistry } from './registry';
 
-export {
-  escapeHtml
-} from './html';
+export { escapeHtml } from './html';
 
 export {
   type IAriaElementAdapter,

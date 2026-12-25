@@ -60,7 +60,13 @@ function createCannedCdn(packages, rttMs) {
     const u = String(url);
     const prefix = 'https://cdn.jsdelivr.net/npm/';
     if (!u.startsWith(prefix)) {
-      return { ok: false, status: 404, headers: { get: () => '' }, text: async () => '', json: async () => ({}) };
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => '' },
+        text: async () => '',
+        json: async () => ({})
+      };
     }
     const rest = u.slice(prefix.length).split('?')[0];
     const slash = rest.indexOf('/');
@@ -83,9 +89,13 @@ function createCannedCdn(packages, rttMs) {
       metrics.metaFetches.set(name, (metrics.metaFetches.get(name) || 0) + 1);
     } else if (isBundle) {
       metrics.activeBundles++;
-      if (metrics.activeBundles > metrics.maxActiveBundles) metrics.maxActiveBundles = metrics.activeBundles;
+      if (metrics.activeBundles > metrics.maxActiveBundles)
+        metrics.maxActiveBundles = metrics.activeBundles;
     } else {
-      metrics.fileFetches.set(`${name}/${file}`, (metrics.fileFetches.get(`${name}/${file}`) || 0) + 1);
+      metrics.fileFetches.set(
+        `${name}/${file}`,
+        (metrics.fileFetches.get(`${name}/${file}`) || 0) + 1
+      );
     }
 
     try {
@@ -93,7 +103,13 @@ function createCannedCdn(packages, rttMs) {
 
       const pkg = packages[name];
       if (!pkg) {
-        return { ok: false, status: 404, headers: { get: () => 'text/plain' }, text: async () => 'not found', json: async () => ({}) };
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'not found',
+          json: async () => ({})
+        };
       }
 
       if (isMeta) {
@@ -123,7 +139,13 @@ function createCannedCdn(packages, rttMs) {
         };
       }
 
-      return { ok: false, status: 404, headers: { get: () => 'text/plain' }, text: async () => 'not found', json: async () => ({}) };
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/plain' },
+        text: async () => 'not found',
+        json: async () => ({})
+      };
     } finally {
       if (isMeta) metrics.activeMeta--;
       else if (isBundle) metrics.activeBundles--;
@@ -231,7 +253,10 @@ async function runSuite() {
     for (let i = 1; i <= 30; i++) {
       const name = `cl-trans-dep-${String(i).padStart(2, '0')}`;
       assert.ok(lock.packages[`node_modules/${name}`], `${name} recorded in lockfile`);
-      assert.ok(vfs.existsSync(`/workspace/node_modules/${name}/index.js`), `${name} installed in node_modules`);
+      assert.ok(
+        vfs.existsSync(`/workspace/node_modules/${name}/index.js`),
+        `${name} installed in node_modules`
+      );
     }
     assert.match(res.stdout, /added 31 package\(s\) in \d+ms/);
   });
@@ -286,7 +311,10 @@ async function runSuite() {
 
   await test('diamond graph: duplicate transitive dependency is fetched once with no duplicate writes', async () => {
     const pkgs = {
-      'diamond-root': { version: '1.0.0', dependencies: { 'diamond-left': '^1.0.0', 'diamond-right': '^1.0.0' } },
+      'diamond-root': {
+        version: '1.0.0',
+        dependencies: { 'diamond-left': '^1.0.0', 'diamond-right': '^1.0.0' }
+      },
       'diamond-left': { version: '1.0.0', dependencies: { 'diamond-shared': '^1.0.0' } },
       'diamond-right': { version: '1.0.0', dependencies: { 'diamond-shared': '^1.0.0' } },
       'diamond-shared': { version: '1.4.2' }
@@ -303,7 +331,11 @@ async function runSuite() {
 
     const res = await shell.execute('npm install diamond-root');
     assert.equal(res.exitCode, 0, res.stderr);
-    assert.equal(metrics.metaFetches.get('diamond-shared'), 1, 'diamond-shared metadata fetched exactly once');
+    assert.equal(
+      metrics.metaFetches.get('diamond-shared'),
+      1,
+      'diamond-shared metadata fetched exactly once'
+    );
     assert.equal(sharedIndexWrites, 1, 'diamond-shared/index.js written exactly once');
     const sharedLines = res.stdout.split('\n').filter((l) => l.includes('diamond-shared@1.4.2'));
     assert.equal(sharedLines.length, 1, 'diamond-shared emitted once in transcript');
@@ -324,7 +356,10 @@ async function runSuite() {
       assert.ok(res.stdout.includes('  + missing-pkg@0.0.0 (offline fallback)\n'), res.stdout);
       assert.match(res.stdout, /\nadded 2 package\(s\) in \d+ms\n$/);
       assert.match(res.stderr, /^npm warn missing-pkg: /);
-      assert.equal(vfs.readFileSync('/workspace/node_modules/missing-pkg/index.js', 'utf8'), 'module.exports = {};\n');
+      assert.equal(
+        vfs.readFileSync('/workspace/node_modules/missing-pkg/index.js', 'utf8'),
+        'module.exports = {};\n'
+      );
     }
 
     // pnpm footer + warning format

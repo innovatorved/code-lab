@@ -60,13 +60,7 @@ export interface ResolvedGuidedLabOptions extends GuidedLabExtensionOptions {
 }
 
 export type CppToolchainProgressStage =
-  | 'downloading'
-  | 'caching'
-  | 'extracting'
-  | 'compiling'
-  | 'linking'
-  | 'ready'
-  | 'error';
+  'downloading' | 'caching' | 'extracting' | 'compiling' | 'linking' | 'ready' | 'error';
 
 export interface CppToolchainProgress {
   stage: CppToolchainProgressStage;
@@ -109,12 +103,7 @@ export interface ResolvedCppOptions extends CppExtensionOptions {
 }
 
 export type PythonToolchainProgressStage =
-  | 'downloading'
-  | 'caching'
-  | 'extracting'
-  | 'initializing'
-  | 'ready'
-  | 'error';
+  'downloading' | 'caching' | 'extracting' | 'initializing' | 'ready' | 'error';
 
 export interface PythonToolchainProgress {
   stage: PythonToolchainProgressStage;
@@ -288,7 +277,11 @@ export function parseGuidedLabOptions(input: unknown = {}): ResolvedGuidedLabOpt
 
   let stepIndex = 0;
   if (input.stepIndex !== undefined) {
-    if (typeof input.stepIndex !== 'number' || !Number.isInteger(input.stepIndex) || input.stepIndex < 0) {
+    if (
+      typeof input.stepIndex !== 'number' ||
+      !Number.isInteger(input.stepIndex) ||
+      input.stepIndex < 0
+    ) {
       fail(scope, 'stepIndex must be a non-negative integer');
     }
     stepIndex = input.stepIndex;
@@ -389,8 +382,7 @@ export function parseCppOptions(input: unknown = {}): ResolvedCppOptions {
     optLevel = input.optLevel as CppOptLevel;
   }
 
-  const flags =
-    optionalStringArray(scope, input.flags, 'flags') ?? ['-O2', '-Wall', '-Wextra'];
+  const flags = optionalStringArray(scope, input.flags, 'flags') ?? ['-O2', '-Wall', '-Wextra'];
 
   const out: ResolvedCppOptions = {
     cacheInIndexedDB: defaultBool(scope, input.cacheInIndexedDB, 'cacheInIndexedDB', true),
@@ -414,13 +406,7 @@ export function parseCppOptions(input: unknown = {}): ResolvedCppOptions {
     if (val !== undefined) out[field] = val;
   }
 
-  const recFields = [
-    'headers',
-    'extraHeaders',
-    'files',
-    'starterFiles',
-    'solutionFiles'
-  ] as const;
+  const recFields = ['headers', 'extraHeaders', 'files', 'starterFiles', 'solutionFiles'] as const;
   for (const field of recFields) {
     const rec = optionalStringRecord(scope, input[field], field);
     if (rec !== undefined) out[field] = rec;
@@ -464,7 +450,10 @@ export function parsePythonOptions(input: unknown = {}): ResolvedPythonOptions {
   if (preloadPackages !== undefined) out.preloadPackages = preloadPackages;
 
   if (input.compilerMemoryLimitMb !== undefined) {
-    if (typeof input.compilerMemoryLimitMb !== 'number' || !Number.isFinite(input.compilerMemoryLimitMb)) {
+    if (
+      typeof input.compilerMemoryLimitMb !== 'number' ||
+      !Number.isFinite(input.compilerMemoryLimitMb)
+    ) {
       fail(scope, 'compilerMemoryLimitMb must be a number');
     }
     out.compilerMemoryLimitMb = input.compilerMemoryLimitMb;

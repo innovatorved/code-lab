@@ -107,7 +107,11 @@ function createSimulatedWorkerHarness() {
       const cloned = structuredClone(data);
       postedMessages.push(cloned);
       queueMicrotask(() => {
-        if (!this._terminated && this._workerSelf && typeof this._workerSelf.onmessage === 'function') {
+        if (
+          !this._terminated &&
+          this._workerSelf &&
+          typeof this._workerSelf.onmessage === 'function'
+        ) {
           this._workerSelf.onmessage({ data: cloned });
         }
       });
@@ -193,23 +197,50 @@ function createSimulatedWorkerHarness() {
     assert.ok(changes.createdDirs.includes('/workspace/sub/deep'));
     assert.ok(changes.createdDirs.includes(tmpDir));
     assert.ok(changes.createdDirs.includes('/workspace/dir-moved'));
-    assert.ok(!changes.createdDirs.includes('/workspace/rm-dir'), 'created-then-removed dir should not be in createdDirs');
-    assert.ok(!changes.createdDirs.some((d) => d.startsWith('/workspace/node_modules')), 'node_modules dirs must be excluded');
+    assert.ok(
+      !changes.createdDirs.includes('/workspace/rm-dir'),
+      'created-then-removed dir should not be in createdDirs'
+    );
+    assert.ok(
+      !changes.createdDirs.some((d) => d.startsWith('/workspace/node_modules')),
+      'node_modules dirs must be excluded'
+    );
 
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/fd-file.txt']), 'fd-content');
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/fd-file.txt']),
+      'fd-content'
+    );
     assert.deepEqual(Array.from(changes.modifiedFiles['/workspace/written.bin']), [1, 2, 3, 255]);
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/base.txt']), 'hello world');
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/to-truncate.txt']), 'abc');
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/renamed.txt']), 'move-me');
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/dir-moved/nested.txt']), 'inside');
-    assert.equal(new TextDecoder().decode(changes.modifiedFiles['/workspace/copied.txt']), 'hello world');
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/base.txt']),
+      'hello world'
+    );
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/to-truncate.txt']),
+      'abc'
+    );
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/renamed.txt']),
+      'move-me'
+    );
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/dir-moved/nested.txt']),
+      'inside'
+    );
+    assert.equal(
+      new TextDecoder().decode(changes.modifiedFiles['/workspace/copied.txt']),
+      'hello world'
+    );
     assert.equal(changes.modifiedFiles['/tmp/transient.txt'], undefined);
     assert.equal(changes.modifiedFiles['/workspace/node_modules/fake-pkg/index.js'], undefined);
 
     assert.ok(changes.deletedFiles.includes('/workspace/to-rename.txt'));
     assert.ok(changes.deletedFiles.includes('/workspace/dir-move/nested.txt'));
     assert.ok(changes.deletedFiles.includes('/workspace/to-delete.txt'));
-    assert.ok(!changes.deletedFiles.includes('/tmp/transient.txt'), 'created-then-deleted file must not be in deletedFiles');
+    assert.ok(
+      !changes.deletedFiles.includes('/tmp/transient.txt'),
+      'created-then-deleted file must not be in deletedFiles'
+    );
     assert.ok(!changes.deletedFiles.includes('/workspace/rm-dir/ephemeral.txt'));
 
     // Check delta replay onto a mirror VFS produces identical state
@@ -245,7 +276,10 @@ function createSimulatedWorkerHarness() {
     assert.equal(vfs._getDeltaSince(0), null, 'evicted revision must return null');
     const latestDelta = vfs._getDeltaSince(vfs._getRevision() - 1);
     assert.ok(latestDelta !== null, 'recent revision must still produce a delta');
-    assert.equal(new TextDecoder().decode(latestDelta.modifiedFiles['/workspace/counter.txt']), '4200');
+    assert.equal(
+      new TextDecoder().decode(latestDelta.modifiedFiles['/workspace/counter.txt']),
+      '4200'
+    );
   });
 
   await test('3. includeFsSnapshot defaults to true and fsFileCount is accurate when includeFsSnapshot is false', async () => {
@@ -268,9 +302,17 @@ function createSimulatedWorkerHarness() {
     assert.equal(rDefault.fsFileCount, 2);
 
     // Explicit opt-out: includeFsSnapshot: false -> getSnapshot not called, fsFileCount still accurate
-    const rOptOut = await runtime.executeInVirtualRuntime({ vfs, entry: 'a.js', includeFsSnapshot: false });
+    const rOptOut = await runtime.executeInVirtualRuntime({
+      vfs,
+      entry: 'a.js',
+      includeFsSnapshot: false
+    });
     assert.equal(rOptOut.exitCode, 0);
-    assert.equal(snapshotCalls, 1, 'getSnapshot must not be called when includeFsSnapshot is false');
+    assert.equal(
+      snapshotCalls,
+      1,
+      'getSnapshot must not be called when includeFsSnapshot is false'
+    );
     assert.deepEqual(rOptOut.fsSnapshot, []);
     assert.equal(rOptOut.fsFileCount, 2);
   });
@@ -278,7 +320,14 @@ function createSimulatedWorkerHarness() {
   await test('4. Persistent warm worker VFS syncs incremental deltas, advances revisions, resets per-run state, and recovers on resync/destroy/concurrency', async () => {
     const { SimulatedWorker, postedMessages, createdWorkers } = createSimulatedWorkerHarness();
     const restoreWorker = defineGlobal('Worker', SimulatedWorker);
-    const restoreBlob = defineGlobal('Blob', class MockBlob { constructor(parts) { this.parts = parts; } });
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
     const origCreateUrl = URL.createObjectURL;
     const origRevokeUrl = URL.revokeObjectURL;
     URL.createObjectURL = () => 'blob:codelab-test-delta';
@@ -289,7 +338,8 @@ function createSimulatedWorkerHarness() {
       for (let i = 0; i < 200; i++) {
         initialFiles[`pkg/f${i}.txt`] = `content-${i}`;
       }
-      initialFiles['app.js'] = 'const fs = require("fs"); console.log(fs.readFileSync("/workspace/pkg/f0.txt", "utf8"));';
+      initialFiles['app.js'] =
+        'const fs = require("fs"); console.log(fs.readFileSync("/workspace/pkg/f0.txt", "utf8"));';
 
       const vfs = runtime.createVirtualFs(initialFiles);
       let exportCalls = 0;
@@ -336,11 +386,17 @@ function createSimulatedWorkerHarness() {
       assert.equal(r3.stdout.trim(), 'edited-0');
       assert.equal(exportCalls, 1, 'Host edit delta run must NOT call _exportRawState()');
       assert.equal(postedMessages[2].payload.vfsSync.mode, 'delta');
-      assert.deepEqual(Object.keys(postedMessages[2].payload.vfsSync.delta.modifiedFiles), ['/workspace/pkg/f0.txt']);
-      assert.deepEqual(postedMessages[2].payload.vfsSync.delta.deletedFiles, ['/workspace/pkg/f1.txt']);
+      assert.deepEqual(Object.keys(postedMessages[2].payload.vfsSync.delta.modifiedFiles), [
+        '/workspace/pkg/f0.txt'
+      ]);
+      assert.deepEqual(postedMessages[2].payload.vfsSync.delta.deletedFiles, [
+        '/workspace/pkg/f1.txt'
+      ]);
 
       // Run 4: Script mutates worker VFS (text + binary + delete) -> syncs back & advances both revisions
-      vfs.writeFileSync('/workspace/mutate.js', `
+      vfs.writeFileSync(
+        '/workspace/mutate.js',
+        `
         const fs = require('fs');
         fs.mkdirSync('/workspace/out', { recursive: true });
         fs.writeFileSync('/workspace/out/bin.dat', new Uint8Array([9, 8, 7, 250]));
@@ -349,8 +405,13 @@ function createSimulatedWorkerHarness() {
         // Leak an open FD to verify per-run cleanup
         fs.openSync('/workspace/pkg/f2.txt', 'r');
         console.log('mutated');
-      `);
-      const r4 = await runtime.executeInWorker({ vfs, entry: 'mutate.js', includeFsSnapshot: false });
+      `
+      );
+      const r4 = await runtime.executeInWorker({
+        vfs,
+        entry: 'mutate.js',
+        includeFsSnapshot: false
+      });
       assert.equal(r4.exitCode, 0);
       assert.equal(r4.stdout.trim(), 'mutated');
       assert.equal(vfs.readFileSync('/workspace/pkg/f2.txt', 'utf8'), 'from-worker');
@@ -361,21 +422,42 @@ function createSimulatedWorkerHarness() {
       const msgCountBeforeR5 = postedMessages.length;
       const r5 = await runtime.executeInWorker({
         vfs,
-        files: { 'overlay-check.js': 'const fs = require("fs"); console.log(fs.readFileSync("/workspace/pkg/f2.txt", "utf8"), fs.existsSync("/workspace/pkg/f3.txt"));' },
+        files: {
+          'overlay-check.js':
+            'const fs = require("fs"); console.log(fs.readFileSync("/workspace/pkg/f2.txt", "utf8"), fs.existsSync("/workspace/pkg/f3.txt"));'
+        },
         entry: 'overlay-check.js',
         includeFsSnapshot: false
       });
       assert.equal(r5.exitCode, 0);
       assert.equal(r5.stdout.trim(), 'from-worker false');
-      assert.equal(exportCalls, 1, 'Run after worker mutation must stay in delta mode without _exportRawState()');
+      assert.equal(
+        exportCalls,
+        1,
+        'Run after worker mutation must stay in delta mode without _exportRawState()'
+      );
       assert.equal(postedMessages[msgCountBeforeR5].payload.vfsSync.mode, 'delta');
-      assert.equal(Object.keys(postedMessages[msgCountBeforeR5].payload.vfsSync.delta.modifiedFiles).length, 0);
+      assert.equal(
+        Object.keys(postedMessages[msgCountBeforeR5].payload.vfsSync.delta.modifiedFiles).length,
+        0
+      );
 
       // Run 6: Verify transient `options.files` overlay from Run 5 did NOT leak into persistent worker VFS
-      vfs.writeFileSync('/workspace/check-overlay.js', 'const fs = require("fs"); console.log(fs.existsSync("/workspace/overlay-check.js"));');
-      const r6 = await runtime.executeInWorker({ vfs, entry: 'check-overlay.js', includeFsSnapshot: false });
+      vfs.writeFileSync(
+        '/workspace/check-overlay.js',
+        'const fs = require("fs"); console.log(fs.existsSync("/workspace/overlay-check.js"));'
+      );
+      const r6 = await runtime.executeInWorker({
+        vfs,
+        entry: 'check-overlay.js',
+        includeFsSnapshot: false
+      });
       assert.equal(r6.exitCode, 0);
-      assert.equal(r6.stdout.trim(), 'false', 'transient options.files overlay must be restored between runs');
+      assert.equal(
+        r6.stdout.trim(),
+        'false',
+        'transient options.files overlay must be restored between runs'
+      );
 
       // Run 7: Destroy warm worker -> next run falls back to clean full bootstrap
       runtime.destroyWorkerPool();
@@ -387,8 +469,18 @@ function createSimulatedWorkerHarness() {
       assert.equal(postedMessages[msgCountBeforeR7].payload.vfsSync.mode, 'bootstrap');
 
       // Run 8: Concurrent ephemeral worker gets full bootstrap and isolated VFS
-      const pA = runtime.executeInWorker({ vfs, entry: 'app.js', concurrent: true, includeFsSnapshot: false });
-      const pB = runtime.executeInWorker({ vfs, entry: 'app.js', concurrent: true, includeFsSnapshot: false });
+      const pA = runtime.executeInWorker({
+        vfs,
+        entry: 'app.js',
+        concurrent: true,
+        includeFsSnapshot: false
+      });
+      const pB = runtime.executeInWorker({
+        vfs,
+        entry: 'app.js',
+        concurrent: true,
+        includeFsSnapshot: false
+      });
       const [rA, rB] = await Promise.all([pA, pB]);
       assert.equal(rA.exitCode, 0);
       assert.equal(rB.exitCode, 0);
@@ -399,18 +491,32 @@ function createSimulatedWorkerHarness() {
       const origOnMsg = warmWorker._workerSelf.onmessage;
       let injectedMismatch = false;
       warmWorker._workerSelf.onmessage = function (ev) {
-        if (!injectedMismatch && ev.data && ev.data.payload && ev.data.payload.vfsSync && ev.data.payload.vfsSync.mode === 'delta') {
+        if (
+          !injectedMismatch &&
+          ev.data &&
+          ev.data.payload &&
+          ev.data.payload.vfsSync &&
+          ev.data.payload.vfsSync.mode === 'delta'
+        ) {
           injectedMismatch = true;
           ev.data.payload.vfsSync.fromRevision = 999999;
         }
         return origOnMsg.call(this, ev);
       };
       const exportBeforeMismatch = exportCalls;
-      const rMismatch = await runtime.executeInWorker({ vfs, entry: 'app.js', includeFsSnapshot: false });
+      const rMismatch = await runtime.executeInWorker({
+        vfs,
+        entry: 'app.js',
+        includeFsSnapshot: false
+      });
       assert.equal(injectedMismatch, true, 'mismatch must have been injected on delta run');
       assert.equal(rMismatch.exitCode, 0, 'mismatch must recover transparently via full bootstrap');
       assert.equal(rMismatch.stdout.trim(), 'edited-0');
-      assert.equal(exportCalls, exportBeforeMismatch + 1, 'resync recovery must perform a full bootstrap');
+      assert.equal(
+        exportCalls,
+        exportBeforeMismatch + 1,
+        'resync recovery must perform a full bootstrap'
+      );
     } finally {
       runtime.destroyWorkerPool();
       restoreWorker();
@@ -443,7 +549,8 @@ function createSimulatedWorkerHarness() {
     const files3k = {};
     const filler = 'x'.repeat(512);
     for (let i = 0; i < FILE_COUNT; i++) {
-      files3k[`node_modules/pkg-${Math.floor(i / 20)}/file-${i}.js`] = `// file ${i}\nmodule.exports = "${filler}";\n`;
+      files3k[`node_modules/pkg-${Math.floor(i / 20)}/file-${i}.js`] =
+        `// file ${i}\nmodule.exports = "${filler}";\n`;
     }
     files3k['index.js'] = 'console.log("ok");';
 
@@ -466,12 +573,17 @@ function createSimulatedWorkerHarness() {
         if (!a || a.byteLength !== b.byteLength) diffCount++;
         else {
           for (let j = 0; j < b.byteLength; j++) {
-            if (a[j] !== b[j]) { diffCount++; break; }
+            if (a[j] !== b[j]) {
+              diffCount++;
+              break;
+            }
           }
         }
       }
       const snap = vfs.getSnapshot();
-      assert.ok(Object.keys(cloned).length >= FILE_COUNT && snap.length >= FILE_COUNT && diffCount === 0);
+      assert.ok(
+        Object.keys(cloned).length >= FILE_COUNT && snap.length >= FILE_COUNT && diffCount === 0
+      );
       baselineTotalMs += performance.now() - t0;
     }
     const baselineAvgMs = baselineTotalMs / BASELINE_ITERS;
@@ -479,7 +591,14 @@ function createSimulatedWorkerHarness() {
     // Measure warm delta run through SimulatedWorker (including structuredClone over postMessage!)
     const { SimulatedWorker } = createSimulatedWorkerHarness();
     const restoreWorker = defineGlobal('Worker', SimulatedWorker);
-    const restoreBlob = defineGlobal('Blob', class MockBlob { constructor(parts) { this.parts = parts; } });
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
     const origCreateUrl = URL.createObjectURL;
     const origRevokeUrl = URL.revokeObjectURL;
     URL.createObjectURL = () => 'blob:codelab-bench-3k';
@@ -490,7 +609,11 @@ function createSimulatedWorkerHarness() {
       let snapshotCallsAfterWarm = 0;
 
       // Bootstrap run
-      const bootRes = await runtime.executeInWorker({ vfs, entry: 'index.js', includeFsSnapshot: false });
+      const bootRes = await runtime.executeInWorker({
+        vfs,
+        entry: 'index.js',
+        includeFsSnapshot: false
+      });
       assert.equal(bootRes.exitCode, 0);
       assert.equal(bootRes.fsFileCount, FILE_COUNT + 1);
 
@@ -510,7 +633,11 @@ function createSimulatedWorkerHarness() {
       let warm0TotalMs = 0;
       for (let i = 0; i < WARM_ITERS; i++) {
         const t0 = performance.now();
-        const res = await runtime.executeInWorker({ vfs, entry: 'index.js', includeFsSnapshot: false });
+        const res = await runtime.executeInWorker({
+          vfs,
+          entry: 'index.js',
+          includeFsSnapshot: false
+        });
         warm0TotalMs += performance.now() - t0;
         assert.equal(res.exitCode, 0);
         assert.equal(res.stdout.trim(), 'ok');
@@ -524,14 +651,26 @@ function createSimulatedWorkerHarness() {
           vfs.writeFileSync(`/workspace/edit-${f}.txt`, `iter-${i}-file-${f}`);
         }
         const t0 = performance.now();
-        const res = await runtime.executeInWorker({ vfs, entry: 'index.js', includeFsSnapshot: false });
+        const res = await runtime.executeInWorker({
+          vfs,
+          entry: 'index.js',
+          includeFsSnapshot: false
+        });
         warm5TotalMs += performance.now() - t0;
         assert.equal(res.exitCode, 0);
       }
       const warm5AvgMs = warm5TotalMs / WARM_ITERS;
 
-      assert.equal(exportCallsAfterWarm, 0, 'Regression: _exportRawState() was called during warm runs!');
-      assert.equal(snapshotCallsAfterWarm, 0, 'Regression: getSnapshot() was called during warm runs with includeFsSnapshot: false!');
+      assert.equal(
+        exportCallsAfterWarm,
+        0,
+        'Regression: _exportRawState() was called during warm runs!'
+      );
+      assert.equal(
+        snapshotCallsAfterWarm,
+        0,
+        'Regression: getSnapshot() was called during warm runs with includeFsSnapshot: false!'
+      );
 
       const speedup0 = baselineAvgMs / Math.max(0.01, warm0AvgMs);
       const speedup5 = baselineAvgMs / Math.max(0.01, warm5AvgMs);

@@ -50,12 +50,8 @@ function lineAndCol(sourceFile, pos) {
   return `${lc.line + 1}:${lc.character + 1}`;
 }
 
-const strictConfig = JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8')
-);
-const strictExcluded = new Set(
-  Array.isArray(strictConfig.exclude) ? strictConfig.exclude : []
-);
+const strictConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8'));
+const strictExcluded = new Set(Array.isArray(strictConfig.exclude) ? strictConfig.exclude : []);
 
 const violations = [];
 const files = [];
@@ -72,7 +68,9 @@ for (const absPath of files) {
 
   // 1. @ts-nocheck allowlist check (comment directives only)
   if (TS_NOCHECK_RE.test(source) && !TS_NOCHECK_ALLOWLIST.has(rel)) {
-    violations.push(`${rel}:1:1: [no-ts-nocheck] @ts-nocheck is forbidden outside the legacy allowlist`);
+    violations.push(
+      `${rel}:1:1: [no-ts-nocheck] @ts-nocheck is forbidden outside the legacy allowlist`
+    );
   }
 
   // 2. Regex check for empty or comment-only catch blocks

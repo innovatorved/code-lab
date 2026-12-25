@@ -69,13 +69,25 @@ test('the bundler reads the TypeScript sources', () => {
 
 test('legacy TypeScript-only export footers are removed and no ES exports leak into browser bundles', () => {
   const bundle = read('tools/bundle.js');
-  assert.ok(!bundle.includes('TS_MODULE_SURFACE'), 'legacy TS_MODULE_SURFACE marker must be removed from tools/bundle.js');
-  assert.ok(!bundle.includes('stripTypeScriptModuleSurface'), 'legacy stripTypeScriptModuleSurface helper must be removed from tools/bundle.js');
-  assert.ok(!bundle.includes('minifyClassicScript'), 'legacy minifyClassicScript helper must be removed from tools/bundle.js');
+  assert.ok(
+    !bundle.includes('TS_MODULE_SURFACE'),
+    'legacy TS_MODULE_SURFACE marker must be removed from tools/bundle.js'
+  );
+  assert.ok(
+    !bundle.includes('stripTypeScriptModuleSurface'),
+    'legacy stripTypeScriptModuleSurface helper must be removed from tools/bundle.js'
+  );
+  assert.ok(
+    !bundle.includes('minifyClassicScript'),
+    'legacy minifyClassicScript helper must be removed from tools/bundle.js'
+  );
 
   for (const engine of ENGINES) {
     const src = read(`src/${engine}.ts`);
-    assert.ok(!src.includes('TypeScript module surface'), `src/${engine}.ts must not contain a legacy TS_MODULE_SURFACE footer`);
+    assert.ok(
+      !src.includes('TypeScript module surface'),
+      `src/${engine}.ts must not contain a legacy TS_MODULE_SURFACE footer`
+    );
   }
 
   const built = read('dist/code-lab.js');
@@ -201,7 +213,10 @@ test('tsconfig type-checks every TypeScript source', () => {
 test('tsconfig.strict.json is default-strict and tools/lint.js scans examples and tools', () => {
   const strictConfig = JSON.parse(read('tsconfig.strict.json'));
   assert.deepEqual(strictConfig.include, ['src/**/*.ts', 'packages/*/src/**/*.ts']);
-  assert.ok(Array.isArray(strictConfig.exclude), 'tsconfig.strict.json must define an exclude array');
+  assert.ok(
+    Array.isArray(strictConfig.exclude),
+    'tsconfig.strict.json must define an exclude array'
+  );
   assert.ok(
     strictConfig.exclude.length <= 11,
     `legacy exclude list should only shrink (got ${strictConfig.exclude.length})`
@@ -220,10 +235,16 @@ test('tsconfig.strict.json is default-strict and tools/lint.js scans examples an
   }
 
   const lintSrc = read('tools/lint.js');
-  assert.ok(lintSrc.includes("'examples', 'cloud-ide', 'src'"), 'tools/lint.js must scan examples/cloud-ide/src');
+  assert.ok(
+    lintSrc.includes("'examples', 'cloud-ide', 'src'"),
+    'tools/lint.js must scan examples/cloud-ide/src'
+  );
   assert.ok(lintSrc.includes("'tools'"), 'tools/lint.js must scan tools/');
   assert.ok(lintSrc.includes('astro'), 'tools/lint.js must scan .astro files');
-  assert.ok(lintSrc.includes('strictConfig.exclude'), 'tools/lint.js must derive strict modules from tsconfig.strict.json exclude');
+  assert.ok(
+    lintSrc.includes('strictConfig.exclude'),
+    'tools/lint.js must derive strict modules from tsconfig.strict.json exclude'
+  );
 });
 
 console.log('\n════════════════════════════════════════════════════════════════════════════');

@@ -1,17 +1,20 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function getOutlineMetrics(page: Page, selector: string) {
-  return page.locator(selector).first().evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return {
-      outlineStyle: cs.outlineStyle,
-      outlineWidth: cs.outlineWidth,
-      outlineColor: cs.outlineColor,
-      outlineOffset: cs.outlineOffset,
-      focusRingToken: cs.getPropertyValue('--cl-focus-ring').trim(),
-      matchesFocusVisible: el.matches(':focus-visible')
-    };
-  });
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        outlineStyle: cs.outlineStyle,
+        outlineWidth: cs.outlineWidth,
+        outlineColor: cs.outlineColor,
+        outlineOffset: cs.outlineOffset,
+        focusRingToken: cs.getPropertyValue('--cl-focus-ring').trim(),
+        matchesFocusVisible: el.matches(':focus-visible')
+      };
+    });
 }
 
 test.describe('Shared --cl-focus-ring & :focus-visible accessibility (WCAG 2.2 AA)', () => {

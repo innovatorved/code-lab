@@ -372,10 +372,7 @@ async function run() {
     const badCrcZip = buildCustomZip([
       { name: 'bad.txt', data: 'CRC check payload', method: 8, crc: 0xdeadbeef }
     ]);
-    await assert.rejects(
-      async () => zip.extractZip(badCrcZip),
-      /CRC32 integrity mismatch/
-    );
+    await assert.rejects(async () => zip.extractZip(badCrcZip), /CRC32 integrity mismatch/);
   });
 
   await test('T5.3: Encrypted ZIP entries (flag bit 0 and WinZip AES method 99) are rejected clearly', async () => {
@@ -399,9 +396,7 @@ async function run() {
 
   await test('T5.4: Unsupported compression methods beyond Store (0) and DEFLATE (8) are rejected clearly', async () => {
     if (!hasEngine) return;
-    const bzip2Zip = buildCustomZip([
-      { name: 'bzip.txt', data: 'compressed', method: 12 }
-    ]);
+    const bzip2Zip = buildCustomZip([{ name: 'bzip.txt', data: 'compressed', method: 12 }]);
     await assert.rejects(
       async () => zip.extractZip(bzip2Zip),
       /Unsupported ZIP compression method 12.*only Store=0 and DEFLATE=8/
@@ -410,10 +405,16 @@ async function run() {
 
   await test('T5.5: Binary guard skips PNG/binary bytes while keeping UTF-8 text and SVG', async () => {
     if (!hasEngine) return;
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const pngBytes = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d
+    ]);
     const svgText = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
     assert.equal(zip.isBinaryBytes(pngBytes), true, 'PNG bytes must be detected as binary');
-    assert.equal(zip.isBinaryBytes(new TextEncoder().encode(svgText)), false, 'SVG UTF-8 text must not be binary');
+    assert.equal(
+      zip.isBinaryBytes(new TextEncoder().encode(svgText)),
+      false,
+      'SVG UTF-8 text must not be binary'
+    );
 
     const mixedZip = buildCustomZip([
       { name: 'repo-main/package.json', data: '{"name":"demo"}', method: 8 },
@@ -469,9 +470,8 @@ async function run() {
   }
 
   function makeMockFile(name, content, opts = {}) {
-    const bytes = content instanceof Uint8Array
-      ? content
-      : Buffer.from(String(content ?? ''), 'utf8');
+    const bytes =
+      content instanceof Uint8Array ? content : Buffer.from(String(content ?? ''), 'utf8');
     return {
       name,
       type: opts.type || '',
@@ -602,12 +602,13 @@ async function run() {
     const rootDir = makeDirEntry('my-component', [
       makeFileEntry('index.ts', makeMockFile('index.ts', 'export * from "./ui/Button";\n')),
       makeDirEntry('ui', [
-        makeFileEntry('Button.tsx', makeMockFile('Button.tsx', 'export const Button = () => null;\n')),
+        makeFileEntry(
+          'Button.tsx',
+          makeMockFile('Button.tsx', 'export const Button = () => null;\n')
+        ),
         makeFileEntry('preview.png', makeMockFile('preview.png', pngBytes))
       ]),
-      makeDirEntry('.git', [
-        makeFileEntry('config', makeMockFile('config', '[core]\n'))
-      ]),
+      makeDirEntry('.git', [makeFileEntry('config', makeMockFile('config', '[core]\n'))]),
       makeDirEntry('node_modules', [
         makeFileEntry('dep.js', makeMockFile('dep.js', 'module.exports = 1;\n'))
       ])
@@ -619,7 +620,10 @@ async function run() {
     };
 
     const imported = await wb.importDroppedDataTransfer(dt, 'src');
-    assert.deepEqual(imported.sort(), ['src/my-component/index.ts', 'src/my-component/ui/Button.tsx']);
+    assert.deepEqual(imported.sort(), [
+      'src/my-component/index.ts',
+      'src/my-component/ui/Button.tsx'
+    ]);
     assert.equal(wb.files['src/my-component/ui/preview.png'], undefined);
     assert.equal(wb.files['src/my-component/.git/config'], undefined);
     assert.equal(wb.files['src/my-component/node_modules/dep.js'], undefined);
@@ -645,7 +649,9 @@ async function run() {
     assert.ok(wb._folderImportInput && wb._folderImportInput.webkitdirectory === true);
 
     const folderFiles = [
-      makeMockFile('package.json', '{"name":"local-app"}', { webkitRelativePath: 'local-app/package.json' }),
+      makeMockFile('package.json', '{"name":"local-app"}', {
+        webkitRelativePath: 'local-app/package.json'
+      }),
       makeMockFile('index.js', 'console.log(1);', { webkitRelativePath: 'local-app/src/index.js' })
     ];
     const imported = await wb.importDroppedFiles(folderFiles, '', { stripCommonRoot: true });

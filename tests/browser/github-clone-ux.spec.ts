@@ -5,7 +5,9 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
   // through the Service Worker and bypass Playwright page.route() interceptors.
   test.use({ serviceWorkers: 'block' });
 
-  test('renders RATE_LIMITED error with reset countdown and retries with in-memory token', async ({ page }) => {
+  test('renders RATE_LIMITED error with reset countdown and retries with in-memory token', async ({
+    page
+  }) => {
     const resetEpochSec = Math.floor(Date.now() / 1000) + 900;
     const seenAuthHeaders: string[] = [];
 
@@ -127,14 +129,25 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
       const ide = (window as any).__codelabIde;
       let gitConfigHasToken = false;
       try {
-        if (ide && ide.shell && ide.shell.vfs && ide.shell.vfs.existsSync('/workspace/.git/config')) {
-          gitConfigHasToken = ide.shell.vfs.readFileSync('/workspace/.git/config', 'utf8').includes(tok);
+        if (
+          ide &&
+          ide.shell &&
+          ide.shell.vfs &&
+          ide.shell.vfs.existsSync('/workspace/.git/config')
+        ) {
+          gitConfigHasToken = ide.shell.vfs
+            .readFileSync('/workspace/.git/config', 'utf8')
+            .includes(tok);
         }
       } catch (_) {}
       return { urlHasToken, storageHasToken, gitConfigHasToken };
     }, testToken);
 
-    expect(leaked).toEqual({ urlHasToken: false, storageHasToken: false, gitConfigHasToken: false });
+    expect(leaked).toEqual({
+      urlHasToken: false,
+      storageHasToken: false,
+      gitConfigHasToken: false
+    });
   });
 
   test('displays dismissible truncation banner with exact skipped counts', async ({ page }) => {
@@ -145,7 +158,11 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
       { path: 'bundle.json', type: 'blob', size: 600 * 1024 }
     ];
     for (let i = 0; i < 252; i++) {
-      treeEntries.push({ path: `src/mod-${String(i).padStart(3, '0')}.js`, type: 'blob', size: 20 });
+      treeEntries.push({
+        path: `src/mod-${String(i).padStart(3, '0')}.js`,
+        type: 'blob',
+        size: 20
+      });
     }
 
     await page.route('https://api.github.com/**', async (route) => {
@@ -200,7 +217,9 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     await expect(banner).toBeHidden();
   });
 
-  test('Cancel button aborts in-flight clone, preserves previous workspace, and re-enables Clone button', async ({ page }) => {
+  test('Cancel button aborts in-flight clone, preserves previous workspace, and re-enables Clone button', async ({
+    page
+  }) => {
     let abortedRequests = 0;
 
     await page.route('https://api.github.com/**', async (route) => {
@@ -232,9 +251,8 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     await page.evaluate(() => {
       const ide = (window as any).__codelabIde;
       ide.setFiles({ 'keep-me.js': 'console.log("untouched");\n' });
-      const overlay = document.getElementById('landing-overlay');
-      if (overlay) overlay.classList.remove('hidden');
     });
+    await page.click('#open-launcher-btn');
 
     await page.fill('#landing-repo-input', 'acme/slow-repo');
     await page.click('#landing-clone-btn');

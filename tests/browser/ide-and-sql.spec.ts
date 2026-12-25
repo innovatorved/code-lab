@@ -185,16 +185,23 @@ test.describe('Modular IDE Workbench in Chromium', () => {
 
     // Clicking Run Query and Explain Plan must not auto-complete Step 1
     await page.evaluate(() => (window as any).__codelabTest.ide.runSql('run'));
-    const completedAfterRun = await page.evaluate(() => (window as any).__codelabTest.ide.completedSteps.has('s1'));
+    const completedAfterRun = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
     expect(completedAfterRun).toBe(false);
     await page.locator('#cl-editor-actions [data-cl-action="explain-sql"]').click();
-    const completedAfterExplain = await page.evaluate(() => (window as any).__codelabTest.ide.completedSteps.has('s1'));
+    const completedAfterExplain = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
     expect(completedAfterExplain).toBe(false);
 
     // Pressing Ctrl+Shift+F inside SQL editor reaches workbench Search in Files without reformatting SQL
     const sqlTa = page.locator('#cl-sql-editor-host .cl-sql-textarea');
     const unformattedSql = 'select id, email from customers order by id;';
-    await page.evaluate((val) => (window as any).__codelabTest.ide._sqlWorkbenchEditor.setValue(val), unformattedSql);
+    await page.evaluate(
+      (val) => (window as any).__codelabTest.ide._sqlWorkbenchEditor.setValue(val),
+      unformattedSql
+    );
     await sqlTa.focus();
     await page.keyboard.press('Control+Shift+F');
     const searchCheck = await page.evaluate(() => ({
@@ -206,7 +213,9 @@ test.describe('Modular IDE Workbench in Chromium', () => {
 
     // Explicit Verify Step marks Step 1 complete
     await page.evaluate(() => (window as any).__codelabTest.ide.runSql('verify'));
-    const completedAfterVerify = await page.evaluate(() => (window as any).__codelabTest.ide.completedSteps.has('s1'));
+    const completedAfterVerify = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
     expect(completedAfterVerify).toBe(true);
     await expect(page.locator('.cl-sql-results-table')).toBeVisible();
     await expect(page.locator('.cl-sql-results-table')).toContainText('grace@compiler.org');

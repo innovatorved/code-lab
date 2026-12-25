@@ -6,7 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.9.0] - 2026-12-25
 
+### Added
+
+- **Dual-Pane Split Editor Groups (`src/workbench.ts`, `src/code-lab.css`, `tests/test-split-editor-groups.js`)**: Side-by-side and stacked dual-pane editor groups with independent tab strips, drag-and-drop tab movement, split resize handle, and layout persistence (#85).
+- **Shared Confirmation Dialogs & Unified Native `<dialog>` Modal Controller (`packages/core/src/modal-dialog-controller.ts`, `packages/ui/src/settings-dialog.ts`, `src/workbench.ts`)**: Unified all workbench modals and Settings dialogs on `ModalDialogController` with theme synchronization, focus trapping, and shared confirmation dialogs for destructive actions (#80, #82, #83).
+- **Beforeunload Guard & Storage Save Recovery (`src/storage.ts`, `src/workbench.ts`)**: Added unsaved-changes `beforeunload` protection, durable backend restoration, and status-bar save recovery popover (#67).
+- **DEFLATE ZIP & Folder Import (`src/zip.ts`, `src/workbench.ts`)**: Added DEFLATE ZIP extraction and drag-and-drop / picker folder import into workspaces (#72).
+- **Mobile Drawers & Editor Toolbar Overflow (`src/workbench.ts`, `src/code-lab.css`)**: Added responsive mobile drawer overlay and compact editor toolbar overflow menu for narrow viewports (#78).
+- **SQL Editor Undo/Redo History & Menubar Dispatch (`packages/sql/src/sql-editor.ts`, `src/workbench.ts`)**: Added bounded undo/redo history in the inline SQL editor and direct `edit:undo`/`edit:redo` menubar dispatch without `execCommand` (#79).
+- **Share URL Budgets, Fallback & Snapshot Banner (`src/workbench/share.ts`, `src/workbench.ts`)**: Added share snapshot URL size budgets, JSON download fallback, and dismissible loaded-snapshot banner (#52).
+- **Welcome Tab, Terminal Hints & Command Palette Filtering (`src/workbench.ts`)**: Auto-opened Welcome starter templates on blank workspaces, added terminal quick-hints, and improved command palette filtering (#62).
+- **Prettier Formatting, Native Git Hooks & CI Format Check (`.githooks/pre-commit`, `.github/workflows/ci.yml`, `AGENTS.md`, `package.json`)**: Added Prettier (`format` / `format:check`), native pre-commit hooks, and CI formatting enforcement (#69).
+- **Accessibility & Keyboard Parity (`packages/core/src/`, `packages/ui/src/`, `packages/sql/src/`, `src/workbench.ts`, `src/workbench/xterm-adapter.ts`)**: Added WCAG 2.2 AA theme contrast checks (`test:contrast`), skip links, live regions, `TabEscapeController` for SQL/xterm, `ComboboxAriaController`, WAI-ARIA `TablistController` across tabs/settings, keyboard splitter resizing, keyboard context menus, screen-reader mode for xterm, and Settings focus/label/error polish (#53, #56, #57, #59, #60, #66, #68, #70, #74, #76, #81).
+
+### Changed
+
+- **Workspace Packages, Modular Refactors & Strict TypeScript (`packages/*/package.json`, `src/extensions/_language-extension-base.ts`, `src/terminal-line-controller.ts`, `tsconfig.strict.json`)**: Synchronized workspace package versions to `0.9.0` (#54), extracted shared language extension base and `TerminalLineController` (#45, #55), expanded default-strict `tsconfig.strict.json` and linter scope (#58, #63), and hardened CI/release/test infrastructure (#41, #42, #43, #44, #46, #47, #48, #50, #84).
+
+### Fixed
+
+- **Unified Runtime Progress, Cancellation & Recovery (`src/extensions/cpp.ts`, `src/extensions/python.ts`, `src/workbench.ts`)**: Added `AbortSignal` cancellation, unified progress reporting, and fail-fast retry recovery (#61).
+- **GitHub Clone Parser, Error Handling & Cancellation (`src/shell.ts`, `examples/cloud-ide/src/pages/index.astro`)**: Added typed `GitHubCloneError`, truncation warnings, and clone cancellation (#71).
+- **Xterm Prompt Redraw, Reverse Search & SQL Navigation (`src/workbench/xterm-adapter.ts`, `src/workbench.ts`)**: Fixed multi-row wrapped prompt redraws, Ctrl+R failed-search indicator, Ctrl+C multi-line paste abort, terminal file link normalization, and SQL Problems jump (#75).
+- **Guided SQL Lab & Editor Overlays (`packages/sql/src/sql-editor.ts`, `src/workbench.ts`, `examples/cloud-ide/src/pages/index.astro`)**: Fixed Explain Plan toolbar action, non-verify step completion, portaled SQL completion list, and input diagnostic clearing (#77).
+- **Workbench & Cloud IDE Fixes**: Pinned React ESM versions and guarded port toasts (#49), fixed diff exit and share toast variants (#51), fixed SCM checkout sync and error feedback (#64), unified workspace URL/header/deletion sync in Cloud IDE (#65), and guarded split preview reload/popout (#73).
+
 ### Security
+
 - **Service Worker Referrer & CSP Config Hardening (`src/preview-sw.js`, `src/workbench.ts`)**: Validated same-origin preview referrers and `/__preview/:port/` pathnames before intercepting sub-resources or redirects (#22), and required authenticated workbench handshakes so unauthenticated, null, URL-less, cross-origin, or preview-tab sources fail closed on `codelab:config` messages (#31).
 - **Unconditional Preview CSP Enforcement (`src/csp.ts`, `src/preview-sw.js`, `src/workbench.ts`)**: Enforced workbench CSP unconditionally in both `srcdoc` and Service Worker head injection, escaping non-HTML responses inside `<pre>` with CSP headers/meta tags and ignoring commented/attacker-supplied markers (#28).
 - **Loopback-Only `preview-navigate` Restriction (`src/workbench.ts`)**: Restricted `codelab:preview-navigate` postMessage payloads strictly to valid loopback targets, blocking external, bare-domain, protocol-relative, and userinfo URLs while preserving `noopener,noreferrer` for user-initiated external navigation (#23).
@@ -14,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Linear-Time Glob Matching (`packages/core/src/path.ts`, `src/search.ts`, `src/workbench.ts`)**: Replaced backtracking regex glob matchers with linear-time DP matching to eliminate ReDoS vectors (#32).
 
 ### Performance
+
 - **Lazy-Loaded Engine Chunks & Zod-Free Extensions (`src/chunks/*`, `src/extension-options.ts`, `src/scm.ts`, `src/workbench/xterm-adapter.ts`, `src/extensions/*`, `tools/bundle.js`)**: Split `xterm` and `isomorphic-git` into lazy runtime chunks and replaced Zod validation in extension bundles with lightweight hand-written validators, significantly reducing core and extension bundle sizes (#37).
 - **Incremental Persistent Worker VFS Deltas (`src/runtime.ts`, `src/shell.ts`, `src/workbench.ts`)**: Synced persistent worker VFS state using revision-tracked incremental deltas and lazy snapshots instead of full VFS copies on every run (#38).
 - **VFS Parent-to-Children Adjacency Index (`src/runtime.ts`, `src/shell.ts`)**: Added an O(1) `childrenByDir` adjacency index across runtime and shell VFS operations (#30).

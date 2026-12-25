@@ -57,8 +57,14 @@ async function test(name, fn) {
       ['dist/shell.js', shellSrc]
     ]) {
       assert.ok(!/ZodError|\$ZodType/.test(src), `${label} must not bundle zod`);
-      assert.ok(!/GitPackIndex|ObjectTypeError|CheckoutConflictError/.test(src), `${label} must not bundle isomorphic-git`);
-      assert.ok(!/xterm-screen|xterm-helper-textarea/.test(src), `${label} must not bundle @xterm/xterm`);
+      assert.ok(
+        !/GitPackIndex|ObjectTypeError|CheckoutConflictError/.test(src),
+        `${label} must not bundle isomorphic-git`
+      );
+      assert.ok(
+        !/xterm-screen|BufferService|CoreBrowserService/.test(src),
+        `${label} must not bundle @xterm/xterm`
+      );
     }
   });
 
@@ -67,7 +73,15 @@ async function test(name, fn) {
       const distChunk = path.join(DIST, 'chunks', chunk);
       assert.ok(fs.existsSync(distChunk), `Missing ${distChunk}`);
       assert.ok(fs.statSync(distChunk).size > 1024, `${chunk} unexpectedly small`);
-      const cloudChunk = path.join(ROOT, 'examples', 'cloud-ide', 'public', 'dist', 'chunks', chunk);
+      const cloudChunk = path.join(
+        ROOT,
+        'examples',
+        'cloud-ide',
+        'public',
+        'dist',
+        'chunks',
+        chunk
+      );
       assert.ok(fs.existsSync(cloudChunk), `Missing synced Cloud IDE chunk ${cloudChunk}`);
     }
   });
@@ -84,12 +98,13 @@ async function test(name, fn) {
       () => guidedMod.guidedLabExtension({ steps: [] }, { mode: 'invalid-mode' }),
       TypeError
     );
+    assert.throws(() => guidedMod.guidedLabExtension({ steps: [] }, { stepIndex: -1 }), TypeError);
     assert.throws(
-      () => guidedMod.guidedLabExtension({ steps: [] }, { stepIndex: -1 }),
-      TypeError
-    );
-    assert.throws(
-      () => guidedMod.guidedLabExtension({ steps: [] }, { steps: [{ id: '', title: 'T', instructions: 'x' }] }),
+      () =>
+        guidedMod.guidedLabExtension(
+          { steps: [] },
+          { steps: [{ id: '', title: 'T', instructions: 'x' }] }
+        ),
       TypeError
     );
   });
@@ -141,7 +156,10 @@ async function test(name, fn) {
     gs.headCommit = 'abc1234';
 
     await scm.syncToIsoGitRepo(vfs, gs);
-    assert.ok(vfs.existsSync('/workspace/.git/HEAD'), '.git/HEAD should be created by lazy isogit chunk');
+    assert.ok(
+      vfs.existsSync('/workspace/.git/HEAD'),
+      '.git/HEAD should be created by lazy isogit chunk'
+    );
 
     const hydrated = await scm.hydrateFromIsoGitRepo(vfs, '/workspace');
     assert.ok(hydrated, 'hydrateFromIsoGitRepo should return hydrated GitState');

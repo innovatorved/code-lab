@@ -20,11 +20,7 @@ export const URL_SNAPSHOT_WARN_LENGTH = 8192;
 export const URL_SNAPSHOT_MAX_LENGTH = 32768;
 
 export type SnapshotDecodeErrorCode =
-  | 'empty'
-  | 'too_large'
-  | 'invalid_encoding'
-  | 'corrupted_or_truncated'
-  | 'invalid_payload';
+  'empty' | 'too_large' | 'invalid_encoding' | 'corrupted_or_truncated' | 'invalid_payload';
 
 export type DecompressWorkspaceSnapshotResult =
   | { ok: true; payload: WorkspaceSharePayload }

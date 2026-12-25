@@ -12,10 +12,7 @@ import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
 import { escapeHtml } from '../../packages/core/src/html';
-import {
-  TerminalLineController,
-  sanitizeLogType
-} from '../terminal-line-controller';
+import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
 import {
   createTabEscapeController,
   updateAriaDescribedByTokens,
@@ -102,7 +99,10 @@ function resolveXtermRuntimeUrl(explicitUrl?: string): string {
     return _xtermRuntimeUrl.trim();
   }
   const g = globalThis as unknown as { __CODELAB_XTERM_RUNTIME_URL__?: unknown };
-  if (typeof g.__CODELAB_XTERM_RUNTIME_URL__ === 'string' && g.__CODELAB_XTERM_RUNTIME_URL__.trim().length > 0) {
+  if (
+    typeof g.__CODELAB_XTERM_RUNTIME_URL__ === 'string' &&
+    g.__CODELAB_XTERM_RUNTIME_URL__.trim().length > 0
+  ) {
     return g.__CODELAB_XTERM_RUNTIME_URL__.trim();
   }
   if (_capturedXtermScriptSrc) {
@@ -149,7 +149,9 @@ export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRunt
     try {
       const existingScript =
         typeof document.querySelector === 'function'
-          ? (document.querySelector(`script[data-codelab-xterm-runtime="${url}"]`) as HTMLScriptElement | null)
+          ? (document.querySelector(
+              `script[data-codelab-xterm-runtime="${url}"]`
+            ) as HTMLScriptElement | null)
           : null;
       if (existingScript) {
         if (existingScript.dataset.codelabLoaded === 'true') {
@@ -278,7 +280,11 @@ export interface XtermAdapterOptions {
   onResize?: (cols: number, rows: number) => void;
   onOpenFileLink?: (filePath: string, line: number, column: number) => void;
   onOpenUrl?: (url: string) => boolean | void;
-  onTabEscapeChange?: (tabMovesFocus: boolean, message: string, reason: TabEscapeChangeReason) => void;
+  onTabEscapeChange?: (
+    tabMovesFocus: boolean,
+    message: string,
+    reason: TabEscapeChangeReason
+  ) => void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
   xtermRuntimeUrl?: string;
@@ -366,12 +372,18 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
 export function canUseXtermInEnvironment(container?: unknown): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (typeof HTMLCanvasElement === 'undefined') return false;
-  if (container !== undefined && (!container || typeof (container as Element).appendChild !== 'function')) {
+  if (
+    container !== undefined &&
+    (!container || typeof (container as Element).appendChild !== 'function')
+  ) {
     return false;
   }
   // Detect lightweight Node mock-DOMs that do not implement real Element layout APIs
   const probe = document.createElement('div');
-  if (typeof probe.getBoundingClientRect !== 'function' || typeof window.getComputedStyle !== 'function') {
+  if (
+    typeof probe.getBoundingClientRect !== 'function' ||
+    typeof window.getComputedStyle !== 'function'
+  ) {
     return false;
   }
   if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
@@ -434,7 +446,9 @@ export class XtermTerminalEngine {
     this.container = container || null;
     this.options = options || {};
     this.maxScrollback =
-      typeof options.maxScrollback === 'number' && Number.isFinite(options.maxScrollback) && options.maxScrollback > 0
+      typeof options.maxScrollback === 'number' &&
+      Number.isFinite(options.maxScrollback) &&
+      options.maxScrollback > 0
         ? Math.floor(options.maxScrollback)
         : 3000;
     this.maxHistory = 1000;
@@ -461,7 +475,8 @@ export class XtermTerminalEngine {
     this.isBusy = false;
     this._themeMode = options.theme || 'dark';
     this.onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
-    this.getCompletions = typeof options.getCompletions === 'function' ? options.getCompletions : null;
+    this.getCompletions =
+      typeof options.getCompletions === 'function' ? options.getCompletions : null;
     this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
     this.mode = options.mode === 'raw' ? 'raw' : 'line';
     this.onData = typeof options.onData === 'function' ? options.onData : null;
@@ -546,7 +561,9 @@ export class XtermTerminalEngine {
     if (this.xterm) this.xterm.write(text);
     this._rawReplay += text;
     if (this._rawReplay.length > XtermTerminalEngine.RAW_REPLAY_MAX) {
-      this._rawReplay = this._rawReplay.slice(this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX);
+      this._rawReplay = this._rawReplay.slice(
+        this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX
+      );
     }
     this._appendMirrorStream(text, 'stdout');
   }
@@ -564,7 +581,8 @@ export class XtermTerminalEngine {
 
   private _getColoredPrompt(): string {
     if (this.searchMode) {
-      const failed = this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1);
+      const failed =
+        this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1);
       const label = failed ? '(failed reverse-i-search)' : '(reverse-i-search)';
       return `\x1b[36m${label}\x1b[0m\`${this.searchQuery}': `;
     }
@@ -575,11 +593,12 @@ export class XtermTerminalEngine {
       return '\x1b[1;32m>\x1b[0m ';
     }
     const rawCwd = this.cwd || '/workspace';
-    const displayCwd = rawCwd === '/home/codelab'
-      ? '~'
-      : rawCwd.startsWith('/home/codelab/')
-        ? '~' + rawCwd.slice('/home/codelab'.length)
-        : rawCwd;
+    const displayCwd =
+      rawCwd === '/home/codelab'
+        ? '~'
+        : rawCwd.startsWith('/home/codelab/')
+          ? '~' + rawCwd.slice('/home/codelab'.length)
+          : rawCwd;
     return `\x1b[1;32mcodelab\x1b[0m:\x1b[1m${displayCwd}\x1b[0m$ `;
   }
 
@@ -647,7 +666,10 @@ export class XtermTerminalEngine {
     if (logEl.children.length !== this.logs.length) {
       const prevCount = logEl.children.length;
       logEl.innerHTML = this.logs
-        .map((item) => `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`)
+        .map(
+          (item) =>
+            `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`
+        )
         .join('');
       if (this.xterm) {
         if (this.logs.length === 0) {
@@ -722,7 +744,8 @@ export class XtermTerminalEngine {
       return;
     }
     const coloredPrompt = this._getColoredPrompt();
-    const cols = typeof this.xterm.cols === 'number' && Number.isFinite(this.xterm.cols) ? this.xterm.cols : 0;
+    const cols =
+      typeof this.xterm.cols === 'number' && Number.isFinite(this.xterm.cols) ? this.xterm.cols : 0;
 
     if (cols <= 0) {
       const afterLen = Math.max(0, this.buffer.length - this.cursor);
@@ -792,7 +815,9 @@ export class XtermTerminalEngine {
     let working = combined;
     if (lastClear !== -1) {
       const skipLen = lastClear === clearRis ? 2 : 4;
-      working = combined.slice(lastClear + skipLen).replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
+      working = combined
+        .slice(lastClear + skipLen)
+        .replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
       this._clearMirrorDomOnly();
     }
 
@@ -858,17 +883,19 @@ export class XtermTerminalEngine {
       this._resetPromptTracking();
       this._clearMirrorDomOnly();
       if (afterClear) {
-        const colored = type === 'stderr' && !afterClear.includes('\x1b[')
-          ? `\x1b[31m${this._toCrLf(afterClear)}\x1b[0m`
-          : this._toCrLf(afterClear);
+        const colored =
+          type === 'stderr' && !afterClear.includes('\x1b[')
+            ? `\x1b[31m${this._toCrLf(afterClear)}\x1b[0m`
+            : this._toCrLf(afterClear);
         this.xterm.write(colored);
         this._appendMirrorStream(afterClear, type);
       }
     } else {
       if (this.xterm) {
-        const formatted = type === 'stderr' && !str.includes('\x1b[')
-          ? `\x1b[31m${this._toCrLf(str)}\x1b[0m`
-          : this._toCrLf(str);
+        const formatted =
+          type === 'stderr' && !str.includes('\x1b[')
+            ? `\x1b[31m${this._toCrLf(str)}\x1b[0m`
+            : this._toCrLf(str);
         this.xterm.write(formatted);
       }
       this._appendMirrorStream(str, type);
@@ -911,7 +938,10 @@ export class XtermTerminalEngine {
     return [...this.history];
   }
 
-  public readLine(promptText: string = '', options: { signal?: AbortSignal } = {}): Promise<string | null> {
+  public readLine(
+    promptText: string = '',
+    options: { signal?: AbortSignal } = {}
+  ): Promise<string | null> {
     return this._lineController.readLine(promptText, options);
   }
 
@@ -950,7 +980,10 @@ export class XtermTerminalEngine {
     this.container = container;
 
     const initialLogsHtml = this.logs
-      .map((item) => `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`)
+      .map(
+        (item) =>
+          `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`
+      )
       .join('');
 
     const fontPx = this.options.fontSize || 13;
@@ -1009,7 +1042,8 @@ export class XtermTerminalEngine {
           return;
         }
         const nextVal = replInput.value || '';
-        const nextPos = typeof replInput.selectionStart === 'number' ? replInput.selectionStart : nextVal.length;
+        const nextPos =
+          typeof replInput.selectionStart === 'number' ? replInput.selectionStart : nextVal.length;
         if (nextVal !== this.buffer || nextPos !== this.cursor) {
           this.buffer = nextVal;
           this.cursor = nextPos;
@@ -1038,7 +1072,12 @@ export class XtermTerminalEngine {
       this._addDomListener(replInput, 'click', syncFromReplInput);
       this._addDomListener(replInput, 'keyup', (e) => {
         const ke = e as KeyboardEvent;
-        if (ke.key === 'ArrowLeft' || ke.key === 'ArrowRight' || ke.key === 'Home' || ke.key === 'End') {
+        if (
+          ke.key === 'ArrowLeft' ||
+          ke.key === 'ArrowRight' ||
+          ke.key === 'Home' ||
+          ke.key === 'End'
+        ) {
           syncFromReplInput();
         }
       });
@@ -1117,7 +1156,8 @@ export class XtermTerminalEngine {
         this.searchQuery = '';
         this.searchMatchIdx = -1;
       } else if (this.searchQuery) {
-        const nextStart = this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
+        const nextStart =
+          this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
         const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, nextStart);
         this.searchMatchIdx = mIdx;
         this._searchFailed = mIdx === -1;
@@ -1141,7 +1181,10 @@ export class XtermTerminalEngine {
       }
       if (data === '\x7f' || data === '\b') {
         this.searchQuery = this.searchQuery.slice(0, -1);
-        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(
+          this.searchQuery,
+          this.history.length - 1
+        );
         this.searchMatchIdx = mIdx;
         this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
@@ -1161,7 +1204,10 @@ export class XtermTerminalEngine {
       }
       if (data >= ' ' && !data.startsWith('\x1b')) {
         this.searchQuery += data;
-        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(
+          this.searchQuery,
+          this.history.length - 1
+        );
         this.searchMatchIdx = mIdx;
         this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
@@ -1376,7 +1422,17 @@ export class XtermTerminalEngine {
       this.clear();
       return;
     }
-    if (isMetaOnly && (key === 'c' || key === 'C' || key === 'v' || key === 'V' || key === 'a' || key === 'A' || key === 'x' || key === 'X')) {
+    if (
+      isMetaOnly &&
+      (key === 'c' ||
+        key === 'C' ||
+        key === 'v' ||
+        key === 'V' ||
+        key === 'a' ||
+        key === 'A' ||
+        key === 'x' ||
+        key === 'X')
+    ) {
       return;
     }
     if (isCtrlOnly && (key === 'c' || key === 'C')) {
@@ -1574,7 +1630,11 @@ export class XtermTerminalEngine {
       if (input.value !== this.buffer) {
         input.value = this.buffer;
       }
-      if (typeof document !== 'undefined' && document.activeElement === input && typeof input.setSelectionRange === 'function') {
+      if (
+        typeof document !== 'undefined' &&
+        document.activeElement === input &&
+        typeof input.setSelectionRange === 'function'
+      ) {
         try {
           input.setSelectionRange(this.cursor, this.cursor);
         } catch (_err) {
@@ -1602,7 +1662,9 @@ export class XtermTerminalEngine {
 
     lineEl.removeAttribute('data-busy');
     lineEl.style.display = '';
-    const failedSearch = this.searchMode && (this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1));
+    const failedSearch =
+      this.searchMode &&
+      (this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1));
     const prompt = this.searchMode
       ? `${failedSearch ? '(failed reverse-i-search)' : '(reverse-i-search)'}\`${this.searchQuery}\`: `
       : this.getPrompt();
@@ -1623,7 +1685,11 @@ export class XtermTerminalEngine {
 
   private _attachXtermInstance(xtermMount: HTMLElement, classes: XtermRuntimeClasses): void {
     if (this._disposed || this.xterm) return;
-    const { Terminal: XtermTerminal, FitAddon: XtermFitAddon, WebLinksAddon: XtermWebLinksAddon } = classes;
+    const {
+      Terminal: XtermTerminal,
+      FitAddon: XtermFitAddon,
+      WebLinksAddon: XtermWebLinksAddon
+    } = classes;
     const computedMono =
       typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
         ? window.getComputedStyle(xtermMount).getPropertyValue('--cl-font-mono').trim()
@@ -1711,8 +1777,15 @@ export class XtermTerminalEngine {
       const isMetaOnly = ev.metaKey && !ev.ctrlKey;
       const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
       // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
-      if ((isMetaOnly && (ev.key === 'c' || ev.key === 'C')) || (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))) {
-        if (term.hasSelection() && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      if (
+        (isMetaOnly && (ev.key === 'c' || ev.key === 'C')) ||
+        (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))
+      ) {
+        if (
+          term.hasSelection() &&
+          typeof navigator !== 'undefined' &&
+          navigator.clipboard?.writeText
+        ) {
           navigator.clipboard.writeText(term.getSelection()).catch((err) => {
             if (typeof console !== 'undefined' && console.debug) {
               console.debug('[xterm] clipboard write failed:', err);
@@ -1730,7 +1803,8 @@ export class XtermTerminalEngine {
       // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
       if (this.mode === 'raw') {
         if (ev.ctrlKey && ev.key === '`') return false;
-        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) return false;
+        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J'))
+          return false;
         return true;
       }
       // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
@@ -1747,7 +1821,9 @@ export class XtermTerminalEngine {
     this.xterm = term;
     this.fitAddon = fitAddon;
 
-    const helperTextarea = xtermMount.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null;
+    const helperTextarea = xtermMount.querySelector(
+      '.xterm-helper-textarea'
+    ) as HTMLTextAreaElement | null;
     if (helperTextarea) {
       helperTextarea.setAttribute(
         'aria-describedby',

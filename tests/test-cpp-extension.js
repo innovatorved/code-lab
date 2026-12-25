@@ -630,6 +630,7 @@ async function main() {
 
     const origCompile = WebAssembly.compile;
     const origExecute = runtime.executeWasiModule;
+    const prevGlobalRuntime = globalThis.CodeLabRuntime;
     let compileCalls = 0;
     const receivedModules = [];
 
@@ -637,17 +638,19 @@ async function main() {
       compileCalls++;
       return origCompile.apply(this, args);
     };
-    runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
-      receivedModules.push({ tool: options.args[0], mod: wasmBytesOrModule });
-      const res = await origExecute.call(this, wasmBytesOrModule, options);
-      if (options.args[0] === 'wasm-ld') {
-        const outIdx = options.args.indexOf('-o');
-        if (outIdx !== -1) {
-          options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+    globalThis.CodeLabRuntime = Object.assign({}, runtime, {
+      executeWasiModule: async function (wasmBytesOrModule, options) {
+        receivedModules.push({ tool: options.args[0], mod: wasmBytesOrModule });
+        const res = await origExecute.call(runtime, wasmBytesOrModule, options);
+        if (options.args[0] === 'wasm-ld') {
+          const outIdx = options.args.indexOf('-o');
+          if (outIdx !== -1) {
+            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+          }
         }
+        return res;
       }
-      return res;
-    };
+    });
 
     try {
       const toolchain = new cppExtMod.CppToolchainManager({
@@ -691,7 +694,7 @@ async function main() {
       }
     } finally {
       WebAssembly.compile = origCompile;
-      runtime.executeWasiModule = origExecute;
+      globalThis.CodeLabRuntime = prevGlobalRuntime;
     }
   });
 
@@ -706,7 +709,7 @@ async function main() {
     const expectedOutput = buildWasiPrintWasm('fallback-ok\n', 0);
 
     const origCompile = WebAssembly.compile;
-    const origExecute = runtime.executeWasiModule;
+    const prevGlobalRuntime = globalThis.CodeLabRuntime;
 
     try {
       // Case A: WebAssembly.compile rejects/throws
@@ -716,16 +719,18 @@ async function main() {
         compileAttempts++;
         throw new Error('simulated compile failure');
       };
-      runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
-        receivedArgsA.push({ tool: options.args[0], arg: wasmBytesOrModule });
-        if (options.args[0] === 'wasm-ld') {
-          const outIdx = options.args.indexOf('-o');
-          if (outIdx !== -1) {
-            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+      globalThis.CodeLabRuntime = Object.assign({}, runtime, {
+        executeWasiModule: async function (wasmBytesOrModule, options) {
+          receivedArgsA.push({ tool: options.args[0], arg: wasmBytesOrModule });
+          if (options.args[0] === 'wasm-ld') {
+            const outIdx = options.args.indexOf('-o');
+            if (outIdx !== -1) {
+              options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+            }
           }
+          return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
         }
-        return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
-      };
+      });
 
       const toolchainA = new cppExtMod.CppToolchainManager({
         clangWasm: fakeClangBytes,
@@ -758,16 +763,18 @@ async function main() {
       // Case B: WebAssembly.compile is unavailable
       const receivedArgsB = [];
       WebAssembly.compile = undefined;
-      runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
-        receivedArgsB.push({ tool: options.args[0], arg: wasmBytesOrModule });
-        if (options.args[0] === 'wasm-ld') {
-          const outIdx = options.args.indexOf('-o');
-          if (outIdx !== -1) {
-            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+      globalThis.CodeLabRuntime = Object.assign({}, runtime, {
+        executeWasiModule: async function (wasmBytesOrModule, options) {
+          receivedArgsB.push({ tool: options.args[0], arg: wasmBytesOrModule });
+          if (options.args[0] === 'wasm-ld') {
+            const outIdx = options.args.indexOf('-o');
+            if (outIdx !== -1) {
+              options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+            }
           }
+          return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
         }
-        return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
-      };
+      });
 
       const toolchainB = new cppExtMod.CppToolchainManager({
         clangWasm: fakeClangBytes,
@@ -787,7 +794,7 @@ async function main() {
       assert.equal(receivedArgsB[1].arg, fakeLldBytes);
     } finally {
       WebAssembly.compile = origCompile;
-      runtime.executeWasiModule = origExecute;
+      globalThis.CodeLabRuntime = prevGlobalRuntime;
     }
   });
 
@@ -795,7 +802,10 @@ async function main() {
     const countHeaderWrites = async (runCompile) => {
       const vfs = runtime.createVirtualFs();
       vfs.mkdirSync('/workspace/src', { recursive: true });
-      vfs.writeFileSync('/workspace/src/main.cpp', '#include <iostream>\nint main() { std::cout << "hi\\n"; return 0; }\n');
+      vfs.writeFileSync(
+        '/workspace/src/main.cpp',
+        '#include <iostream>\nint main() { std::cout << "hi\\n"; return 0; }\n'
+      );
 
       let stdcWrites = 0;
       let dsaWrites = 0;
@@ -813,16 +823,18 @@ async function main() {
     const expectedOutput = buildWasiPrintWasm('hi\n', 0);
 
     // 1. Native path
-    const origExecute = runtime.executeWasiModule;
-    runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
-      if (options.args[0] === 'wasm-ld') {
-        const outIdx = options.args.indexOf('-o');
-        if (outIdx !== -1) {
-          options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+    const prevGlobalRuntime = globalThis.CodeLabRuntime;
+    globalThis.CodeLabRuntime = Object.assign({}, runtime, {
+      executeWasiModule: async function (wasmBytesOrModule, options) {
+        if (options.args[0] === 'wasm-ld') {
+          const outIdx = options.args.indexOf('-o');
+          if (outIdx !== -1) {
+            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+          }
         }
+        return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
       }
-      return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
-    };
+    });
     try {
       const nativeCounts = await countHeaderWrites(async (vfs) => {
         const tc = new cppExtMod.CppToolchainManager({
@@ -830,13 +842,17 @@ async function main() {
           lldWasm: buildWasiPrintWasm('', 0),
           sysrootTar: cppExtMod.createTarArchive({})
         });
-        const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
+        const res = await tc.compile({
+          entry: '/workspace/src/main.cpp',
+          outputPath: '/workspace/a.out',
+          vfs
+        });
         assert.equal(res.ok, true);
       });
       assert.equal(nativeCounts.stdcWrites, 1);
       assert.equal(nativeCounts.dsaWrites, 1);
     } finally {
-      runtime.executeWasiModule = origExecute;
+      globalThis.CodeLabRuntime = prevGlobalRuntime;
     }
 
     // 2. compilerHook path
@@ -845,16 +861,27 @@ async function main() {
         compilerHook: async (req) => {
           assert.ok(req.vfs.existsSync('/usr/include/bits/stdc++.h'));
           req.vfs.writeFileSync(req.outputPath, expectedOutput);
-          return { ok: true, exitCode: 0, wasmBinary: expectedOutput, outputPath: req.outputPath, stdout: '', stderr: '' };
+          return {
+            ok: true,
+            exitCode: 0,
+            wasmBinary: expectedOutput,
+            outputPath: req.outputPath,
+            stdout: '',
+            stderr: ''
+          };
         }
       });
-      const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
+      const res = await tc.compile({
+        entry: '/workspace/src/main.cpp',
+        outputPath: '/workspace/a.out',
+        vfs
+      });
       assert.equal(res.ok, true);
     });
     assert.equal(hookCounts.stdcWrites, 1);
     assert.equal(hookCounts.dsaWrites, 1);
 
-    // 3. Virtual fallback path
+    // 3. Offline download failure path (fails fast per PR #61 without silent virtual fallback)
     const origFetch = globalThis.fetch;
     globalThis.fetch = async () => {
       throw new Error('offline');
@@ -862,11 +889,16 @@ async function main() {
     try {
       const fallbackCounts = await countHeaderWrites(async (vfs) => {
         const tc = new cppExtMod.CppToolchainManager({ cacheInIndexedDB: false });
-        const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
-        assert.equal(res.ok, true);
+        const res = await tc.compile({
+          entry: '/workspace/src/main.cpp',
+          outputPath: '/workspace/a.out',
+          vfs
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.exitCode, 1);
       });
-      assert.equal(fallbackCounts.stdcWrites, 1);
-      assert.equal(fallbackCounts.dsaWrites, 1);
+      assert.ok(fallbackCounts.stdcWrites <= 1);
+      assert.ok(fallbackCounts.dsaWrites <= 1);
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -1046,7 +1078,10 @@ async function main() {
     };
 
     const wsFiles = { 'helper.hpp': 'int computeSum(int a, int b) { return a + b; }' };
-    assert.equal(cppExtMod.registerMonacoCppLanguageService(mockMonaco, () => wsFiles), true);
+    assert.equal(
+      cppExtMod.registerMonacoCppLanguageService(mockMonaco, () => wsFiles),
+      true
+    );
     // WeakSet guard prevents duplicate provider registration on same monaco instance
     assert.equal(cppExtMod.registerMonacoCppLanguageService(mockMonaco), true);
     assert.deepEqual(providers, { completion: 1, hover: 1, definition: 1 });
@@ -1058,8 +1093,14 @@ async function main() {
       getLineContent: () => 'nums.',
       getWordUntilPosition: () => ({ startColumn: 6, endColumn: 6 })
     };
-    const stlRes = completionProvider.provideCompletionItems(stlModel, { lineNumber: 2, column: 6 });
-    assert.ok(stlRes.suggestions.some((s) => s.label === 'push_back'), 'expected vector push_back member suggestion');
+    const stlRes = completionProvider.provideCompletionItems(stlModel, {
+      lineNumber: 2,
+      column: 6
+    });
+    assert.ok(
+      stlRes.suggestions.some((s) => s.label === 'push_back'),
+      'expected vector push_back member suggestion'
+    );
 
     // Hover std:: fallback (`vector` -> `std::vector`)
     const hoverModel = {
@@ -1148,7 +1189,10 @@ async function main() {
       assert.equal(res.exitCode, 1, 'exitCode must be 1 on toolchain load failure');
       assert.equal(res.wasmBinary, null);
       assert.equal(res.stdout, '', 'must not fabricate std::cout output');
-      assert.ok(!res.stdout.includes('FABRICATED_OUTPUT'), 'must never emit regex-extracted std::cout');
+      assert.ok(
+        !res.stdout.includes('FABRICATED_OUTPUT'),
+        'must never emit regex-extracted std::cout'
+      );
       assert.match(res.stderr, /failed to load/i);
       assert.match(res.stderr, /Network blocked/i);
       assert.match(res.stderr, /retry/i);
@@ -1199,7 +1243,9 @@ async function main() {
       return {
         ok: true,
         status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(4 * 1024 * 1024) : null) },
+        headers: {
+          get: (k) => (k.toLowerCase() === 'content-length' ? String(4 * 1024 * 1024) : null)
+        },
         body: {
           getReader() {
             return {
@@ -1248,13 +1294,28 @@ async function main() {
       assert.equal(wb.runtimeStatusState, 'fetching');
       assert.match(statusTextEl.textContent, /Downloading/i);
       assert.match(statusTextEl.textContent, /%/);
-      assert.equal(cancelEl.style.display, 'inline-flex', 'cancel button should show while fetching');
+      assert.equal(
+        cancelEl.style.display,
+        'inline-flex',
+        'cancel button should show while fetching'
+      );
 
       abortCtrl.abort('user-cancelled');
-      await assert.rejects(() => loadPromise, (err) => err && err.name === 'AbortError');
+      await assert.rejects(
+        () => loadPromise,
+        (err) => err && err.name === 'AbortError'
+      );
       assert.equal(fetchAborted, true, 'aborting signal must cancel active fetch/reader');
-      assert.equal(wb.cppToolchain._loadingPromise, null, '_loadingPromise must be cleared after abort');
-      assert.equal(wb.cppToolchain.nativeToolchainUnavailable, false, 'abort must not poison nativeToolchainUnavailable');
+      assert.equal(
+        wb.cppToolchain._loadingPromise,
+        null,
+        '_loadingPromise must be cleared after abort'
+      );
+      assert.equal(
+        wb.cppToolchain.nativeToolchainUnavailable,
+        false,
+        'abort must not poison nativeToolchainUnavailable'
+      );
 
       wb._setRuntimeStatus('idle', 'Ready · Node v22 VFS');
       assert.equal(cancelEl.style.display, 'none', 'cancel button hides when idle');

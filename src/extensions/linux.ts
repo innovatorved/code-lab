@@ -45,12 +45,24 @@ export interface UnkernelVm {
   exec(
     file: string,
     args?: string[],
-    opts?: { input?: string | Uint8Array; user?: string | number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal }
+    opts?: {
+      input?: string | Uint8Array;
+      user?: string | number;
+      cwd?: string;
+      env?: Record<string, string>;
+      signal?: AbortSignal;
+    }
   ): Promise<UnkernelExecResult>;
   spawn(
     file?: string,
     args?: string[],
-    opts?: { cols?: number; rows?: number; cwd?: string; user?: string | number; env?: Record<string, string> }
+    opts?: {
+      cols?: number;
+      rows?: number;
+      cwd?: string;
+      user?: string | number;
+      env?: Record<string, string>;
+    }
   ): Promise<UnkernelPty>;
   snapshot(opts?: { stop?: boolean }): Promise<unknown>;
   stop(): void;
@@ -93,7 +105,10 @@ interface TerminalSession {
   closed: boolean;
 }
 
-type StatusListener = (status: LinuxStatus, detail?: { problems?: string[]; error?: string }) => void;
+type StatusListener = (
+  status: LinuxStatus,
+  detail?: { problems?: string[]; error?: string }
+) => void;
 
 export type LinuxControllerOptions = LinuxExtensionOptions & {
   /** Test seam / advanced hosts: supply the SDK object (or a loader) instead of importing `sdkUrl`. */
@@ -127,7 +142,14 @@ type ManifestEntry = ManifestDirEntry | ManifestFileEntry;
 /** Accepts `dir/file.sh`-style relative paths only: no absolute paths, `.`/`..` segments, NUL, newlines, or backslashes. */
 export function isSafeWorkspacePath(rel: string): boolean {
   if (typeof rel !== 'string' || rel.length === 0 || rel.length > 1024) return false;
-  if (rel.startsWith('/') || rel.includes('\\') || rel.includes('\u0000') || rel.includes('\n') || rel.includes('\r')) return false;
+  if (
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.includes('\u0000') ||
+    rel.includes('\n') ||
+    rel.includes('\r')
+  )
+    return false;
   return rel.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
 }
 
@@ -160,7 +182,9 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-function formatBatchWritePayload(entries: Array<{ path: string; data: string | Uint8Array }>): string {
+function formatBatchWritePayload(
+  entries: Array<{ path: string; data: string | Uint8Array }>
+): string {
   const parts: string[] = [];
   for (const entry of entries) {
     parts.push(`${entry.path}\n`);
@@ -189,7 +213,10 @@ function parseManifestLine(rawLine: string): ManifestEntry | null {
     }
     const sizeRaw = line.slice(2, t1);
     const fpRaw = line.slice(t1 + 1, t2);
-    const rel = line.slice(t2 + 1).replace(/^\.\//, '').replace(/\/+$/, '');
+    const rel = line
+      .slice(t2 + 1)
+      .replace(/^\.\//, '')
+      .replace(/\/+$/, '');
     const size = /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : null;
     const fingerprint = fpRaw.length > 0 ? fpRaw : null;
     return { kind: 'F', rel, size, fingerprint };
@@ -225,7 +252,11 @@ function joinGuestPath(dir: string, rel: string): string {
   return `${dir.replace(/\/+$/, '')}/${rel}`;
 }
 
-function flattenMountTree(tree: LinuxMountTree, prefix: string, out: Array<{ path: string; data: string | Uint8Array }>): void {
+function flattenMountTree(
+  tree: LinuxMountTree,
+  prefix: string,
+  out: Array<{ path: string; data: string | Uint8Array }>
+): void {
   for (const [name, value] of Object.entries(tree)) {
     if (!isSafeWorkspacePath(name) || name.includes('/')) {
       throw new Error(`linux: invalid lesson file name "${name}"`);
@@ -240,10 +271,13 @@ function flattenMountTree(tree: LinuxMountTree, prefix: string, out: Array<{ pat
 }
 
 async function importSdk(sdkUrl: string): Promise<UnkernelSdk> {
-  if (!isSafeAssetUrl(sdkUrl)) throw new Error('linux: sdkUrl must be an https: URL or a same-origin path');
+  if (!isSafeAssetUrl(sdkUrl))
+    throw new Error('linux: sdkUrl must be an https: URL or a same-origin path');
   const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : undefined;
   const resolved = base ? new URL(sdkUrl, base).href : sdkUrl;
-  const mod = (await import(/* @vite-ignore */ /* webpackIgnore: true */ resolved)) as Partial<UnkernelSdk>;
+  const mod = (await import(
+    /* @vite-ignore */ /* webpackIgnore: true */ resolved
+  )) as Partial<UnkernelSdk>;
   if (typeof mod.createKernel !== 'function' || typeof mod.checkSupport !== 'function') {
     throw new Error(`linux: ${resolved} is not an unkernel SDK module`);
   }
@@ -357,7 +391,9 @@ export class LinuxController {
       const sdk = await this._loadSdk();
       const support = await sdk.checkSupport();
       if (!support || !support.ok) {
-        this.problems = (support && support.problems) || ['Browser lacks required WebAssembly features'];
+        this.problems = (support && support.problems) || [
+          'Browser lacks required WebAssembly features'
+        ];
         this._setStatus('unsupported', { problems: this.problems });
         this._resolveReady(false);
         return false;
@@ -367,7 +403,9 @@ export class LinuxController {
       if (this.options.persist === 'none') {
         this._baseSnapshot = await this.vm.snapshot();
       }
-      this.bootMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      this.bootMs = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
       this._setStatus('ready');
       for (const s of this._sessions.values()) {
         if (!s.closed && !s.pty) await this._openPty(s);
@@ -418,7 +456,11 @@ export class LinuxController {
   private async _prepareGuest(): Promise<void> {
     const vm = this._requireVm();
     const dir = this.options.workspaceDir;
-    await vm.exec('sh', ['-c', 'mkdir -p "$1" && chown 1000:1000 "$1" 2>/dev/null; true', 'sh', dir], { user: 'root' });
+    await vm.exec(
+      'sh',
+      ['-c', 'mkdir -p "$1" && chown 1000:1000 "$1" 2>/dev/null; true', 'sh', dir],
+      { user: 'root' }
+    );
     const mounts = this.options.lessonMounts || {};
     const files: Array<{ path: string; data: string | Uint8Array }> = [];
     for (const [root, tree] of Object.entries(mounts)) {
@@ -445,7 +487,11 @@ export class LinuxController {
     return run;
   }
 
-  public async exec(file: string, args: string[] = [], opts: LinuxRunOptions = {}): Promise<LinuxCheckResult> {
+  public async exec(
+    file: string,
+    args: string[] = [],
+    opts: LinuxRunOptions = {}
+  ): Promise<LinuxCheckResult> {
     if (!(await this.boot())) throw new Error(`linux: machine unavailable (${this.status})`);
     const vm = this._requireVm();
     const timeoutMs = opts.timeoutMs || this.options.defaultTimeoutMs;
@@ -469,7 +515,14 @@ export class LinuxController {
       };
     } catch (err) {
       if (ctrl.signal.aborted) {
-        return { pass: false, exitCode: null, stdout: '', stderr: `Timed out after ${timeoutMs} ms\n`, timedOut: true, durationMs: Date.now() - t0 };
+        return {
+          pass: false,
+          exitCode: null,
+          stdout: '',
+          stderr: `Timed out after ${timeoutMs} ms\n`,
+          timedOut: true,
+          durationMs: Date.now() - t0
+        };
       }
       throw err;
     } finally {
@@ -485,7 +538,8 @@ export class LinuxController {
       const pending: Array<{ rel: string; path: string; data: string }> = [];
       for (const [rel, content] of Object.entries(files || {})) {
         if (SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p))) continue;
-        if (!isSafeWorkspacePath(rel)) throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
+        if (!isSafeWorkspacePath(rel))
+          throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
         const text = String(content ?? '');
         if (this._synced.get(rel) === text) continue;
         pending.push({ rel, path: joinGuestPath(this.options.workspaceDir, rel), data: text });
@@ -507,13 +561,17 @@ export class LinuxController {
 
   /** Read a workspace file back from the guest (for example after the learner edited it with vim). */
   public async readFile(rel: string): Promise<string | null> {
-    if (!isSafeWorkspacePath(rel)) throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
+    if (!isSafeWorkspacePath(rel))
+      throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
     const r = await this.exec('cat', [joinGuestPath(this.options.workspaceDir, rel)]);
     return r.exitCode === 0 ? r.stdout : null;
   }
 
   /** Pull workspace files and directories from the guest (`workspaceDir`) back to the host. */
-  public pullWorkspaceFiles(): Promise<{ files: Record<string, string>; folders: string[] } | null> {
+  public pullWorkspaceFiles(): Promise<{
+    files: Record<string, string>;
+    folders: string[];
+  } | null> {
     return this._enqueue(async () => {
       if (!this.isReady || !this.vm) return null;
       const vm = this.vm;
@@ -521,20 +579,20 @@ export class LinuxController {
       // POSIX-portable find + batched stat (no GNU -mindepth, no per-file wc -c forks) so BusyBox/toybox distros work reliably.
       const manifestScript = [
         'cd "$1" 2>/dev/null || exit 0',
-        'if stat -c \'%s\t%i|%Y|%Z|%y\' . >/dev/null 2>&1; then',
-        '  fmt=\'F\t%s\t%i|%Y|%Z|%y\t%n\'',
+        "if stat -c '%s\t%i|%Y|%Z|%y' . >/dev/null 2>&1; then",
+        "  fmt='F\t%s\t%i|%Y|%Z|%y\t%n'",
         '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
-        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
         '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
-        'elif stat -c \'%s\t%i|%Y|%Z\' . >/dev/null 2>&1; then',
-        '  fmt=\'F\t%s\t%i|%Y|%Z\t%n\'',
+        "elif stat -c '%s\t%i|%Y|%Z' . >/dev/null 2>&1; then",
+        "  fmt='F\t%s\t%i|%Y|%Z\t%n'",
         '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
-        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
         '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
         'else',
         '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
-        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
-        '    -o \\( -type f -exec printf \'F\\t\\t\\t%s\\n\' {} + \\)',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
+        "    -o \\( -type f -exec printf 'F\\t\\t\\t%s\\n' {} + \\)",
         'fi'
       ].join('\n');
       const listRes = await vm.exec('sh', ['-c', manifestScript, 'sh', wsDir], { user: 'root' });
@@ -550,7 +608,8 @@ export class LinuxController {
         const entry = parseManifestLine(rawLine);
         if (!entry) continue;
         const rel = entry.rel;
-        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel)) continue;
+        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel))
+          continue;
         if (entry.kind === 'D') {
           if (!seenFolders.has(rel)) {
             seenFolders.add(rel);
@@ -583,11 +642,14 @@ export class LinuxController {
           '  [ -f "$rel" ] && [ -r "$rel" ] || continue',
           '  printf \'OK\\t%s\\n\' "$rel"',
           '  base64 < "$rel"',
-          '  printf \'\\n.\\n\'',
+          "  printf '\\n.\\n'",
           'done'
         ].join('\n');
         const fetchInput = `${toFetch.map((e) => e.rel).join('\n')}\n`;
-        const fetchRes = await vm.exec('sh', ['-c', fetchScript, 'sh', wsDir], { user: 'root', input: fetchInput });
+        const fetchRes = await vm.exec('sh', ['-c', fetchScript, 'sh', wsDir], {
+          user: 'root',
+          input: fetchInput
+        });
         if (fetchRes.exitCode !== 0) return null;
 
         const decoder = new TextDecoder();
@@ -635,7 +697,12 @@ export class LinuxController {
   }
 
   private _noteTerminalInput(data: string): void {
-    if (data.includes('\r') || data.includes('\n') || data.includes('\x03') || data.includes('\x04')) {
+    if (
+      data.includes('\r') ||
+      data.includes('\n') ||
+      data.includes('\x03') ||
+      data.includes('\x04')
+    ) {
       this._commandPending = true;
       this._scheduleWorkspaceActivity(300);
     } else if (data.length > 0) {
@@ -649,7 +716,11 @@ export class LinuxController {
     this._activityTimer = setTimeout(() => {
       this._activityTimer = null;
       for (const fn of this._activityListeners) {
-        try { fn(); } catch (_e) { void _e; }
+        try {
+          fn();
+        } catch (_e) {
+          void _e;
+        }
       }
     }, delayMs);
   }
@@ -675,10 +746,15 @@ export class LinuxController {
   }
 
   /** Run a step's check script as root; exit code 0 means the step passes. */
-  public check(script: string, opts: LinuxRunOptions & { files?: Record<string, string> } = {}): Promise<LinuxCheckResult> {
+  public check(
+    script: string,
+    opts: LinuxRunOptions & { files?: Record<string, string> } = {}
+  ): Promise<LinuxCheckResult> {
     const { files, ...runOpts } = opts;
     const sync = files ? this.syncFiles(files) : Promise.resolve(0);
-    return sync.then(() => this._enqueue(() => this.exec('sh', ['-c', script], { user: 'root', ...runOpts })));
+    return sync.then(() =>
+      this._enqueue(() => this.exec('sh', ['-c', script], { user: 'root', ...runOpts }))
+    );
   }
 
   public snapshot(): Promise<unknown> {
@@ -748,7 +824,10 @@ export class LinuxController {
   // ── Terminal sessions ─────────────────────────────────────────────────────
 
   /** Bind a raw-mode terminal to a fresh login shell in the guest. Returns a session id. */
-  public attachTerminal(target: LinuxTerminalTarget, size?: { cols?: number; rows?: number }): string {
+  public attachTerminal(
+    target: LinuxTerminalTarget,
+    size?: { cols?: number; rows?: number }
+  ): string {
     const id = `linux-pty-${++this._sessionSeq}`;
     const session: TerminalSession = {
       id,
@@ -762,7 +841,9 @@ export class LinuxController {
     this._bindSessionInput(session);
     if (this.isReady) {
       this._openPty(session).catch((err) => {
-        target.writeRaw(`\r\n\x1b[31m[linux] could not open a shell: ${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
+        target.writeRaw(
+          `\r\n\x1b[31m[linux] could not open a shell: ${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`
+        );
       });
     } else {
       target.writeRaw(`\x1b[2mBooting Linux (${this.options.distroName})…\x1b[0m\r\n`);
@@ -807,7 +888,11 @@ export class LinuxController {
 
   private async _openPty(s: TerminalSession): Promise<void> {
     const vm = this._requireVm();
-    const pty = await vm.spawn(undefined, [], { cols: s.cols, rows: s.rows, cwd: this.options.workspaceDir });
+    const pty = await vm.spawn(undefined, [], {
+      cols: s.cols,
+      rows: s.rows,
+      cwd: this.options.workspaceDir
+    });
     if (s.closed) {
       await pty.close().catch(() => undefined);
       return;
@@ -898,7 +983,10 @@ export interface LinuxPlugin {
   install: LinuxPlugin;
 }
 
-function installLinuxExtension(workbench: LinuxWorkbenchHost | null, options: LinuxControllerOptions): LinuxController {
+function installLinuxExtension(
+  workbench: LinuxWorkbenchHost | null,
+  options: LinuxControllerOptions
+): LinuxController {
   const controller = new LinuxController(options);
   if (!workbench) {
     if (controller.options.autoBoot) void controller.boot();
@@ -909,7 +997,8 @@ function installLinuxExtension(workbench: LinuxWorkbenchHost | null, options: Li
   }
   workbench.linux = controller;
 
-  const langs = workbench.enabledLanguages instanceof Set ? workbench.enabledLanguages : new Set<string>();
+  const langs =
+    workbench.enabledLanguages instanceof Set ? workbench.enabledLanguages : new Set<string>();
   langs.add('sh');
   workbench.enabledLanguages = langs;
   workbench.hasMultipleLanguages = langs.size > 1;
@@ -940,7 +1029,10 @@ function isWorkbenchHost(value: unknown): value is LinuxWorkbenchHost {
  * `linuxExtension(workbench, options)` installs immediately and returns the controller.
  * `linuxExtension(options)` returns a plugin for `CodeLab.mount(el, { extensions: [...] })`.
  */
-export function linuxExtension(workbench: LinuxWorkbenchHost | null, options: LinuxControllerOptions): LinuxController;
+export function linuxExtension(
+  workbench: LinuxWorkbenchHost | null,
+  options: LinuxControllerOptions
+): LinuxController;
 export function linuxExtension(options: LinuxControllerOptions): LinuxPlugin;
 export function linuxExtension(
   workbenchOrOptions: LinuxWorkbenchHost | LinuxControllerOptions | null,

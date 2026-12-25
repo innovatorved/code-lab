@@ -53,7 +53,11 @@ export class ComboboxAriaController {
   private readonly _idPrefix: string;
   private readonly _autocomplete: 'list' | 'inline' | 'both' | 'none';
   private readonly _itemLabel: string;
-  private readonly _formatStatus?: (count: number, activeIndex: number, emptyMessage?: string) => string;
+  private readonly _formatStatus?: (
+    count: number,
+    activeIndex: number,
+    emptyMessage?: string
+  ) => string;
 
   private _isOpen = false;
   private _activeIndex = -1;
@@ -210,8 +214,6 @@ export class ComboboxAriaController {
   }
 }
 
-export function createComboboxAriaController(
-  options: ComboboxAriaOptions
-): ComboboxAriaController {
+export function createComboboxAriaController(options: ComboboxAriaOptions): ComboboxAriaController {
   return new ComboboxAriaController(options);
 }

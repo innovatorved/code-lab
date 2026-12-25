@@ -18,7 +18,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { doc, DOMEvent, localStorageMock, localStorageStore } = require('./helpers/mock-dom.js');
-const { CodeLabWorkbench, CodeLab, CodeLabError, isCodeLabError, createLogger } = require('./helpers/load').workbench;
+const { CodeLabWorkbench, CodeLab, CodeLabError, isCodeLabError, createLogger } =
+  require('./helpers/load').workbench;
 
 let passed = 0;
 const failures = [];
@@ -107,14 +108,20 @@ test('L2 a failing localStorage write warns once per key and keeps state in memo
   const wb = makeWorkbench({ labId, logger: sink });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb._saveState();
-    const firstCount = entries.filter(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')).length;
+    const firstCount = entries.filter(
+      ([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')
+    ).length;
     assert.equal(firstCount, 3, `expected one warning for each of the 3 keys, got ${firstCount}`);
 
     wb._saveState();
-    const secondCount = entries.filter(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')).length;
+    const secondCount = entries.filter(
+      ([level, msg]) => level === 'warn' && String(msg).includes('localStorage.setItem')
+    ).length;
     assert.equal(secondCount, firstCount, 'repeated saves must not spam the log');
   } finally {
     localStorageMock.setItem = originalSetItem;
@@ -127,7 +134,9 @@ test('L3 a failed save still restores from the in-memory fallback', () => {
   const wb = makeWorkbench({ labId, logger: silentSink });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb.files['index.js'] = 'console.log("survived");';
     wb._saveState();
@@ -143,10 +152,14 @@ test('L4 persistence failure emits one host event per workbench', () => {
   localStorageStore.clear();
   const wb = makeWorkbench({ labId: uniqueLabId('event'), logger: silentSink });
   let events = 0;
-  wb.on('persistence-error', () => { events++; });
+  wb.on('persistence-error', () => {
+    events++;
+  });
 
   const originalSetItem = localStorageMock.setItem;
-  localStorageMock.setItem = () => { throw new Error('QuotaExceededError'); };
+  localStorageMock.setItem = () => {
+    throw new Error('QuotaExceededError');
+  };
   try {
     wb._saveState();
     wb._saveState();
@@ -173,7 +186,9 @@ test('L6 corrupt saved state is ignored with a warning', () => {
   const wb = makeWorkbench({ labId, logger: sink });
   assert.ok(wb.files['index.js'], 'workbench must start with default files');
   assert.ok(
-    entries.some(([level, msg]) => level === 'warn' && String(msg).includes('Ignoring unreadable saved state')),
+    entries.some(
+      ([level, msg]) => level === 'warn' && String(msg).includes('Ignoring unreadable saved state')
+    ),
     'corrupt state must be reported'
   );
 });
@@ -183,14 +198,18 @@ test('L7 a throwing localStorage read warns and falls back', () => {
   const { entries, sink } = captureSink();
 
   const originalGetItem = localStorageMock.getItem;
-  localStorageMock.getItem = () => { throw new Error('SecurityError'); };
+  localStorageMock.getItem = () => {
+    throw new Error('SecurityError');
+  };
   try {
     makeWorkbench({ labId: uniqueLabId('read-fail'), logger: sink });
   } finally {
     localStorageMock.getItem = originalGetItem;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.getItem')));
+  assert.ok(
+    entries.some(([level, msg]) => level === 'warn' && String(msg).includes('localStorage.getItem'))
+  );
 });
 
 test('L8 download failure is logged but the file content is still returned', () => {
@@ -199,7 +218,9 @@ test('L8 download failure is logged but the file content is still returned', () 
   wb.files['index.js'] = 'download me';
 
   const originalCreate = URL.createObjectURL;
-  URL.createObjectURL = () => { throw new Error('Blob blocked'); };
+  URL.createObjectURL = () => {
+    throw new Error('Blob blocked');
+  };
   try {
     const content = wb.downloadFile('index.js');
     assert.equal(content, 'download me');
@@ -207,7 +228,11 @@ test('L8 download failure is logged but the file content is still returned', () 
     URL.createObjectURL = originalCreate;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('Failed to start download')));
+  assert.ok(
+    entries.some(
+      ([level, msg]) => level === 'error' && String(msg).includes('Failed to start download')
+    )
+  );
 });
 
 test('L9 export failure is logged but the snapshot is still returned', () => {
@@ -216,7 +241,9 @@ test('L9 export failure is logged but the snapshot is still returned', () => {
   wb.files['index.js'] = 'export me';
 
   const originalCreate = URL.createObjectURL;
-  URL.createObjectURL = () => { throw new Error('Blob blocked'); };
+  URL.createObjectURL = () => {
+    throw new Error('Blob blocked');
+  };
   try {
     const snapshot = wb.exportWorkspace({ download: true });
     assert.equal(snapshot.files['index.js'], 'export me');
@@ -224,23 +251,34 @@ test('L9 export failure is logged but the snapshot is still returned', () => {
     URL.createObjectURL = originalCreate;
   }
 
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('Failed to download workspace export')));
+  assert.ok(
+    entries.some(
+      ([level, msg]) =>
+        level === 'error' && String(msg).includes('Failed to download workspace export')
+    )
+  );
 });
 
 test('L10 host callback exceptions are logged and do not break events', () => {
   const { entries, sink } = captureSink();
   const wb = makeWorkbench({
     logger: sink,
-    onCodeChange: () => { throw new Error('host callback exploded'); }
+    onCodeChange: () => {
+      throw new Error('host callback exploded');
+    }
   });
 
   let events = 0;
-  wb.on('codelab:change', () => { events++; });
+  wb.on('codelab:change', () => {
+    events++;
+  });
 
   wb._notifyCodeChange('index.js', 'console.log(2);');
 
   assert.equal(events, 1);
-  assert.ok(entries.some(([level, msg]) => level === 'error' && String(msg).includes('onCodeChange')));
+  assert.ok(
+    entries.some(([level, msg]) => level === 'error' && String(msg).includes('onCodeChange'))
+  );
 });
 
 test('L11 CodeLabError, isCodeLabError, and createLogger are exported and structured', () => {
@@ -299,7 +337,7 @@ test('L12 QuotaExceededError emits save-state:failed, error(E_SAVE), and updates
   }
 
   assert.equal(wb.saveStatusState, 'failed');
-  const failedEvent = saveEvents.find(e => e.status === 'failed' || e.state === 'failed');
+  const failedEvent = saveEvents.find((e) => e.status === 'failed' || e.state === 'failed');
   assert.ok(failedEvent, 'expected save-state event with failed status');
   assert.equal(isCodeLabError(failedEvent.error), true);
   assert.equal(failedEvent.error.code, 'E_SAVE');
@@ -320,7 +358,8 @@ test('L12 QuotaExceededError emits save-state:failed, error(E_SAVE), and updates
 
 test('L13 zero empty or comment-only catch blocks across src/', () => {
   const srcDir = path.resolve(__dirname, '..', 'src');
-  const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
+  const emptyCatchRe =
+    /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
   function walk(dir, out = []) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -350,7 +389,11 @@ test('L14 beforeunload guard activates for dirty/failed states and skips clean o
     wb._markFileDirty('index.js');
     const dirtyEv = new DOMEvent('beforeunload', { cancelable: true });
     window.dispatchEvent(dirtyEv);
-    assert.equal(dirtyEv.defaultPrevented, true, 'dirty file must trigger beforeunload preventDefault');
+    assert.equal(
+      dirtyEv.defaultPrevented,
+      true,
+      'dirty file must trigger beforeunload preventDefault'
+    );
     assert.equal(dirtyEv.returnValue, '', 'dirty file must set beforeunload returnValue = ""');
 
     // Clearing dirty returns to clean
@@ -358,7 +401,11 @@ test('L14 beforeunload guard activates for dirty/failed states and skips clean o
     wb.saveStatusState = 'saved';
     const afterClearEv = new DOMEvent('beforeunload', { cancelable: true });
     window.dispatchEvent(afterClearEv);
-    assert.equal(afterClearEv.defaultPrevented, false, 'cleaned workbench must not trigger beforeunload');
+    assert.equal(
+      afterClearEv.defaultPrevented,
+      false,
+      'cleaned workbench must not trigger beforeunload'
+    );
 
     // Failed save state should prompt
     wb.saveStatusState = 'failed';
@@ -371,7 +418,11 @@ test('L14 beforeunload guard activates for dirty/failed states and skips clean o
   }
 
   // persistState: false must never prompt even when dirty or failed
-  const noPersistWb = makeWorkbench({ labId: uniqueLabId('beforeunload-nopersist'), persistState: false, logger: silentSink });
+  const noPersistWb = makeWorkbench({
+    labId: uniqueLabId('beforeunload-nopersist'),
+    persistState: false,
+    logger: silentSink
+  });
   try {
     noPersistWb._markFileDirty('index.js');
     noPersistWb.saveStatusState = 'failed';
@@ -390,13 +441,21 @@ test('L15 destroy() removes the beforeunload listener', () => {
 
   const beforeDestroyEv = new DOMEvent('beforeunload', { cancelable: true });
   window.dispatchEvent(beforeDestroyEv);
-  assert.equal(beforeDestroyEv.defaultPrevented, true, 'expected beforeunload guard before destroy');
+  assert.equal(
+    beforeDestroyEv.defaultPrevented,
+    true,
+    'expected beforeunload guard before destroy'
+  );
 
   wb.destroy();
 
   const afterDestroyEv = new DOMEvent('beforeunload', { cancelable: true });
   window.dispatchEvent(afterDestroyEv);
-  assert.equal(afterDestroyEv.defaultPrevented, false, 'destroy() must remove beforeunload listener');
+  assert.equal(
+    afterDestroyEv.defaultPrevented,
+    false,
+    'destroy() must remove beforeunload listener'
+  );
 });
 
 test('L16 #cl-status-save button toggles anchored recovery popover and closes on Escape / outside click', () => {
@@ -424,24 +483,44 @@ test('L16 #cl-status-save button toggles anchored recovery popover and closes on
     saveBtn.click();
     const popover = wb.container.querySelector('#cl-save-recovery-popover');
     assert.ok(popover, 'clicking #cl-status-save must open recovery popover');
-    assert.ok(popover.querySelector('[data-cl-action="save-recovery-retry"]'), 'expected Retry Save button');
-    assert.ok(popover.querySelector('[data-cl-action="save-recovery-export"]'), 'expected Export Workspace ZIP button');
-    assert.ok(popover.querySelector('[data-cl-action="save-recovery-clear-old"]'), 'expected Clear Old Workspaces button');
+    assert.ok(
+      popover.querySelector('[data-cl-action="save-recovery-retry"]'),
+      'expected Retry Save button'
+    );
+    assert.ok(
+      popover.querySelector('[data-cl-action="save-recovery-export"]'),
+      'expected Export Workspace ZIP button'
+    );
+    assert.ok(
+      popover.querySelector('[data-cl-action="save-recovery-clear-old"]'),
+      'expected Clear Old Workspaces button'
+    );
     assert.equal(saveBtn.getAttribute('aria-expanded'), 'true');
 
     // Escape closes popover
     const escEv = new DOMEvent('keydown', { key: 'Escape', cancelable: true });
     doc.dispatchEvent(escEv);
-    assert.equal(wb.container.querySelector('#cl-save-recovery-popover'), null, 'Escape must close recovery popover');
+    assert.equal(
+      wb.container.querySelector('#cl-save-recovery-popover'),
+      null,
+      'Escape must close recovery popover'
+    );
     assert.equal(saveBtn.getAttribute('aria-expanded'), 'false');
 
     // Re-open and close on outside click
     saveBtn.click();
-    assert.ok(wb.container.querySelector('#cl-save-recovery-popover'), 'popover should reopen on click');
+    assert.ok(
+      wb.container.querySelector('#cl-save-recovery-popover'),
+      'popover should reopen on click'
+    );
     const outsideEl = wb.container.querySelector('#cl-status-file');
     assert.ok(outsideEl);
     outsideEl.click();
-    assert.equal(wb.container.querySelector('#cl-save-recovery-popover'), null, 'outside click must close recovery popover');
+    assert.equal(
+      wb.container.querySelector('#cl-save-recovery-popover'),
+      null,
+      'outside click must close recovery popover'
+    );
   } finally {
     wb.destroy();
   }
@@ -494,9 +573,17 @@ test('L17 persistent warning banner shows on failure and dismisses after Retry S
     const retryBtn = banner.querySelector('[data-cl-action="save-recovery-retry"]');
     assert.ok(retryBtn, 'expected Retry Save button in banner');
     retryBtn.click();
-    assert.deepEqual(retryArgs, { flushFiles: true }, 'Retry Save must call _saveState({ flushFiles: true })');
+    assert.deepEqual(
+      retryArgs,
+      { flushFiles: true },
+      'Retry Save must call _saveState({ flushFiles: true })'
+    );
     assert.equal(wb.saveStatusState, 'saved');
-    assert.equal(banner.hasAttribute('hidden'), true, 'banner must hide after successful retry save');
+    assert.equal(
+      banner.hasAttribute('hidden'),
+      true,
+      'banner must hide after successful retry save'
+    );
     assert.equal(banner.style.display, 'none');
   } finally {
     wb.destroy();
@@ -516,43 +603,83 @@ async function runAsyncTests() {
     }
   }
 
-  await asyncTest('L18 Clear Old Workspaces removes old workspaces without deleting the active labId', async () => {
-    localStorageStore.clear();
-    const activeId = uniqueLabId('active-ws');
-    const oldId1 = uniqueLabId('old-ws-1');
-    const oldId2 = uniqueLabId('old-ws-2');
+  await asyncTest(
+    'L18 Clear Old Workspaces removes old workspaces without deleting the active labId',
+    async () => {
+      localStorageStore.clear();
+      const activeId = uniqueLabId('active-ws');
+      const oldId1 = uniqueLabId('old-ws-1');
+      const oldId2 = uniqueLabId('old-ws-2');
 
-    const wb = makeWorkbench({ labId: activeId, logger: silentSink });
-    try {
-      const wsMod = wb._getWorkspaceStorageMod();
-      assert.ok(wsMod, 'expected CodeLabWorkspaceStorage module');
+      const wb = makeWorkbench({ labId: activeId, logger: silentSink });
+      try {
+        const wsMod = wb._getWorkspaceStorageMod();
+        assert.ok(wsMod, 'expected CodeLabWorkspaceStorage module');
 
-      wsMod.upsertWorkspaceMeta({ labId: activeId, title: 'Active', kind: 'custom', updatedAt: Date.now() });
-      wsMod.upsertWorkspaceMeta({ labId: oldId1, title: 'Old 1', kind: 'custom', updatedAt: Date.now() - 10000 });
-      wsMod.upsertWorkspaceMeta({ labId: oldId2, title: 'Old 2', kind: 'custom', updatedAt: Date.now() - 20000 });
+        wsMod.upsertWorkspaceMeta({
+          labId: activeId,
+          title: 'Active',
+          kind: 'custom',
+          updatedAt: Date.now()
+        });
+        wsMod.upsertWorkspaceMeta({
+          labId: oldId1,
+          title: 'Old 1',
+          kind: 'custom',
+          updatedAt: Date.now() - 10000
+        });
+        wsMod.upsertWorkspaceMeta({
+          labId: oldId2,
+          title: 'Old 2',
+          kind: 'custom',
+          updatedAt: Date.now() - 20000
+        });
 
-      localStorageMock.setItem(`sd-codelab-v1:${activeId}`, JSON.stringify({ files: { 'index.js': 'active' } }));
-      localStorageMock.setItem(`sd-codelab-v1:${oldId1}`, JSON.stringify({ files: { 'index.js': 'old1' } }));
-      localStorageMock.setItem(`sd-codelab-v1:${oldId2}`, JSON.stringify({ files: { 'index.js': 'old2' } }));
+        localStorageMock.setItem(
+          `sd-codelab-v1:${activeId}`,
+          JSON.stringify({ files: { 'index.js': 'active' } })
+        );
+        localStorageMock.setItem(
+          `sd-codelab-v1:${oldId1}`,
+          JSON.stringify({ files: { 'index.js': 'old1' } })
+        );
+        localStorageMock.setItem(
+          `sd-codelab-v1:${oldId2}`,
+          JSON.stringify({ files: { 'index.js': 'old2' } })
+        );
 
-      const removed = await wb._handleSaveRecoveryClearOld();
-      assert.equal(removed, 2, 'expected 2 old workspaces cleared');
+        const removed = await wb._handleSaveRecoveryClearOld();
+        assert.equal(removed, 2, 'expected 2 old workspaces cleared');
 
-      const remainingIds = wsMod.listWorkspaces().map(m => m.labId);
-      assert.ok(remainingIds.includes(activeId), 'active workspace metadata must be preserved');
-      assert.ok(!remainingIds.includes(oldId1), 'old workspace 1 metadata must be removed');
-      assert.ok(!remainingIds.includes(oldId2), 'old workspace 2 metadata must be removed');
+        const remainingIds = wsMod.listWorkspaces().map((m) => m.labId);
+        assert.ok(remainingIds.includes(activeId), 'active workspace metadata must be preserved');
+        assert.ok(!remainingIds.includes(oldId1), 'old workspace 1 metadata must be removed');
+        assert.ok(!remainingIds.includes(oldId2), 'old workspace 2 metadata must be removed');
 
-      assert.ok(localStorageMock.getItem(`sd-codelab-v1:${activeId}`), 'active workspace localStorage must be preserved');
-      assert.equal(localStorageMock.getItem(`sd-codelab-v1:${oldId1}`), null, 'old workspace 1 localStorage must be removed');
-      assert.equal(localStorageMock.getItem(`sd-codelab-v1:${oldId2}`), null, 'old workspace 2 localStorage must be removed');
-    } finally {
-      wb.destroy();
+        assert.ok(
+          localStorageMock.getItem(`sd-codelab-v1:${activeId}`),
+          'active workspace localStorage must be preserved'
+        );
+        assert.equal(
+          localStorageMock.getItem(`sd-codelab-v1:${oldId1}`),
+          null,
+          'old workspace 1 localStorage must be removed'
+        );
+        assert.equal(
+          localStorageMock.getItem(`sd-codelab-v1:${oldId2}`),
+          null,
+          'old workspace 2 localStorage must be removed'
+        );
+      } finally {
+        wb.destroy();
+      }
     }
-  });
+  );
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
-  console.log(`P0-5 Persistence & Logger Suite Complete: ${passed} passed, ${failures.length} failed`);
+  console.log(
+    `P0-5 Persistence & Logger Suite Complete: ${passed} passed, ${failures.length} failed`
+  );
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
   if (failures.length > 0) {

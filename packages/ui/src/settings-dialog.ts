@@ -641,8 +641,8 @@ export function ensureSettingsStylesInjected(doc?: Document): void {
 function isDomHostElement(candidate: unknown): candidate is HTMLElement {
   return Boolean(
     candidate &&
-      typeof candidate === 'object' &&
-      typeof (candidate as HTMLElement).appendChild === 'function'
+    typeof candidate === 'object' &&
+    typeof (candidate as HTMLElement).appendChild === 'function'
   );
 }
 
@@ -703,7 +703,8 @@ export class SettingsDialogController implements IDisposable {
 
   private buildSurfaceInnerHtml(mode: 'dialog' | 'inline'): string {
     const titleId = mode === 'dialog' ? 'cl-settings-dialog-title' : 'cl-settings-inline-title';
-    const bodyModeClass = mode === 'dialog' ? 'cl-settings-body--dialog' : 'cl-settings-body--inline';
+    const bodyModeClass =
+      mode === 'dialog' ? 'cl-settings-body--dialog' : 'cl-settings-body--inline';
     const closeBtnHtml =
       mode === 'dialog'
         ? `<button type="button" class="codelab-btn codelab-btn--icon codelab-modal__close cl-ui-btn" data-settings-action="close" aria-label="Close" title="Close (Esc)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="12" y1="4" x2="4" y2="12"/><line x1="4" y1="4" x2="12" y2="12"/></svg></button>`
@@ -843,7 +844,10 @@ export class SettingsDialogController implements IDisposable {
     }
   }
 
-  private openResetAllConfirmDialog(mode: 'dialog' | 'inline', triggerEl: HTMLElement | null): void {
+  private openResetAllConfirmDialog(
+    mode: 'dialog' | 'inline',
+    triggerEl: HTMLElement | null
+  ): void {
     const scope = this.activeScope;
     const scopeLabel = scope === 'workspace' ? 'Workspace' : 'User and Workspace';
     const affectedCount = this.countOverriddenSettings(scope);
@@ -872,7 +876,10 @@ export class SettingsDialogController implements IDisposable {
 
     this.closeConfirmDialog(false);
     const surface = mode === 'dialog' ? this.dialogEl : this.inlineRootEl;
-    const doc = surface?.ownerDocument ?? this.hostRoot?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    const doc =
+      surface?.ownerDocument ??
+      this.hostRoot?.ownerDocument ??
+      (typeof document !== 'undefined' ? document : null);
     if (!doc) return;
     const host = this.hostRoot ?? surface?.parentElement ?? doc.body;
     if (!host) return;
@@ -920,8 +927,12 @@ export class SettingsDialogController implements IDisposable {
     this.confirmDisposables.addFn(() => dlg.removeEventListener('keydown', onKeyDown));
 
     const closeBtn = dlg.querySelector('#cl-settings-reset-close-btn') as HTMLButtonElement | null;
-    const cancelBtn = dlg.querySelector('#cl-settings-reset-cancel-btn') as HTMLButtonElement | null;
-    const confirmBtn = dlg.querySelector('#cl-settings-reset-confirm-btn') as HTMLButtonElement | null;
+    const cancelBtn = dlg.querySelector(
+      '#cl-settings-reset-cancel-btn'
+    ) as HTMLButtonElement | null;
+    const confirmBtn = dlg.querySelector(
+      '#cl-settings-reset-confirm-btn'
+    ) as HTMLButtonElement | null;
 
     const onDismiss = (): void => {
       this.closeConfirmDialog(true);
@@ -965,7 +976,9 @@ export class SettingsDialogController implements IDisposable {
     mode: 'dialog' | 'inline',
     store: DisposableStore
   ): void {
-    const searchInput = surfaceEl.querySelector('[data-role="settings-search"]') as HTMLInputElement | null;
+    const searchInput = surfaceEl.querySelector(
+      '[data-role="settings-search"]'
+    ) as HTMLInputElement | null;
     if (searchInput) {
       const onInput = (): void => {
         this.searchQuery = searchInput.value.trim().toLowerCase();
@@ -983,7 +996,10 @@ export class SettingsDialogController implements IDisposable {
         idPrefix: `cl-settings-${mode}-scope`,
         onActivate: (tab) => {
           const scopeAttr = tab.getAttribute('data-settings-scope');
-          if ((scopeAttr === 'user' || scopeAttr === 'workspace') && this.activeScope !== scopeAttr) {
+          if (
+            (scopeAttr === 'user' || scopeAttr === 'workspace') &&
+            this.activeScope !== scopeAttr
+          ) {
             this.activeScope = scopeAttr;
             this.renderAllActiveSurfaces('all');
           }
@@ -1138,7 +1154,11 @@ export class SettingsDialogController implements IDisposable {
             this.validationErrors.delete(k);
           }
         }
-        if (mode === 'dialog' && this.dialogEl && (!evt || evt.affectsConfiguration('workbench.colorTheme'))) {
+        if (
+          mode === 'dialog' &&
+          this.dialogEl &&
+          (!evt || evt.affectsConfiguration('workbench.colorTheme'))
+        ) {
           this.syncTheme();
         }
         if (mode === 'dialog' && this.isOpen && this.dialogEl) {
@@ -1153,9 +1173,9 @@ export class SettingsDialogController implements IDisposable {
       store.add(
         this.options.themes.onDidChangeThemes(() => {
           if (mode === 'dialog' && this.isOpen && this.dialogEl) {
-            this.renderItems(this.dialogEl);
+            this.renderItems(this.dialogEl, 'dialog');
           } else if (mode === 'inline' && this.isInlineMounted && this.inlineRootEl) {
-            this.renderItems(this.inlineRootEl);
+            this.renderItems(this.inlineRootEl, 'inline');
           }
         })
       );
@@ -1163,7 +1183,11 @@ export class SettingsDialogController implements IDisposable {
   }
 
   private resolveTheme(explicitTheme?: string): 'light' | 'dark' | 'high-contrast' {
-    if (explicitTheme === 'light' || explicitTheme === 'dark' || explicitTheme === 'high-contrast') {
+    if (
+      explicitTheme === 'light' ||
+      explicitTheme === 'dark' ||
+      explicitTheme === 'high-contrast'
+    ) {
       return explicitTheme;
     }
     const cfgTheme = this.config.get<string>('workbench.colorTheme');
@@ -1183,7 +1207,8 @@ export class SettingsDialogController implements IDisposable {
         return hostAttr;
       }
       const docEl = host.ownerDocument?.documentElement;
-      const docTheme = docEl?.getAttribute?.('data-cl-theme') ?? docEl?.getAttribute?.('data-theme');
+      const docTheme =
+        docEl?.getAttribute?.('data-cl-theme') ?? docEl?.getAttribute?.('data-theme');
       if (docTheme === 'light' || docTheme === 'dark' || docTheme === 'high-contrast') {
         return docTheme;
       }
@@ -1400,7 +1425,9 @@ export class SettingsDialogController implements IDisposable {
       btn.setAttribute('aria-controls', panelId);
     }
     const panelEl = root.querySelector('[data-role="settings-list"]') as HTMLElement | null;
-    const activeTabEl = scopesEl.querySelector(`[data-settings-scope="${this.activeScope}"]`) as HTMLElement | null;
+    const activeTabEl = scopesEl.querySelector(
+      `[data-settings-scope="${this.activeScope}"]`
+    ) as HTMLElement | null;
     syncTablistAria({
       container: scopesEl,
       activeTab: activeTabEl,
@@ -1516,7 +1543,11 @@ export class SettingsDialogController implements IDisposable {
     return control;
   }
 
-  private syncControlValue(control: HTMLElement, desc: SettingDescriptor, currentVal: unknown): void {
+  private syncControlValue(
+    control: HTMLElement,
+    desc: SettingDescriptor,
+    currentVal: unknown
+  ): void {
     const selectOptions = this.getSelectOptions(desc);
     if (selectOptions.length > 0) {
       const doc = control.ownerDocument ?? document;
@@ -1630,7 +1661,9 @@ export class SettingsDialogController implements IDisposable {
     const insp = this.config.inspect(desc.key);
     const displayedVal =
       this.activeScope === 'workspace'
-        ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
+        ? insp.workspaceValue !== undefined
+          ? insp.workspaceValue
+          : insp.effectiveValue
         : insp.effectiveValue;
     const canReset =
       this.activeScope === 'workspace'
@@ -1638,8 +1671,12 @@ export class SettingsDialogController implements IDisposable {
         : insp.effectiveSource !== 'default' || insp.userValue !== undefined;
     const badgeLabel =
       this.activeScope === 'workspace'
-        ? (insp.workspaceValue !== undefined ? 'workspace' : '')
-        : (insp.effectiveSource !== 'default' ? insp.effectiveSource : '');
+        ? insp.workspaceValue !== undefined
+          ? 'workspace'
+          : ''
+        : insp.effectiveSource !== 'default'
+          ? insp.effectiveSource
+          : '';
     const hasWorkspaceOverrideNotice =
       this.activeScope === 'user' && insp.workspaceValue !== undefined;
 
@@ -1815,7 +1852,9 @@ export class SettingsDialogController implements IDisposable {
         const insp = this.config.inspect(desc.key);
         const displayedVal =
           this.activeScope === 'workspace'
-            ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
+            ? insp.workspaceValue !== undefined
+              ? insp.workspaceValue
+              : insp.effectiveValue
             : insp.effectiveValue;
         row = this.createSettingRow(doc, desc, displayedVal, ids);
         existingRows.set(desc.key, row);

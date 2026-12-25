@@ -25,7 +25,7 @@ const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
   let c = i;
   for (let k = 0; k < 8; k++) {
-    c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   }
   CRC32_TABLE[i] = c >>> 0;
 }
@@ -190,10 +190,7 @@ export function stripCommonRootFolder(
 }
 
 interface NodeZlibLike {
-  inflateRawSync?: (
-    buf: Uint8Array,
-    options?: { maxOutputLength?: number }
-  ) => Uint8Array;
+  inflateRawSync?: (buf: Uint8Array, options?: { maxOutputLength?: number }) => Uint8Array;
 }
 
 interface NodeProcessLike {
@@ -357,10 +354,7 @@ function readUInt16LE(buf: Uint8Array, offset: number): number {
 
 function readUInt32LE(buf: Uint8Array, offset: number): number {
   return (
-    (buf[offset] |
-      (buf[offset + 1] << 8) |
-      (buf[offset + 2] << 16) |
-      (buf[offset + 3] << 24)) >>> 0
+    (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0
   );
 }
 
@@ -374,9 +368,7 @@ interface ZipEntryInternal {
 /**
  * Creates a standard PKZip v2.0 archive from a map of file paths to contents.
  */
-export function createZip(
-  files: Record<string, string | Uint8Array>
-): Uint8Array {
+export function createZip(files: Record<string, string | Uint8Array>): Uint8Array {
   const entries: ZipEntryInternal[] = [];
   let localSectionSize = 0;
   let centralDirSize = 0;
@@ -487,7 +479,9 @@ interface ParsedZipArchive {
 function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
   const bytes = toUint8Array(data);
   if (bytes.length < 22) {
-    throw new Error('Invalid or truncated ZIP archive: buffer shorter than minimum 22-byte EOCD record');
+    throw new Error(
+      'Invalid or truncated ZIP archive: buffer shorter than minimum 22-byte EOCD record'
+    );
   }
 
   // Locate End of Central Directory (EOCD) signature scanning backwards from end
@@ -501,7 +495,9 @@ function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
   }
 
   if (eocdOffset === -1) {
-    throw new Error('Invalid ZIP archive: End of Central Directory (PK\\x05\\x06) signature not found');
+    throw new Error(
+      'Invalid ZIP archive: End of Central Directory (PK\\x05\\x06) signature not found'
+    );
   }
 
   const totalEntries = readUInt16LE(bytes, eocdOffset + 10);
@@ -527,7 +523,9 @@ function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
 
     const sig = readUInt32LE(bytes, cdCursor);
     if (sig !== CENTRAL_DIR_HEADER_SIG) {
-      throw new Error(`Corrupted ZIP archive: invalid Central Directory signature 0x${sig.toString(16)}`);
+      throw new Error(
+        `Corrupted ZIP archive: invalid Central Directory signature 0x${sig.toString(16)}`
+      );
     }
 
     const gpFlags = readUInt16LE(bytes, cdCursor + 8);

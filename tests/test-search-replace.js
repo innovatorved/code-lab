@@ -365,7 +365,12 @@ async function run() {
   });
 
   await test('T5.4: workbench _isPathExcluded and _globToRegExp handle pathological globs in <50ms', async () => {
-    const wb = makeFakeWorkbench([repeatedGlobstar, nonAdjacentGlobstar, repeatedStars, oversizedPattern]);
+    const wb = makeFakeWorkbench([
+      repeatedGlobstar,
+      nonAdjacentGlobstar,
+      repeatedStars,
+      oversizedPattern
+    ]);
     const t0 = performance.now();
     assert.equal(wb._isPathExcluded(deepPath), false);
     assert.equal(wb._isPathExcluded(longA), false);
@@ -401,11 +406,10 @@ async function run() {
     assert.ok(reCapped instanceof RegExp);
     assert.equal(reCapped.test(deepPath), false);
 
-    const ranked = Modular.rankWorkspaceFiles(
-      [deepPath, 'src/index.ts'],
-      '',
-      [repeatedGlobstar, nonAdjacentGlobstar]
-    );
+    const ranked = Modular.rankWorkspaceFiles([deepPath, 'src/index.ts'], '', [
+      repeatedGlobstar,
+      nonAdjacentGlobstar
+    ]);
     assert.deepEqual(ranked, [deepPath, 'src/index.ts']);
 
     const dt = performance.now() - t0;
@@ -445,7 +449,13 @@ async function run() {
     assert.equal(Modular.matchesGlob('', ''), true);
     assert.equal(Modular.matchesGlob('src/app.ts', ''), false);
 
-    const wb = makeFakeWorkbench(['./build/', '**/build-cache/**', '*.secret', 'src/file(1).ts', 'src/array[0].*']);
+    const wb = makeFakeWorkbench([
+      './build/',
+      '**/build-cache/**',
+      '*.secret',
+      'src/file(1).ts',
+      'src/array[0].*'
+    ]);
     assert.equal(wb._isPathExcluded('build'), true);
     assert.equal(wb._isPathExcluded('build/out.js'), true);
     assert.equal(wb._isPathExcluded('./build/nested/out.js'), true);

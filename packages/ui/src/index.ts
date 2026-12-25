@@ -69,11 +69,7 @@ export {
   WorkbenchErrorBoundary
 } from './observability';
 
-export {
-  type CodeLabKernelOptions,
-  type CodeLabKernel,
-  createCodeLabKernel
-} from './kernel';
+export { type CodeLabKernelOptions, type CodeLabKernel, createCodeLabKernel } from './kernel';
 
 export {
   type TablistOrientation,
@@ -83,4 +79,3 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
-

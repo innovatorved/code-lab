@@ -189,7 +189,11 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
       wb._scheduleSaveState(200);
     }
 
-    assert.equal(buildCalls, 0, 'Expected 0 _buildSavedStateSnapshot calls during rapid _scheduleSaveState calls');
+    assert.equal(
+      buildCalls,
+      0,
+      'Expected 0 _buildSavedStateSnapshot calls during rapid _scheduleSaveState calls'
+    );
     assert.ok(wb._saveDebounceTimer, 'Debounce timer should be pending');
 
     wb.flushState();
@@ -207,7 +211,10 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     await new Promise((r) => setTimeout(r, 60));
     assert.equal(buildCalls, 1, 'Debounce timer firing must build snapshot once');
     const storedAfterTimer = JSON.parse(localStorageStore.get(wb._storageKey()));
-    assert.equal(storedAfterTimer.customFiles[`${wb.mode}:${wb.lang}`]['main.js'], 'const a = 999;\n');
+    assert.equal(
+      storedAfterTimer.customFiles[`${wb.mode}:${wb.lang}`]['main.js'],
+      'const a = 999;\n'
+    );
 
     wb.destroy();
   });
@@ -245,14 +252,26 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     };
 
     wb.stageAllGitFiles();
-    assert.equal(saveCalls, 1, `Expected stageAllGitFiles to call _saveState once, got ${saveCalls}`);
+    assert.equal(
+      saveCalls,
+      1,
+      `Expected stageAllGitFiles to call _saveState once, got ${saveCalls}`
+    );
 
     const status = wb.getGitStatus();
     assert.equal(status.length, 100, 'Expected 100 git status entries');
-    assert.equal(status.every((e) => e.staged), true, 'All 100 files must be staged');
+    assert.equal(
+      status.every((e) => e.staged),
+      true,
+      'All 100 files must be staged'
+    );
 
     const stored = JSON.parse(localStorageStore.get(wb._storageKey()));
-    assert.equal(stored.gitState.stagedEntries.length, 100, 'All 100 staged entries must be persisted');
+    assert.equal(
+      stored.gitState.stagedEntries.length,
+      100,
+      'All 100 staged entries must be persisted'
+    );
 
     wb.destroy();
   });
@@ -363,22 +382,34 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     await wb._idbSaveChain;
     assert.ok(readdirPaths.includes('/workspace/.git'), 'Git mutation must walk /workspace/.git');
     assert.ok(!readdirPaths.includes('/workspace'), 'Git-only mutation should not walk /workspace');
-    assert.ok(lastSavedProject.gitFiles && lastSavedProject.gitFiles['HEAD'], 'Git binary file must be persisted');
+    assert.ok(
+      lastSavedProject.gitFiles && lastSavedProject.gitFiles['HEAD'],
+      'Git binary file must be persisted'
+    );
 
     // Next clean save reuses cached gitFiles without walking
     readdirPaths = [];
     wb._saveState({ flushFiles: true });
     await wb._idbSaveChain;
     assert.equal(readdirPaths.length, 0, 'Subsequent clean save must reuse cached gitFiles');
-    assert.ok(lastSavedProject.gitFiles && lastSavedProject.gitFiles['HEAD'], 'Cached gitFiles must still be passed to saveProject');
+    assert.ok(
+      lastSavedProject.gitFiles && lastSavedProject.gitFiles['HEAD'],
+      'Cached gitFiles must still be passed to saveProject'
+    );
 
     // Mutate binary file in /workspace: should walk /workspace (and skip .git)
     wb.shell.vfs.writeFileSync('/workspace/data.bin', new Uint8Array([1, 2, 3, 4]));
     wb._saveState({ flushFiles: true });
     await wb._idbSaveChain;
     assert.ok(readdirPaths.includes('/workspace'), 'Binary mutation must walk /workspace');
-    assert.ok(!readdirPaths.includes('/workspace/.git'), 'Binary-only mutation should skip /workspace/.git');
-    assert.ok(lastSavedProject.binaryFiles && lastSavedProject.binaryFiles['data.bin'], 'Binary file must be persisted');
+    assert.ok(
+      !readdirPaths.includes('/workspace/.git'),
+      'Binary-only mutation should skip /workspace/.git'
+    );
+    assert.ok(
+      lastSavedProject.binaryFiles && lastSavedProject.binaryFiles['data.bin'],
+      'Binary file must be persisted'
+    );
 
     wb.destroy();
   });
@@ -389,9 +420,16 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     let ssSetCalls = 0;
     const origSS = globalThis.sessionStorage;
     globalThis.sessionStorage = {
-      getItem(k) { return ssMap.has(k) ? ssMap.get(k) : null; },
-      setItem(k, v) { ssSetCalls++; ssMap.set(String(k), String(v)); },
-      removeItem(k) { ssMap.delete(k); }
+      getItem(k) {
+        return ssMap.has(k) ? ssMap.get(k) : null;
+      },
+      setItem(k, v) {
+        ssSetCalls++;
+        ssMap.set(String(k), String(v));
+      },
+      removeItem(k) {
+        ssMap.delete(k);
+      }
     };
 
     try {
@@ -403,7 +441,11 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
 
       ssSetCalls = 0;
       wb._saveState({ flushFiles: true });
-      assert.equal(ssSetCalls, 0, 'sessionStorage.setItem must be skipped when localStorage write succeeds');
+      assert.equal(
+        ssSetCalls,
+        0,
+        'sessionStorage.setItem must be skipped when localStorage write succeeds'
+      );
 
       // Simulate localStorage failing on the primary key while allowing compact mirror
       const origSetItem = globalThis.localStorage.setItem;
@@ -418,7 +460,11 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
       try {
         wb.files['app.js'] = 'const ok = "fallback";\n';
         wb._saveState({ flushFiles: true });
-        assert.equal(ssSetCalls, 1, 'sessionStorage.setItem must run when primary localStorage write fails');
+        assert.equal(
+          ssSetCalls,
+          1,
+          'sessionStorage.setItem must run when primary localStorage write fails'
+        );
         const recovered = wb._loadState();
         assert.equal(
           recovered.customFiles[`${wb.mode}:${wb.lang}`]['app.js'],
@@ -443,44 +489,84 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
       globalThis.indexedDB = mock1.indexedDB;
       const storage = new WorkspaceStorage({ dbName: 'test_r6_v2', preferredBackend: 'indexeddb' });
 
-      await storage.saveProject({ id: 'p-old', name: 'Old', files: { 'a.js': '1' }, updatedAt: 1000 }, { isolated: true });
-      await storage.saveProject({ id: 'p-new', name: 'New', files: { 'a.js': '1', 'b.js': '2' }, updatedAt: 3000 }, { isolated: true });
+      await storage.saveProject(
+        { id: 'p-old', name: 'Old', files: { 'a.js': '1' }, updatedAt: 1000 },
+        { isolated: true }
+      );
+      await storage.saveProject(
+        { id: 'p-new', name: 'New', files: { 'a.js': '1', 'b.js': '2' }, updatedAt: 3000 },
+        { isolated: true }
+      );
       await storage.saveProject({ id: 'p-mid', name: 'Mid', files: {}, updatedAt: 2000 });
 
       const list = await storage.listProjects();
-      assert.deepEqual(list.map((p) => p.id), ['p-new', 'p-mid', 'p-old'], 'Must be sorted by updatedAt descending');
+      assert.deepEqual(
+        list.map((p) => p.id),
+        ['p-new', 'p-mid', 'p-old'],
+        'Must be sorted by updatedAt descending'
+      );
       assert.equal(list[0].fileCount, 2);
       assert.equal(list[1].fileCount, 0);
       assert.equal(list[2].fileCount, 1);
-      assert.equal(mock1.stats.projectsGetAllCalls, 0, 'Must NOT call store.getAll() on projects store');
+      assert.equal(
+        mock1.stats.projectsGetAllCalls,
+        0,
+        'Must NOT call store.getAll() on projects store'
+      );
       assert.ok(mock1.stats.summariesGetAllCalls >= 1, 'Must read from project_summaries store');
 
       // Delete updates project_summaries too
       await storage.deleteProject('p-mid');
       const listAfterDel = await storage.listProjects();
-      assert.deepEqual(listAfterDel.map((p) => p.id), ['p-new', 'p-old']);
-      assert.equal(mock1.stats.projectsGetAllCalls, 0, 'Still must NOT call projects.getAll() after delete');
+      assert.deepEqual(
+        listAfterDel.map((p) => p.id),
+        ['p-new', 'p-old']
+      );
+      assert.equal(
+        mock1.stats.projectsGetAllCalls,
+        0,
+        'Still must NOT call projects.getAll() after delete'
+      );
 
       // Case 2: Upgraded DB that has existing projects in `projects` store but empty `project_summaries`
       const mock2 = createMockIndexedDB({
         initialStores: {
           projects: [
             { id: 'legacy-1', name: 'Legacy 1', files: { 'x.js': '1' }, updatedAt: 500 },
-            { id: 'legacy-2', name: 'Legacy 2', files: { 'x.js': '1', 'y.js': '2' }, updatedAt: 900 }
+            {
+              id: 'legacy-2',
+              name: 'Legacy 2',
+              files: { 'x.js': '1', 'y.js': '2' },
+              updatedAt: 900
+            }
           ]
         }
       });
       globalThis.indexedDB = mock2.indexedDB;
-      const upgraded = new WorkspaceStorage({ dbName: 'test_r6_upgraded', preferredBackend: 'indexeddb' });
+      const upgraded = new WorkspaceStorage({
+        dbName: 'test_r6_upgraded',
+        preferredBackend: 'indexeddb'
+      });
 
       const legacyList = await upgraded.listProjects();
-      assert.deepEqual(legacyList.map((p) => p.id), ['legacy-2', 'legacy-1'], 'Must fall back to scanning projects store on unmigrated DB');
+      assert.deepEqual(
+        legacyList.map((p) => p.id),
+        ['legacy-2', 'legacy-1'],
+        'Must fall back to scanning projects store on unmigrated DB'
+      );
       assert.equal(mock2.stats.projectsGetAllCalls, 1, 'Fallback scan should run once');
 
       // Second call should hit backfilled project_summaries without calling projects.getAll() again
       const secondList = await upgraded.listProjects();
-      assert.deepEqual(secondList.map((p) => p.id), ['legacy-2', 'legacy-1']);
-      assert.equal(mock2.stats.projectsGetAllCalls, 1, 'Second listProjects call should use backfilled project_summaries');
+      assert.deepEqual(
+        secondList.map((p) => p.id),
+        ['legacy-2', 'legacy-1']
+      );
+      assert.equal(
+        mock2.stats.projectsGetAllCalls,
+        1,
+        'Second listProjects call should use backfilled project_summaries'
+      );
     } finally {
       globalThis.indexedDB = origIdb;
     }
@@ -490,16 +576,31 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     localStorageStore.clear();
     const origLS = globalThis.localStorage;
     globalThis.localStorage = {
-      get length() { return localStorageStore.size; },
-      key(i) { return Array.from(localStorageStore.keys())[i] ?? null; },
-      getItem(k) { return localStorageStore.has(k) ? localStorageStore.get(k) : null; },
-      setItem(k, v) { localStorageStore.set(k, String(v)); },
-      removeItem(k) { localStorageStore.delete(k); },
-      clear() { localStorageStore.clear(); }
+      get length() {
+        return localStorageStore.size;
+      },
+      key(i) {
+        return Array.from(localStorageStore.keys())[i] ?? null;
+      },
+      getItem(k) {
+        return localStorageStore.has(k) ? localStorageStore.get(k) : null;
+      },
+      setItem(k, v) {
+        localStorageStore.set(k, String(v));
+      },
+      removeItem(k) {
+        localStorageStore.delete(k);
+      },
+      clear() {
+        localStorageStore.clear();
+      }
     };
     try {
       const prefix = 'test:ls:proj:';
-      const storage = new WorkspaceStorage({ preferredBackend: 'localstorage', storagePrefix: prefix });
+      const storage = new WorkspaceStorage({
+        preferredBackend: 'localstorage',
+        storagePrefix: prefix
+      });
 
       await storage.saveProject({
         id: 'ls-1',
@@ -524,9 +625,16 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
 
       try {
         const list = await storage.listProjects();
-        assert.deepEqual(list.map((p) => p.id), ['ls-2', 'ls-1']);
+        assert.deepEqual(
+          list.map((p) => p.id),
+          ['ls-2', 'ls-1']
+        );
         assert.equal(list[0].fileCount, 2);
-        assert.equal(projectBlobReads, 0, 'listProjects in localStorage mode must not read full project blobs');
+        assert.equal(
+          projectBlobReads,
+          0,
+          'listProjects in localStorage mode must not read full project blobs'
+        );
       } finally {
         globalThis.localStorage.getItem = origGet;
       }
@@ -534,7 +642,10 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
       // Delete updates summary index
       await storage.deleteProject('ls-2');
       const afterDel = await storage.listProjects();
-      assert.deepEqual(afterDel.map((p) => p.id), ['ls-1']);
+      assert.deepEqual(
+        afterDel.map((p) => p.id),
+        ['ls-1']
+      );
 
       // Unmigrated localStorage fallback (pre-existing project key without summary index)
       localStorageStore.clear();
@@ -542,16 +653,23 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
         `${prefix}preexisting`,
         JSON.stringify({ id: 'preexisting', name: 'Pre', files: { 'z.js': '1' }, updatedAt: 42 })
       );
-      const unmigratedStorage = new WorkspaceStorage({ preferredBackend: 'localstorage', storagePrefix: prefix });
+      const unmigratedStorage = new WorkspaceStorage({
+        preferredBackend: 'localstorage',
+        storagePrefix: prefix
+      });
       const fallbackList = await unmigratedStorage.listProjects();
-      assert.deepEqual(fallbackList, [{ id: 'preexisting', name: 'Pre', updatedAt: 42, fileCount: 1 }]);
+      assert.deepEqual(fallbackList, [
+        { id: 'preexisting', name: 'Pre', updatedAt: 42, fileCount: 1 }
+      ]);
     } finally {
       globalThis.localStorage = origLS;
     }
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
-  console.log(`Persistence & Storage Performance Suite Complete: ${passed} passed, ${failures.length} failed`);
+  console.log(
+    `Persistence & Storage Performance Suite Complete: ${passed} passed, ${failures.length} failed`
+  );
   console.log('────────────────────────────────────────────────────────────────────────────\n');
 
   if (failures.length > 0) {

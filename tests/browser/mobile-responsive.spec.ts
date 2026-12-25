@@ -48,7 +48,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [375, 390]) {
-  test(`standard workspace collapses sidebar and keeps editor & Run button unobstructed at ${width}px`, async ({ page }) => {
+  test(`standard workspace collapses sidebar and keeps editor & Run button unobstructed at ${width}px`, async ({
+    page
+  }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/tests/browser/fixtures/');
     await page.evaluate((opts) => {
@@ -115,7 +117,9 @@ for (const width of [375, 390]) {
 }
 
 for (const width of [375, 390]) {
-  test(`guided lab shows Verify Step on load and opens readable Guide drawer at ${width}px`, async ({ page }) => {
+  test(`guided lab shows Verify Step on load and opens readable Guide drawer at ${width}px`, async ({
+    page
+  }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/tests/browser/fixtures/');
     await page.evaluate((opts) => {
@@ -176,7 +180,9 @@ for (const width of [375, 390]) {
   });
 }
 
-test('mobile toolbar overflow menu, status bar panel toggle, and 390px -> 1280px desktop restoration', async ({ page }) => {
+test('mobile toolbar overflow menu, status bar panel toggle, and 390px -> 1280px desktop restoration', async ({
+  page
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/tests/browser/fixtures/');
   await page.evaluate((opts) => {
@@ -206,9 +212,13 @@ test('mobile toolbar overflow menu, status bar panel toggle, and 390px -> 1280px
   await expect(runtimeStatus).toBeVisible();
   await expect(panelToggle).toBeVisible();
 
-  const wasCollapsed = await page.locator('.codelab').evaluate((el) => el.classList.contains('panel-collapsed'));
+  const wasCollapsed = await page
+    .locator('.codelab')
+    .evaluate((el) => el.classList.contains('panel-collapsed'));
   await panelToggle.click();
-  const afterToggleCollapsed = await page.locator('.codelab').evaluate((el) => el.classList.contains('panel-collapsed'));
+  const afterToggleCollapsed = await page
+    .locator('.codelab')
+    .evaluate((el) => el.classList.contains('panel-collapsed'));
   expect(afterToggleCollapsed).toBe(!wasCollapsed);
   await panelToggle.click();
   await expect(drawer).toBeVisible();

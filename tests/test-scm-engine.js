@@ -398,36 +398,27 @@ async function run() {
 
   await test('T5.3: computeMyersDiffOps handles prefix-only edits preserving suffix line numbers', async () => {
     // Prefix replacement
-    assert.deepEqual(
-      computeMyersDiffOps('old1\nold2\nsame1\nsame2\n', 'new1\nsame1\nsame2\n'),
-      [
-        { type: 'removed', line: 'old1', oldLineNumber: 1 },
-        { type: 'removed', line: 'old2', oldLineNumber: 2 },
-        { type: 'added', line: 'new1', newLineNumber: 1 },
-        { type: 'common', line: 'same1', oldLineNumber: 3, newLineNumber: 2 },
-        { type: 'common', line: 'same2', oldLineNumber: 4, newLineNumber: 3 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('old1\nold2\nsame1\nsame2\n', 'new1\nsame1\nsame2\n'), [
+      { type: 'removed', line: 'old1', oldLineNumber: 1 },
+      { type: 'removed', line: 'old2', oldLineNumber: 2 },
+      { type: 'added', line: 'new1', newLineNumber: 1 },
+      { type: 'common', line: 'same1', oldLineNumber: 3, newLineNumber: 2 },
+      { type: 'common', line: 'same2', oldLineNumber: 4, newLineNumber: 3 }
+    ]);
 
     // Pure prefix insertion
-    assert.deepEqual(
-      computeMyersDiffOps('same1\nsame2\n', 'inserted\nsame1\nsame2\n'),
-      [
-        { type: 'added', line: 'inserted', newLineNumber: 1 },
-        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 2 },
-        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 3 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('same1\nsame2\n', 'inserted\nsame1\nsame2\n'), [
+      { type: 'added', line: 'inserted', newLineNumber: 1 },
+      { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 2 },
+      { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 3 }
+    ]);
 
     // Pure prefix deletion
-    assert.deepEqual(
-      computeMyersDiffOps('removed\nsame1\nsame2\n', 'same1\nsame2\n'),
-      [
-        { type: 'removed', line: 'removed', oldLineNumber: 1 },
-        { type: 'common', line: 'same1', oldLineNumber: 2, newLineNumber: 1 },
-        { type: 'common', line: 'same2', oldLineNumber: 3, newLineNumber: 2 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('removed\nsame1\nsame2\n', 'same1\nsame2\n'), [
+      { type: 'removed', line: 'removed', oldLineNumber: 1 },
+      { type: 'common', line: 'same1', oldLineNumber: 2, newLineNumber: 1 },
+      { type: 'common', line: 'same2', oldLineNumber: 3, newLineNumber: 2 }
+    ]);
   });
 
   await test('T5.4: computeMyersDiffOps handles suffix-only edits preserving prefix line numbers', async () => {
@@ -444,62 +435,47 @@ async function run() {
     );
 
     // Pure suffix insertion
-    assert.deepEqual(
-      computeMyersDiffOps('same1\nsame2\n', 'same1\nsame2\nappended\n'),
-      [
-        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
-        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
-        { type: 'added', line: 'appended', newLineNumber: 3 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('same1\nsame2\n', 'same1\nsame2\nappended\n'), [
+      { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
+      { type: 'added', line: 'appended', newLineNumber: 3 }
+    ]);
 
     // Pure suffix deletion
-    assert.deepEqual(
-      computeMyersDiffOps('same1\nsame2\ntrailing\n', 'same1\nsame2\n'),
-      [
-        { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
-        { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
-        { type: 'removed', line: 'trailing', oldLineNumber: 3 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('same1\nsame2\ntrailing\n', 'same1\nsame2\n'), [
+      { type: 'common', line: 'same1', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'common', line: 'same2', oldLineNumber: 2, newLineNumber: 2 },
+      { type: 'removed', line: 'trailing', oldLineNumber: 3 }
+    ]);
   });
 
   await test('T5.5: computeMyersDiffOps handles middle-only edits (insert, delete, replace)', async () => {
     // Pure middle insertion
-    assert.deepEqual(
-      computeMyersDiffOps('a\nd\n', 'a\nb\nc\nd\n'),
-      [
-        { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
-        { type: 'added', line: 'b', newLineNumber: 2 },
-        { type: 'added', line: 'c', newLineNumber: 3 },
-        { type: 'common', line: 'd', oldLineNumber: 2, newLineNumber: 4 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('a\nd\n', 'a\nb\nc\nd\n'), [
+      { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'added', line: 'b', newLineNumber: 2 },
+      { type: 'added', line: 'c', newLineNumber: 3 },
+      { type: 'common', line: 'd', oldLineNumber: 2, newLineNumber: 4 }
+    ]);
 
     // Pure middle deletion
-    assert.deepEqual(
-      computeMyersDiffOps('a\nb\nc\nd\n', 'a\nd\n'),
-      [
-        { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
-        { type: 'removed', line: 'b', oldLineNumber: 2 },
-        { type: 'removed', line: 'c', oldLineNumber: 3 },
-        { type: 'common', line: 'd', oldLineNumber: 4, newLineNumber: 2 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('a\nb\nc\nd\n', 'a\nd\n'), [
+      { type: 'common', line: 'a', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'removed', line: 'b', oldLineNumber: 2 },
+      { type: 'removed', line: 'c', oldLineNumber: 3 },
+      { type: 'common', line: 'd', oldLineNumber: 4, newLineNumber: 2 }
+    ]);
 
     // Middle replacement with internal common line
-    assert.deepEqual(
-      computeMyersDiffOps('h1\na\nmid\nb\nf1\n', 'h1\nA\nmid\nB\nf1\n'),
-      [
-        { type: 'common', line: 'h1', oldLineNumber: 1, newLineNumber: 1 },
-        { type: 'removed', line: 'a', oldLineNumber: 2 },
-        { type: 'added', line: 'A', newLineNumber: 2 },
-        { type: 'common', line: 'mid', oldLineNumber: 3, newLineNumber: 3 },
-        { type: 'removed', line: 'b', oldLineNumber: 4 },
-        { type: 'added', line: 'B', newLineNumber: 4 },
-        { type: 'common', line: 'f1', oldLineNumber: 5, newLineNumber: 5 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('h1\na\nmid\nb\nf1\n', 'h1\nA\nmid\nB\nf1\n'), [
+      { type: 'common', line: 'h1', oldLineNumber: 1, newLineNumber: 1 },
+      { type: 'removed', line: 'a', oldLineNumber: 2 },
+      { type: 'added', line: 'A', newLineNumber: 2 },
+      { type: 'common', line: 'mid', oldLineNumber: 3, newLineNumber: 3 },
+      { type: 'removed', line: 'b', oldLineNumber: 4 },
+      { type: 'added', line: 'B', newLineNumber: 4 },
+      { type: 'common', line: 'f1', oldLineNumber: 5, newLineNumber: 5 }
+    ]);
   });
 
   await test('T5.6: computeMyersDiffOps handles CRLF endings and trailing newlines', async () => {
@@ -527,16 +503,13 @@ async function run() {
   });
 
   await test('T5.7: computeMyersDiffOps handles full rewrites with no shared prefix or suffix', async () => {
-    assert.deepEqual(
-      computeMyersDiffOps('oldA\noldB\n', 'newX\nnewY\nnewZ\n'),
-      [
-        { type: 'removed', line: 'oldA', oldLineNumber: 1 },
-        { type: 'removed', line: 'oldB', oldLineNumber: 2 },
-        { type: 'added', line: 'newX', newLineNumber: 1 },
-        { type: 'added', line: 'newY', newLineNumber: 2 },
-        { type: 'added', line: 'newZ', newLineNumber: 3 }
-      ]
-    );
+    assert.deepEqual(computeMyersDiffOps('oldA\noldB\n', 'newX\nnewY\nnewZ\n'), [
+      { type: 'removed', line: 'oldA', oldLineNumber: 1 },
+      { type: 'removed', line: 'oldB', oldLineNumber: 2 },
+      { type: 'added', line: 'newX', newLineNumber: 1 },
+      { type: 'added', line: 'newY', newLineNumber: 2 },
+      { type: 'added', line: 'newZ', newLineNumber: 3 }
+    ]);
   });
 
   await test('T5.8: computeUnifiedHunkDiff and computeGitGutterChanges preserve exact output', async () => {
@@ -560,16 +533,25 @@ async function run() {
     const buildFile = (count, mutateEvery, tag) => {
       const lines = new Array(count);
       for (let i = 0; i < count; i++) {
-        lines[i] = mutateEvery > 0 && i % mutateEvery === 0
-          ? `line_${i}_${tag}`
-          : `line_${i}_shared_content_payload`;
+        lines[i] =
+          mutateEvery > 0 && i % mutateEvery === 0
+            ? `line_${i}_${tag}`
+            : `line_${i}_shared_content_payload`;
       }
       return lines.join('\n') + '\n';
     };
 
     const verifyReconstruct = (oldText, newText, ops) => {
-      const reconOld = ops.filter((op) => op.type !== 'added').map((op) => op.line).join('\n') + '\n';
-      const reconNew = ops.filter((op) => op.type !== 'removed').map((op) => op.line).join('\n') + '\n';
+      const reconOld =
+        ops
+          .filter((op) => op.type !== 'added')
+          .map((op) => op.line)
+          .join('\n') + '\n';
+      const reconNew =
+        ops
+          .filter((op) => op.type !== 'removed')
+          .map((op) => op.line)
+          .join('\n') + '\n';
       assert.equal(reconOld, oldText);
       assert.equal(reconNew, newText);
     };
@@ -581,7 +563,10 @@ async function run() {
     const t0 = performance.now();
     const ops2k = computeMyersDiffOps(old2k, new2k);
     const ms2k = performance.now() - t0;
-    const heapDelta2kMb = Math.max(0, (process.memoryUsage().heapUsed - heapBefore2k) / (1024 * 1024));
+    const heapDelta2kMb = Math.max(
+      0,
+      (process.memoryUsage().heapUsed - heapBefore2k) / (1024 * 1024)
+    );
     verifyReconstruct(old2k, new2k, ops2k);
 
     // Scenario 2: 3,000-line file with 50% edit (baseline ebf3d46: 183.89 ms diff, 211.13 ms gutter)
@@ -612,17 +597,27 @@ async function run() {
     console.log(
       `    [bench] 3k/50%: diff=${ms3k.toFixed(2)} ms, gutter=${msGutter3k.toFixed(2)} ms [ebf3d46 baseline: 183.89 ms / 211.13 ms]`
     );
-    console.log(
-      `    [bench] 2k/1-line edit: ${msSingle.toFixed(2)} ms`
-    );
+    console.log(`    [bench] 2k/1-line edit: ${msSingle.toFixed(2)} ms`);
 
-    assert.ok(msSingle < 100, `Expected 2k 1-line edit to be fast (<100ms), got ${msSingle.toFixed(2)}ms`);
-    assert.ok(ms2k < 1000, `Expected 2k/25% diff to stay well under 1000ms, got ${ms2k.toFixed(2)}ms`);
-    assert.ok(ms3k < 2000, `Expected 3k/50% diff to stay well under 2000ms, got ${ms3k.toFixed(2)}ms`);
+    assert.ok(
+      msSingle < 100,
+      `Expected 2k 1-line edit to be fast (<100ms), got ${msSingle.toFixed(2)}ms`
+    );
+    assert.ok(
+      ms2k < 1000,
+      `Expected 2k/25% diff to stay well under 1000ms, got ${ms2k.toFixed(2)}ms`
+    );
+    assert.ok(
+      ms3k < 2000,
+      `Expected 3k/50% diff to stay well under 2000ms, got ${ms3k.toFixed(2)}ms`
+    );
   });
 
   await test('T4.2: checkoutBranch syncs options.workspaceFiles and preserves dirty edits', async () => {
-    assert.ok(scmMod && typeof scmMod.checkoutBranch === 'function', 'scmMod.checkoutBranch must exist');
+    assert.ok(
+      scmMod && typeof scmMod.checkoutBranch === 'function',
+      'scmMod.checkoutBranch must exist'
+    );
     const workspaceFiles = {
       'index.js': 'console.log("main");',
       'shared.js': 'export const v = 1;'
@@ -657,9 +652,21 @@ async function run() {
     const backRes = scmMod.checkoutBranch(gitState, 'main', { workspaceFiles });
     assert.equal(backRes.ok, true);
     assert.equal(gitState.branch, 'main');
-    assert.equal(workspaceFiles['index.js'], 'console.log("main");', 'Clean tracked file should sync to main');
-    assert.equal(Object.prototype.hasOwnProperty.call(workspaceFiles, 'feature.js'), false, 'Feature-only file should be removed on main');
-    assert.equal(workspaceFiles['shared.js'], 'export const v = 999;', 'Dirty working-tree edit must carry over');
+    assert.equal(
+      workspaceFiles['index.js'],
+      'console.log("main");',
+      'Clean tracked file should sync to main'
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(workspaceFiles, 'feature.js'),
+      false,
+      'Feature-only file should be removed on main'
+    );
+    assert.equal(
+      workspaceFiles['shared.js'],
+      'export const v = 999;',
+      'Dirty working-tree edit must carry over'
+    );
 
     // Clean shared.js and switch back to feature
     workspaceFiles['shared.js'] = 'export const v = 1;';
@@ -668,11 +675,18 @@ async function run() {
     assert.equal(workspaceFiles['index.js'], 'console.log("feature");');
     assert.equal(workspaceFiles['feature.js'], 'export const feat = true;');
     const st = computeGitStatus(workspaceFiles, '/workspace', gitState);
-    assert.equal(st.isClean, true, 'Working tree should remain clean after switching back to feature');
+    assert.equal(
+      st.isClean,
+      true,
+      'Working tree should remain clean after switching back to feature'
+    );
   });
 
   await test('T4.3: checkoutBranch falls back to legacy tip.headSnapshot without wiping HEAD', async () => {
-    assert.ok(scmMod && typeof scmMod.checkoutBranch === 'function', 'scmMod.checkoutBranch must exist');
+    assert.ok(
+      scmMod && typeof scmMod.checkoutBranch === 'function',
+      'scmMod.checkoutBranch must exist'
+    );
     const workspaceFiles = { 'app.js': 'const branch = "main";' };
     const gitState = createReferenceGitState(workspaceFiles);
     gitState.branches = new Set(['main', 'legacy']);
@@ -695,9 +709,16 @@ async function run() {
     assert.equal(gitState.branch, 'legacy');
     assert.equal(workspaceFiles['app.js'], 'const branch = "legacy";');
     assert.equal(workspaceFiles['legacy.txt'], 'ok');
-    assert.deepEqual(gitState.headFiles, { 'app.js': 'const branch = "legacy";', 'legacy.txt': 'ok' });
+    assert.deepEqual(gitState.headFiles, {
+      'app.js': 'const branch = "legacy";',
+      'legacy.txt': 'ok'
+    });
     const st = computeGitStatus(workspaceFiles, '/workspace', gitState);
-    assert.equal(st.isClean, true, 'Legacy headSnapshot fallback must not wipe HEAD or mark files untracked');
+    assert.equal(
+      st.isClean,
+      true,
+      'Legacy headSnapshot fallback must not wipe HEAD or mark files untracked'
+    );
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');

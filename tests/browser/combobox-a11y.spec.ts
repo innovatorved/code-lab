@@ -115,7 +115,9 @@ test.describe('ARIA 1.2 Combobox Accessibility (Command Palette & SQL Editor)', 
 
     // Trigger alias completion popup (`SELECT o.`)
     await page.evaluate(() => {
-      (window as any).__sqlEditor.setValue('SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;');
+      (window as any).__sqlEditor.setValue(
+        'SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;'
+      );
     });
     await textarea.focus();
     await page.evaluate(() => {

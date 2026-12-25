@@ -125,8 +125,14 @@ async function main() {
     assert.deepStrictEqual(vfs.readdirSync('/workspace'), ['A.txt', 'a.txt', 'b.txt', 'nested']);
     assert.deepStrictEqual(vfs.readdirSync('/tmp'), ['seed.log']);
 
-    assert.throws(() => vfs.readdirSync('/workspace/a.txt'), (err) => err && err.code === 'ENOTDIR');
-    assert.throws(() => vfs.readdirSync('/workspace/missing'), (err) => err && err.code === 'ENOENT');
+    assert.throws(
+      () => vfs.readdirSync('/workspace/a.txt'),
+      (err) => err && err.code === 'ENOTDIR'
+    );
+    assert.throws(
+      () => vfs.readdirSync('/workspace/missing'),
+      (err) => err && err.code === 'ENOENT'
+    );
   });
 
   await runTest('1.2 Every mutation method stays synchronized with full-scan oracle', () => {
@@ -225,158 +231,185 @@ async function main() {
     assertRuntimeMatchesOracle(vfs, 'rmSync-recursive');
   });
 
-  await runTest('1.3 Protected directories survive recursive rmSync and renameSync in createVirtualFs', () => {
-    const vfs = runtime.createVirtualFs({
-      'a/b/c.txt': 'hi',
-      '/tmp/t1/t2.txt': 'tmp'
-    });
+  await runTest(
+    '1.3 Protected directories survive recursive rmSync and renameSync in createVirtualFs',
+    () => {
+      const vfs = runtime.createVirtualFs({
+        'a/b/c.txt': 'hi',
+        '/tmp/t1/t2.txt': 'tmp'
+      });
 
-    vfs.rmSync('/workspace', { recursive: true });
-    assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
-    assert.ok(vfs.readdirSync('/').includes('workspace'));
-    assertRuntimeMatchesOracle(vfs, 'rmSync-/workspace');
+      vfs.rmSync('/workspace', { recursive: true });
+      assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
+      assert.ok(vfs.readdirSync('/').includes('workspace'));
+      assertRuntimeMatchesOracle(vfs, 'rmSync-/workspace');
 
-    vfs.renameSync('/tmp', '/tmp-moved');
-    assert.ok(vfs.readdirSync('/').includes('tmp'));
-    assert.ok(vfs.readdirSync('/').includes('tmp-moved'));
-    assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
-    assert.deepStrictEqual(vfs.readdirSync('/tmp-moved'), ['t1']);
-    assertRuntimeMatchesOracle(vfs, 'renameSync-/tmp');
+      vfs.renameSync('/tmp', '/tmp-moved');
+      assert.ok(vfs.readdirSync('/').includes('tmp'));
+      assert.ok(vfs.readdirSync('/').includes('tmp-moved'));
+      assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
+      assert.deepStrictEqual(vfs.readdirSync('/tmp-moved'), ['t1']);
+      assertRuntimeMatchesOracle(vfs, 'renameSync-/tmp');
 
-    vfs.rmSync('/', { recursive: true });
-    assert.deepStrictEqual(vfs.readdirSync('/'), ['tmp', 'workspace']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
-    assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
-    assertRuntimeMatchesOracle(vfs, 'rmSync-/');
-  });
+      vfs.rmSync('/', { recursive: true });
+      assert.deepStrictEqual(vfs.readdirSync('/'), ['tmp', 'workspace']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
+      assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
+      assertRuntimeMatchesOracle(vfs, 'rmSync-/');
+    }
+  );
 
   // ── 2. createFallbackVfs (src/shell.ts) ──────────────────────────────────
   console.log('\n--- Suite 2: createFallbackVfs (src/shell.ts) ---');
 
-  await runTest('2.1 Every fallback VFS mutation method updates readdirSync and rmdirSync accurately', () => {
-    const sh = shellModule.createPosixShell();
-    const vfs = sh.vfs;
+  await runTest(
+    '2.1 Every fallback VFS mutation method updates readdirSync and rmdirSync accurately',
+    () => {
+      const sh = shellModule.createPosixShell();
+      const vfs = sh.vfs;
 
-    assert.deepStrictEqual(vfs.readdirSync('/'), ['etc', 'home', 'tmp', 'workspace']);
-    assert.deepStrictEqual(vfs.readdirSync('/home'), ['codelab', 'user']);
+      assert.deepStrictEqual(vfs.readdirSync('/'), ['etc', 'home', 'tmp', 'workspace']);
+      assert.deepStrictEqual(vfs.readdirSync('/home'), ['codelab', 'user']);
 
-    // writeFileSync (including auto-created parent dirs) & sort order
-    vfs.writeFileSync('/workspace/b.txt', 'b');
-    vfs.writeFileSync('/workspace/A.txt', 'A');
-    vfs.writeFileSync('/workspace/a.txt', 'a');
-    vfs.writeFileSync('/workspace/auto/deep/file.txt', 'deep');
-    assert.deepStrictEqual(vfs.readdirSync('/workspace'), ['A.txt', 'a.txt', 'auto', 'b.txt']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/auto'), ['deep']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/auto/deep'), ['file.txt']);
+      // writeFileSync (including auto-created parent dirs) & sort order
+      vfs.writeFileSync('/workspace/b.txt', 'b');
+      vfs.writeFileSync('/workspace/A.txt', 'A');
+      vfs.writeFileSync('/workspace/a.txt', 'a');
+      vfs.writeFileSync('/workspace/auto/deep/file.txt', 'deep');
+      assert.deepStrictEqual(vfs.readdirSync('/workspace'), ['A.txt', 'a.txt', 'auto', 'b.txt']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/auto'), ['deep']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/auto/deep'), ['file.txt']);
 
-    // ENOTDIR on file and missing path
-    assert.throws(() => vfs.readdirSync('/workspace/a.txt'), (err) => err && err.code === 'ENOTDIR');
-    assert.throws(() => vfs.readdirSync('/workspace/does-not-exist'), (err) => err && err.code === 'ENOTDIR');
+      // ENOTDIR on file and missing path
+      assert.throws(
+        () => vfs.readdirSync('/workspace/a.txt'),
+        (err) => err && err.code === 'ENOTDIR'
+      );
+      assert.throws(
+        () => vfs.readdirSync('/workspace/does-not-exist'),
+        (err) => err && err.code === 'ENOTDIR'
+      );
 
-    // appendFileSync
-    vfs.appendFileSync('/workspace/log.txt', 'one\n');
-    vfs.appendFileSync('/workspace/log.txt', 'two\n');
-    assert.ok(vfs.readdirSync('/workspace').includes('log.txt'));
+      // appendFileSync
+      vfs.appendFileSync('/workspace/log.txt', 'one\n');
+      vfs.appendFileSync('/workspace/log.txt', 'two\n');
+      assert.ok(vfs.readdirSync('/workspace').includes('log.txt'));
 
-    // symlinkSync
-    vfs.symlinkSync('/workspace/a.txt', '/workspace/link-a.txt');
-    assert.ok(vfs.readdirSync('/workspace').includes('link-a.txt'));
+      // symlinkSync
+      vfs.symlinkSync('/workspace/a.txt', '/workspace/link-a.txt');
+      assert.ok(vfs.readdirSync('/workspace').includes('link-a.txt'));
 
-    // copyFileSync
-    vfs.copyFileSync('/workspace/a.txt', '/workspace/copy-a.txt');
-    assert.ok(vfs.readdirSync('/workspace').includes('copy-a.txt'));
+      // copyFileSync
+      vfs.copyFileSync('/workspace/a.txt', '/workspace/copy-a.txt');
+      assert.ok(vfs.readdirSync('/workspace').includes('copy-a.txt'));
 
-    // mkdirSync (non-recursive & recursive)
-    vfs.mkdirSync('/workspace/m1');
-    vfs.mkdirSync('/workspace/m2/x/y', { recursive: true });
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/m2'), ['x']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/m2/x'), ['y']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/m2/x/y'), []);
+      // mkdirSync (non-recursive & recursive)
+      vfs.mkdirSync('/workspace/m1');
+      vfs.mkdirSync('/workspace/m2/x/y', { recursive: true });
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/m2'), ['x']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/m2/x'), ['y']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/m2/x/y'), []);
 
-    // rmdirSync (ENOTEMPTY on non-empty dir with subdir or file, succeeds on empty)
-    assert.throws(() => vfs.rmdirSync('/workspace/m2'), (err) => err && err.code === 'ENOTEMPTY');
-    assert.throws(() => vfs.rmdirSync('/workspace/auto/deep'), (err) => err && err.code === 'ENOTEMPTY');
-    vfs.rmdirSync('/workspace/m1');
-    assert.ok(!vfs.readdirSync('/workspace').includes('m1'));
+      // rmdirSync (ENOTEMPTY on non-empty dir with subdir or file, succeeds on empty)
+      assert.throws(
+        () => vfs.rmdirSync('/workspace/m2'),
+        (err) => err && err.code === 'ENOTEMPTY'
+      );
+      assert.throws(
+        () => vfs.rmdirSync('/workspace/auto/deep'),
+        (err) => err && err.code === 'ENOTEMPTY'
+      );
+      vfs.rmdirSync('/workspace/m1');
+      assert.ok(!vfs.readdirSync('/workspace').includes('m1'));
 
-    // unlinkSync
-    vfs.unlinkSync('/workspace/link-a.txt');
-    assert.ok(!vfs.readdirSync('/workspace').includes('link-a.txt'));
+      // unlinkSync
+      vfs.unlinkSync('/workspace/link-a.txt');
+      assert.ok(!vfs.readdirSync('/workspace').includes('link-a.txt'));
 
-    // renameSync (file, file-to-self, nested directory)
-    vfs.renameSync('/workspace/copy-a.txt', '/workspace/copy-a.txt');
-    assert.ok(vfs.readdirSync('/workspace').includes('copy-a.txt'));
-    vfs.renameSync('/workspace/copy-a.txt', '/workspace/auto/moved-a.txt');
-    assert.ok(!vfs.readdirSync('/workspace').includes('copy-a.txt'));
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/auto'), ['deep', 'moved-a.txt']);
+      // renameSync (file, file-to-self, nested directory)
+      vfs.renameSync('/workspace/copy-a.txt', '/workspace/copy-a.txt');
+      assert.ok(vfs.readdirSync('/workspace').includes('copy-a.txt'));
+      vfs.renameSync('/workspace/copy-a.txt', '/workspace/auto/moved-a.txt');
+      assert.ok(!vfs.readdirSync('/workspace').includes('copy-a.txt'));
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/auto'), ['deep', 'moved-a.txt']);
 
-    vfs.renameSync('/workspace/auto', '/workspace/auto-moved');
-    assert.ok(!vfs.readdirSync('/workspace').includes('auto'));
-    assert.ok(vfs.readdirSync('/workspace').includes('auto-moved'));
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/auto-moved'), ['deep', 'moved-a.txt']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace/auto-moved/deep'), ['file.txt']);
+      vfs.renameSync('/workspace/auto', '/workspace/auto-moved');
+      assert.ok(!vfs.readdirSync('/workspace').includes('auto'));
+      assert.ok(vfs.readdirSync('/workspace').includes('auto-moved'));
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/auto-moved'), ['deep', 'moved-a.txt']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace/auto-moved/deep'), ['file.txt']);
 
-    // rmSync (file, non-recursive dir throws EISDIR, recursive dir)
-    vfs.rmSync('/workspace/log.txt');
-    assert.ok(!vfs.readdirSync('/workspace').includes('log.txt'));
-    assert.throws(() => vfs.rmSync('/workspace/auto-moved'), (err) => err && err.code === 'EISDIR');
-    vfs.rmSync('/workspace/auto-moved', { recursive: true });
-    assert.ok(!vfs.readdirSync('/workspace').includes('auto-moved'));
-  });
+      // rmSync (file, non-recursive dir throws EISDIR, recursive dir)
+      vfs.rmSync('/workspace/log.txt');
+      assert.ok(!vfs.readdirSync('/workspace').includes('log.txt'));
+      assert.throws(
+        () => vfs.rmSync('/workspace/auto-moved'),
+        (err) => err && err.code === 'EISDIR'
+      );
+      vfs.rmSync('/workspace/auto-moved', { recursive: true });
+      assert.ok(!vfs.readdirSync('/workspace').includes('auto-moved'));
+    }
+  );
 
-  await runTest('2.2 Protected directories survive rmSync, rmdirSync, and renameSync in createFallbackVfs', () => {
-    const sh = shellModule.createPosixShell();
-    const vfs = sh.vfs;
+  await runTest(
+    '2.2 Protected directories survive rmSync, rmdirSync, and renameSync in createFallbackVfs',
+    () => {
+      const sh = shellModule.createPosixShell();
+      const vfs = sh.vfs;
 
-    vfs.writeFileSync('/workspace/sub/a.txt', 'a');
-    vfs.writeFileSync('/tmp/sub/b.txt', 'b');
+      vfs.writeFileSync('/workspace/sub/a.txt', 'a');
+      vfs.writeFileSync('/tmp/sub/b.txt', 'b');
 
-    vfs.rmSync('/workspace', { recursive: true });
-    assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
-    assert.ok(vfs.readdirSync('/').includes('workspace'));
+      vfs.rmSync('/workspace', { recursive: true });
+      assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
+      assert.ok(vfs.readdirSync('/').includes('workspace'));
 
-    vfs.rmdirSync('/workspace');
-    assert.ok(vfs.readdirSync('/').includes('workspace'));
+      vfs.rmdirSync('/workspace');
+      assert.ok(vfs.readdirSync('/').includes('workspace'));
 
-    vfs.renameSync('/tmp', '/tmp-renamed');
-    assert.ok(vfs.readdirSync('/').includes('tmp'));
-    assert.ok(vfs.readdirSync('/').includes('tmp-renamed'));
-    assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
-    assert.deepStrictEqual(vfs.readdirSync('/tmp-renamed'), ['sub']);
+      vfs.renameSync('/tmp', '/tmp-renamed');
+      assert.ok(vfs.readdirSync('/').includes('tmp'));
+      assert.ok(vfs.readdirSync('/').includes('tmp-renamed'));
+      assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
+      assert.deepStrictEqual(vfs.readdirSync('/tmp-renamed'), ['sub']);
 
-    vfs.rmSync('/', { recursive: true });
-    assert.deepStrictEqual(vfs.readdirSync('/'), ['tmp', 'workspace']);
-    assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
-    assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
-  });
+      vfs.rmSync('/', { recursive: true });
+      assert.deepStrictEqual(vfs.readdirSync('/'), ['tmp', 'workspace']);
+      assert.deepStrictEqual(vfs.readdirSync('/workspace'), []);
+      assert.deepStrictEqual(vfs.readdirSync('/tmp'), []);
+    }
+  );
 
   // ── 3. Scaling / Non-Quadratic Regression Guard ──────────────────────────
   console.log('\n--- Suite 3: Scaling Regression Guard ---');
 
-  await runTest('3.1 createVirtualFs recursive walk over 400 dirs / 2,000 files avoids quadratic blowup', () => {
-    const files = {};
-    for (let d = 0; d < 400; d++) {
-      const dirName = `pkg_${Math.floor(d / 10)}/dir_${d}`;
-      for (let f = 0; f < 5; f++) {
-        files[`${dirName}/file_${f}.ts`] = `export const v = ${d * 5 + f};`;
+  await runTest(
+    '3.1 createVirtualFs recursive walk over 400 dirs / 2,000 files avoids quadratic blowup',
+    () => {
+      const files = {};
+      for (let d = 0; d < 400; d++) {
+        const dirName = `pkg_${Math.floor(d / 10)}/dir_${d}`;
+        for (let f = 0; f < 5; f++) {
+          files[`${dirName}/file_${f}.ts`] = `export const v = ${d * 5 + f};`;
+        }
       }
-    }
-    const vfs = runtime.createVirtualFs(files);
-    // Warmup
-    const warmCount = walkRuntime(vfs, '/workspace');
-    assert.strictEqual(warmCount, 40 + 400 + 2000);
+      const vfs = runtime.createVirtualFs(files);
+      // Warmup
+      const warmCount = walkRuntime(vfs, '/workspace');
+      assert.strictEqual(warmCount, 40 + 400 + 2000);
 
-    const t0 = performance.now();
-    const count = walkRuntime(vfs, '/workspace');
-    const elapsedMs = performance.now() - t0;
-    assert.strictEqual(count, 2440);
-    // Baseline quadratic scan was ~75-85ms; indexed walk should be a few milliseconds (< 40ms generous CI budget)
-    assert.ok(
-      elapsedMs < 40,
-      `Expected indexed recursive walk over 2,000 files to be < 40ms, took ${elapsedMs.toFixed(2)}ms`
-    );
-    console.log(`    (runtime 400 dirs / 2,000 files walk: ${elapsedMs.toFixed(2)}ms)`);
-  });
+      const t0 = performance.now();
+      const count = walkRuntime(vfs, '/workspace');
+      const elapsedMs = performance.now() - t0;
+      assert.strictEqual(count, 2440);
+      // Baseline quadratic scan was ~75-85ms; indexed walk should be a few milliseconds (< 40ms generous CI budget)
+      assert.ok(
+        elapsedMs < 40,
+        `Expected indexed recursive walk over 2,000 files to be < 40ms, took ${elapsedMs.toFixed(2)}ms`
+      );
+      console.log(`    (runtime 400 dirs / 2,000 files walk: ${elapsedMs.toFixed(2)}ms)`);
+    }
+  );
 
   await runTest('3.2 PosixShell find . over 3,000 files avoids quadratic blowup', async () => {
     const sh = shellModule.createPosixShell();

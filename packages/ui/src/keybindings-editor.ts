@@ -142,7 +142,8 @@ export function parseKeybindingsJsonc(raw: string): ParsedKeybindingsFile {
     return {
       rules: [],
       hasSyntaxError: true,
-      errorMessage: 'Expected .codelab/keybindings.json to contain a JSON array of keybinding rules.',
+      errorMessage:
+        'Expected .codelab/keybindings.json to contain a JSON array of keybinding rules.',
       headerComment
     };
   }
@@ -316,7 +317,10 @@ export function buildKeybindingRows(
   return rows;
 }
 
-export function filterKeybindingRows(rows: readonly KeybindingRow[], rawQuery: string): KeybindingRow[] {
+export function filterKeybindingRows(
+  rows: readonly KeybindingRow[],
+  rawQuery: string
+): KeybindingRow[] {
   const trimmed = (rawQuery || '').trim();
   if (!trimmed) return [...rows];
 
@@ -399,8 +403,7 @@ export function applyKeybindingRebind(
   ) {
     const alreadyUnbound = next.some(
       (r) =>
-        r.command === `-${target.commandId}` &&
-        normalizeKeyChord(r.key) === target.normalizedKey
+        r.command === `-${target.commandId}` && normalizeKeyChord(r.key) === target.normalizedKey
     );
     if (!alreadyUnbound) {
       next.push({
@@ -452,9 +455,7 @@ export function applyKeybindingUnbind(
 
   const next = existingUserRules.map((r) => ({ ...r }));
   const alreadyUnbound = next.some(
-    (r) =>
-      r.command === `-${target.commandId}` &&
-      normalizeKeyChord(r.key) === target.normalizedKey
+    (r) => r.command === `-${target.commandId}` && normalizeKeyChord(r.key) === target.normalizedKey
   );
   if (!alreadyUnbound) {
     next.push({
@@ -470,9 +471,7 @@ export function applyKeybindingReset(
   existingUserRules: readonly KeybindingRule[],
   commandId: string
 ): KeybindingRule[] {
-  return existingUserRules.filter(
-    (r) => r.command !== commandId && r.command !== `-${commandId}`
-  );
+  return existingUserRules.filter((r) => r.command !== commandId && r.command !== `-${commandId}`);
 }
 
 function getFocusableElements(rootEl: HTMLElement): HTMLElement[] {
@@ -566,8 +565,8 @@ export class KeybindingsEditorController implements IDisposable {
   private renderShell(): void {
     if (!this.host) return;
     this.host.innerHTML = `
-      <div class="codelab-modal-backdrop">
-        <div class="codelab-modal cl-kb-modal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts" data-cl-kb-dialog="true">
+      <dialog class="codelab-dialog" closedby="any" aria-modal="true" aria-label="Keyboard Shortcuts">
+        <div class="codelab-modal cl-kb-modal" data-cl-kb-dialog="true">
           <div class="codelab-modal__header cl-kb-header">
             <div class="cl-kb-header__title-group">
               <span class="cl-kb-header__title">Keyboard Shortcuts</span>
@@ -575,7 +574,7 @@ export class KeybindingsEditorController implements IDisposable {
             </div>
             <div class="cl-kb-header__actions">
               <button type="button" class="codelab-btn cl-kb-json-btn" data-cl-kb-action="open-json" title="Open Keyboard Shortcuts (JSON) (.codelab/keybindings.json)">Open Keyboard Shortcuts (JSON)</button>
-              <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+              <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
           </div>
           <div class="cl-kb-toolbar">
@@ -614,7 +613,7 @@ export class KeybindingsEditorController implements IDisposable {
           </div>
           <div class="cl-kb-recorder-slot" data-cl-kb-role="recorder-slot"></div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 
@@ -737,7 +736,9 @@ export class KeybindingsEditorController implements IDisposable {
         const filterVal = filterBtn.getAttribute('data-cl-kb-filter') || '';
         const cleaned = this.searchQuery.replace(/@source:\S+/gi, '').trim();
         this.searchQuery = filterVal ? (cleaned ? `${filterVal} ${cleaned}` : filterVal) : cleaned;
-        const searchInput = this.host?.querySelector<HTMLInputElement>('[data-cl-kb-role="search"]');
+        const searchInput = this.host?.querySelector<HTMLInputElement>(
+          '[data-cl-kb-role="search"]'
+        );
         if (searchInput) {
           searchInput.value = this.searchQuery;
           searchInput.focus();
@@ -810,7 +811,8 @@ export class KeybindingsEditorController implements IDisposable {
         if (!dialog) return;
         const focusables = getFocusableElements(dialog);
         if (focusables.length === 0) return;
-        const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+        const active =
+          typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
         const idx = active ? focusables.indexOf(active) : -1;
         if (e.shiftKey) {
           if (idx <= 0) {
@@ -961,7 +963,9 @@ export class KeybindingsEditorController implements IDisposable {
             const active = document.activeElement as HTMLElement | null;
             const idx = active ? focusables.indexOf(active) : -1;
             const nextIdx = e.shiftKey
-              ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+              ? idx <= 0
+                ? focusables.length - 1
+                : idx - 1
               : (idx + 1) % focusables.length;
             focusables[nextIdx].focus();
           }

@@ -37,9 +37,7 @@ export function findReverseSearchMatch(
 ): number {
   if (!query || !history.length) return -1;
   const from =
-    typeof startIdx === 'number'
-      ? Math.min(startIdx, history.length - 1)
-      : history.length - 1;
+    typeof startIdx === 'number' ? Math.min(startIdx, history.length - 1) : history.length - 1;
   for (let i = from; i >= 0; i--) {
     if (history[i] && history[i].includes(query)) {
       return i;

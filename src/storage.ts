@@ -412,11 +412,15 @@ function normalizeProjectSummary(raw: unknown): ProjectSummary | null {
 function normalizeIsolatedProject(project: StoredProject): StoredProject {
   const files = project.files && typeof project.files === 'object' ? project.files : {};
   const binaryFiles =
-    project.binaryFiles && typeof project.binaryFiles === 'object' && Object.keys(project.binaryFiles).length > 0
+    project.binaryFiles &&
+    typeof project.binaryFiles === 'object' &&
+    Object.keys(project.binaryFiles).length > 0
       ? project.binaryFiles
       : undefined;
   const gitFiles =
-    project.gitFiles && typeof project.gitFiles === 'object' && Object.keys(project.gitFiles).length > 0
+    project.gitFiles &&
+    typeof project.gitFiles === 'object' &&
+    Object.keys(project.gitFiles).length > 0
       ? project.gitFiles
       : undefined;
   const gitMeta = isPlainRecord(project.gitMeta) ? project.gitMeta : undefined;
@@ -645,7 +649,10 @@ export class WorkspaceStorage {
 
   private writeLocalStorageSummaryIndex(map: Map<string, ProjectSummary>): void {
     try {
-      globalThis.localStorage.setItem(this.summaryIndexKey, JSON.stringify(Array.from(map.values())));
+      globalThis.localStorage.setItem(
+        this.summaryIndexKey,
+        JSON.stringify(Array.from(map.values()))
+      );
     } catch (err) {
       const _ignored = err;
       void _ignored;
@@ -703,7 +710,10 @@ export class WorkspaceStorage {
     }
   }
 
-  public async saveProject(project: StoredProject, options?: SaveProjectOptions): Promise<SaveProjectResult> {
+  public async saveProject(
+    project: StoredProject,
+    options?: SaveProjectOptions
+  ): Promise<SaveProjectResult> {
     if (!project || typeof project.id !== 'string' || !project.id.trim()) {
       return { ok: false, backend: this.backendType, reason: 'Invalid project id' };
     }
@@ -760,10 +770,11 @@ export class WorkspaceStorage {
               const store = tx.objectStore(this.storeName);
               const req = store.put(normalized);
               req.onsuccess = () => resolve({ ok: true });
-              req.onerror = () => resolve({
-                ok: false,
-                reason: formatStorageError(req.error, 'IndexedDB write failed')
-              });
+              req.onerror = () =>
+                resolve({
+                  ok: false,
+                  reason: formatStorageError(req.error, 'IndexedDB write failed')
+                });
             }
           } catch (err) {
             resolve({

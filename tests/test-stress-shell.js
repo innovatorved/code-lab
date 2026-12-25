@@ -349,45 +349,52 @@ async function runAll() {
       const res = await shell.execute(cmd);
       assert.strictEqual(res.code, 0, `${cmd} failed: ${res.stderr}`);
       assert.strictEqual(res.stdout.trim(), expected, `${cmd} unexpected stdout`);
-      assert.strictEqual(writeCount, 0, `${cmd} triggered ${writeCount} redundant VFS writeFileSync call(s)`);
+      assert.strictEqual(
+        writeCount,
+        0,
+        `${cmd} triggered ${writeCount} redundant VFS writeFileSync call(s)`
+      );
     }
   });
 
-  await testCase('6.6 Pipelines and subshells must not overwrite modified seeded files', async () => {
-    const shell = shellModule.createPosixShell({
-      files: {
-        'note.txt': 'initial',
-        'nested/data.txt': 'v1'
-      }
-    });
-    const mod1 = await shell.execute('echo modified > note.txt');
-    assert.strictEqual(mod1.code, 0);
-    const mod2 = await shell.execute('echo v2 > nested/data.txt');
-    assert.strictEqual(mod2.code, 0);
+  await testCase(
+    '6.6 Pipelines and subshells must not overwrite modified seeded files',
+    async () => {
+      const shell = shellModule.createPosixShell({
+        files: {
+          'note.txt': 'initial',
+          'nested/data.txt': 'v1'
+        }
+      });
+      const mod1 = await shell.execute('echo modified > note.txt');
+      assert.strictEqual(mod1.code, 0);
+      const mod2 = await shell.execute('echo v2 > nested/data.txt');
+      assert.strictEqual(mod2.code, 0);
 
-    const pipeRes = await shell.execute('echo hello | cat | cat');
-    assert.strictEqual(pipeRes.code, 0);
-    assert.strictEqual(pipeRes.stdout.trim(), 'hello');
+      const pipeRes = await shell.execute('echo hello | cat | cat');
+      assert.strictEqual(pipeRes.code, 0);
+      assert.strictEqual(pipeRes.stdout.trim(), 'hello');
 
-    const subRes = await shell.execute('(echo hi)');
-    assert.strictEqual(subRes.code, 0);
-    assert.strictEqual(subRes.stdout.trim(), 'hi');
+      const subRes = await shell.execute('(echo hi)');
+      assert.strictEqual(subRes.code, 0);
+      assert.strictEqual(subRes.stdout.trim(), 'hi');
 
-    const substRes = await shell.execute('echo $(echo hi)');
-    assert.strictEqual(substRes.code, 0);
-    assert.strictEqual(substRes.stdout.trim(), 'hi');
+      const substRes = await shell.execute('echo $(echo hi)');
+      assert.strictEqual(substRes.code, 0);
+      assert.strictEqual(substRes.stdout.trim(), 'hi');
 
-    assert.strictEqual(
-      shell.vfs.readFileSync('/workspace/note.txt', 'utf8').trim(),
-      'modified',
-      'Pipeline/subshell must not overwrite modified seeded file note.txt'
-    );
-    assert.strictEqual(
-      shell.vfs.readFileSync('/workspace/nested/data.txt', 'utf8').trim(),
-      'v2',
-      'Pipeline/subshell must not overwrite modified nested seeded file'
-    );
-  });
+      assert.strictEqual(
+        shell.vfs.readFileSync('/workspace/note.txt', 'utf8').trim(),
+        'modified',
+        'Pipeline/subshell must not overwrite modified seeded file note.txt'
+      );
+      assert.strictEqual(
+        shell.vfs.readFileSync('/workspace/nested/data.txt', 'utf8').trim(),
+        'v2',
+        'Pipeline/subshell must not overwrite modified nested seeded file'
+      );
+    }
+  );
 
   // -------------------------------------------------------------------------
   // 7. COREUTILS EDGE CASES & ROBUSTNESS

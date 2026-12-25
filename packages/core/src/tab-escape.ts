@@ -116,7 +116,8 @@ export function createTabEscapeController(options: TabEscapeOptions = {}): TabEs
     },
 
     setTrigger(nextTrigger: TabEscapeTrigger): void {
-      const normalized: TabEscapeTrigger = nextTrigger === 'shift-escape' ? 'shift-escape' : 'escape';
+      const normalized: TabEscapeTrigger =
+        nextTrigger === 'shift-escape' ? 'shift-escape' : 'escape';
       if (normalized === trigger) return;
       trigger = normalized;
       setActive(false, 'reset');

@@ -1,7 +1,4 @@
-import {
-  type GuidedLabExtensionOptions,
-  parseGuidedLabOptions
-} from '../extension-options';
+import { type GuidedLabExtensionOptions, parseGuidedLabOptions } from '../extension-options';
 
 /**
  * Guided Lab Extension for CodeLab

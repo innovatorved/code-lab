@@ -354,22 +354,37 @@ NameError: name 'undefined_variable' is not defined
       }
     };
 
-    const wsFiles = { 'utils.py': 'def helper_fn(x, y):\n    """Adds x and y"""\n    return x + y\n' };
-    assert.equal(pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => wsFiles), true);
+    const wsFiles = {
+      'utils.py': 'def helper_fn(x, y):\n    """Adds x and y"""\n    return x + y\n'
+    };
+    assert.equal(
+      pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => wsFiles),
+      true
+    );
     assert.equal(pyExtMod.registerMonacoPythonLanguageService(mockMonaco), true);
     assert.deepEqual(providers, { completion: 1, hover: 1, signature: 1, definition: 1 });
 
     // `self.` completion
-    const selfSrc = 'class Foo:\n    def __init__(self):\n        self.value = 1\n    def compute(self, a):\n        self.';
+    const selfSrc =
+      'class Foo:\n    def __init__(self):\n        self.value = 1\n    def compute(self, a):\n        self.';
     const selfModel = {
       uri: { path: '/workspace/main.py' },
       getValue: () => selfSrc,
       getLineContent: () => '        self.',
       getWordUntilPosition: () => ({ startColumn: 14, endColumn: 14 })
     };
-    const selfRes = completionProvider.provideCompletionItems(selfModel, { lineNumber: 5, column: 14 });
-    assert.ok(selfRes.suggestions.some((s) => s.label === 'value'), 'expected self.value attribute suggestion');
-    assert.ok(selfRes.suggestions.some((s) => s.label === 'compute'), 'expected self.compute method suggestion');
+    const selfRes = completionProvider.provideCompletionItems(selfModel, {
+      lineNumber: 5,
+      column: 14
+    });
+    assert.ok(
+      selfRes.suggestions.some((s) => s.label === 'value'),
+      'expected self.value attribute suggestion'
+    );
+    assert.ok(
+      selfRes.suggestions.some((s) => s.label === 'compute'),
+      'expected self.compute method suggestion'
+    );
 
     // Hover excludes module symbols (`utils`) but resolves function (`helper_fn`)
     const modHoverModel = {
@@ -457,8 +472,14 @@ NameError: name 'undefined_variable' is not defined
       })
     );
     await wb.pythonToolchain.ensureLoaded();
-    assert.ok(userEvents.some((e) => e.stage === 'downloading'), 'user onProgress receives downloading stage');
-    assert.ok(userEvents.some((e) => e.stage === 'ready'), 'user onProgress receives ready stage');
+    assert.ok(
+      userEvents.some((e) => e.stage === 'downloading'),
+      'user onProgress receives downloading stage'
+    );
+    assert.ok(
+      userEvents.some((e) => e.stage === 'ready'),
+      'user onProgress receives ready stage'
+    );
     assert.match(statusTextEl.textContent, /Python 3\.12/i);
   });
 
@@ -492,7 +513,10 @@ NameError: name 'undefined_variable' is not defined
       const loadP = mgr.ensureLoaded(ctrl.signal);
       await new Promise((r) => setTimeout(r, 15));
       ctrl.abort('cancelled');
-      await assert.rejects(() => loadP, (err) => err && err.name === 'AbortError');
+      await assert.rejects(
+        () => loadP,
+        (err) => err && err.name === 'AbortError'
+      );
       assert.equal(mgr._loadingPromise, null, '_loadingPromise must be cleared on abort');
       assert.equal(mgr.isLoaded(), false, 'pyodide must not be marked loaded on abort');
 

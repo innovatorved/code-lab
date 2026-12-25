@@ -322,7 +322,13 @@ export function globToRegExp(pattern: string, options: GlobToRegExpOptions = {})
 }
 
 export function matchesGlob(targetPath: string, pattern: string): boolean {
-  const cleanTarget = targetPath.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
-  const cleanPattern = pattern.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  const cleanTarget = targetPath
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  const cleanPattern = pattern
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
   return matchGlobLinear(cleanTarget, cleanPattern);
 }

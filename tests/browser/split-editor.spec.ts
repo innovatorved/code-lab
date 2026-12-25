@@ -22,7 +22,9 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('.codelab-workbench')).toBeVisible();
 });
 
-test('split right via tab-bar button, resize via splitter, and capture horizontal split screenshot', async ({ page }) => {
+test('split right via tab-bar button, resize via splitter, and capture horizontal split screenshot', async ({
+  page
+}) => {
   const primaryPane = page.locator('.codelab-editor-col[data-editor-group="primary"]');
   const secondaryPane = page.locator('#cl-editor-group-secondary');
 
@@ -34,8 +36,10 @@ test('split right via tab-bar button, resize via splitter, and capture horizonta
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.setFiles({
-      'index.js': 'export function greet(name) {\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet("CodeLab"));\n',
-      'utils.js': 'export function formatDate(date) {\n  return date.toISOString().slice(0, 10);\n}\n',
+      'index.js':
+        'export function greet(name) {\n  return `Hello, ${name}!`;\n}\n\nconsole.log(greet("CodeLab"));\n',
+      'utils.js':
+        'export function formatDate(date) {\n  return date.toISOString().slice(0, 10);\n}\n',
       'styles.css': 'body {\n  font-family: system-ui, sans-serif;\n  margin: 0;\n}\n'
     });
     ide.openFile('index.js');
@@ -59,7 +63,9 @@ test('split right via tab-bar button, resize via splitter, and capture horizonta
 
   // Verify side-by-side geometry (secondary is to the right of primary)
   const horizGeom = await page.evaluate(() => {
-    const p = document.querySelector('.codelab-editor-col[data-editor-group="primary"]')!.getBoundingClientRect();
+    const p = document
+      .querySelector('.codelab-editor-col[data-editor-group="primary"]')!
+      .getBoundingClientRect();
     const s = document.querySelector('#cl-editor-group-secondary')!.getBoundingClientRect();
     return { pRight: p.right, sLeft: s.left, pWidth: p.width, sWidth: s.width };
   });
@@ -74,16 +80,23 @@ test('split right via tab-bar button, resize via splitter, and capture horizonta
   const splitterBox = await page.locator('#cl-splitter-editor').boundingBox();
   expect(splitterBox).not.toBeNull();
   const initialRatio = await page.evaluate(() => (window as any).__codelabTest.ide.splitRatio);
-  await page.mouse.move(splitterBox!.x + splitterBox!.width / 2, splitterBox!.y + splitterBox!.height / 2);
+  await page.mouse.move(
+    splitterBox!.x + splitterBox!.width / 2,
+    splitterBox!.y + splitterBox!.height / 2
+  );
   await page.mouse.down();
-  await page.mouse.move(splitterBox!.x - 100, splitterBox!.y + splitterBox!.height / 2, { steps: 6 });
+  await page.mouse.move(splitterBox!.x - 100, splitterBox!.y + splitterBox!.height / 2, {
+    steps: 6
+  });
   await page.mouse.up();
 
   const updatedRatio = await page.evaluate(() => (window as any).__codelabTest.ide.splitRatio);
   expect(updatedRatio).toBeLessThan(initialRatio - 0.03);
 });
 
-test('split down via Command Palette stacks panes vertically and captures vertical split screenshot', async ({ page }) => {
+test('split down via Command Palette stacks panes vertically and captures vertical split screenshot', async ({
+  page
+}) => {
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.setFiles({
@@ -104,7 +117,9 @@ test('split down via Command Palette stacks panes vertically and captures vertic
 
   // Verify stacked geometry (secondary is below primary)
   const vertGeom = await page.evaluate(() => {
-    const p = document.querySelector('.codelab-editor-col[data-editor-group="primary"]')!.getBoundingClientRect();
+    const p = document
+      .querySelector('.codelab-editor-col[data-editor-group="primary"]')!
+      .getBoundingClientRect();
     const s = document.querySelector('#cl-editor-group-secondary')!.getBoundingClientRect();
     return { pBottom: p.bottom, sTop: s.top, pHeight: p.height, sHeight: s.height };
   });
@@ -116,7 +131,9 @@ test('split down via Command Palette stacks panes vertically and captures vertic
   await page.screenshot({ path: '/tmp/split-editor-vertical.png' });
 });
 
-test('same file open in both panes stays synchronized in real time, and focus switches active group', async ({ page }) => {
+test('same file open in both panes stays synchronized in real time, and focus switches active group', async ({
+  page
+}) => {
   const primaryPane = page.locator('.codelab-editor-col[data-editor-group="primary"]');
   const secondaryPane = page.locator('#cl-editor-group-secondary');
 
@@ -147,7 +164,9 @@ test('same file open in both panes stays synchronized in real time, and focus sw
   await primaryPane.click();
   await expect(primaryPane).toHaveClass(/is-focused/);
   await expect(secondaryPane).toHaveClass(/is-unfocused/);
-  const activeGroupAfterPrimaryClick = await page.evaluate(() => (window as any).__codelabTest.ide.activeGroupId);
+  const activeGroupAfterPrimaryClick = await page.evaluate(
+    () => (window as any).__codelabTest.ide.activeGroupId
+  );
   expect(activeGroupAfterPrimaryClick).toBe('primary');
 
   // Opening a file while primary is focused opens it in primary, leaving secondary on shared.js
@@ -165,7 +184,9 @@ test('same file open in both panes stays synchronized in real time, and focus sw
   expect(state.secondaryActive).toBe('shared.js');
 });
 
-test('tab context menu Split Right, tab drag-and-drop between strips, and closing last secondary tab collapses pane', async ({ page }) => {
+test('tab context menu Split Right, tab drag-and-drop between strips, and closing last secondary tab collapses pane', async ({
+  page
+}) => {
   await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.setFiles({
@@ -180,7 +201,9 @@ test('tab context menu Split Right, tab drag-and-drop between strips, and closin
   // Right-click tab a.js -> Split Right
   const tabA = page.locator('#cl-tabs .codelab-tab[data-cl-file="a.js"]');
   await tabA.click({ button: 'right' });
-  const splitRightMenuItem = page.locator('.codelab-context-menu__item', { hasText: 'Split Right' });
+  const splitRightMenuItem = page.locator('.codelab-context-menu__item', {
+    hasText: 'Split Right'
+  });
   await expect(splitRightMenuItem).toBeVisible();
   await splitRightMenuItem.click();
 
@@ -192,25 +215,42 @@ test('tab context menu Split Right, tab drag-and-drop between strips, and closin
     const tab = document.querySelector('#cl-tabs .codelab-tab[data-cl-file="b.js"]')!;
     const targetStrip = document.querySelector('#cl-tabs-secondary')!;
     const dt = new DataTransfer();
-    dt.setData('application/x-codelab-tab', JSON.stringify({ file: 'b.js', sourceGroupId: 'primary' }));
-    tab.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    targetStrip.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    targetStrip.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    tab.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dt.setData(
+      'application/x-codelab-tab',
+      JSON.stringify({ file: 'b.js', sourceGroupId: 'primary' })
+    );
+    tab.dispatchEvent(
+      new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    targetStrip.dispatchEvent(
+      new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    targetStrip.dispatchEvent(
+      new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    tab.dispatchEvent(
+      new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
   });
 
   await expect(page.locator('#cl-tabs-secondary .codelab-tab[data-cl-file="b.js"]')).toBeVisible();
 
   // Close all tabs in secondary pane -> collapses cleanly to single pane
-  await page.locator('#cl-tabs-secondary .codelab-tab[data-cl-file="b.js"] .codelab-tab__close').click();
-  await page.locator('#cl-tabs-secondary .codelab-tab[data-cl-file="a.js"] .codelab-tab__close').click();
+  await page
+    .locator('#cl-tabs-secondary .codelab-tab[data-cl-file="b.js"] .codelab-tab__close')
+    .click();
+  await page
+    .locator('#cl-tabs-secondary .codelab-tab[data-cl-file="a.js"] .codelab-tab__close')
+    .click();
 
   await expect(page.locator('.codelab-editor-col')).toHaveCount(1);
   await expect(page.locator('#cl-editor-group-secondary')).toHaveCount(0);
   await expect(page.locator('#cl-splitter-editor')).toHaveCount(0);
 });
 
-test('split editor coexists with docked #cl-preview-split without collapsing any pane', async ({ page }) => {
+test('split editor coexists with docked #cl-preview-split without collapsing any pane', async ({
+  page
+}) => {
   await page.evaluate(async () => {
     const ide = (window as any).__codelabTest.ide;
     ide.splitEditor('horizontal');
@@ -221,15 +261,22 @@ test('split editor coexists with docked #cl-preview-split without collapsing any
     await ide._openWebPreview(3000);
   });
 
-  const dockToggle = page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first();
-  await dockToggle.click();
+  if (!(await page.locator('#cl-preview-split').isVisible())) {
+    const dockToggle = page
+      .locator('[data-cl-action="preview-dock-toggle"]')
+      .filter({ visible: true })
+      .first();
+    await dockToggle.click();
+  }
 
   await expect(page.locator('#cl-preview-split')).toBeVisible();
   await expect(page.locator('.codelab-editor-col[data-editor-group="primary"]')).toBeVisible();
   await expect(page.locator('#cl-editor-group-secondary')).toBeVisible();
 
   const widths = await page.evaluate(() => ({
-    primary: document.querySelector('.codelab-editor-col[data-editor-group="primary"]')!.getBoundingClientRect().width,
+    primary: document
+      .querySelector('.codelab-editor-col[data-editor-group="primary"]')!
+      .getBoundingClientRect().width,
     secondary: document.querySelector('#cl-editor-group-secondary')!.getBoundingClientRect().width,
     preview: document.querySelector('#cl-preview-split')!.getBoundingClientRect().width
   }));
@@ -238,7 +285,9 @@ test('split editor coexists with docked #cl-preview-split without collapsing any
   expect(widths.preview).toBeGreaterThan(200);
 });
 
-test('dual-pane layout persists across reload and legacy single-pane snapshots load cleanly', async ({ page }) => {
+test('dual-pane layout persists across reload and legacy single-pane snapshots load cleanly', async ({
+  page
+}) => {
   const persisted = await page.evaluate(() => {
     const ide = (window as any).__codelabTest.ide;
     ide.setFiles({
@@ -258,24 +307,27 @@ test('dual-pane layout persists across reload and legacy single-pane snapshots l
   expect(persisted.snap.editorLayout.secondary.openTabs).toEqual(['lib.js']);
 
   // Verify remounting a fresh workbench with saved snapshot restores split layout
-  const restored = await page.evaluate(({ savedSnap, keyPrefix }) => {
-    const CodeLab = (window as any).CodeLab;
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const key = `${keyPrefix}split-reload-check`;
-    localStorage.setItem(key, JSON.stringify(savedSnap));
-    const wb = CodeLab.create(host, { labId: 'split-reload-check', persistState: true });
-    const res = {
-      groups: wb.editorGroups.length,
-      orientation: wb.splitOrientation,
-      ratio: wb.splitRatio,
-      secondaryActive: wb._getSecondaryGroup()?.activeFile
-    };
-    wb.destroy();
-    host.remove();
-    localStorage.removeItem(key);
-    return res;
-  }, { savedSnap: persisted.snap, keyPrefix: persisted.keyPrefix });
+  const restored = await page.evaluate(
+    ({ savedSnap, keyPrefix }) => {
+      const CodeLab = (window as any).CodeLab;
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const key = `${keyPrefix}split-reload-check`;
+      localStorage.setItem(key, JSON.stringify(savedSnap));
+      const wb = CodeLab.create(host, { labId: 'split-reload-check', persistState: true });
+      const res = {
+        groups: wb.editorGroups.length,
+        orientation: wb.splitOrientation,
+        ratio: wb.splitRatio,
+        secondaryActive: wb._getSecondaryGroup()?.activeFile
+      };
+      wb.destroy();
+      host.remove();
+      localStorage.removeItem(key);
+      return res;
+    },
+    { savedSnap: persisted.snap, keyPrefix: persisted.keyPrefix }
+  );
 
   expect(restored.groups).toBe(2);
   expect(restored.orientation).toBe('horizontal');

@@ -360,7 +360,7 @@ async function runSuite() {
       const handler = wb._previewViolationHandler;
       assert.ok(handler, 'listener must be installed');
       wb.destroy();
-      const messageRemovals = removed.filter(r => r.type === 'message');
+      const messageRemovals = removed.filter((r) => r.type === 'message');
       assert.equal(messageRemovals.length, 1);
       assert.equal(messageRemovals[0].handler, handler);
       assert.equal(wb._previewViolationHandler, null);
@@ -378,8 +378,13 @@ async function runSuite() {
     const opened = [];
     const prevAdd = globalThis.window.addEventListener;
     const prevOpen = globalThis.window.open;
-    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
-    globalThis.window.open = (...args) => { opened.push(args); return {}; };
+    globalThis.window.addEventListener = (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    };
+    globalThis.window.open = (...args) => {
+      opened.push(args);
+      return {};
+    };
     try {
       await wb._openWebPreview(3000);
       const iframe = wb.container.querySelector('#cl-preview-iframe');
@@ -387,15 +392,27 @@ async function runSuite() {
       const handler = listeners[0];
       assert.ok(handler, 'preview message handler must be installed');
 
-      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' } });
+      handler({
+        source: iframe.contentWindow,
+        origin: 'null',
+        data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' }
+      });
       assert.equal(wb.previewState.port, 3000);
       assert.equal(wb.previewState.path, '/ok');
 
-      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', path: '/about?tab=1#top' } });
+      handler({
+        source: iframe.contentWindow,
+        origin: 'null',
+        data: { type: 'codelab:preview-navigate', path: '/about?tab=1#top' }
+      });
       assert.equal(wb.previewState.port, 3000);
       assert.equal(wb.previewState.path, '/about?tab=1#top');
 
-      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', href: 'http://127.0.0.1:3000/loopback' } });
+      handler({
+        source: iframe.contentWindow,
+        origin: 'null',
+        data: { type: 'codelab:preview-navigate', href: 'http://127.0.0.1:3000/loopback' }
+      });
       assert.equal(wb.previewState.port, 3000);
       assert.equal(wb.previewState.path, '/loopback');
 
@@ -413,8 +430,13 @@ async function runSuite() {
     const opened = [];
     const prevAdd = globalThis.window.addEventListener;
     const prevOpen = globalThis.window.open;
-    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
-    globalThis.window.open = (...args) => { opened.push(args); return {}; };
+    globalThis.window.addEventListener = (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    };
+    globalThis.window.open = (...args) => {
+      opened.push(args);
+      return {};
+    };
     try {
       await wb._openWebPreview(3000, '/initial');
       const iframe = wb.container.querySelector('#cl-preview-iframe');
@@ -423,7 +445,10 @@ async function runSuite() {
 
       const maliciousPayloads = [
         { type: 'codelab:preview-navigate', href: 'https://example.invalid/marker' },
-        { type: 'codelab:preview-navigate', href: 'http://127.0.0.1:3000@example.invalid/userinfo' },
+        {
+          type: 'codelab:preview-navigate',
+          href: 'http://127.0.0.1:3000@example.invalid/userinfo'
+        },
         { type: 'codelab:preview-navigate', href: '//example.invalid/protocol-relative' },
         { type: 'codelab:preview-navigate', href: '/\\example.invalid/backslash-relative' },
         { type: 'codelab:preview-navigate', href: 'javascript:alert(1)' },
@@ -441,12 +466,28 @@ async function runSuite() {
         handler({ source: iframe.contentWindow, origin: 'null', data });
       }
 
-      assert.equal(opened.length, 0, 'untrusted preview-navigate payloads must never call window.open');
-      assert.equal(wb.previewState.port, 3000, 'rejected payloads must not mutate previewState.port');
-      assert.equal(wb.previewState.path, '/initial', 'rejected payloads must not mutate previewState.path');
+      assert.equal(
+        opened.length,
+        0,
+        'untrusted preview-navigate payloads must never call window.open'
+      );
+      assert.equal(
+        wb.previewState.port,
+        3000,
+        'rejected payloads must not mutate previewState.port'
+      );
+      assert.equal(
+        wb.previewState.path,
+        '/initial',
+        'rejected payloads must not mutate previewState.path'
+      );
 
       // Valid loopback target still works after rejected messages.
-      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' } });
+      handler({
+        source: iframe.contentWindow,
+        origin: 'null',
+        data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' }
+      });
       assert.equal(wb.previewState.path, '/ok');
       assert.equal(opened.length, 0);
     } finally {
@@ -491,7 +532,9 @@ async function runSuite() {
     const wb = withServer(makeWorkbench());
     const listeners = [];
     const prevAdd = globalThis.window.addEventListener;
-    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
+    globalThis.window.addEventListener = (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    };
     try {
       await wb._openWebPreview(3000);
       wb.lastHttpTrace = [];
@@ -527,20 +570,45 @@ async function runSuite() {
 
       const badgesAfterRender = panelEl.querySelectorAll('.codelab-method-badge');
       assert.equal(badgesAfterRender.length, 2, 'expected row and detail header method badges');
-      const injectedAfterRender = badgesAfterRender.filter((el) => el.getAttribute('data-injected-marker') !== null);
-      assert.equal(injectedAfterRender.length, 0, 'no badge may receive an injected attribute after _renderNetworkPanel');
+      const injectedAfterRender = badgesAfterRender.filter(
+        (el) => el.getAttribute('data-injected-marker') !== null
+      );
+      assert.equal(
+        injectedAfterRender.length,
+        0,
+        'no badge may receive an injected attribute after _renderNetworkPanel'
+      );
       for (const badge of badgesAfterRender) {
-        assert.ok(badge.classList.contains('codelab-method-other'), `expected codelab-method-other, got ${badge.className}`);
-        assert.ok(!badge.classList.contains('codelab-method-get'), `must not keep codelab-method-get for crafted method`);
+        assert.ok(
+          badge.classList.contains('codelab-method-other'),
+          `expected codelab-method-other, got ${badge.className}`
+        );
+        assert.ok(
+          !badge.classList.contains('codelab-method-get'),
+          `must not keep codelab-method-get for crafted method`
+        );
       }
 
       wb._updateNetworkRowsInPlace(panelEl);
       const badgesAfterInPlace = panelEl.querySelectorAll('.codelab-method-badge');
-      assert.equal(badgesAfterInPlace.length, 2, 'expected row and detail header method badges after in-place update');
-      const injectedAfterInPlace = badgesAfterInPlace.filter((el) => el.getAttribute('data-injected-marker') !== null);
-      assert.equal(injectedAfterInPlace.length, 0, 'no badge may receive an injected attribute after _updateNetworkRowsInPlace');
+      assert.equal(
+        badgesAfterInPlace.length,
+        2,
+        'expected row and detail header method badges after in-place update'
+      );
+      const injectedAfterInPlace = badgesAfterInPlace.filter(
+        (el) => el.getAttribute('data-injected-marker') !== null
+      );
+      assert.equal(
+        injectedAfterInPlace.length,
+        0,
+        'no badge may receive an injected attribute after _updateNetworkRowsInPlace'
+      );
       for (const badge of badgesAfterInPlace) {
-        assert.ok(badge.classList.contains('codelab-method-other'), `expected codelab-method-other after in-place update, got ${badge.className}`);
+        assert.ok(
+          badge.classList.contains('codelab-method-other'),
+          `expected codelab-method-other after in-place update, got ${badge.className}`
+        );
       }
     } finally {
       globalThis.window.addEventListener = prevAdd;
@@ -551,13 +619,76 @@ async function runSuite() {
   await test('P19 Network panel allowlists standard method classes, falls back for custom/empty methods, and escapes detail fields', () => {
     const wb = makeWorkbench();
     wb.lastHttpTrace = [
-      { id: 't-get', method: 'GET', url: '/get', port: 3000, status: 200, statusText: 'OK', durationMs: 1.2, size: 10 },
-      { id: 't-post', method: 'POST', url: '/post', port: 3000, status: 201, statusText: 'Created', durationMs: 2.3, size: 20 },
-      { id: 't-put', method: 'PUT', url: '/put', port: 3000, status: 200, statusText: 'OK', durationMs: 1.5, size: 12 },
-      { id: 't-patch', method: 'PATCH', url: '/patch', port: 3000, status: 200, statusText: 'OK', durationMs: 1.1, size: 8 },
-      { id: 't-delete', method: 'DELETE', url: '/del', port: 3000, status: 204, statusText: 'No Content', durationMs: 0.9, size: 0 },
-      { id: 't-custom', method: 'PROPFIND', url: '/dav', port: 3000, status: 207, statusText: 'Multi-Status', durationMs: 3.0, size: 50 },
-      { id: 't-empty', method: '', url: '/empty', port: 3000, status: 200, statusText: 'OK', durationMs: 0.5, size: 0 },
+      {
+        id: 't-get',
+        method: 'GET',
+        url: '/get',
+        port: 3000,
+        status: 200,
+        statusText: 'OK',
+        durationMs: 1.2,
+        size: 10
+      },
+      {
+        id: 't-post',
+        method: 'POST',
+        url: '/post',
+        port: 3000,
+        status: 201,
+        statusText: 'Created',
+        durationMs: 2.3,
+        size: 20
+      },
+      {
+        id: 't-put',
+        method: 'PUT',
+        url: '/put',
+        port: 3000,
+        status: 200,
+        statusText: 'OK',
+        durationMs: 1.5,
+        size: 12
+      },
+      {
+        id: 't-patch',
+        method: 'PATCH',
+        url: '/patch',
+        port: 3000,
+        status: 200,
+        statusText: 'OK',
+        durationMs: 1.1,
+        size: 8
+      },
+      {
+        id: 't-delete',
+        method: 'DELETE',
+        url: '/del',
+        port: 3000,
+        status: 204,
+        statusText: 'No Content',
+        durationMs: 0.9,
+        size: 0
+      },
+      {
+        id: 't-custom',
+        method: 'PROPFIND',
+        url: '/dav',
+        port: 3000,
+        status: 207,
+        statusText: 'Multi-Status',
+        durationMs: 3.0,
+        size: 50
+      },
+      {
+        id: 't-empty',
+        method: '',
+        url: '/empty',
+        port: 3000,
+        status: 200,
+        statusText: 'OK',
+        durationMs: 0.5,
+        size: 0
+      },
       {
         id: 't-nonstring',
         method: 42,
@@ -592,7 +723,11 @@ async function runSuite() {
     // Numeric-expected detail fields must be HTML-escaped (no injected elements).
     assert.equal(panelEl.querySelectorAll('img').length, 0, 'port must not inject <img>');
     assert.equal(panelEl.querySelectorAll('svg').length, 0, 'fromPort must not inject <svg>');
-    assert.equal(panelEl.querySelectorAll('.injected-status').length, 0, 'status must not inject HTML');
+    assert.equal(
+      panelEl.querySelectorAll('.injected-status').length,
+      0,
+      'status must not inject HTML'
+    );
     assert.equal(panelEl.querySelectorAll('.injected-size').length, 0, 'size must not inject HTML');
 
     wb.destroy();
@@ -608,17 +743,21 @@ async function runSuite() {
         wb.portTable.registerServer(3000, {
           name: 'text-server',
           pid: 8,
-          fetch: () => new Response(
-            '<!doctype html><html><body><script>alert(1)</script>preview-marker-1</body></html>',
-            { headers }
-          )
+          fetch: () =>
+            new Response(
+              '<!doctype html><html><body><script>alert(1)</script>preview-marker-1</body></html>',
+              { headers }
+            )
         });
         await wb._openWebPreview(3000);
         const iframe = wb.container.querySelector('#cl-preview-iframe');
         const srcdoc = iframe.getAttribute('srcdoc') || '';
         assert.match(srcdoc, /http-equiv="Content-Security-Policy"/);
         assert.match(srcdoc, /data-codelab-http-policy=/);
-        assert.match(srcdoc, /<pre\b[^>]*>&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;preview-marker-1&lt;\/body&gt;&lt;\/html&gt;<\/pre>/);
+        assert.match(
+          srcdoc,
+          /<pre\b[^>]*>&lt;!doctype html&gt;&lt;html&gt;&lt;body&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;preview-marker-1&lt;\/body&gt;&lt;\/html&gt;<\/pre>/
+        );
         assert.ok(!srcdoc.includes('<script>alert(1)</script>'), 'raw script tag must be escaped');
         wb.destroy();
       }
@@ -635,10 +774,11 @@ async function runSuite() {
         wb.portTable.registerServer(3000, {
           name: 'xhtml-server',
           pid: 9,
-          fetch: () => new Response(
-            '<!doctype html><html><head><title>X</title></head><body><p>ok-markup</p></body></html>',
-            { headers: { 'CONTENT-TYPE': contentType } }
-          )
+          fetch: () =>
+            new Response(
+              '<!doctype html><html><head><title>X</title></head><body><p>ok-markup</p></body></html>',
+              { headers: { 'CONTENT-TYPE': contentType } }
+            )
         });
         await wb._openWebPreview(3000);
         const iframe = wb.container.querySelector('#cl-preview-iframe');
@@ -655,10 +795,14 @@ async function runSuite() {
 
   await test('P22 commented CSP meta, base, and shim markers do not suppress injection', () => {
     const wb = makeWorkbench({ previewCsp: 'strict' });
-    const html = '<!-- <meta http-equiv="Content-Security-Policy"> <base> data-codelab-preview-shims --><p>preview-marker-2</p>';
+    const html =
+      '<!-- <meta http-equiv="Content-Security-Policy"> <base> data-codelab-preview-shims --><p>preview-marker-2</p>';
     const out = wb._injectPreviewCsp(html, 3000);
     const stripped = out.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
-    assert.match(stripped, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+    assert.match(
+      stripped,
+      /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/
+    );
     assert.match(stripped, /<base href="\/__preview\/3000\/">/);
     assert.match(stripped, /<script data-codelab-preview-shims>/);
     assert.match(stripped, /<p>preview-marker-2<\/p>/);
@@ -669,7 +813,10 @@ async function runSuite() {
     const html = '<meta http-equiv="Content-Security-Policy" content=""><p>preview-marker-3</p>';
     const out = wb._injectPreviewCsp(html, 3000);
     assert.equal((out.match(/http-equiv="Content-Security-Policy"/g) || []).length, 2);
-    assert.match(out, /<meta http-equiv="Content-Security-Policy" content="[^"]*object-src 'none'[^"]*" data-codelab-http-policy=/);
+    assert.match(
+      out,
+      /<meta http-equiv="Content-Security-Policy" content="[^"]*object-src 'none'[^"]*" data-codelab-http-policy=/
+    );
   });
 
   await test('P24 commented <head> and unclosed comments do not trap injected CSP meta inside comments', () => {
@@ -677,23 +824,35 @@ async function runSuite() {
     const commentedHead = '<!-- <head> --><html><body>preview-marker-4</body></html>';
     const out1 = wb._injectPreviewCsp(commentedHead, 3000);
     const stripped1 = out1.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
-    assert.match(stripped1, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+    assert.match(
+      stripped1,
+      /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/
+    );
     assert.match(stripped1, /<base href="\/__preview\/3000\/">/);
     assert.match(stripped1, /<script data-codelab-preview-shims>/);
 
     const unclosedComment = '<!-- <head> <meta http-equiv="Content-Security-Policy">';
     const out2 = wb._injectPreviewCsp(unclosedComment, 3000);
     const stripped2 = out2.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
-    assert.match(stripped2, /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/);
+    assert.match(
+      stripped2,
+      /<meta http-equiv="Content-Security-Policy"[^>]*data-codelab-http-policy=/
+    );
   });
 
   await test('P25 leading <!doctype html> and BOM are preserved before injected tags', () => {
     const wb = makeWorkbench({ previewCsp: 'strict' });
     const out1 = wb._injectPreviewCsp('<!doctype html><p>standards</p>', 3000);
-    assert.ok(out1.startsWith('<!doctype html><head>'), `expected doctype first, got: ${out1.slice(0, 60)}`);
+    assert.ok(
+      out1.startsWith('<!doctype html><head>'),
+      `expected doctype first, got: ${out1.slice(0, 60)}`
+    );
 
     const out2 = wb._injectPreviewCsp('\uFEFF<!DOCTYPE html><p>bom</p>', 3000);
-    assert.ok(out2.startsWith('\uFEFF<!DOCTYPE html><head>'), `expected BOM + doctype first, got: ${out2.slice(0, 60)}`);
+    assert.ok(
+      out2.startsWith('\uFEFF<!DOCTYPE html><head>'),
+      `expected BOM + doctype first, got: ${out2.slice(0, 60)}`
+    );
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

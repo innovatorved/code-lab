@@ -108,13 +108,17 @@ test('a CSP violation is emitted to hosts via preview-violation', async ({ page 
   expect(violation.directive).toContain('script-src');
 });
 
-test('preview defaults to bottom drawer on 768px viewport and right split pane on 1280px viewport', async ({ page }) => {
+test('preview defaults to bottom drawer on 768px viewport and right split pane on 1280px viewport', async ({
+  page
+}) => {
   await page.setViewportSize({ width: 768, height: 800 });
   await mountPreview(page, '<!doctype html><html><body><h1>Narrow</h1></body></html>');
 
   await expect(page.locator('.codelab-workspace')).not.toHaveClass(/has-preview-split/);
   await expect(page.locator('#cl-preview-split')).toBeHidden();
-  await expect(page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()).toContainText('Dock Right');
+  await expect(
+    page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()
+  ).toContainText('Dock Right');
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/tests/browser/fixtures/');
@@ -122,12 +126,16 @@ test('preview defaults to bottom drawer on 768px viewport and right split pane o
 
   await expect(page.locator('.codelab-workspace')).toHaveClass(/has-preview-split/);
   await expect(page.locator('#cl-preview-split')).toBeVisible();
-  await expect(page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()).toContainText('Dock Bottom');
+  await expect(
+    page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()
+  ).toContainText('Dock Bottom');
   const drawerTab = await page.evaluate(() => (window as any).__codelabTest.ide.drawerTab);
   expect(drawerTab).toBe('terminal');
 });
 
-test('Auto-Reload toggle pauses live reloads during edits and highlights Reload until refreshed or resumed', async ({ page }) => {
+test('Auto-Reload toggle pauses live reloads during edits and highlights Reload until refreshed or resumed', async ({
+  page
+}) => {
   await page.evaluate(async () => {
     const ide = (window as any).__codelabTest.ide;
     (window as any).__previewRenderCount = 0;
@@ -144,8 +152,14 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
     await ide._openWebPreview(3000);
   });
 
-  const autoReloadBtn = page.locator('[data-cl-action="preview-auto-reload-toggle"]').filter({ visible: true }).first();
-  const reloadBtn = page.locator('[data-cl-action="preview-reload"]').filter({ visible: true }).first();
+  const autoReloadBtn = page
+    .locator('[data-cl-action="preview-auto-reload-toggle"]')
+    .filter({ visible: true })
+    .first();
+  const reloadBtn = page
+    .locator('[data-cl-action="preview-reload"]')
+    .filter({ visible: true })
+    .first();
   const badge = page.locator('#cl-preview-reload-badge');
 
   await expect(autoReloadBtn).toHaveAttribute('aria-pressed', 'true');
@@ -168,9 +182,7 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
 
   // Manual Reload fetches fresh content and clears badge
   await reloadBtn.click();
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__previewRenderCount))
-    .toBe(2);
+  await expect.poll(() => page.evaluate(() => (window as any).__previewRenderCount)).toBe(2);
   await expect(reloadBtn).not.toHaveClass(/has-pending-changes/);
   await expect(badge).toBeHidden();
 
@@ -181,16 +193,17 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
   await expect(badge).toBeVisible();
   await autoReloadBtn.click();
   await expect(autoReloadBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect
-    .poll(() => page.evaluate(() => (window as any).__previewRenderCount))
-    .toBe(3);
+  await expect.poll(() => page.evaluate(() => (window as any).__previewRenderCount)).toBe(3);
   await expect(badge).toBeHidden();
 });
 
 test('Pop Out button and _popoutPreview are guarded by _previewSwReady', async ({ page }) => {
   await mountPreview(page, '<!doctype html><html><body><h1>SW Guard</h1></body></html>');
 
-  const popoutBtn = page.locator('[data-cl-action="preview-popout"]').filter({ visible: true }).first();
+  const popoutBtn = page
+    .locator('[data-cl-action="preview-popout"]')
+    .filter({ visible: true })
+    .first();
   const hint = page.locator('#cl-preview-hint');
 
   // Force _previewSwReady = false and verify disabled button, tooltip, hint, and blocked window.open

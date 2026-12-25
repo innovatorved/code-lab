@@ -216,9 +216,10 @@ function injectPreviewHead(html, port) {
   // or suppress the host policy.
   tags.push(`<meta http-equiv="Content-Security-Policy" content="${safeCsp}">`);
 
-  const uncommented = (cspMod && typeof cspMod.stripHtmlComments === 'function')
-    ? cspMod.stripHtmlComments(html)
-    : html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+  const uncommented =
+    cspMod && typeof cspMod.stripHtmlComments === 'function'
+      ? cspMod.stripHtmlComments(html)
+      : html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
   const hasBase = /<base\b/i.test(uncommented);
   const hasShims = /<script\b[^>]*\bdata-codelab-preview-shims\b/i.test(uncommented);
 
@@ -408,7 +409,11 @@ self.addEventListener('fetch', (event) => {
       previewClientIds.add(event.resultingClientId);
       verifiedWorkbenchIds.delete(event.resultingClientId);
     }
-    if (typeof event.clientId === 'string' && event.clientId && !verifiedWorkbenchIds.has(event.clientId)) {
+    if (
+      typeof event.clientId === 'string' &&
+      event.clientId &&
+      !verifiedWorkbenchIds.has(event.clientId)
+    ) {
       previewClientIds.add(event.clientId);
     }
     const refPort = refPreview.port;

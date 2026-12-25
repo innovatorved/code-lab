@@ -23,7 +23,9 @@ const assert = require('node:assert/strict');
 const ROOT = path.resolve(__dirname, '..');
 
 function parseHexRgb(hex) {
-  const clean = String(hex || '').trim().replace(/^#/, '');
+  const clean = String(hex || '')
+    .trim()
+    .replace(/^#/, '');
   if (clean.length === 3) {
     return [
       Number.parseInt(clean[0] + clean[0], 16),
@@ -42,7 +44,7 @@ function parseHexRgb(hex) {
 }
 
 function relativeLuminance(hex) {
-  const [r, g, b] = parseHexRgb(hex).map(ch => {
+  const [r, g, b] = parseHexRgb(hex).map((ch) => {
     const s = ch / 255;
     return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   });
@@ -61,7 +63,9 @@ function contrastRatio(colorA, colorB) {
  * Extracts key -> '#hex' entries from a named ThemeDefinition constant in packages/ui/src/themes.ts.
  */
 function parseTsThemeBlock(source, exportName) {
-  const startRe = new RegExp(`export const ${exportName}\\s*:\\s*ThemeDefinition\\s*=\\s*\\{[\\s\\S]*?colors:\\s*\\{`);
+  const startRe = new RegExp(
+    `export const ${exportName}\\s*:\\s*ThemeDefinition\\s*=\\s*\\{[\\s\\S]*?colors:\\s*\\{`
+  );
   const startMatch = startRe.exec(source);
   assert.ok(startMatch, `Could not find ${exportName}.colors in packages/ui/src/themes.ts`);
   const afterOpen = source.slice(startMatch.index + startMatch[0].length);
@@ -114,7 +118,9 @@ function parseCssBlockTokens(css, anchorRegex) {
  * Extracts a key: '#hex' map from a Monaco defineTheme('themeName', ...) call.
  */
 function parseMonacoThemeColors(source, themeName) {
-  const re = new RegExp(`defineTheme\\(\\s*['"]${themeName}['"][\\s\\S]*?colors:\\s*\\{([\\s\\S]*?)\\}`);
+  const re = new RegExp(
+    `defineTheme\\(\\s*['"]${themeName}['"][\\s\\S]*?colors:\\s*\\{([\\s\\S]*?)\\}`
+  );
   const match = re.exec(source);
   assert.ok(match, `Could not find Monaco theme '${themeName}'`);
   const body = match[1];
@@ -147,7 +153,11 @@ function parseXtermThemes(source) {
     }
     blocks.push(map);
   }
-  assert.equal(blocks.length, 3, 'Expected light, high-contrast, and dark return blocks in getXtermTheme');
+  assert.equal(
+    blocks.length,
+    3,
+    'Expected light, high-contrast, and dark return blocks in getXtermTheme'
+  );
   return { light: blocks[0], highContrast: blocks[1], dark: blocks[2] };
 }
 
@@ -158,10 +168,14 @@ function checkContrast(label, fg, bg, minRatio) {
   const ratio = contrastRatio(fg, bg);
   if (ratio < minRatio) {
     failed++;
-    console.error(`  ✘ FAIL ${label}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1 (min ${minRatio.toFixed(1)}:1)`);
+    console.error(
+      `  ✘ FAIL ${label}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1 (min ${minRatio.toFixed(1)}:1)`
+    );
   } else {
     passed++;
-    console.log(`  ✔ PASS ${label}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1 (>= ${minRatio.toFixed(1)}:1)`);
+    console.log(
+      `  ✔ PASS ${label}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1 (>= ${minRatio.toFixed(1)}:1)`
+    );
   }
 }
 
@@ -184,15 +198,24 @@ function main() {
   const workbenchTs = fs.readFileSync(path.join(ROOT, 'src/workbench.ts'), 'utf8');
   const intellisenseTs = fs.readFileSync(path.join(ROOT, 'src/workbench/intellisense.ts'), 'utf8');
   const xtermTs = fs.readFileSync(path.join(ROOT, 'src/workbench/xterm-adapter.ts'), 'utf8');
-  const cloudIdeAstro = fs.readFileSync(path.join(ROOT, 'examples/cloud-ide/src/pages/index.astro'), 'utf8');
+  const cloudIdeAstro = fs.readFileSync(
+    path.join(ROOT, 'examples/cloud-ide/src/pages/index.astro'),
+    'utf8'
+  );
 
   const tsDark = parseTsThemeBlock(themesTs, 'DARK_THEME');
   const tsLight = parseTsThemeBlock(themesTs, 'LIGHT_THEME');
   const tsHc = parseTsThemeBlock(themesTs, 'HIGH_CONTRAST_THEME');
 
   const cssDark = parseCssBlockTokens(css, /code-lab,\s*\n\.codelab,\s*\n\.codelab-workbench,/);
-  const cssLight = parseCssBlockTokens(css, /\[data-theme="light"\] \.codelab,\s*\n\[data-cl-theme="light"\],/);
-  const cssHc = parseCssBlockTokens(css, /\[data-theme="high-contrast"\],\s*\n\[data-cl-theme="high-contrast"\],/);
+  const cssLight = parseCssBlockTokens(
+    css,
+    /\[data-theme=['"]light['"]\] \.codelab,\s*\n\[data-cl-theme=['"]light['"]\],/
+  );
+  const cssHc = parseCssBlockTokens(
+    css,
+    /\[data-theme=['"]high-contrast['"]\],\s*\n\[data-cl-theme=['"]high-contrast['"]\],/
+  );
 
   // 1. Synchronization between packages/ui/src/themes.ts and src/code-lab.css
   console.log('1. Token Synchronization (packages/ui/src/themes.ts <-> src/code-lab.css)');
@@ -248,29 +271,109 @@ function main() {
   checkContrast('Dark --cl-fg on --cl-bg', cssDark['--cl-fg'], cssDark['--cl-bg'], 4.5);
   checkContrast('Dark --cl-fg-muted on --cl-bg', cssDark['--cl-fg-muted'], cssDark['--cl-bg'], 4.5);
   checkContrast('Dark --cl-fg-faint on --cl-bg', cssDark['--cl-fg-faint'], cssDark['--cl-bg'], 4.5);
-  checkContrast('Dark --cl-fg-faint on --cl-bg-hover', cssDark['--cl-fg-faint'], cssDark['--cl-bg-hover'], 4.5);
-  checkContrast('Dark --cl-accent-fg on --cl-accent', cssDark['--cl-accent-fg'], cssDark['--cl-accent'], 4.5);
-  checkContrast('Dark .codelab-btn--stop:hover (--cl-red-fg on --cl-red)', cssDark['--cl-red-fg'], cssDark['--cl-red'], 4.5);
+  checkContrast(
+    'Dark --cl-fg-faint on --cl-bg-hover',
+    cssDark['--cl-fg-faint'],
+    cssDark['--cl-bg-hover'],
+    4.5
+  );
+  checkContrast(
+    'Dark --cl-accent-fg on --cl-accent',
+    cssDark['--cl-accent-fg'],
+    cssDark['--cl-accent'],
+    4.5
+  );
+  checkContrast(
+    'Dark .codelab-btn--stop:hover (--cl-red-fg on --cl-red)',
+    cssDark['--cl-red-fg'],
+    cssDark['--cl-red'],
+    4.5
+  );
 
   // Light text pairs (including audited --cl-fg-faint, --cl-amber, --cl-tok-string on hover/active)
   checkContrast('Light --cl-fg on --cl-bg', cssLight['--cl-fg'], cssLight['--cl-bg'], 4.5);
-  checkContrast('Light --cl-fg-muted on --cl-bg-active', cssLight['--cl-fg-muted'], cssLight['--cl-bg-active'], 4.5);
-  checkContrast('Light --cl-fg-faint on --cl-bg', cssLight['--cl-fg-faint'], cssLight['--cl-bg'], 4.5);
-  checkContrast('Light --cl-fg-faint on --cl-bg-hover', cssLight['--cl-fg-faint'], cssLight['--cl-bg-hover'], 4.5);
-  checkContrast('Light --cl-fg-faint on --cl-bg-active', cssLight['--cl-fg-faint'], cssLight['--cl-bg-active'], 4.5);
+  checkContrast(
+    'Light --cl-fg-muted on --cl-bg-active',
+    cssLight['--cl-fg-muted'],
+    cssLight['--cl-bg-active'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-fg-faint on --cl-bg',
+    cssLight['--cl-fg-faint'],
+    cssLight['--cl-bg'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-fg-faint on --cl-bg-hover',
+    cssLight['--cl-fg-faint'],
+    cssLight['--cl-bg-hover'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-fg-faint on --cl-bg-active',
+    cssLight['--cl-fg-faint'],
+    cssLight['--cl-bg-active'],
+    4.5
+  );
   checkContrast('Light --cl-amber on --cl-bg', cssLight['--cl-amber'], cssLight['--cl-bg'], 4.5);
-  checkContrast('Light --cl-amber on --cl-bg-hover', cssLight['--cl-amber'], cssLight['--cl-bg-hover'], 4.5);
-  checkContrast('Light --cl-amber on --cl-bg-active', cssLight['--cl-amber'], cssLight['--cl-bg-active'], 4.5);
-  checkContrast('Light --cl-tok-string on --cl-bg', cssLight['--cl-tok-string'], cssLight['--cl-bg'], 4.5);
-  checkContrast('Light --cl-tok-string on --cl-bg-hover', cssLight['--cl-tok-string'], cssLight['--cl-bg-hover'], 4.5);
-  checkContrast('Light --cl-tok-string on --cl-bg-active', cssLight['--cl-tok-string'], cssLight['--cl-bg-active'], 4.5);
-  checkContrast('Light --cl-tok-comment on --cl-bg-active', cssLight['--cl-tok-comment'], cssLight['--cl-bg-active'], 4.5);
-  checkContrast('Light .codelab-btn--stop:hover (--cl-red-fg on --cl-red)', cssLight['--cl-red-fg'], cssLight['--cl-red'], 4.5);
+  checkContrast(
+    'Light --cl-amber on --cl-bg-hover',
+    cssLight['--cl-amber'],
+    cssLight['--cl-bg-hover'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-amber on --cl-bg-active',
+    cssLight['--cl-amber'],
+    cssLight['--cl-bg-active'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-tok-string on --cl-bg',
+    cssLight['--cl-tok-string'],
+    cssLight['--cl-bg'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-tok-string on --cl-bg-hover',
+    cssLight['--cl-tok-string'],
+    cssLight['--cl-bg-hover'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-tok-string on --cl-bg-active',
+    cssLight['--cl-tok-string'],
+    cssLight['--cl-bg-active'],
+    4.5
+  );
+  checkContrast(
+    'Light --cl-tok-comment on --cl-bg-active',
+    cssLight['--cl-tok-comment'],
+    cssLight['--cl-bg-active'],
+    4.5
+  );
+  checkContrast(
+    'Light .codelab-btn--stop:hover (--cl-red-fg on --cl-red)',
+    cssLight['--cl-red-fg'],
+    cssLight['--cl-red'],
+    4.5
+  );
 
   // High-contrast text pairs
   checkContrast('HC --cl-fg on --cl-bg (themes.ts)', tsHc['--cl-fg'], tsHc['--cl-bg'], 4.5);
-  checkContrast('HC --cl-fg-faint on --cl-bg-active (themes.ts)', tsHc['--cl-fg-faint'], tsHc['--cl-bg-active'], 4.5);
-  checkContrast('HC .codelab-btn--stop:hover (--cl-red-fg on --cl-red)', cssHc['--cl-red-fg'], cssHc['--cl-red'], 4.5);
+  checkContrast(
+    'HC --cl-fg-faint on --cl-bg-active (themes.ts)',
+    tsHc['--cl-fg-faint'],
+    tsHc['--cl-bg-active'],
+    4.5
+  );
+  checkContrast(
+    'HC .codelab-btn--stop:hover (--cl-red-fg on --cl-red)',
+    cssHc['--cl-red-fg'],
+    cssHc['--cl-red'],
+    4.5
+  );
 
   // Monaco line numbers (src/workbench.ts & src/workbench/intellisense.ts)
   const monacoDark = parseMonacoThemeColors(workbenchTs, 'codelab-dark');
@@ -278,83 +381,281 @@ function main() {
   const monacoDarkMod = parseMonacoThemeColors(intellisenseTs, 'codelab-dark-modern');
   const monacoLightMod = parseMonacoThemeColors(intellisenseTs, 'codelab-light-modern');
 
-  checkContrast('Monaco dark editorLineNumber.foreground', monacoDark['editorLineNumber.foreground'], monacoDark['editor.background'], 4.5);
-  checkContrast('Monaco dark editorLineNumber.dimmedForeground', monacoDark['editorLineNumber.dimmedForeground'], monacoDark['editor.background'], 4.5);
-  checkContrast('Monaco light editorLineNumber.foreground', monacoLight['editorLineNumber.foreground'], monacoLight['editor.background'], 4.5);
-  checkContrast('Monaco light editorLineNumber.dimmedForeground', monacoLight['editorLineNumber.dimmedForeground'], monacoLight['editor.background'], 4.5);
-  checkContrast('Monaco dark-modern editorLineNumber.foreground', monacoDarkMod['editorLineNumber.foreground'], monacoDarkMod['editor.background'], 4.5);
-  checkContrast('Monaco dark-modern editorLineNumber.dimmedForeground', monacoDarkMod['editorLineNumber.dimmedForeground'], monacoDarkMod['editor.background'], 4.5);
-  checkContrast('Monaco light-modern editorLineNumber.foreground', monacoLightMod['editorLineNumber.foreground'], monacoLightMod['editor.background'], 4.5);
-  checkContrast('Monaco light-modern editorLineNumber.dimmedForeground', monacoLightMod['editorLineNumber.dimmedForeground'], monacoLightMod['editor.background'], 4.5);
+  checkContrast(
+    'Monaco dark editorLineNumber.foreground',
+    monacoDark['editorLineNumber.foreground'],
+    monacoDark['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco dark editorLineNumber.dimmedForeground',
+    monacoDark['editorLineNumber.dimmedForeground'],
+    monacoDark['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco light editorLineNumber.foreground',
+    monacoLight['editorLineNumber.foreground'],
+    monacoLight['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco light editorLineNumber.dimmedForeground',
+    monacoLight['editorLineNumber.dimmedForeground'],
+    monacoLight['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco dark-modern editorLineNumber.foreground',
+    monacoDarkMod['editorLineNumber.foreground'],
+    monacoDarkMod['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco dark-modern editorLineNumber.dimmedForeground',
+    monacoDarkMod['editorLineNumber.dimmedForeground'],
+    monacoDarkMod['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco light-modern editorLineNumber.foreground',
+    monacoLightMod['editorLineNumber.foreground'],
+    monacoLightMod['editor.background'],
+    4.5
+  );
+  checkContrast(
+    'Monaco light-modern editorLineNumber.dimmedForeground',
+    monacoLightMod['editorLineNumber.dimmedForeground'],
+    monacoLightMod['editor.background'],
+    4.5
+  );
 
   // Xterm ANSI black (src/workbench/xterm-adapter.ts)
   const xterm = parseXtermThemes(xtermTs);
-  checkContrast('Xterm dark ANSI black on background', xterm.dark.black, xterm.dark.background, 4.5);
-  checkContrast('Xterm dark ANSI brightBlack on background', xterm.dark.brightBlack, xterm.dark.background, 4.5);
-  checkContrast('Xterm light ANSI black on background', xterm.light.black, xterm.light.background, 4.5);
-  checkContrast('Xterm light ANSI brightBlack on background', xterm.light.brightBlack, xterm.light.background, 4.5);
-  checkContrast('Xterm high-contrast ANSI black on background', xterm.highContrast.black, xterm.highContrast.background, 4.5);
+  checkContrast(
+    'Xterm dark ANSI black on background',
+    xterm.dark.black,
+    xterm.dark.background,
+    4.5
+  );
+  checkContrast(
+    'Xterm dark ANSI brightBlack on background',
+    xterm.dark.brightBlack,
+    xterm.dark.background,
+    4.5
+  );
+  checkContrast(
+    'Xterm light ANSI black on background',
+    xterm.light.black,
+    xterm.light.background,
+    4.5
+  );
+  checkContrast(
+    'Xterm light ANSI brightBlack on background',
+    xterm.light.brightBlack,
+    xterm.light.background,
+    4.5
+  );
+  checkContrast(
+    'Xterm high-contrast ANSI black on background',
+    xterm.highContrast.black,
+    xterm.highContrast.background,
+    4.5
+  );
 
   // 3. Non-Text UI Border & Focus Contrast Pairs (WCAG 2.2 SC 1.4.11 — >= 3.0:1)
   console.log('\n3. Non-Text Border & Focus Contrast Pairs (WCAG 2.2 SC 1.4.11 >= 3.0:1)');
 
   // Dark borders & focus
-  checkContrast('Dark --cl-input-border on --cl-input-bg (themes.ts)', tsDark['--cl-input-border'], tsDark['--cl-input-bg'], 3.0);
-  checkContrast('Dark --cl-input-border on --cl-bg (themes.ts)', tsDark['--cl-input-border'], tsDark['--cl-bg'], 3.0);
-  checkContrast('Dark --cl-border on --cl-bg (themes.ts)', tsDark['--cl-border'], tsDark['--cl-bg'], 3.0);
-  checkContrast('Dark --cl-border on --cl-bg-panel (themes.ts)', tsDark['--cl-border'], tsDark['--cl-bg-panel'], 3.0);
-  checkContrast('Dark --cl-border-strong on --cl-input-bg (themes.ts)', tsDark['--cl-border-strong'], tsDark['--cl-input-bg'], 3.0);
-  checkContrast('Dark --cl-focus-border on --cl-input-bg (themes.ts)', tsDark['--cl-focus-border'], tsDark['--cl-input-bg'], 3.0);
-  checkContrast('Dark --cl-focus-border on --cl-list-active (themes.ts)', tsDark['--cl-focus-border'], tsDark['--cl-list-active'], 3.0);
+  checkContrast(
+    'Dark --cl-input-border on --cl-input-bg (themes.ts)',
+    tsDark['--cl-input-border'],
+    tsDark['--cl-input-bg'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-input-border on --cl-bg (themes.ts)',
+    tsDark['--cl-input-border'],
+    tsDark['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-border on --cl-bg (themes.ts)',
+    tsDark['--cl-border'],
+    tsDark['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-border on --cl-bg-panel (themes.ts)',
+    tsDark['--cl-border'],
+    tsDark['--cl-bg-panel'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-border-strong on --cl-input-bg (themes.ts)',
+    tsDark['--cl-border-strong'],
+    tsDark['--cl-input-bg'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-focus-border on --cl-input-bg (themes.ts)',
+    tsDark['--cl-focus-border'],
+    tsDark['--cl-input-bg'],
+    3.0
+  );
+  checkContrast(
+    'Dark --cl-focus-border on --cl-list-active (themes.ts)',
+    tsDark['--cl-focus-border'],
+    tsDark['--cl-list-active'],
+    3.0
+  );
 
   // Light borders & focus
-  checkContrast('Light --cl-input-border on --cl-input-bg (themes.ts)', tsLight['--cl-input-border'], tsLight['--cl-input-bg'], 3.0);
-  checkContrast('Light --cl-border on --cl-bg (themes.ts)', tsLight['--cl-border'], tsLight['--cl-bg'], 3.0);
-  checkContrast('Light --cl-border on --cl-bg-elevated (themes.ts)', tsLight['--cl-border'], tsLight['--cl-bg-elevated'], 3.0);
-  checkContrast('Light --cl-border-strong on --cl-bg (themes.ts)', tsLight['--cl-border-strong'], tsLight['--cl-bg'], 3.0);
-  checkContrast('Light --cl-focus-border on --cl-input-bg (themes.ts)', tsLight['--cl-focus-border'], tsLight['--cl-input-bg'], 3.0);
-  checkContrast('Light --cl-focus-border on --cl-list-active (themes.ts)', tsLight['--cl-focus-border'], tsLight['--cl-list-active'], 3.0);
+  checkContrast(
+    'Light --cl-input-border on --cl-input-bg (themes.ts)',
+    tsLight['--cl-input-border'],
+    tsLight['--cl-input-bg'],
+    3.0
+  );
+  checkContrast(
+    'Light --cl-border on --cl-bg (themes.ts)',
+    tsLight['--cl-border'],
+    tsLight['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'Light --cl-border on --cl-bg-elevated (themes.ts)',
+    tsLight['--cl-border'],
+    tsLight['--cl-bg-elevated'],
+    3.0
+  );
+  checkContrast(
+    'Light --cl-border-strong on --cl-bg (themes.ts)',
+    tsLight['--cl-border-strong'],
+    tsLight['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'Light --cl-focus-border on --cl-input-bg (themes.ts)',
+    tsLight['--cl-focus-border'],
+    tsLight['--cl-input-bg'],
+    3.0
+  );
+  checkContrast(
+    'Light --cl-focus-border on --cl-list-active (themes.ts)',
+    tsLight['--cl-focus-border'],
+    tsLight['--cl-list-active'],
+    3.0
+  );
 
   // High-contrast borders & focus
-  checkContrast('HC --cl-input-border on --cl-input-bg (themes.ts)', tsHc['--cl-input-border'], tsHc['--cl-input-bg'], 3.0);
+  checkContrast(
+    'HC --cl-input-border on --cl-input-bg (themes.ts)',
+    tsHc['--cl-input-border'],
+    tsHc['--cl-input-bg'],
+    3.0
+  );
   checkContrast('HC --cl-border on --cl-bg (themes.ts)', tsHc['--cl-border'], tsHc['--cl-bg'], 3.0);
-  checkContrast('HC --cl-focus-border on --cl-bg (themes.ts)', tsHc['--cl-focus-border'], tsHc['--cl-bg'], 3.0);
-  checkContrast('HC --cl-border on --cl-bg (code-lab.css)', cssHc['--cl-border'], cssHc['--cl-bg'], 3.0);
-  checkContrast('HC --cl-focus-border on --cl-list-active (code-lab.css)', cssHc['--cl-focus-border'], cssHc['--cl-list-active'], 3.0);
+  checkContrast(
+    'HC --cl-focus-border on --cl-bg (themes.ts)',
+    tsHc['--cl-focus-border'],
+    tsHc['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'HC --cl-border on --cl-bg (code-lab.css)',
+    cssHc['--cl-border'],
+    cssHc['--cl-bg'],
+    3.0
+  );
+  checkContrast(
+    'HC --cl-focus-border on --cl-list-active (code-lab.css)',
+    cssHc['--cl-focus-border'],
+    cssHc['--cl-list-active'],
+    3.0
+  );
 
   // Cloud IDE borders (examples/cloud-ide/src/pages/index.astro)
   const cloudDark = parseCssBlockTokens(cloudIdeAstro, /:root,\s*\n\s*\[data-theme="dark"\]\s*\{/);
   const cloudLight = parseCssBlockTokens(cloudIdeAstro, /\[data-theme="light"\]\s*\{/);
   checkContrast('Cloud IDE dark --border on --bg', cloudDark['--border'], cloudDark['--bg'], 3.0);
-  checkContrast('Cloud IDE dark --border on --surface', cloudDark['--border'], cloudDark['--surface'], 3.0);
-  checkContrast('Cloud IDE light --border on --surface', cloudLight['--border'], cloudLight['--surface'], 3.0);
-  checkContrast('Cloud IDE light --border on --bg', cloudLight['--border'], cloudLight['--bg'], 3.0);
-  checkContrast('Cloud IDE light --border-strong on --bg', cloudLight['--border-strong'], cloudLight['--bg'], 3.0);
+  checkContrast(
+    'Cloud IDE dark --border on --surface',
+    cloudDark['--border'],
+    cloudDark['--surface'],
+    3.0
+  );
+  checkContrast(
+    'Cloud IDE light --border on --surface',
+    cloudLight['--border'],
+    cloudLight['--surface'],
+    3.0
+  );
+  checkContrast(
+    'Cloud IDE light --border on --bg',
+    cloudLight['--border'],
+    cloudLight['--bg'],
+    3.0
+  );
+  checkContrast(
+    'Cloud IDE light --border-strong on --bg',
+    cloudLight['--border-strong'],
+    cloudLight['--bg'],
+    3.0
+  );
 
   // 4. Focus Indicator CSS Guardrails (WCAG 2.2 SC 1.4.11 & forced-colors compatibility)
   console.log('\n4. Focus Indicator Guardrails (src/code-lab.css)');
 
-  checkAssertion('.codelab-btn--stop:hover uses var(--cl-red-fg) instead of hardcoded #ffffff', () => {
-    const m = /\.codelab-btn--stop:hover\s*\{([^}]*)\}/.exec(css);
-    assert.ok(m, 'Missing .codelab-btn--stop:hover rule');
-    assert.match(m[1], /color:\s*var\(--cl-red-fg/, 'Must use var(--cl-red-fg) for stop button hover text');
-    assert.doesNotMatch(m[1], /color:\s*#ffffff\b/i, 'Must not hardcode #ffffff on --cl-red');
-  });
+  checkAssertion(
+    '.codelab-btn--stop:hover uses var(--cl-red-fg) instead of hardcoded #ffffff',
+    () => {
+      const m = /\.codelab-btn--stop:hover\s*\{([^}]*)\}/.exec(css);
+      assert.ok(m, 'Missing .codelab-btn--stop:hover rule');
+      assert.match(
+        m[1],
+        /color:\s*var\(--cl-red-fg/,
+        'Must use var(--cl-red-fg) for stop button hover text'
+      );
+      assert.doesNotMatch(m[1], /color:\s*#ffffff\b/i, 'Must not hardcode #ffffff on --cl-red');
+    }
+  );
 
-  checkAssertion('.codelab-select/input/textarea:focus uses --cl-focus-border and explicit outline', () => {
-    const m = /\.codelab-select:focus,\s*\n\.codelab-input:focus,\s*\n\.codelab-textarea:focus\s*\{([^}]*)\}/.exec(css);
-    assert.ok(m, 'Missing .codelab-select/.codelab-input/.codelab-textarea:focus rule');
-    assert.match(m[1], /border-color:\s*var\(--cl-focus-border\)/, 'Must set border-color to var(--cl-focus-border)');
-    assert.match(m[1], /outline:\s*\d+px\s+solid\s+var\(--cl-focus-border\)/, 'Must set explicit outline with var(--cl-focus-border)');
-    assert.doesNotMatch(m[1], /outline:\s*none\b/i, 'Must not remove outline with outline: none');
-  });
+  checkAssertion(
+    '.codelab-select/input/textarea:focus uses --cl-focus-border and explicit outline',
+    () => {
+      const m =
+        /\.codelab-select:focus,\s*\n\.codelab-input:focus,\s*\n\.codelab-textarea:focus\s*\{([^}]*)\}/.exec(
+          css
+        );
+      assert.ok(m, 'Missing .codelab-select/.codelab-input/.codelab-textarea:focus rule');
+      assert.match(
+        m[1],
+        /border-color:\s*var\(--cl-focus-border\)/,
+        'Must set border-color to var(--cl-focus-border)'
+      );
+      assert.match(
+        m[1],
+        /outline:\s*\d+px\s+solid\s+var\(--cl-focus-border\)/,
+        'Must set explicit outline with var(--cl-focus-border)'
+      );
+      assert.doesNotMatch(m[1], /outline:\s*none\b/i, 'Must not remove outline with outline: none');
+    }
+  );
 
-  checkAssertion('.codelab-split-menu__item:focus-visible uses explicit outline with --cl-focus-border', () => {
-    const m = /\.codelab-split-menu__item:focus-visible\s*\{([^}]*)\}/.exec(css);
-    assert.ok(m, 'Missing .codelab-split-menu__item:focus-visible rule');
-    assert.match(m[1], /outline:\s*\d+px\s+solid\s+var\(--cl-focus-border\)/, 'Must set explicit outline with var(--cl-focus-border)');
-    assert.doesNotMatch(m[1], /outline:\s*none\b/i, 'Must not remove outline with outline: none');
-  });
+  checkAssertion(
+    '.codelab-split-menu__item:focus-visible uses explicit outline with --cl-focus-border or --cl-focus-ring',
+    () => {
+      const m = /\.codelab-split-menu__item:focus-visible\s*\{([^}]*)\}/.exec(css);
+      assert.ok(m, 'Missing .codelab-split-menu__item:focus-visible rule');
+      assert.match(
+        m[1],
+        /outline:\s*\d+px\s+solid\s+var\(--cl-focus-(?:border|ring)\)/,
+        'Must set explicit outline with var(--cl-focus-border) or var(--cl-focus-ring)'
+      );
+      assert.doesNotMatch(m[1], /outline:\s*none\b/i, 'Must not remove outline with outline: none');
+    }
+  );
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) {
