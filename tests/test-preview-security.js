@@ -320,6 +320,121 @@ async function runSuite() {
     }
   });
 
+  console.log('\n--- preview-navigate loopback restriction ---');
+
+  await test('P15 codelab:preview-navigate allows valid loopback targets without calling window.open', async () => {
+    const wb = withServer(makeWorkbench());
+    const listeners = [];
+    const opened = [];
+    const prevAdd = globalThis.window.addEventListener;
+    const prevOpen = globalThis.window.open;
+    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
+    globalThis.window.open = (...args) => { opened.push(args); return {}; };
+    try {
+      await wb._openWebPreview(3000);
+      const iframe = wb.container.querySelector('#cl-preview-iframe');
+      iframe.contentWindow = { marker: 'preview-frame' };
+      const handler = listeners[0];
+      assert.ok(handler, 'preview message handler must be installed');
+
+      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' } });
+      assert.equal(wb.previewState.port, 3000);
+      assert.equal(wb.previewState.path, '/ok');
+
+      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', path: '/about?tab=1#top' } });
+      assert.equal(wb.previewState.port, 3000);
+      assert.equal(wb.previewState.path, '/about?tab=1#top');
+
+      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', href: 'http://127.0.0.1:3000/loopback' } });
+      assert.equal(wb.previewState.port, 3000);
+      assert.equal(wb.previewState.path, '/loopback');
+
+      assert.equal(opened.length, 0, 'loopback navigation must never call window.open');
+    } finally {
+      globalThis.window.addEventListener = prevAdd;
+      globalThis.window.open = prevOpen;
+      wb.destroy();
+    }
+  });
+
+  await test('P16 codelab:preview-navigate drops external, bare-domain, protocol-relative, and userinfo payloads', async () => {
+    const wb = withServer(makeWorkbench());
+    const listeners = [];
+    const opened = [];
+    const prevAdd = globalThis.window.addEventListener;
+    const prevOpen = globalThis.window.open;
+    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
+    globalThis.window.open = (...args) => { opened.push(args); return {}; };
+    try {
+      await wb._openWebPreview(3000, '/initial');
+      const iframe = wb.container.querySelector('#cl-preview-iframe');
+      iframe.contentWindow = { marker: 'preview-frame' };
+      const handler = listeners[0];
+
+      const maliciousPayloads = [
+        { type: 'codelab:preview-navigate', href: 'https://example.invalid/marker' },
+        { type: 'codelab:preview-navigate', href: 'http://127.0.0.1:3000@example.invalid/userinfo' },
+        { type: 'codelab:preview-navigate', href: '//example.invalid/protocol-relative' },
+        { type: 'codelab:preview-navigate', href: '/\\example.invalid/backslash-relative' },
+        { type: 'codelab:preview-navigate', href: 'javascript:alert(1)' },
+        { type: 'codelab:preview-navigate', href: 'data:text/html,<script>alert(1)</script>' },
+        { type: 'codelab:preview-navigate', path: 'example.invalid/bare-marker' },
+        { type: 'codelab:preview-navigate', path: '//example.invalid/x' },
+        { type: 'codelab:preview-navigate', path: '/\\example.invalid/x' },
+        { type: 'codelab:preview-navigate', port: '3000@example.invalid', path: '/port-marker' },
+        { type: 'codelab:preview-navigate', port: 0, path: '/zero-port' },
+        { type: 'codelab:preview-navigate', port: 65536, path: '/overflow-port' },
+        { type: 'codelab:preview-navigate', port: -1, path: '/negative-port' }
+      ];
+
+      for (const data of maliciousPayloads) {
+        handler({ source: iframe.contentWindow, origin: 'null', data });
+      }
+
+      assert.equal(opened.length, 0, 'untrusted preview-navigate payloads must never call window.open');
+      assert.equal(wb.previewState.port, 3000, 'rejected payloads must not mutate previewState.port');
+      assert.equal(wb.previewState.path, '/initial', 'rejected payloads must not mutate previewState.path');
+
+      // Valid loopback target still works after rejected messages.
+      handler({ source: iframe.contentWindow, origin: 'null', data: { type: 'codelab:preview-navigate', port: 3000, path: '/ok' } });
+      assert.equal(wb.previewState.path, '/ok');
+      assert.equal(opened.length, 0);
+    } finally {
+      globalThis.window.addEventListener = prevAdd;
+      globalThis.window.open = prevOpen;
+      wb.destroy();
+    }
+  });
+
+  await test('P17 user-initiated _previewGo opens external URLs with noopener,noreferrer and respects allowExternal', async () => {
+    const wb = withServer(makeWorkbench());
+    const opened = [];
+    const prevOpen = globalThis.window.open;
+    globalThis.window.open = (url, target, features) => {
+      opened.push({ url, target, features });
+      return {};
+    };
+    try {
+      await wb._openWebPreview(3000, '/start');
+
+      // Guarded call must not open external URLs.
+      await wb._previewGo('https://example.invalid/blocked', { allowExternal: false });
+      await wb._previewGo('example.invalid/bare', { allowExternal: false });
+      assert.equal(opened.length, 0, 'allowExternal: false must block window.open');
+      assert.equal(wb.previewState.path, '/start');
+
+      // User-initiated call (default allowExternal: true) opens with noopener,noreferrer.
+      await wb._previewGo('https://example.com/docs');
+      assert.equal(opened.length, 1);
+      assert.equal(opened[0].url, 'https://example.com/docs');
+      assert.equal(opened[0].target, '_blank');
+      assert.equal(opened[0].features, 'noopener,noreferrer');
+    } finally {
+      globalThis.window.open = prevOpen;
+      wb.destroy();
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`P0-3 Preview Security Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

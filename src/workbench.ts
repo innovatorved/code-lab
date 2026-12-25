@@ -9750,9 +9750,9 @@ int main() {
               }
             });
         } else if (data.type === 'codelab:preview-navigate') {
-          const navHref = data.href || (data.path ? (data.port ? `http://127.0.0.1:${data.port}${data.path}` : String(data.path)) : '');
+          const navHref = this._resolveLoopbackPreviewNavTarget(data);
           if (navHref) {
-            this._previewGo(String(navHref));
+            this._previewGo(navHref, { allowExternal: false });
           }
         } else if (data.type === 'codelab:preview-url-change') {
           if (data.path && typeof data.path === 'string') {
@@ -9884,12 +9884,98 @@ int main() {
       return null;
     }
 
-    _previewGo(urlOrPath) {
+    _isLoopbackPreviewHost(hostname) {
+      const host = String(hostname || '').toLowerCase();
+      return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]';
+    }
+
+    _parseValidPreviewPort(rawPort) {
+      if (typeof rawPort === 'number') {
+        return Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : null;
+      }
+      if (typeof rawPort === 'string' && /^\d+$/.test(rawPort)) {
+        const parsed = Number(rawPort);
+        return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : null;
+      }
+      return null;
+    }
+
+    _resolveLoopbackPreviewNavTarget(data) {
+      if (!data || typeof data !== 'object') return null;
+      const fallbackPort = this._parseValidPreviewPort(this.previewState && this.previewState.port)
+        || this._parseValidPreviewPort(this._firstListeningPort())
+        || 3000;
+
+      if (data.href !== undefined && data.href !== null && data.href !== '') {
+        if (typeof data.href !== 'string') return null;
+        const rawHref = data.href.trim();
+        if (!rawHref) return null;
+        if (rawHref.startsWith('/')) {
+          if (rawHref.startsWith('//') || rawHref.startsWith('/\\')) return null;
+          try {
+            const parsed = new URL(rawHref, `http://127.0.0.1:${fallbackPort}`);
+            if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.username || parsed.password) {
+              return null;
+            }
+            const parsedPort = parsed.port ? this._parseValidPreviewPort(parsed.port) : 80;
+            if (parsedPort !== fallbackPort) return null;
+            return parsed.href;
+          } catch (err) {
+            this.logger.debug('Rejected invalid relative preview navigate href.', err);
+            return null;
+          }
+        }
+        try {
+          const parsed = new URL(rawHref);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+          if (parsed.username || parsed.password) return null;
+          if (!this._isLoopbackPreviewHost(parsed.hostname)) return null;
+          if (parsed.port && this._parseValidPreviewPort(parsed.port) === null) return null;
+          return parsed.href;
+        } catch (err) {
+          this.logger.debug('Rejected non-loopback or malformed preview navigate href.', err);
+          return null;
+        }
+      }
+
+      if (data.path === undefined || data.path === null || data.path === '') return null;
+      if (typeof data.path !== 'string') return null;
+      if (!data.path.startsWith('/') || data.path.startsWith('//') || data.path.startsWith('/\\')) return null;
+
+      let port = fallbackPort;
+      if (data.port !== undefined && data.port !== null && data.port !== '') {
+        const parsedPort = this._parseValidPreviewPort(data.port);
+        if (parsedPort === null) return null;
+        port = parsedPort;
+      }
+
+      try {
+        const candidate = `http://127.0.0.1:${port}${data.path}`;
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.username || parsed.password) {
+          return null;
+        }
+        const resolvedPort = parsed.port ? this._parseValidPreviewPort(parsed.port) : 80;
+        if (resolvedPort !== port) return null;
+        return parsed.href;
+      } catch (err) {
+        this.logger.debug('Rejected malformed preview navigate path/port.', err);
+        return null;
+      }
+    }
+
+    _previewGo(urlOrPath, { allowExternal = true } = {}) {
       let url = String(urlOrPath || '').trim();
       if (!url) return Promise.resolve();
 
       const loopbackPort = this.previewState.port || this._firstListeningPort() || 3000;
       const localHostRe = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/.*)?$/i;
+
+      if (!allowExternal && !/^https?:\/\//i.test(url) && !localHostRe.test(url)) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//') || url.startsWith('/\\')) {
+          return Promise.resolve();
+        }
+      }
 
       // Normalize the input into an absolute URL.
       if (!/^https?:\/\//i.test(url)) {
@@ -9908,20 +9994,30 @@ int main() {
       let isExternal = false;
       try {
         const u = new URL(url);
-        const host = (u.hostname || '').toLowerCase();
-        isExternal = !(host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]');
-      } catch (_) { isExternal = false; }
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          if (!allowExternal) return Promise.resolve();
+        }
+        isExternal = !this._isLoopbackPreviewHost(u.hostname);
+      } catch (err) {
+        this.logger.debug('Could not parse preview navigation URL.', err);
+        if (!allowExternal) return Promise.resolve();
+        isExternal = false;
+      }
 
       if (isExternal) {
+        if (!allowExternal) return Promise.resolve();
         let opened = false;
         if (typeof window !== 'undefined' && typeof window.open === 'function') {
           try {
-            const win = window.open(url, '_blank');
+            const win = window.open(url, '_blank', 'noopener,noreferrer');
             if (win) {
               try { win.opener = null; } catch (err) { this.logger.debug('Could not clear win.opener.', err); }
               opened = true;
             }
-          } catch (_) { opened = false; }
+          } catch (err) {
+            this.logger.debug('Could not open external preview URL.', err);
+            opened = false;
+          }
         }
         if (typeof this._showToast === 'function') {
           this._showToast(
