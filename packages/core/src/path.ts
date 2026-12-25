@@ -75,28 +75,62 @@ export const PosixPath = {
   }
 };
 
-export function globToRegExp(pattern: string): RegExp {
+export interface GlobToRegExpOptions {
+  /** When true (default), `*` and `?` do not cross `/` and `**\/` matches zero or more path segments. */
+  isPath?: boolean;
+  /** When true, `[...]` bracket character classes (including `[!...]`) are compiled into regex classes. Default: false. */
+  characterClasses?: boolean;
+}
+
+export function globToRegExp(pattern: string, options: GlobToRegExpOptions = {}): RegExp {
+  const isPath = options.isPath ?? true;
+  const characterClasses = options.characterClasses ?? false;
   let regex = '^';
   let i = 0;
   while (i < pattern.length) {
     const ch = pattern[i];
     if (ch === '*') {
-      if (pattern[i + 1] === '*') {
-        if (pattern[i + 2] === '/') {
-          regex += '(?:.*/)?';
-          i += 3;
+      if (isPath) {
+        if (pattern[i + 1] === '*') {
+          if (pattern[i + 2] === '/') {
+            regex += '(?:.*/)?';
+            i += 3;
+            continue;
+          }
+          regex += '.*';
+          i += 2;
           continue;
         }
+        regex += '[^/]*';
+        i++;
+        continue;
+      }
+      if (pattern[i + 1] === '*') {
         regex += '.*';
         i += 2;
         continue;
       }
-      regex += '[^/]*';
+      regex += '.*';
       i++;
       continue;
     }
     if (ch === '?') {
-      regex += '[^/]';
+      regex += isPath ? '[^/]' : '.';
+      i++;
+      continue;
+    }
+    if (ch === '[' && characterClasses) {
+      const close = pattern.indexOf(']', i + 1);
+      if (close !== -1) {
+        let inner = pattern.slice(i + 1, close);
+        if (inner.startsWith('!')) {
+          inner = '^' + inner.slice(1);
+        }
+        regex += '[' + inner + ']';
+        i = close + 1;
+        continue;
+      }
+      regex += '\\[';
       i++;
       continue;
     }

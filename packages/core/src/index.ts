@@ -38,6 +38,7 @@ export {
 } from './errors';
 
 export {
+  type GlobToRegExpOptions,
   PosixPath,
   globToRegExp,
   matchesGlob

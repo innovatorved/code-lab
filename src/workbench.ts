@@ -5403,37 +5403,17 @@ int main() {
     }
 
     _globToRegExp(globStr) {
-      let pat = String(globStr || '').trim().replace(/^\/+/, '');
+      const pat = String(globStr || '').trim().replace(/^\/+/, '');
       if (!pat) return null;
-      let regex = '^';
-      let i = 0;
-      while (i < pat.length) {
-        const c = pat[i];
-        if (c === '*' && pat[i + 1] === '*') {
-          if (pat[i + 2] === '/') {
-            regex += '(?:.+/)?';
-            i += 3;
-          } else {
-            regex += '.*';
-            i += 2;
-          }
-        } else if (c === '*') {
-          regex += '[^/]*';
-          i++;
-        } else if (c === '?') {
-          regex += '[^/]';
-          i++;
-        } else if ('.+^${}()|[]\\'.includes(c)) {
-          regex += '\\' + c;
-          i++;
-        } else {
-          regex += c;
-          i++;
-        }
-      }
-      regex += '$';
+      const mod = getModular();
+      const toRegExp =
+        (mod && typeof mod.globToRegExp === 'function' && mod.globToRegExp) ||
+        (typeof CodeLabPath !== 'undefined' && CodeLabPath && typeof CodeLabPath.globToRegExp === 'function' && CodeLabPath.globToRegExp) ||
+        (root && root.CodeLabPath && typeof root.CodeLabPath.globToRegExp === 'function' && root.CodeLabPath.globToRegExp) ||
+        null;
+      if (!toRegExp) return null;
       try {
-        return new RegExp(regex);
+        return toRegExp(pat);
       } catch (err) {
         void err;
         return null;

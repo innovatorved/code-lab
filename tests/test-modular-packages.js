@@ -446,6 +446,144 @@ async function main() {
     }
   });
 
+  await runTest('[M8] @code-lab/core globToRegExp supports default, isPath, and characterClasses options consistently', () => {
+    const { globToRegExp, matchesGlob, PosixPath } = Modular;
+
+    // Default mode: isPath=true, characterClasses=false
+    const defaultStar = globToRegExp('*.ts');
+    assert.equal(defaultStar.test('app.ts'), true);
+    assert.equal(defaultStar.test('src/app.ts'), false, 'default * must not cross /');
+
+    const defaultGlobstar = globToRegExp('**/dist/**');
+    assert.equal(defaultGlobstar.test('dist/app.js'), true);
+    assert.equal(defaultGlobstar.test('packages/core/dist/index.js'), true);
+    assert.equal(defaultGlobstar.test('src/index.ts'), false);
+
+    // Brackets are literal when characterClasses=false (default)
+    const literalBracket = globToRegExp('file[1].ts');
+    assert.equal(literalBracket.test('file[1].ts'), true);
+    assert.equal(literalBracket.test('file1.ts'), false);
+
+    // Non-path mode: isPath=false allows * and ? to cross /
+    const nonPath = globToRegExp('a*b?c', { isPath: false });
+    assert.equal(nonPath.test('a/x/b/c'), true);
+    assert.equal(nonPath.test('abxc'), true);
+    assert.equal(globToRegExp('a/**/b', { isPath: false }).test('a/b'), false);
+    assert.equal(globToRegExp('a/**/b', { isPath: false }).test('a/x/b'), true);
+
+    // Character classes mode: characterClasses=true supports [...], [!...] and unclosed [
+    const charClass = globToRegExp('[a-c][!0-9]?.txt', { isPath: true, characterClasses: true });
+    assert.equal(charClass.test('ax1.txt'), true);
+    assert.equal(charClass.test('a51.txt'), false);
+    assert.equal(charClass.test('dx1.txt'), false);
+    assert.equal(charClass.test('ax/.txt'), false, 'isPath=true keeps ? from crossing /');
+
+    const unclosed = globToRegExp('file[1.txt', { characterClasses: true });
+    assert.equal(unclosed.test('file[1.txt'), true);
+
+    // Double-bracket mode: isPath=false, characterClasses=false
+    const dblBracket = globToRegExp('src/[1]*', { isPath: false, characterClasses: false });
+    assert.equal(dblBracket.test('src/[1]/a/b'), true);
+    assert.equal(dblBracket.test('src/1/a/b'), false);
+
+    // matchesGlob & PosixPath sanity
+    assert.equal(matchesGlob('/src/utils/path.ts', '**/utils/*.ts'), true);
+    assert.equal(PosixPath.relative('/workspace', '/workspace/src/app.ts'), 'src/app.ts');
+    assert.equal(PosixPath.relative('/workspace/src', '/workspace/lib/util.ts'), '../lib/util.ts');
+  });
+
+  await runTest('[M9] Shell PosixPath delegation (including relative & tsc), globs, and standalone dist/shell.js work identically', async () => {
+    const vm = require('node:vm');
+    const shellSource = fs.readFileSync(path.join(loader.ROOT, 'dist', 'shell.js'), 'utf8');
+    assert.equal(
+      shellSource.includes('CodeLabModular'),
+      false,
+      'standalone dist/shell.js must not bundle CodeLabModular'
+    );
+
+    const sandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      URL,
+      TextEncoder,
+      TextDecoder,
+      Uint8Array,
+      Map,
+      Set,
+      Promise,
+      RegExp,
+      Date,
+      Math,
+      JSON,
+      Error,
+      TypeError,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      Symbol
+    };
+    sandbox.globalThis = sandbox;
+    const ctx = vm.createContext(sandbox);
+    vm.runInContext(shellSource, ctx);
+
+    const standaloneShell = sandbox.CodeLabShell;
+    assert.ok(standaloneShell && standaloneShell.PosixPath, 'standalone dist/shell.js exposes CodeLabShell.PosixPath');
+    assert.equal(typeof standaloneShell.PosixPath.relative, 'function', 'CodeLabShell.PosixPath.relative must exist');
+    assert.equal(standaloneShell.PosixPath.relative('/workspace', '/workspace/src/app.ts'), 'src/app.ts');
+    assert.equal(standaloneShell.PosixPath.relative('/workspace/src', '/workspace/src'), '.');
+    assert.equal(standaloneShell.PosixPath.normalize(''), '/', 'shell normalize("") preserves "/"');
+    assert.equal(standaloneShell.PosixPath.basename('/foo/.js', '.js'), '.js');
+    assert.equal(standaloneShell.PosixPath.resolve('/workspace', '~/notes.txt'), '/home/codelab/notes.txt');
+
+    // Also verify full-bundle CodeLabShell.PosixPath.relative
+    assert.equal(loader.shell.PosixPath.relative('/workspace', '/workspace/src/app.ts'), 'src/app.ts');
+
+    // Exercise shell runtime in standalone bundle: glob expansion, dotfile protection, find -name, [[ ]], and tsc
+    const vfs = loader.runtime.createVirtualFs({
+      '/workspace/a1.txt': 'a1',
+      '/workspace/b2.txt': 'b2',
+      '/workspace/z9.txt': 'z9',
+      '/workspace/.env': 'SECRET=1',
+      '/workspace/src/app.ts': 'export const answer: number = 42;\n',
+      '/workspace/src/broken.ts': 'export const x = (\n'
+    });
+    const sh = standaloneShell.createPosixShell({ vfs, cwd: '/workspace' });
+
+    // Bracket class glob expansion + dotfile protection
+    const globRes = await sh.execute('echo [a-b]*.txt');
+    assert.equal(globRes.code, 0);
+    assert.equal(globRes.stdout.trim(), 'a1.txt b2.txt');
+
+    const starRes = await sh.execute('echo *');
+    assert.equal(starRes.code, 0);
+    assert.equal(starRes.stdout.includes('.env'), false, 'POSIX * must not match dotfiles');
+
+    // find -name with bracket character classes
+    const findRes = await sh.execute('find /workspace -name "[a-b]*.txt"');
+    assert.equal(findRes.code, 0);
+    assert.ok(findRes.stdout.includes('/workspace/a1.txt'));
+    assert.ok(findRes.stdout.includes('/workspace/b2.txt'));
+    assert.equal(findRes.stdout.includes('z9.txt'), false);
+
+    // [[ ... ]] pattern matching (isPath=false, characterClasses=false)
+    assert.equal((await sh.execute('[[ "src/app.ts" == src/* ]]')).code, 0);
+    assert.equal((await sh.execute('[[ "a/b/c" == a*c ]]')).code, 0);
+    assert.equal((await sh.execute('[[ "file[1].ts" == file[1].ts ]]')).code, 0);
+    assert.equal((await sh.execute('[[ "file1.ts" == file[1].ts ]]')).code, 1);
+
+    // tsc builtin exercises PosixPath.relative both on emit and on syntax error
+    const tscOk = await sh.execute('tsc src/app.ts --outDir dist');
+    assert.equal(tscOk.code, 0, `tsc emit should succeed: ${tscOk.stderr}`);
+    assert.equal(vfs.existsSync('/workspace/dist/src/app.js'), true, 'tsc --outDir should emit using PosixPath.relative');
+
+    const tscErr = await sh.execute('tsc src/broken.ts --noEmit');
+    assert.equal(tscErr.code, 2);
+    assert.ok(tscErr.stderr.includes('src/broken.ts'), `tsc error should format relative path: ${tscErr.stderr}`);
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`Modular Architecture Suite FAILED: ${passed} passed, ${failures.length} failed`);

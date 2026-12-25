@@ -19,6 +19,7 @@
   "include": [
     "src/csp.ts",
     "src/logger.ts",
+    "src/path.ts",
     "src/html.ts",
     "src/zip.ts",
     "src/storage.ts",

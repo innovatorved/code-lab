@@ -8,6 +8,8 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import { globToRegExp } from '@code-lab/core';
+
 export interface SearchOptions {
   query?: string;
   replacement?: string;
@@ -109,44 +111,8 @@ export function matchesGlob(filePath: string, pattern: string): boolean {
     return normPath.includes(normPattern);
   }
 
-  // Convert glob pattern to regular expression
-  let regexStr = '^';
-  let i = 0;
-  while (i < normPattern.length) {
-    const c = normPattern[i];
-    if (c === '*') {
-      if (normPattern[i + 1] === '*') {
-        i += 2;
-        if (normPattern[i] === '/') {
-          // `/**/` or leading `**/` matches zero or more directory segments
-          regexStr += '(?:.*/)?';
-          i++;
-        } else {
-          regexStr += '.*';
-        }
-        continue;
-      } else {
-        regexStr += '[^/]*';
-        i++;
-        continue;
-      }
-    } else if (c === '?') {
-      regexStr += '[^/]';
-      i++;
-      continue;
-    } else if ('./+^$()|[]{}\\'.includes(c)) {
-      regexStr += '\\' + c;
-      i++;
-      continue;
-    } else {
-      regexStr += c;
-      i++;
-    }
-  }
-  regexStr += '$';
-
   try {
-    const re = new RegExp(regexStr);
+    const re = globToRegExp(normPattern);
     if (re.test(normPath)) return true;
     // Also allow basename match when pattern has no directory separator (e.g. `*.ts` matching `src/app.ts`)
     if (!normPattern.includes('/')) {
