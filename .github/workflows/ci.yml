@@ -161,12 +161,16 @@ jobs:
         run: node tools/fetch-unkernel.js --out tests/browser/fixtures/linux
 
       - name: Run browser tests
+        id: browser-tests
         run: bunx playwright test
 
       - name: Upload Playwright report
-        if: failure()
+        if: failure() && steps.browser-tests.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
-          path: playwright-report/
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: error
           retention-days: 7
