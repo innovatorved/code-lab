@@ -2755,40 +2755,26 @@ int main() {
     }
 
     _ensureNarrowViewportListener() {
-      if (this._narrowViewportMedia || typeof window === 'undefined') return;
+      if (this._narrowViewportMedia || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
       try {
-        if (typeof window.matchMedia === 'function') {
-          const mql = window.matchMedia('(max-width: 680px)');
-          if (mql) {
-            const onChange = (ev) => {
-              const matches = ev && typeof ev.matches === 'boolean' ? ev.matches : Boolean(mql.matches);
-              this._onNarrowViewportChange(matches);
-            };
-            if (typeof mql.addEventListener === 'function') {
-              mql.addEventListener('change', onChange);
-              this._narrowViewportCleanup = () => {
-                try { mql.removeEventListener('change', onChange); } catch (_err) { void _err; }
-              };
-            } else if (typeof mql.addListener === 'function') {
-              mql.addListener(onChange);
-              this._narrowViewportCleanup = () => {
-                try { mql.removeListener(onChange); } catch (_err) { void _err; }
-              };
-            }
-            this._narrowViewportMedia = mql;
-            return;
-          }
-        }
-        if (typeof window.addEventListener === 'function') {
-          const onResize = () => {
-            this._onNarrowViewportChange(this._isNarrowViewport());
-          };
-          window.addEventListener('resize', onResize);
+        const mql = window.matchMedia('(max-width: 680px)');
+        if (!mql) return;
+        const onChange = (ev) => {
+          const matches = ev && typeof ev.matches === 'boolean' ? ev.matches : Boolean(mql.matches);
+          this._onNarrowViewportChange(matches);
+        };
+        if (typeof mql.addEventListener === 'function') {
+          mql.addEventListener('change', onChange);
           this._narrowViewportCleanup = () => {
-            try { window.removeEventListener('resize', onResize); } catch (_err) { void _err; }
+            try { mql.removeEventListener('change', onChange); } catch (_err) { void _err; }
           };
-          this._narrowViewportMedia = true;
+        } else if (typeof mql.addListener === 'function') {
+          mql.addListener(onChange);
+          this._narrowViewportCleanup = () => {
+            try { mql.removeListener(onChange); } catch (_err) { void _err; }
+          };
         }
+        this._narrowViewportMedia = mql;
       } catch (_err) {
         void _err;
       }
