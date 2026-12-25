@@ -120,7 +120,6 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-sm);
-  outline: none;
   transition: border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
@@ -136,8 +135,12 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   border-color: var(--cl-focus-border, #a1a1aa);
 }
 
+.cl-settings-search:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .cl-settings-search:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: 2px;
 }
 
@@ -173,7 +176,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-settings-scope-tab:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: -2px;
   border-radius: var(--cl-radius-sm, 4px);
 }
@@ -233,7 +236,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-settings-cat-btn:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: 1px;
 }
 
@@ -392,7 +395,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-ui-btn:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: 2px;
 }
 
@@ -405,7 +408,6 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
   font-size: var(--cl-ui-text-sm);
-  outline: none;
   transition: border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
 }
 
@@ -417,8 +419,12 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   border-color: var(--cl-focus-border, #a1a1aa);
 }
 
+.cl-ui-control:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .cl-ui-control:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: 2px;
 }
 
@@ -447,8 +453,20 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-ui-checkbox:focus-visible {
-  outline: 2px solid var(--cl-accent, #f4f4f5);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent, #f4f4f5));
   outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .cl-settings-search:focus-visible,
+  .cl-settings-scope-tab:focus-visible,
+  .cl-settings-cat-btn:focus-visible,
+  .cl-ui-btn:focus-visible,
+  .cl-ui-control:focus-visible,
+  .cl-ui-checkbox:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-color: Highlight;
+  }
 }
 
 @media (max-width: 640px) {

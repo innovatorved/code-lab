@@ -7,6 +7,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent: var(--brand-accent, var(--accent, #f4f4f5));
   --cl-accent-hover: #ffffff;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #0f0f10));
+  --cl-focus-ring: var(--focus-ring, #f4f4f5);
   --cl-border: var(--ds-border, var(--border, #27272a));
   --cl-border-strong: var(--ds-border-strong, var(--border-strong, #3a3a3e));
   --cl-surface: var(--ds-surface, var(--surface, #18181a));
@@ -73,6 +74,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   --cl-accent: var(--brand-accent, var(--accent, #18181b));
   --cl-accent-hover: #27272a;
   --cl-accent-fg: var(--brand-accent-ink, var(--accent-fg, #ffffff));
+  --cl-focus-ring: var(--focus-ring, #171717);
   --cl-border: var(--ds-border, var(--border, #e6e4df));
   --cl-border-strong: var(--ds-border-strong, var(--border-strong, #d3d0c9));
   --cl-surface: var(--ds-surface, var(--surface, #ffffff));
@@ -209,7 +211,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 }
 
 .cl-sql-btn:focus-visible {
-  outline: 2px solid var(--cl-accent);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent));
   outline-offset: 2px;
 }
 
@@ -354,7 +356,6 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   color: transparent;
   caret-color: var(--cl-fg);
   background: transparent;
-  outline: none;
   -webkit-text-fill-color: transparent;
 }
 
@@ -367,8 +368,24 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   background: var(--cl-sql-selection);
 }
 
+.cl-sql-textarea:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .cl-sql-textarea:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--cl-accent);
+  outline: 2px solid var(--cl-focus-ring, var(--cl-accent));
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .cl-sql-btn:focus-visible,
+  .cl-sql-textarea:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-color: Highlight;
+  }
+  .cl-sql-textarea:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 /* Token highlight colors */
