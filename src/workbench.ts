@@ -7242,6 +7242,46 @@ class CodeLabWorkbench {
     }
 
     const actionItems = [];
+    const launcherBtn = this.container.querySelector(
+      '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
+    );
+    if (launcherBtn) {
+      const launcherLabel = (launcherBtn.textContent || '').trim() || 'Launcher';
+      const launcherSvg = launcherBtn.querySelector('svg');
+      const launcherIconHtml = launcherSvg
+        ? launcherSvg.outerHTML
+        : CL_ICONS.grid || CL_ICONS.home || '';
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="open-cloud-launcher">
+            <span class="codelab-toolbar-overflow__icon">${launcherIconHtml}</span>
+            <span class="codelab-toolbar-overflow__label">${escapeHtml(launcherLabel)}</span>
+          </button>
+        `);
+    }
+    if (this.hasGuidedLab && this.mode === 'guided') {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-demo">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.play || ''}</span>
+            <span class="codelab-toolbar-overflow__label">${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
+          </button>
+        `);
+      if (this.lang === 'sql') {
+        actionItems.push(`
+            <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
+              <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
+              <span class="codelab-toolbar-overflow__label">Explain Plan</span>
+            </button>
+          `);
+      }
+    }
+    if (this._hasWebContent()) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="preview-app">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.globe || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Preview</span>
+          </button>
+        `);
+    }
     const hasJsTsFiles = Object.keys(this.files || {}).some(
       (f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f)
     );
@@ -7269,6 +7309,14 @@ class CodeLabWorkbench {
           <span class="codelab-toolbar-overflow__label">Share</span>
         </button>
       `);
+    if (this.onClose) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="close-lab">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.close || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Exit Lab</span>
+          </button>
+        `);
+    }
 
     sections.push(`<div class="codelab-toolbar-overflow__actions">${actionItems.join('')}</div>`);
     menu.innerHTML = sections.join(
@@ -18721,7 +18769,16 @@ class CodeLabWorkbench {
           this._closeToolbarOverflowMenu();
         }
         if (action === 'run-code') this.runCode();
-        else if (action === 'run-entry') this.runEntry();
+        else if (action === 'open-cloud-launcher') {
+          const launcherBtn = this.container
+            ? this.container.querySelector(
+                '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
+              )
+            : null;
+          if (launcherBtn && typeof launcherBtn.click === 'function') {
+            launcherBtn.click();
+          }
+        } else if (action === 'run-entry') this.runEntry();
         else if (action === 'run-active-file') this.runActiveFile();
         else if (action === 'explain-sql') this.runSql('explain');
         else if (action === 'open-settings') this.openSettings();
@@ -30048,7 +30105,15 @@ class CodeLabWorkbench {
         }
       };
       controller.mount(slot);
-      this._openModalDialog(slot, { initialFocus: '[data-cl-kb-role="search"]' });
+      this._openModalDialog(slot, {
+        initialFocus: '[data-cl-kb-role="search"]',
+        onRequestClose: (reason) => {
+          if (reason === 'escape' && (this._isRecordingKeybinding || controller.isRecording)) {
+            return false;
+          }
+          return undefined;
+        }
+      });
       return;
     }
     slot.innerHTML = `

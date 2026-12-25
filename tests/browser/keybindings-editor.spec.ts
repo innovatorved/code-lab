@@ -118,6 +118,29 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
     await expect(conflictBanner).toContainText('1 existing command');
     await expect(conflictBanner).toContainText('workbench.action.toggleSidebarVisibility');
 
+    // Verify <dialog> is wide enough and conflict alert + command IDs are not clipped
+    const kbDialogBox = await page
+      .locator('dialog.codelab-dialog.codelab-dialog--keybindings')
+      .boundingBox();
+    const kbModalBox = await page.locator('.cl-kb-modal').boundingBox();
+    const conflictBox = await conflictBanner.boundingBox();
+    expect(kbDialogBox).not.toBeNull();
+    expect(kbModalBox).not.toBeNull();
+    expect(conflictBox).not.toBeNull();
+    if (kbDialogBox && kbModalBox && conflictBox) {
+      expect(kbDialogBox.width).toBeGreaterThan(600);
+      expect(kbModalBox.x + kbModalBox.width).toBeLessThanOrEqual(
+        kbDialogBox.x + kbDialogBox.width + 1
+      );
+      expect(conflictBox.x).toBeGreaterThanOrEqual(kbDialogBox.x - 1);
+      expect(conflictBox.x + conflictBox.width).toBeLessThanOrEqual(
+        kbDialogBox.x + kbDialogBox.width + 1
+      );
+      expect(conflictBox.y + conflictBox.height).toBeLessThanOrEqual(
+        kbDialogBox.y + kbDialogBox.height + 1
+      );
+    }
+
     // Press a non-conflicting chord (Alt+Shift+P) and confirm with Enter
     await page.keyboard.press('Alt+Shift+p');
     await expect(conflictBanner).toHaveCount(0);

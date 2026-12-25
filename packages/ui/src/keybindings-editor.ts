@@ -565,7 +565,7 @@ export class KeybindingsEditorController implements IDisposable {
   private renderShell(): void {
     if (!this.host) return;
     this.host.innerHTML = `
-      <dialog class="codelab-dialog" closedby="any" aria-modal="true" aria-label="Keyboard Shortcuts">
+      <dialog class="codelab-dialog codelab-dialog--keybindings" closedby="any" aria-modal="true" aria-label="Keyboard Shortcuts">
         <div class="codelab-modal cl-kb-modal" data-cl-kb-dialog="true">
           <div class="codelab-modal__header cl-kb-header">
             <div class="cl-kb-header__title-group">

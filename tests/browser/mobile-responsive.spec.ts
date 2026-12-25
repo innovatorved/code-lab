@@ -238,3 +238,42 @@ test('mobile toolbar overflow menu, status bar panel toggle, and 390px -> 1280px
   await expect(page.locator('#cl-toolbar-overflow-btn')).toBeHidden();
   await expect(page.locator('#cl-guide-pane')).toBeVisible();
 });
+
+test('Cloud IDE at 390px collapses #cloud-ide-launcher-btn into toolbar overflow menu without pushing overflow button off-screen', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const inlineLauncherBtn = page.locator('#cloud-ide-launcher-btn');
+  const overflowBtn = page.locator('#cl-toolbar-overflow-btn');
+  const overflowMenu = page.locator('#cl-toolbar-overflow-menu');
+
+  // Inline launcher button collapses on mobile so overflow button fits inside 390px viewport.
+  await expect(inlineLauncherBtn).toBeHidden();
+  await expect(overflowBtn).toBeVisible();
+  const overflowBox = await overflowBtn.boundingBox();
+  expect(overflowBox).not.toBeNull();
+  if (overflowBox) {
+    expect(overflowBox.x).toBeGreaterThanOrEqual(0);
+    expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(390);
+  }
+
+  // Opening overflow menu exposes Launcher action and opens the native landing dialog.
+  await overflowBtn.click();
+  await expect(overflowMenu).toBeVisible();
+  const overflowLauncherItem = overflowMenu.locator('[data-cl-action="open-cloud-launcher"]');
+  await expect(overflowLauncherItem).toBeVisible();
+  await overflowLauncherItem.click();
+
+  const overlay = page.locator('#landing-overlay');
+  await expect(overlay).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(overlay).toBeHidden();
+
+  // Resizing back to 1280px desktop restores inline #cloud-ide-launcher-btn and hides overflow button.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(inlineLauncherBtn).toBeVisible();
+  await expect(overflowBtn).toBeHidden();
+});

@@ -1527,10 +1527,17 @@
       }
 
       function openLauncherOverlay() {
-        landingOverlay.classList.remove('hidden');
-        if (repoInput && typeof repoInput.focus === 'function') {
-          setTimeout(() => repoInput.focus(), 20);
-        }
+        const launcherBtn = mountEl.querySelector('#cloud-ide-launcher-btn');
+        const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const returnFocusEl =
+          launcherBtn && launcherBtn.offsetParent !== null
+            ? launcherBtn
+            : activeEl || openLauncherBtn || undefined;
+        launcherOpenedByButton = true;
+        showLandingOverlay({
+          initialFocus: repoInput,
+          returnFocusEl
+        });
       }
 
       function mountLauncherButton() {

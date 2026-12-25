@@ -271,5 +271,20 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
     await page.keyboard.press('Escape');
     await expect(overlay).toBeHidden();
     await expect(menuBtn).toBeFocused();
+
+    // Clicking #cloud-ide-launcher-btn reopens native <dialog id="landing-overlay"> as a top-layer modal
+    const launcherBtn = page.locator('#cloud-ide-launcher-btn');
+    await expect(launcherBtn).toBeVisible();
+    await launcherBtn.click();
+    await expect(overlay).toBeVisible();
+    const isTopLayerModal = await overlay.evaluate(
+      (el) => el.hasAttribute('open') && el.matches(':modal')
+    );
+    expect(isTopLayerModal).toBe(true);
+    await assertDialogKeyboardContainment(page, 'dialog#landing-overlay');
+
+    await page.keyboard.press('Escape');
+    await expect(overlay).toBeHidden();
+    await expect(launcherBtn).toBeFocused();
   });
 });

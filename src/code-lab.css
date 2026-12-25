@@ -4015,8 +4015,14 @@ code-lab {
     padding: 0 6px;
   }
   .codelab-editor-actions__lab,
-  .codelab-editor-actions__run > [data-cl-action='share-snapshot'] {
-    display: none;
+  .codelab-editor-actions__run > #cloud-ide-launcher-btn,
+  .codelab-editor-actions__run > .cl-launcher-btn,
+  .codelab-editor-actions__run > [data-cl-action='share-snapshot'],
+  .codelab-editor-actions__run > [data-cl-action='run-demo'],
+  .codelab-editor-actions__run > [data-cl-action='explain-sql'],
+  .codelab-editor-actions__run > [data-cl-action='preview-app'],
+  .codelab-editor-actions__run > [data-cl-action='close-lab'] {
+    display: none !important;
   }
   .codelab-toolbar-overflow {
     display: inline-flex;
@@ -8502,6 +8508,20 @@ dialog.codelab-dialog.codelab-dialog--wide {
   max-width: min(640px, 92vw);
 }
 
+dialog.codelab-dialog.codelab-dialog--keybindings {
+  width: min(880px, 94vw);
+  max-width: min(880px, 94vw);
+  max-height: 86vh;
+  overflow: visible;
+}
+
+dialog.codelab-dialog.codelab-dialog--keybindings .cl-kb-modal {
+  width: 100%;
+  max-width: none;
+  max-height: 84vh;
+  border-radius: 12px;
+}
+
 dialog.codelab-dialog.codelab-dialog--diff {
   max-width: min(940px, 95vw);
   max-height: min(680px, 88vh);
@@ -9350,6 +9370,8 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
 
 .cl-kb-recorder {
   width: min(460px, 100%);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   background: var(--cl-bg-panel);
   border: 1px solid var(--cl-border-strong);
   border-radius: var(--cl-radius-lg, 10px);
@@ -9422,6 +9444,11 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.cl-kb-conflicts__list li {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .cl-kb-recorder__actions {
@@ -10116,13 +10143,24 @@ dialog.codelab-dialog::backdrop {
 }
 
 @media (max-width: 680px) {
+  .codelab-tabs-bar {
+    min-width: 0;
+    max-width: 100%;
+  }
   .codelab-editor-actions {
     gap: 4px;
     padding: 0 6px;
+    flex-shrink: 0;
   }
   .codelab-editor-actions__lab,
-  .codelab-editor-actions__run > [data-cl-action='share-snapshot'] {
-    display: none;
+  .codelab-editor-actions__run > #cloud-ide-launcher-btn,
+  .codelab-editor-actions__run > .cl-launcher-btn,
+  .codelab-editor-actions__run > [data-cl-action='share-snapshot'],
+  .codelab-editor-actions__run > [data-cl-action='run-demo'],
+  .codelab-editor-actions__run > [data-cl-action='explain-sql'],
+  .codelab-editor-actions__run > [data-cl-action='preview-app'],
+  .codelab-editor-actions__run > [data-cl-action='close-lab'] {
+    display: none !important;
   }
   .codelab-toolbar-overflow {
     display: inline-flex;
