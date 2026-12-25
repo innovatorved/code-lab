@@ -1,6 +1,7 @@
 import { DisposableStore, type IDisposable } from '@code-lab/core';
 import type { IConfigurationService, SettingCategory, SettingDescriptor } from '@code-lab/settings';
 import { escapeHtml } from './html';
+import { TablistController, syncTablistAria } from './tablist-controller';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -656,11 +657,11 @@ export class SettingsDialogController implements IDisposable {
       `<div class="cl-settings-toolbar">` +
       `<input type="search" class="cl-settings-search" data-role="settings-search" aria-label="Search settings" value="${escapeHtml(this.searchQuery)}" placeholder="Search settings…" />` +
       `<div class="cl-settings-status" data-role="settings-status" role="status" aria-live="polite"></div>` +
-      `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes"></div>` +
+      `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes" data-settings-mode="${mode}"></div>` +
       `</div>` +
       `<div class="cl-settings-body ${bodyModeClass}">` +
       `<nav class="cl-settings-categories" data-role="settings-categories" aria-label="Setting categories"></nav>` +
-      `<div class="cl-settings-list" data-role="settings-list"></div>` +
+      `<div id="cl-settings-${mode}-panel" role="tabpanel" class="cl-settings-list" data-role="settings-list"></div>` +
       `</div>`
     );
   }
@@ -725,6 +726,23 @@ export class SettingsDialogController implements IDisposable {
       };
       searchInput.addEventListener('input', onInput);
       store.addFn(() => searchInput.removeEventListener('input', onInput));
+    }
+
+    const scopesEl = surfaceEl.querySelector('[data-role="settings-scopes"]') as HTMLElement | null;
+    if (scopesEl) {
+      const scopeTablist = new TablistController({
+        container: scopesEl,
+        panel: () => surfaceEl.querySelector('[data-role="settings-list"]') as HTMLElement | null,
+        idPrefix: `cl-settings-${mode}-scope`,
+        onActivate: (tab) => {
+          const scopeAttr = tab.getAttribute('data-settings-scope');
+          if ((scopeAttr === 'user' || scopeAttr === 'workspace') && this.activeScope !== scopeAttr) {
+            this.activeScope = scopeAttr;
+            this.renderAllActiveSurfaces('all');
+          }
+        }
+      });
+      store.add(scopeTablist);
     }
 
     const onClick = (evt: Event): void => {
@@ -1071,31 +1089,45 @@ export class SettingsDialogController implements IDisposable {
   }
 
   private renderScopes(root: HTMLElement): void {
-    const scopesEl = root.querySelector('[data-role="settings-scopes"]');
+    const scopesEl = root.querySelector('[data-role="settings-scopes"]') as HTMLElement | null;
     if (!scopesEl) return;
     const doc = root.ownerDocument ?? document;
+    const mode = scopesEl.getAttribute('data-settings-mode') === 'dialog' ? 'dialog' : 'inline';
+    const panelId = `cl-settings-${mode}-panel`;
     const tabs: ReadonlyArray<{ readonly id: SettingsScope; readonly label: string }> = [
       { id: 'user', label: 'User' },
       { id: 'workspace', label: 'Workspace (.codelab/settings.json)' }
     ];
-    let existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]'));
+    let existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]')) as HTMLElement[];
     if (existing.length === 0) {
       for (const tab of tabs) {
         const btn = doc.createElement('button');
         btn.setAttribute('type', 'button');
         btn.setAttribute('role', 'tab');
+        btn.id = `cl-settings-${mode}-scope-${tab.id}`;
         btn.className = 'cl-settings-scope-tab';
         btn.setAttribute('data-settings-scope', tab.id);
+        btn.setAttribute('aria-controls', panelId);
         btn.textContent = tab.label;
         scopesEl.appendChild(btn);
       }
-      existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]'));
+      existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]')) as HTMLElement[];
     }
     for (const btn of existing) {
       const id = btn.getAttribute('data-settings-scope');
       const selected = this.activeScope === id;
+      btn.setAttribute('tabindex', selected ? '0' : '-1');
       btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.setAttribute('aria-controls', panelId);
     }
+    const panelEl = root.querySelector('[data-role="settings-list"]') as HTMLElement | null;
+    const activeTabEl = scopesEl.querySelector(`[data-settings-scope="${this.activeScope}"]`) as HTMLElement | null;
+    syncTablistAria({
+      container: scopesEl,
+      activeTab: activeTabEl,
+      panel: panelEl,
+      idPrefix: `cl-settings-${mode}-scope`
+    });
   }
 
   private renderCategories(root: HTMLElement): void {

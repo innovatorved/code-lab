@@ -64,3 +64,13 @@ export {
   type CodeLabKernel,
   createCodeLabKernel
 } from './kernel';
+
+export {
+  type TablistOrientation,
+  type TablistSyncOptions,
+  type TablistControllerOptions,
+  getVisibleTabElements,
+  syncTablistAria,
+  TablistController
+} from './tablist-controller';
+

@@ -4862,7 +4862,7 @@ int main() {
         ? (Array.from(this.plugins.panels.values()) as any[])
             .filter(panel => panel && panel.id && panel.location !== 'sidebar')
             .map((panel) => `
-              <button type="button" role="tab" tabindex="${this.drawerTab === panel.id ? '0' : '-1'}" aria-selected="${this.drawerTab === panel.id}" class="codelab-drawer__tab ${this.drawerTab === panel.id ? 'active' : ''}" data-cl-drawertab="${escapeHtml(panel.id)}" data-cl-plugin-tab="true">
+              <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-${escapeHtml(panel.id)}" tabindex="${this.drawerTab === panel.id ? '0' : '-1'}" aria-selected="${this.drawerTab === panel.id}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === panel.id ? 'active' : ''}" data-cl-drawertab="${escapeHtml(panel.id)}" data-cl-plugin-tab="true">
                 <span>${escapeHtml(panel.title || panel.id)}</span>
               </button>
             `).join('')
@@ -4989,11 +4989,11 @@ int main() {
             <aside class="codelab-guide codelab-pane-left" id="cl-guide-pane" aria-label="Guided Lab Instructions">
               <div class="codelab-guide__bar">
                 <div class="codelab-guide__tabs" role="tablist" aria-label="Guide View">
-                  <button type="button" role="tab" tabindex="${this.guideTab === 'steps' ? '0' : '-1'}" aria-selected="${this.guideTab === 'steps'}" class="codelab-guide__tab ${this.guideTab === 'steps' ? 'active' : ''}" data-cl-guidetab="steps">
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-steps" tabindex="${this.guideTab === 'steps' ? '0' : '-1'}" aria-selected="${this.guideTab === 'steps'}" aria-controls="cl-guide-content" class="codelab-guide__tab ${this.guideTab === 'steps' ? 'active' : ''}" data-cl-guidetab="steps">
                     ${CL_ICONS.list}
                     <span>Guided Steps (${this.steps.length})</span>
                   </button>
-                  <button type="button" role="tab" tabindex="${this.guideTab === 'readme' ? '0' : '-1'}" aria-selected="${this.guideTab === 'readme'}" class="codelab-guide__tab ${this.guideTab === 'readme' ? 'active' : ''}" data-cl-guidetab="readme">
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-readme" tabindex="${this.guideTab === 'readme' ? '0' : '-1'}" aria-selected="${this.guideTab === 'readme'}" aria-controls="cl-guide-content" class="codelab-guide__tab ${this.guideTab === 'readme' ? 'active' : ''}" data-cl-guidetab="readme">
                     ${CL_ICONS.book}
                     <span>Architecture Brief</span>
                   </button>
@@ -5005,7 +5005,7 @@ int main() {
                 </button>
               </div>
               <div class="codelab-guide__stepper" id="cl-step-pills"></div>
-              <div class="codelab-guide__content" id="cl-guide-content"></div>
+              <div class="codelab-guide__content" id="cl-guide-content" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-guide-tab-${this.guideTab === 'readme' ? 'readme' : 'steps'}"></div>
               <div class="codelab-guide__footer" id="cl-guide-footer"></div>
             </aside>
             <div class="codelab-splitter-v" id="cl-splitter-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize guide panel" aria-controls="cl-guide-pane" aria-valuemin="220" aria-valuemax="800" aria-valuenow="${Math.round(this.guideWidth || 360)}" aria-valuetext="${Math.round(this.guideWidth || 360)}px" title="Drag or use arrow keys to resize guide panel (double-click or Enter to reset)"></div>
@@ -5024,7 +5024,7 @@ int main() {
                   </div>
                   <span id="cl-explorer-lang" style="display:none">${this.lang.toUpperCase()}</span>
                 </div>
-                <div class="codelab-explorer__list" id="cl-explorer-list"></div>
+                <div class="codelab-explorer__list" id="cl-explorer-list" role="tree" aria-label="Workspace files"></div>
                 <div class="codelab-explorer__sections" id="cl-explorer-sections">
                   <details class="codelab-explorer-section" id="cl-explorer-outline">
                     <summary class="codelab-explorer-section__summary"><span>Outline</span></summary>
@@ -5083,17 +5083,17 @@ int main() {
               <div class="codelab-editor-row codelab-workspace">
                 <div class="codelab-editor-col">
                   <div class="codelab-tabs-bar">
-                    <div class="codelab-tabs codelab-file-tabs" id="cl-tabs" role="tablist" aria-label="Open Files"></div>
+                    <div class="codelab-tabs codelab-file-tabs" id="cl-tabs"></div>
                     <div class="codelab-tabs-actions" id="cl-file-tabs-actions"></div>
                     <div class="codelab-editor-actions" id="cl-editor-actions">
                       <div class="codelab-editor-actions__lab">
               ${this.hasGuidedLab ? `
               <div class="codelab-mode-switch" role="tablist" aria-label="Lab Mode">
-                <button type="button" role="tab" tabindex="${this.mode === 'guided' ? '0' : '-1'}" aria-selected="${this.mode === 'guided'}" class="codelab-mode-btn ${this.mode === 'guided' ? 'active' : ''}" data-cl-mode="guided" title="Guided Challenge">
+                <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-mode-guided" tabindex="${this.mode === 'guided' ? '0' : '-1'}" aria-selected="${this.mode === 'guided'}" aria-controls="cl-editor-panel" class="codelab-mode-btn ${this.mode === 'guided' ? 'active' : ''}" data-cl-mode="guided" title="Guided Challenge">
                   ${CL_ICONS.target}
                   <span>Guided</span>
                 </button>
-                <button type="button" role="tab" tabindex="${this.mode === 'sandbox' ? '0' : '-1'}" aria-selected="${this.mode === 'sandbox'}" class="codelab-mode-btn ${this.mode === 'sandbox' ? 'active' : ''}" data-cl-mode="sandbox" title="Reference Sandbox">
+                <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-mode-sandbox" tabindex="${this.mode === 'sandbox' ? '0' : '-1'}" aria-selected="${this.mode === 'sandbox'}" aria-controls="cl-editor-panel" class="codelab-mode-btn ${this.mode === 'sandbox' ? 'active' : ''}" data-cl-mode="sandbox" title="Reference Sandbox">
                   ${CL_ICONS.code}
                   <span>Sandbox</span>
                 </button>
@@ -5166,7 +5166,7 @@ int main() {
                     </div>
                   </div>
                   <div class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></div>
-                  <div class="codelab-editor-wrap">
+                  <div class="codelab-editor-wrap" id="cl-editor-panel" role="tabpanel">
                     <div class="codelab-monaco-host" id="cl-monaco-host"></div>
                     <div class="codelab-sql-host" id="cl-sql-editor-host" style="display:none"></div>
                     <div class="codelab-fallback-wrap" id="cl-fallback-wrap" style="display:none">
@@ -5194,53 +5194,53 @@ int main() {
               <section class="codelab-drawer codelab-bottom ${this.panelVisible === false ? 'is-minimized' : ''}" id="cl-drawer" aria-label="Bottom Panel">
                 <div class="codelab-drawer__bar">
                   <div class="codelab-drawer__tabs" role="tablist" aria-label="Execution Output Panels">
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'sql-results' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'sql-results'}" class="codelab-drawer__tab ${this.drawerTab === 'sql-results' ? 'active' : ''}" data-cl-drawertab="sql-results" title="SQL Query Results &amp; EXPLAIN Plan" style="display:${this._shouldShowDrawerTabInStrip('sql-results') ? 'inline-flex' : 'none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-sql-results" tabindex="${this.drawerTab === 'sql-results' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'sql-results'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'sql-results' ? 'active' : ''}" data-cl-drawertab="sql-results" title="SQL Query Results &amp; EXPLAIN Plan" style="display:${this._shouldShowDrawerTabInStrip('sql-results') ? 'inline-flex' : 'none'}">
                       ${CL_ICONS.database}
                       <span>Query Results</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'problems' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'problems'}" class="codelab-drawer__tab ${this.drawerTab === 'problems' ? 'active' : ''}" data-cl-drawertab="problems" title="Compiler &amp; Runtime Problems">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-problems" tabindex="${this.drawerTab === 'problems' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'problems'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'problems' ? 'active' : ''}" data-cl-drawertab="problems" title="Compiler &amp; Runtime Problems">
                       ${CL_ICONS.warning}
                       <span>Problems</span>
                       <span class="codelab-badge" id="cl-problems-count" style="display:${(this._diagnosticsStore && this._diagnosticsStore.getAll().length > 0) ? 'inline-flex' : 'none'}">${this._diagnosticsStore ? this._diagnosticsStore.getAll().length : 0}</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'output' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'output'}" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${this._shouldShowDrawerTabInStrip('output') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-output" tabindex="${this.drawerTab === 'output' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'output'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'output' ? 'active' : ''}" data-cl-drawertab="output" title="Workbench &amp; Runtime Output" style="${this._shouldShowDrawerTabInStrip('output') ? '' : 'display:none'}">
                       ${CL_ICONS.code}
                       <span>Output</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'terminal' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'terminal'}" class="codelab-drawer__tab ${this.drawerTab === 'terminal' ? 'active' : ''}" data-cl-drawertab="terminal" style="${this._shouldShowDrawerTabInStrip('terminal') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-terminal" tabindex="${this.drawerTab === 'terminal' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'terminal'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'terminal' ? 'active' : ''}" data-cl-drawertab="terminal" style="${this._shouldShowDrawerTabInStrip('terminal') ? '' : 'display:none'}">
                       ${CL_ICONS.terminal}
                       <span>Terminal</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${this._shouldShowDrawerTabInStrip('tests') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-tests" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${this._shouldShowDrawerTabInStrip('tests') ? '' : 'display:none'}">
                       ${CL_ICONS.check}
                       <span>Tests</span>
                       <span class="codelab-drawer__pill" id="cl-test-pill" style="display:none">Ready</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'ports' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'ports'}" class="codelab-drawer__tab ${this.drawerTab === 'ports' ? 'active' : ''}" data-cl-drawertab="ports" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('ports') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-ports" tabindex="${this.drawerTab === 'ports' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'ports'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'ports' ? 'active' : ''}" data-cl-drawertab="ports" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('ports') ? '' : 'display:none'}">
                       ${CL_ICONS.radio}
                       <span>Ports</span>
                       <span class="codelab-drawer__pill" id="cl-ports-pill" style="display:${(this.portTable && typeof this.portTable.listServers === 'function' && this.portTable.listServers().length > 0) ? 'inline-flex' : 'none'}">${this.portTable && typeof this.portTable.listServers === 'function' ? this.portTable.listServers().length : 0} open</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'stdin' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'stdin'}" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" data-cl-overflow-tab="true" title="Standard Input" style="${this._shouldShowDrawerTabInStrip('stdin') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-stdin" tabindex="${this.drawerTab === 'stdin' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'stdin'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'stdin' ? 'active' : ''}" data-cl-drawertab="stdin" data-cl-overflow-tab="true" title="Standard Input" style="${this._shouldShowDrawerTabInStrip('stdin') ? '' : 'display:none'}">
                       ${CL_ICONS.keyboard}
                       <span>Stdin</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'preview' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'preview'}" class="codelab-drawer__tab ${this.drawerTab === 'preview' ? 'active' : ''}" data-cl-drawertab="preview" data-cl-overflow-tab="true" title="In-browser Web Preview" style="${this._shouldShowDrawerTabInStrip('preview') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-preview" tabindex="${this.drawerTab === 'preview' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'preview'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'preview' ? 'active' : ''}" data-cl-drawertab="preview" data-cl-overflow-tab="true" title="In-browser Web Preview" style="${this._shouldShowDrawerTabInStrip('preview') ? '' : 'display:none'}">
                       ${CL_ICONS.globe}
                       <span>Preview</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'network' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'network'}" class="codelab-drawer__tab ${this.drawerTab === 'network' ? 'active' : ''}" data-cl-drawertab="network" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('network') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-network" tabindex="${this.drawerTab === 'network' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'network'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'network' ? 'active' : ''}" data-cl-drawertab="network" data-cl-overflow-tab="true" style="${this._shouldShowDrawerTabInStrip('network') ? '' : 'display:none'}">
                       ${CL_ICONS.activity}
                       <span>Network</span>
                       <span class="codelab-drawer__pill" id="cl-network-pill" style="display:${(this.lastHttpTrace || []).length > 0 ? 'inline-flex' : 'none'}">${(this.lastHttpTrace || []).length} reqs</span>
                     </button>
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'inspector' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'inspector'}" class="codelab-drawer__tab ${this.drawerTab === 'inspector' ? 'active' : ''}" data-cl-drawertab="inspector" data-cl-overflow-tab="true" title="Virtual Disk &amp; HTTP Inspector" style="${this._shouldShowDrawerTabInStrip('inspector') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-inspector" tabindex="${this.drawerTab === 'inspector' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'inspector'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'inspector' ? 'active' : ''}" data-cl-drawertab="inspector" data-cl-overflow-tab="true" title="Virtual Disk &amp; HTTP Inspector" style="${this._shouldShowDrawerTabInStrip('inspector') ? '' : 'display:none'}">
                       ${CL_ICONS.database}
                       <span>Inspector</span>
                       <span class="codelab-drawer__pill" id="cl-vfs-pill" style="display:none">0 files</span>
                     </button>
                     ${this.kernel ? `
-                    <button type="button" role="tab" tabindex="${this.drawerTab === 'observability' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'observability'}" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" data-cl-overflow-tab="true" title="Services, Settings &amp; Event Telemetry" style="${this._shouldShowDrawerTabInStrip('observability') ? '' : 'display:none'}">
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-observability" tabindex="${this.drawerTab === 'observability' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'observability'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'observability' ? 'active' : ''}" data-cl-drawertab="observability" data-cl-overflow-tab="true" title="Services, Settings &amp; Event Telemetry" style="${this._shouldShowDrawerTabInStrip('observability') ? '' : 'display:none'}">
                       ${CL_ICONS.activity}
                       <span>Observability</span>
                     </button>
@@ -5266,7 +5266,7 @@ int main() {
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="Close Panel (⌘J)" aria-label="Close Panel">${CL_ICONS.close}</button>
                   </div>
                 </div>
-                <div class="codelab-drawer__body" id="cl-drawer-body"></div>
+                <div class="codelab-drawer__body" id="cl-drawer-body" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-${escapeHtml(this.drawerTab || 'terminal')}"></div>
               </section>
             </div>
           </div>
@@ -5344,6 +5344,7 @@ int main() {
       this._renderDrawerBody();
       this._updateStatusBar();
       this._updateRunStateUI();
+      this._bindTablistControllers();
 
       if (this._eventsBound) {
         this._bindSplitters();
@@ -5546,6 +5547,7 @@ int main() {
       host.style.display = '';
 
       const existingPills = host.querySelectorAll('.codelab-step-pill');
+      const pfx = this._getA11yIdPrefix();
       if (existingPills.length === this.steps.length) {
         existingPills.forEach((pill, idx) => {
           const step = this.steps[idx];
@@ -5554,9 +5556,18 @@ int main() {
           pill.classList.toggle('active', active);
           pill.classList.toggle('passed', !!passed);
           pill.setAttribute('aria-selected', String(active));
+          pill.setAttribute('tabindex', active ? '0' : '-1');
           const numSpan = pill.querySelector('.codelab-step-pill__num');
           if (numSpan) numSpan.textContent = passed ? '✓' : String(idx + 1);
         });
+        const pillsList = host.querySelector('.codelab-step-pills');
+        if (pillsList) {
+          this._syncTablistAria({
+            container: pillsList,
+            panel: this.container.querySelector('#cl-guide-content'),
+            idPrefix: `${pfx}-step`
+          });
+        }
         return;
       }
 
@@ -5564,12 +5575,245 @@ int main() {
         ${this.steps.map((step, idx) => {
           const passed = this.completedSteps.has(step.id);
           const active = idx === this.activeStepIndex;
-          return `<button type="button" role="tab" aria-selected="${active}" class="codelab-step-pill ${active ? 'active' : ''} ${passed ? 'passed' : ''}" data-cl-step="${idx}">
+          return `<button type="button" role="tab" id="${escapeHtml(pfx)}-step-tab-${idx}" tabindex="${active ? '0' : '-1'}" aria-selected="${active}" aria-controls="cl-guide-content" class="codelab-step-pill ${active ? 'active' : ''} ${passed ? 'passed' : ''}" data-cl-step="${idx}">
             <span class="codelab-step-pill__num">${passed ? '✓' : idx + 1}</span>
             <span class="codelab-step-pill__label">Step ${idx + 1}</span>
           </button>`;
         }).join('')}
       </div>`;
+      const pillsList = host.querySelector('.codelab-step-pills');
+      if (pillsList) {
+        this._syncTablistAria({
+          container: pillsList,
+          panel: this.container.querySelector('#cl-guide-content'),
+          idPrefix: `${pfx}-step`
+        });
+      }
+    }
+
+    _getA11yIdPrefix() {
+      if (!this._a11yIdPrefix) {
+        const cleanLab = String(this.labId || 'wb').replace(/[^a-zA-Z0-9_-]/g, '-');
+        const seq = (CodeLab._a11yInstanceSeq = (CodeLab._a11yInstanceSeq || 0) + 1);
+        this._a11yIdPrefix = `cl-${cleanLab}-${seq}`;
+      }
+      return this._a11yIdPrefix;
+    }
+
+    _syncTablistAria(opts) {
+      if (!opts || !opts.container) return null;
+      const mod = getModular();
+      if (mod && typeof mod.syncTablistAria === 'function') {
+        return mod.syncTablistAria(opts);
+      }
+      const tabs = Array.from(opts.container.querySelectorAll(opts.tabSelector || '[role="tab"]'));
+      const activeTab = opts.activeTab
+        || tabs.find((t) => t.getAttribute('aria-selected') === 'true')
+        || tabs.find((t) => t.classList && t.classList.contains('active'))
+        || tabs[0]
+        || null;
+      const idPrefix = opts.idPrefix || this._getA11yIdPrefix();
+      const ownedIds = [];
+      tabs.forEach((tab, idx) => {
+        const tabId = tab.getAttribute('id') || tab.id || `${idPrefix}-tab-${idx}`;
+        if (!tab.getAttribute('id')) tab.setAttribute('id', tabId);
+        ownedIds.push(tabId);
+        const isSel = tab === activeTab;
+        tab.setAttribute('aria-selected', isSel ? 'true' : 'false');
+        tab.setAttribute('tabindex', isSel ? '0' : '-1');
+        const panel = typeof opts.panel === 'function' ? opts.panel(tab) : opts.panel;
+        if (panel) {
+          const panelId = panel.getAttribute('id') || panel.id || `${idPrefix}-panel`;
+          if (!panel.getAttribute('id')) panel.setAttribute('id', panelId);
+          if (panel.getAttribute('role') !== 'tabpanel') panel.setAttribute('role', 'tabpanel');
+          tab.setAttribute('aria-controls', panelId);
+          if (isSel) panel.setAttribute('aria-labelledby', tabId);
+        }
+      });
+      if (opts.syncAriaOwns && opts.tablistElement) {
+        if (ownedIds.length > 0) opts.tablistElement.setAttribute('aria-owns', ownedIds.join(' '));
+        else opts.tablistElement.removeAttribute('aria-owns');
+      }
+      return activeTab;
+    }
+
+    _disposeTablistControllers() {
+      if (Array.isArray(this._tablistControllers)) {
+        for (const ctrl of this._tablistControllers) {
+          if (ctrl && typeof ctrl.dispose === 'function') {
+            try { ctrl.dispose(); } catch (_err) { void _err; }
+          }
+        }
+      }
+      this._tablistControllers = [];
+      if (this._httpSubtabsController && typeof this._httpSubtabsController.dispose === 'function') {
+        try { this._httpSubtabsController.dispose(); } catch (_err) { void _err; }
+      }
+      this._httpSubtabsController = null;
+    }
+
+    _bindTablistControllers() {
+      this._disposeTablistControllers();
+      if (!this.container) return;
+      const mod = getModular();
+      const ControllerCtor = mod && typeof mod.TablistController === 'function' ? mod.TablistController : null;
+      const pfx = this._getA11yIdPrefix();
+
+      const register = (cfg) => {
+        if (!cfg.container) return;
+        if (ControllerCtor) {
+          this._tablistControllers.push(new ControllerCtor(cfg));
+        } else {
+          this._syncTablistAria(cfg);
+        }
+      };
+
+      // 1. Editor / Open Files tabs (#cl-tabs)
+      const editorTabsEl = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+      if (editorTabsEl) {
+        register({
+          container: editorTabsEl,
+          getLiveContainer: () => this.container && this.container.querySelector('#cl-tabs, #cl-file-tabs'),
+          getLiveTablistElement: () => this.container && this.container.querySelector('#cl-tabs > [role="tablist"], #cl-file-tabs > [role="tablist"]'),
+          panel: () => this.container && this.container.querySelector('#cl-editor-panel'),
+          idPrefix: `${pfx}-editor`,
+          syncAriaOwns: true,
+          onActivate: (tabBtn) => {
+            const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+            const tabKey = owner.dataset.clTab || tabBtn.dataset.clTab;
+            if (tabKey === '__settings__') {
+              this._activeScmDiffFile = null;
+              this.activeTab = '__settings__';
+              this._syncActiveFileToView();
+            } else if (tabKey === '__welcome__') {
+              this._activeScmDiffFile = null;
+              this.activeTab = '__welcome__';
+              this._syncActiveFileToView();
+            } else {
+              const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+              if (fname) this.openFile(fname);
+            }
+          },
+          onDelete: (tabBtn, idx) => {
+            const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+            const tabKey = owner.dataset.clTab || tabBtn.dataset.clTab;
+            if (tabKey === '__settings__') {
+              this.closeSettings();
+            } else if (tabKey === '__welcome__') {
+              this.closeWelcomeTab();
+            } else {
+              const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+              if (fname) this.closeTab(fname);
+            }
+            this._focusEditorTabAfterClose(idx);
+          }
+        });
+      }
+
+      // 2. Bottom Panel Drawer tabs (.codelab-drawer__tabs)
+      const drawerTabsEl = this.container.querySelector('.codelab-drawer__tabs');
+      if (drawerTabsEl) {
+        register({
+          container: drawerTabsEl,
+          panel: () => this.container && this.container.querySelector('#cl-drawer-body'),
+          idPrefix: `${pfx}-drawer`,
+          onActivate: (tabBtn) => {
+            if (tabBtn.dataset.clDrawertab) {
+              this.switchDrawerTab(tabBtn.dataset.clDrawertab, { focus: false });
+            }
+          }
+        });
+      }
+
+      // 3. Guide View tabs (.codelab-guide__tabs)
+      const guideTabsEl = this.container.querySelector('.codelab-guide__tabs');
+      if (guideTabsEl) {
+        register({
+          container: guideTabsEl,
+          panel: () => this.container && this.container.querySelector('#cl-guide-content'),
+          idPrefix: `${pfx}-guide`,
+          onActivate: (tabBtn) => {
+            if (tabBtn.dataset.clGuidetab) {
+              this.guideTab = tabBtn.dataset.clGuidetab;
+              this._renderGuidePane();
+            }
+          }
+        });
+      }
+
+      // 4. Guided Steps pills (#cl-step-pills)
+      const stepPillsHost = this.container.querySelector('#cl-step-pills');
+      if (stepPillsHost) {
+        register({
+          container: stepPillsHost,
+          panel: () => this.container && this.container.querySelector('#cl-guide-content'),
+          idPrefix: `${pfx}-step`,
+          onActivate: (tabBtn) => {
+            const idx = Number(tabBtn.dataset.clStep);
+            if (!Number.isNaN(idx) && idx >= 0 && idx < this.steps.length) {
+              this.selectStep(idx, true);
+            }
+          }
+        });
+      }
+
+      // 5. Lab Mode switch (.codelab-mode-switch)
+      const modeSwitchEl = this.container.querySelector('.codelab-mode-switch');
+      if (modeSwitchEl) {
+        register({
+          container: modeSwitchEl,
+          panel: () => this.container && this.container.querySelector('#cl-editor-panel'),
+          idPrefix: `${pfx}-mode`,
+          onActivate: (tabBtn) => {
+            if (tabBtn.dataset.clMode) {
+              this.setMode(tabBtn.dataset.clMode);
+            }
+          }
+        });
+      }
+    }
+
+    _focusEditorTabAfterClose(closedIdx) {
+      if (!this.container) return;
+      const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+      const afterTabs = afterStrip ? Array.from(afterStrip.querySelectorAll('[role="tab"]')) : [];
+      const nextTab = afterTabs[Math.min(Math.max(0, closedIdx), afterTabs.length - 1)];
+      if (nextTab && typeof nextTab.focus === 'function') {
+        nextTab.focus();
+      } else {
+        this._restoreWorkbenchFocus(null);
+      }
+    }
+
+    _bindHttpSubtabsController(bodyEl) {
+      if (this._httpSubtabsController && typeof this._httpSubtabsController.dispose === 'function') {
+        try { this._httpSubtabsController.dispose(); } catch (_err) { void _err; }
+      }
+      this._httpSubtabsController = null;
+      if (!bodyEl) return;
+      const subtabsEl = bodyEl.querySelector('.codelab-subtabs[role="tablist"]');
+      if (!subtabsEl) return;
+      const pfx = this._getA11yIdPrefix();
+      const mod = getModular();
+      const cfg = {
+        container: subtabsEl,
+        getLiveContainer: () => this.container && this.container.querySelector('#cl-drawer-body .codelab-subtabs[role="tablist"]'),
+        panel: () => this.container && this.container.querySelector('#cl-drawer-body .codelab-response-body-wrapper'),
+        idPrefix: `${pfx}-http`,
+        onActivate: (tabBtn) => {
+          const nextTab = tabBtn.dataset.tab || tabBtn.dataset.clHttpTab || tabBtn.dataset.httpTab || 'preview';
+          this.httpActiveTab = nextTab;
+          if (this.httpClientState) {
+            this.httpClientState.activeResponseTab = nextTab;
+          }
+          this._renderDrawerBody();
+        }
+      };
+      if (mod && typeof mod.TablistController === 'function') {
+        this._httpSubtabsController = new mod.TablistController(cfg);
+      } else {
+        this._syncTablistAria(cfg);
+      }
     }
 
     _renderGuidePane() {
@@ -5582,7 +5826,18 @@ int main() {
         const isActive = btn.dataset.clGuidetab === this.guideTab;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
+        if (btn.getAttribute('role') === 'tab') {
+          btn.setAttribute('tabindex', isActive ? '0' : '-1');
+        }
       });
+      const guideTabsEl = this.container.querySelector('.codelab-guide__tabs');
+      if (guideTabsEl) {
+        this._syncTablistAria({
+          container: guideTabsEl,
+          panel: contentEl,
+          idPrefix: `${this._getA11yIdPrefix()}-guide`
+        });
+      }
 
       this._renderStepPills();
 
@@ -6070,12 +6325,12 @@ int main() {
             `;
           } else {
             treeHtml += `
-              <div class="codelab-folder-item ${isCollapsed ? 'collapsed' : 'expanded'}" tabindex="0" data-cl-folder="${escapeHtml(fNode.fullPath)}" data-folder="${escapeHtml(fNode.fullPath)}" data-cl-drop-folder="${escapeHtml(fNode.fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
-                <button type="button" class="codelab-chevron" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand folder' : 'Collapse folder'}" aria-label="${isCollapsed ? 'Expand folder' : 'Collapse folder'}">
-                  ${isCollapsed ? CL_ICONS.chevronRight : CL_ICONS.chevronDown}
+              <div role="none" class="codelab-folder-item ${isCollapsed ? 'collapsed' : 'expanded'}" data-cl-folder="${escapeHtml(fNode.fullPath)}" data-folder="${escapeHtml(fNode.fullPath)}" data-cl-drop-folder="${escapeHtml(fNode.fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
+                <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-level="${depth + 1}" class="codelab-folder-toggle" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${escapeHtml(fNode.name)}">
+                  <span class="codelab-chevron" aria-hidden="true">${isCollapsed ? CL_ICONS.chevronRight : CL_ICONS.chevronDown}</span>
+                  <span class="codelab-folder-icon" aria-hidden="true">${CL_ICONS.folder}</span>
+                  <span class="codelab-folder-name" title="${escapeHtml(fNode.name)}">${escapeHtml(fNode.name)}</span>
                 </button>
-                <span class="codelab-folder-icon">${CL_ICONS.folder}</span>
-                <span class="codelab-folder-name" title="${escapeHtml(fNode.name)}">${escapeHtml(fNode.name)}</span>
                 <div class="codelab-node-actions">
                   <button type="button" class="codelab-node-action" data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}">${CL_ICONS.plus}</button>
                   <button type="button" class="codelab-node-action" data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}">${CL_ICONS.folder}</button>
@@ -6132,8 +6387,8 @@ int main() {
           } else {
             const isFileDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(fullPath));
             treeHtml += `
-              <button type="button" class="codelab-file-item ${isActive ? 'active' : ''}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
-                <span class="codelab-file-icon">${fileIcon}</span>
+              <button type="button" role="treeitem" aria-level="${depth + 1}" aria-selected="${isActive}" class="codelab-file-item ${isActive ? 'active' : ''}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
+                <span class="codelab-file-icon" aria-hidden="true">${fileIcon}</span>
                 <span class="codelab-file-name" title="${escapeHtml(baseName)}">${escapeHtml(baseName)}</span>
                 ${isFileDirty ? '<span class="codelab-file-dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
                 ${gitBadgeCode ? `<span class="codelab-file-git-status codelab-file-git-status--${gitBadgeCode.toLowerCase()}" aria-label="Git ${gitBadgeCode}">${gitBadgeCode}</span>` : `<span class="codelab-file-badge">${badge}</span>`}
@@ -6157,8 +6412,8 @@ int main() {
 
       if (scope) {
         treeHtml += `
-          <button type="button" class="codelab-scope-up" data-cl-folder-option="" title="Back to workspace root">
-            <span class="codelab-scope-up__arrow">←</span>
+          <button type="button" role="treeitem" aria-level="1" class="codelab-scope-up" data-cl-folder-option="" title="Back to workspace root">
+            <span class="codelab-scope-up__arrow" aria-hidden="true">←</span>
             <span class="codelab-scope-up__label">workspace</span>
           </button>
         `;
@@ -6186,7 +6441,10 @@ int main() {
         renderNode(renderRoot, 0, gitStatusMap);
       }
 
-      if (!this.creatingItem && !this.renamingItem && !scope && renderRoot && renderRoot.folders.size === 0 && renderRoot.files.size === 0) {
+      const isEmptyExplorerState = Boolean(
+        !this.creatingItem && !this.renamingItem && !scope && renderRoot && renderRoot.folders.size === 0 && renderRoot.files.size === 0
+      );
+      if (isEmptyExplorerState) {
         treeHtml = `
           <div class="codelab-explorer-empty codelab-explorer-welcome" data-cl-empty-state="explorer">
             <p class="codelab-explorer-welcome__text">No files in workspace yet.</p>
@@ -6198,6 +6456,8 @@ int main() {
         `;
       }
 
+      explorerEl.setAttribute('role', isEmptyExplorerState ? 'region' : 'tree');
+      explorerEl.setAttribute('aria-label', 'Workspace files');
       explorerEl.innerHTML = treeHtml;
 
       // Attach file drag events
@@ -6521,7 +6781,7 @@ int main() {
         });
       }
 
-      // Tabs rendering (strictly WAI-ARIA compliant: zero nested <button> inside [role="tab"]!)
+      // Tabs rendering (strictly WAI-ARIA compliant: flat sibling <button> elements inside non-interactive wrapper)
       const openTabs = Array.isArray(this.openTabs) ? this.openTabs : [];
       const effectiveActiveTab = (this.settingsTabOpen && this.activeTab === '__settings__')
         ? '__settings__'
@@ -6529,39 +6789,62 @@ int main() {
           ? '__welcome__'
           : this.activeFile;
       const hasCustomFileIcons = Boolean(_wbComponents && typeof _wbComponents.getFileIconSvg === 'function');
-      const tabsHtml = openTabs.map(f => {
+      const tabIdPrefix = this._getA11yIdPrefix();
+      const tabIds = [];
+      const welcomeTabId = `${tabIdPrefix}-editor-tab-welcome`;
+      const settingsTabId = `${tabIdPrefix}-editor-tab-settings`;
+      const welcomeTabHtml = this.welcomeTabOpen
+        ? (() => {
+            tabIds.push(welcomeTabId);
+            const isActive = effectiveActiveTab === '__welcome__';
+            return `
+          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__welcome__">
+            <button type="button" role="tab" id="${escapeHtml(welcomeTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="__welcome__" class="codelab-tab__btn">
+              <span class="codelab-tab__ext codelab-tab__ext--md" aria-hidden="true">${CL_ICONS.code}</span>
+              <span class="codelab-tab__label">Welcome</span>
+            </button>
+            <button type="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-tab="__welcome__" title="Close Welcome" aria-label="Close Welcome">×</button>
+          </div>
+        `;
+          })()
+        : '';
+      const tabsHtml = openTabs.map((f, idx) => {
         const isActive = f === effectiveActiveTab;
         const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
         const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(f) ? 'cpp' : /\.sql$/i.test(f) ? 'sql' : f.endsWith('.py') ? 'py' : f.endsWith('.ts') ? 'ts' : f.endsWith('.js') ? 'js' : f.endsWith('.json') ? 'json' : f.endsWith('.md') ? 'md' : 'txt';
         const tabIconHtml = hasCustomFileIcons
           ? _wbComponents.getFileIconSvg(f)
           : (ext === 'cpp' ? 'C++' : ext.toUpperCase());
+        const tabId = `${tabIdPrefix}-editor-tab-${idx}`;
+        tabIds.push(tabId);
         return `
-          <div role="tab" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}" data-tab-file="${escapeHtml(f)}">
-            <span class="codelab-tab__ext codelab-tab__ext--${ext}">${tabIconHtml}</span>
-            <span class="codelab-tab__label">${escapeHtml(f)}</span>
-            ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
-            <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</span>
+          <div role="presentation"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}">
+            <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="${escapeHtml(f)}" class="codelab-tab__btn">
+              <span class="codelab-tab__ext codelab-tab__ext--${ext}" aria-hidden="true">${tabIconHtml}</span>
+              <span class="codelab-tab__label">${escapeHtml(f)}</span>
+              ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
+            </button>
+            <button type="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</button>
           </div>
         `;
       }).join('');
-      const welcomeTabHtml = this.welcomeTabOpen
-        ? `
-          <div role="tab" tabindex="${effectiveActiveTab === '__welcome__' ? '0' : '-1'}" aria-selected="${effectiveActiveTab === '__welcome__'}" class="codelab-tab ${effectiveActiveTab === '__welcome__' ? 'active' : ''}" data-cl-tab="__welcome__" data-tab-file="__welcome__">
-            <span class="codelab-tab__ext codelab-tab__ext--md">${CL_ICONS.code}</span>
-            <span class="codelab-tab__label">Welcome</span>
-            <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-tab="__welcome__" title="Close Welcome" aria-label="Close Welcome">×</span>
-          </div>
-        `
-        : '';
       const settingsTabHtml = this.settingsTabOpen
-        ? `
-          <div role="tab" tabindex="${effectiveActiveTab === '__settings__' ? '0' : '-1'}" aria-selected="${effectiveActiveTab === '__settings__'}" class="codelab-tab ${effectiveActiveTab === '__settings__' ? 'active' : ''}" data-cl-tab="__settings__" data-tab-file="__settings__">
-            <span class="codelab-tab__ext codelab-tab__ext--json">${CL_ICONS.settings}</span>
-            <span class="codelab-tab__label">Settings</span>
-            <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-tab="__settings__" title="Close Settings" aria-label="Close Settings">×</span>
+        ? (() => {
+            tabIds.push(settingsTabId);
+            const isActive = effectiveActiveTab === '__settings__';
+            return `
+          <div role="presentation" class="codelab-tab ${isActive ? 'active' : ''}" data-cl-tab="__settings__">
+            <button type="button" role="tab" id="${escapeHtml(settingsTabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="__settings__" class="codelab-tab__btn">
+              <span class="codelab-tab__ext codelab-tab__ext--json" aria-hidden="true">${CL_ICONS.settings}</span>
+              <span class="codelab-tab__label">Settings</span>
+            </button>
+            <button type="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-tab="__settings__" title="Close Settings" aria-label="Close Settings">×</button>
           </div>
-        `
+        `;
+          })()
+        : '';
+      const tablistOwnerHtml = tabIds.length > 0
+        ? `<div class="codelab-sr-only" role="tablist" aria-label="Open Files" aria-owns="${escapeHtml(tabIds.join(' '))}"></div>`
         : '';
 
       const newFileControl = this.isCreatingFile
@@ -6590,7 +6873,14 @@ int main() {
           </button>`
         : '';
 
-      tabsEl.innerHTML = welcomeTabHtml + tabsHtml + settingsTabHtml;
+      tabsEl.innerHTML = tablistOwnerHtml + welcomeTabHtml + tabsHtml + settingsTabHtml;
+      this._syncTablistAria({
+        container: tabsEl,
+        tablistElement: tabsEl.querySelector('[role="tablist"]'),
+        panel: this.container.querySelector('#cl-editor-panel'),
+        idPrefix: `${tabIdPrefix}-editor`,
+        syncAriaOwns: true
+      });
       this._renderExplorerOutlineAndTimeline();
       const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
       if (tabsActionsEl) {
@@ -8873,15 +9163,15 @@ int main() {
             <div class="codelab-section-title" style="justify-content:space-between;">
               <div style="display:flex;align-items:center;gap:12px;">
                 <span>Response Viewer</span>
-                <div class="codelab-subtabs" role="tablist">
-                  <button type="button" role="tab" class="codelab-subtab ${httpState.activeResponseTab === 'preview' ? 'active' : ''}" data-cl-action="http-tab" data-tab="preview" data-cl-http-tab="preview">Preview</button>
-                  <button type="button" role="tab" class="codelab-subtab ${httpState.activeResponseTab === 'raw' ? 'active' : ''}" data-cl-action="http-tab" data-tab="raw" data-cl-http-tab="raw">Raw / JSON</button>
-                  <button type="button" role="tab" class="codelab-subtab ${httpState.activeResponseTab === 'headers' ? 'active' : ''}" data-cl-action="http-tab" data-tab="headers" data-cl-http-tab="headers">Headers</button>
+                <div class="codelab-subtabs" role="tablist" aria-label="HTTP Response View">
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-http-tab-preview" tabindex="${httpState.activeResponseTab === 'preview' ? '0' : '-1'}" aria-selected="${httpState.activeResponseTab === 'preview'}" aria-controls="${escapeHtml(this._getA11yIdPrefix())}-http-response-panel" class="codelab-subtab ${httpState.activeResponseTab === 'preview' ? 'active' : ''}" data-cl-action="http-tab" data-tab="preview" data-cl-http-tab="preview">Preview</button>
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-http-tab-raw" tabindex="${httpState.activeResponseTab === 'raw' ? '0' : '-1'}" aria-selected="${httpState.activeResponseTab === 'raw'}" aria-controls="${escapeHtml(this._getA11yIdPrefix())}-http-response-panel" class="codelab-subtab ${httpState.activeResponseTab === 'raw' ? 'active' : ''}" data-cl-action="http-tab" data-tab="raw" data-cl-http-tab="raw">Raw / JSON</button>
+                  <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-http-tab-headers" tabindex="${httpState.activeResponseTab === 'headers' ? '0' : '-1'}" aria-selected="${httpState.activeResponseTab === 'headers'}" aria-controls="${escapeHtml(this._getA11yIdPrefix())}-http-response-panel" class="codelab-subtab ${httpState.activeResponseTab === 'headers' ? 'active' : ''}" data-cl-action="http-tab" data-tab="headers" data-cl-http-tab="headers">Headers</button>
                 </div>
               </div>
               ${responseHeaderMeta}
             </div>
-            <div class="codelab-response-body-wrapper">
+            <div class="codelab-response-body-wrapper" id="${escapeHtml(this._getA11yIdPrefix())}-http-response-panel" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-http-tab-${escapeHtml(httpState.activeResponseTab || 'preview')}">
               ${responseBodyView}
             </div>
           </div>
@@ -8917,6 +9207,7 @@ int main() {
           this.httpClientState.body = e.target.value;
         });
       }
+      this._bindHttpSubtabsController(bodyEl);
     }
 
     _renderNetworkPanel(bodyEl) {
@@ -9746,6 +10037,15 @@ int main() {
             }
           }
         });
+        const drawerTabsEl = this.container.querySelector('.codelab-drawer__tabs');
+        const drawerBodyEl = this.container.querySelector('#cl-drawer-body');
+        if (drawerTabsEl) {
+          this._syncTablistAria({
+            container: drawerTabsEl,
+            panel: drawerBodyEl,
+            idPrefix: `${this._getA11yIdPrefix()}-drawer`
+          });
+        }
         const termActions = this.container.querySelector('#cl-drawer-term-actions');
         if (termActions && termActions.style) {
           const showTermActions = this.drawerTab === 'terminal' && !this._isSingleFileSqlMode();
@@ -13109,178 +13409,27 @@ int main() {
           }
         }
 
-        // WAI-ARIA Editor Tab Strip keyboard navigation (#cl-tabs, #cl-file-tabs)
+        // Editor tab sibling close button keyboard activation (#cl-tabs, #cl-file-tabs)
         if (hasClosest && target.closest('#cl-tabs, #cl-file-tabs')) {
           const tabStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-          const closeSpan = target.closest('[data-action="close-tab"], .codelab-tab__close');
-          if (closeSpan && (e.key === 'Enter' || e.key === ' ')) {
+          const closeBtn = target.closest('[data-action="close-tab"], .codelab-tab__close');
+          if (closeBtn && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
             e.stopPropagation();
-            const ownerTab = closeSpan.closest('.codelab-tab');
+            const ownerTab = closeBtn.closest('.codelab-tab');
             const beforeTabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
             const closedIdx = ownerTab ? Math.max(0, beforeTabs.indexOf(ownerTab)) : 0;
-            const tabKey = closeSpan.dataset.clCloseTab || (ownerTab && ownerTab.dataset.clTab);
+            const tabKey = closeBtn.dataset.clCloseTab || (ownerTab && ownerTab.dataset.clTab);
             if (tabKey === '__settings__') {
               this.closeSettings();
+            } else if (tabKey === '__welcome__') {
+              this.closeWelcomeTab();
             } else {
-              const fname = closeSpan.dataset.clCloseFile || (ownerTab && ownerTab.dataset.clFile);
+              const fname = closeBtn.dataset.clCloseFile || (ownerTab && ownerTab.dataset.clFile);
               if (fname) this.closeTab(fname);
             }
-            const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-            const afterTabs: any[] = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
-            const nextTab = afterTabs[Math.min(closedIdx, afterTabs.length - 1)];
-            if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
-            else this._restoreWorkbenchFocus(null);
+            this._focusEditorTabAfterClose(closedIdx);
             return;
-          }
-          const tabEl = target.closest('.codelab-tab');
-          const tabs: any[] = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
-          if (tabEl && tabs.length > 0) {
-            const idx = Math.max(0, tabs.indexOf(tabEl));
-            const activateTabAt = (nextIdx) => {
-              const nextEl = tabs[nextIdx];
-              if (!nextEl) return;
-              if (nextEl.dataset.clTab === '__settings__') {
-                this.activeTab = '__settings__';
-                this._syncActiveFileToView();
-              } else if (nextEl.dataset.clFile) {
-                this.openFile(nextEl.dataset.clFile);
-              }
-              const refreshedStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const refreshedTabs: any[] = refreshedStrip ? Array.from(refreshedStrip.querySelectorAll('.codelab-tab')) : [];
-              const matchEl = refreshedTabs[nextIdx] || refreshedTabs[0];
-              if (matchEl && typeof matchEl.focus === 'function') matchEl.focus();
-            };
-            if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              activateTabAt((idx + 1) % tabs.length);
-              return;
-            }
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              activateTabAt((idx - 1 + tabs.length) % tabs.length);
-              return;
-            }
-            if (e.key === 'Home') {
-              e.preventDefault();
-              activateTabAt(0);
-              return;
-            }
-            if (e.key === 'End') {
-              e.preventDefault();
-              activateTabAt(tabs.length - 1);
-              return;
-            }
-            if (e.key === 'Delete') {
-              e.preventDefault();
-              if (tabEl.dataset.clTab === '__settings__') {
-                this.closeSettings();
-              } else if (tabEl.dataset.clFile) {
-                this.closeTab(tabEl.dataset.clFile);
-              }
-              const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
-              const afterTabs: any[] = afterStrip ? Array.from(afterStrip.querySelectorAll('.codelab-tab')) : [];
-              const nextTab = afterTabs[Math.min(idx, afterTabs.length - 1)];
-              if (nextTab && typeof nextTab.focus === 'function') nextTab.focus();
-              else this._restoreWorkbenchFocus(null);
-              return;
-            }
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              activateTabAt(idx);
-              return;
-            }
-          }
-        }
-
-        // WAI-ARIA Bottom Panel Tab Strip keyboard navigation (.codelab-drawer__tabs)
-        if (hasClosest && target.closest('.codelab-drawer__tabs')) {
-          const drawerStrip = target.closest('.codelab-drawer__tabs');
-          const visibleDrawerTabs: any[] = drawerStrip
-            ? (Array.from(drawerStrip.querySelectorAll('[role="tab"][data-cl-drawertab]')) as any[]).filter(btn => {
-                if (btn.hidden || btn.disabled) return false;
-                if (btn.style && btn.style.display === 'none') return false;
-                if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-                  try {
-                    if (window.getComputedStyle(btn).display === 'none') return false;
-                  } catch (err) {
-                    void err;
-                  }
-                }
-                return true;
-              })
-            : [];
-          const curDrawerBtn = target.closest('[role="tab"][data-cl-drawertab]');
-          if (curDrawerBtn && visibleDrawerTabs.length > 0) {
-            const idx = Math.max(0, visibleDrawerTabs.indexOf(curDrawerBtn));
-            const moveDrawerTab = (nextIdx) => {
-              const nextBtn = visibleDrawerTabs[nextIdx];
-              if (!nextBtn || !nextBtn.dataset.clDrawertab) return;
-              this.switchDrawerTab(nextBtn.dataset.clDrawertab, { focus: false });
-              if (typeof nextBtn.focus === 'function') nextBtn.focus();
-            };
-            if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              moveDrawerTab((idx + 1) % visibleDrawerTabs.length);
-              return;
-            }
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              moveDrawerTab((idx - 1 + visibleDrawerTabs.length) % visibleDrawerTabs.length);
-              return;
-            }
-            if (e.key === 'Home') {
-              e.preventDefault();
-              moveDrawerTab(0);
-              return;
-            }
-            if (e.key === 'End') {
-              e.preventDefault();
-              moveDrawerTab(visibleDrawerTabs.length - 1);
-              return;
-            }
-          }
-        }
-
-        // WAI-ARIA Guided Lab Tab Strip & Mode Switch keyboard navigation
-        if (hasClosest && (target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch'))) {
-          const strip = target.closest('.codelab-guide__tabs') || target.closest('.codelab-mode-switch');
-          const roleTabs: any[] = strip ? (Array.from(strip.querySelectorAll('[role="tab"]')) as any[]).filter(btn => !btn.hidden && !btn.disabled) : [];
-          const curBtn = target.closest('[role="tab"]');
-          if (curBtn && roleTabs.length > 0) {
-            const idx = Math.max(0, roleTabs.indexOf(curBtn));
-            const moveRoleTab = (nextIdx) => {
-              roleTabs.forEach((b, i) => b.setAttribute('tabindex', i === nextIdx ? '0' : '-1'));
-              const nextBtn = roleTabs[nextIdx];
-              if (!nextBtn) return;
-              if (typeof nextBtn.click === 'function') nextBtn.click();
-              const liveStrip = strip.classList.contains('codelab-guide__tabs')
-                ? this.container.querySelector('.codelab-guide__tabs')
-                : this.container.querySelector('.codelab-mode-switch');
-              const liveTabs: any[] = liveStrip ? (Array.from(liveStrip.querySelectorAll('[role="tab"]')) as any[]).filter(b => !b.hidden && !b.disabled) : [];
-              const liveBtn = liveTabs[nextIdx] || nextBtn;
-              if (liveBtn && typeof liveBtn.focus === 'function') liveBtn.focus();
-            };
-            if (e.key === 'ArrowRight') {
-              e.preventDefault();
-              moveRoleTab((idx + 1) % roleTabs.length);
-              return;
-            }
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault();
-              moveRoleTab((idx - 1 + roleTabs.length) % roleTabs.length);
-              return;
-            }
-            if (e.key === 'Home') {
-              e.preventDefault();
-              moveRoleTab(0);
-              return;
-            }
-            if (e.key === 'End') {
-              e.preventDefault();
-              moveRoleTab(roleTabs.length - 1);
-              return;
-            }
           }
         }
 
@@ -13731,18 +13880,25 @@ int main() {
         const closeBtn = e.target.closest('[data-action="close-tab"], .codelab-tab__close');
         if (closeBtn) {
           e.stopPropagation();
+          const tabStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
           const tabEl = closeBtn.closest('.codelab-tab') || closeBtn;
+          const beforeTabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
+          const closedIdx = tabEl ? Math.max(0, beforeTabs.indexOf(tabEl)) : 0;
+          const wasKeyboardOrFocused =
+            e.detail === 0 ||
+            (typeof document !== 'undefined' && document.activeElement === closeBtn);
           const tabKey = closeBtn.dataset.clCloseTab || closeBtn.dataset.clTab || tabEl.dataset.clTab;
           if (tabKey === '__settings__') {
             this.closeSettings();
-            return;
-          }
-          if (tabKey === '__welcome__') {
+          } else if (tabKey === '__welcome__') {
             this.closeWelcomeTab();
-            return;
+          } else {
+            const fname = closeBtn.dataset.clCloseFile || closeBtn.dataset.clFile || tabEl.dataset.clFile;
+            if (fname) this.closeTab(fname);
           }
-          const fname = closeBtn.dataset.clCloseFile || closeBtn.dataset.clFile || tabEl.dataset.clFile;
-          if (fname) this.closeTab(fname);
+          if (wasKeyboardOrFocused) {
+            this._focusEditorTabAfterClose(closedIdx);
+          }
           return;
         }
 
@@ -14132,8 +14288,22 @@ int main() {
             if (sid) this.switchTerminalSession(sid);
           } else if (action === 'close-terminal-session') {
             e.stopPropagation();
+            const sessionsBar = this.container.querySelector('#cl-terminal-sessions');
+            const beforePills = sessionsBar ? Array.from(sessionsBar.querySelectorAll('.codelab-session-pill')) : [];
+            const ownerPill = actionBtn.closest('.codelab-session-pill');
+            const closedIdx = ownerPill ? Math.max(0, beforePills.indexOf(ownerPill)) : 0;
+            const wasKeyboardOrFocused =
+              e.detail === 0 ||
+              (typeof document !== 'undefined' && document.activeElement === actionBtn);
             const sid = actionBtn.dataset.sessionId;
             if (sid) this.closeTerminalSession(sid);
+            if (wasKeyboardOrFocused && this.container) {
+              const afterBar = this.container.querySelector('#cl-terminal-sessions');
+              const afterSwitches = afterBar ? Array.from(afterBar.querySelectorAll('.codelab-session-pill__switch')) : [];
+              const nextFocus = afterSwitches[Math.min(closedIdx, afterSwitches.length - 1)]
+                || this.container.querySelector('#cl-new-terminal-btn');
+              if (nextFocus && typeof nextFocus.focus === 'function') nextFocus.focus();
+            }
           } else if (action === 'reveal-symbol') {
             const symFile = actionBtn.dataset.symbolFile || this.activeFile;
             const symLine = Math.max(1, Number(actionBtn.dataset.symbolLine || 1));
@@ -16005,7 +16175,16 @@ int main() {
         const isActive = btn.dataset.clMode === this.mode;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
+        btn.setAttribute('tabindex', isActive ? '0' : '-1');
       });
+      const modeSwitchEl = this.container.querySelector('.codelab-mode-switch');
+      if (modeSwitchEl) {
+        this._syncTablistAria({
+          container: modeSwitchEl,
+          panel: this.container.querySelector('#cl-editor-panel'),
+          idPrefix: `${this._getA11yIdPrefix()}-mode`
+        });
+      }
 
       const primaryBtn = this.container.querySelector('#cl-primary-exec-btn');
       if (primaryBtn) {
@@ -20366,7 +20545,7 @@ int main() {
         this._renderFileLists();
         if (opts && opts.focus) {
           const firstItem = this.container
-            ? this.container.querySelector('#cl-explorer-list .codelab-file-item, #cl-explorer-list .codelab-folder-item, #cl-sidebar-explorer [data-cl-action="new-file-root"]')
+            ? this.container.querySelector('#cl-explorer-list .codelab-file-item, #cl-explorer-list .codelab-folder-toggle, #cl-sidebar-explorer [data-cl-action="new-file-root"]')
             : null;
           if (firstItem && typeof firstItem.focus === 'function') firstItem.focus();
         }
@@ -21784,7 +21963,16 @@ int main() {
           const isActive = btn.dataset.clMode === this.mode;
           btn.classList.toggle('active', isActive);
           btn.setAttribute('aria-selected', String(isActive));
+          btn.setAttribute('tabindex', isActive ? '0' : '-1');
         });
+        const modeSwitchEl = this.container.querySelector('.codelab-mode-switch');
+        if (modeSwitchEl) {
+          this._syncTablistAria({
+            container: modeSwitchEl,
+            panel: this.container.querySelector('#cl-editor-panel'),
+            idPrefix: `${this._getA11yIdPrefix()}-mode`
+          });
+        }
         const shell = this.container.querySelector('.codelab');
         if (shell) {
           const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
@@ -22022,10 +22210,10 @@ int main() {
       bar.innerHTML = sessions.map((s) => {
         const isActive = s.id === this._activeTerminalSessionId;
         return `
-          <span class="codelab-session-pill ${isActive ? 'active' : ''}" data-cl-action="switch-terminal-session" data-session-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-pressed="${isActive}" title="Switch to ${escapeHtml(s.name)}">
-            <span>${escapeHtml(s.name)}</span>
-            <span data-cl-action="close-terminal-session" data-session-id="${escapeHtml(s.id)}" role="button" tabindex="0" title="Close ${escapeHtml(s.name)}" aria-label="Close ${escapeHtml(s.name)}" style="margin-left:2px;opacity:0.75;">&times;</span>
-          </span>
+          <div class="codelab-session-pill ${isActive ? 'active' : ''}" data-session-id="${escapeHtml(s.id)}">
+            <button type="button" class="codelab-session-pill__switch" data-cl-action="switch-terminal-session" data-session-id="${escapeHtml(s.id)}" aria-pressed="${isActive}" title="Switch to ${escapeHtml(s.name)}">${escapeHtml(s.name)}</button>
+            <button type="button" class="codelab-session-pill__close" data-cl-action="close-terminal-session" data-session-id="${escapeHtml(s.id)}" title="Close ${escapeHtml(s.name)}" aria-label="Close ${escapeHtml(s.name)}">&times;</button>
+          </div>
         `;
       }).join('');
     }
@@ -23096,6 +23284,7 @@ int main() {
 
     destroy() {
       this._destroyed = true;
+      this._disposeTablistControllers();
       if (typeof this._activeSplitterCleanup === 'function') {
         try { this._activeSplitterCleanup(); } catch (_err) { void _err; }
         this._activeSplitterCleanup = null;

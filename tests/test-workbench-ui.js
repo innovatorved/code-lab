@@ -1463,13 +1463,18 @@ async function runTier2() {
 
   await registerTest('tier2', 'T2.F8.2', 'Boundary: Tab bar has accessible role="tablist" and tabs have role="tab"', () => {
     const { container } = createTestLab();
-    const tabList = container.querySelector('#cl-file-tabs, .codelab-file-tabs');
-    assert.ok(tabList, 'Tab bar element must exist');
+    const tabBar = container.querySelector('#cl-file-tabs, .codelab-file-tabs');
+    assert.ok(tabBar, 'Tab bar element must exist');
+    const tabList = tabBar.getAttribute('role') === 'tablist' ? tabBar : tabBar.querySelector('[role="tablist"]');
+    assert.ok(tabList, 'Tab bar must expose a role="tablist" element');
     assert.equal(tabList.getAttribute('role'), 'tablist');
-    const tabs = tabList.querySelectorAll('.codelab-tab');
+    const tabs = tabBar.querySelectorAll('[role="tab"]');
+    assert.ok(tabs.length > 0, 'Tab bar must render at least one role="tab" element');
     for (const tab of tabs) {
       assert.equal(tab.getAttribute('role'), 'tab');
       assert.ok(tab.hasAttribute('aria-selected'));
+      assert.ok(tab.hasAttribute('aria-controls'));
+      assert.equal(tab.querySelectorAll('button, [role="button"], [tabindex]').length, 0, 'role="tab" must not nest interactive controls');
     }
   });
 
