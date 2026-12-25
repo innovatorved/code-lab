@@ -1474,6 +1474,10 @@ int main() {
       }
 
       this.shell = null;
+      this._binaryVfsDirty = true;
+      this._gitVfsDirty = true;
+      this._cachedBinaryFilesSnapshot = null;
+      this._cachedGitFilesSnapshot = null;
       this._initShell();
       if (this.savedState && this.savedState.gitState) {
         this._restoreSavedGitState(this.savedState.gitState);
@@ -1931,6 +1935,9 @@ int main() {
               PATH: '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin'
             }
           });
+          if (this.shell && this.shell.vfs) {
+            this._attachVfsDirtyHooks(this.shell.vfs);
+          }
           this._syncFilesToShellVfs();
         } catch (err) {
           this.logger.debug('POSIX shell initialization skipped.', err);
@@ -2997,27 +3004,144 @@ int main() {
       return error;
     }
 
+    _resetVfsSnapshotCaches() {
+      this._binaryVfsDirty = true;
+      this._gitVfsDirty = true;
+      this._cachedBinaryFilesSnapshot = null;
+      this._cachedGitFilesSnapshot = null;
+    }
+
+    _markVfsPathDirty(rawPath, data, isDeleteOrMove = false) {
+      if (typeof rawPath !== 'string') return;
+      const clean = rawPath.replace(/\/+/g, '/');
+      if (
+        clean === '/workspace/.git' ||
+        clean.startsWith('/workspace/.git/') ||
+        (isDeleteOrMove && (clean === '/workspace' || clean === '/'))
+      ) {
+        this._gitVfsDirty = true;
+        if (clean === '/workspace/.git' || clean.startsWith('/workspace/.git/')) {
+          return;
+        }
+      }
+      if (clean === '/workspace' || clean.startsWith('/workspace/')) {
+        const rel = clean.startsWith('/workspace/') ? clean.slice('/workspace/'.length) : '';
+        if (rel === 'node_modules' || rel.startsWith('node_modules/')) return;
+        const isBinaryData = data instanceof Uint8Array || ArrayBuffer.isView(data);
+        if (isBinaryData || isDeleteOrMove) {
+          if (isBinaryData || !rel || !this._cachedBinaryFilesSnapshot) {
+            this._binaryVfsDirty = true;
+          } else if (
+            Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, rel) ||
+            Object.keys(this._cachedBinaryFilesSnapshot).some((k) => k.startsWith(rel + '/'))
+          ) {
+            this._binaryVfsDirty = true;
+          }
+          return;
+        }
+        if (
+          (rel && this._cachedBinaryFilesSnapshot && Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, rel)) ||
+          (rel && (!this.files || !Object.prototype.hasOwnProperty.call(this.files, rel)))
+        ) {
+          this._binaryVfsDirty = true;
+        }
+      }
+    }
+
+    _attachVfsDirtyHooks(vfs) {
+      if (!vfs || vfs._clDirtyHooksAttached) return;
+      vfs._clDirtyHooksAttached = true;
+      const self = this;
+      if (typeof vfs.writeFileSync === 'function') {
+        const origWrite = vfs.writeFileSync.bind(vfs);
+        vfs.writeFileSync = function (p, data) {
+          const res = origWrite(p, data);
+          self._markVfsPathDirty(p, data, false);
+          return res;
+        };
+      }
+      if (typeof vfs.unlinkSync === 'function') {
+        const origUnlink = vfs.unlinkSync.bind(vfs);
+        vfs.unlinkSync = function (p) {
+          const res = origUnlink(p);
+          self._markVfsPathDirty(p, null, true);
+          return res;
+        };
+      }
+      if (typeof vfs.rmSync === 'function') {
+        const origRm = vfs.rmSync.bind(vfs);
+        vfs.rmSync = function (p, opts) {
+          const res = origRm(p, opts);
+          self._markVfsPathDirty(p, null, true);
+          return res;
+        };
+      }
+      if (typeof vfs.rmdirSync === 'function') {
+        const origRmdir = vfs.rmdirSync.bind(vfs);
+        vfs.rmdirSync = function (p, opts) {
+          const res = origRmdir(p, opts);
+          self._markVfsPathDirty(p, null, true);
+          return res;
+        };
+      }
+      if (typeof vfs.renameSync === 'function') {
+        const origRename = vfs.renameSync.bind(vfs);
+        vfs.renameSync = function (oldP, newP) {
+          const res = origRename(oldP, newP);
+          self._markVfsPathDirty(oldP, null, true);
+          self._markVfsPathDirty(newP, null, true);
+          return res;
+        };
+      }
+      if (typeof vfs.copyFileSync === 'function') {
+        const origCopy = vfs.copyFileSync.bind(vfs);
+        vfs.copyFileSync = function (src, dst) {
+          const res = origCopy(src, dst);
+          self._markVfsPathDirty(dst, null, true);
+          return res;
+        };
+      }
+    }
+
     _buildSavedStateSnapshot(opts = {}) {
       const key = `${this.mode}:${this.lang}`;
+      const isUiOnly = Boolean(opts && opts.uiOnly);
       const autoSaveMode = this.configuration
         ? this.configuration.get('files.autoSave', 'afterDelay')
         : 'afterDelay';
-      const flushFiles = Boolean(opts && opts.flushFiles) || (
+      const flushFiles = !isUiOnly && (Boolean(opts && opts.flushFiles) || (
         !(opts && opts.flushSnapshotOnly) &&
         autoSaveMode !== 'off' &&
         autoSaveMode !== 'onFocusChange'
-      );
+      ));
       if (flushFiles || !this._savedSnapshot) {
         this._savedSnapshot = { ...(this.files || {}) };
       }
-      const customFiles = Object.assign({}, (this.savedState && this.savedState.customFiles) || {});
-      customFiles[key] = { ...(this._savedSnapshot || {}) };
-      const hasSnapshot = Object.assign(
-        {},
-        (this.savedState && this.savedState.hasSnapshot) || {},
-        { [key]: true }
-      );
+      let customFiles;
+      let hasSnapshot;
+      if (
+        isUiOnly &&
+        this.savedState &&
+        this.savedState.customFiles &&
+        Object.prototype.hasOwnProperty.call(this.savedState.customFiles, key)
+      ) {
+        customFiles = this.savedState.customFiles;
+        hasSnapshot = (this.savedState.hasSnapshot && this.savedState.hasSnapshot[key])
+          ? this.savedState.hasSnapshot
+          : Object.assign({}, this.savedState.hasSnapshot || {}, { [key]: true });
+      } else {
+        customFiles = Object.assign({}, (this.savedState && this.savedState.customFiles) || {});
+        customFiles[key] = { ...(this._savedSnapshot || {}) };
+        hasSnapshot = Object.assign(
+          {},
+          (this.savedState && this.savedState.hasSnapshot) || {},
+          { [key]: true }
+        );
+      }
       const completedArr = Array.from(this.completedSteps);
+      const gitState = (isUiOnly && this.savedState && this.savedState.gitState)
+        ? this.savedState.gitState
+        : this._serializeGitState();
       const state = {
         mode: this.mode,
         lang: this.lang,
@@ -3039,7 +3163,7 @@ int main() {
         panelHeight: typeof this.panelHeight === 'number' ? this.panelHeight : undefined,
         panelMaximized: Boolean(this.panelMaximized),
         drawerTab: this.drawerTab || undefined,
-        gitState: this._serializeGitState(),
+        gitState,
         updatedAt: Date.now()
       };
       this.savedState = state;
@@ -3062,7 +3186,6 @@ int main() {
         this._updateStatusBar();
         return;
       }
-      this._buildSavedStateSnapshot({ flushFiles: true });
       const configuredDelay = this.configuration
         ? Math.max(50, Math.min(30000, Number(this.configuration.get('files.autoSaveDelay', 300)) || 300))
         : 180;
@@ -3290,6 +3413,7 @@ int main() {
               }
             }).catch((_e) => { void _e; });
           }
+          this._resetVfsSnapshotCaches();
           this._buildSavedStateSnapshot({ flushFiles: true });
           this._syncAllModels();
           this._syncDotCodelabConfig();
@@ -3310,18 +3434,19 @@ int main() {
 
     _saveState(opts = {}) {
       try {
-        if (this._saveDebounceTimer) {
+        const isUiOnly = Boolean(opts && opts.uiOnly);
+        if (!isUiOnly && this._saveDebounceTimer) {
           clearTimeout(this._saveDebounceTimer);
           this._saveDebounceTimer = null;
         }
         const autoSaveMode = this.configuration
           ? this.configuration.get('files.autoSave', 'afterDelay')
           : 'afterDelay';
-        const shouldFlushFiles = Boolean(opts && opts.flushFiles) || (
+        const shouldFlushFiles = !isUiOnly && (Boolean(opts && opts.flushFiles) || (
           !(opts && opts.flushSnapshotOnly) &&
           autoSaveMode !== 'off' &&
           autoSaveMode !== 'onFocusChange'
-        );
+        ));
         const { state, completedArr } = this._buildSavedStateSnapshot(opts);
         if (!this.persistState || (this.options && this.options.persistState === false)) {
           if (shouldFlushFiles) this._clearFileDirty();
@@ -3345,20 +3470,23 @@ int main() {
           activeFile: state.activeFile,
           updatedAt: savedAt
         });
+        const primaryPersisted = safeStorageSet(this._storageKey(), serialized, this.logger, recordErr);
         const persisted = [
-          safeStorageSet(this._storageKey(), serialized, this.logger, recordErr),
+          primaryPersisted,
           // Sync lightweight step-completion progress & compact metadata with host app sidebar trackers
           safeStorageSet('codelab_progress_' + this.labId, JSON.stringify(completedArr), this.logger, recordErr),
           safeStorageSet('sd_codelab_' + this.labId, hostMirrorSummary, this.logger, recordErr)
         ];
-        try {
-          if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.setItem === 'function') {
-            sessionStorage.setItem(this._sessionStorageKey(), serialized);
+        if (!primaryPersisted) {
+          try {
+            if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.setItem === 'function') {
+              sessionStorage.setItem(this._sessionStorageKey(), serialized);
+            }
+          } catch (err) {
+            void err;
           }
-        } catch (err) {
-          void err;
         }
-        const wsMod = this._getWorkspaceStorageMod();
+        const wsMod = isUiOnly ? null : this._getWorkspaceStorageMod();
         if (wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
           try {
             if (!this._idbStorage) {
@@ -3368,27 +3496,37 @@ int main() {
             const stateSnapshot = state;
             const targetLabId = this.labId;
             const targetTitle = this.title || this.labId;
-            const binaryFilesSnapshot = {};
-            const gitFilesSnapshot = {};
-            if (this.shell && this.shell.vfs && typeof this.shell.vfs.readdirSync === 'function') {
+            const vfs = this.shell && this.shell.vfs && typeof this.shell.vfs.readdirSync === 'function'
+              ? this.shell.vfs
+              : null;
+            if (vfs && !vfs._clDirtyHooksAttached) {
+              this._attachVfsDirtyHooks(vfs);
+            }
+            const needBinaryWalk = Boolean(vfs) && (this._binaryVfsDirty || !this._cachedBinaryFilesSnapshot);
+            const needGitWalk = Boolean(vfs) && (this._gitVfsDirty || !this._cachedGitFilesSnapshot);
+            const binaryFilesSnapshot = needBinaryWalk ? {} : (this._cachedBinaryFilesSnapshot || {});
+            const gitFilesSnapshot = needGitWalk ? {} : (this._cachedGitFilesSnapshot || {});
+            if (vfs && (needBinaryWalk || needGitWalk)) {
               const collectRawDir = (dirPath, isGitTree) => {
                 let entries = [];
-                try { entries = this.shell.vfs.readdirSync(dirPath) || []; } catch (_e) { void _e; return; }
+                try { entries = vfs.readdirSync(dirPath) || []; } catch (_e) { void _e; return; }
                 for (const ent of entries) {
                   const name = typeof ent === 'string' ? ent : (ent && ent.name ? ent.name : '');
                   if (!name || name === '.' || name === '..' || name === 'node_modules') continue;
                   const full = (dirPath === '/' ? '' : dirPath) + '/' + name;
                   if (!isGitTree && name === '.git') {
-                    collectRawDir(full, true);
+                    if (needGitWalk) {
+                      collectRawDir(full, true);
+                    }
                     continue;
                   }
                   let st = null;
-                  try { st = this.shell.vfs.statSync(full); } catch (_e) { void _e; }
+                  try { st = vfs.statSync(full); } catch (_e) { void _e; }
                   if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
                     collectRawDir(full, isGitTree);
                   } else {
                     try {
-                      const rawBuf = this.shell.vfs.readFileSync(full);
+                      const rawBuf = vfs.readFileSync(full);
                       if (rawBuf instanceof Uint8Array) {
                         if (isGitTree) {
                           gitFilesSnapshot[full.slice('/workspace/.git/'.length)] = new Uint8Array(rawBuf);
@@ -3403,7 +3541,19 @@ int main() {
                   }
                 }
               };
-              collectRawDir('/workspace', false);
+              if (needBinaryWalk) {
+                collectRawDir('/workspace', false);
+                this._cachedBinaryFilesSnapshot = binaryFilesSnapshot;
+                this._binaryVfsDirty = false;
+                if (needGitWalk) {
+                  this._cachedGitFilesSnapshot = gitFilesSnapshot;
+                  this._gitVfsDirty = false;
+                }
+              } else if (needGitWalk) {
+                collectRawDir('/workspace/.git', true);
+                this._cachedGitFilesSnapshot = gitFilesSnapshot;
+                this._gitVfsDirty = false;
+              }
             }
             this._idbSaveChain = Promise.resolve(this._idbSaveChain).then(() => {
               if (this._idbStorage && typeof this._idbStorage.saveProject === 'function') {
@@ -3415,7 +3565,7 @@ int main() {
                   gitFiles: Object.keys(gitFilesSnapshot).length > 0 ? gitFilesSnapshot : undefined,
                   gitMeta: stateSnapshot && stateSnapshot.gitState ? stateSnapshot.gitState : undefined,
                   updatedAt: savedAt
-                });
+                }, { isolated: true });
               }
               if (this._idbStorage && typeof this._idbStorage.save === 'function') {
                 return this._idbStorage.save(targetLabId, stateSnapshot);
@@ -6290,7 +6440,7 @@ int main() {
       } else {
         this.collapsedFolders.add(clean);
       }
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._renderFileLists();
     }
 
@@ -6821,7 +6971,7 @@ int main() {
         this.activeTab = this.activeFile;
       }
 
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._syncActiveFileToView();
     }
 
@@ -6831,7 +6981,7 @@ int main() {
         this.activeFile = null;
         this.welcomeTabOpen = false;
         this.activeTab = '__settings__';
-        this._saveState();
+        this._saveState({ uiOnly: true });
         this._syncActiveFileToView();
         return;
       }
@@ -6844,7 +6994,7 @@ int main() {
         if (this._settingsDialog && typeof this._settingsDialog.unmountInline === 'function') {
           this._settingsDialog.unmountInline();
         }
-        this._saveState();
+        this._saveState({ uiOnly: true });
         this._syncActiveFileToView();
         return;
       }
@@ -6859,7 +7009,7 @@ int main() {
           this._settingsDialog.unmountInline();
         }
       }
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._syncActiveFileToView();
     }
 
@@ -6872,7 +7022,7 @@ int main() {
       if (this._settingsDialog && typeof this._settingsDialog.unmountInline === 'function') {
         this._settingsDialog.unmountInline();
       }
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._syncActiveFileToView();
     }
 
@@ -9250,7 +9400,7 @@ int main() {
         }
       }
       if (!opts || (!opts.fromConfig && !opts.skipSave)) {
-        this._saveState();
+        this._saveState({ uiOnly: true });
       }
     }
 
@@ -9303,7 +9453,7 @@ int main() {
       }
       if (!opts || !opts.skipRender) {
         if (next) this._renderDrawerBody();
-        if (!opts || !opts.skipSave) this._saveState();
+        if (!opts || !opts.skipSave) this._saveState({ uiOnly: true });
       }
       return this.panelVisible;
     }
@@ -9341,7 +9491,7 @@ int main() {
           if (activeXterm && typeof activeXterm.fit === 'function') activeXterm.fit();
         }, 50);
       }
-      this._saveState();
+      this._saveState({ uiOnly: true });
       return this.panelMaximized;
     }
 
@@ -14592,7 +14742,7 @@ int main() {
           this.setPanelVisible(true, { skipRender: true });
           if (curShell) this._setShellCssVar(curShell, '--cl-drawer-height', '220px');
           if (this.editor) this.editor.layout();
-          this._saveState();
+          this._saveState({ uiOnly: true });
         });
       }
       this._attachSplitterDrag(hSplitter, {
@@ -14631,7 +14781,7 @@ int main() {
           if (xt && typeof xt.fit === 'function') xt.fit();
         },
         onEnd: () => {
-          this._saveState();
+          this._saveState({ uiOnly: true });
         }
       });
 
@@ -14646,7 +14796,7 @@ int main() {
         fSplitter.addEventListener('dblclick', () => {
           if (!this.sidebarVisible) this.setSidebarVisible(true);
           applyExplorerWidth(260, this.container.querySelector('.codelab'));
-          this._saveState();
+          this._saveState({ uiOnly: true });
         });
       }
       this._attachSplitterDrag(fSplitter, {
@@ -14673,7 +14823,7 @@ int main() {
           applyExplorerWidth(nextW, curShell);
         },
         onEnd: () => {
-          this._saveState();
+          this._saveState({ uiOnly: true });
         }
       });
 
@@ -14685,7 +14835,7 @@ int main() {
           this.previewSplitWidth = 0;
           if (curShell) this._setShellCssVar(curShell, '--cl-preview-split-width', null);
           if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
-          this._saveState();
+          this._saveState({ uiOnly: true });
         });
       }
       this._attachSplitterDrag(pSplitter, {
@@ -14701,7 +14851,7 @@ int main() {
           if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
         },
         onEnd: () => {
-          this._saveState();
+          this._saveState({ uiOnly: true });
         }
       });
     }
@@ -14716,7 +14866,7 @@ int main() {
         this._runLinuxStepSetup(setupStep).catch((err) => this.logger.debug('linux step setup failed', err));
       }
       this.guideTab = 'steps';
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._renderStepPills();
       this._renderGuidePane();
 
@@ -14749,7 +14899,7 @@ int main() {
       }
       this.activeFile = filename;
       this.activeTab = filename;
-      this._saveState();
+      this._saveState({ uiOnly: true });
       this._lintFile(filename);
       this._syncActiveFileToView();
       this._emitEvent('codelab:file-open', { labId: this.labId, filename });
@@ -18459,15 +18609,16 @@ int main() {
       return res && Array.isArray(res.entries) ? res.entries : (Array.isArray(res) ? res : []);
     }
 
-    stageGitFile(relPath) {
+    stageGitFile(relPath, opts = {}) {
       if (!relPath) return false;
       const gs = this._getGitState();
       if (!gs) return false;
       const scmMod = root.CodeLabScm;
+      const skipSave = Boolean(opts && opts.skipSave);
       if (scmMod && typeof scmMod.stageFile === 'function' && (gs.stagedFiles instanceof Map || gs.staged instanceof Map || (this.shell && this.shell.gitState === gs))) {
         const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
         scmMod.stageFile(gs, relPath, currentContent);
-        this._saveState();
+        if (!skipSave) this._saveState();
         return true;
       }
       if (gs.staged instanceof Set) {
@@ -18476,7 +18627,7 @@ int main() {
         const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath) ? this.files[relPath] : null;
         scmMod.stageFile(gs, relPath, currentContent);
       }
-      this._saveState();
+      if (!skipSave) this._saveState();
       return true;
     }
 
@@ -18499,7 +18650,7 @@ int main() {
       const entries = this.getGitStatus();
       for (const entry of entries) {
         if (!entry.staged) {
-          this.stageGitFile(entry.path);
+          this.stageGitFile(entry.path, { skipSave: true });
         }
       }
       this._saveState();
@@ -20367,6 +20518,7 @@ int main() {
       this.repo = (meta && meta.repo) ? meta.repo : null;
       this.settingsTabOpen = false;
       this.activeTab = null;
+      this._resetVfsSnapshotCaches();
       if (this._dirtyFiles) this._dirtyFiles.clear();
       if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
         try { this._diagnosticsStore.clear(); } catch (_err) { void _err; }

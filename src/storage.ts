@@ -41,6 +41,10 @@ export interface WorkspaceStorageOptions {
   preferredBackend?: StorageBackendType;
 }
 
+export interface SaveProjectOptions {
+  isolated?: boolean;
+}
+
 export type WorkspaceKind = 'blank' | 'repo' | 'demo' | 'custom';
 
 export interface WorkspaceMeta {
@@ -56,7 +60,10 @@ export const WORKSPACE_REGISTRY_KEY = 'codelab:workspace-registry:v1';
 
 const DEFAULT_DB_NAME = 'codelab_workspace_db';
 const DEFAULT_STORE_NAME = 'projects';
+const DEFAULT_SUMMARY_STORE_NAME = 'project_summaries';
 const DEFAULT_LS_PREFIX = 'codelab:project:';
+const DEFAULT_LS_SUMMARY_PREFIX = 'codelab:project-summaries:';
+const IDB_SCHEMA_VERSION = 2;
 const WORKBENCH_STATE_PREFIX = 'sd-codelab-v1:';
 const LEGACY_WORKBENCH_PREFIX = 'codelab_';
 
@@ -372,6 +379,81 @@ function cloneByteMap(
   return count > 0 ? out : undefined;
 }
 
+function toProjectSummary(project: StoredProject): ProjectSummary {
+  return {
+    id: String(project.id),
+    name: String(project.name || project.id),
+    updatedAt:
+      typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
+        ? project.updatedAt
+        : Date.now(),
+    fileCount:
+      project.files && typeof project.files === 'object' ? Object.keys(project.files).length : 0
+  };
+}
+
+function normalizeProjectSummary(raw: unknown): ProjectSummary | null {
+  if (!isPlainRecord(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id : '';
+  if (!id.trim()) return null;
+  const name = typeof raw.name === 'string' && raw.name ? raw.name : id;
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+      ? raw.updatedAt
+      : Date.now();
+  const fileCount =
+    typeof raw.fileCount === 'number' && Number.isFinite(raw.fileCount) && raw.fileCount >= 0
+      ? Math.floor(raw.fileCount)
+      : 0;
+  return { id, name, updatedAt, fileCount };
+}
+
+function normalizeIsolatedProject(project: StoredProject): StoredProject {
+  const files = project.files && typeof project.files === 'object' ? project.files : {};
+  const binaryFiles =
+    project.binaryFiles && typeof project.binaryFiles === 'object' && Object.keys(project.binaryFiles).length > 0
+      ? project.binaryFiles
+      : undefined;
+  const gitFiles =
+    project.gitFiles && typeof project.gitFiles === 'object' && Object.keys(project.gitFiles).length > 0
+      ? project.gitFiles
+      : undefined;
+  const gitMeta = isPlainRecord(project.gitMeta) ? project.gitMeta : undefined;
+  return {
+    id: String(project.id),
+    name: String(project.name || project.id),
+    files,
+    ...(binaryFiles ? { binaryFiles } : {}),
+    ...(gitFiles ? { gitFiles } : {}),
+    ...(gitMeta ? { gitMeta } : {}),
+    updatedAt: typeof project.updatedAt === 'number' ? project.updatedAt : Date.now(),
+    ...(project.createdAt !== undefined ? { createdAt: project.createdAt } : {}),
+    ...(project.entry !== undefined ? { entry: project.entry } : {}),
+    ...(project.testEntry !== undefined ? { testEntry: project.testEntry } : {}),
+    ...(project.version !== undefined ? { version: project.version } : {})
+  };
+}
+
+function serializeProjectForLocalStorage(project: StoredProject): StoredProject {
+  const files = project.files && typeof project.files === 'object' ? project.files : {};
+  const binaryCopy = cloneByteMap(project.binaryFiles, true);
+  const gitCopy = cloneByteMap(project.gitFiles, true);
+  const gitMeta = isPlainRecord(project.gitMeta) ? project.gitMeta : undefined;
+  return {
+    id: String(project.id),
+    name: String(project.name || project.id),
+    files,
+    ...(binaryCopy ? { binaryFiles: binaryCopy } : {}),
+    ...(gitCopy ? { gitFiles: gitCopy } : {}),
+    ...(gitMeta ? { gitMeta } : {}),
+    updatedAt: typeof project.updatedAt === 'number' ? project.updatedAt : Date.now(),
+    ...(project.createdAt !== undefined ? { createdAt: project.createdAt } : {}),
+    ...(project.entry !== undefined ? { entry: project.entry } : {}),
+    ...(project.testEntry !== undefined ? { testEntry: project.testEntry } : {}),
+    ...(project.version !== undefined ? { version: project.version } : {})
+  };
+}
+
 function cloneProject(project: StoredProject, serializeBase64 = false): StoredProject {
   const filesCopy: Record<string, string> = {};
   if (project.files && typeof project.files === 'object') {
@@ -441,7 +523,9 @@ export class WorkspaceStorage {
 
   private readonly dbName: string;
   private readonly storeName: string;
+  private readonly summaryStoreName: string;
   private readonly storagePrefix: string;
+  private readonly summaryIndexKey: string;
   private backendType: StorageBackendType;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -449,7 +533,9 @@ export class WorkspaceStorage {
   constructor(options: WorkspaceStorageOptions = {}) {
     this.dbName = options.dbName || DEFAULT_DB_NAME;
     this.storeName = options.storeName || DEFAULT_STORE_NAME;
+    this.summaryStoreName = DEFAULT_SUMMARY_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
+    this.summaryIndexKey = `${DEFAULT_LS_SUMMARY_PREFIX}${this.storagePrefix}`;
 
     if (options.preferredBackend) {
       this.backendType = options.preferredBackend;
@@ -470,11 +556,14 @@ export class WorkspaceStorage {
     if (this.dbPromise) return this.dbPromise;
     this.dbPromise = new Promise<IDBDatabase | null>((resolve) => {
       try {
-        const req = globalThis.indexedDB.open(this.dbName, 1);
+        const req = globalThis.indexedDB.open(this.dbName, IDB_SCHEMA_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(this.storeName)) {
             db.createObjectStore(this.storeName, { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains(this.summaryStoreName)) {
+            db.createObjectStore(this.summaryStoreName, { keyPath: 'id' });
           }
         };
         req.onsuccess = () => {
@@ -492,6 +581,78 @@ export class WorkspaceStorage {
     return this.dbPromise;
   }
 
+  private hasSummaryStore(db: IDBDatabase): boolean {
+    try {
+      return Boolean(
+        db.objectStoreNames &&
+        typeof db.objectStoreNames.contains === 'function' &&
+        db.objectStoreNames.contains(this.summaryStoreName)
+      );
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+      return false;
+    }
+  }
+
+  private readLocalStorageSummaryIndex(): Map<string, ProjectSummary> | null {
+    try {
+      const raw = globalThis.localStorage.getItem(this.summaryIndexKey);
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return null;
+      const map = new Map<string, ProjectSummary>();
+      for (const entry of parsed) {
+        const summary = normalizeProjectSummary(entry);
+        if (summary) {
+          map.set(summary.id, summary);
+        }
+      }
+      return map;
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+      return null;
+    }
+  }
+
+  private writeLocalStorageSummaryIndex(map: Map<string, ProjectSummary>): void {
+    try {
+      globalThis.localStorage.setItem(this.summaryIndexKey, JSON.stringify(Array.from(map.values())));
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+    }
+  }
+
+  private scanLocalStorageProjects(): Map<string, ProjectSummary> {
+    const scanned = new Map<string, ProjectSummary>();
+    try {
+      const ls = globalThis.localStorage;
+      for (let i = 0; i < ls.length; i++) {
+        const key = ls.key(i);
+        if (key && key.startsWith(this.storagePrefix)) {
+          const raw = ls.getItem(key);
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw) as StoredProject;
+              if (parsed && typeof parsed.id === 'string') {
+                scanned.set(parsed.id, toProjectSummary(parsed));
+              }
+            } catch (parseErr) {
+              const _ignored = parseErr;
+              void _ignored;
+            }
+          }
+        }
+      }
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+    }
+    return scanned;
+  }
+
   private downgradeFromIdb(): void {
     if (isLocalStorageAvailable(this.storagePrefix)) {
       this.backendType = 'localstorage';
@@ -500,27 +661,57 @@ export class WorkspaceStorage {
     }
   }
 
-  public async saveProject(project: StoredProject): Promise<boolean> {
+  public async saveProject(project: StoredProject, options?: SaveProjectOptions): Promise<boolean> {
     if (!project || typeof project.id !== 'string' || !project.id.trim()) {
       return false;
     }
-    const normalized = cloneProject(project);
-    const hasFiles = Object.keys(normalized.files).length > 0;
-    // Always keep memory mirror hot for resilience
-    this.memoryStore.set(normalized.id, normalized);
+    const isolated = Boolean(options && options.isolated);
+    const summary = toProjectSummary(project);
+    const hasFiles = summary.fileCount > 0;
 
     if (this.backendType === 'indexeddb') {
+      const normalized = isolated ? normalizeIsolatedProject(project) : cloneProject(project);
+      // Always keep memory mirror hot for resilience
+      this.memoryStore.set(normalized.id, normalized);
       const db = await this.openIdb();
       if (!db) {
         this.downgradeFromIdb();
       } else {
+        const includeSummaries = this.hasSummaryStore(db);
         const ok = await new Promise<boolean>((resolve) => {
           try {
-            const tx = db.transaction(this.storeName, 'readwrite');
-            const store = tx.objectStore(this.storeName);
-            const req = store.put(normalized);
-            req.onsuccess = () => resolve(true);
-            req.onerror = () => resolve(false);
+            if (includeSummaries) {
+              const tx = db.transaction([this.storeName, this.summaryStoreName], 'readwrite');
+              const store = tx.objectStore(this.storeName);
+              const summaryStore = tx.objectStore(this.summaryStoreName);
+              let remaining = 2;
+              let settled = false;
+              const onDone = () => {
+                if (settled) return;
+                remaining -= 1;
+                if (remaining <= 0) {
+                  settled = true;
+                  resolve(true);
+                }
+              };
+              const onFail = () => {
+                if (settled) return;
+                settled = true;
+                resolve(false);
+              };
+              const req = store.put(normalized);
+              req.onsuccess = onDone;
+              req.onerror = onFail;
+              const summaryReq = summaryStore.put(summary);
+              summaryReq.onsuccess = onDone;
+              summaryReq.onerror = onFail;
+            } else {
+              const tx = db.transaction(this.storeName, 'readwrite');
+              const store = tx.objectStore(this.storeName);
+              const req = store.put(normalized);
+              req.onsuccess = () => resolve(true);
+              req.onerror = () => resolve(false);
+            }
           } catch (err) {
             const _ignored = err;
             void _ignored;
@@ -538,10 +729,21 @@ export class WorkspaceStorage {
 
     if (this.backendType === 'localstorage') {
       try {
-        const key = `${this.storagePrefix}${normalized.id}`;
-        const serializable = cloneProject(normalized, true);
+        const key = `${this.storagePrefix}${summary.id}`;
+        const serializable = serializeProjectForLocalStorage(project);
         globalThis.localStorage.setItem(key, JSON.stringify(serializable));
-        memoryOrIdbNonEmptyProjects.delete(normalized.id);
+        let indexMap = this.readLocalStorageSummaryIndex();
+        if (!indexMap) {
+          indexMap = this.scanLocalStorageProjects();
+        }
+        indexMap.set(summary.id, summary);
+        this.writeLocalStorageSummaryIndex(indexMap);
+        if (isolated) {
+          this.memoryStore.set(summary.id, normalizeIsolatedProject(project));
+        } else {
+          this.memoryStore.delete(summary.id);
+        }
+        memoryOrIdbNonEmptyProjects.delete(summary.id);
         return true;
       } catch (err) {
         // QuotaExceededError or disabled storage -> fallback to memory
@@ -551,8 +753,10 @@ export class WorkspaceStorage {
       }
     }
 
-    if (hasFiles) memoryOrIdbNonEmptyProjects.add(normalized.id);
-    else memoryOrIdbNonEmptyProjects.delete(normalized.id);
+    const memRecord = isolated ? normalizeIsolatedProject(project) : cloneProject(project);
+    this.memoryStore.set(memRecord.id, memRecord);
+    if (hasFiles) memoryOrIdbNonEmptyProjects.add(memRecord.id);
+    else memoryOrIdbNonEmptyProjects.delete(memRecord.id);
     return true;
   }
 
@@ -613,12 +817,7 @@ export class WorkspaceStorage {
 
     const recordSummary = (proj: StoredProject): void => {
       if (!proj || typeof proj.id !== 'string') return;
-      byId.set(proj.id, {
-        id: proj.id,
-        name: proj.name || proj.id,
-        updatedAt: typeof proj.updatedAt === 'number' ? proj.updatedAt : Date.now(),
-        fileCount: proj.files && typeof proj.files === 'object' ? Object.keys(proj.files).length : 0
-      });
+      byId.set(proj.id, toProjectSummary(proj));
     };
 
     for (const p of this.memoryStore.values()) {
@@ -628,47 +827,116 @@ export class WorkspaceStorage {
     if (this.backendType === 'indexeddb') {
       const db = await this.openIdb();
       if (db) {
-        await new Promise<void>((resolve) => {
-          try {
-            const tx = db.transaction(this.storeName, 'readonly');
-            const store = tx.objectStore(this.storeName);
-            const req = store.getAll();
-            req.onsuccess = () => {
-              const items = Array.isArray(req.result) ? (req.result as StoredProject[]) : [];
-              for (const item of items) {
-                recordSummary(item);
-              }
-              resolve();
-            };
-            req.onerror = () => resolve();
-          } catch (err) {
-            const _ignored = err;
-            void _ignored;
-            resolve();
-          }
-        });
-      }
-    } else if (this.backendType === 'localstorage') {
-      try {
-        const ls = globalThis.localStorage;
-        for (let i = 0; i < ls.length; i++) {
-          const key = ls.key(i);
-          if (key && key.startsWith(this.storagePrefix)) {
-            const raw = ls.getItem(key);
-            if (raw) {
+        const hasSummaries = this.hasSummaryStore(db);
+        let usedSummaries = false;
+        if (hasSummaries) {
+          const summaryItems = await new Promise<ProjectSummary[]>((resolve) => {
+            try {
+              const tx = db.transaction(this.summaryStoreName, 'readonly');
+              const summaryStore = tx.objectStore(this.summaryStoreName);
+              const req = summaryStore.getAll();
+              req.onsuccess = () => {
+                const rawItems = Array.isArray(req.result) ? (req.result as unknown[]) : [];
+                const out: ProjectSummary[] = [];
+                for (const item of rawItems) {
+                  const normalized = normalizeProjectSummary(item);
+                  if (normalized) out.push(normalized);
+                }
+                resolve(out);
+              };
+              req.onerror = () => resolve([]);
+            } catch (err) {
+              const _ignored = err;
+              void _ignored;
+              resolve([]);
+            }
+          });
+
+          if (summaryItems.length > 0) {
+            for (const s of summaryItems) {
+              byId.set(s.id, s);
+            }
+            usedSummaries = true;
+          } else {
+            // Check whether the projects store is also empty to avoid store.getAll() on empty DBs
+            const projectCount = await new Promise<number | null>((resolve) => {
               try {
-                const parsed = JSON.parse(raw) as StoredProject;
-                recordSummary(parsed);
-              } catch (parseErr) {
-                const _ignored = parseErr;
+                const tx = db.transaction(this.storeName, 'readonly');
+                const store = tx.objectStore(this.storeName);
+                if (typeof store.count !== 'function') {
+                  resolve(null);
+                  return;
+                }
+                const req = store.count();
+                req.onsuccess = () => resolve(typeof req.result === 'number' ? req.result : null);
+                req.onerror = () => resolve(null);
+              } catch (err) {
+                const _ignored = err;
                 void _ignored;
+                resolve(null);
               }
+            });
+            if (projectCount === 0) {
+              usedSummaries = true;
             }
           }
         }
-      } catch (err) {
-        const _ignored = err;
-        void _ignored;
+
+        if (!usedSummaries) {
+          const fallbackSummaries: ProjectSummary[] = [];
+          await new Promise<void>((resolve) => {
+            try {
+              const tx = db.transaction(this.storeName, 'readonly');
+              const store = tx.objectStore(this.storeName);
+              const req = store.getAll();
+              req.onsuccess = () => {
+                const items = Array.isArray(req.result) ? (req.result as StoredProject[]) : [];
+                for (const item of items) {
+                  if (item && typeof item.id === 'string') {
+                    const summary = toProjectSummary(item);
+                    byId.set(summary.id, summary);
+                    fallbackSummaries.push(summary);
+                  }
+                }
+                resolve();
+              };
+              req.onerror = () => resolve();
+            } catch (err) {
+              const _ignored = err;
+              void _ignored;
+              resolve();
+            }
+          });
+
+          // Best-effort backfill of project_summaries for upgraded databases
+          if (hasSummaries && fallbackSummaries.length > 0) {
+            try {
+              const tx = db.transaction(this.summaryStoreName, 'readwrite');
+              const summaryStore = tx.objectStore(this.summaryStoreName);
+              for (const s of fallbackSummaries) {
+                summaryStore.put(s);
+              }
+            } catch (err) {
+              const _ignored = err;
+              void _ignored;
+            }
+          }
+        }
+      }
+    } else if (this.backendType === 'localstorage') {
+      const indexMap = this.readLocalStorageSummaryIndex();
+      if (indexMap !== null) {
+        for (const [id, summary] of indexMap.entries()) {
+          byId.set(id, summary);
+        }
+      } else {
+        const scanned = this.scanLocalStorageProjects();
+        for (const [id, summary] of scanned.entries()) {
+          byId.set(id, summary);
+        }
+        if (scanned.size > 0) {
+          this.writeLocalStorageSummaryIndex(scanned);
+        }
       }
     }
 
@@ -683,12 +951,24 @@ export class WorkspaceStorage {
     if (this.backendType === 'indexeddb') {
       const db = await this.openIdb();
       if (db) {
+        const includeSummaries = this.hasSummaryStore(db);
         const idbDeleted = await new Promise<boolean>((resolve) => {
           try {
-            const tx = db.transaction(this.storeName, 'readwrite');
+            const tx = includeSummaries
+              ? db.transaction([this.storeName, this.summaryStoreName], 'readwrite')
+              : db.transaction(this.storeName, 'readwrite');
             const store = tx.objectStore(this.storeName);
+            const summaryStore = includeSummaries ? tx.objectStore(this.summaryStoreName) : null;
             const checkReq = store.get(id);
             checkReq.onsuccess = () => {
+              if (summaryStore) {
+                try {
+                  summaryStore.delete(id);
+                } catch (sumErr) {
+                  const _ignored = sumErr;
+                  void _ignored;
+                }
+              }
               if (!checkReq.result) {
                 resolve(false);
                 return;
@@ -714,6 +994,10 @@ export class WorkspaceStorage {
         if (globalThis.localStorage.getItem(key) !== null) {
           globalThis.localStorage.removeItem(key);
           existed = true;
+        }
+        const indexMap = this.readLocalStorageSummaryIndex();
+        if (indexMap && indexMap.delete(id)) {
+          this.writeLocalStorageSummaryIndex(indexMap);
         }
       } catch (err) {
         const _ignored = err;
