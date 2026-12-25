@@ -512,4 +512,29 @@ globalThis.document = doc;
 globalThis.localStorage = localStorageMock;
 globalThis.Event = DOMEvent;
 
+const windowListeners = new Map();
+globalThis.addEventListener = function addEventListener(type, fn, opts) {
+  if (!windowListeners.has(type)) windowListeners.set(type, []);
+  windowListeners.get(type).push({ fn, once: Boolean(opts && opts.once) });
+};
+globalThis.removeEventListener = function removeEventListener(type, fn) {
+  const list = windowListeners.get(type);
+  if (!list) return;
+  windowListeners.set(type, list.filter(l => l.fn !== fn));
+};
+globalThis.dispatchEvent = function dispatchEvent(event) {
+  if (!event || !event.type) return true;
+  event.target = event.target || globalThis;
+  event.currentTarget = globalThis;
+  const list = windowListeners.get(event.type);
+  if (list) {
+    for (const item of [...list]) {
+      item.fn.call(globalThis, event);
+      if (item.once) globalThis.removeEventListener(event.type, item.fn);
+      if (event._stopped) break;
+    }
+  }
+  return !event.defaultPrevented;
+};
+
 module.exports = { DOMNode, DOMTextNode, DOMCommentNode, DOMClassList, DOMElement, DOMDocument, DOMEvent, doc, localStorageMock, localStorageStore };

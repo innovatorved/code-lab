@@ -13,6 +13,12 @@
 
 export type StorageBackendType = 'indexeddb' | 'localstorage' | 'memory';
 
+export interface SaveProjectResult {
+  ok: boolean;
+  backend: StorageBackendType;
+  reason?: string;
+}
+
 export interface StoredProject {
   id: string;
   name: string;
@@ -430,6 +436,29 @@ function isIndexedDbAvailable(): boolean {
   }
 }
 
+function formatStorageError(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    const name = err.name ? err.name.trim() : '';
+    const msg = err.message ? err.message.trim() : '';
+    if (name && msg) {
+      return msg.includes(name) ? msg : `${name}: ${msg}`;
+    }
+    return msg || name || fallback;
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  if (isPlainRecord(err)) {
+    const name = typeof err.name === 'string' ? err.name.trim() : '';
+    const msg = typeof err.message === 'string' ? err.message.trim() : '';
+    if (name && msg) {
+      return msg.includes(name) ? msg : `${name}: ${msg}`;
+    }
+    if (msg || name) return msg || name;
+  }
+  return fallback;
+}
+
 export class WorkspaceStorage {
   public static readonly WORKSPACE_REGISTRY_KEY = WORKSPACE_REGISTRY_KEY;
   public static readonly listWorkspaces = listWorkspaces;
@@ -442,7 +471,9 @@ export class WorkspaceStorage {
   private readonly dbName: string;
   private readonly storeName: string;
   private readonly storagePrefix: string;
+  private readonly preferredBackend?: StorageBackendType;
   private backendType: StorageBackendType;
+  private hadStorageDegradation = false;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -450,6 +481,7 @@ export class WorkspaceStorage {
     this.dbName = options.dbName || DEFAULT_DB_NAME;
     this.storeName = options.storeName || DEFAULT_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
+    this.preferredBackend = options.preferredBackend;
 
     if (options.preferredBackend) {
       this.backendType = options.preferredBackend;
@@ -500,38 +532,65 @@ export class WorkspaceStorage {
     }
   }
 
-  public async saveProject(project: StoredProject): Promise<boolean> {
+  private tryRestoreDurableBackend(): void {
+    if (this.preferredBackend === 'memory') return;
+    if (!this.hadStorageDegradation && this.backendType !== 'memory') return;
+    if (this.preferredBackend !== 'localstorage' && isIndexedDbAvailable()) {
+      if (this.backendType !== 'indexeddb') {
+        this.dbPromise = null;
+        this.backendType = 'indexeddb';
+      }
+      return;
+    }
+    if (isLocalStorageAvailable(this.storagePrefix)) {
+      this.backendType = 'localstorage';
+    }
+  }
+
+  public async saveProject(project: StoredProject): Promise<SaveProjectResult> {
     if (!project || typeof project.id !== 'string' || !project.id.trim()) {
-      return false;
+      return { ok: false, backend: this.backendType, reason: 'Invalid project id' };
     }
     const normalized = cloneProject(project);
     const hasFiles = Object.keys(normalized.files).length > 0;
     // Always keep memory mirror hot for resilience
     this.memoryStore.set(normalized.id, normalized);
 
+    this.tryRestoreDurableBackend();
+    let failureReason: string | undefined;
+
     if (this.backendType === 'indexeddb') {
       const db = await this.openIdb();
       if (!db) {
+        failureReason = 'IndexedDB unavailable';
+        this.hadStorageDegradation = true;
         this.downgradeFromIdb();
       } else {
-        const ok = await new Promise<boolean>((resolve) => {
+        const idbResult = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
           try {
             const tx = db.transaction(this.storeName, 'readwrite');
             const store = tx.objectStore(this.storeName);
             const req = store.put(normalized);
-            req.onsuccess = () => resolve(true);
-            req.onerror = () => resolve(false);
+            req.onsuccess = () => resolve({ ok: true });
+            req.onerror = () => resolve({
+              ok: false,
+              reason: formatStorageError(req.error, 'IndexedDB write failed')
+            });
           } catch (err) {
-            const _ignored = err;
-            void _ignored;
-            resolve(false);
+            resolve({
+              ok: false,
+              reason: formatStorageError(err, 'IndexedDB write failed')
+            });
           }
         });
-        if (ok) {
+        if (idbResult.ok) {
+          this.hadStorageDegradation = false;
           if (hasFiles) memoryOrIdbNonEmptyProjects.add(normalized.id);
           else memoryOrIdbNonEmptyProjects.delete(normalized.id);
-          return true;
+          return { ok: true, backend: 'indexeddb' };
         }
+        failureReason = idbResult.reason;
+        this.hadStorageDegradation = true;
         this.downgradeFromIdb();
       }
     }
@@ -541,19 +600,24 @@ export class WorkspaceStorage {
         const key = `${this.storagePrefix}${normalized.id}`;
         const serializable = cloneProject(normalized, true);
         globalThis.localStorage.setItem(key, JSON.stringify(serializable));
+        this.hadStorageDegradation = false;
         memoryOrIdbNonEmptyProjects.delete(normalized.id);
-        return true;
+        return { ok: true, backend: 'localstorage' };
       } catch (err) {
         // QuotaExceededError or disabled storage -> fallback to memory
-        const _ignored = err;
-        void _ignored;
+        failureReason = formatStorageError(err, 'localStorage write failed');
+        this.hadStorageDegradation = true;
         this.backendType = 'memory';
       }
     }
 
     if (hasFiles) memoryOrIdbNonEmptyProjects.add(normalized.id);
     else memoryOrIdbNonEmptyProjects.delete(normalized.id);
-    return true;
+    return {
+      ok: false,
+      backend: 'memory',
+      reason: failureReason || 'Durable storage unavailable; saved in memory only'
+    };
   }
 
   public async loadProject(id: string): Promise<StoredProject | null> {

@@ -2997,6 +2997,210 @@ int main() {
       return error;
     }
 
+    _hasUnsavedOrUnpersistedWork() {
+      if (!this.persistState || (this.options && this.options.persistState === false)) {
+        return false;
+      }
+      return Boolean(
+        (this._dirtyFiles && this._dirtyFiles.size > 0) ||
+        this.saveStatusState === 'dirty' ||
+        this.saveStatusState === 'failed'
+      );
+    }
+
+    _updateSaveWarningBanner() {
+      if (!this.container) return;
+      const bannerEl = this.container.querySelector('#cl-save-banner');
+      if (!bannerEl) return;
+      if (this.saveStatusState === 'failed') {
+        bannerEl.removeAttribute('hidden');
+        bannerEl.style.display = 'flex';
+        const reasonEl = bannerEl.querySelector('#cl-save-banner-reason');
+        if (reasonEl) {
+          const reason = this.saveStatusError && this.saveStatusError.message
+            ? this.saveStatusError.message
+            : 'Browser storage is unavailable or quota exceeded.';
+          reasonEl.textContent = `Save failed (session-only): ${reason}`;
+        }
+      } else {
+        bannerEl.setAttribute('hidden', '');
+        bannerEl.style.display = 'none';
+      }
+    }
+
+    _openSaveRecoveryPopover() {
+      if (!this.container) return;
+      const slot = this.container.querySelector('#cl-save-popover-slot');
+      const saveBtn = this.container.querySelector('#cl-status-save');
+      if (!slot) return;
+
+      const isFailed = this.saveStatusState === 'failed';
+      const title = isFailed ? 'Save Failed (Session-Only)' : 'Unsaved Changes';
+      const reason = isFailed
+        ? (this.saveStatusError && this.saveStatusError.message
+          ? this.saveStatusError.message
+          : 'Browser storage is unavailable or quota exceeded. Changes are kept in memory only.')
+        : 'You have unsaved changes in this workspace.';
+
+      slot.innerHTML = `
+        <div class="codelab-save-popover" id="cl-save-recovery-popover" role="dialog" aria-label="Save Recovery">
+          <div class="codelab-save-popover__header">
+            <span class="codelab-save-popover__title">${escapeHtml(title)}</span>
+          </div>
+          <p class="codelab-save-popover__desc">${escapeHtml(reason)}</p>
+          <div class="codelab-save-popover__actions">
+            <button type="button" class="codelab-save-popover__btn codelab-save-popover__btn--primary" data-cl-action="save-recovery-retry">Retry Save</button>
+            <button type="button" class="codelab-save-popover__btn" data-cl-action="save-recovery-export">Export Workspace ZIP</button>
+            <button type="button" class="codelab-save-popover__btn" data-cl-action="save-recovery-clear-old">Clear Old Workspaces</button>
+          </div>
+        </div>
+      `;
+
+      const popover = slot.querySelector('#cl-save-recovery-popover');
+      const shellEl = this.container.querySelector('.codelab');
+      if (popover && saveBtn && shellEl && typeof saveBtn.getBoundingClientRect === 'function' && typeof shellEl.getBoundingClientRect === 'function') {
+        const btnRect = saveBtn.getBoundingClientRect();
+        const shellRect = shellEl.getBoundingClientRect();
+        if (btnRect.width > 0 && shellRect.width > 0) {
+          const left = Math.max(8, Math.min(btnRect.left - shellRect.left, Math.max(8, shellRect.width - 280)));
+          popover.style.left = `${Math.round(left)}px`;
+        }
+      }
+
+      this._saveRecoveryPopoverOpen = true;
+      if (saveBtn) {
+        saveBtn.setAttribute('aria-expanded', 'true');
+      }
+    }
+
+    _closeSaveRecoveryPopover(opts = {}) {
+      if (!this.container) {
+        this._saveRecoveryPopoverOpen = false;
+        return;
+      }
+      const wasOpen = Boolean(this._saveRecoveryPopoverOpen);
+      const slot = this.container.querySelector('#cl-save-popover-slot');
+      if (slot) {
+        slot.innerHTML = '';
+      }
+      this._saveRecoveryPopoverOpen = false;
+      const saveBtn = this.container.querySelector('#cl-status-save');
+      if (saveBtn) {
+        saveBtn.setAttribute('aria-expanded', 'false');
+        if (wasOpen && opts && opts.restoreFocus && typeof saveBtn.focus === 'function') {
+          saveBtn.focus();
+        }
+      }
+    }
+
+    _toggleSaveRecoveryPopover() {
+      if (this._saveRecoveryPopoverOpen) {
+        this._closeSaveRecoveryPopover({ restoreFocus: true });
+      } else {
+        this._openSaveRecoveryPopover();
+      }
+    }
+
+    _handleSaveRecoveryRetry() {
+      this._saveState({ flushFiles: true });
+      if (this.saveStatusState !== 'failed') {
+        this._closeSaveRecoveryPopover();
+        if (typeof this._showToast === 'function') {
+          this._showToast('Workspace saved.', 'success');
+        }
+      }
+    }
+
+    _handleSaveRecoveryExport() {
+      this._closeSaveRecoveryPopover();
+      this.exportZip({ download: true });
+    }
+
+    async _handleSaveRecoveryClearOld() {
+      const activeId = String(this.labId || '').trim();
+      const wsMod = this._getWorkspaceStorageMod();
+      if (!this._idbStorage && wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
+        try {
+          this._idbStorage = wsMod.createWorkspaceStorage();
+        } catch (err) {
+          this.logger.debug('WorkspaceStorage initialization skipped during cleanup.', err);
+        }
+      }
+      const storage = this._idbStorage;
+      const idsToDelete = new Set();
+
+      try {
+        const metas = (wsMod && typeof wsMod.listWorkspaces === 'function')
+          ? wsMod.listWorkspaces()
+          : (storage && typeof storage.listWorkspaces === 'function' ? storage.listWorkspaces() : []);
+        if (Array.isArray(metas)) {
+          for (const meta of metas) {
+            const id = meta && typeof meta.labId === 'string' ? meta.labId.trim() : '';
+            if (id && id !== activeId) idsToDelete.add(id);
+          }
+        }
+      } catch (err) {
+        this.logger.debug('listWorkspaces failed during cleanup.', err);
+      }
+
+      if (storage && typeof storage.listProjects === 'function') {
+        try {
+          const projects = await storage.listProjects();
+          if (Array.isArray(projects)) {
+            for (const proj of projects) {
+              const id = proj && typeof proj.id === 'string' ? proj.id.trim() : '';
+              if (id && id !== activeId) idsToDelete.add(id);
+            }
+          }
+        } catch (err) {
+          this.logger.debug('listProjects failed during cleanup.', err);
+        }
+      }
+
+      let removedCount = 0;
+      for (const id of idsToDelete) {
+        if (id === activeId) continue;
+        if (storage && typeof storage.deleteProject === 'function') {
+          try {
+            await storage.deleteProject(id);
+          } catch (err) {
+            this.logger.debug(`deleteProject failed for ${id}.`, err);
+          }
+        }
+        try {
+          if (wsMod && typeof wsMod.removeWorkspaceMeta === 'function') {
+            wsMod.removeWorkspaceMeta(id);
+          } else if (storage && typeof storage.removeWorkspaceMeta === 'function') {
+            storage.removeWorkspaceMeta(id);
+          }
+        } catch (err) {
+          this.logger.debug(`removeWorkspaceMeta failed for ${id}.`, err);
+        }
+        try {
+          if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.removeItem === 'function') {
+            localStorage.removeItem(`${STORAGE_PREFIX}${id}`);
+            localStorage.removeItem(`codelab_progress_${id}`);
+            localStorage.removeItem(`sd_codelab_${id}`);
+            localStorage.removeItem(`codelab_${id}`);
+            localStorage.removeItem(`codelab:project:${id}`);
+          }
+        } catch (err) {
+          this.logger.debug(`localStorage cleanup skipped for ${id}.`, err);
+        }
+        removedCount++;
+      }
+
+      this._closeSaveRecoveryPopover();
+      if (typeof this._showToast === 'function') {
+        if (removedCount > 0) {
+          this._showToast(`Cleared ${removedCount} old workspace${removedCount === 1 ? '' : 's'}. Click Retry Save to persist.`, 'info');
+        } else {
+          this._showToast('No old workspaces found to clear.', 'info');
+        }
+      }
+      return removedCount;
+    }
+
     _buildSavedStateSnapshot(opts = {}) {
       const key = `${this.mode}:${this.lang}`;
       const autoSaveMode = this.configuration
@@ -3310,6 +3514,8 @@ int main() {
 
     _saveState(opts = {}) {
       try {
+        this._saveGeneration = (this._saveGeneration || 0) + 1;
+        const saveGen = this._saveGeneration;
         if (this._saveDebounceTimer) {
           clearTimeout(this._saveDebounceTimer);
           this._saveDebounceTimer = null;
@@ -3421,6 +3627,13 @@ int main() {
                 return this._idbStorage.save(targetLabId, stateSnapshot);
               }
               return undefined;
+            }).then((result) => {
+              if (this._destroyed || saveGen !== this._saveGeneration) return;
+              if (result && typeof result === 'object' && result.ok === false && result.backend === 'memory') {
+                this._reportPersistenceFailure(
+                  new Error(result.reason || 'Workspace storage degraded to memory')
+                );
+              }
             }).catch((err) => {
               this.logger.debug('Async WorkspaceStorage save skipped.', err);
             });
@@ -3570,27 +3783,34 @@ int main() {
       if (saveEl) {
         if (this.saveStatusState === 'failed') {
           saveEl.style.display = 'inline-flex';
-          saveEl.className = 'codelab-statusbar__item codelab-statusbar__save is-failed';
+          saveEl.className = 'codelab-statusbar__btn codelab-statusbar__save is-failed';
           saveEl.textContent = '⚠ Save failed (session-only)';
           const reason = this.saveStatusError && this.saveStatusError.message
             ? this.saveStatusError.message
             : 'localStorage is unavailable or quota exceeded';
           saveEl.setAttribute('title', `State is stored in memory only: ${reason}`);
           saveEl.setAttribute('data-save-state', 'failed');
+          saveEl.setAttribute('aria-expanded', this._saveRecoveryPopoverOpen ? 'true' : 'false');
         } else if (hasDirty) {
           saveEl.style.display = 'inline-flex';
-          saveEl.className = 'codelab-statusbar__item codelab-statusbar__save is-dirty';
+          saveEl.className = 'codelab-statusbar__btn codelab-statusbar__save is-dirty';
           saveEl.textContent = '● Unsaved';
           saveEl.setAttribute('title', 'Unsaved changes (Ctrl/Cmd+S to save)');
           saveEl.setAttribute('data-save-state', 'dirty');
+          saveEl.setAttribute('aria-expanded', this._saveRecoveryPopoverOpen ? 'true' : 'false');
         } else {
           saveEl.style.display = 'none';
-          saveEl.className = 'codelab-statusbar__item codelab-statusbar__save';
+          saveEl.className = 'codelab-statusbar__btn codelab-statusbar__save';
           saveEl.textContent = '';
           saveEl.removeAttribute('title');
           saveEl.setAttribute('data-save-state', 'saved');
+          saveEl.setAttribute('aria-expanded', 'false');
+          if (this._saveRecoveryPopoverOpen) {
+            this._closeSaveRecoveryPopover();
+          }
         }
       }
+      this._updateSaveWarningBanner();
       if (durEl) {
         const ms = (typeof this.lastDurationMs === 'number' && !Number.isNaN(this.lastDurationMs))
           ? this.lastDurationMs
@@ -4639,6 +4859,19 @@ int main() {
       this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
 
+          <!-- Persistent Save Failure Warning Banner -->
+          <div class="codelab-save-banner" id="cl-save-banner" role="alert" hidden style="display:none">
+            <div class="codelab-save-banner__msg">
+              <span class="codelab-save-banner__icon" aria-hidden="true">⚠</span>
+              <span class="codelab-save-banner__text" id="cl-save-banner-reason">Save failed (session-only): browser storage is unavailable or quota exceeded.</span>
+            </div>
+            <div class="codelab-save-banner__actions">
+              <button type="button" class="codelab-save-banner__btn codelab-save-banner__btn--primary" data-cl-action="save-recovery-retry">Retry Save</button>
+              <button type="button" class="codelab-save-banner__btn" data-cl-action="save-recovery-export">Export Workspace ZIP</button>
+              <button type="button" class="codelab-save-banner__btn" data-cl-action="save-recovery-clear-old">Clear Old Workspaces</button>
+            </div>
+          </div>
+
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
             <!-- Region 2: 48px Vertical Activity Bar -->
@@ -4980,7 +5213,7 @@ int main() {
               </button>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <span class="codelab-statusbar__item" id="cl-status-file">${escapeHtml(this.activeFile || 'workspace')}</span>
-              <span class="codelab-statusbar__item codelab-statusbar__save" id="cl-status-save" data-save-state="saved" style="display:none"></span>
+              <button type="button" class="codelab-statusbar__btn codelab-statusbar__save" id="cl-status-save" data-cl-action="statusbar-save" data-save-state="saved" aria-label="Save status" aria-haspopup="dialog" aria-expanded="false" style="display:none"></button>
             </div>
             <div class="codelab-statusbar__right">
               <span class="codelab-statusbar__item" id="cl-status-duration" style="display:none"></span>
@@ -4995,6 +5228,7 @@ int main() {
 
           <!-- Fixed Overlay Slots -->
           <div id="cl-topbar-menu-slot"></div>
+          <div id="cl-save-popover-slot"></div>
           <div id="cl-modal-slot"></div>
           <div id="cl-context-menu-slot"></div>
           <div id="cl-palette-slot"></div>
@@ -11774,6 +12008,11 @@ int main() {
       this._escHandler = e => {
         if (!e || e.defaultPrevented) return;
         if (e.key === 'Escape') {
+          if (this._saveRecoveryPopoverOpen) {
+            e.preventDefault();
+            this._closeSaveRecoveryPopover({ restoreFocus: true });
+            return;
+          }
           if (this._activeTopMenu) {
             const openSub = e.target && typeof e.target.closest === 'function'
               ? e.target.closest('.codelab-topbar-submenu.open')
@@ -11825,6 +12064,19 @@ int main() {
           }
         }
       };
+      this._windowBeforeUnloadHandler = (event) => {
+        if (this._destroyed) return;
+        if (!this._hasUnsavedOrUnpersistedWork()) return;
+        if (event && typeof event.preventDefault === 'function') {
+          event.preventDefault();
+        }
+        if (event) {
+          event.returnValue = '';
+        }
+      };
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('beforeunload', this._windowBeforeUnloadHandler);
+      }
       if (typeof document !== 'undefined') {
         document.addEventListener('keydown', this._escHandler);
         this._beforeUnloadHandler = () => {
@@ -11839,6 +12091,12 @@ int main() {
         document.addEventListener('visibilitychange', this._beforeUnloadHandler);
         this._topbarMenuOutsideHandler = (ev) => {
           const t = ev && ev.target;
+          if (this._saveRecoveryPopoverOpen) {
+            const insideSavePopover = t && typeof t.closest === 'function' && t.closest('#cl-save-recovery-popover, #cl-status-save');
+            if (!insideSavePopover) {
+              this._closeSaveRecoveryPopover();
+            }
+          }
           if (this._isAppMenuOpen() && !this._activeTopMenu) {
             const insideAppMenu = t && typeof t.closest === 'function' && t.closest('#cl-menubar, #cl-app-menu-btn, #cl-topbar-menu-slot');
             if (!insideAppMenu) this._setAppMenuOpen(false);
@@ -13253,6 +13511,13 @@ int main() {
           return;
         }
 
+        if (this._saveRecoveryPopoverOpen) {
+          const insideSavePopover = e.target && typeof e.target.closest === 'function' && e.target.closest('#cl-save-recovery-popover, #cl-status-save');
+          if (!insideSavePopover) {
+            this._closeSaveRecoveryPopover();
+          }
+        }
+
         const actionBtn = e.target.closest('[data-cl-action], [data-action]');
         if (actionBtn) {
           if (splitMenu && (splitMenu.classList.contains('active') || splitMenu.classList.contains('open'))) {
@@ -13388,6 +13653,14 @@ int main() {
             this.openScmView();
           } else if (action === 'statusbar-problems') {
             this.openProblemsPanel();
+          } else if (action === 'statusbar-save') {
+            this._toggleSaveRecoveryPopover();
+          } else if (action === 'save-recovery-retry') {
+            this._handleSaveRecoveryRetry();
+          } else if (action === 'save-recovery-export') {
+            this._handleSaveRecoveryExport();
+          } else if (action === 'save-recovery-clear-old') {
+            void this._handleSaveRecoveryClearOld();
           } else if (action === 'go-to-line') {
             this.promptGoToLine();
           } else if (action === 'toggle-problem-group') {
@@ -18295,18 +18568,24 @@ int main() {
 
     async saveProjectToStorage(id) {
       if (!root.CodeLabStorage || typeof root.CodeLabStorage.createWorkspaceStorage !== 'function') {
-        return false;
+        return { ok: false, backend: 'memory', reason: 'WorkspaceStorage unavailable' };
       }
       if (!this._idbStorage) {
         this._idbStorage = root.CodeLabStorage.createWorkspaceStorage();
       }
       const projectId = id || this.labId || 'workspace';
-      return this._idbStorage.saveProject({
+      const result = await this._idbStorage.saveProject({
         id: projectId,
         name: this.title || projectId,
         files: { ...(this.files || {}) },
         updatedAt: Date.now()
       });
+      if (result && typeof result === 'object' && result.ok === false && result.backend === 'memory') {
+        this._reportPersistenceFailure(
+          new Error(result.reason || 'Workspace storage degraded to memory')
+        );
+      }
+      return result;
     }
 
     async loadProjectFromStorage(id) {
@@ -21901,6 +22180,10 @@ int main() {
         document.removeEventListener('visibilitychange', this._beforeUnloadHandler);
       }
       this._beforeUnloadHandler = null;
+      if (this._windowBeforeUnloadHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('beforeunload', this._windowBeforeUnloadHandler);
+      }
+      this._windowBeforeUnloadHandler = null;
       if (this._previewViolationHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('message', this._previewViolationHandler);
       }
