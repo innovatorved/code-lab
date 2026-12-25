@@ -4938,7 +4938,7 @@ int main() {
               <div class="codelab-guide__content" id="cl-guide-content"></div>
               <div class="codelab-guide__footer" id="cl-guide-footer"></div>
             </aside>
-            <div class="codelab-splitter-v" id="cl-splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize guide panel (double-click to reset)"></div>
+            <div class="codelab-splitter-v" id="cl-splitter-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize guide panel" aria-controls="cl-guide-pane" aria-valuemin="220" aria-valuemax="800" aria-valuenow="${Math.round(this.guideWidth || 360)}" aria-valuetext="${Math.round(this.guideWidth || 360)}px" title="Drag or use arrow keys to resize guide panel (double-click or Enter to reset)"></div>
             ` : ''}
 
             <!-- Region 3: Full-Height Primary Side Bar (Explorer / Search / Source Control / Plugins) -->
@@ -5006,7 +5006,7 @@ int main() {
             </aside>
 
             <!-- Primary Side Bar Resize Splitter -->
-            <div class="codelab-splitter-files" id="cl-splitter-files" role="separator" aria-orientation="vertical" title="Drag to resize side bar (double-click to reset)"></div>
+            <div class="codelab-splitter-files" id="cl-splitter-files" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize primary side bar" aria-controls="cl-sidebar" aria-valuemin="150" aria-valuemax="520" aria-valuenow="${Math.round(this.explorerWidth || 260)}" aria-valuetext="${Math.round(this.explorerWidth || 260)}px" title="Drag or use arrow keys to resize side bar (double-click or Enter to reset)"></div>
 
             <!-- Region 4 + 5 Column: Editor Area on Top, Bottom Panel Strictly Beneath Editor -->
             <div class="codelab-workbench-main codelab-main">
@@ -5113,12 +5113,12 @@ int main() {
                 </div>
 
                 <!-- Right-Hand Split Web Preview Pane -->
-                <div class="codelab-splitter-preview" id="cl-splitter-preview" role="separator" aria-orientation="vertical" title="Drag to resize web preview (double-click to reset)" style="display:none"></div>
+                <div class="codelab-splitter-preview" id="cl-splitter-preview" role="separator" tabindex="-1" aria-orientation="vertical" aria-label="Resize web preview pane" aria-controls="cl-preview-split" aria-valuemin="240" aria-valuemax="800" aria-valuenow="${Math.round(this.previewSplitWidth || 420)}" aria-valuetext="${Math.round(this.previewSplitWidth || 420)}px" title="Drag or use arrow keys to resize web preview (double-click or Enter to reset)" style="display:none"></div>
                 <div class="codelab-preview-split" id="cl-preview-split" aria-label="In-Browser Web Preview" style="display:none"></div>
               </div>
 
               <!-- Interactive Horizontal Splitter -->
-              <div class="codelab-splitter-h" id="cl-splitter-h" role="separator" aria-orientation="horizontal" title="Drag to resize or snap-collapse bottom panel (double-click to reset)"></div>
+              <div class="codelab-splitter-h" id="cl-splitter-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize bottom panel" aria-controls="cl-drawer" aria-valuemin="96" aria-valuemax="600" aria-valuenow="${Math.round(this.panelHeight || 220)}" aria-valuetext="${Math.round(this.panelHeight || 220)}px" title="Drag or use arrow keys to resize bottom panel (double-click or Enter to reset)"></div>
 
               <!-- Region 5: Bottom Panel (Problems / Output / Terminal / Ports / ...) -->
               <section class="codelab-drawer codelab-bottom ${this.panelVisible === false ? 'is-minimized' : ''}" id="cl-drawer" aria-label="Bottom Panel">
@@ -7328,6 +7328,7 @@ int main() {
         toggleBtn.classList.toggle('active', !isCollapsed);
         toggleBtn.setAttribute('aria-pressed', String(!isCollapsed));
       }
+      this._syncSplitterAria();
 
       if (this.editor && typeof this.editor.layout === 'function') {
         this.editor.layout();
@@ -8974,31 +8975,7 @@ int main() {
           </tr>
         `;
       } else {
-        const maxDuration = Math.max(1, ...filtered.map(t => t.durationMs || 1));
-        rowsHtml = filtered.map(t => {
-          const status = Number(t.status || 0);
-          const statusLabel = status === 0 ? (t.statusText || 'ERR') : String(status);
-          const statusClass = status === 0 ? 'status-5xx' : (status < 300 ? 'status-2xx' : (status < 400 ? 'status-3xx' : (status < 500 ? 'status-4xx' : 'status-5xx')));
-          const widthPct = Math.min(100, Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100)));
-          const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
-          const hopLabel = t.fromPort ? `:${t.fromPort}→:${t.port || 3000}` : `:${t.port || 3000}`;
-          const chaosChip = t.chaosEffect ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>` : '';
-          return `
-            <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
-              <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
-              <td><span class="codelab-method-badge codelab-method-${safeMethodClass(t.method)}">${escapeHtml(normalizeMethodLabel(t.method))}</span></td>
-              <td class="codelab-net-path" title="${escapeHtml(t.url || '/')}">${escapeHtml(t.url || '/')}</td>
-              <td><code>${escapeHtml(hopLabel)}</code></td>
-              <td class="cl-ui-metric-cell">${(Number(t.durationMs) || 0).toFixed(1)} ms</td>
-              <td class="cl-ui-metric-cell">${escapeHtml(String(t.size != null ? t.size : 0))} B</td>
-              <td class="codelab-waterfall-cell">
-                <div class="codelab-waterfall-track">
-                  <div class="codelab-waterfall-bar" style="width:${widthPct}%;"></div>
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('');
+        rowsHtml = this._renderNetworkTraceRowsHtml(filtered, selectedTrace);
       }
 
       let detailHtml = '';
@@ -9134,6 +9111,38 @@ int main() {
       this._bindNetworkEvents(bodyEl);
     }
 
+    _renderNetworkTraceRowsHtml(filtered, selectedTrace) {
+      const maxDuration = Math.max(1, ...filtered.map(t => t.durationMs || 1));
+      return filtered.map(t => {
+        const status = Number(t.status || 0);
+        const statusLabel = status === 0 ? (t.statusText || 'ERR') : String(status);
+        const statusClass = status === 0 ? 'status-5xx' : (status < 300 ? 'status-2xx' : (status < 400 ? 'status-3xx' : (status < 500 ? 'status-4xx' : 'status-5xx')));
+        const widthPct = Math.min(100, Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100)));
+        const isSelected = Boolean(selectedTrace && String(selectedTrace.id) === String(t.id));
+        const hopLabel = t.fromPort ? `:${t.fromPort}→:${t.port || 3000}` : `:${t.port || 3000}`;
+        const chaosChip = t.chaosEffect ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>` : '';
+        const methodLabel = normalizeMethodLabel(t.method);
+        const url = t.url || '/';
+        const traceId = t.id || '';
+        const accessibleName = `${methodLabel} ${url}, status ${statusLabel}`;
+        return `
+          <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(traceId)}" data-cl-trace-id="${escapeHtml(traceId)}">
+            <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
+            <td><span class="codelab-method-badge codelab-method-${safeMethodClass(t.method)}">${escapeHtml(methodLabel)}</span></td>
+            <td class="codelab-net-path" title="${escapeHtml(url)}"><button type="button" class="codelab-net-path__btn" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(traceId)}" data-cl-trace-id="${escapeHtml(traceId)}" aria-pressed="${isSelected ? 'true' : 'false'}" aria-label="${escapeHtml(accessibleName)}">${escapeHtml(url)}</button></td>
+            <td><code>${escapeHtml(hopLabel)}</code></td>
+            <td class="cl-ui-metric-cell">${(Number(t.durationMs) || 0).toFixed(1)} ms</td>
+            <td class="cl-ui-metric-cell">${escapeHtml(String(t.size != null ? t.size : 0))} B</td>
+            <td class="codelab-waterfall-cell">
+              <div class="codelab-waterfall-track">
+                <div class="codelab-waterfall-bar" style="width:${widthPct}%;"></div>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     _updateNetworkRowsInPlace(bodyEl) {
       if (!bodyEl) return false;
       const tbody = bodyEl.querySelector('#cl-net-tbody');
@@ -9172,31 +9181,7 @@ int main() {
           </tr>
         `;
       } else {
-        const maxDuration = Math.max(1, ...filtered.map(t => t.durationMs || 1));
-        tbody.innerHTML = filtered.map(t => {
-          const status = Number(t.status || 0);
-          const statusLabel = status === 0 ? (t.statusText || 'ERR') : String(status);
-          const statusClass = status === 0 ? 'status-5xx' : (status < 300 ? 'status-2xx' : (status < 400 ? 'status-3xx' : (status < 500 ? 'status-4xx' : 'status-5xx')));
-          const widthPct = Math.min(100, Math.max(8, Math.round(((t.durationMs || 1) / maxDuration) * 100)));
-          const isSelected = selectedTrace && String(selectedTrace.id) === String(t.id);
-          const hopLabel = t.fromPort ? `:${t.fromPort}→:${t.port || 3000}` : `:${t.port || 3000}`;
-          const chaosChip = t.chaosEffect ? `<span class="codelab-chaos-badge codelab-chaos-badge--warn" style="margin-left:4px;">${escapeHtml(String(t.chaosEffect))}</span>` : '';
-          return `
-            <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
-              <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
-              <td><span class="codelab-method-badge codelab-method-${safeMethodClass(t.method)}">${escapeHtml(normalizeMethodLabel(t.method))}</span></td>
-              <td class="codelab-net-path" title="${escapeHtml(t.url || '/')}">${escapeHtml(t.url || '/')}</td>
-              <td><code>${escapeHtml(hopLabel)}</code></td>
-              <td class="cl-ui-metric-cell">${(Number(t.durationMs) || 0).toFixed(1)} ms</td>
-              <td class="cl-ui-metric-cell">${escapeHtml(String(t.size != null ? t.size : 0))} B</td>
-              <td class="codelab-waterfall-cell">
-                <div class="codelab-waterfall-track">
-                  <div class="codelab-waterfall-bar" style="width:${widthPct}%;"></div>
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('');
+        tbody.innerHTML = this._renderNetworkTraceRowsHtml(filtered, selectedTrace);
       }
       return true;
     }
@@ -9761,6 +9746,7 @@ int main() {
           statusToggleBtn.classList.toggle('active', next);
           statusToggleBtn.setAttribute('aria-pressed', String(next));
         }
+        this._syncSplitterAria();
       }
       if (this.editor && typeof this.editor.layout === 'function') {
         this.editor.layout();
@@ -10622,6 +10608,7 @@ int main() {
         }
         this.switchDrawerTab('preview');
       }
+      this._syncSplitterAria();
       if (this.editor && typeof this.editor.layout === 'function') {
         setTimeout(() => {
           if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
@@ -10721,6 +10708,7 @@ int main() {
         if (ws) ws.classList.add('has-preview-split');
         if (splitBar) splitBar.style.display = 'block';
         splitHost.style.display = 'flex';
+        this._syncSplitterAria();
         if (bodyEl !== splitHost) {
           bodyEl.innerHTML = `
             <div class="codelab-preview-split-notice">
@@ -13386,6 +13374,17 @@ int main() {
             return;
           }
         }
+        if (e.key === 'ContextMenu' || (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'F10' || e.key === 'f10'))) {
+          const activeTag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+          const inMonaco = e.target && typeof e.target.closest === 'function' && Boolean(e.target.closest('.monaco-editor'));
+          if (!inMonaco && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+            if (this._openContextMenuForTarget(e.target)) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+          }
+        }
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
           if (e.defaultPrevented || (e.target && typeof e.target.closest === 'function' && e.target.closest('#cl-sql-editor-host'))) {
             return;
@@ -13406,56 +13405,8 @@ int main() {
       });
 
       onContainer('contextmenu', e => {
-        const tabEl = e.target.closest('.codelab-tab');
-        if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
+        if (this._openContextMenuForTarget(e.target, { x: e.clientX, y: e.clientY })) {
           e.preventDefault();
-          const fname = tabEl.dataset.clFile || tabEl.dataset.tabFile;
-          const x = e.clientX || 120;
-          const y = e.clientY || 80;
-          this.openContextMenu(x, y, [
-            { label: 'Close', shortcut: '⌘W', action: 'close-tab', target: fname },
-            { label: 'Close Others', action: 'close-other-tabs', target: fname },
-            { label: 'Close All', action: 'close-all-tabs', target: fname },
-            { divider: true },
-            { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-            { label: 'Compare with Starter', action: 'compare-starter', target: fname }
-          ]);
-          return;
-        }
-
-        const fileEl = e.target.closest('.codelab-file-item');
-        if (fileEl && (fileEl.dataset.clFile || fileEl.dataset.file)) {
-          e.preventDefault();
-          const fname = fileEl.dataset.clFile || fileEl.dataset.file;
-          const x = e.clientX || 120;
-          const y = e.clientY || 120;
-          this.openContextMenu(x, y, [
-            { label: 'Open File', action: 'open-file', target: fname },
-            { label: 'Rename...', shortcut: 'F2', action: 'rename-file', ctx: 'rename', target: fname },
-            { label: 'Duplicate File', action: 'duplicate-file', target: fname },
-            { divider: true },
-            { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-            { label: 'Compare with Starter', action: 'compare-starter', target: fname },
-            { divider: true },
-            { label: 'Download File', action: 'download-file', target: fname },
-            { label: 'Delete File', action: 'delete-file', ctx: 'delete', target: fname, danger: true }
-          ]);
-          return;
-        }
-
-        const folderEl = e.target.closest('.codelab-folder-item');
-        if (folderEl && (folderEl.dataset.clFolder || folderEl.dataset.folder)) {
-          e.preventDefault();
-          const folder = folderEl.dataset.clFolder || folderEl.dataset.folder;
-          const x = e.clientX || 120;
-          const y = e.clientY || 120;
-          this.openContextMenu(x, y, [
-            { label: 'New File in Folder...', action: 'new-file-in-folder', target: folder },
-            { label: 'New Subfolder...', action: 'new-subfolder', target: folder },
-            { divider: true },
-            { label: 'Rename Folder...', shortcut: 'F2', action: 'rename-folder-ctx', ctx: 'rename', target: folder },
-            { label: 'Delete Folder', action: 'delete-folder-ctx', ctx: 'delete', target: folder, danger: true }
-          ]);
         }
       });
 
@@ -14289,11 +14240,38 @@ int main() {
               this.networkFilter.selectedTraceId = traceId;
             }
             this._renderDrawerBody();
+            if (traceId && this.container) {
+              const btns = this.container.querySelectorAll('#cl-net-tbody .codelab-net-path__btn');
+              for (const btn of btns) {
+                if ((btn.dataset.traceId || btn.dataset.clTraceId) === String(traceId)) {
+                  if (typeof btn.focus === 'function') btn.focus();
+                  break;
+                }
+              }
+            }
           } else if (action === 'close-net-detail') {
+            const prevTraceId = this.networkFilter ? this.networkFilter.selectedTraceId : null;
             if (this.networkFilter) {
               this.networkFilter.selectedTraceId = null;
             }
             this._renderDrawerBody();
+            if (this.container) {
+              let restored = false;
+              if (prevTraceId) {
+                const btns = this.container.querySelectorAll('#cl-net-tbody .codelab-net-path__btn');
+                for (const btn of btns) {
+                  if ((btn.dataset.traceId || btn.dataset.clTraceId) === String(prevTraceId)) {
+                    if (typeof btn.focus === 'function') btn.focus();
+                    restored = true;
+                    break;
+                  }
+                }
+              }
+              if (!restored) {
+                const firstBtn = this.container.querySelector('#cl-net-tbody .codelab-net-path__btn, #cl-net-search');
+                if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
+              }
+            }
           } else if (action === 'chaos-latency' || action === 'chaos-error' || action === 'chaos-crash' || action === 'chaos-heal') {
             const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
             if (port && this.portTable && typeof this.portTable.setChaosRule === 'function') {
@@ -14538,11 +14516,82 @@ int main() {
       }
     }
 
-    // ── Right-Click Context Menu ────────────────────────────────────────────
-    openContextMenu(x, y, items = []) {
+    // ── Right-Click & Keyboard Context Menu ─────────────────────────────────
+    _openContextMenuForTarget(targetEl, coords = null) {
+      if (!targetEl || typeof targetEl.closest !== 'function') return false;
+
+      const resolveCoords = (el, fallbackX, fallbackY) => {
+        if (coords && (coords.x || coords.y)) {
+          return { x: coords.x || fallbackX, y: coords.y || fallbackY };
+        }
+        if (el && typeof el.getBoundingClientRect === 'function') {
+          const rect = el.getBoundingClientRect();
+          if (rect && (rect.width > 0 || rect.height > 0 || rect.left > 0 || rect.top > 0)) {
+            return {
+              x: Math.round(rect.left + Math.min(24, Math.max(8, rect.width / 2))),
+              y: Math.round(rect.bottom + 2)
+            };
+          }
+        }
+        return { x: fallbackX, y: fallbackY };
+      };
+
+      const tabEl = targetEl.closest('.codelab-tab');
+      if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
+        const fname = tabEl.dataset.clFile || tabEl.dataset.tabFile;
+        const pos = resolveCoords(tabEl, 120, 80);
+        this.openContextMenu(pos.x, pos.y, [
+          { label: 'Close', shortcut: '⌘W', action: 'close-tab', target: fname },
+          { label: 'Close Others', action: 'close-other-tabs', target: fname },
+          { label: 'Close All', action: 'close-all-tabs', target: fname },
+          { divider: true },
+          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
+          { label: 'Compare with Starter', action: 'compare-starter', target: fname }
+        ], { returnFocusEl: tabEl });
+        return true;
+      }
+
+      const fileEl = targetEl.closest('.codelab-file-item');
+      if (fileEl && (fileEl.dataset.clFile || fileEl.dataset.file)) {
+        const fname = fileEl.dataset.clFile || fileEl.dataset.file;
+        const pos = resolveCoords(fileEl, 120, 120);
+        this.openContextMenu(pos.x, pos.y, [
+          { label: 'Open File', action: 'open-file', target: fname },
+          { label: 'Rename...', shortcut: 'F2', action: 'rename-file', ctx: 'rename', target: fname },
+          { label: 'Duplicate File', action: 'duplicate-file', target: fname },
+          { divider: true },
+          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
+          { label: 'Compare with Starter', action: 'compare-starter', target: fname },
+          { divider: true },
+          { label: 'Download File', action: 'download-file', target: fname },
+          { label: 'Delete File', action: 'delete-file', ctx: 'delete', target: fname, danger: true }
+        ], { returnFocusEl: fileEl });
+        return true;
+      }
+
+      const folderEl = targetEl.closest('.codelab-folder-item');
+      if (folderEl && (folderEl.dataset.clFolder || folderEl.dataset.folder)) {
+        const folder = folderEl.dataset.clFolder || folderEl.dataset.folder;
+        const pos = resolveCoords(folderEl, 120, 120);
+        this.openContextMenu(pos.x, pos.y, [
+          { label: 'New File in Folder...', action: 'new-file-in-folder', target: folder },
+          { label: 'New Subfolder...', action: 'new-subfolder', target: folder },
+          { divider: true },
+          { label: 'Rename Folder...', shortcut: 'F2', action: 'rename-folder-ctx', ctx: 'rename', target: folder },
+          { label: 'Delete Folder', action: 'delete-folder-ctx', ctx: 'delete', target: folder, danger: true }
+        ], { returnFocusEl: folderEl });
+        return true;
+      }
+
+      return false;
+    }
+
+    openContextMenu(x, y, items = [], opts = {}) {
       const slot = this.container.querySelector('#cl-context-menu-slot');
       if (!slot) return;
-      if (typeof document !== 'undefined') {
+      if (opts && opts.returnFocusEl) {
+        this._contextMenuReturnFocusEl = opts.returnFocusEl;
+      } else if (typeof document !== 'undefined') {
         const ae = document.activeElement;
         if (ae && ae !== document.body && ae !== document.documentElement && typeof this.container.contains === 'function' && this.container.contains(ae) && (!ae.closest || !ae.closest('#cl-context-menu-slot'))) {
           this._contextMenuReturnFocusEl = ae;
@@ -14551,12 +14600,19 @@ int main() {
       const safeX = Math.max(8, Number(x) || 80);
       const safeY = Math.max(8, Number(y) || 80);
 
+      let assignedInitialTabStop = false;
       const itemsHtml = items.map(item => {
         if (item.divider) {
           return '<div class="codelab-context-menu__divider" role="separator"></div>';
         }
+        const isDisabled = Boolean(item.disabled);
+        let tabIndexVal = '-1';
+        if (!isDisabled && !assignedInitialTabStop) {
+          tabIndexVal = '0';
+          assignedInitialTabStop = true;
+        }
         return `
-          <button type="button" class="codelab-context-menu__item ${item.danger ? 'is-danger' : ''}" role="menuitem" data-ctx-action="${escapeHtml(item.action || '')}"${item.ctx ? ` data-cl-ctx="${escapeHtml(item.ctx)}"` : ''} data-ctx-target="${escapeHtml(item.target || '')}">
+          <button type="button" class="codelab-context-menu__item ${item.danger ? 'is-danger' : ''}" role="menuitem" tabindex="${tabIndexVal}"${isDisabled ? ' disabled aria-disabled="true"' : ''} data-ctx-action="${escapeHtml(item.action || '')}"${item.ctx ? ` data-cl-ctx="${escapeHtml(item.ctx)}"` : ''} data-ctx-target="${escapeHtml(item.target || '')}">
             <span class="codelab-context-menu__label">${escapeHtml(item.label || '')}</span>
             ${item.shortcut ? `<span class="codelab-context-menu__kbd">${escapeHtml(item.shortcut)}</span>` : ''}
           </button>
@@ -14571,6 +14627,69 @@ int main() {
       const menuEl = slot.querySelector('.codelab-context-menu');
       if (menuEl) {
         this._clampMenuToViewport(menuEl, safeX, safeY);
+
+        const getEnabledItems = () =>
+          Array.from(menuEl.querySelectorAll('[role="menuitem"]')).filter(
+            el => !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+          );
+
+        const focusMenuItem = (targetItem) => {
+          if (!targetItem) return;
+          const allItems = menuEl.querySelectorAll('[role="menuitem"]');
+          for (const el of allItems) {
+            el.setAttribute('tabindex', el === targetItem ? '0' : '-1');
+          }
+          if (typeof targetItem.focus === 'function') {
+            targetItem.focus();
+          }
+        };
+
+        menuEl.addEventListener('keydown', (e) => {
+          const enabled = getEnabledItems();
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.closeContextMenu({ restoreFocus: true });
+            return;
+          }
+          if (e.key === 'Tab') {
+            // Restore focus to trigger synchronously without preventing default so
+            // browser Tab navigation moves naturally out of the menu without trapping.
+            this.closeContextMenu({ restoreFocus: true });
+            return;
+          }
+          if (enabled.length === 0) return;
+
+          const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+          let curIdx = enabled.indexOf(activeEl);
+          if (curIdx < 0) {
+            curIdx = enabled.findIndex(el => el.getAttribute('tabindex') === '0');
+          }
+          if (curIdx < 0) curIdx = 0;
+
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusMenuItem(enabled[(curIdx + 1) % enabled.length]);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusMenuItem(enabled[(curIdx - 1 + enabled.length) % enabled.length]);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusMenuItem(enabled[0]);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            e.stopPropagation();
+            focusMenuItem(enabled[enabled.length - 1]);
+          }
+        });
+
+        const firstEnabled = getEnabledItems()[0] || null;
+        if (firstEnabled) {
+          focusMenuItem(firstEnabled);
+        }
       }
     }
 
@@ -14582,7 +14701,7 @@ int main() {
       if (slot) slot.innerHTML = '';
       if (hadMenu && (!opts || opts.restoreFocus !== false) && typeof document !== 'undefined') {
         const ae = document.activeElement;
-        if (!ae || ae === document.body || ae === document.documentElement) {
+        if (!ae || ae === document.body || ae === document.documentElement || ae.isConnected === false) {
           this._restoreWorkbenchFocus(prior);
         }
       }
@@ -15256,18 +15375,151 @@ int main() {
       });
     }
 
+    _attachSplitterKeyboard(splitterEl, { orientation, getBounds, getValue, setValue, resetValue, invertDirection = null, step = 16, largeStep = 48 }) {
+      if (!splitterEl || splitterEl._clKeyBound) return;
+      splitterEl._clKeyBound = true;
+      splitterEl.addEventListener('keydown', (e) => {
+        if (!e || e.metaKey || e.ctrlKey || e.altKey) return;
+        const curShell = this.container ? this.container.querySelector('.codelab') : null;
+        if (!curShell) return;
+        const bounds = getBounds(curShell);
+        const minVal = Math.round(bounds.min);
+        const maxVal = Math.max(minVal, Math.round(bounds.max));
+        const curVal = Math.round(getValue(curShell, bounds));
+        const deltaSize = e.shiftKey ? largeStep : step;
+        const inverted = typeof invertDirection === 'function' ? Boolean(invertDirection(curShell)) : Boolean(invertDirection);
+
+        let handled = false;
+        if (orientation === 'vertical') {
+          if (e.key === 'ArrowRight') {
+            const delta = inverted ? -deltaSize : deltaSize;
+            setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
+            handled = true;
+          } else if (e.key === 'ArrowLeft') {
+            const delta = inverted ? deltaSize : -deltaSize;
+            setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
+            handled = true;
+          }
+        } else {
+          if (e.key === 'ArrowUp') {
+            const delta = inverted ? -deltaSize : deltaSize;
+            setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
+            handled = true;
+          } else if (e.key === 'ArrowDown') {
+            const delta = inverted ? deltaSize : -deltaSize;
+            setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
+            handled = true;
+          }
+        }
+
+        if (!handled && e.key === 'Home') {
+          setValue(minVal, curShell);
+          handled = true;
+        } else if (!handled && e.key === 'End') {
+          setValue(maxVal, curShell);
+          handled = true;
+        } else if (!handled && e.key === 'Enter') {
+          if (typeof resetValue === 'function') {
+            resetValue(curShell, bounds);
+          }
+          handled = true;
+        }
+
+        if (handled) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+          const xt = this._getActiveXtermEngine();
+          if (xt && typeof xt.fit === 'function') xt.fit();
+          this._syncSplitterAria();
+          this._saveState();
+        }
+      });
+    }
+
+    _syncSplitterAria() {
+      if (!this.container) return;
+      const shell = this.container.querySelector('.codelab');
+      if (!shell) return;
+
+      const setRange = (el, min, max, now, visible = true) => {
+        if (!el) return;
+        const safeMin = Math.round(min);
+        const safeMax = Math.max(safeMin, Math.round(max));
+        const safeNow = Math.min(safeMax, Math.max(safeMin, Math.round(now)));
+        el.setAttribute('aria-valuemin', String(safeMin));
+        el.setAttribute('aria-valuemax', String(safeMax));
+        el.setAttribute('aria-valuenow', String(safeNow));
+        el.setAttribute('aria-valuetext', `${safeNow}px`);
+        el.setAttribute('tabindex', visible ? '0' : '-1');
+      };
+
+      const vSplitter = this.container.querySelector('#cl-splitter-v');
+      if (vSplitter) {
+        const shellRect = shell.getBoundingClientRect ? shell.getBoundingClientRect() : { width: 1200 };
+        const guideEl = this.container.querySelector('#cl-guide-pane, .codelab-guide');
+        const guideRect = guideEl && guideEl.getBoundingClientRect ? guideEl.getBoundingClientRect() : null;
+        const minW = 220;
+        const maxW = Math.max(minW, Math.floor((shellRect.width || 1200) * 0.55));
+        const curW = this.guideWidth || (guideRect && guideRect.width > 0 ? guideRect.width : 360);
+        const visible = !shell.classList.contains('guide-collapsed') && !(guideEl && guideEl.classList.contains('collapsed'));
+        setRange(vSplitter, minW, maxW, curW, visible);
+      }
+
+      const fSplitter = this.container.querySelector('#cl-splitter-files');
+      if (fSplitter) {
+        const bodyEl = this.container.querySelector('.codelab-body');
+        const bodyRect = (bodyEl || shell).getBoundingClientRect ? (bodyEl || shell).getBoundingClientRect() : { width: 1200 };
+        const minW = 150;
+        const maxW = Math.max(minW, Math.floor((bodyRect.width || 1200) * 0.5));
+        const curW = this.explorerWidth || 260;
+        const visible = this.sidebarVisible !== false && !shell.classList.contains('sidebar-collapsed') && !shell.classList.contains('files-collapsed');
+        setRange(fSplitter, minW, maxW, curW, visible);
+      }
+
+      const pSplitter = this.container.querySelector('#cl-splitter-preview');
+      if (pSplitter) {
+        const ws = this.container.querySelector('.codelab-workspace');
+        const rect = (ws || shell).getBoundingClientRect ? (ws || shell).getBoundingClientRect() : { width: 1000 };
+        const previewEl = this.container.querySelector('#cl-preview-split');
+        const previewRect = previewEl && previewEl.getBoundingClientRect ? previewEl.getBoundingClientRect() : null;
+        const minW = 240;
+        const maxW = Math.max(minW, Math.floor((rect.width || 1000) * 0.65));
+        const curW = this.previewSplitWidth || (previewRect && previewRect.width > 0 ? previewRect.width : Math.round((rect.width || 1000) * 0.45));
+        const visible = pSplitter.style.display !== 'none';
+        setRange(pSplitter, minW, maxW, curW, visible);
+      }
+
+      const hSplitter = this.container.querySelector('#cl-splitter-h');
+      if (hSplitter) {
+        const mainEl = this.container.querySelector('.codelab-workbench-main, .codelab-main');
+        const rect = (mainEl || shell).getBoundingClientRect ? (mainEl || shell).getBoundingClientRect() : { height: 700 };
+        const minH = 96;
+        const maxH = Math.max(minH, Math.floor((rect.height || 700) * 0.82));
+        const curH = this.panelHeight || 220;
+        const visible = this.panelVisible !== false && !shell.classList.contains('panel-collapsed') && !shell.classList.contains('panel-maximized');
+        setRange(hSplitter, minH, maxH, curH, visible);
+      }
+    }
+
     _bindSplitters() {
       if (!this.container) return;
       const shell = this.container.querySelector('.codelab');
       if (!shell) return;
 
       const vSplitter = this.container.querySelector('#cl-splitter-v');
+      const applyGuideWidth = (w, curShell) => {
+        this.guideWidth = Math.round(w);
+        if (curShell) this._setShellCssVar(curShell, '--cl-guide-width', `${this.guideWidth}px`);
+        if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+      };
       if (vSplitter && !vSplitter._clDblBound) {
         vSplitter._clDblBound = true;
         vSplitter.addEventListener('dblclick', () => {
           const curShell = this.container.querySelector('.codelab');
-          if (curShell) this._setShellCssVar(curShell, '--cl-guide-width', '360px');
-          if (this.editor) this.editor.layout();
+          applyGuideWidth(360, curShell);
+          this._syncSplitterAria();
+          this._saveState();
         });
       }
       this._attachSplitterDrag(vSplitter, {
@@ -15279,12 +15531,44 @@ int main() {
           const minW = 220;
           const maxW = Math.max(minW, Math.floor(shellRect.width * 0.55));
           const nextW = Math.min(maxW, Math.max(minW, Math.round(ev.clientX - leftEdge)));
-          this._setShellCssVar(curShell, '--cl-guide-width', `${nextW}px`);
-          if (this.editor) this.editor.layout();
+          applyGuideWidth(nextW, curShell);
+          this._syncSplitterAria();
+        },
+        onEnd: () => {
+          this._syncSplitterAria();
+          this._saveState();
         }
+      });
+      this._attachSplitterKeyboard(vSplitter, {
+        orientation: 'vertical',
+        getBounds: (curShell) => {
+          const shellRect = curShell.getBoundingClientRect ? curShell.getBoundingClientRect() : { width: 1200 };
+          return { min: 220, max: Math.max(220, Math.floor((shellRect.width || 1200) * 0.55)) };
+        },
+        getValue: () => {
+          const guideEl = this.container.querySelector('#cl-guide-pane, .codelab-guide');
+          const guideRect = guideEl && guideEl.getBoundingClientRect ? guideEl.getBoundingClientRect() : null;
+          return this.guideWidth || (guideRect && guideRect.width > 0 ? guideRect.width : 360);
+        },
+        setValue: (nextW, curShell) => applyGuideWidth(nextW, curShell),
+        resetValue: (curShell) => applyGuideWidth(360, curShell)
       });
 
       const hSplitter = this.container.querySelector('#cl-splitter-h');
+      const applyPanelHeight = (h, curShell) => {
+        const drawer = this.container.querySelector('#cl-drawer');
+        if (drawer) drawer.classList.remove('is-minimized');
+        this.panelMaximized = false;
+        if (curShell) curShell.classList.remove('panel-maximized');
+        if (!this.panelVisible) {
+          this.setPanelVisible(true, { skipRender: true, skipSave: true });
+        }
+        this.panelHeight = Math.round(h);
+        if (curShell) this._setShellCssVar(curShell, '--cl-drawer-height', `${this.panelHeight}px`);
+        if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+        const xt = this._getActiveXtermEngine();
+        if (xt && typeof xt.fit === 'function') xt.fit();
+      };
       if (hSplitter && !hSplitter._clDblBound) {
         hSplitter._clDblBound = true;
         hSplitter.addEventListener('dblclick', () => {
@@ -15295,6 +15579,7 @@ int main() {
           this.setPanelVisible(true, { skipRender: true });
           if (curShell) this._setShellCssVar(curShell, '--cl-drawer-height', '220px');
           if (this.editor) this.editor.layout();
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
         });
       }
@@ -15318,6 +15603,7 @@ int main() {
             if (this.panelVisible) {
               this._savedPanelHeight = Math.max(140, this.panelHeight || 220);
               this.setPanelVisible(false, { skipRender: true, skipSave: true });
+              this._syncSplitterAria();
             }
             return;
           }
@@ -15332,10 +15618,23 @@ int main() {
           if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
           const xt = this._getActiveXtermEngine();
           if (xt && typeof xt.fit === 'function') xt.fit();
+          this._syncSplitterAria();
         },
         onEnd: () => {
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
         }
+      });
+      this._attachSplitterKeyboard(hSplitter, {
+        orientation: 'horizontal',
+        getBounds: (curShell) => {
+          const mainEl = this.container.querySelector('.codelab-workbench-main, .codelab-main');
+          const rect = (mainEl || curShell).getBoundingClientRect ? (mainEl || curShell).getBoundingClientRect() : { height: 700 };
+          return { min: 96, max: Math.max(96, Math.floor((rect.height || 700) * 0.82)) };
+        },
+        getValue: () => this.panelHeight || 220,
+        setValue: (nextH, curShell) => applyPanelHeight(nextH, curShell),
+        resetValue: (curShell) => applyPanelHeight(220, curShell)
       });
 
       const fSplitter = this.container.querySelector('#cl-splitter-files');
@@ -15349,6 +15648,7 @@ int main() {
         fSplitter.addEventListener('dblclick', () => {
           if (!this.sidebarVisible) this.setSidebarVisible(true);
           applyExplorerWidth(260, this.container.querySelector('.codelab'));
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
         });
       }
@@ -15364,6 +15664,7 @@ int main() {
           if (rawW < 72) {
             if (this.sidebarVisible) {
               this.setSidebarVisible(false);
+              this._syncSplitterAria();
             }
             return;
           }
@@ -15374,20 +15675,44 @@ int main() {
           const maxW = Math.max(minW, Math.floor(bodyRect.width * 0.5));
           const nextW = Math.min(maxW, Math.max(minW, Math.round(rawW)));
           applyExplorerWidth(nextW, curShell);
+          this._syncSplitterAria();
         },
         onEnd: () => {
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
+        }
+      });
+      this._attachSplitterKeyboard(fSplitter, {
+        orientation: 'vertical',
+        invertDirection: (curShell) => curShell.classList.contains('sidebar-right'),
+        getBounds: (curShell) => {
+          const bodyEl = this.container.querySelector('.codelab-body');
+          const bodyRect = (bodyEl || curShell).getBoundingClientRect ? (bodyEl || curShell).getBoundingClientRect() : { width: 1200 };
+          return { min: 150, max: Math.max(150, Math.floor((bodyRect.width || 1200) * 0.5)) };
+        },
+        getValue: () => this.explorerWidth || 260,
+        setValue: (nextW, curShell) => {
+          if (!this.sidebarVisible) this.setSidebarVisible(true);
+          applyExplorerWidth(nextW, curShell);
+        },
+        resetValue: (curShell) => {
+          if (!this.sidebarVisible) this.setSidebarVisible(true);
+          applyExplorerWidth(260, curShell);
         }
       });
 
       const pSplitter = this.container.querySelector('#cl-splitter-preview');
+      const applyPreviewWidth = (w, curShell) => {
+        this.previewSplitWidth = Math.round(w);
+        if (curShell) this._setShellCssVar(curShell, '--cl-preview-split-width', this.previewSplitWidth ? `${this.previewSplitWidth}px` : null);
+        if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+      };
       if (pSplitter && !pSplitter._clDblBound) {
         pSplitter._clDblBound = true;
         pSplitter.addEventListener('dblclick', () => {
           const curShell = this.container.querySelector('.codelab');
-          this.previewSplitWidth = 0;
-          if (curShell) this._setShellCssVar(curShell, '--cl-preview-split-width', null);
-          if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+          applyPreviewWidth(0, curShell);
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
         });
       }
@@ -15399,14 +15724,48 @@ int main() {
           const minW = 240;
           const maxW = Math.max(minW, Math.floor(rect.width * 0.65));
           const nextW = Math.min(maxW, Math.max(minW, Math.round(rect.right - ev.clientX)));
-          this.previewSplitWidth = nextW;
-          this._setShellCssVar(curShell, '--cl-preview-split-width', `${nextW}px`);
-          if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+          applyPreviewWidth(nextW, curShell);
+          this._syncSplitterAria();
         },
         onEnd: () => {
+          this._syncSplitterAria();
           this._saveState({ uiOnly: true });
         }
       });
+      this._attachSplitterKeyboard(pSplitter, {
+        orientation: 'vertical',
+        invertDirection: true,
+        getBounds: (curShell) => {
+          const ws = this.container.querySelector('.codelab-workspace');
+          const rect = (ws || curShell).getBoundingClientRect ? (ws || curShell).getBoundingClientRect() : { width: 1000 };
+          return { min: 240, max: Math.max(240, Math.floor((rect.width || 1000) * 0.65)) };
+        },
+        getValue: (curShell) => {
+          const previewEl = this.container.querySelector('#cl-preview-split');
+          const previewRect = previewEl && previewEl.getBoundingClientRect ? previewEl.getBoundingClientRect() : null;
+          if (this.previewSplitWidth > 0) return this.previewSplitWidth;
+          if (previewRect && previewRect.width > 0) return previewRect.width;
+          const ws = this.container.querySelector('.codelab-workspace');
+          const rect = (ws || curShell).getBoundingClientRect ? (ws || curShell).getBoundingClientRect() : { width: 1000 };
+          return Math.round((rect.width || 1000) * 0.45);
+        },
+        setValue: (nextW, curShell) => applyPreviewWidth(nextW, curShell),
+        resetValue: (curShell) => applyPreviewWidth(0, curShell)
+      });
+
+      this._syncSplitterAria();
+      if (typeof ResizeObserver !== 'undefined') {
+        const shellEl = this.container.querySelector('.codelab-shell') || this.container;
+        if (this._splitterResizeObserver) {
+          this._splitterResizeObserver.disconnect();
+        }
+        if (shellEl) {
+          this._splitterResizeObserver = new ResizeObserver(() => {
+            this._syncSplitterAria();
+          });
+          this._splitterResizeObserver.observe(shellEl);
+        }
+      }
     }
 
     selectStep(idx, shouldJump = true) {
@@ -19750,6 +20109,7 @@ int main() {
         toggleBtn.setAttribute('aria-pressed', String(next));
       }
       this._syncSidebarDom();
+      this._syncSplitterAria();
       if (!opts || !opts.fromConfig) {
         if (this.configuration && typeof this.configuration.setUserSetting === 'function') {
           try {
@@ -22618,6 +22978,10 @@ int main() {
         window.removeEventListener('message', this._previewViolationHandler);
       }
       this._previewViolationHandler = null;
+      if (this._splitterResizeObserver) {
+        this._splitterResizeObserver.disconnect();
+        this._splitterResizeObserver = null;
+      }
       if (this._swMessageHandler && typeof navigator !== 'undefined' && navigator.serviceWorker &&
           typeof navigator.serviceWorker.removeEventListener === 'function') {
         navigator.serviceWorker.removeEventListener('message', this._swMessageHandler);
