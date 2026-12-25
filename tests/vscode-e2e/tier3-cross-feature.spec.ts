@@ -1,9 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
-  HAPPY_PATH_FILES,
-  buildLargeRepoFiles,
-  installGitHubMock
-} from './helpers/github-mock';
+import { HAPPY_PATH_FILES, buildLargeRepoFiles, installGitHubMock } from './helpers/github-mock';
 import {
   assertSidebarDrawerSeparation,
   attachZeroErrorTracker,
@@ -181,11 +177,7 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     page
   }) => {
     await page.goto('/workbench?labId=t3-05');
-    await openOrCreateCodeFile(
-      page,
-      'scripts/hello.js',
-      'console.log("TWO_WAY_SYNC_OK");\n'
-    );
+    await openOrCreateCodeFile(page, 'scripts/hello.js', 'console.log("TWO_WAY_SYNC_OK");\n');
 
     const runOut = await runTerminalCommand(page, 'node scripts/hello.js');
     expect(runOut).toContain('TWO_WAY_SYNC_OK');
@@ -261,7 +253,9 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     await scmView.locator('button:has-text("Initialize Repository")').first().click();
 
     await scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first()
       .click();
     await workbenchLocators.scmCommitInput(page).fill('feat: persisted blank commit');
@@ -335,8 +329,8 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
 
     await openOrCreateCodeFile(page, 'app.py', 'def syntax_err(\n    return 0\n');
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -392,14 +386,18 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     await expect(workbenchLocators.editorCol(page)).toContainText('"NEW"');
 
     await scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first()
       .click();
     await workbenchLocators.scmCommitInput(page).fill('refactor: replace OLD with NEW');
     await workbenchLocators.scmCommitBtn(page).click();
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length)
+      .poll(
+        async () => (await page.evaluate(() => (window as any).__codelabIde.getGitStatus())).length
+      )
       .toBe(0);
   });
 
@@ -558,8 +556,8 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
 
     await openOrCreateCodeFile(page, 'broken.py');
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -568,7 +566,10 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
 
     await setActiveEditorText(page, 'def fixed_colon():\n    return 1\n');
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
   });
 
@@ -611,16 +612,14 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     page
   }) => {
     await page.goto('/workbench?labId=t3-18');
-    await openOrCreateCodeFile(
-      page,
-      '.codelab/settings.json',
-      '{\n  "workbench.colorTheme": \n}'
-    );
+    await openOrCreateCodeFile(page, '.codelab/settings.json', '{\n  "workbench.colorTheme": \n}');
     await openOrCreateCodeFile(page, 'index.js');
 
     const drawerBody = await openProblemsPanel(page);
     const diagRow = drawerBody
-      .locator(':is(.codelab-problem-item, [data-cl-problem-file=".codelab/settings.json"], [data-cl-diag-file=".codelab/settings.json"])')
+      .locator(
+        ':is(.codelab-problem-item, [data-cl-problem-file=".codelab/settings.json"], [data-cl-diag-file=".codelab/settings.json"])'
+      )
       .first();
     await expect(diagRow).toBeVisible();
     await diagRow.click();
@@ -629,7 +628,10 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     await setActiveEditorText(page, '{\n  "workbench.colorTheme": "high-contrast"\n}\n');
 
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
     await expect(workbenchLocators.root(page)).toHaveAttribute('data-cl-theme', 'high-contrast');
 
@@ -663,8 +665,8 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
     await openOrCreateCodeFile(page, 'dirty-scm.js', 'const changed = 1;\n');
     await openOrCreateCodeFile(page, 'bad.py', 'def err(\n    pass\n');
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 

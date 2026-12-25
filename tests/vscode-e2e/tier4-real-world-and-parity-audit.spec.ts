@@ -1,9 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import {
-  HAPPY_PATH_COMMITS,
-  HAPPY_PATH_FILES,
-  installGitHubMock
-} from './helpers/github-mock';
+import { HAPPY_PATH_COMMITS, HAPPY_PATH_FILES, installGitHubMock } from './helpers/github-mock';
 import {
   assertNoOverlap,
   assertSidebarDrawerSeparation,
@@ -165,7 +161,12 @@ async function executeElevenPointParityChecklistAudit(page: Page): Promise<void>
       .filter((b) => {
         const st = window.getComputedStyle(b);
         const r = b.getBoundingClientRect();
-        if (st.display === 'none' || st.visibility === 'hidden' || r.width === 0 || r.height === 0) {
+        if (
+          st.display === 'none' ||
+          st.visibility === 'hidden' ||
+          r.width === 0 ||
+          r.height === 0
+        ) {
           return false;
         }
         const label =
@@ -263,7 +264,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     await expect(workbenchLocators.editorCol(page)).toContainText('"v2"');
 
     await scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first()
       .click();
     await workbenchLocators.scmCommitInput(page).fill('chore: bump API_VERSION');
@@ -352,19 +355,15 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     page
   }) => {
     await page.goto('/workbench?labId=t4-03');
-    await openOrCreateCodeFile(
-      page,
-      'analyzer.py',
-      '# 1\n# 2\ndef compute()\n    return 42\n'
-    );
+    await openOrCreateCodeFile(page, 'analyzer.py', '# 1\n# 2\ndef compute()\n    return 42\n');
     await openOrCreateCodeFile(
       page,
       'writer.js',
       'const fs = require("fs");\nfs.mkdirSync("out", { recursive: true });\nfs.writeFileSync("out/report.txt", "REPORT_OK");\nconsole.log("WROTE_REPORT");\n'
     );
     await expect
-      .poll(async () =>
-        await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
+      .poll(
+        async () => await page.evaluate(() => (window as any).__codelabIde.getDiagnostics().length)
       )
       .toBeGreaterThanOrEqual(1);
 
@@ -372,7 +371,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     await expect(workbenchLocators.statusProblemsBtn(page)).toContainText(/[1-9]/);
     const drawerBody = await openProblemsPanel(page);
     await drawerBody
-      .locator(':is(.codelab-problem-item, [data-cl-problem-file="analyzer.py"], [data-cl-diag-file="analyzer.py"])')
+      .locator(
+        ':is(.codelab-problem-item, [data-cl-problem-file="analyzer.py"], [data-cl-diag-file="analyzer.py"])'
+      )
       .first()
       .click();
     await expect(workbenchLocators.fileTab(page, 'analyzer.py')).toBeVisible();
@@ -380,7 +381,10 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     // Fix Python syntax error -> diagnostics drop to 0
     await setActiveEditorText(page, '# 1\n# 2\ndef compute():\n    return 42\n');
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
 
     // Run writer.js in Terminal Session 1
@@ -421,11 +425,7 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
       'src/entry.js',
       'console.log(require("./a"), require("./b"));\n'
     );
-    await openOrCreateCodeFile(
-      page,
-      'src/do-not-touch.js',
-      'module.exports = "CLEAN_ORIGINAL";\n'
-    );
+    await openOrCreateCodeFile(page, 'src/do-not-touch.js', 'module.exports = "CLEAN_ORIGINAL";\n');
     await runTerminalCommand(page, 'git init && git add . && git commit -m "initial 5 modules"');
 
     // Rename src/helpers.js -> src/utils.js
@@ -475,7 +475,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
       'module.exports = "CLEAN_ORIGINAL";\n'
     ) {
       const confirmModalBtn = page
-        .locator(':is(#cl-modal-slot, [role="dialog"]) button:is(:has-text("Discard"), :has-text("Confirm"))')
+        .locator(
+          ':is(#cl-modal-slot, [role="dialog"]) button:is(:has-text("Discard"), :has-text("Confirm"))'
+        )
         .first();
       await confirmModalBtn.waitFor({ state: 'visible', timeout: 250 }).catch(() => {});
       if (await confirmModalBtn.isVisible().catch(() => false)) {
@@ -489,7 +491,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
 
     // Stage All & Commit remaining refactored files, then execute src/entry.js
     await scmView
-      .locator('[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")')
+      .locator(
+        '[data-cl-action="scm-stage-all"], button[title*="Stage All" i], button:has-text("Stage All")'
+      )
       .first()
       .click();
     await workbenchLocators.scmCommitInput(page).fill('refactor: helpers -> utils');
@@ -622,7 +626,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
 
     const confirm1 = await waitForOptionalConfirmModal(page, 500, { prevLabId: initialLabId });
     if (confirm1) {
-      const rep = confirm1.locator('[data-cl-confirm="replace"], button:has-text("Replace")').first();
+      const rep = confirm1
+        .locator('[data-cl-confirm="replace"], button:has-text("Replace")')
+        .first();
       if (await rep.isVisible()) await rep.click();
     }
 
@@ -647,7 +653,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     const confirm2 = await waitForOptionalConfirmModal(page, 500, { prevLabId: initialLabId });
     if (confirm2) {
       await confirm2
-        .locator('[data-cl-confirm="isolated"], button:has-text("Isolated"), button:has-text("Replace")')
+        .locator(
+          '[data-cl-confirm="isolated"], button:has-text("Isolated"), button:has-text("Replace")'
+        )
         .first()
         .click();
     }
@@ -655,9 +663,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     await expect
       .poll(async () => (await getPublicWorkbenchFiles(page))['run.js'], { timeout: 10_000 })
       .toContain('FALLBACK_EXEC_OK');
-    expect(
-      mock.requests.some((r) => r.host === 'data.jsdelivr.com' && r.status === 200)
-    ).toBe(true);
+    expect(mock.requests.some((r) => r.host === 'data.jsdelivr.com' && r.status === 200)).toBe(
+      true
+    );
 
     const execOut = await runTerminalCommand(page, 'node run.js && git status');
     expect(execOut).toContain('FALLBACK_EXEC_OK');
@@ -675,7 +683,10 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     await host.locator('[data-setting-key="editor.fontSize"]').dispatchEvent('change');
 
     // Open Settings JSON, introduce syntax error, jump via Problems, fix JSON
-    await host.locator('[data-settings-action="open-json"], button:has-text("JSON")').first().click();
+    await host
+      .locator('[data-settings-action="open-json"], button:has-text("JSON")')
+      .first()
+      .click();
     await expect(workbenchLocators.fileTab(page, '.codelab/settings.json')).toBeVisible();
     await setActiveEditorText(page, '{\n  "sql.defaultDialect": "sqlite",\n');
 
@@ -686,7 +697,10 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
       '{\n  "sql.defaultDialect": "sqlite",\n  "editor.fontSize": 16\n}\n'
     );
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
 
     // Run broken SQL -> diagnostic appears; fix SQL -> diagnostic clears & returns results
@@ -694,16 +708,22 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     await setActiveEditorText(page, 'SELEC * FORM users;');
     await page.evaluate(() => (window as any).__codelabIde.runSql('run'));
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBeGreaterThanOrEqual(1);
 
     await setActiveEditorText(
       page,
-      'CREATE TABLE items (id INT, title TEXT); INSERT INTO items VALUES (1, \'Book\'); SELECT title FROM items;'
+      "CREATE TABLE items (id INT, title TEXT); INSERT INTO items VALUES (1, 'Book'); SELECT title FROM items;"
     );
     await page.evaluate(() => (window as any).__codelabIde.runSql('run'));
     await expect
-      .poll(async () => (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length)
+      .poll(
+        async () =>
+          (await page.evaluate(() => (window as any).__codelabIde.getDiagnostics())).length
+      )
       .toBe(0);
     await expect(workbenchLocators.drawer(page)).toContainText('Book');
   });
@@ -792,7 +812,9 @@ test.describe('Tier 4 — Real-World Developer Workloads & Explicit 11-Point VS 
     // Verify Clone/Landing modal is dismissible via Escape & Close (x) button
     await openCloneRepoUi(page);
     const cloneDialog = page
-      .locator('#landing-overlay:not(.hidden), [data-cl-modal*="clone"], #cl-modal-slot [role="dialog"]')
+      .locator(
+        '#landing-overlay:not(.hidden), [data-cl-modal*="clone"], #cl-modal-slot [role="dialog"]'
+      )
       .first();
     await expect(cloneDialog).toBeVisible();
     await page.keyboard.press('Escape');

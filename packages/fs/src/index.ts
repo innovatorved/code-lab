@@ -7,10 +7,6 @@ export {
   IFileSystemServiceId
 } from './types';
 
-export {
-  MemoryBackend
-} from './backends';
+export { MemoryBackend } from './backends';
 
-export {
-  FileSystemService
-} from './vfs-service';
+export { FileSystemService } from './vfs-service';

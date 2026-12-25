@@ -216,9 +216,11 @@ NameError: name 'undefined_variable' is not defined
     });
 
     assert.equal(wb.enabledLanguages.has('py'), false);
-    wb.use(pyExtMod.pythonExtension({
-      preloadPackages: ['numpy']
-    }));
+    wb.use(
+      pyExtMod.pythonExtension({
+        preloadPackages: ['numpy']
+      })
+    );
 
     assert.equal(wb.enabledLanguages.has('py'), true);
     assert.ok(wb.pythonToolchain instanceof pyExtMod.PythonToolchainManager);
@@ -305,12 +307,228 @@ NameError: name 'undefined_variable' is not defined
 
   await test('pythonExtension(null, opts) returns toolchain instance, createPythonExtension returns plugin', () => {
     const toolchain = pyExtMod.pythonExtension(null, { preloadPackages: ['numpy'] });
-    assert.ok(toolchain instanceof pyExtMod.PythonToolchainManager, 'pythonExtension(null) must return toolchain');
+    assert.ok(
+      toolchain instanceof pyExtMod.PythonToolchainManager,
+      'pythonExtension(null) must return toolchain'
+    );
     assert.deepEqual(toolchain.options.preloadPackages, ['numpy']);
 
     const plugin = pyExtMod.createPythonExtension({ preloadPackages: ['pytest'] });
     assert.equal(typeof plugin, 'function', 'createPythonExtension must return plugin function');
     assert.equal(plugin.extensionName, 'python');
+    assert.equal(plugin.languageId, 'py');
+    assert.equal(plugin.install, plugin);
+  });
+
+  await test('Python Monaco service registers self. completion, hover (excluding modules), signature help, definition, and WeakSet guard', () => {
+    const providers = { completion: 0, hover: 0, signature: 0, definition: 0 };
+    let completionProvider = null;
+    let hoverProvider = null;
+    let signatureProvider = null;
+    let definitionProvider = null;
+    const mockMonaco = {
+      Uri: { file: (p) => ({ path: p }) },
+      languages: {
+        CompletionItemKind: { Method: 0, Function: 1, Field: 4, Class: 5, Module: 8 },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.completion++;
+          completionProvider = provider;
+        },
+        registerHoverProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.hover++;
+          hoverProvider = provider;
+        },
+        registerSignatureHelpProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.signature++;
+          signatureProvider = provider;
+        },
+        registerDefinitionProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.definition++;
+          definitionProvider = provider;
+        }
+      }
+    };
+
+    const wsFiles = {
+      'utils.py': 'def helper_fn(x, y):\n    """Adds x and y"""\n    return x + y\n'
+    };
+    assert.equal(
+      pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => wsFiles),
+      true
+    );
+    assert.equal(pyExtMod.registerMonacoPythonLanguageService(mockMonaco), true);
+    assert.deepEqual(providers, { completion: 1, hover: 1, signature: 1, definition: 1 });
+
+    // `self.` completion
+    const selfSrc =
+      'class Foo:\n    def __init__(self):\n        self.value = 1\n    def compute(self, a):\n        self.';
+    const selfModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => selfSrc,
+      getLineContent: () => '        self.',
+      getWordUntilPosition: () => ({ startColumn: 14, endColumn: 14 })
+    };
+    const selfRes = completionProvider.provideCompletionItems(selfModel, {
+      lineNumber: 5,
+      column: 14
+    });
+    assert.ok(
+      selfRes.suggestions.some((s) => s.label === 'value'),
+      'expected self.value attribute suggestion'
+    );
+    assert.ok(
+      selfRes.suggestions.some((s) => s.label === 'compute'),
+      'expected self.compute method suggestion'
+    );
+
+    // Hover excludes module symbols (`utils`) but resolves function (`helper_fn`)
+    const modHoverModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'import utils\nhelper_fn(1, 2)',
+      getWordAtPosition: () => ({ word: 'utils', startColumn: 8, endColumn: 13 })
+    };
+    assert.equal(hoverProvider.provideHover(modHoverModel, { lineNumber: 1, column: 9 }), null);
+
+    // Signature help on workspace function
+    const sigModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'helper_fn(1, ',
+      getLineContent: () => 'helper_fn(1, '
+    };
+    const sigRes = signatureProvider.provideSignatureHelp(sigModel, { lineNumber: 1, column: 14 });
+    assert.ok(sigRes && sigRes.value.signatures.length === 1);
+    assert.equal(sigRes.value.activeParameter, 1);
+
+    // Definition URI and range builder
+    const defModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'helper_fn(1, 2)',
+      getWordAtPosition: () => ({ word: 'helper_fn', startColumn: 1, endColumn: 10 })
+    };
+    const defRes = definitionProvider.provideDefinition(defModel, { lineNumber: 1, column: 3 });
+    assert.ok(defRes);
+    assert.equal(defRes.uri.path, '/workspace/utils.py');
+    assert.equal(defRes.range.startLineNumber, 1);
+  });
+
+  await test('pythonExtension wires shell.options and _pyLintHandler diagnostics store', () => {
+    const stored = [];
+    const mockWb = {
+      enabledLanguages: new Set(['js']),
+      shell: { options: {} },
+      files: { 'main.py': 'x = (1 + 2' },
+      _diagnosticsStore: {
+        setFileDiagnostics(file, source, diags) {
+          stored.push({ file, source, diags });
+        }
+      },
+      _refreshToolbarAndTabs() {}
+    };
+
+    pyExtMod.pythonExtension(mockWb, { files: { 'extra.py': 'y = 2' } });
+    assert.ok(mockWb.enabledLanguages.has('py'));
+    assert.equal(typeof mockWb.shell.options.pythonCompiler, 'function');
+    assert.ok(mockWb.shell.options.pythonToolchain instanceof pyExtMod.PythonToolchainManager);
+    assert.equal(mockWb.pyFiles['extra.py'], 'y = 2');
+    assert.equal(typeof mockWb._pyLintHandler, 'function');
+
+    mockWb._pyLintHandler('main.py', 'x = (1 + 2');
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].source, 'python-linter');
+    assert.ok(stored[0].diags.length > 0, 'expected unclosed parenthesis diagnostic');
+  });
+
+  await test('installPythonExtension forwards progress to #cl-status-text and preserves user onProgress', async () => {
+    const statusTextEl = { textContent: '' };
+    const statusDotEl = { className: '' };
+    const container = {
+      appendChild: () => {},
+      removeChild: () => {},
+      querySelector: (sel) => {
+        if (sel === '#cl-status-text') return statusTextEl;
+        if (sel === '#cl-status-dot') return statusDotEl;
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      style: {},
+      innerHTML: ''
+    };
+    const userEvents = [];
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'py-progress-test',
+      files: { 'main.py': 'print("ok")' }
+    });
+    wb.use(
+      pyExtMod.pythonExtension({
+        headlessMock: true,
+        onProgress: (evt) => userEvents.push(evt)
+      })
+    );
+    await wb.pythonToolchain.ensureLoaded();
+    assert.ok(
+      userEvents.some((e) => e.stage === 'downloading'),
+      'user onProgress receives downloading stage'
+    );
+    assert.ok(
+      userEvents.some((e) => e.stage === 'ready'),
+      'user onProgress receives ready stage'
+    );
+    assert.match(statusTextEl.textContent, /Python 3\.12/i);
+  });
+
+  await test('PythonToolchainManager.ensureLoaded and execute support AbortSignal cancellation', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager({
+      cdnBaseUrl: 'https://abort-test.invalid/pyodide/'
+    });
+
+    // Immediate pre-aborted signal
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () => mgr.ensureLoaded(preAborted.signal),
+      (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(mgr._loadingPromise, null, '_loadingPromise must remain null after abort');
+
+    // In-flight browser loadPyodide abort
+    const origWindow = globalThis.window;
+    const origDocument = globalThis.document;
+    globalThis.window = {
+      loadPyodide: () => new Promise(() => {}) // never resolves
+    };
+    globalThis.document = {
+      querySelector: () => null,
+      createElement: () => ({ setAttribute() {} }),
+      head: { appendChild() {} }
+    };
+    try {
+      const ctrl = new AbortController();
+      const loadP = mgr.ensureLoaded(ctrl.signal);
+      await new Promise((r) => setTimeout(r, 15));
+      ctrl.abort('cancelled');
+      await assert.rejects(
+        () => loadP,
+        (err) => err && err.name === 'AbortError'
+      );
+      assert.equal(mgr._loadingPromise, null, '_loadingPromise must be cleared on abort');
+      assert.equal(mgr.isLoaded(), false, 'pyodide must not be marked loaded on abort');
+
+      const execCtrl = new AbortController();
+      execCtrl.abort();
+      const execRes = await mgr.execute({ source: 'print(1)', signal: execCtrl.signal });
+      assert.equal(execRes.ok, false);
+      assert.equal(execRes.exitCode, 130);
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.document = origDocument;
+    }
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

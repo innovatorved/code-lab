@@ -14,8 +14,8 @@
   - Zero new global toolchain requirement (`bun install --frozen-lockfile` continues to work natively in CI and locally).
   - Satisfies the Strangler Pattern & "don't delete features without a replacement": all existing consumers (`import CodeLab from '@innovatorved/code-lab'`, `<code-lab>`, CDN script tags) and all 43 existing test suites continue passing without regression, while contributors and embedders gain clean, small, strictly typed `@code-lab/*` modular packages.
 - **Alternatives Rejected**:
-  - *Switching to `pnpm` + `turborepo`*: `pnpm` is not installed in the dev environment, would invalidate `bun.lock` and CI's `oven-sh/setup-bun` workflow, and adds unnecessary binary overhead when Bun natively supports workspaces.
-  - *Breaking root `@innovatorved/code-lab` exports*: Would break existing users, CDN links, and `tests/test-all-builds.js` / `tests/test-esm-exports.js` / `tests/test-version-sync.js`.
+  - _Switching to `pnpm` + `turborepo`_: `pnpm` is not installed in the dev environment, would invalidate `bun.lock` and CI's `oven-sh/setup-bun` workflow, and adds unnecessary binary overhead when Bun natively supports workspaces.
+  - _Breaking root `@innovatorved/code-lab` exports_: Would break existing users, CDN links, and `tests/test-all-builds.js` / `tests/test-esm-exports.js` / `tests/test-version-sync.js`.
 
 ---
 
@@ -29,7 +29,7 @@
   4. **Layer 3 — `workbench` (`@code-lab/ui`, root `@innovatorved/code-lab`, `apps/web`)**: Visual workbench components (Settings UI, Command Palette, Quick Open, Theme Manager, Activity/Drawer panels, Dev Observability Inspector) and host web shell. May import **Layer 0–2**.
 - **Why**: Using TypeScript's own compiler AST (already in `devDependencies`) gives zero-CVE, sub-100ms verification of: (a) layer ordering, (b) package public-API boundary (`@code-lab/pkg` imports only via `index.ts`, never deep internal paths), (c) zero circular imports (Tarjan SCC detection), and (d) zero DOM globals inside `core`.
 - **Alternatives Rejected**:
-  - *`dependency-cruiser` npm package*: Pulls ~60 transitive packages into `node_modules` (expanding attack surface for `bun audit`) to do an AST graph traversal we can write cleanly in ~180 lines using the `typescript` compiler API with unit tests covering violation cases.
+  - _`dependency-cruiser` npm package_: Pulls ~60 transitive packages into `node_modules` (expanding attack surface for `bun audit`) to do an AST graph traversal we can write cleanly in ~180 lines using the `typescript` compiler API with unit tests covering violation cases.
 
 ---
 
@@ -39,8 +39,8 @@
 - **Decision**: Adopt a JupyterLab/Lumino + VS Code hybrid: `createServiceId<T>(id)` tokens registered in a hierarchical `ServiceContainer` (`registerSingleton`, `registerInstance`, `get`, `tryGet`, `createChild`, `dispose`) with deterministic cycle detection, paired with `IDisposable` / `DisposableStore` and private `Emitter<T>` / public `Event<T>`.
 - **Why**: Works in 100% strict standard TypeScript (`strict: true`, `noImplicitAny: true`) across `esbuild`, `tsc`, Bun, and Node 20–24 without `experimentalDecorators`, `emitDecoratorMetadata`, or `reflect-metadata`. Mocking any service in a unit test is a 1-line `container.registerInstance(IFileSystemService, mockFs)`.
 - **Alternatives Rejected**:
-  - *InversifyJS / `reflect-metadata`*: Adds runtime bundle weight, requires legacy TS compiler flags (`emitDecoratorMetadata`), and complicates tree-shaking.
-  - *Module-level singletons*: Causes cross-instance state pollution when multiple `<code-lab>` elements are mounted on a single page (audit finding `P1-4`).
+  - _InversifyJS / `reflect-metadata`_: Adds runtime bundle weight, requires legacy TS compiler flags (`emitDecoratorMetadata`), and complicates tree-shaking.
+  - _Module-level singletons_: Causes cross-instance state pollution when multiple `<code-lab>` elements are mounted on a single page (audit finding `P1-4`).
 
 ---
 
@@ -58,7 +58,7 @@
   3. **Validation & Resilience**: Validate every setting value against its registered JSON Schema descriptor (built-in lightweight validator in `@code-lab/settings` so core bundles stay small without requiring `ajv`). Invalid properties emit structured `DiagnosticItem`s into `DiagnosticsStore` (appearing immediately in the **Problems** panel and Monaco JSON squiggles) while automatically falling back that specific key to the next valid lower layer (`user` or `default`)!
 - **Why**: Matches VS Code's exact mental model, keeps `.codelab/*.json` human-friendly with JSONC comments, never crashes or bricks the editor on a typo in `settings.json`, and keeps the runtime zero-bloat.
 - **Alternatives Rejected**:
-  - *Bundling `ajv`*: `ajv` uses `new Function` codegen (blocked under strict host CSPs) and adds ~120 KB; a clean recursive JSON Schema Draft-07 subset validator in `@code-lab/settings` is <4 KB, CSP-safe, and 100% strict TypeScript.
+  - _Bundling `ajv`_: `ajv` uses `new Function` codegen (blocked under strict host CSPs) and adds ~120 KB; a clean recursive JSON Schema Draft-07 subset validator in `@code-lab/settings` is <4 KB, CSP-safe, and 100% strict TypeScript.
 
 ---
 
@@ -72,7 +72,7 @@
   4. **Milestone 4**: Expand unit, integration, and real-browser Playwright E2E coverage, enforce bundle-size budgets + `bun audit` + boundary checks in CI, and complete all open-source documentation.
 - **Why**: Guarantees a green build after every commit, zero lost capabilities, full backward compatibility for `@innovatorved/code-lab` consumers, and genuinely clean, small, strictly typed `@code-lab/*` modular packages.
 - **Alternatives Rejected**:
-  - *Big-bang rewrite discarding existing runtime/shell*: Would risk breaking dozens of POSIX coreutils, Node/Bun built-ins, WASI, or Guided Lab contracts tested by the 43 suites.
+  - _Big-bang rewrite discarding existing runtime/shell_: Would risk breaking dozens of POSIX coreutils, Node/Bun built-ins, WASI, or Guided Lab contracts tested by the 43 suites.
 
 ---
 
@@ -84,7 +84,7 @@
   - Enforce `Content-Security-Policy` + `X-Content-Type-Options: nosniff` on **every** response proxied by `preview-sw.js` (regardless of `Content-Type` or binary `ArrayBuffer`/`Uint8Array` body), scope SW client routing by workbench `instanceId`, close `MessageChannel` ports deterministically, and keep embedded previews strictly in `sandbox="allow-scripts allow-forms allow-modals"` (**never** `allow-same-origin`).
 - **Why**: Preserves universal embeddability while closing the SVG/XHTML/binary CSP bypass (`P0-5`) and multi-tab SW cross-talk (`P1-4`).
 - **Alternatives Rejected**:
-  - *Requiring `SharedArrayBuffer` / `COOP`+`COEP`*: Breaks embeddability on static hosts and third-party sites.
+  - _Requiring `SharedArrayBuffer` / `COOP`+`COEP`_: Breaks embeddability on static hosts and third-party sites.
 
 ---
 
@@ -98,8 +98,8 @@
 - **Why**:
   - Stays well under the `35 KB` gzipped budget (~12–16 KB gzipped JS + CSS), boots synchronously in `< 2 ms` even with 5+ instances on one lesson page, requires zero WASM of its own, and preserves native mobile selection, clipboard, undo/redo, and screen-reader semantics.
 - **Alternatives Rejected**:
-  - *Bundling CodeMirror 6 or Monaco inside `./sql`*: Violates the explicit zero-CodeMirror constraint and exceeds the `< 35 KB` gzipped mobile budget.
-  - *Bundling `sql.js` or `PGlite` inside `./sql`*: Would duplicate megabytes of WASM already managed in `sql-in-depth`'s Web Worker engine.
+  - _Bundling CodeMirror 6 or Monaco inside `./sql`_: Violates the explicit zero-CodeMirror constraint and exceeds the `< 35 KB` gzipped mobile budget.
+  - _Bundling `sql.js` or `PGlite` inside `./sql`_: Would duplicate megabytes of WASM already managed in `sql-in-depth`'s Web Worker engine.
 
 ---
 
@@ -117,8 +117,8 @@
   3. `distroUrl` is always host-provided; `fetch-unkernel.js` downloads the pinned `alpine.erofs`.
   4. All unkernel calls go through `linux.ts` only, so an API change touches one file. Browsers without JSPI keep the simulated shell.
 - **Alternatives Rejected**:
-  - *Bundling unkernel into `code-lab.js`*: +1.7 MB JS and a GPL kernel inside an MIT core bundle.
-  - *v86 / container2wasm*: slower x86 emulation; WebVM/CheerpX: license forbids self-hosting.
+  - _Bundling unkernel into `code-lab.js`_: +1.7 MB JS and a GPL kernel inside an MIT core bundle.
+  - _v86 / container2wasm_: slower x86 emulation; WebVM/CheerpX: license forbids self-hosting.
 - **Implementation notes (v0.8.0)**:
   - `extensions/linux` validates options with the Zod-free `src/linux-options.ts` (mirrored by `LinuxExtensionOptionsSchema` in `schemas.ts`) so the bundle stays ~5 KB gzipped instead of ~35 KB.
   - Workspace files reach the guest through `vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', path], { input })`: the path is a positional argument (never interpolated), validated against `..`/absolute/backslash/NUL, and only changed files are re-sent. This avoids host-mount caching delays and runs before every `check` and Run.

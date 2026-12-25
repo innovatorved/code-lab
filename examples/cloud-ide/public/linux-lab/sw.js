@@ -9,11 +9,17 @@ let imagePromise = null;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(names.filter((n) => n.startsWith('codelab-linux-image-') && n !== CACHE_NAME).map((n) => caches.delete(n)));
-    await self.clients.claim();
-  })());
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((n) => n.startsWith('codelab-linux-image-') && n !== CACHE_NAME)
+          .map((n) => caches.delete(n))
+      );
+      await self.clients.claim();
+    })()
+  );
 });
 
 self.addEventListener('fetch', (event) => {
@@ -58,7 +64,8 @@ function parseRange(header, size) {
     start = Number(match[1]);
     end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1);
   }
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) return null;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size)
+    return null;
   return { start, end };
 }
 
@@ -70,7 +77,10 @@ async function serve(request) {
     return new Response(String(err && err.message), { status: 502 });
   }
   const size = img.bytes.byteLength;
-  const headers = new Headers({ 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes' });
+  const headers = new Headers({
+    'Content-Type': 'application/octet-stream',
+    'Accept-Ranges': 'bytes'
+  });
   if (img.etag) headers.set('ETag', img.etag);
   const rangeHeader = request.headers.get('Range');
   if (!rangeHeader) {
