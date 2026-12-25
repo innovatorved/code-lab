@@ -5478,6 +5478,20 @@ function __initVirtualRuntime(rootScope) {
 
   const _npmPackageCache = new Map();
   const _npmMetadataCache = new Map();
+  const NPM_PRELOAD_CONCURRENCY = 8;
+
+  async function runBoundedPool(items, concurrency, workerFn) {
+    if (!items || items.length === 0) return;
+    const limit = Math.max(1, Math.min(concurrency, items.length));
+    let nextIndex = 0;
+    const workers = Array.from({ length: limit }, async () => {
+      while (nextIndex < items.length) {
+        const idx = nextIndex++;
+        await workerFn(items[idx], idx);
+      }
+    });
+    await Promise.all(workers);
+  }
 
   async function preloadNpmPackages(files = {}, secondArg = null, thirdArg = null) {
     // The 2nd/3rd arguments are overloaded for backwards compatibility:
@@ -5545,7 +5559,7 @@ function __initVirtualRuntime(rootScope) {
         }
         if (pending.length === 0) break;
         pass++;
-        await Promise.all(pending.map(async (pkg) => {
+        await runBoundedPool(pending, NPM_PRELOAD_CONCURRENCY, async (pkg) => {
           let deps = [];
           try {
             const res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
@@ -5557,7 +5571,7 @@ function __initVirtualRuntime(rootScope) {
             _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg, err });
           }
           _npmMetadataCache.set(pkg, deps);
-        }));
+        });
         for (const pkg of pending) {
           for (const dep of (_npmMetadataCache.get(pkg) || [])) addSpec(dep);
         }
@@ -5565,6 +5579,7 @@ function __initVirtualRuntime(rootScope) {
     }
 
     const loaded = {};
+    const toFetch = [];
     for (const pkg of specs) {
       const nmKey = `node_modules/${pkg}/index.js`;
       if (files[nmKey] || files[`/workspace/${nmKey}`]) continue;
@@ -5572,6 +5587,10 @@ function __initVirtualRuntime(rootScope) {
         loaded[pkg] = existingCache.get(pkg);
         continue;
       }
+      toFetch.push(pkg);
+    }
+
+    await runBoundedPool(toFetch, NPM_PRELOAD_CONCURRENCY, async (pkg) => {
       if (typeof onProgress === 'function') {
         try { onProgress(pkg); } catch (err) { _runtimeLogger.debug('preloadNpmPackages onProgress callback failed', err); }
       }
@@ -5587,7 +5606,7 @@ function __initVirtualRuntime(rootScope) {
           _runtimeLogger.debug('preloadNpmPackages package fetch failed', { pkg, err });
         }
       }
-    }
+    });
     return loaded;
   }
 

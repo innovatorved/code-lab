@@ -3286,61 +3286,56 @@
     }
   }
 
-  async function installPackage(pkgSpec, ctx, onLine, opts) {
-    const options = (onLine && typeof onLine === 'object') ? onLine : (opts || {});
-    const lineCb = (typeof onLine === 'function') ? onLine : (typeof options.onLine === 'function' ? options.onLine : null);
-    const isDev = Boolean(options.dev);
-    const { name: pkgName, range } = parsePackageSpec(pkgSpec);
-    if (!pkgName) return { name: null, ok: false, installed: [], warning: null };
+  const PACKAGE_INSTALL_CONCURRENCY = 8;
 
+  async function drainDynamicQueue(queue, concurrency, processItem) {
+    const limit = Math.max(1, concurrency);
+    let active = 0;
+    let settled = false;
+
+    return new Promise((resolve, reject) => {
+      function pump() {
+        if (settled) return;
+        if (queue.length === 0 && active === 0) {
+          settled = true;
+          resolve();
+          return;
+        }
+        while (active < limit && queue.length > 0) {
+          const item = queue.shift();
+          active++;
+          Promise.resolve()
+            .then(() => processItem(item))
+            .then(
+              () => {
+                active--;
+                pump();
+              },
+              (err) => {
+                active--;
+                if (!settled) {
+                  settled = true;
+                  reject(err);
+                }
+              }
+            );
+        }
+      }
+
+      pump();
+    });
+  }
+
+  function writeInstallManifests(ctx, directSpecs, installed, isDev) {
     const { path: pkgPath, data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
     const depField = isDev ? 'devDependencies' : 'dependencies';
     if (!pkgData[depField]) pkgData[depField] = {};
 
-    const fetchImpl = packageCtxFetch(ctx);
-    const seen = (ctx.shell && ctx.shell._cdnSeen)
-      ? ctx.shell._cdnSeen
-      : (ctx.shell ? (ctx.shell._cdnSeen = new Set()) : new Set());
-
-    const queue = [{ name: pkgName, range, direct: true }];
-    const requested = new Set([pkgName]);
-    const installed = [];
-    let warning = null;
-    let directVersion = null;
-
-    while (queue.length > 0) {
-      const item = queue.shift();
-      const info = fetchImpl
-        ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen)
-        : { ok: false, reason: `${item.name}: no fetch implementation available` };
-
-      if (!info.ok) {
-        // Final fallback: an empty stub so offline demos still resolve the module.
-        writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, {
-          version: '0.0.0', entry: 'index.js', files: [{ rel: 'index.js', content: 'module.exports = {};\n' }]
-        });
-        if (!warning) warning = info.reason;
-        installed.push({ name: item.name, version: '0.0.0' });
-        if (typeof lineCb === 'function') lineCb({ name: item.name, version: '0.0.0', offline: true });
-        continue;
-      }
-
-      writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, info);
-      installed.push({ name: item.name, version: info.version || '1.0.0' });
-      if (typeof lineCb === 'function') lineCb({ name: item.name, version: info.version || '1.0.0', deduped: Boolean(info.deduped) });
-      if (item.direct) directVersion = info.version || null;
-
-      for (const dep of (info.deps || [])) {
-        const depName = (dep && typeof dep === 'object') ? dep.name : parsePackageSpec(dep).name;
-        const depRange = (dep && typeof dep === 'object') ? dep.range : parsePackageSpec(dep).range;
-        if (depName && !requested.has(depName)) {
-          requested.add(depName);
-          queue.push({ name: depName, range: depRange || null, direct: false });
-        }
-      }
+    for (const spec of directSpecs) {
+      if (!spec || !spec.name) continue;
+      pkgData[depField][spec.name] = spec.range
+        || (spec.version ? `^${spec.version}` : (pkgData[depField][spec.name] || 'latest'));
     }
-
-    pkgData[depField][pkgName] = range || (directVersion ? `^${directVersion}` : (pkgData[depField][pkgName] || 'latest'));
     writePackageJson(ctx.vfs, pkgPath, pkgData, ctx.emitMutation);
 
     // Also maintain package-lock.json in the same directory for deterministic lockfile verification
@@ -3368,8 +3363,100 @@
     } catch (err) {
       _shellLogger.debug('Could not write package-lock.json during installPackage.', err);
     }
+  }
 
-    return { name: pkgName, ok: true, version: directVersion, installed, warning };
+  async function installPackageBatch(pkgSpecs, ctx, opts) {
+    const options = opts || {};
+    const lineCb = typeof options.onLine === 'function' ? options.onLine : null;
+    const isDev = Boolean(options.dev);
+    const deferManifestWrite = Boolean(options.deferManifestWrite);
+
+    const fetchImpl = packageCtxFetch(ctx);
+    const seen = (ctx.shell && ctx.shell._cdnSeen)
+      ? ctx.shell._cdnSeen
+      : (ctx.shell ? (ctx.shell._cdnSeen = new Set()) : new Set());
+
+    const queue = [];
+    const requested = new Set();
+    const directMap = new Map();
+
+    for (const rawSpec of (pkgSpecs || [])) {
+      const { name: pkgName, range } = parsePackageSpec(rawSpec);
+      if (!pkgName) continue;
+      if (!directMap.has(pkgName)) {
+        directMap.set(pkgName, { name: pkgName, range, version: null });
+      }
+      if (!requested.has(pkgName)) {
+        requested.add(pkgName);
+        queue.push({ name: pkgName, range, direct: true });
+      }
+    }
+
+    const installed = [];
+    let warning = null;
+
+    await drainDynamicQueue(queue, PACKAGE_INSTALL_CONCURRENCY, async (item) => {
+      const info = fetchImpl
+        ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen)
+        : { ok: false, reason: `${item.name}: no fetch implementation available` };
+
+      if (!info.ok) {
+        // Final fallback: an empty stub so offline demos still resolve the module.
+        writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, {
+          version: '0.0.0', entry: 'index.js', files: [{ rel: 'index.js', content: 'module.exports = {};\n' }]
+        });
+        if (!warning) warning = info.reason;
+        installed.push({ name: item.name, version: '0.0.0' });
+        if (lineCb) lineCb({ name: item.name, version: '0.0.0', offline: true });
+        return;
+      }
+
+      writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, info);
+      const resolvedVersion = info.version || '1.0.0';
+      installed.push({ name: item.name, version: resolvedVersion });
+      if (lineCb) lineCb({ name: item.name, version: resolvedVersion, deduped: Boolean(info.deduped) });
+      if (directMap.has(item.name)) {
+        directMap.get(item.name).version = info.version || null;
+      }
+
+      for (const dep of (info.deps || [])) {
+        const depName = (dep && typeof dep === 'object') ? dep.name : parsePackageSpec(dep).name;
+        const depRange = (dep && typeof dep === 'object') ? dep.range : parsePackageSpec(dep).range;
+        if (depName && !requested.has(depName)) {
+          requested.add(depName);
+          queue.push({ name: depName, range: depRange || null, direct: false });
+        }
+      }
+    });
+
+    const directSpecs = Array.from(directMap.values());
+    if (!deferManifestWrite && directSpecs.length > 0) {
+      writeInstallManifests(ctx, directSpecs, installed, isDev);
+    }
+
+    return { directSpecs, installed, warning };
+  }
+
+  async function installPackage(pkgSpec, ctx, onLine, opts) {
+    const options = (onLine && typeof onLine === 'object') ? onLine : (opts || {});
+    const lineCb = (typeof onLine === 'function') ? onLine : (typeof options.onLine === 'function' ? options.onLine : null);
+    const isDev = Boolean(options.dev);
+    const { name: pkgName } = parsePackageSpec(pkgSpec);
+    if (!pkgName) return { name: null, ok: false, installed: [], warning: null };
+
+    const batch = await installPackageBatch([pkgSpec], ctx, {
+      onLine: lineCb,
+      dev: isDev,
+      deferManifestWrite: Boolean(options.deferManifestWrite)
+    });
+    const direct = batch.directSpecs[0];
+    return {
+      name: pkgName,
+      ok: true,
+      version: direct ? direct.version : null,
+      installed: batch.installed,
+      warning: batch.warning
+    };
   }
 
   // Build a live install log: each line is streamed to the terminal as it
@@ -3410,12 +3497,16 @@
     const emit = createInstallEmitter(ctx, out);
     const started = Date.now();
     emit(`${header}\n\nResolving dependencies...\n`);
-    const results = [];
-    for (const p of pkgs) {
-      results.push(await installPackage(p, ctx, { onLine: (info) => emit(formatInstallLine(info)), dev: Boolean(options.dev) }));
+    const batch = await installPackageBatch(pkgs, ctx, {
+      onLine: (info) => emit(formatInstallLine(info)),
+      dev: Boolean(options.dev),
+      deferManifestWrite: true
+    });
+    if (batch.directSpecs.length > 0) {
+      writeInstallManifests(ctx, batch.directSpecs, batch.installed, Boolean(options.dev));
     }
-    const warning = results.map(r => r && r.warning).filter(Boolean)[0];
-    const count = countInstalledPackages(results);
+    const warning = batch.warning;
+    const count = countInstalledPackages([{ installed: batch.installed }]);
     const ms = Date.now() - started;
     if (manager === 'npm') {
       emit(`\nadded ${count} package(s) in ${ms}ms\n`);
