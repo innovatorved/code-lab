@@ -101,7 +101,10 @@ async function runAll() {
     for (let i = 0; i < 500; i++) {
       await shell.execute(`echo "overwrite ${i}" > /workspace/rapid.txt`);
     }
-    assert.strictEqual(shell.vfs.readFileSync('/workspace/rapid.txt', 'utf8').trim(), 'overwrite 499');
+    assert.strictEqual(
+      shell.vfs.readFileSync('/workspace/rapid.txt', 'utf8').trim(),
+      'overwrite 499'
+    );
 
     for (let i = 0; i < 500; i++) {
       await shell.execute(`echo "line ${i}" >> /workspace/rapid_append.txt`);
@@ -110,20 +113,27 @@ async function runAll() {
     assert.strictEqual(lines.length, 500);
   });
 
-  await testCase('2.2 Redirection > to non-existent directory must not crash with unhandled rejection', async () => {
-    const vfs = runtime.createVirtualFs();
-    const shell = shellModule.createPosixShell({ vfs });
-    let threw = false;
-    let res;
-    try {
-      res = await shell.execute('echo "fail" > /workspace/no_such_dir/out.txt');
-    } catch (err) {
-      threw = true;
+  await testCase(
+    '2.2 Redirection > to non-existent directory must not crash with unhandled rejection',
+    async () => {
+      const vfs = runtime.createVirtualFs();
+      const shell = shellModule.createPosixShell({ vfs });
+      let threw = false;
+      let res;
+      try {
+        res = await shell.execute('echo "fail" > /workspace/no_such_dir/out.txt');
+      } catch (err) {
+        threw = true;
+      }
+      assert.strictEqual(
+        threw,
+        false,
+        'Redirection to invalid directory must not reject promise / crash process'
+      );
+      assert.notStrictEqual(res.code, 0, 'Exit code must be non-zero');
+      assert.ok(res.stderr.length > 0, 'Stderr must contain error message');
     }
-    assert.strictEqual(threw, false, 'Redirection to invalid directory must not reject promise / crash process');
-    assert.notStrictEqual(res.code, 0, 'Exit code must be non-zero');
-    assert.ok(res.stderr.length > 0, 'Stderr must contain error message');
-  });
+  );
 
   await testCase('2.3 Canonical 2>&1 redirection (cmd > file 2>&1)', async () => {
     const shell = shellModule.createPosixShell();
@@ -141,7 +151,11 @@ async function runAll() {
     await shell.execute('echo "final destination" > /workspace/f1.txt > /workspace/f2.txt');
     const f1 = shell.vfs.readFileSync('/workspace/f1.txt', 'utf8');
     const f2 = shell.vfs.readFileSync('/workspace/f2.txt', 'utf8');
-    assert.strictEqual(f2.trim(), 'final destination', 'Final redirect target must receive the output');
+    assert.strictEqual(
+      f2.trim(),
+      'final destination',
+      'Final redirect target must receive the output'
+    );
   });
 
   // -------------------------------------------------------------------------
@@ -173,7 +187,10 @@ async function runAll() {
     const memEnd = process.memoryUsage().heapUsed;
     const deltaMB = (memEnd - memStart) / 1024 / 1024;
     // Allow up to 15MB delta for V8 heap growth
-    assert.ok(deltaMB < 20, `Heap grew by ${deltaMB.toFixed(2)}MB; possible memory leak in command execution`);
+    assert.ok(
+      deltaMB < 20,
+      `Heap grew by ${deltaMB.toFixed(2)}MB; possible memory leak in command execution`
+    );
   });
 
   // -------------------------------------------------------------------------
@@ -229,7 +246,7 @@ async function runAll() {
     }
     assert.strictEqual(pids.length, 20);
     // Wait for jobs to settle
-    await new Promise(r => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100));
   });
 
   await testCase('5.2 kill <pid> terminates background job and does not resuscitate', async () => {
@@ -240,11 +257,11 @@ async function runAll() {
     const killRes = await shell.execute(`kill ${pid}`);
     assert.strictEqual(killRes.code, 0);
 
-    const job = Array.from(shell.jobs.values()).find(j => j.pid === pid);
+    const job = Array.from(shell.jobs.values()).find((j) => j.pid === pid);
     assert.strictEqual(job.status, 'Terminated');
 
     // Wait until sleep would have finished
-    await new Promise(r => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 1200));
     assert.strictEqual(
       job.status,
       'Terminated',
@@ -265,7 +282,9 @@ async function runAll() {
 
   await testCase('6.1 Deeply nested command substitutions (10 levels)', async () => {
     const shell = shellModule.createPosixShell();
-    const res = await shell.execute('echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo "level 10")))))))))');
+    const res = await shell.execute(
+      'echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo "level 10")))))))))'
+    );
     assert.strictEqual(res.code, 0);
     assert.strictEqual(res.stdout.trim(), 'level 10');
   });
@@ -274,21 +293,108 @@ async function runAll() {
     const shell = shellModule.createPosixShell();
     await shell.execute('echo $(export LEAKED_VAR=123 && cd /tmp)');
     assert.strictEqual(shell.cwd, '/workspace', 'Subshell cd must not change parent cwd');
-    assert.strictEqual(shell.env.LEAKED_VAR, undefined, 'Subshell export must not leak to parent env');
+    assert.strictEqual(
+      shell.env.LEAKED_VAR,
+      undefined,
+      'Subshell export must not leak to parent env'
+    );
   });
 
   await testCase('6.3 Exit status variable $? propagation across sequence', async () => {
     const shell = shellModule.createPosixShell();
     await shell.execute('false');
     const res = await shell.execute('echo "status=$?"');
-    assert.ok(res.stdout.includes('status=1'), '$? must reflect exit code 1 of previous false command');
+    assert.ok(
+      res.stdout.includes('status=1'),
+      '$? must reflect exit code 1 of previous false command'
+    );
   });
 
-  await testCase('6.4 unset variable across logical chain (export V=1 && unset V && echo $V)', async () => {
-    const shell = shellModule.createPosixShell();
-    const res = await shell.execute('export TEST_VAR=abc && unset TEST_VAR && echo "val=$TEST_VAR"');
-    assert.strictEqual(res.stdout.trim(), 'val=', 'unset variable must be empty in subsequent chained command');
+  await testCase(
+    '6.4 unset variable across logical chain (export V=1 && unset V && echo $V)',
+    async () => {
+      const shell = shellModule.createPosixShell();
+      const res = await shell.execute(
+        'export TEST_VAR=abc && unset TEST_VAR && echo "val=$TEST_VAR"'
+      );
+      assert.strictEqual(
+        res.stdout.trim(),
+        'val=',
+        'unset variable must be empty in subsequent chained command'
+      );
+    }
+  );
+
+  await testCase('6.5 Child shells must not re-seed initial files into VFS', async () => {
+    const files = {};
+    for (let i = 0; i < 100; i++) {
+      files[`dir${i % 5}/file_${i}.txt`] = `seed-${i}\n`;
+    }
+    const shell = shellModule.createPosixShell({ files });
+    let writeCount = 0;
+    const origWriteFileSync = shell.vfs.writeFileSync.bind(shell.vfs);
+    shell.vfs.writeFileSync = (...args) => {
+      writeCount++;
+      return origWriteFileSync(...args);
+    };
+
+    const checks = [
+      ['echo hello | cat | cat', 'hello'],
+      ['(echo hi)', 'hi'],
+      ['echo $(echo hi)', 'hi'],
+      ['(echo $(echo hi | cat))', 'hi']
+    ];
+    for (const [cmd, expected] of checks) {
+      writeCount = 0;
+      const res = await shell.execute(cmd);
+      assert.strictEqual(res.code, 0, `${cmd} failed: ${res.stderr}`);
+      assert.strictEqual(res.stdout.trim(), expected, `${cmd} unexpected stdout`);
+      assert.strictEqual(
+        writeCount,
+        0,
+        `${cmd} triggered ${writeCount} redundant VFS writeFileSync call(s)`
+      );
+    }
   });
+
+  await testCase(
+    '6.6 Pipelines and subshells must not overwrite modified seeded files',
+    async () => {
+      const shell = shellModule.createPosixShell({
+        files: {
+          'note.txt': 'initial',
+          'nested/data.txt': 'v1'
+        }
+      });
+      const mod1 = await shell.execute('echo modified > note.txt');
+      assert.strictEqual(mod1.code, 0);
+      const mod2 = await shell.execute('echo v2 > nested/data.txt');
+      assert.strictEqual(mod2.code, 0);
+
+      const pipeRes = await shell.execute('echo hello | cat | cat');
+      assert.strictEqual(pipeRes.code, 0);
+      assert.strictEqual(pipeRes.stdout.trim(), 'hello');
+
+      const subRes = await shell.execute('(echo hi)');
+      assert.strictEqual(subRes.code, 0);
+      assert.strictEqual(subRes.stdout.trim(), 'hi');
+
+      const substRes = await shell.execute('echo $(echo hi)');
+      assert.strictEqual(substRes.code, 0);
+      assert.strictEqual(substRes.stdout.trim(), 'hi');
+
+      assert.strictEqual(
+        shell.vfs.readFileSync('/workspace/note.txt', 'utf8').trim(),
+        'modified',
+        'Pipeline/subshell must not overwrite modified seeded file note.txt'
+      );
+      assert.strictEqual(
+        shell.vfs.readFileSync('/workspace/nested/data.txt', 'utf8').trim(),
+        'v2',
+        'Pipeline/subshell must not overwrite modified nested seeded file'
+      );
+    }
+  );
 
   // -------------------------------------------------------------------------
   // 7. COREUTILS EDGE CASES & ROBUSTNESS
@@ -312,18 +418,21 @@ async function runAll() {
     assert.strictEqual(resTail.stdout, '', 'tail -n 0 must produce 0 lines');
   });
 
-  await testCase('7.3 sed with invalid regex must return error code, not crash process', async () => {
-    const shell = shellModule.createPosixShell();
-    let threw = false;
-    let res;
-    try {
-      res = await shell.execute('echo "test" | sed "s/(/x/"');
-    } catch (e) {
-      threw = true;
+  await testCase(
+    '7.3 sed with invalid regex must return error code, not crash process',
+    async () => {
+      const shell = shellModule.createPosixShell();
+      let threw = false;
+      let res;
+      try {
+        res = await shell.execute('echo "test" | sed "s/(/x/"');
+      } catch (e) {
+        threw = true;
+      }
+      assert.strictEqual(threw, false, 'sed with invalid regex must not throw unhandled exception');
+      assert.notStrictEqual(res.code, 0, 'Exit code must be non-zero');
     }
-    assert.strictEqual(threw, false, 'sed with invalid regex must not throw unhandled exception');
-    assert.notStrictEqual(res.code, 0, 'Exit code must be non-zero');
-  });
+  );
 
   // -------------------------------------------------------------------------
   // SUMMARY
@@ -342,10 +451,11 @@ async function runAll() {
       console.log(`\n[Bug ${idx + 1}] ${b.name}`);
       console.log(`  Detail: ${b.error}`);
     });
+    process.exitCode = 1;
   }
 }
 
-runAll().catch(err => {
+runAll().catch((err) => {
   console.error('Fatal runner error:', err);
   process.exit(1);
 });

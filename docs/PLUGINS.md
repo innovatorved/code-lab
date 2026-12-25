@@ -6,7 +6,7 @@ Code-Lab features a VS Code-inspired declarative contribution & lazy activation 
 
 ## 1. Design Principles
 
-1. **Zero-Cost Declarative Contributions**: Settings, themes, commands, keybindings, drawer panels, and file-extension mappings in `contributes` are registered *immediately* without executing your plugin's `activate()` hook.
+1. **Zero-Cost Declarative Contributions**: Settings, themes, commands, keybindings, drawer panels, and file-extension mappings in `contributes` are registered _immediately_ without executing your plugin's `activate()` hook.
 2. **Lazy Event-Driven Activation**: Your `activate(ctx)` callback only runs when one of its `activationEvents` fires (e.g., `onLanguage:sql`, `onCommand:myPlugin.format`, `onStartupFinished`, or `*`).
 3. **Guaranteed Disposable Teardown**: Every registration returns an `IDisposable`, and `ctx.subscriptions` (`DisposableStore`) automatically cleans up listeners, commands, themes, and panels when the plugin is deactivated or the workbench is destroyed.
 
@@ -41,14 +41,15 @@ export interface CodeLabPluginManifest {
 ```
 
 ### Contribution Points
-| Point | Description |
-| --- | --- |
-| `contributes.settings` | Registers typed settings (`boolean`, `number`, `string`, enum) that automatically appear in the `<dialog>` Settings UI (`Cmd+,`) and validate `.codelab/settings.json`. |
-| `contributes.commands` | Adds commands to the Command Palette (`Cmd+K` / `Cmd+Shift+P`). Invoking a contributed command automatically activates the owning plugin first. |
-| `contributes.keybindings` | Binds keyboard chords (`Mod+Shift+L`) gated by `when` context expressions (`editorFocus && resourceLangId == 'sql'`). |
-| `contributes.themes` | Registers custom Dark, Light, or High-Contrast CSS-token themes selectable via `workbench.colorTheme`. |
-| `contributes.panels` | Adds custom tabs to the bottom drawer (`location: 'drawer'`) or sidebar (`location: 'sidebar'`). |
-| `contributes.languages` | Associates file extensions (`.prql`, `.graphql`) with language IDs and optional custom `runFile(path, source)` executors. |
+
+| Point                     | Description                                                                                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contributes.settings`    | Registers typed settings (`boolean`, `number`, `string`, enum) that automatically appear in the `<dialog>` Settings UI (`Cmd+,`) and validate `.codelab/settings.json`. |
+| `contributes.commands`    | Adds commands to the Command Palette (`Cmd+K` / `Cmd+Shift+P`). Invoking a contributed command automatically activates the owning plugin first.                         |
+| `contributes.keybindings` | Binds keyboard chords (`Mod+Shift+L`) gated by `when` context expressions (`editorFocus && resourceLangId == 'sql'`).                                                   |
+| `contributes.themes`      | Registers custom Dark, Light, or High-Contrast CSS-token themes selectable via `workbench.colorTheme`.                                                                  |
+| `contributes.panels`      | Adds custom tabs to the bottom drawer (`location: 'drawer'`) or sidebar (`location: 'sidebar'`).                                                                        |
+| `contributes.languages`   | Associates file extensions (`.prql`, `.graphql`) with language IDs and optional custom `runFile(path, source)` executors.                                               |
 
 ---
 
@@ -141,6 +142,7 @@ export const queryAdvisorPlugin = {
 ## 4. Registering Plugins
 
 ### Option A — Per Workbench Instance (`CodeLab.mount`)
+
 ```js
 const ide = CodeLab.mount('#ide', {
   lang: 'sql',
@@ -155,12 +157,15 @@ pluginHandle.dispose();
 ```
 
 ### Option B — Global SDK Registration (`CodeLab.use`)
+
 ```js
 CodeLab.use(queryAdvisorPlugin);
 ```
 
 ### Option C — Workspace Recommendations (`.codelab/extensions.json`)
+
 Include `.codelab/extensions.json` in your `files` map to auto-activate registered workspace plugins:
+
 ```jsonc
 {
   "recommendations": ["acme.query-advisor"],
@@ -203,19 +208,20 @@ CodeLab.mount('#lab', {
 });
 ```
 
-| Option | Default | Notes |
-| --- | --- | --- |
-| `distroUrl` | — (required) | `https:` URL or same-origin path to `alpine.erofs`. |
-| `sdkUrl` | jsDelivr `unkernel@0.3.0-261202-b033dc7/dist/web.mjs` | Self-host with `node tools/fetch-unkernel.js --out public/linux` and pass `/linux/sdk/web.mjs`. |
-| `memoryMiB` | `256` | 64–4096. |
-| `persist` | `'none'` | `'opfs'` keeps the guest disk across reloads (reset then reboots instead of restoring a snapshot). |
-| `workspaceDir` | `/workspace` | Where editor files are written, owned by the default user (uid 1000, passwordless `sudo`). |
-| `lessonMounts` | — | `{ '/abs/dir': { 'file': 'contents', sub: { … } } }`, written as root after boot. |
-| `defaultTimeoutMs` | `15000` | Default for `setup` / `check` when a step has no `timeoutMs`. |
-| `autoBoot` / `activate` | `true` / `true` | Boot on install / switch the workbench to `sh`. |
-| `onStatus` | — | `({ status, problems?, error? })` for `idle → booting → ready`, `unsupported`, `error`, `disposed`. |
+| Option                  | Default                                               | Notes                                                                                               |
+| ----------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `distroUrl`             | — (required)                                          | `https:` URL or same-origin path to `alpine.erofs`.                                                 |
+| `sdkUrl`                | jsDelivr `unkernel@0.3.0-261202-b033dc7/dist/web.mjs` | Self-host with `node tools/fetch-unkernel.js --out public/linux` and pass `/linux/sdk/web.mjs`.     |
+| `memoryMiB`             | `256`                                                 | 64–4096.                                                                                            |
+| `persist`               | `'none'`                                              | `'opfs'` keeps the guest disk across reloads (reset then reboots instead of restoring a snapshot).  |
+| `workspaceDir`          | `/workspace`                                          | Where editor files are written, owned by the default user (uid 1000, passwordless `sudo`).          |
+| `lessonMounts`          | —                                                     | `{ '/abs/dir': { 'file': 'contents', sub: { … } } }`, written as root after boot.                   |
+| `defaultTimeoutMs`      | `15000`                                               | Default for `setup` / `check` when a step has no `timeoutMs`.                                       |
+| `autoBoot` / `activate` | `true` / `true`                                       | Boot on install / switch the workbench to `sh`.                                                     |
+| `onStatus`              | —                                                     | `({ status, problems?, error? })` for `idle → booting → ready`, `unsupported`, `error`, `disposed`. |
 
 Step authoring rules:
+
 - `setup` and `check` run as **root** with `sh -c`, so they can inspect anything the learner did. `check` must exit `0` to pass; whatever it prints is shown in the Test Suite tab, so print a helpful hint before `exit 1`.
 - Keep `check` idempotent and fast; it runs on every Verify after the editor files are synced.
 - The stock image is Alpine with BusyBox (`ash`, BusyBox `vi`, coreutils applets). There is no `bash` and no network (`network: false` is enforced).

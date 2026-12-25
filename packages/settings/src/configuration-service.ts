@@ -83,7 +83,8 @@ export interface IConfigurationService extends IDisposable {
   applyUrlParam(encoded: string): readonly SettingDiagnostic[];
 }
 
-export const IConfigurationServiceId = createServiceId<IConfigurationService>('code-lab.configuration');
+export const IConfigurationServiceId =
+  createServiceId<IConfigurationService>('code-lab.configuration');
 
 function findKeyLine(raw: string, key: string): number {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -99,7 +100,9 @@ export class ConfigurationService implements IConfigurationService {
   private readonly overrideValues = new Map<string, unknown>();
   private diagnostics: SettingDiagnostic[] = [];
   private readonly changeEmitter = new Emitter<ConfigurationChangeEvent>({ name: 'config.change' });
-  private readonly diagEmitter = new Emitter<readonly SettingDiagnostic[]>({ name: 'config.diagnostics' });
+  private readonly diagEmitter = new Emitter<readonly SettingDiagnostic[]>({
+    name: 'config.diagnostics'
+  });
 
   public constructor(includeBuiltins = true) {
     if (includeBuiltins) {
@@ -321,7 +324,12 @@ export class ConfigurationService implements IConfigurationService {
       });
     }
 
-    if (parsed.value === undefined || typeof parsed.value !== 'object' || parsed.value === null || Array.isArray(parsed.value)) {
+    if (
+      parsed.value === undefined ||
+      typeof parsed.value !== 'object' ||
+      parsed.value === null ||
+      Array.isArray(parsed.value)
+    ) {
       if (parsed.errors.length === 0) {
         nextDiags.push({
           file: filePath,
@@ -401,7 +409,10 @@ export class ConfigurationService implements IConfigurationService {
   }
 
   public importProfile(rawJsonc: string): readonly SettingDiagnostic[] {
-    const parsed = parseJsonc<{ user?: Record<string, unknown>; workspace?: Record<string, unknown> }>(rawJsonc);
+    const parsed = parseJsonc<{
+      user?: Record<string, unknown>;
+      workspace?: Record<string, unknown>;
+    }>(rawJsonc);
     if (!parsed.value || typeof parsed.value !== 'object') {
       return [
         {
@@ -415,9 +426,11 @@ export class ConfigurationService implements IConfigurationService {
     }
     const diags: SettingDiagnostic[] = [];
     const affected = new Set<string>();
-    const userIn = parsed.value.user ?? (
-      !('workspace' in parsed.value) ? (parsed.value as unknown as Record<string, unknown>) : undefined
-    );
+    const userIn =
+      parsed.value.user ??
+      (!('workspace' in parsed.value)
+        ? (parsed.value as unknown as Record<string, unknown>)
+        : undefined);
     if (userIn && typeof userIn === 'object') {
       for (const [k, v] of Object.entries(userIn)) {
         const err = this.validateKeyValue(k, v);
@@ -468,17 +481,36 @@ export class ConfigurationService implements IConfigurationService {
     if (!encoded) return [];
     let json = '';
     try {
-      json = typeof atob === 'function' ? decodeURIComponent(atob(encoded)) : decodeURIComponent(encoded);
+      json =
+        typeof atob === 'function'
+          ? decodeURIComponent(atob(encoded))
+          : decodeURIComponent(encoded);
     } catch {
       try {
         json = decodeURIComponent(encoded);
       } catch {
-        return [{ file: 'url', message: 'Invalid encoded URL settings', line: 1, column: 1, severity: 'warning' }];
+        return [
+          {
+            file: 'url',
+            message: 'Invalid encoded URL settings',
+            line: 1,
+            column: 1,
+            severity: 'warning'
+          }
+        ];
       }
     }
     const parsed = parseJsonc<Record<string, unknown>>(json);
     if (!parsed.value || typeof parsed.value !== 'object' || Array.isArray(parsed.value)) {
-      return [{ file: 'url', message: 'URL settings must decode to an object', line: 1, column: 1, severity: 'warning' }];
+      return [
+        {
+          file: 'url',
+          message: 'URL settings must decode to an object',
+          line: 1,
+          column: 1,
+          severity: 'warning'
+        }
+      ];
     }
     this.setOverrides(parsed.value);
     return [];
@@ -554,7 +586,10 @@ export function parseTasksConfig(
           label: rec.label,
           command: rec.command,
           group:
-            rec.group === 'run' || rec.group === 'build' || rec.group === 'test' || rec.group === 'dev'
+            rec.group === 'run' ||
+            rec.group === 'build' ||
+            rec.group === 'test' ||
+            rec.group === 'dev'
               ? rec.group
               : undefined,
           runOn: rec.runOn === 'folderOpen' ? 'folderOpen' : 'manual',

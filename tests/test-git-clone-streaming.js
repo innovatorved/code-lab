@@ -70,9 +70,14 @@ const createVirtualFs = runtimeModule.createVirtualFs || runtimeModule.default.c
   );
 
   // Programmatic stdout must remain intact (canonical git lines).
-  assert.ok(res.stdout.includes("Cloning into 'demo-repo'"), 'returned stdout keeps canonical output');
+  assert.ok(
+    res.stdout.includes("Cloning into 'demo-repo'"),
+    'returned stdout keeps canonical output'
+  );
 
-  console.log(`✅ git clone streamed ${chunks.length} incremental chunks; all arrived before completion`);
+  console.log(
+    `✅ git clone streamed ${chunks.length} incremental chunks; all arrived before completion`
+  );
 })().catch((err) => {
   console.error('❌ git clone streaming test failed:', err && err.stack ? err.stack : err);
   process.exitCode = 1;
@@ -98,7 +103,11 @@ const createVirtualFs = runtimeModule.createVirtualFs || runtimeModule.default.c
       });
     }
     if (u.includes('api.github.com/repos/')) {
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ default_branch: 'main' }) });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ default_branch: 'main' })
+      });
     }
     // File download hangs until the signal aborts, simulating a long clone.
     return new Promise((resolve, reject) => {

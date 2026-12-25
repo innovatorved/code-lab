@@ -3,7 +3,8 @@
  * Never uses `new Function` or `eval`.
  */
 
-export type JsonSchemaType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
+export type JsonSchemaType =
+  'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
 
 export interface JsonSchema {
   readonly $schema?: string;
@@ -154,7 +155,10 @@ export function validateJsonSchema(
           path: `${path}.${k}`,
           message: `Unknown property "${k}" is not allowed`
         });
-      } else if (typeof schema.additionalProperties === 'object' && schema.additionalProperties !== null) {
+      } else if (
+        typeof schema.additionalProperties === 'object' &&
+        schema.additionalProperties !== null
+      ) {
         issues.push(...validateJsonSchema(propVal, schema.additionalProperties, `${path}.${k}`));
       }
     }
