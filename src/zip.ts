@@ -1,11 +1,12 @@
 /**
  * @innovatorved/code-lab — Zero-Dependency PKZip v2.0 Archive Engine
  * ============================================================================
- * Pure TypeScript implementation of PKZip 2.0 (Store method 0 + UTF-8 flag
- * bit 11 + IEEE 802.3 CRC32) for browser and Node/Bun project export & import.
+ * Pure TypeScript implementation of PKZip 2.0 (Store method 0 + DEFLATE
+ * method 8 + UTF-8 flag bit 11 + IEEE 802.3 CRC32) for browser and Node/Bun
+ * project export & import.
  *
- * Includes built-in Zip-Slip path traversal sanitization and header integrity
- * verification.
+ * Includes built-in Zip-Slip path traversal sanitization, encryption rejection,
+ * binary content detection, zip-bomb caps, and header integrity verification.
  *
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
@@ -14,6 +15,10 @@ const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
 const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
 const UTF8_FLAG = 0x0800;
+const ENCRYPTED_FLAG = 0x0001;
+const METHOD_STORE = 0;
+const METHOD_DEFLATE = 8;
+const METHOD_WINZIP_AES = 99;
 
 /** Precomputed IEEE 802.3 CRC32 lookup table. */
 const CRC32_TABLE = new Uint32Array(256);
@@ -27,6 +32,7 @@ for (let i = 0; i < 256; i++) {
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8');
+const strictTextDecoder = new TextDecoder('utf-8', { fatal: true });
 
 /**
  * Converts a string or byte buffer into a `Uint8Array`.
@@ -63,8 +69,246 @@ const DANGEROUS_PATH_SEGMENTS: ReadonlySet<string> = new Set([
   'prototype'
 ]);
 
+const ROOT_MANIFEST_NAMES: ReadonlySet<string> = new Set([
+  'package.json',
+  'readme.md',
+  'index.html',
+  'tsconfig.json',
+  'pyproject.toml',
+  'cargo.toml',
+  'go.mod',
+  'makefile',
+  '.gitignore'
+]);
+
 const MAX_ZIP_ENTRIES = 10000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
+const BINARY_SAMPLE_BYTES = 8192;
+
+export interface ExtractZipOptions {
+  /** Skip non-UTF-8 / binary entries instead of decoding them as text. */
+  skipBinary?: boolean;
+  /** Maximum uncompressed bytes allowed per individual file entry. */
+  maxFileBytes?: number;
+  /** Maximum total uncompressed bytes across the entire archive. */
+  maxTotalBytes?: number;
+  /** Strip a single common top-level wrapper folder (e.g. GitHub ZIPs). */
+  stripCommonRoot?: boolean | 'auto';
+}
+
+export interface ExtractZipDetailedResult {
+  files: Record<string, string>;
+  skippedBinary: number;
+  skippedOversized: number;
+  skippedUnsafe: number;
+  strippedRoot: string | null;
+  totalEntries: number;
+}
+
+/**
+ * Detects whether a byte buffer contains binary (non-UTF-8 text) content.
+ * Checks for NUL bytes, excessive non-whitespace control characters, and
+ * strict UTF-8 validity.
+ */
+export function isBinaryBytes(data: Uint8Array | ArrayBuffer): boolean {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (bytes.length === 0) return false;
+
+  const sampleLen = Math.min(bytes.length, BINARY_SAMPLE_BYTES);
+  let controlCount = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i];
+    if (b === 0x00) return true;
+    if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) {
+      controlCount++;
+    }
+  }
+  if (sampleLen > 0 && controlCount / sampleLen > 0.1) {
+    return true;
+  }
+
+  try {
+    strictTextDecoder.decode(bytes);
+    return false;
+  } catch (err) {
+    void err;
+    return true;
+  }
+}
+
+/**
+ * Strips a single common top-level wrapper directory (e.g. GitHub's `repo-main/`)
+ * when all extracted files live inside it.
+ */
+export function stripCommonRootFolder(
+  files: Record<string, string>,
+  mode: boolean | 'auto' = 'auto'
+): { files: Record<string, string>; strippedRoot: string | null } {
+  if (mode === false) {
+    return { files, strippedRoot: null };
+  }
+  const paths = Object.keys(files);
+  if (paths.length === 0) {
+    return { files, strippedRoot: null };
+  }
+
+  let commonRoot: string | null = null;
+  for (const p of paths) {
+    const slashIdx = p.indexOf('/');
+    if (slashIdx <= 0) {
+      return { files, strippedRoot: null };
+    }
+    const top = p.slice(0, slashIdx);
+    if (commonRoot === null) {
+      commonRoot = top;
+    } else if (commonRoot !== top) {
+      return { files, strippedRoot: null };
+    }
+  }
+
+  if (!commonRoot) {
+    return { files, strippedRoot: null };
+  }
+
+  if (mode === 'auto' && paths.length === 1) {
+    const inner = paths[0].slice(commonRoot.length + 1);
+    const innerBase = inner.includes('/') ? '' : inner.toLowerCase();
+    if (!ROOT_MANIFEST_NAMES.has(innerBase)) {
+      return { files, strippedRoot: null };
+    }
+  }
+
+  const prefix = `${commonRoot}/`;
+  const stripped: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const p of paths) {
+    const nextPath = p.slice(prefix.length);
+    if (nextPath) {
+      stripped[nextPath] = files[p];
+    }
+  }
+  return { files: { ...stripped }, strippedRoot: commonRoot };
+}
+
+interface NodeZlibLike {
+  inflateRawSync?: (
+    buf: Uint8Array,
+    options?: { maxOutputLength?: number }
+  ) => Uint8Array;
+}
+
+interface NodeProcessLike {
+  getBuiltinModule?: (id: string) => unknown;
+}
+
+function getNodeZlib(): NodeZlibLike | null {
+  const g = globalThis as Record<string, unknown>;
+  const proc = g['process'] as NodeProcessLike | undefined;
+  if (proc && typeof proc.getBuiltinModule === 'function') {
+    try {
+      const mod = proc.getBuiltinModule('node:zlib');
+      if (mod && typeof mod === 'object') {
+        return mod as NodeZlibLike;
+      }
+    } catch (err) {
+      void err;
+    }
+  }
+  const req = g['require'];
+  if (typeof req === 'function') {
+    try {
+      const mod = (req as (id: string) => unknown)('node:' + 'zlib');
+      if (mod && typeof mod === 'object') {
+        return mod as NodeZlibLike;
+      }
+    } catch (err) {
+      void err;
+    }
+  }
+  return null;
+}
+
+async function inflateRawWithDecompressionStream(
+  compressed: Uint8Array,
+  maxBytes: number,
+  entryName: string
+): Promise<Uint8Array> {
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  const inputStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(copy);
+      controller.close();
+    }
+  });
+  const ds = new DecompressionStream('deflate-raw');
+  const decompressedStream = inputStream.pipeThrough(
+    ds as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
+  );
+  const reader = decompressedStream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalLen = 0;
+
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    if (step.value) {
+      totalLen += step.value.byteLength;
+      if (totalLen > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch (err) {
+          void err;
+        }
+        throw new Error(
+          `ZIP entry "${entryName}" exceeds maximum uncompressed size limit (${maxBytes} bytes)`
+        );
+      }
+      chunks.push(step.value);
+    }
+  }
+
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+async function inflateRawBytes(
+  compressed: Uint8Array,
+  maxBytes: number,
+  entryName: string
+): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'undefined' && typeof ReadableStream !== 'undefined') {
+    try {
+      return await inflateRawWithDecompressionStream(compressed, maxBytes, entryName);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('exceeds maximum uncompressed size limit')) {
+        throw err;
+      }
+      // Fall back to Node/Bun zlib if runtime does not support 'deflate-raw'
+      const zlib = getNodeZlib();
+      if (zlib && typeof zlib.inflateRawSync === 'function') {
+        const inflated = zlib.inflateRawSync(compressed, { maxOutputLength: maxBytes });
+        return new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+      }
+      throw new Error(`Failed to inflate DEFLATE entry "${entryName}": ${msg}`);
+    }
+  }
+
+  const zlib = getNodeZlib();
+  if (zlib && typeof zlib.inflateRawSync === 'function') {
+    const inflated = zlib.inflateRawSync(compressed, { maxOutputLength: maxBytes });
+    return new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+  }
+
+  throw new Error(
+    `DEFLATE decompression is unavailable in this runtime for "${entryName}" (missing DecompressionStream and node:zlib)`
+  );
+}
 
 /**
  * Sanitizes an archive entry path to prevent Zip-Slip directory traversal attacks
@@ -224,13 +468,23 @@ export function createZip(
   return out;
 }
 
-/**
- * Extracts a PKZip v2.0 archive into a UTF-8 file dictionary (`Record<string, string>`).
- * Validates magic headers, checks boundaries, and sanitizes paths against Zip-Slip.
- */
-export function extractZip(
-  data: Uint8Array | ArrayBuffer
-): Record<string, string> {
+interface ParsedZipEntry {
+  safeName: string;
+  compressionMethod: number;
+  expectedCrc: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  rawData: Uint8Array;
+}
+
+interface ParsedZipArchive {
+  entries: ParsedZipEntry[];
+  hasDeflate: boolean;
+  skippedUnsafe: number;
+  totalEntries: number;
+}
+
+function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
   const bytes = toUint8Array(data);
   if (bytes.length < 22) {
     throw new Error('Invalid or truncated ZIP archive: buffer shorter than minimum 22-byte EOCD record');
@@ -261,9 +515,10 @@ export function extractZip(
     throw new Error('Corrupted ZIP archive: Central Directory extends past end of buffer');
   }
 
-  const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  const entries: ParsedZipEntry[] = [];
+  let hasDeflate = false;
+  let skippedUnsafe = 0;
   let cdCursor = centralDirOffset;
-  let totalExtractedBytes = 0;
 
   for (let i = 0; i < totalEntries; i++) {
     if (cdCursor + 46 > bytes.length) {
@@ -275,9 +530,11 @@ export function extractZip(
       throw new Error(`Corrupted ZIP archive: invalid Central Directory signature 0x${sig.toString(16)}`);
     }
 
+    const gpFlags = readUInt16LE(bytes, cdCursor + 8);
     const compressionMethod = readUInt16LE(bytes, cdCursor + 10);
     const expectedCrc = readUInt32LE(bytes, cdCursor + 16);
     const compressedSize = readUInt32LE(bytes, cdCursor + 20);
+    const uncompressedSize = readUInt32LE(bytes, cdCursor + 24);
     const fileNameLen = readUInt16LE(bytes, cdCursor + 28);
     const extraLen = readUInt16LE(bytes, cdCursor + 30);
     const commentLen = readUInt16LE(bytes, cdCursor + 32);
@@ -296,7 +553,15 @@ export function extractZip(
     if (rawName.endsWith('/')) continue;
 
     const safeName = sanitizeZipPath(rawName);
-    if (!safeName) continue;
+    if (!safeName) {
+      skippedUnsafe++;
+      continue;
+    }
+
+    // Skip macOS Finder resource fork metadata
+    if (safeName === '__MACOSX' || safeName.startsWith('__MACOSX/')) {
+      continue;
+    }
 
     if (localHeaderOffset + 30 > bytes.length) {
       throw new Error(`Corrupted ZIP archive: local header offset out of bounds for ${safeName}`);
@@ -305,6 +570,21 @@ export function extractZip(
     const localSig = readUInt32LE(bytes, localHeaderOffset);
     if (localSig !== LOCAL_FILE_HEADER_SIG) {
       throw new Error(`Corrupted ZIP archive: invalid Local File Header signature for ${safeName}`);
+    }
+
+    const localGpFlags = readUInt16LE(bytes, localHeaderOffset + 6);
+    if (
+      (gpFlags & ENCRYPTED_FLAG) !== 0 ||
+      (localGpFlags & ENCRYPTED_FLAG) !== 0 ||
+      compressionMethod === METHOD_WINZIP_AES
+    ) {
+      throw new Error(`Encrypted ZIP entry is not supported: ${safeName}`);
+    }
+
+    if (compressionMethod !== METHOD_STORE && compressionMethod !== METHOD_DEFLATE) {
+      throw new Error(
+        `Unsupported ZIP compression method ${compressionMethod} for ${safeName} (only Store=0 and DEFLATE=8 are supported)`
+      );
     }
 
     const localNameLen = readUInt16LE(bytes, localHeaderOffset + 26);
@@ -316,32 +596,207 @@ export function extractZip(
       throw new Error(`Corrupted ZIP archive: file data truncated for ${safeName}`);
     }
 
-    totalExtractedBytes += compressedSize;
-    if (totalExtractedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
-      throw new Error(`ZIP archive exceeds maximum uncompressed size limit (${MAX_ZIP_UNCOMPRESSED_BYTES} bytes)`);
+    if (compressionMethod === METHOD_DEFLATE) {
+      hasDeflate = true;
     }
 
-    const rawFileBytes = bytes.subarray(dataStart, dataEnd);
-    if (compressionMethod !== 0) {
-      throw new Error(`Unsupported ZIP compression method ${compressionMethod} for ${safeName} (only Store=0 is supported)`);
+    entries.push({
+      safeName,
+      compressionMethod,
+      expectedCrc,
+      compressedSize,
+      uncompressedSize,
+      rawData: bytes.subarray(dataStart, dataEnd)
+    });
+  }
+
+  return { entries, hasDeflate, skippedUnsafe, totalEntries };
+}
+
+/**
+ * Extracts a PKZip v2.0 archive asynchronously (supporting both Store=0 and
+ * DEFLATE=8) and returns detailed extraction counts including skipped binary,
+ * oversized, and unsafe entries.
+ */
+export async function extractZipDetailed(
+  data: Uint8Array | ArrayBuffer,
+  options: ExtractZipOptions = {}
+): Promise<ExtractZipDetailedResult> {
+  const parsed = parseZipArchive(data);
+  const maxTotalBytes =
+    typeof options.maxTotalBytes === 'number' && options.maxTotalBytes > 0
+      ? options.maxTotalBytes
+      : MAX_ZIP_UNCOMPRESSED_BYTES;
+  const maxFileBytes =
+    typeof options.maxFileBytes === 'number' && options.maxFileBytes > 0
+      ? options.maxFileBytes
+      : null;
+  const skipBinary = Boolean(options.skipBinary);
+
+  const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  let totalExtractedBytes = 0;
+  let skippedBinary = 0;
+  let skippedOversized = 0;
+
+  for (const entry of parsed.entries) {
+    if (maxFileBytes !== null && entry.uncompressedSize > maxFileBytes) {
+      skippedOversized++;
+      continue;
     }
 
-    const actualCrc = computeCrc32(rawFileBytes);
-    if (actualCrc !== expectedCrc) {
+    const remainingTotal = maxTotalBytes - totalExtractedBytes;
+    if (remainingTotal < 0 || entry.uncompressedSize > remainingTotal) {
       throw new Error(
-        `CRC32 integrity mismatch for ${safeName}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`
+        `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
       );
     }
 
-    result[safeName] = textDecoder.decode(rawFileBytes);
+    const inflateCap =
+      maxFileBytes !== null ? Math.min(maxFileBytes, remainingTotal) : remainingTotal;
+
+    let fileBytes: Uint8Array;
+    if (entry.compressionMethod === METHOD_DEFLATE) {
+      try {
+        fileBytes = await inflateRawBytes(entry.rawData, inflateCap, entry.safeName);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          maxFileBytes !== null &&
+          inflateCap === maxFileBytes &&
+          maxFileBytes < remainingTotal &&
+          msg.includes('exceeds maximum uncompressed size limit')
+        ) {
+          skippedOversized++;
+          continue;
+        }
+        throw err;
+      }
+    } else {
+      fileBytes = entry.rawData;
+      if (maxFileBytes !== null && fileBytes.byteLength > maxFileBytes) {
+        skippedOversized++;
+        continue;
+      }
+    }
+
+    totalExtractedBytes += fileBytes.byteLength;
+    if (totalExtractedBytes > maxTotalBytes) {
+      throw new Error(
+        `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
+      );
+    }
+
+    const actualCrc = computeCrc32(fileBytes);
+    if (actualCrc !== entry.expectedCrc) {
+      throw new Error(
+        `CRC32 integrity mismatch for ${entry.safeName}: expected 0x${entry.expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`
+      );
+    }
+
+    if (skipBinary && isBinaryBytes(fileBytes)) {
+      skippedBinary++;
+      continue;
+    }
+
+    result[entry.safeName] = textDecoder.decode(fileBytes);
   }
 
-  return { ...result };
+  const rawFiles: Record<string, string> = { ...result };
+  const stripped = options.stripCommonRoot
+    ? stripCommonRootFolder(rawFiles, options.stripCommonRoot)
+    : { files: rawFiles, strippedRoot: null };
+
+  return {
+    files: stripped.files,
+    skippedBinary,
+    skippedOversized,
+    skippedUnsafe: parsed.skippedUnsafe,
+    strippedRoot: stripped.strippedRoot,
+    totalEntries: parsed.totalEntries
+  };
+}
+
+/**
+ * Extracts a PKZip v2.0 archive asynchronously into a UTF-8 file dictionary.
+ * Supports both Store (method 0) and DEFLATE (method 8).
+ */
+export async function extractZipAsync(
+  data: Uint8Array | ArrayBuffer,
+  options: ExtractZipOptions = {}
+): Promise<Record<string, string>> {
+  const detailed = await extractZipDetailed(data, options);
+  return detailed.files;
+}
+
+/**
+ * Extracts a PKZip v2.0 archive into a UTF-8 file dictionary (`Record<string, string>`).
+ * Returns synchronously for Store-only (method 0) archives and returns a Promise
+ * for archives containing DEFLATE (method 8) entries.
+ * Validates magic headers, checks boundaries, verifies CRC32, and sanitizes paths.
+ */
+export function extractZip(
+  data: Uint8Array | ArrayBuffer,
+  options: ExtractZipOptions = {}
+): Record<string, string> | Promise<Record<string, string>> {
+  const parsed = parseZipArchive(data);
+  if (parsed.hasDeflate) {
+    return extractZipAsync(data, options);
+  }
+
+  const maxTotalBytes =
+    typeof options.maxTotalBytes === 'number' && options.maxTotalBytes > 0
+      ? options.maxTotalBytes
+      : MAX_ZIP_UNCOMPRESSED_BYTES;
+  const maxFileBytes =
+    typeof options.maxFileBytes === 'number' && options.maxFileBytes > 0
+      ? options.maxFileBytes
+      : null;
+  const skipBinary = Boolean(options.skipBinary);
+
+  const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  let totalExtractedBytes = 0;
+
+  for (const entry of parsed.entries) {
+    const fileBytes = entry.rawData;
+    if (maxFileBytes !== null && fileBytes.byteLength > maxFileBytes) {
+      continue;
+    }
+
+    totalExtractedBytes += fileBytes.byteLength;
+    if (totalExtractedBytes > maxTotalBytes) {
+      throw new Error(
+        `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
+      );
+    }
+
+    const actualCrc = computeCrc32(fileBytes);
+    if (actualCrc !== entry.expectedCrc) {
+      throw new Error(
+        `CRC32 integrity mismatch for ${entry.safeName}: expected 0x${entry.expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`
+      );
+    }
+
+    if (skipBinary && isBinaryBytes(fileBytes)) {
+      continue;
+    }
+
+    result[entry.safeName] = textDecoder.decode(fileBytes);
+  }
+
+  const rawFiles: Record<string, string> = { ...result };
+  if (options.stripCommonRoot) {
+    return stripCommonRootFolder(rawFiles, options.stripCommonRoot).files;
+  }
+  return rawFiles;
 }
 
 export default {
   createZip,
   extractZip,
+  extractZipAsync,
+  extractZipDetailed,
+  isBinaryBytes,
+  stripCommonRootFolder,
   computeCrc32,
   sanitizeZipPath,
   toUint8Array

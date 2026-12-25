@@ -302,6 +302,10 @@ ${umbrellaExtCode}
       zip: CodeLabZip,
       createZip: CodeLabZip.createZip,
       extractZip: CodeLabZip.extractZip,
+      extractZipAsync: CodeLabZip.extractZipAsync,
+      extractZipDetailed: CodeLabZip.extractZipDetailed,
+      isBinaryBytes: CodeLabZip.isBinaryBytes,
+      stripCommonRootFolder: CodeLabZip.stripCommonRootFolder,
       computeCrc32: CodeLabZip.computeCrc32,
       sanitizeZipPath: CodeLabZip.sanitizeZipPath,
       CodeLabStorage: CodeLabStorage,
@@ -498,6 +502,10 @@ const Html = CodeLab ? CodeLab.Html : CodeLabHtml;
 const zip = CodeLabZip;
 const createZip = CodeLabZip.createZip;
 const extractZip = CodeLabZip.extractZip;
+const extractZipAsync = CodeLabZip.extractZipAsync;
+const extractZipDetailed = CodeLabZip.extractZipDetailed;
+const isBinaryBytes = CodeLabZip.isBinaryBytes;
+const stripCommonRootFolder = CodeLabZip.stripCommonRootFolder;
 const computeCrc32 = CodeLabZip.computeCrc32;
 const sanitizeZipPath = CodeLabZip.sanitizeZipPath;
 const storage = CodeLabStorage;
@@ -557,6 +565,10 @@ export {
   zip,
   createZip,
   extractZip,
+  extractZipAsync,
+  extractZipDetailed,
+  isBinaryBytes,
+  stripCommonRootFolder,
   computeCrc32,
   sanitizeZipPath,
   CodeLabStorage,
@@ -1056,15 +1068,51 @@ export declare function raw(trustedHtml: string): SafeHtml;
 export declare function isSafeHtml(value: unknown): value is SafeHtml;
 export declare function html(strings: TemplateStringsArray, ...values: unknown[]): SafeHtml;
 
+export interface ExtractZipOptions {
+  skipBinary?: boolean;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
+  stripCommonRoot?: boolean | 'auto';
+}
+
+export interface ExtractZipDetailedResult {
+  files: Record<string, string>;
+  skippedBinary: number;
+  skippedOversized: number;
+  skippedUnsafe: number;
+  strippedRoot: string | null;
+  totalEntries: number;
+}
+
 export declare function computeCrc32(data: string | Uint8Array | ArrayBuffer): number;
 export declare function sanitizeZipPath(rawPath: string): string;
+export declare function isBinaryBytes(data: Uint8Array | ArrayBuffer): boolean;
+export declare function stripCommonRootFolder(
+  files: Record<string, string>,
+  mode?: boolean | 'auto'
+): { files: Record<string, string>; strippedRoot: string | null };
 export declare function createZip(files: Record<string, string | Uint8Array>): Uint8Array;
-export declare function extractZip(data: Uint8Array | ArrayBuffer): Record<string, string>;
+export declare function extractZip(
+  data: Uint8Array | ArrayBuffer,
+  options?: ExtractZipOptions
+): Record<string, string> | Promise<Record<string, string>>;
+export declare function extractZipAsync(
+  data: Uint8Array | ArrayBuffer,
+  options?: ExtractZipOptions
+): Promise<Record<string, string>>;
+export declare function extractZipDetailed(
+  data: Uint8Array | ArrayBuffer,
+  options?: ExtractZipOptions
+): Promise<ExtractZipDetailedResult>;
 export declare const CodeLabZip: {
   computeCrc32: typeof computeCrc32;
   sanitizeZipPath: typeof sanitizeZipPath;
+  isBinaryBytes: typeof isBinaryBytes;
+  stripCommonRootFolder: typeof stripCommonRootFolder;
   createZip: typeof createZip;
   extractZip: typeof extractZip;
+  extractZipAsync: typeof extractZipAsync;
+  extractZipDetailed: typeof extractZipDetailed;
 };
 
 export interface WorkspaceProjectData {
@@ -1332,7 +1380,14 @@ export declare class CodeLabWorkbench {
   closeSettings(): void;
   openWorkspaceSettingsJson(): void;
   toggleZenMode(): boolean;
-  importDroppedFiles(fileList: FileList | File[], targetFolder?: string): Promise<string[]>;
+  importDroppedFiles(
+    fileList: FileList | File[] | Array<{ file: File; relativePath: string }>,
+    targetFolder?: string,
+    options?: { stripCommonRoot?: boolean }
+  ): Promise<string[]>;
+  importDroppedDataTransfer(dataTransfer: DataTransfer, targetFolder?: string): Promise<string[]>;
+  promptImportZip(): boolean;
+  promptImportFolder(): boolean;
   runTask(idOrLabel: string): Promise<any>;
   registerPlugin(manifest: Record<string, any>): { dispose(): void };
   stopExecution(): void;
@@ -1385,7 +1440,14 @@ export declare class CodeLabWorkbench {
   exportWorkspace(options?: { download?: boolean }): Record<string, any>;
   importWorkspace(snapshotOrJson: string | Record<string, any>): boolean;
   exportZip(options?: { download?: boolean; filename?: string }): Uint8Array | null;
-  importZip(archiveBytes: Uint8Array, options?: { merge?: boolean }): number;
+  importZip(
+    archiveBytes: Uint8Array,
+    options?: { merge?: boolean; stripCommonRoot?: boolean | 'auto'; skipBinary?: boolean; showToast?: boolean }
+  ): Promise<number>;
+  importProjectZip(
+    archiveBytes: Uint8Array,
+    options?: { merge?: boolean; stripCommonRoot?: boolean | 'auto'; skipBinary?: boolean; showToast?: boolean }
+  ): Promise<boolean>;
   showSearchModal(initialQuery?: string): void;
   showScmModal(): void;
   getDiagnostics(filter?: { file?: string; severity?: 'error' | 'warning' | 'info'; source?: string }): any[];
@@ -1437,7 +1499,16 @@ export declare class CodeLabElement extends HTMLElement {
   exportWorkspace(options?: { download?: boolean }): Record<string, any> | null;
   importWorkspace(snapshotOrJson: string | Record<string, any>): boolean;
   exportZip(options?: { download?: boolean; filename?: string }): Uint8Array | null;
-  importZip(archiveBytes: Uint8Array, options?: { merge?: boolean }): number;
+  importZip(
+    archiveBytes: Uint8Array,
+    options?: { merge?: boolean; stripCommonRoot?: boolean | 'auto'; skipBinary?: boolean; showToast?: boolean }
+  ): Promise<number>;
+  importProjectZip(
+    archiveBytes: Uint8Array,
+    options?: { merge?: boolean; stripCommonRoot?: boolean | 'auto'; skipBinary?: boolean; showToast?: boolean }
+  ): Promise<boolean>;
+  promptImportZip(): boolean;
+  promptImportFolder(): boolean;
   showSearchModal(initialQuery?: string): void;
   showScmModal(): void;
   getDiagnostics(filter?: { file?: string; severity?: 'error' | 'warning' | 'info'; source?: string }): any[];

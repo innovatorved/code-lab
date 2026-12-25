@@ -5767,11 +5767,17 @@ int main() {
           el.classList.remove('drag-over');
           explorerEl.classList.remove('drag-over');
           const folder = el.dataset.clFolder || '';
-          if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
-            this.importDroppedFiles(ev.dataTransfer.files, folder);
+          const dt = ev.dataTransfer;
+          const hasExternalDrop = Boolean(
+            dt &&
+              ((dt.items && dt.items.length > 0 && Array.from(dt.items).some(it => it && it.kind === 'file')) ||
+                (dt.files && dt.files.length > 0))
+          );
+          if (hasExternalDrop) {
+            this.importDroppedDataTransfer(dt, folder);
             return;
           }
-          const fileToMove = this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
+          const fileToMove = this._draggedFile || (dt && dt.getData('text/plain'));
           if (fileToMove && el.dataset.clFolder !== undefined) {
             this.moveFile(fileToMove, folder);
           }
@@ -5797,11 +5803,17 @@ int main() {
           explorerEl.classList.remove('drag-over');
           if (ev.target.closest && ev.target.closest('.codelab-folder-item')) return;
           ev.preventDefault();
-          if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
-            this.importDroppedFiles(ev.dataTransfer.files, '');
+          const dt = ev.dataTransfer;
+          const hasExternalDrop = Boolean(
+            dt &&
+              ((dt.items && dt.items.length > 0 && Array.from(dt.items).some(it => it && it.kind === 'file')) ||
+                (dt.files && dt.files.length > 0))
+          );
+          if (hasExternalDrop) {
+            this.importDroppedDataTransfer(dt, '');
             return;
           }
-          const fileToMove = this._draggedFile || (ev.dataTransfer && ev.dataTransfer.getData('text/plain'));
+          const fileToMove = this._draggedFile || (dt && dt.getData('text/plain'));
           if (fileToMove) {
             this.moveFile(fileToMove, '');
           }
@@ -13962,6 +13974,8 @@ int main() {
         { id: 'delete-active', label: 'File: Delete Active File', action: () => { if (this.activeFile) this._confirmDeletePath('file', this.activeFile); } },
         { id: 'new-blank-workspace', label: 'File: New Blank Workspace...', action: () => this.openBlankWorkspace() },
         { id: 'open-recent-workspace', label: 'File: Open Recent Workspace...', action: () => this.showOpenRecentWorkspaceModal() },
+        { id: 'import-workspace-zip', label: 'File: Import Workspace from ZIP...', action: () => this.promptImportZip() },
+        { id: 'import-local-folder', label: 'File: Import Local Folder...', action: () => this.promptImportFolder() },
         { id: 'export-workspace', label: 'Workspace: Export Workspace as JSON', action: () => this.exportWorkspace({ download: true }) },
         { id: 'export-workspace-zip', label: 'Workspace: Export Project as ZIP Archive', action: () => this.exportProjectZip({ download: true }) },
         { id: 'reset-workspace', label: 'Workspace: Reset Workspace to Clean State', action: () => this.resetLab({ ui: true }) },
@@ -15084,57 +15098,436 @@ int main() {
       if (this.editor) setTimeout(() => this.editor.layout(), 50);
     }
 
-    /**
-     * Imports local OS files dropped into the Explorer into the workspace and VFS.
-     */
-    async importDroppedFiles(fileList, targetFolder = '') {
-      const items = fileList ? Array.from(fileList) : [];
-      if (items.length === 0) return [];
-      const prefix = String(targetFolder || '').replace(/^\/+|\/+$/g, '');
-      const reservedRe = /(?:^|\/)(?:\.git|node_modules)(?:\/|$)/;
-      const MAX_FILE_BYTES = 2 * 1024 * 1024;
-      const imported = [];
-      let skipped = 0;
+    _isBinaryBytes(bytes) {
+      const zipMod = root.CodeLabZip;
+      if (zipMod && typeof zipMod.isBinaryBytes === 'function') {
+        return zipMod.isBinaryBytes(bytes);
+      }
+      const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+      if (arr.length === 0) return false;
+      const sampleLen = Math.min(arr.length, 8192);
+      let controlCount = 0;
+      for (let i = 0; i < sampleLen; i++) {
+        const b = arr[i];
+        if (b === 0x00) return true;
+        if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) controlCount++;
+      }
+      if (sampleLen > 0 && controlCount / sampleLen > 0.1) return true;
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(arr);
+        return false;
+      } catch (err) {
+        void err;
+        return true;
+      }
+    }
 
-      for (const file of items) {
-        if (!file || typeof file.name !== 'string') continue;
-        if (typeof file.size === 'number' && file.size > MAX_FILE_BYTES) {
-          skipped++;
-          continue;
+    _ensureImportFileInput(kind) {
+      if (typeof document === 'undefined') return null;
+      const prop = kind === 'folder' ? '_folderImportInput' : '_zipImportInput';
+      if (this[prop] && this[prop].parentNode) {
+        return this[prop];
+      }
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.style.display = 'none';
+      input.setAttribute('aria-hidden', 'true');
+      input.tabIndex = -1;
+      input.dataset.clImportInput = kind;
+      if (kind === 'folder') {
+        input.multiple = true;
+        input.webkitdirectory = true;
+        input.setAttribute('webkitdirectory', '');
+        input.setAttribute('directory', '');
+      } else {
+        input.accept = '.zip,application/zip,application/x-zip-compressed';
+      }
+      input.addEventListener('change', async () => {
+        const selected = input.files ? Array.from(input.files) : [];
+        input.value = '';
+        if (selected.length === 0) return;
+        if (kind === 'zip') {
+          await this.importZipFile(selected[0], { merge: false, showToast: true });
+        } else {
+          await this.importDroppedFiles(selected, '', { stripCommonRoot: true });
         }
-        const rawRel = (file.webkitRelativePath && String(file.webkitRelativePath).trim()) || file.name;
-        const cleanRel = rawRel.replace(/\\/g, '/').replace(/^\/+/, '');
-        const fullRel = prefix ? `${prefix}/${cleanRel}` : cleanRel;
-        const normalized = this._normalizeWorkspaceRelPath(fullRel);
-        if (!normalized || reservedRe.test(normalized)) {
-          skipped++;
-          continue;
+      });
+      const host = this.container || document.body;
+      if (host && typeof host.appendChild === 'function') {
+        host.appendChild(input);
+      }
+      this[prop] = input;
+      return input;
+    }
+
+    promptImportZip() {
+      const input = this._ensureImportFileInput('zip');
+      if (!input) return false;
+      input.value = '';
+      if (typeof input.click === 'function') input.click();
+      return true;
+    }
+
+    promptImportFolder() {
+      const input = this._ensureImportFileInput('folder');
+      if (!input) return false;
+      input.value = '';
+      if (typeof input.click === 'function') input.click();
+      return true;
+    }
+
+    async importZipFile(file, options = {}) {
+      if (!file) return 0;
+      try {
+        const buf =
+          typeof file.arrayBuffer === 'function'
+            ? await file.arrayBuffer()
+            : file instanceof Uint8Array
+              ? file
+              : new Uint8Array(0);
+        const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+        return await this.importZip(bytes, {
+          merge: Boolean(options && options.merge),
+          stripCommonRoot: options && options.stripCommonRoot !== undefined ? options.stripCommonRoot : 'auto',
+          showToast: options && options.showToast !== undefined ? options.showToast : true
+        });
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        this.logger.error('Failed to import ZIP file.', msg);
+        if (typeof this._showToast === 'function') {
+          this._showToast(`Failed to import ZIP "${file.name || 'archive.zip'}": ${msg}`, 'error');
         }
-        try {
-          const text = typeof file.text === 'function' ? await file.text() : String(file.content ?? '');
-          this.files[normalized] = text;
-          this._vfsWriteFile(normalized, text);
-          imported.push(normalized);
-        } catch (err) {
-          this.logger.debug('Skipped unreadable dropped file.', normalized, err);
-          skipped++;
+        return 0;
+      }
+    }
+
+    _readAllDirectoryEntries(dirEntry) {
+      return new Promise((resolve) => {
+        if (!dirEntry || typeof dirEntry.createReader !== 'function') {
+          resolve([]);
+          return;
+        }
+        const reader = dirEntry.createReader();
+        const collected = [];
+        const readBatch = () => {
+          try {
+            reader.readEntries(
+              (batch) => {
+                if (!batch || batch.length === 0) {
+                  resolve(collected);
+                  return;
+                }
+                for (let i = 0; i < batch.length; i++) {
+                  collected.push(batch[i]);
+                }
+                readBatch();
+              },
+              (err) => {
+                this.logger.debug('Directory readEntries failed.', err);
+                resolve(collected);
+              }
+            );
+          } catch (err) {
+            this.logger.debug('Directory reader threw.', err);
+            resolve(collected);
+          }
+        };
+        readBatch();
+      });
+    }
+
+    async _collectFilesFromEntries(entries, maxEntries = 10000) {
+      const out = [];
+      let skippedReserved = 0;
+      const walkEntry = async (entry, parentPath) => {
+        if (!entry || out.length >= maxEntries) return;
+        const name = String(entry.name || '').trim();
+        if (!name) return;
+        if (entry.isDirectory) {
+          if (name === '.git' || name === 'node_modules' || name === '__MACOSX') {
+            skippedReserved++;
+            return;
+          }
+          const nextPrefix = parentPath ? `${parentPath}/${name}` : name;
+          const children = await this._readAllDirectoryEntries(entry);
+          for (const child of children) {
+            if (out.length >= maxEntries) break;
+            await walkEntry(child, nextPrefix);
+          }
+          return;
+        }
+        if (entry.isFile && typeof entry.file === 'function') {
+          const relPath = parentPath ? `${parentPath}/${name}` : name;
+          try {
+            const file = await new Promise((resolve, reject) => {
+              entry.file(resolve, reject);
+            });
+            if (file) {
+              out.push({ file, relativePath: relPath });
+            }
+          } catch (err) {
+            this.logger.debug('Skipped unreadable dropped file entry.', relPath, err);
+          }
+        }
+      };
+
+      for (const entry of entries) {
+        if (out.length >= maxEntries) break;
+        await walkEntry(entry, '');
+      }
+      return { files: out, skippedReserved };
+    }
+
+    /**
+     * Synchronously captures FileSystemEntry handles from a drag-and-drop DataTransfer
+     * (supporting recursive folder drops via webkitGetAsEntry) and routes them into
+     * the shared import pipeline.
+     */
+    importDroppedDataTransfer(dataTransfer, targetFolder = '') {
+      if (!dataTransfer) return Promise.resolve([]);
+      const entries = [];
+      const fallbackFiles = [];
+
+      if (dataTransfer.items && dataTransfer.items.length > 0) {
+        const dtItems = Array.from(dataTransfer.items);
+        for (const item of dtItems) {
+          if (!item || item.kind !== 'file') continue;
+          if (typeof item.webkitGetAsEntry === 'function') {
+            try {
+              const entry = item.webkitGetAsEntry();
+              if (entry) {
+                entries.push(entry);
+                continue;
+              }
+            } catch (err) {
+              this.logger.debug('webkitGetAsEntry failed.', err);
+            }
+          }
+          if (typeof item.getAsFile === 'function') {
+            const f = item.getAsFile();
+            if (f) fallbackFiles.push(f);
+          }
         }
       }
 
+      if (entries.length > 0) {
+        return this._collectFilesFromEntries(entries).then(({ files, skippedReserved }) =>
+          this.importDroppedFiles(files, targetFolder, { initialSkippedReserved: skippedReserved })
+        );
+      }
+
+      if (fallbackFiles.length > 0) {
+        return this.importDroppedFiles(fallbackFiles, targetFolder);
+      }
+
+      if (dataTransfer.files && dataTransfer.files.length > 0) {
+        return this.importDroppedFiles(dataTransfer.files, targetFolder);
+      }
+
+      return Promise.resolve([]);
+    }
+
+    _formatSkipSummary(skippedBinary, skippedOversized, skippedOther) {
+      const parts = [];
+      if (skippedBinary > 0) parts.push(`${skippedBinary} binary`);
+      if (skippedOversized > 0) parts.push(`${skippedOversized} oversized`);
+      if (skippedOther > 0) parts.push(`${skippedOther} skipped`);
+      if (parts.length === 0) return '';
+      if (skippedBinary === 0 && skippedOversized === 0) {
+        return ` (${skippedOther} skipped)`;
+      }
+      return ` (${parts.join(', ')} skipped)`;
+    }
+
+    /**
+     * Imports local OS files, nested folders, or .zip archives dropped into the
+     * Explorer (or selected via hidden file inputs) into the workspace and VFS.
+     */
+    async importDroppedFiles(fileList, targetFolder = '', options = {}) {
+      const rawItems = fileList ? Array.from(fileList) : [];
+      if (rawItems.length === 0) return [];
+      const prefix = String(targetFolder || '').replace(/^\/+|\/+$/g, '');
+      const reservedRe = /(?:^|\/)(?:\.git|node_modules|__MACOSX)(?:\/|$)/;
+      const MAX_FILE_BYTES = 2 * 1024 * 1024;
+      const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+      const imported = [];
+      let skippedBinary = 0;
+      let skippedOversized = 0;
+      let skippedOther = Number(options && options.initialSkippedReserved) || 0;
+      let totalImportedBytes = 0;
+
+      // Normalize entries to { file, relPath }
+      const normalizedItems = [];
+      for (const entry of rawItems) {
+        if (!entry) continue;
+        const file = entry.file && typeof entry.relativePath === 'string' ? entry.file : entry;
+        if (!file || typeof file.name !== 'string') continue;
+        const rawRel =
+          (entry.file && typeof entry.relativePath === 'string' && entry.relativePath.trim()) ||
+          (file.webkitRelativePath && String(file.webkitRelativePath).trim()) ||
+          file.name;
+        normalizedItems.push({ file, rawRel: rawRel.replace(/\\/g, '/').replace(/^\/+/, '') });
+      }
+
+      // Optional single common root stripping (used by "Import Local Folder...")
+      let folderRootPrefix = '';
+      if (options && options.stripCommonRoot && normalizedItems.length > 0) {
+        let commonTop = null;
+        let allShareTop = true;
+        for (const it of normalizedItems) {
+          if (reservedRe.test(it.rawRel)) continue;
+          const idx = it.rawRel.indexOf('/');
+          if (idx <= 0) {
+            allShareTop = false;
+            break;
+          }
+          const top = it.rawRel.slice(0, idx);
+          if (commonTop === null) commonTop = top;
+          else if (commonTop !== top) {
+            allShareTop = false;
+            break;
+          }
+        }
+        if (allShareTop && commonTop) {
+          folderRootPrefix = `${commonTop}/`;
+        }
+      }
+
+      const addImportedFile = (relPath, content) => {
+        this.files[relPath] = content;
+        if (!this.folders) this.folders = new Set();
+        const parts = relPath.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          this.folders.add(parts.slice(0, i).join('/'));
+        }
+        this._vfsWriteFile(relPath, content);
+        imported.push(relPath);
+      };
+
+      const zipMod = root.CodeLabZip;
+
+      for (const { file, rawRel } of normalizedItems) {
+        const isZipFile =
+          file.name.toLowerCase().endsWith('.zip') ||
+          file.type === 'application/zip' ||
+          file.type === 'application/x-zip-compressed';
+
+        if (isZipFile && zipMod && typeof zipMod.extractZipDetailed === 'function') {
+          try {
+            const buf =
+              typeof file.arrayBuffer === 'function'
+                ? await file.arrayBuffer()
+                : file instanceof Uint8Array
+                  ? file
+                  : null;
+            if (!buf) {
+              skippedOther++;
+              continue;
+            }
+            const detailed = await zipMod.extractZipDetailed(
+              buf instanceof Uint8Array ? buf : new Uint8Array(buf),
+              {
+                skipBinary: true,
+                stripCommonRoot: 'auto',
+                maxFileBytes: MAX_FILE_BYTES,
+                maxTotalBytes: Math.max(1, MAX_TOTAL_BYTES - totalImportedBytes)
+              }
+            );
+            skippedBinary += detailed.skippedBinary || 0;
+            skippedOversized += detailed.skippedOversized || 0;
+            skippedOther += detailed.skippedUnsafe || 0;
+
+            for (const [entryRel, content] of Object.entries(detailed.files || {})) {
+              const fullRel = prefix ? `${prefix}/${entryRel}` : entryRel;
+              const normalized = this._normalizeWorkspaceRelPath(fullRel);
+              if (!normalized || reservedRe.test(normalized)) {
+                skippedOther++;
+                continue;
+              }
+              totalImportedBytes += content.length;
+              addImportedFile(normalized, content);
+            }
+          } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            this.logger.error('Failed to extract dropped ZIP archive.', file.name, msg);
+            if (typeof this._showToast === 'function') {
+              this._showToast(`Failed to import ZIP "${file.name}": ${msg}`, 'error');
+            }
+          }
+          continue;
+        }
+
+        const effectiveRel =
+          folderRootPrefix && rawRel.startsWith(folderRootPrefix)
+            ? rawRel.slice(folderRootPrefix.length)
+            : rawRel;
+        const fullRel = prefix ? `${prefix}/${effectiveRel}` : effectiveRel;
+        const normalized = this._normalizeWorkspaceRelPath(fullRel);
+        if (!normalized || reservedRe.test(normalized)) {
+          skippedOther++;
+          continue;
+        }
+        if (typeof file.size === 'number' && file.size > MAX_FILE_BYTES) {
+          skippedOversized++;
+          continue;
+        }
+        if (typeof file.size === 'number' && totalImportedBytes + file.size > MAX_TOTAL_BYTES) {
+          skippedOversized++;
+          continue;
+        }
+        try {
+          let text;
+          if (typeof file.arrayBuffer === 'function') {
+            const rawBuf = await file.arrayBuffer();
+            const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
+            if (bytes.byteLength > MAX_FILE_BYTES || totalImportedBytes + bytes.byteLength > MAX_TOTAL_BYTES) {
+              skippedOversized++;
+              continue;
+            }
+            if (this._isBinaryBytes(bytes)) {
+              skippedBinary++;
+              continue;
+            }
+            totalImportedBytes += bytes.byteLength;
+            text = new TextDecoder('utf-8').decode(bytes);
+          } else {
+            text = typeof file.text === 'function' ? await file.text() : String(file.content ?? '');
+            if (text.includes('\0')) {
+              skippedBinary++;
+              continue;
+            }
+            totalImportedBytes += text.length;
+          }
+          addImportedFile(normalized, text);
+        } catch (err) {
+          this.logger.debug('Skipped unreadable dropped file.', normalized, err);
+          skippedOther++;
+        }
+      }
+
+      const totalSkipped = skippedBinary + skippedOversized + skippedOther;
       if (imported.length > 0) {
         this._isBlankBase = false;
         this._syncAllModels();
         this._renderFileLists();
-        this.openFile(imported[0]);
+        const primary =
+          imported.length > 1 && typeof this._pickPrimaryCloneFile === 'function'
+            ? this._pickPrimaryCloneFile(imported) || imported[0]
+            : imported[0];
+        this.openFile(primary);
         this._saveState({ flushFiles: true });
         this._lintAllWorkspaceFiles();
         this._updateStatusBar();
         if (typeof this._showToast === 'function') {
-          const extra = skipped > 0 ? ` (${skipped} skipped)` : '';
+          const extra = this._formatSkipSummary(skippedBinary, skippedOversized, skippedOther);
           this._showToast(`Imported ${imported.length} file${imported.length === 1 ? '' : 's'}${extra}`, 'success');
         }
-      } else if (skipped > 0 && typeof this._showToast === 'function') {
-        this._showToast(`Skipped ${skipped} unsupported or oversized file${skipped === 1 ? '' : 's'} (> 2 MB).`, 'warning');
+      } else if (totalSkipped > 0 && typeof this._showToast === 'function') {
+        const reasons = [];
+        if (skippedBinary > 0) reasons.push(`${skippedBinary} binary`);
+        if (skippedOversized > 0) reasons.push(`${skippedOversized} oversized (> 2 MB)`);
+        if (skippedOther > 0) reasons.push(`${skippedOther} unsupported`);
+        this._showToast(`Skipped ${reasons.join(', ')} file${totalSkipped === 1 ? '' : 's'}.`, 'warning');
       }
       return imported;
     }
@@ -18269,28 +18662,102 @@ int main() {
       return this.exportProjectZip(options);
     }
 
-    importProjectZip(zipBytes, options = {}) {
+    async _extractZipForWorkspace(zipBytes, options = {}) {
       const zipMod = root.CodeLabZip;
       if (!zipMod || typeof zipMod.extractZip !== 'function') {
         throw new Error('CodeLabZip engine is not loaded');
       }
-      const extracted = zipMod.extractZip(zipBytes);
-      if (!extracted || typeof extracted !== 'object') return false;
-      this.setFiles(extracted, options);
+      const reservedRe = /(?:^|\/)(?:\.git|node_modules|__MACOSX)(?:\/|$)/;
+      const MAX_FILE_BYTES =
+        typeof options.maxFileBytes === 'number' && options.maxFileBytes > 0
+          ? options.maxFileBytes
+          : 2 * 1024 * 1024;
+      const MAX_TOTAL_BYTES =
+        typeof options.maxTotalBytes === 'number' && options.maxTotalBytes > 0
+          ? options.maxTotalBytes
+          : 100 * 1024 * 1024;
+      const extractOpts = {
+        skipBinary: options.skipBinary !== false,
+        stripCommonRoot: options.stripCommonRoot !== undefined ? options.stripCommonRoot : 'auto',
+        maxFileBytes: MAX_FILE_BYTES,
+        maxTotalBytes: MAX_TOTAL_BYTES
+      };
+
+      let detailed;
+      if (typeof zipMod.extractZipDetailed === 'function') {
+        detailed = await zipMod.extractZipDetailed(zipBytes, extractOpts);
+      } else {
+        const files = await zipMod.extractZip(zipBytes, extractOpts);
+        detailed = {
+          files: files || {},
+          skippedBinary: 0,
+          skippedOversized: 0,
+          skippedUnsafe: 0,
+          strippedRoot: null,
+          totalEntries: Object.keys(files || {}).length
+        };
+      }
+
+      const filtered = {};
+      let skippedReserved = 0;
+      for (const [rawPath, content] of Object.entries(detailed.files || {})) {
+        const normalized = this._normalizeWorkspaceRelPath(rawPath);
+        if (!normalized || reservedRe.test(normalized)) {
+          skippedReserved++;
+          continue;
+        }
+        filtered[normalized] = content;
+      }
+
+      return {
+        files: filtered,
+        skippedBinary: detailed.skippedBinary || 0,
+        skippedOversized: detailed.skippedOversized || 0,
+        skippedOther: (detailed.skippedUnsafe || 0) + skippedReserved,
+        strippedRoot: detailed.strippedRoot || null
+      };
+    }
+
+    async importProjectZip(zipBytes, options = {}) {
+      const report = await this._extractZipForWorkspace(zipBytes, options);
+      if (!report || !report.files || typeof report.files !== 'object') return false;
+      const nextFiles =
+        options && options.merge === true
+          ? { ...(this.files || {}), ...report.files }
+          : report.files;
+      this.setFiles(nextFiles, options);
       this._syncFilesToShellVfs();
+      if (options && options.showToast && typeof this._showToast === 'function') {
+        const count = Object.keys(report.files).length;
+        const extra = this._formatSkipSummary(report.skippedBinary, report.skippedOversized, report.skippedOther);
+        if (count > 0) {
+          this._showToast(`Imported ${count} file${count === 1 ? '' : 's'} from ZIP${extra}`, 'success');
+        } else {
+          this._showToast(`No text files imported from ZIP${extra}.`, 'warning');
+        }
+      }
       return true;
     }
 
-    importZip(zipBytes, options = {}) {
-      const zipMod = root.CodeLabZip;
-      if (!zipMod || typeof zipMod.extractZip !== 'function') {
-        throw new Error('CodeLabZip engine is not loaded');
-      }
-      const extracted = zipMod.extractZip(zipBytes);
-      if (!extracted || typeof extracted !== 'object') return 0;
-      this.setFiles(extracted, options);
+    async importZip(zipBytes, options = {}) {
+      const report = await this._extractZipForWorkspace(zipBytes, options);
+      if (!report || !report.files || typeof report.files !== 'object') return 0;
+      const count = Object.keys(report.files).length;
+      const nextFiles =
+        options && options.merge === true
+          ? { ...(this.files || {}), ...report.files }
+          : report.files;
+      this.setFiles(nextFiles, options);
       this._syncFilesToShellVfs();
-      return Object.keys(extracted).length;
+      if (options && options.showToast && typeof this._showToast === 'function') {
+        const extra = this._formatSkipSummary(report.skippedBinary, report.skippedOversized, report.skippedOther);
+        if (count > 0) {
+          this._showToast(`Imported ${count} file${count === 1 ? '' : 's'} from ZIP${extra}`, 'success');
+        } else {
+          this._showToast(`No text files imported from ZIP${extra}.`, 'warning');
+        }
+      }
+      return count;
     }
 
     async saveProjectToStorage(id) {
@@ -19696,6 +20163,8 @@ int main() {
             ]
           },
           { divider: true },
+          { label: 'Import Workspace from ZIP...', cmd: 'file:import-zip' },
+          { label: 'Import Local Folder...', cmd: 'file:import-folder' },
           { label: 'Export Workspace as ZIP', cmd: 'file:export-zip' },
           { label: 'Reset Workspace...', cmd: 'file:reset-workspace' }
         ],
@@ -19944,6 +20413,10 @@ int main() {
         this.openSettings();
       } else if (cmd === 'file:settings-json') {
         this.openWorkspaceSettingsJson();
+      } else if (cmd === 'file:import-zip') {
+        this.promptImportZip();
+      } else if (cmd === 'file:import-folder') {
+        this.promptImportFolder();
       } else if (cmd === 'file:export-zip') {
         this.exportProjectZip({ download: true });
       } else if (cmd === 'file:reset-workspace') {
@@ -22139,9 +22612,11 @@ int main() {
       exportWorkspace(opts) { return this._instance ? this._instance.exportWorkspace(opts) : null; }
       importWorkspace(snap) { return this._instance ? this._instance.importWorkspace(snap) : false; }
       exportProjectZip(opts) { return this._instance ? this._instance.exportProjectZip(opts) : null; }
-      importProjectZip(bytes, opts) { return this._instance ? this._instance.importProjectZip(bytes, opts) : false; }
+      importProjectZip(bytes, opts) { return this._instance ? this._instance.importProjectZip(bytes, opts) : Promise.resolve(false); }
       exportZip(opts) { return this._instance ? this._instance.exportZip(opts) : null; }
-      importZip(bytes, opts) { return this._instance ? this._instance.importZip(bytes, opts) : 0; }
+      importZip(bytes, opts) { return this._instance ? this._instance.importZip(bytes, opts) : Promise.resolve(0); }
+      promptImportZip() { return this._instance ? this._instance.promptImportZip() : false; }
+      promptImportFolder() { return this._instance ? this._instance.promptImportFolder() : false; }
       searchWorkspace(opts) { return this._instance ? this._instance.searchWorkspace(opts) : null; }
       replaceInWorkspace(opts) { return this._instance ? this._instance.replaceInWorkspace(opts) : null; }
       getGitStatus() { return this._instance ? this._instance.getGitStatus() : []; }
@@ -22251,6 +22726,10 @@ int main() {
     zip: root.CodeLabZip || null,
     createZip: root.CodeLabZip ? root.CodeLabZip.createZip : null,
     extractZip: root.CodeLabZip ? root.CodeLabZip.extractZip : null,
+    extractZipAsync: root.CodeLabZip ? root.CodeLabZip.extractZipAsync : null,
+    extractZipDetailed: root.CodeLabZip ? root.CodeLabZip.extractZipDetailed : null,
+    isBinaryBytes: root.CodeLabZip ? root.CodeLabZip.isBinaryBytes : null,
+    stripCommonRootFolder: root.CodeLabZip ? root.CodeLabZip.stripCommonRootFolder : null,
     computeCrc32: root.CodeLabZip ? root.CodeLabZip.computeCrc32 : null,
     sanitizeZipPath: root.CodeLabZip ? root.CodeLabZip.sanitizeZipPath : null,
     storage: root.CodeLabStorage || null,
