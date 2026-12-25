@@ -1806,6 +1806,18 @@ int main() {
             handler: () => this.openWorkspaceSettingsJson()
           });
           this.commands.registerCommand({
+            id: 'workbench.action.openGlobalKeybindings',
+            title: 'Preferences: Open Keyboard Shortcuts',
+            category: 'Preferences',
+            handler: () => this.showKeyboardShortcutsReference()
+          });
+          this.commands.registerCommand({
+            id: 'workbench.action.openGlobalKeybindingsFile',
+            title: 'Preferences: Open Keyboard Shortcuts (JSON)',
+            category: 'Preferences',
+            handler: () => this.openWorkspaceKeybindingsJson()
+          });
+          this.commands.registerCommand({
             id: 'workbench.action.quickOpen',
             title: 'Go to File...',
             category: 'File',
@@ -11814,6 +11826,9 @@ int main() {
           }
           const modalSlot = this.container.querySelector('#cl-modal-slot');
           if (modalSlot && modalSlot.innerHTML.trim() !== '') {
+            if (this._isRecordingKeybinding) {
+              return;
+            }
             if (this._cloneInFlight || this._activeCloneAbortController) {
               this.cancelClone();
             }
@@ -11897,7 +11912,7 @@ int main() {
 
       // Capture-phase keydown handler so Monaco / inputs do not swallow core VS Code workbench shortcuts
       this._captureKeydownHandler = e => {
-        if (!e) return;
+        if (!e || this._isRecordingKeybinding) return;
         const keyLower = (e.key || '').toLowerCase();
         const mod = Boolean(e.metaKey || e.ctrlKey);
         const tgt = e.target;
@@ -11923,31 +11938,79 @@ int main() {
           this.splitActiveTerminalSession();
           return;
         }
-        if (mod && !e.shiftKey && !e.altKey && keyLower === 's') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.saveActiveFile({ manual: true });
-          return;
+        if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
+          const kbRule = this.keybindings.resolve(e);
+          if (kbRule && this.commands.hasCommand(kbRule.command)) {
+            const activeTag = tgt && tgt.tagName ? String(tgt.tagName).toUpperCase() : '';
+            const hasMod = Boolean(e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key || ''));
+            if (hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
+              e.preventDefault();
+              e.stopPropagation();
+              const cmdArgs = Array.isArray(kbRule.args) ? kbRule.args : (kbRule.args !== undefined ? [kbRule.args] : []);
+              this.commands.executeCommand(kbRule.command, ...cmdArgs).catch((err) => {
+                this.logger.warn(`Keybinding command "${kbRule.command}" failed.`, err);
+              });
+              return;
+            }
+          }
         }
-        if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.openSettings();
-          return;
+        if (!this.keybindings) {
+          if (mod && !e.shiftKey && !e.altKey && keyLower === 's') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.saveActiveFile({ manual: true });
+            return;
+          }
+          if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openSettings();
+            return;
+          }
+          if (mod && !e.shiftKey && !e.altKey && keyLower === 'b') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.toggleSidebar();
+            return;
+          }
+          if (mod && !e.shiftKey && !e.altKey && keyLower === 'j') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.togglePanel();
+            return;
+          }
+          if (!mod && !e.altKey && e.key === 'F8') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.goToNextProblem(Boolean(e.shiftKey));
+            return;
+          }
+          if (mod && e.shiftKey && !e.altKey && keyLower === 'e') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.setSidebarView('explorer', { ensureOpen: true, focus: true });
+            return;
+          }
+          if (mod && e.shiftKey && !e.altKey && keyLower === 'f') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openSearchView();
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && keyLower === 'g') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openScmView();
+            return;
+          }
+          if (mod && e.shiftKey && !e.altKey && keyLower === 'm') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.openProblemsPanel();
+            return;
+          }
         }
-        if (mod && !e.shiftKey && !e.altKey && keyLower === 'b') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.toggleSidebar();
-          return;
-        }
-        if (mod && !e.shiftKey && !e.altKey && keyLower === 'j') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.togglePanel();
-          return;
-        }
-        if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote' || (e.shiftKey && e.key === '~'))) {
+        if (e.ctrlKey && !e.metaKey && !e.altKey && ((e.shiftKey && (e.key === '~' || e.code === 'Backquote')) || (!this.keybindings && (e.key === '`' || e.code === 'Backquote')))) {
           e.preventDefault();
           e.stopPropagation();
           if (e.shiftKey) {
@@ -11964,36 +12027,6 @@ int main() {
           } else {
             this.toggleTerminal();
           }
-          return;
-        }
-        if (!mod && !e.altKey && e.key === 'F8') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.goToNextProblem(Boolean(e.shiftKey));
-          return;
-        }
-        if (mod && e.shiftKey && !e.altKey && keyLower === 'e') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.setSidebarView('explorer', { ensureOpen: true, focus: true });
-          return;
-        }
-        if (mod && e.shiftKey && !e.altKey && keyLower === 'f') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.openSearchView();
-          return;
-        }
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && keyLower === 'g') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.openScmView();
-          return;
-        }
-        if (mod && e.shiftKey && !e.altKey && keyLower === 'm') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.openProblemsPanel();
           return;
         }
         if ((!mod && !e.shiftKey && !e.altKey && e.key === 'F1') || (mod && e.shiftKey && !e.altKey && keyLower === 'p')) {
@@ -12170,6 +12203,7 @@ int main() {
       });
 
       onContainer('keydown', e => {
+        if (this._isRecordingKeybinding) return;
         const keyLower = (e.key || '').toLowerCase();
         const target = e.target;
         const hasClosest = Boolean(target && typeof target.closest === 'function');
@@ -12615,7 +12649,7 @@ int main() {
           this._previewGo(previewInput.value);
           return;
         }
-        if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        if (!this.keybindings && (e.metaKey || e.ctrlKey) && e.key === ',') {
           e.preventDefault();
           this.openSettings();
           return;
@@ -13946,6 +13980,8 @@ int main() {
         { id: 'format-document', label: 'Editor: Format Document', shortcut: '⇧⌥F', action: () => this.formatActiveDocument() },
         { id: 'open-settings', label: 'Preferences: Open Settings (UI)', shortcut: '⌘,', action: () => this.openSettings() },
         { id: 'open-settings-json', label: 'Preferences: Open Workspace Settings (.codelab/settings.json)', action: () => this.openWorkspaceSettingsJson() },
+        { id: 'open-keybindings', label: 'Preferences: Open Keyboard Shortcuts', action: () => this.showKeyboardShortcutsReference() },
+        { id: 'open-keybindings-json', label: 'Preferences: Open Keyboard Shortcuts (JSON)', action: () => this.openWorkspaceKeybindingsJson() },
         { id: 'theme-dark', label: 'Preferences: Color Theme — Dark', action: () => this.setTheme('dark') },
         { id: 'theme-light', label: 'Preferences: Color Theme — Light', action: () => this.setTheme('light') },
         { id: 'theme-hc', label: 'Preferences: Color Theme — High Contrast', action: () => this.setTheme('high-contrast') },
@@ -14007,6 +14043,8 @@ int main() {
           ...builtin.map((b) => b.id),
           'workbench.action.openSettings',
           'workbench.action.openWorkspaceSettingsJson',
+          'workbench.action.openGlobalKeybindings',
+          'workbench.action.openGlobalKeybindingsFile',
           'workbench.action.quickOpen',
           'workbench.action.showCommands',
           'workbench.action.openObservability',
@@ -17804,6 +17842,72 @@ int main() {
       }
     }
 
+    openWorkspaceKeybindingsJson() {
+      if (this._keybindingsEditor) {
+        this.closeModal({ restoreFocus: false });
+      }
+      if (!Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')) {
+        const defaultContent = '// Place your key bindings in this file to override the defaults\n[\n]\n';
+        this.setFile('.codelab/keybindings.json', defaultContent, { open: true });
+      } else {
+        this.openFile('.codelab/keybindings.json');
+      }
+    }
+
+    _persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules) {
+      if (this._syncingWorkspaceKeybindingsFile) return;
+      this._syncingWorkspaceKeybindingsFile = true;
+      try {
+        const text = typeof jsoncContent === 'string' ? jsoncContent : '[]\n';
+        this._userEditSeq = (this._userEditSeq || 0) + 1;
+        this.folders.add('.codelab');
+        this.files['.codelab/keybindings.json'] = text;
+        const existingModel = this.models && this.models.get('.codelab/keybindings.json');
+        if (existingModel && typeof existingModel.getValue === 'function' && existingModel.getValue() !== text) {
+          this._syncingModelFromFiles = true;
+          try {
+            existingModel.setValue(text);
+          } finally {
+            this._syncingModelFromFiles = false;
+          }
+        }
+        const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+        if (fb && this.activeFile === '.codelab/keybindings.json' && this.activeTab !== '__settings__') {
+          fb.value = text;
+          const hist = this._ensureFallbackHistoryEntry('.codelab/keybindings.json');
+          hist.current = text;
+          this._updateFallbackGutter();
+        }
+        if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
+          try {
+            if (typeof this.shell.vfs.mkdirSync === 'function') {
+              this.shell.vfs.mkdirSync('/workspace/.codelab', { recursive: true });
+            }
+            this.shell.vfs.writeFileSync('/workspace/.codelab/keybindings.json', text);
+          } catch (err) {
+            void err;
+          }
+        }
+        if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
+          try {
+            Promise.resolve(this.kernel.fs.writeFile('/workspace/.codelab/keybindings.json', text)).catch((err) => {
+              void err;
+            });
+          } catch (err) {
+            void err;
+          }
+        }
+        if (this.keybindings && typeof this.keybindings.setUserKeybindings === 'function') {
+          this.keybindings.setUserKeybindings(Array.isArray(nextUserRules) ? nextUserRules : []);
+        }
+        this._clearFileDirty('.codelab/keybindings.json');
+        this._saveState();
+        this._renderFileLists();
+      } finally {
+        this._syncingWorkspaceKeybindingsFile = false;
+      }
+    }
+
     async runTask(idOrLabel) {
       const tasks = Array.isArray(this._workspaceTasks) ? this._workspaceTasks : [];
       const found = tasks.find((t) => t.id === idOrLabel || t.label === idOrLabel);
@@ -18399,7 +18503,7 @@ int main() {
             void _err;
           }
         }
-        if (cleanRel === '.codelab/settings.json' || cleanRel === '.codelab/tasks.json') {
+        if (cleanRel === '.codelab/settings.json' || cleanRel === '.codelab/tasks.json' || cleanRel === '.codelab/keybindings.json') {
           this._syncDotCodelabConfig({ isInitialMount: false });
         } else {
           this._lintFile(cleanRel);
@@ -18569,7 +18673,7 @@ int main() {
               void _err;
             }
           }
-          if (cleanRel === '.codelab/settings.json' || cleanRel === '.codelab/tasks.json') {
+          if (cleanRel === '.codelab/settings.json' || cleanRel === '.codelab/tasks.json' || cleanRel === '.codelab/keybindings.json') {
             this._syncDotCodelabConfig({ isInitialMount: false });
           } else {
             this._lintFile(cleanRel);
@@ -20643,21 +20747,47 @@ int main() {
       const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
       if (!slot) return;
       this._captureModalReturnFocus();
-      const rows = [
-        ['Show All Commands', '⇧⌘P / F1'],
-        ['Go to File', '⌘P'],
-        ['Save Active File', '⌘S / Ctrl+S'],
-        ['Open Settings', '⌘, / Ctrl+,'],
-        ['Toggle Primary Side Bar', '⌘B / Ctrl+B'],
-        ['Toggle Panel', '⌘J / Ctrl+J'],
-        ['Toggle Terminal', '⌃`'],
-        ['New Terminal', '⌃⇧`'],
-        ['Focus Explorer', '⇧⌘E'],
-        ['Search in Files', '⇧⌘F'],
-        ['Source Control', '⌃⇧G'],
-        ['Show Problems', '⇧⌘M'],
-        ['Run Code', '⌘↵']
-      ];
+      if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
+        try { this._keybindingsEditor.dispose(); } catch (err) { this.logger.debug('keybindingsEditor dispose skipped.', err); }
+        this._keybindingsEditor = null;
+      }
+      this._isRecordingKeybinding = false;
+      const mod = getModular();
+      if (mod && typeof mod.KeybindingsEditorController === 'function' && this.keybindings && this.commands) {
+        const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
+        const controller = new mod.KeybindingsEditorController({
+          keybindings: this.keybindings,
+          commands: this.commands,
+          isMac,
+          readKeybindingsJsonc: () => (
+            Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
+              ? String(this.files['.codelab/keybindings.json'] || '')
+              : ''
+          ),
+          writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
+            this._persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules);
+          },
+          onOpenJson: () => {
+            this.openWorkspaceKeybindingsJson();
+          },
+          onClose: () => {
+            this.closeModal();
+          },
+          onRecordingChange: (recording) => {
+            this._isRecordingKeybinding = Boolean(recording);
+          }
+        });
+        this._keybindingsEditor = controller;
+        this._onModalClosedCallback = () => {
+          this._isRecordingKeybinding = false;
+          if (this._keybindingsEditor === controller) {
+            this._keybindingsEditor = null;
+          }
+          try { controller.dispose(); } catch (err) { this.logger.debug('keybindingsEditor dispose skipped.', err); }
+        };
+        controller.mount(slot);
+        return;
+      }
       slot.innerHTML = `
         <div class="codelab-modal-backdrop">
           <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
@@ -20666,9 +20796,7 @@ int main() {
               <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
             </div>
             <div class="codelab-modal__body">
-              <div class="cl-ui-shortcuts-grid">
-                ${rows.map(([label, kbd]) => `<span>${escapeHtml(label)}</span><kbd class="cl-ui-kbd">${escapeHtml(kbd)}</kbd>`).join('')}
-              </div>
+              <p class="cl-ui-muted-note">Keybinding service is unavailable in standalone mode.</p>
             </div>
           </div>
         </div>
@@ -21812,6 +21940,11 @@ int main() {
         try { this._settingsDialog.dispose(); } catch (err) { this.logger.debug('settingsDialog dispose skipped.', err); }
         this._settingsDialog = null;
       }
+      if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
+        try { this._keybindingsEditor.dispose(); } catch (err) { this.logger.debug('keybindingsEditor dispose skipped.', err); }
+        this._keybindingsEditor = null;
+      }
+      this._isRecordingKeybinding = false;
       if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.destroy === 'function') {
         try { this._sqlWorkbenchEditor.destroy(); } catch (err) { this.logger.debug('sqlWorkbenchEditor destroy skipped.', err); }
         this._sqlWorkbenchEditor = null;
@@ -22191,6 +22324,8 @@ int main() {
       openSettings(opts) { if (this._instance) this._instance.openSettings(opts); }
       closeSettings() { if (this._instance) this._instance.closeSettings(); }
       openWorkspaceSettingsJson() { if (this._instance) this._instance.openWorkspaceSettingsJson(); }
+      openWorkspaceKeybindingsJson() { if (this._instance) this._instance.openWorkspaceKeybindingsJson(); }
+      showKeyboardShortcutsReference() { if (this._instance) this._instance.showKeyboardShortcutsReference(); }
       toggleZenMode() { return this._instance ? this._instance.toggleZenMode() : false; }
       importDroppedFiles(fileList, targetFolder = '') { return this._instance ? this._instance.importDroppedFiles(fileList, targetFolder) : Promise.resolve([]); }
       runSql(mode, payload) { return this._instance ? this._instance.runSql(mode, payload) : Promise.resolve(null); }
