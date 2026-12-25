@@ -132,6 +132,7 @@ async function run() {
     const { listeners } = loadWorker({ onDispatch: (msg, port) => { cap.msg = msg; defaultReply(msg, port); } });
     const req = new Request('https://example.com/assets/app.js');
     Object.defineProperty(req, 'referrer', { value: 'https://example.com/__preview/4100/' });
+    Object.defineProperty(req, 'mode', { value: 'cors' });
     const res = await fireFetch(listeners, req);
     assert.equal(res.status, 200);
     assert.equal(cap.msg.port, 4100);

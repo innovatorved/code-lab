@@ -4,6 +4,28 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-25
+
+### Security
+- **Service Worker Referrer & CSP Config Hardening (`src/preview-sw.js`, `src/workbench.ts`)**: Validated same-origin preview referrers and `/__preview/:port/` pathnames before intercepting sub-resources or redirects (#22), and required authenticated workbench handshakes so unauthenticated, null, URL-less, cross-origin, or preview-tab sources fail closed on `codelab:config` messages (#31).
+- **Unconditional Preview CSP Enforcement (`src/csp.ts`, `src/preview-sw.js`, `src/workbench.ts`)**: Enforced workbench CSP unconditionally in both `srcdoc` and Service Worker head injection, escaping non-HTML responses inside `<pre>` with CSP headers/meta tags and ignoring commented/attacker-supplied markers (#28).
+- **Loopback-Only `preview-navigate` Restriction (`src/workbench.ts`)**: Restricted `codelab:preview-navigate` postMessage payloads strictly to valid loopback targets, blocking external, bare-domain, protocol-relative, and userinfo URLs while preserving `noopener,noreferrer` for user-initiated external navigation (#23).
+- **Network Panel Method Allowlist & Trace Escaping (`src/workbench.ts`, `src/runtime.ts`)**: Allowlisted standard HTTP method badge classes and HTML-escaped trace fields (`port`, `fromPort`, `status`, `size`) to prevent attribute/HTML injection (#24).
+- **Linear-Time Glob Matching (`packages/core/src/path.ts`, `src/search.ts`, `src/workbench.ts`)**: Replaced backtracking regex glob matchers with linear-time DP matching to eliminate ReDoS vectors (#32).
+
+### Performance
+- **Lazy-Loaded Engine Chunks & Zod-Free Extensions (`src/chunks/*`, `src/extension-options.ts`, `src/scm.ts`, `src/workbench/xterm-adapter.ts`, `src/extensions/*`, `tools/bundle.js`)**: Split `xterm` and `isomorphic-git` into lazy runtime chunks and replaced Zod validation in extension bundles with lightweight hand-written validators, significantly reducing core and extension bundle sizes (#37).
+- **Incremental Persistent Worker VFS Deltas (`src/runtime.ts`, `src/shell.ts`, `src/workbench.ts`)**: Synced persistent worker VFS state using revision-tracked incremental deltas and lazy snapshots instead of full VFS copies on every run (#38).
+- **VFS Parent-to-Children Adjacency Index (`src/runtime.ts`, `src/shell.ts`)**: Added an O(1) `childrenByDir` adjacency index across runtime and shell VFS operations (#30).
+- **Deferred Snapshots, Batched Git Saves & Indexed Project Metadata (`src/storage.ts`, `src/workbench.ts`)**: Deferred full workspace snapshot builds, batched Git metadata persistence, and indexed project metadata for faster saves and loads (#39).
+- **Batched Terminal DOM Updates & Ring Scrollback Buffer (`src/terminal.ts`)**: Coalesced terminal DOM writes per animation frame and backed scrollback with a fixed-capacity ring buffer (#34).
+- **Single-Pass SQL Token Pipeline (`packages/sql/src/{tokenizer,completions,sql-editor}.ts`)**: Unified SQL tokenization into a single-pass pipeline with lazy completions and dirty-line gutter updates (#36).
+- **Linux Extension Batched Stat Manifest & Delta Pull (`src/extensions/linux.ts`)**: Replaced per-file stat round-trips with a single-exec stat manifest, batched delta pulls, and batched guest writes (#35).
+- **Bounded Worker Pools & Batched Manifests (`src/shell.ts`, `src/runtime.ts`)**: Added bounded concurrency worker pools and batched manifest writes to the package installer (#33).
+- **C++ Extension WASM Module Caching (`src/extensions/cpp.ts`)**: Cached compiled Clang/LLD WebAssembly modules across compilations and deduplicated sysroot header seeding (#29).
+- **Myers Diff Optimization & Debounced Git Gutter (`src/scm.ts`, `src/workbench.ts`)**: Trimmed common prefix/suffix in Myers diff, sliced trace windows, and debounced Git gutter updates (#27).
+- **Workbench & Shell Micro-Optimizations (`src/workbench.ts`, `src/shell.ts`)**: Hoisted Git status lookup out of per-row file tree rendering (#25) and omitted redundant initial file copies when spawning child `PosixShell` instances (#26).
+
 ## [0.8.0] - 2026-12-05
 
 ### Added
