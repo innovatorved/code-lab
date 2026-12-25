@@ -53,7 +53,12 @@ async function runSuite() {
   await test('A1 setChaosRule, getChaosRule, listChaosRules, clearChaosRules lifecycle', () => {
     const pt = runtime.createVirtualPortTable();
     assert.equal(typeof pt.setChaosRule, 'function');
-    const rule = pt.setChaosRule(3001, { latencyMs: 120, jitterMs: 30, errorRate: 0.25, errorStatus: 503 });
+    const rule = pt.setChaosRule(3001, {
+      latencyMs: 120,
+      jitterMs: 30,
+      errorRate: 0.25,
+      errorStatus: 503
+    });
     assert.equal(rule.port, 3001);
     assert.equal(rule.latencyMs, 120);
     assert.equal(rule.errorRate, 0.25);
@@ -64,7 +69,10 @@ async function runSuite() {
 
   await test('A2 crashed rule rejects dispatchRequest with ECONNREFUSED and chaosEffect="CRASHED"', async () => {
     const pt = runtime.createVirtualPortTable();
-    pt.registerServer(3001, { name: 'http', fetch: async () => new Response('ok', { status: 200 }) });
+    pt.registerServer(3001, {
+      name: 'http',
+      fetch: async () => new Response('ok', { status: 200 })
+    });
     pt.setChaosRule(3001, { crashed: true });
     await assert.rejects(
       async () => pt.dispatchRequest('http://localhost:3001/', { method: 'GET' }),
@@ -74,7 +82,10 @@ async function runSuite() {
 
   await test('A3 partitionFromPorts blocks traffic from partitioned source port with EHOSTUNREACH', async () => {
     const pt = runtime.createVirtualPortTable();
-    pt.registerServer(3002, { name: 'http', fetch: async () => new Response('ok', { status: 200 }) });
+    pt.registerServer(3002, {
+      name: 'http',
+      fetch: async () => new Response('ok', { status: 200 })
+    });
     pt.setChaosRule(3002, { partitionFromPorts: [3000] });
 
     // Traffic from 3000 is partitioned
@@ -90,7 +101,10 @@ async function runSuite() {
 
   await test('A4 errorRate=1 injects HTTP 503 fault response with x-codelab-chaos header', async () => {
     const pt = runtime.createVirtualPortTable();
-    pt.registerServer(3003, { name: 'http', fetch: async () => new Response('ok', { status: 200 }) });
+    pt.registerServer(3003, {
+      name: 'http',
+      fetch: async () => new Response('ok', { status: 200 })
+    });
     pt.setChaosRule(3003, { errorRate: 1.0, statusCode: 503 });
     const res = await pt.dispatchRequest('http://localhost:3003/health', { method: 'GET' });
     assert.equal(res.status, 503);
@@ -100,7 +114,10 @@ async function runSuite() {
 
   await test('A5 latencyMs delays dispatchRequest by at least the configured latency', async () => {
     const pt = runtime.createVirtualPortTable();
-    pt.registerServer(3004, { name: 'http', fetch: async () => new Response('delayed', { status: 200 }) });
+    pt.registerServer(3004, {
+      name: 'http',
+      fetch: async () => new Response('delayed', { status: 200 })
+    });
     pt.setChaosRule(3004, { latencyMs: 45 });
     const start = Date.now();
     const res = await pt.dispatchRequest('http://localhost:3004/', { method: 'GET' });
@@ -117,7 +134,9 @@ async function runSuite() {
     const db1 = new SqliteDatabase('cluster.db');
     db1.exec('CREATE TABLE urls (code TEXT PRIMARY KEY, target TEXT, hits INTEGER DEFAULT 0)');
     db1.exec('CREATE INDEX idx_urls_target ON urls (target)');
-    db1.exec("INSERT INTO urls (code, target, hits) VALUES ('sd', 'https://system-design-in-depth.vedgupta.in', 42), ('cl', 'https://code-lab.vedgupta.in/', 7)");
+    db1.exec(
+      "INSERT INTO urls (code, target, hits) VALUES ('sd', 'https://system-design-in-depth.vedgupta.in', 42), ('cl', 'https://code-lab.vedgupta.in/', 7)"
+    );
 
     // Verify file exists in VFS
     assert.ok(vfs.existsSync('/workspace/cluster.db'));
@@ -129,7 +148,9 @@ async function runSuite() {
     assert.equal(row.hits, 42);
 
     // Verify EXPLAIN QUERY PLAN reports the secondary index
-    const plan = db2.query("EXPLAIN QUERY PLAN SELECT * FROM urls WHERE target = 'https://code-lab.vedgupta.in/'").all();
+    const plan = db2
+      .query("EXPLAIN QUERY PLAN SELECT * FROM urls WHERE target = 'https://code-lab.vedgupta.in/'")
+      .all();
     assert.ok(plan.length > 0);
     assert.match(plan[0].detail, /idx_urls_target/);
 
@@ -148,10 +169,11 @@ async function runSuite() {
     const pt = runtime.createVirtualPortTable();
     pt.registerServer(4000, {
       name: 'http',
-      fetch: async (req) => new Response(JSON.stringify({ ok: true, url: req.url }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' }
-      })
+      fetch: async (req) =>
+        new Response(JSON.stringify({ ok: true, url: req.url }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
     });
     const sh = shellMod.createPosixShell({ vfs, portTable: pt });
     const res = await sh.execute('hey -n 20 -c 5 http://localhost:4000/api/ping');
@@ -165,7 +187,10 @@ async function runSuite() {
   await test('C2 chaos CLI configures and resets VirtualPortTable fault rules', async () => {
     const vfs = runtime.createVirtualFs({});
     const pt = runtime.createVirtualPortTable();
-    pt.registerServer(4001, { name: 'http', fetch: async () => new Response('ok', { status: 200 }) });
+    pt.registerServer(4001, {
+      name: 'http',
+      fetch: async () => new Response('ok', { status: 200 })
+    });
     const sh = shellMod.createPosixShell({ vfs, portTable: pt });
 
     await sh.execute('chaos latency 4001 150 --jitter 25');
@@ -187,10 +212,16 @@ async function runSuite() {
     const pt = runtime.createVirtualPortTable();
     const sh = shellMod.createPosixShell({ vfs, portTable: pt });
 
-    await sh.execute('sqlite3 app.db "CREATE TABLE nodes (id INTEGER PRIMARY KEY, region TEXT, rps INTEGER)"');
-    await sh.execute("sqlite3 app.db \"INSERT INTO nodes (region, rps) VALUES ('us-east', 1200), ('eu-west', 850)\"");
+    await sh.execute(
+      'sqlite3 app.db "CREATE TABLE nodes (id INTEGER PRIMARY KEY, region TEXT, rps INTEGER)"'
+    );
+    await sh.execute(
+      "sqlite3 app.db \"INSERT INTO nodes (region, rps) VALUES ('us-east', 1200), ('eu-west', 850)\""
+    );
 
-    const jsonRes = await sh.execute('sqlite3 --json app.db "SELECT region, rps FROM nodes ORDER BY rps DESC"');
+    const jsonRes = await sh.execute(
+      'sqlite3 --json app.db "SELECT region, rps FROM nodes ORDER BY rps DESC"'
+    );
     assert.equal(jsonRes.exitCode, 0);
     const parsed = JSON.parse(jsonRes.stdout);
     assert.equal(parsed.length, 2);
@@ -230,7 +261,10 @@ async function runSuite() {
       name: 'gateway',
       fetch: async () => {
         // Forward to 3001 to create a multi-hop service topology edge (:3000 -> :3001)
-        const up = await wb.portTable.dispatchRequest('http://localhost:3001/work', { method: 'GET', _fromPort: 3000 });
+        const up = await wb.portTable.dispatchRequest('http://localhost:3001/work', {
+          method: 'GET',
+          _fromPort: 3000
+        });
         return new Response(await up.text(), { status: up.status });
       }
     });

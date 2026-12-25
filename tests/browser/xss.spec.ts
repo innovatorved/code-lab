@@ -23,13 +23,21 @@ const XSS_README = [
 ].join('\n\n');
 
 test.beforeEach(async ({ page }) => {
-  await page.route('https://cdn.jsdelivr.net/**', route => route.abort());
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.addInitScript(() => {
     (window as any).__xss = false;
     // If a payload manages to execute, record it instead of opening a dialog.
-    (window as any).alert = () => { (window as any).__xss = true; };
-    (window as any).confirm = () => { (window as any).__xss = true; return false; };
-    (window as any).prompt = () => { (window as any).__xss = true; return null; };
+    (window as any).alert = () => {
+      (window as any).__xss = true;
+    };
+    (window as any).confirm = () => {
+      (window as any).__xss = true;
+      return false;
+    };
+    (window as any).prompt = () => {
+      (window as any).__xss = true;
+      return null;
+    };
   });
   await page.goto('/tests/browser/fixtures/');
 });
@@ -43,9 +51,7 @@ async function mountGuideWith(page: import('@playwright/test').Page, readme: str
         'README.md': markdown,
         'index.js': 'console.log("safe");'
       },
-      steps: [
-        { id: 'step-1', title: 'Step 1', instructions: markdown }
-      ]
+      steps: [{ id: 'step-1', title: 'Step 1', instructions: markdown }]
     });
   }, readme);
 }
@@ -64,11 +70,13 @@ test('malicious step instructions render as inert text', async ({ page }) => {
       iframes: root ? root.querySelectorAll('iframe').length : -1,
       images: root ? root.querySelectorAll('img').length : -1,
       eventAttrs: root
-        ? Array.from(root.querySelectorAll('*')).filter(el =>
-            Array.from(el.attributes).some(attr => /^on/i.test(attr.name))
+        ? Array.from(root.querySelectorAll('*')).filter((el) =>
+            Array.from(el.attributes).some((attr) => /^on/i.test(attr.name))
           ).length
         : -1,
-      hrefs: root ? Array.from(root.querySelectorAll('a')).map(a => a.getAttribute('href') || '') : []
+      hrefs: root
+        ? Array.from(root.querySelectorAll('a')).map((a) => a.getAttribute('href') || '')
+        : []
     };
   });
 
@@ -98,7 +106,9 @@ test('malicious README tab renders as inert text', async ({ page }) => {
 
   const result = await page.evaluate(() => {
     const root = document.getElementById('cl-guide-content');
-    const link = Array.from(root?.querySelectorAll('a') || []).find(a => a.textContent === 'click me');
+    const link = Array.from(root?.querySelectorAll('a') || []).find(
+      (a) => a.textContent === 'click me'
+    );
     return {
       xss: (window as any).__xss,
       href: link ? link.getAttribute('href') : null,

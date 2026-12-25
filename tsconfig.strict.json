@@ -16,23 +16,12 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true
   },
-  "include": [
-    "src/csp.ts",
-    "src/logger.ts",
-    "src/html.ts",
-    "src/zip.ts",
-    "src/storage.ts",
-    "src/search.ts",
-    "src/diagnostics.ts",
-    "src/scm.ts",
-    "src/schemas.ts",
-    "src/modular-kernel.ts",
-    "src/workbench/share.ts",
-    "src/workbench/icons.ts",
-    "src/workbench/xterm-adapter.ts",
-    "src/workbench/intellisense.ts",
-    "src/extensions/linux.ts",
-    "src/linux-options.ts",
-    "packages/*/src/**/*.ts"
+  "include": ["src/**/*.ts", "packages/*/src/**/*.ts"],
+  "exclude": [
+    "src/index.ts",
+    "src/runtime.ts",
+    "src/shell.ts",
+    "src/terminal.ts",
+    "src/workbench.ts"
   ]
 }

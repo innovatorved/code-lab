@@ -60,7 +60,12 @@ const ECOMMERCE_SCHEMA = {
     }
   ],
   functions: [
-    { name: 'date_trunc', signature: 'date_trunc(field, source)', returnType: 'timestamptz', description: 'Truncate timestamp' }
+    {
+      name: 'date_trunc',
+      signature: 'date_trunc(field, source)',
+      returnType: 'timestamptz',
+      description: 'Truncate timestamp'
+    }
   ]
 };
 
@@ -99,33 +104,59 @@ async function main() {
   console.log('   SQL Playground & Inline Editor Suite (@innovatorved/code-lab/sql)');
   console.log('════════════════════════════════════════════════════════════════════════════\n');
 
-  await runTest('[S1] Standalone SQL bundle gzip size is < 35 KB (JS + CSS combined) with zero WASM overhead', () => {
-    const jsPath = path.join(loader.DIST, 'code-lab-sql.umd.js');
-    const esmPath = path.join(loader.DIST, 'code-lab-sql.esm.js');
-    const cssPath = path.join(loader.DIST, 'code-lab-sql.css');
-    const dtsPath = path.join(loader.DIST, 'code-lab-sql.d.ts');
+  await runTest(
+    '[S1] Standalone SQL bundle gzip size is < 35 KB (JS + CSS combined) with zero WASM overhead',
+    () => {
+      const jsPath = path.join(loader.DIST, 'code-lab-sql.umd.js');
+      const esmPath = path.join(loader.DIST, 'code-lab-sql.esm.js');
+      const cssPath = path.join(loader.DIST, 'code-lab-sql.css');
+      const dtsPath = path.join(loader.DIST, 'code-lab-sql.d.ts');
 
-    assert.ok(fs.existsSync(jsPath), 'dist/code-lab-sql.umd.js exists');
-    assert.ok(fs.existsSync(esmPath), 'dist/code-lab-sql.esm.js exists');
-    assert.ok(fs.existsSync(cssPath), 'dist/code-lab-sql.css exists');
-    assert.ok(fs.existsSync(dtsPath), 'dist/code-lab-sql.d.ts exists');
+      assert.ok(fs.existsSync(jsPath), 'dist/code-lab-sql.umd.js exists');
+      assert.ok(fs.existsSync(esmPath), 'dist/code-lab-sql.esm.js exists');
+      assert.ok(fs.existsSync(cssPath), 'dist/code-lab-sql.css exists');
+      assert.ok(fs.existsSync(dtsPath), 'dist/code-lab-sql.d.ts exists');
 
-    const jsRaw = fs.readFileSync(jsPath);
-    const cssRaw = fs.readFileSync(cssPath);
-    const combinedGzipBytes = zlib.gzipSync(jsRaw).byteLength + zlib.gzipSync(cssRaw).byteLength;
-    const combinedKb = combinedGzipBytes / 1024;
-    console.log(`      → code-lab-sql gzipped (UMD JS + CSS): ${combinedKb.toFixed(2)} KB (budget: 35.00 KB)`);
-    assert.ok(combinedGzipBytes < 35 * 1024, `Expected < 35 KB gzipped, got ${combinedKb.toFixed(2)} KB`);
+      const jsRaw = fs.readFileSync(jsPath);
+      const cssRaw = fs.readFileSync(cssPath);
+      const combinedGzipBytes = zlib.gzipSync(jsRaw).byteLength + zlib.gzipSync(cssRaw).byteLength;
+      const combinedKb = combinedGzipBytes / 1024;
+      console.log(
+        `      → code-lab-sql gzipped (UMD JS + CSS): ${combinedKb.toFixed(2)} KB (budget: 35.00 KB)`
+      );
+      assert.ok(
+        combinedGzipBytes < 35 * 1024,
+        `Expected < 35 KB gzipped, got ${combinedKb.toFixed(2)} KB`
+      );
 
-    const jsText = jsRaw.toString('utf8');
-    assert.equal(jsText.includes('WebAssembly.instantiate'), false, 'SQL editor bundle must not boot WASM');
-    assert.equal(typeof CodeLab.createSqlEditor, 'function', 'Umbrella attaches CodeLab.createSqlEditor');
-    assert.equal(typeof CodeLabSql.createSqlEditor, 'function', 'Standalone exposes CodeLabSql.createSqlEditor');
-    assert.equal(typeof CodeLabSql.formatSql, 'function', 'Standalone exposes CodeLabSql.formatSql');
-  });
+      const jsText = jsRaw.toString('utf8');
+      assert.equal(
+        jsText.includes('WebAssembly.instantiate'),
+        false,
+        'SQL editor bundle must not boot WASM'
+      );
+      assert.equal(
+        typeof CodeLab.createSqlEditor,
+        'function',
+        'Umbrella attaches CodeLab.createSqlEditor'
+      );
+      assert.equal(
+        typeof CodeLabSql.createSqlEditor,
+        'function',
+        'Standalone exposes CodeLabSql.createSqlEditor'
+      );
+      assert.equal(
+        typeof CodeLabSql.formatSql,
+        'function',
+        'Standalone exposes CodeLabSql.formatSql'
+      );
+    }
+  );
 
-  await runTest('[S2] PostgreSQL 18 and SQLite 3 tokenizers accurately classify dialect-specific syntax', () => {
-    const pgSql = `
+  await runTest(
+    '[S2] PostgreSQL 18 and SQLite 3 tokenizers accurately classify dialect-specific syntax',
+    () => {
+      const pgSql = `
       EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
       WITH RECURSIVE regional AS (
         SELECT o.id::text, o.payload->>'region' AS reg, $1::int AS min_total, $$raw$dollar$$ AS tag
@@ -136,372 +167,1063 @@ async function main() {
       SELECT COUNT(*) FILTER (WHERE min_total > 0) OVER (PARTITION BY reg ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
       FROM regional RETURNING *;
     `;
-    const pgTokens = CodeLabSql.tokenizeSql(pgSql, 'postgres');
-    assert.ok(pgTokens.some((t) => t.type === 'cast' && t.value === '::text'), 'Postgres ::type cast token');
-    assert.ok(pgTokens.some((t) => t.type === 'param' && t.value === '$1'), 'Postgres $1 parameter token');
-    assert.ok(pgTokens.some((t) => t.type === 'string' && t.value === '$$raw$dollar$$'), 'Postgres $$ dollar string');
-    assert.ok(pgTokens.some((t) => t.type === 'operator' && t.value === '->>'), 'Postgres ->> JSONB operator');
-    assert.ok(pgTokens.some((t) => t.type === 'operator' && t.value === '@>'), 'Postgres @> JSONB operator');
-    assert.ok(pgTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'LATERAL'), 'Postgres LATERAL');
-    assert.ok(pgTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'ILIKE'), 'Postgres ILIKE');
+      const pgTokens = CodeLabSql.tokenizeSql(pgSql, 'postgres');
+      assert.ok(
+        pgTokens.some((t) => t.type === 'cast' && t.value === '::text'),
+        'Postgres ::type cast token'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'param' && t.value === '$1'),
+        'Postgres $1 parameter token'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'string' && t.value === '$$raw$dollar$$'),
+        'Postgres $$ dollar string'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'operator' && t.value === '->>'),
+        'Postgres ->> JSONB operator'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'operator' && t.value === '@>'),
+        'Postgres @> JSONB operator'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'LATERAL'),
+        'Postgres LATERAL'
+      );
+      assert.ok(
+        pgTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'ILIKE'),
+        'Postgres ILIKE'
+      );
 
-    const sqliteSql = `
+      const sqliteSql = `
       PRAGMA foreign_keys = ON;
       EXPLAIN QUERY PLAN
       CREATE TABLE \`kv_cache\` ([item_key] TEXT PRIMARY KEY, val BLOB) WITHOUT ROWID;
       INSERT INTO \`kv_cache\` VALUES ('k1', x'cafe') ON CONFLICT(item_key) DO UPDATE SET val = excluded.val
       WHERE item_key GLOB 'k*';
     `;
-    const liteTokens = CodeLabSql.tokenizeSql(sqliteSql, 'sqlite');
-    assert.ok(liteTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'PRAGMA'), 'SQLite PRAGMA');
-    assert.ok(liteTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'GLOB'), 'SQLite GLOB');
-    assert.ok(liteTokens.some((t) => t.type === 'quoted-ident' && t.value === '`kv_cache`'), 'SQLite backtick ident');
-    assert.ok(liteTokens.some((t) => t.type === 'quoted-ident' && t.value === '[item_key]'), 'SQLite bracket ident');
+      const liteTokens = CodeLabSql.tokenizeSql(sqliteSql, 'sqlite');
+      assert.ok(
+        liteTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'PRAGMA'),
+        'SQLite PRAGMA'
+      );
+      assert.ok(
+        liteTokens.some((t) => t.type === 'keyword' && t.value.toUpperCase() === 'GLOB'),
+        'SQLite GLOB'
+      );
+      assert.ok(
+        liteTokens.some((t) => t.type === 'quoted-ident' && t.value === '`kv_cache`'),
+        'SQLite backtick ident'
+      );
+      assert.ok(
+        liteTokens.some((t) => t.type === 'quoted-ident' && t.value === '[item_key]'),
+        'SQLite bracket ident'
+      );
 
-    const html = CodeLabSql.highlightSql("SELECT '<script>alert(1)</script>' FROM orders;", 'postgres');
-    assert.equal(html.includes('<script>'), false, 'highlightSql escapes HTML entities safely');
-  });
-
-  await runTest('[S3] Built-in SQL formatter uppercases keywords, indents clauses, preserves literals, and is idempotent', () => {
-    const messy = "select c.email, count(o.id) as order_cnt from customers c inner join orders o on o.customer_id = c.id where c.tier = 'select from where' group by c.email order by order_cnt desc limit 10;";
-    const formattedOnce = CodeLabSql.formatSql(messy, { dialect: 'postgres', indent: 2, keywordCase: 'upper' });
-    const formattedTwice = CodeLabSql.formatSql(formattedOnce, { dialect: 'postgres', indent: 2, keywordCase: 'upper' });
-
-    assert.equal(formattedOnce, formattedTwice, 'formatSql must be idempotent');
-    assert.match(formattedOnce, /^SELECT\b/);
-    assert.match(formattedOnce, /\nFROM customers c/);
-    assert.match(formattedOnce, /\nINNER JOIN orders o/);
-    assert.match(formattedOnce, /\nWHERE c\.tier = 'select from where'/);
-    assert.match(formattedOnce, /\nGROUP BY c\.email/);
-    assert.match(formattedOnce, /\nORDER BY order_cnt DESC/);
-  });
-
-  await runTest('[S4] Schema-aware autocomplete resolves table aliases (SELECT o.), CTEs, PK/FK badges, and suppresses in strings/comments', () => {
-    const query = 'WITH recent_cte AS (SELECT 1) SELECT o. FROM customers c JOIN orders o ON o.customer_id = c.id';
-    const dotOffset = query.indexOf('o.') + 2;
-
-    const items = CodeLabSql.completeSql(query, dotOffset, ECOMMERCE_SCHEMA, 'postgres');
-    const labels = items.map((it) => it.label);
-    assert.deepEqual(
-      labels,
-      ['id', 'customer_id', 'total_cents', 'payload', 'created_at'],
-      'typing o. must resolve alias o -> orders columns'
-    );
-    const pkCol = items.find((it) => it.label === 'id');
-    const fkCol = items.find((it) => it.label === 'customer_id');
-    assert.equal(pkCol.secondaryBadge, 'PK');
-    assert.equal(fkCol.secondaryBadge, 'FK→customers.id');
-
-    // FROM clause suggests schema tables + CTEs
-    const fromQuery = 'WITH active_users AS (SELECT 1) SELECT * FROM ';
-    const fromItems = CodeLabSql.completeSql(fromQuery, fromQuery.length, ECOMMERCE_SCHEMA, 'postgres');
-    assert.ok(fromItems.some((it) => it.kind === 'table' && it.label === 'orders'));
-    assert.ok(fromItems.some((it) => it.kind === 'cte' && it.label === 'active_users'));
-
-    // Never suggest inside string literal or line comment
-    const inStr = "SELECT 'o.";
-    assert.equal(CodeLabSql.completeSql(inStr, inStr.length, ECOMMERCE_SCHEMA, 'postgres').length, 0);
-    const inComment = 'SELECT 1 -- o.';
-    assert.equal(CodeLabSql.completeSql(inComment, inComment.length, ECOMMERCE_SCHEMA, 'postgres').length, 0);
-  });
-
-  await runTest('[S5] parseSqlEngineError maps PostgreSQL/PGlite POSITION + HINT and SQLite near "..." to exact token spans', () => {
-    const badPg = 'SELECT id,\n       totl_cents\nFROM orders;';
-    const pos = badPg.indexOf('totl_cents') + 1; // 1-based Postgres position
-    const pgDiag = CodeLabSql.parseSqlEngineError(
-      {
-        message: 'ERROR: column "totl_cents" does not exist\nHINT: Perhaps you meant to reference the column "orders.total_cents".',
-        position: String(pos)
-      },
-      badPg,
-      'postgres'
-    );
-    assert.equal(pgDiag.line, 2);
-    assert.equal(badPg.slice(pgDiag.fromOffset, pgDiag.toOffset), 'totl_cents');
-    assert.match(pgDiag.hint || '', /orders\.total_cents/);
-
-    const badSqlite = 'SELECT id FORM orders;';
-    const liteDiag = CodeLabSql.parseSqlEngineError(
-      new Error('SQLITE_ERROR: near "FORM": syntax error'),
-      badSqlite,
-      'sqlite'
-    );
-    assert.equal(liteDiag.line, 1);
-    assert.equal(badSqlite.slice(liteDiag.fromOffset, liteDiag.toOffset), 'FORM');
-  });
-
-  await runTest('[S6] createSqlEditor mounts 5+ inline instances safely and handles Cmd+Enter selection, format, comment toggle, Esc->Tab, and diagnostics', () => {
-    // Mount 5 inline SQL editors on the same page simultaneously
-    const inlineInstances = [];
-    for (let i = 0; i < 5; i++) {
-      const box = doc.createElement('div');
-      doc.body.appendChild(box);
-      const ed = CodeLabSql.createSqlEditor(box, {
-        mode: 'inline',
-        dialect: 'postgres',
-        value: `SELECT ${i + 1} AS step_num;`,
-        minLines: 2,
-        maxLines: 8
-      });
-      inlineInstances.push(ed);
-      assert.equal(box.querySelectorAll('.cl-sql-textarea').length, 1);
-      assert.equal(box.querySelectorAll('.cl-sql-toolbar').length, 0, 'inline mode hides heavy toolbar by default');
+      const html = CodeLabSql.highlightSql(
+        "SELECT '<script>alert(1)</script>' FROM orders;",
+        'postgres'
+      );
+      assert.equal(html.includes('<script>'), false, 'highlightSql escapes HTML entities safely');
     }
-    assert.equal(inlineInstances[4].getValue(), 'SELECT 5 AS step_num;');
-    for (const ed of inlineInstances) ed.destroy();
+  );
 
-    // Full playground editor ergonomics & accessibility test
-    const host = doc.createElement('div');
-    doc.body.appendChild(host);
-    const runCalls = [];
-    const editor = CodeLabSql.createSqlEditor(host, {
-      mode: 'playground',
-      dialect: 'postgres',
-      schema: ECOMMERCE_SCHEMA,
-      theme: 'light',
-      value: 'select id from customers;\nselect count(*) from orders;',
-      onRun: (payload) => runCalls.push(payload)
-    });
+  await runTest(
+    '[S3] Built-in SQL formatter uppercases keywords, indents clauses, preserves literals, and is idempotent',
+    () => {
+      const messy =
+        "select c.email, count(o.id) as order_cnt from customers c inner join orders o on o.customer_id = c.id where c.tier = 'select from where' group by c.email order by order_cnt desc limit 10;";
+      const formattedOnce = CodeLabSql.formatSql(messy, {
+        dialect: 'postgres',
+        indent: 2,
+        keywordCase: 'upper'
+      });
+      const formattedTwice = CodeLabSql.formatSql(formattedOnce, {
+        dialect: 'postgres',
+        indent: 2,
+        keywordCase: 'upper'
+      });
 
-    const rootEl = host.querySelector('.cl-sql-root');
-    const textarea = host.querySelector('.cl-sql-textarea');
-    assert.equal(rootEl.getAttribute('data-theme'), 'light');
-    assert.equal(textarea.getAttribute('role'), 'textbox');
-    assert.equal(textarea.getAttribute('aria-multiline'), 'true');
+      assert.equal(formattedOnce, formattedTwice, 'formatSql must be idempotent');
+      assert.match(formattedOnce, /^SELECT\b/);
+      assert.match(formattedOnce, /\nFROM customers c/);
+      assert.match(formattedOnce, /\nINNER JOIN orders o/);
+      assert.match(formattedOnce, /\nWHERE c\.tier = 'select from where'/);
+      assert.match(formattedOnce, /\nGROUP BY c\.email/);
+      assert.match(formattedOnce, /\nORDER BY order_cnt DESC/);
+    }
+  );
 
-    // 1. Cmd+Enter with selection runs ONLY selectedSql as effectiveSql
-    const fullVal = editor.getValue();
-    const secondStmtStart = fullVal.indexOf('select count(*)');
-    textarea.selectionStart = secondStmtStart;
-    textarea.selectionEnd = fullVal.length;
-    fireKey(textarea, { key: 'Enter', metaKey: true });
-    assert.equal(runCalls.length, 1);
-    assert.equal(runCalls[0].selectedSql, 'select count(*) from orders;');
-    assert.equal(runCalls[0].effectiveSql, 'select count(*) from orders;');
-    assert.equal(runCalls[0].sql, fullVal);
+  await runTest(
+    '[S4] Schema-aware autocomplete resolves table aliases (SELECT o.), CTEs, PK/FK badges, and suppresses in strings/comments',
+    () => {
+      const query =
+        'WITH recent_cte AS (SELECT 1) SELECT o. FROM customers c JOIN orders o ON o.customer_id = c.id';
+      const dotOffset = query.indexOf('o.') + 2;
 
-    // 2. IME composition guard: Enter while composing must NOT trigger run
-    fireKey(textarea, { key: 'Enter', metaKey: true, isComposing: true });
-    assert.equal(runCalls.length, 1, 'IME composition Enter must not submit query');
+      const items = CodeLabSql.completeSql(query, dotOffset, ECOMMERCE_SCHEMA, 'postgres');
+      const labels = items.map((it) => it.label);
+      assert.deepEqual(
+        labels,
+        ['id', 'customer_id', 'total_cents', 'payload', 'created_at'],
+        'typing o. must resolve alias o -> orders columns'
+      );
+      const pkCol = items.find((it) => it.label === 'id');
+      const fkCol = items.find((it) => it.label === 'customer_id');
+      assert.equal(pkCol.secondaryBadge, 'PK');
+      assert.equal(fkCol.secondaryBadge, 'FK→customers.id');
 
-    // 3. Shift+Alt+F formats SQL
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = 0;
-    fireKey(textarea, { key: 'F', shiftKey: true, altKey: true });
-    assert.match(editor.getValue(), /^SELECT\s+id\nFROM customers;/);
+      // FROM clause suggests schema tables + CTEs
+      const fromQuery = 'WITH active_users AS (SELECT 1) SELECT * FROM ';
+      const fromItems = CodeLabSql.completeSql(
+        fromQuery,
+        fromQuery.length,
+        ECOMMERCE_SCHEMA,
+        'postgres'
+      );
+      assert.ok(fromItems.some((it) => it.kind === 'table' && it.label === 'orders'));
+      assert.ok(fromItems.some((it) => it.kind === 'cte' && it.label === 'active_users'));
 
-    // 4. Cmd+/ toggles `-- ` line comment on and off
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = 6;
-    fireKey(textarea, { key: '/', metaKey: true });
-    assert.match(editor.getValue(), /^-- SELECT/);
-    fireKey(textarea, { key: '/', metaKey: true });
-    assert.match(editor.getValue(), /^SELECT/);
+      // Never suggest inside string literal or line comment
+      const inStr = "SELECT 'o.";
+      assert.equal(
+        CodeLabSql.completeSql(inStr, inStr.length, ECOMMERCE_SCHEMA, 'postgres').length,
+        0
+      );
+      const inComment = 'SELECT 1 -- o.';
+      assert.equal(
+        CodeLabSql.completeSql(inComment, inComment.length, ECOMMERCE_SCHEMA, 'postgres').length,
+        0
+      );
+    }
+  );
 
-    // 5. Esc enables Tab-moves-focus mode (WCAG 2.1.2 no keyboard trap)
-    fireKey(textarea, { key: 'Escape' });
-    const tabAfterEsc = fireKey(textarea, { key: 'Tab' });
-    assert.equal(tabAfterEsc.defaultPrevented, false, 'After Esc, Tab must not preventDefault so focus leaves editor');
+  await runTest(
+    '[S5] parseSqlEngineError maps PostgreSQL/PGlite POSITION + HINT and SQLite near "..." to exact token spans',
+    () => {
+      const badPg = 'SELECT id,\n       totl_cents\nFROM orders;';
+      const pos = badPg.indexOf('totl_cents') + 1; // 1-based Postgres position
+      const pgDiag = CodeLabSql.parseSqlEngineError(
+        {
+          message:
+            'ERROR: column "totl_cents" does not exist\nHINT: Perhaps you meant to reference the column "orders.total_cents".',
+          position: String(pos)
+        },
+        badPg,
+        'postgres'
+      );
+      assert.equal(pgDiag.line, 2);
+      assert.equal(badPg.slice(pgDiag.fromOffset, pgDiag.toOffset), 'totl_cents');
+      assert.match(pgDiag.hint || '', /orders\.total_cents/);
 
-    // 6. Diagnostics wavy underline + ARIA live region + clearDiagnostics
-    const diag = CodeLabSql.parseSqlEngineError(
-      new Error('SQLITE_ERROR: near "customers": table missing'),
-      editor.getValue(),
-      'sqlite'
-    );
-    editor.setDiagnostics([diag]);
-    assert.ok(host.querySelector('.cl-sql-diag-error'), 'backdrop renders wavy error span');
-    const diagBanner = host.querySelector('.cl-sql-diagnostics');
-    assert.equal(diagBanner.getAttribute('data-visible'), 'true');
-    editor.clearDiagnostics();
-    assert.equal(diagBanner.getAttribute('data-visible'), 'false');
+      const badSqlite = 'SELECT id FORM orders;';
+      const liteDiag = CodeLabSql.parseSqlEngineError(
+        new Error('SQLITE_ERROR: near "FORM": syntax error'),
+        badSqlite,
+        'sqlite'
+      );
+      assert.equal(liteDiag.line, 1);
+      assert.equal(badSqlite.slice(liteDiag.fromOffset, liteDiag.toOffset), 'FORM');
+    }
+  );
 
-    // 7. insertAtCursor for clickable schema pills
-    editor.setValue('SELECT  FROM orders;');
-    textarea.selectionStart = 7;
-    textarea.selectionEnd = 7;
-    editor.insertAtCursor('total_cents');
-    assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
-
-    editor.destroy();
-  });
-
-  await runTest('[S7] CodeLabWorkbench supports SQL Guided Labs (single-file chrome, custom sqlRunner, and built-in SQLite fallback)', async () => {
-    localStorageStore.clear();
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
-
-    const runnerRequests = [];
-    const wb = new CodeLabWorkbench(mountEl, {
-      lang: 'sql',
-      sqlDialect: 'postgres',
-      persistState: false,
-      code: 'SELECT id, total_cents FROM orders WHERE total_cents > 1000;',
-      steps: [
-        { id: 'step-1', title: 'Filter High-Value Orders', instructions: 'Select orders above 1000 cents.' },
-        { id: 'step-2', title: 'Aggregate by Customer', instructions: 'Group totals by customer_id.' }
-      ],
-      sqlRunner: async (req) => {
-        runnerRequests.push(req);
-        return {
-          columns: ['id', 'total_cents'],
-          rows: [[101, 4500], [102, 8900]],
-          rowCount: 2,
-          durationMs: 1.8,
-          verification: {
-            passed: true,
-            message: 'Step 1 verified: 2 high-value orders returned.'
-          }
-        };
+  await runTest(
+    '[S6] createSqlEditor mounts 5+ inline instances safely and handles Cmd+Enter selection, format, comment toggle, Esc->Tab, and diagnostics',
+    () => {
+      // Mount 5 inline SQL editors on the same page simultaneously
+      const inlineInstances = [];
+      for (let i = 0; i < 5; i++) {
+        const box = doc.createElement('div');
+        doc.body.appendChild(box);
+        const ed = CodeLabSql.createSqlEditor(box, {
+          mode: 'inline',
+          dialect: 'postgres',
+          value: `SELECT ${i + 1} AS step_num;`,
+          minLines: 2,
+          maxLines: 8
+        });
+        inlineInstances.push(ed);
+        assert.equal(box.querySelectorAll('.cl-sql-textarea').length, 1);
+        assert.equal(
+          box.querySelectorAll('.cl-sql-toolbar').length,
+          0,
+          'inline mode hides heavy toolbar by default'
+        );
       }
-    });
+      assert.equal(inlineInstances[4].getValue(), 'SELECT 5 AS step_num;');
+      for (const ed of inlineInstances) ed.destroy();
 
-    assert.equal(
-      mountEl.classList.contains('is-sql-single-file') ||
-        Boolean(mountEl.querySelector('.is-sql-single-file')),
-      true,
-      'single-file SQL workbench hides multi-file explorer noise'
-    );
+      // Full playground editor ergonomics & accessibility test
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const runCalls = [];
+      const editor = CodeLabSql.createSqlEditor(host, {
+        mode: 'playground',
+        dialect: 'postgres',
+        schema: ECOMMERCE_SCHEMA,
+        theme: 'light',
+        value: 'select id from customers;\nselect count(*) from orders;',
+        onRun: (payload) => runCalls.push(payload)
+      });
 
-    const res = await wb.runSql('verify');
-    assert.equal(runnerRequests.length, 1);
-    assert.equal(runnerRequests[0].dialect, 'postgres');
-    assert.equal(runnerRequests[0].mode, 'verify');
-    assert.equal(res.rowCount, 2);
-    assert.equal(wb.completedSteps.has('step-1'), true, 'passing sqlRunner verification marks Guided Lab step complete');
+      const rootEl = host.querySelector('.cl-sql-root');
+      const textarea = host.querySelector('.cl-sql-textarea');
+      const completionList =
+        (document.body && document.body.querySelector('.cl-sql-completions')) ||
+        host.querySelector('.cl-sql-completions');
+      const srStatus = host.querySelector('.cl-sql-sr-only');
+      assert.equal(rootEl.getAttribute('data-theme'), 'light');
+      assert.equal(textarea.getAttribute('role'), 'combobox');
+      assert.equal(
+        textarea.getAttribute('aria-multiline'),
+        null,
+        'aria-multiline must be omitted on role="combobox"'
+      );
+      assert.equal(textarea.getAttribute('aria-haspopup'), 'listbox');
+      assert.equal(textarea.getAttribute('aria-autocomplete'), 'list');
+      assert.equal(textarea.getAttribute('aria-controls'), completionList.id);
+      assert.equal(textarea.getAttribute('aria-expanded'), 'false');
+      assert.equal(textarea.getAttribute('aria-activedescendant'), null);
+      assert.equal(completionList.getAttribute('role'), 'listbox');
+      assert.equal(completionList.getAttribute('aria-label'), 'SQL Completions');
+      assert.equal(srStatus.getAttribute('role'), 'status');
+      assert.equal(srStatus.getAttribute('aria-live'), 'polite');
 
-    const tableHtml = mountEl.innerHTML;
-    assert.ok(tableHtml.includes('cl-sql-results-table'), 'workbench renders semantic SQL results table');
-    assert.ok(tableHtml.includes('4500') && tableHtml.includes('8900'), 'SQL result cells rendered');
-    wb.destroy();
+      // 1. Cmd+Enter with selection runs ONLY selectedSql as effectiveSql
+      const fullVal = editor.getValue();
+      const secondStmtStart = fullVal.indexOf('select count(*)');
+      textarea.selectionStart = secondStmtStart;
+      textarea.selectionEnd = fullVal.length;
+      fireKey(textarea, { key: 'Enter', metaKey: true });
+      assert.equal(runCalls.length, 1);
+      assert.equal(runCalls[0].selectedSql, 'select count(*) from orders;');
+      assert.equal(runCalls[0].effectiveSql, 'select count(*) from orders;');
+      assert.equal(runCalls[0].sql, fullVal);
 
-    // Built-in SQLite fallback when no custom `sqlRunner` is supplied
-    const fallbackEl = doc.createElement('div');
-    doc.body.appendChild(fallbackEl);
-    const wbFallback = new CodeLabWorkbench(fallbackEl, {
-      lang: 'sql',
-      sqlDialect: 'sqlite',
-      persistState: false,
-      code: `
+      // 2. IME composition guard: Enter while composing must NOT trigger run
+      fireKey(textarea, { key: 'Enter', metaKey: true, isComposing: true });
+      assert.equal(runCalls.length, 1, 'IME composition Enter must not submit query');
+
+      // 3. Shift+Alt+F formats SQL
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = 0;
+      fireKey(textarea, { key: 'F', shiftKey: true, altKey: true });
+      assert.match(editor.getValue(), /^SELECT\s+id\nFROM customers;/);
+
+      // 4. Cmd+/ toggles `-- ` line comment on and off
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = 6;
+      fireKey(textarea, { key: '/', metaKey: true });
+      assert.match(editor.getValue(), /^-- SELECT/);
+      fireKey(textarea, { key: '/', metaKey: true });
+      assert.match(editor.getValue(), /^SELECT/);
+
+      // 5. Esc enables Tab-moves-focus mode (WCAG 2.1.2 no keyboard trap)
+      fireKey(textarea, { key: 'Escape' });
+      const tabAfterEsc = fireKey(textarea, { key: 'Tab' });
+      assert.equal(
+        tabAfterEsc.defaultPrevented,
+        false,
+        'After Esc, Tab must not preventDefault so focus leaves editor'
+      );
+
+      // 6. Diagnostics wavy underline + ARIA live region + clearDiagnostics
+      const diag = CodeLabSql.parseSqlEngineError(
+        new Error('SQLITE_ERROR: near "customers": table missing'),
+        editor.getValue(),
+        'sqlite'
+      );
+      editor.setDiagnostics([diag]);
+      assert.ok(host.querySelector('.cl-sql-diag-error'), 'backdrop renders wavy error span');
+      const diagBanner = host.querySelector('.cl-sql-diagnostics');
+      assert.equal(diagBanner.getAttribute('data-visible'), 'true');
+      editor.clearDiagnostics();
+      assert.equal(diagBanner.getAttribute('data-visible'), 'false');
+
+      // 7. insertAtCursor for clickable schema pills
+      editor.setValue('SELECT  FROM orders;');
+      textarea.selectionStart = 7;
+      textarea.selectionEnd = 7;
+      editor.insertAtCursor('total_cents');
+      assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
+
+      editor.destroy();
+    }
+  );
+
+  await runTest(
+    '[S7] CodeLabWorkbench supports SQL Guided Labs (single-file chrome, custom sqlRunner, and built-in SQLite fallback)',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const runnerRequests = [];
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT id, total_cents FROM orders WHERE total_cents > 1000;',
+        steps: [
+          {
+            id: 'step-1',
+            title: 'Filter High-Value Orders',
+            instructions: 'Select orders above 1000 cents.'
+          },
+          {
+            id: 'step-2',
+            title: 'Aggregate by Customer',
+            instructions: 'Group totals by customer_id.'
+          }
+        ],
+        sqlRunner: async (req) => {
+          runnerRequests.push(req);
+          return {
+            columns: ['id', 'total_cents'],
+            rows: [
+              [101, 4500],
+              [102, 8900]
+            ],
+            rowCount: 2,
+            durationMs: 1.8,
+            verification: {
+              passed: true,
+              message: 'Step 1 verified: 2 high-value orders returned.'
+            }
+          };
+        }
+      });
+
+      assert.equal(
+        mountEl.classList.contains('is-sql-single-file') ||
+          Boolean(mountEl.querySelector('.is-sql-single-file')),
+        true,
+        'single-file SQL workbench hides multi-file explorer noise'
+      );
+
+      const res = await wb.runSql('verify');
+      assert.equal(runnerRequests.length, 1);
+      assert.equal(runnerRequests[0].dialect, 'postgres');
+      assert.equal(runnerRequests[0].mode, 'verify');
+      assert.equal(res.rowCount, 2);
+      assert.equal(
+        wb.completedSteps.has('step-1'),
+        true,
+        'passing sqlRunner verification marks Guided Lab step complete'
+      );
+
+      const tableHtml = mountEl.innerHTML;
+      assert.ok(
+        tableHtml.includes('cl-sql-results-table'),
+        'workbench renders semantic SQL results table'
+      );
+      assert.ok(
+        tableHtml.includes('4500') && tableHtml.includes('8900'),
+        'SQL result cells rendered'
+      );
+      wb.destroy();
+
+      // Built-in SQLite fallback when no custom `sqlRunner` is supplied
+      const fallbackEl = doc.createElement('div');
+      doc.body.appendChild(fallbackEl);
+      const wbFallback = new CodeLabWorkbench(fallbackEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        code: `
         CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);
         INSERT INTO items (id, name) VALUES (1, 'B-Tree'), (2, 'WAL');
         SELECT id, name FROM items ORDER BY id;
       `
-    });
-    const fallbackRes = await wbFallback.runSql('run');
-    assert.equal(fallbackRes.rowCount, 2);
-    assert.deepEqual(fallbackRes.columns, ['id', 'name']);
-    wbFallback.destroy();
-  });
+      });
+      const fallbackRes = await wbFallback.runSql('run');
+      assert.equal(fallbackRes.rowCount, 2);
+      assert.deepEqual(fallbackRes.columns, ['id', 'name']);
+      wbFallback.destroy();
+    }
+  );
 
-  await runTest('[S8] Guided SQL toolbar exposes Explain Plan, non-verify runs do not auto-complete steps, and editor overlays/shortcuts behave cleanly', async () => {
-    localStorageStore.clear();
-    const mountEl = doc.createElement('div');
-    doc.body.appendChild(mountEl);
+  await runTest(
+    '[S8] highlightSql sorted diagnostic sweep produces byte-identical HTML to first-match reference on overlapping diagnostics',
+    () => {
+      const sql =
+        'SELECT o.id, o.total_cents, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.total_cents > 100;';
+      const diagnostics = [
+        // Later range appears FIRST in diagnostics array (must win over broader earlier-starting range)
+        {
+          severity: 'error',
+          message: 'first-in-array-error <check>',
+          fromOffset: sql.indexOf('total_cents'),
+          toOffset: sql.indexOf('total_cents') + 'total_cents'.length
+        },
+        // Broad warning spanning line 1 (starts earlier than diagnostic 0, must lose on `total_cents`, win on `SELECT`, `o`, `id`, `c`, `email`)
+        { severity: 'warning', message: 'broad-line-1-warning', line: 1 },
+        // Exact same span as diagnostic 0 with different severity (must lose to diagnostic 0)
+        {
+          severity: 'info',
+          message: 'duplicate-span-info',
+          fromOffset: sql.indexOf('total_cents'),
+          toOffset: sql.indexOf('total_cents') + 'total_cents'.length
+        },
+        // Line+column diagnostic on line 3
+        { severity: 'info', message: 'line3-col-info', line: 3, column: 6 },
+        // Line 4 second `total_cents`
+        {
+          severity: 'warning',
+          message: 'line4-warning',
+          fromOffset: sql.lastIndexOf('total_cents'),
+          toOffset: sql.lastIndexOf('total_cents') + 'total_cents'.length
+        }
+      ];
 
-    const runnerModes = [];
-    const wb = new CodeLabWorkbench(mountEl, {
-      lang: 'sql',
-      sqlDialect: 'sqlite',
-      persistState: false,
-      code: 'SELECT 1 AS n;',
-      steps: [
-        { id: 's1', title: 'Step 1', instructions: 'Write query.' },
-        { id: 's2', title: 'Step 2', instructions: 'Inspect plan.' }
-      ],
-      sqlRunner: async (req) => {
-        runnerModes.push(req.mode);
-        if (req.mode === 'explain') {
+      // Reference O(T * D) implementation matching baseline commit ebf3d46
+      function referenceHighlight(src, dialect, diags) {
+        const tokens = CodeLabSql.tokenizeSql(src, dialect);
+        const lineStarts = [0];
+        for (let i = 0; i < src.length; i++) {
+          if (src[i] === '\n') lineStarts.push(i + 1);
+        }
+        const ranges = [];
+        for (const d of diags) {
+          let from = d.fromOffset;
+          let to = d.toOffset;
+          if (from === undefined && d.line !== undefined && d.line >= 1) {
+            const lineIdx = Math.min(d.line - 1, lineStarts.length - 1);
+            const lineStart = lineStarts[lineIdx];
+            const nextNl = src.indexOf('\n', lineStart);
+            const lineEnd = nextNl === -1 ? src.length : nextNl;
+            if (d.column !== undefined && d.column >= 1) {
+              from = Math.min(lineStart + d.column - 1, lineEnd);
+              let tokEnd = from;
+              while (tokEnd < lineEnd && !/\s|[(),;]/.test(src[tokEnd])) tokEnd++;
+              to = tokEnd > from ? tokEnd : Math.min(from + 1, lineEnd);
+            } else {
+              from = lineStart;
+              to = lineEnd;
+            }
+          }
+          if (from !== undefined) {
+            const safeFrom = Math.max(0, Math.min(from, src.length));
+            const safeTo = Math.max(safeFrom + 1, Math.min(to ?? safeFrom + 1, src.length));
+            if (safeFrom < src.length) {
+              ranges.push({ from: safeFrom, to: safeTo, severity: d.severity, message: d.message });
+            }
+          }
+        }
+        const clsMap = {
+          keyword: 'cl-sql-tok-kw',
+          function: 'cl-sql-tok-fn',
+          type: 'cl-sql-tok-type',
+          cast: 'cl-sql-tok-type',
+          string: 'cl-sql-tok-str',
+          number: 'cl-sql-tok-num',
+          operator: 'cl-sql-tok-op',
+          param: 'cl-sql-tok-param',
+          'quoted-ident': 'cl-sql-tok-qident',
+          comment: 'cl-sql-tok-comment'
+        };
+        const parts = [];
+        for (const tok of tokens) {
+          const cls = clsMap[tok.type] || null;
+          const overlapping = ranges.find((r) => tok.start < r.to && tok.end > r.from);
+          const escaped = CodeLabSql.escapeSqlHtml(tok.value);
+          let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
+          if (overlapping && tok.type !== 'whitespace') {
+            const diagCls =
+              overlapping.severity === 'error'
+                ? 'cl-sql-diag-error'
+                : overlapping.severity === 'warning'
+                  ? 'cl-sql-diag-warning'
+                  : 'cl-sql-diag-info';
+            rendered = `<span class="${diagCls}" title="${CodeLabSql.escapeSqlHtml(overlapping.message)}">${rendered}</span>`;
+          }
+          parts.push(rendered);
+        }
+        if (src.endsWith('\n') || src.length === 0) parts.push(' ');
+        return parts.join('');
+      }
+
+      const actual = CodeLabSql.highlightSql(sql, 'postgres', diagnostics);
+      const expected = referenceHighlight(sql, 'postgres', diagnostics);
+      assert.equal(
+        actual,
+        expected,
+        'highlightSql must be byte-identical to first-match reference'
+      );
+
+      // Also verify empty diagnostics and trailing newline
+      assert.equal(
+        CodeLabSql.highlightSql(sql + '\n', 'postgres', []),
+        referenceHighlight(sql + '\n', 'postgres', []),
+        'highlightSql with empty diagnostics and trailing newline must match'
+      );
+    }
+  );
+
+  await runTest(
+    '[S9] Single-pass tokenization on input events, lazy alias extraction, and maxItems early exit',
+    () => {
+      const esbuild = require('esbuild');
+      const vm = require('node:vm');
+      const built = esbuild.buildSync({
+        entryPoints: [path.resolve(__dirname, '..', 'packages', 'sql', 'src', 'index.ts')],
+        bundle: true,
+        write: false,
+        format: 'cjs',
+        platform: 'neutral',
+        mainFields: ['module', 'main']
+      });
+      let code = built.outputFiles[0].text;
+      assert.ok(code.includes('function tokenizeSql('), 'unminified bundle exposes tokenizeSql');
+      assert.ok(
+        code.includes('function extractTableAliasesFromTokens('),
+        'unminified bundle exposes extractTableAliasesFromTokens'
+      );
+      code = code.replace(
+        /function tokenizeSql\(([^)]*)\)\s*\{/,
+        'function tokenizeSql($1) { __counts.tokenize++;'
+      );
+      code = code.replace(
+        /function extractTableAliasesFromTokens\(([^)]*)\)\s*\{/,
+        'function extractTableAliasesFromTokens($1) { __counts.aliases++;'
+      );
+
+      const counts = { tokenize: 0, aliases: 0 };
+      const mod = { exports: {} };
+      vm.runInNewContext(code, {
+        module: mod,
+        exports: mod.exports,
+        __counts: counts,
+        document: doc,
+        window: globalThis.window,
+        MutationObserver: globalThis.MutationObserver,
+        setTimeout
+      });
+      const InstrumentedSql = mod.exports;
+
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const editor = InstrumentedSql.createSqlEditor(host, {
+        mode: 'inline',
+        dialect: 'postgres',
+        schema: ECOMMERCE_SCHEMA,
+        value: 'SELECT o.id FROM customers c JOIN orders o ON o.customer_id = c.id;'
+      });
+      const textarea = host.querySelector('.cl-sql-textarea');
+
+      // 1. Ordinary character input with prefix -> tokenizeSql called at most ONCE
+      counts.tokenize = 0;
+      counts.aliases = 0;
+      textarea.value = 'SELECT tot FROM customers c JOIN orders o ON o.customer_id = c.id;';
+      textarea.selectionStart = 10;
+      textarea.selectionEnd = 10;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(counts.tokenize, 1, 'input with prefix must call tokenizeSql exactly once');
+      assert.equal(counts.aliases, 1, 'input with prefix extracts aliases once');
+
+      // 2. Dot qualifier input `o.` -> tokenizeSql called at most ONCE
+      counts.tokenize = 0;
+      counts.aliases = 0;
+      textarea.value = 'SELECT o. FROM customers c JOIN orders o ON o.customer_id = c.id;';
+      textarea.selectionStart = 9;
+      textarea.selectionEnd = 9;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(
+        counts.tokenize,
+        1,
+        'input with dot qualifier must call tokenizeSql exactly once'
+      );
+      assert.equal(counts.aliases, 1, 'dot qualifier extracts aliases once');
+
+      // 3. Space / non-triggering cursor -> tokenizeSql called ONCE and alias extraction SKIPPED
+      counts.tokenize = 0;
+      counts.aliases = 0;
+      textarea.value = 'SELECT o.id,  FROM customers c JOIN orders o ON o.customer_id = c.id;';
+      textarea.selectionStart = 13;
+      textarea.selectionEnd = 13;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(counts.tokenize, 1, 'non-triggering input must call tokenizeSql exactly once');
+      assert.equal(counts.aliases, 0, 'non-triggering cursor must skip extractTableAliases');
+
+      // 4. setDiagnostics / clearDiagnostics with unchanged SQL -> 0 tokenizeSql calls
+      counts.tokenize = 0;
+      editor.setDiagnostics([{ severity: 'error', message: 'boom', fromOffset: 7, toOffset: 11 }]);
+      editor.clearDiagnostics();
+      assert.equal(counts.tokenize, 0, 'setDiagnostics/clearDiagnostics reuse cached tokens');
+
+      // 5. Direct completeSql skips extractTableAliases when cursor has no trigger
+      counts.aliases = 0;
+      const noTrigger = InstrumentedSql.completeSql(
+        'SELECT 1 + ',
+        11,
+        ECOMMERCE_SCHEMA,
+        'postgres',
+        10
+      );
+      assert.equal(noTrigger.length, 0);
+      assert.equal(counts.aliases, 0, 'completeSql skips alias extraction when no trigger');
+
+      // 6. maxItems cap stops early and preserves exact order
+      const capped = CodeLabSql.completeSql(
+        'SELECT c FROM orders o',
+        8,
+        ECOMMERCE_SCHEMA,
+        'postgres',
+        2
+      );
+      const full = CodeLabSql.completeSql(
+        'SELECT c FROM orders o',
+        8,
+        ECOMMERCE_SCHEMA,
+        'postgres',
+        40
+      );
+      assert.equal(capped.length, 2);
+      assert.deepEqual(capped, full.slice(0, 2), 'maxItems cap preserves exact ordering');
+
+      // 7. Unclosed string/comment & edge-case prefix checks
+      assert.equal(
+        CodeLabSql.completeSql('SELECT /* unclosed o.', 21, ECOMMERCE_SCHEMA, 'postgres').length,
+        0
+      );
+      assert.equal(
+        CodeLabSql.completeSql('SELECT $$unclosed o.', 20, ECOMMERCE_SCHEMA, 'postgres').length,
+        0
+      );
+      assert.ok(
+        CodeLabSql.completeSql("SELECT E'hello'", 8, ECOMMERCE_SCHEMA, 'postgres').length > 0,
+        'cursor between E and quote is not inside string'
+      );
+
+      editor.destroy();
+    }
+  );
+
+  await runTest(
+    '[S10] updateHeightAndGutter skips gutterEl.innerHTML writes when line count and diagnostic severities are unchanged',
+    () => {
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const editor = CodeLabSql.createSqlEditor(host, {
+        mode: 'inline',
+        dialect: 'postgres',
+        schema: ECOMMERCE_SCHEMA,
+        value: 'SELECT id\nFROM orders\nWHERE total_cents > 0;'
+      });
+      const textarea = host.querySelector('.cl-sql-textarea');
+      const gutter = host.querySelector('.cl-sql-gutter');
+
+      // Instrument gutter.innerHTML setter
+      const protoDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(gutter), 'innerHTML');
+      let gutterWrites = 0;
+      Object.defineProperty(gutter, 'innerHTML', {
+        configurable: true,
+        get() {
+          return protoDesc.get.call(this);
+        },
+        set(val) {
+          gutterWrites++;
+          protoDesc.set.call(this, val);
+        }
+      });
+
+      // Ordinary character edit on same line count with no diagnostic changes -> 0 gutter writes
+      textarea.value = 'SELECT id, total_cents\nFROM orders\nWHERE total_cents > 0;';
+      textarea.selectionStart = 22;
+      textarea.selectionEnd = 22;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(
+        gutterWrites,
+        0,
+        'ordinary single-line edit must not rewrite gutterEl.innerHTML'
+      );
+
+      // Adding a newline changes line count -> 1 gutter write
+      textarea.value = 'SELECT id, total_cents\nFROM orders\nWHERE total_cents > 0\nLIMIT 10;';
+      textarea.selectionStart = textarea.value.length;
+      textarea.selectionEnd = textarea.value.length;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(gutterWrites, 1, 'changing line count must rewrite gutterEl.innerHTML once');
+
+      // Setting an offset-based diagnostic on line 2 -> 1 gutter write with data-diag="error" on line 2
+      const ordersOffset = textarea.value.indexOf('orders');
+      editor.setDiagnostics([
+        {
+          severity: 'error',
+          message: 'missing table',
+          fromOffset: ordersOffset,
+          toOffset: ordersOffset + 6
+        }
+      ]);
+      assert.equal(gutterWrites, 2, 'adding diagnostic must update gutterEl.innerHTML');
+      const gutterLines = gutter.querySelectorAll('.cl-sql-gutter-line');
+      assert.equal(gutterLines.length, 4);
+      assert.equal(
+        gutterLines[1].getAttribute('data-diag'),
+        'error',
+        'binary search resolves offset to line 2'
+      );
+
+      // Re-setting equivalent diagnostic on same line -> 0 additional gutter writes
+      editor.setDiagnostics([
+        {
+          severity: 'error',
+          message: 'different msg same line',
+          fromOffset: ordersOffset,
+          toOffset: ordersOffset + 6
+        }
+      ]);
+      assert.equal(gutterWrites, 2, 'unchanged line severities must skip gutterEl.innerHTML write');
+
+      // Clearing diagnostics -> 1 gutter write
+      editor.clearDiagnostics();
+      assert.equal(gutterWrites, 3, 'clearing diagnostics must update gutterEl.innerHTML');
+
+      editor.destroy();
+    }
+  );
+
+  await runTest(
+    '[S11b] createSqlEditor undo/redo history covers manual input, programmatic edits, shortcuts, guards, and setValue reset',
+    () => {
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const changes = [];
+      const editor = CodeLabSql.createSqlEditor(host, {
+        mode: 'inline',
+        dialect: 'postgres',
+        schema: ECOMMERCE_SCHEMA,
+        value: 'select id from orders;',
+        onChange: (val) => changes.push(val)
+      });
+      const textarea = host.querySelector('.cl-sql-textarea');
+      const completionLists = doc.body.querySelectorAll('.cl-sql-completions');
+      const completionList = completionLists[completionLists.length - 1];
+
+      // Empty history is a clean no-op
+      assert.equal(editor.undo(), false, 'undo on empty stack returns false');
+      assert.equal(editor.redo(), false, 'redo on empty stack returns false');
+
+      // 1. Manual input event
+      textarea.selectionStart = 22;
+      textarea.selectionEnd = 22;
+      textarea.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+      textarea.value = 'select id, total_cents from orders;';
+      textarea.selectionStart = 22;
+      textarea.selectionEnd = 22;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(editor.getValue(), 'select id, total_cents from orders;');
+
+      assert.equal(editor.undo(), true, 'undo reverts manual input');
+      assert.equal(editor.getValue(), 'select id from orders;');
+      assert.equal(changes[changes.length - 1], 'select id from orders;', 'undo triggers onChange');
+
+      assert.equal(editor.redo(), true, 'redo reapplies manual input');
+      assert.equal(editor.getValue(), 'select id, total_cents from orders;');
+      assert.equal(
+        changes[changes.length - 1],
+        'select id, total_cents from orders;',
+        'redo triggers onChange'
+      );
+
+      // 2. format() undo/redo (and idempotent format does not add duplicate snapshot)
+      const beforeFormat = editor.getValue();
+      const formatted = editor.format();
+      assert.notEqual(formatted, beforeFormat);
+      editor.format(); // idempotent call should not push duplicate snapshot
+      assert.equal(editor.undo(), true, 'undo reverts format()');
+      assert.equal(editor.getValue(), beforeFormat);
+      assert.equal(editor.redo(), true, 'redo reapplies format()');
+      assert.equal(editor.getValue(), formatted);
+
+      // 3. toggleLineComments (Cmd+/) undo/redo
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = 6;
+      fireKey(textarea, { key: '/', metaKey: true });
+      assert.match(editor.getValue(), /^-- /);
+      assert.equal(editor.undo(), true, 'undo reverts toggleLineComments');
+      assert.equal(editor.getValue(), formatted);
+      assert.equal(editor.redo(), true, 'redo reapplies toggleLineComments');
+      assert.match(editor.getValue(), /^-- /);
+      editor.undo();
+
+      // 4. Tab indent & Shift+Tab outdent undo/redo
+      textarea.selectionStart = 0;
+      textarea.selectionEnd = 0;
+      fireKey(textarea, { key: 'Tab' });
+      assert.equal(editor.getValue().startsWith('  '), true);
+      fireKey(textarea, { key: 'Tab', shiftKey: true });
+      assert.equal(editor.getValue(), formatted);
+      assert.equal(editor.undo(), true, 'undo reverts Shift+Tab outdent');
+      assert.equal(editor.getValue().startsWith('  '), true);
+      assert.equal(editor.undo(), true, 'undo reverts Tab indent');
+      assert.equal(editor.getValue(), formatted);
+
+      // 5. Auto-indent on Enter & auto-pairing undo/redo
+      editor.setValue('SELECT');
+      assert.equal(editor.undo(), false, 'setValue resets undo history');
+      textarea.selectionStart = 6;
+      textarea.selectionEnd = 6;
+      fireKey(textarea, { key: 'Enter' });
+      assert.equal(editor.getValue(), 'SELECT\n  ');
+      assert.equal(editor.undo(), true, 'undo reverts auto-indent Enter');
+      assert.equal(editor.getValue(), 'SELECT');
+
+      textarea.selectionStart = 6;
+      textarea.selectionEnd = 6;
+      fireKey(textarea, { key: '(' });
+      assert.equal(editor.getValue(), 'SELECT()');
+      assert.equal(editor.undo(), true, 'undo reverts auto-pairing');
+      assert.equal(editor.getValue(), 'SELECT');
+
+      // 6. insertAtCursor undo/redo
+      editor.setValue('SELECT  FROM orders;');
+      textarea.selectionStart = 7;
+      textarea.selectionEnd = 7;
+      editor.insertAtCursor('total_cents');
+      assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
+      assert.equal(textarea.selectionStart, 18);
+      assert.equal(editor.undo(), true, 'undo reverts insertAtCursor');
+      assert.equal(editor.getValue(), 'SELECT  FROM orders;');
+      assert.equal(textarea.selectionStart, 7, 'undo restores pre-insert cursor position');
+      assert.equal(editor.redo(), true, 'redo reapplies insertAtCursor');
+      assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
+      assert.equal(textarea.selectionStart, 18, 'redo restores post-insert cursor position');
+
+      // 7. Completion applyCompletion undo/redo + completion dismissal on undo
+      editor.setValue('SELECT o. FROM orders o');
+      textarea.value = 'SELECT o. FROM orders o';
+      textarea.selectionStart = 9;
+      textarea.selectionEnd = 9;
+      textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(completionList.getAttribute('data-open'), 'true', 'completions open for o.');
+      fireKey(textarea, { key: 'Enter' });
+      assert.equal(editor.getValue(), 'SELECT o.id FROM orders o');
+      assert.equal(editor.undo(), true, 'undo reverts applyCompletion');
+      assert.equal(editor.getValue(), 'SELECT o. FROM orders o');
+      assert.equal(completionList.getAttribute('data-open'), 'false', 'undo dismisses completions');
+      assert.equal(editor.redo(), true, 'redo reapplies applyCompletion');
+      assert.equal(editor.getValue(), 'SELECT o.id FROM orders o');
+
+      // 8. Keyboard shortcuts (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Ctrl+Y) + IME & readOnly guards
+      fireKey(textarea, { key: 'z', metaKey: true, isComposing: true });
+      assert.equal(
+        editor.getValue(),
+        'SELECT o.id FROM orders o',
+        'IME composition Cmd+Z must not undo'
+      );
+
+      fireKey(textarea, { key: 'z', ctrlKey: true });
+      assert.equal(editor.getValue(), 'SELECT o. FROM orders o', 'Ctrl+Z undoes');
+
+      fireKey(textarea, { key: 'Z', ctrlKey: true, shiftKey: true });
+      assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'Ctrl+Shift+Z redoes');
+
+      fireKey(textarea, { key: 'z', metaKey: true });
+      assert.equal(editor.getValue(), 'SELECT o. FROM orders o', 'Cmd+Z undoes');
+
+      fireKey(textarea, { key: 'y', ctrlKey: true });
+      assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'Ctrl+Y redoes');
+
+      editor.setReadOnly(true);
+      assert.equal(editor.undo(), false, 'readOnly blocks undo()');
+      fireKey(textarea, { key: 'z', ctrlKey: true });
+      assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'readOnly blocks Ctrl+Z');
+      editor.setReadOnly(false);
+
+      // 9. Bounded stack (max 100 entries)
+      editor.setValue('SELECT 0;');
+      for (let i = 1; i <= 115; i++) {
+        textarea.selectionStart = editor.getValue().length;
+        textarea.selectionEnd = editor.getValue().length;
+        editor.insertAtCursor(` ${i}`);
+      }
+      let undoCount = 0;
+      while (editor.undo()) undoCount++;
+      assert.equal(undoCount, 100, 'undo stack is bounded to 100 snapshots');
+
+      editor.destroy();
+    }
+  );
+
+  await runTest(
+    '[S12] escapeSqlHtml and highlightSql escape all five HTML characters including single quotes and handle nullish inputs',
+    () => {
+      assert.equal(
+        CodeLabSql.escapeSqlHtml(`& < > " '`),
+        '&amp; &lt; &gt; &quot; &#39;',
+        'escapeSqlHtml must escape &, <, >, ", and single quote'
+      );
+      assert.equal(CodeLabSql.escapeSqlHtml(null), '', 'escapeSqlHtml(null) returns empty string');
+      assert.equal(
+        CodeLabSql.escapeSqlHtml(undefined),
+        '',
+        'escapeSqlHtml(undefined) returns empty string'
+      );
+
+      const highlighted = CodeLabSql.highlightSql("SELECT 'O''Brien' <tag> & \"col\"", 'postgres');
+      assert.ok(
+        highlighted.includes('&#39;'),
+        'highlightSql escapes single quotes in SQL string literals'
+      );
+      assert.ok(highlighted.includes('&lt;'), 'highlightSql escapes <');
+      assert.ok(highlighted.includes('&gt;'), 'highlightSql escapes >');
+      assert.ok(highlighted.includes('&amp;'), 'highlightSql escapes &');
+      assert.ok(highlighted.includes('&quot;'), 'highlightSql escapes "');
+    }
+  );
+
+  await runTest(
+    '[S8] Guided SQL toolbar exposes Explain Plan, non-verify runs do not auto-complete steps, and editor overlays/shortcuts behave cleanly',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const runnerModes = [];
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        code: 'SELECT 1 AS n;',
+        steps: [
+          { id: 's1', title: 'Step 1', instructions: 'Write query.' },
+          { id: 's2', title: 'Step 2', instructions: 'Inspect plan.' }
+        ],
+        sqlRunner: async (req) => {
+          runnerModes.push(req.mode);
+          if (req.mode === 'explain') {
+            return {
+              columns: ['id', 'parent', 'detail'],
+              rows: [[0, 0, 'SEARCH orders USING INDEX idx_orders_customer_status']],
+              rowCount: 1,
+              plan: 'SEARCH orders USING INDEX idx_orders_customer_status'
+            };
+          }
           return {
-            columns: ['id', 'parent', 'detail'],
-            rows: [[0, 0, 'SEARCH orders USING INDEX idx_orders_customer_status']],
+            columns: ['n'],
+            rows: [[1]],
             rowCount: 1,
-            plan: 'SEARCH orders USING INDEX idx_orders_customer_status'
+            verification: req.mode === 'verify' ? { passed: true, message: 'Verified!' } : undefined
           };
         }
-        return {
-          columns: ['n'],
-          rows: [[1]],
-          rowCount: 1,
-          verification: req.mode === 'verify' ? { passed: true, message: 'Verified!' } : undefined
-        };
-      }
-    });
+      });
 
-    // Guided SQL toolbar must render Run Query, Explain Plan, and Verify Step
-    const explainBtn = mountEl.querySelector('[data-cl-action="explain-sql"]');
-    assert.ok(explainBtn, 'Guided SQL toolbar renders Explain Plan button');
-    assert.ok(mountEl.querySelector('[data-cl-action="run-demo"]'), 'Guided SQL toolbar renders Run Query button');
-    assert.ok(mountEl.querySelector('[data-cl-action="verify-step"]'), 'Guided SQL toolbar renders Verify Step button');
+      // Guided SQL toolbar must render Run Query, Explain Plan, and Verify Step
+      const explainBtn = mountEl.querySelector('[data-cl-action="explain-sql"]');
+      assert.ok(explainBtn, 'Guided SQL toolbar renders Explain Plan button');
+      assert.ok(
+        mountEl.querySelector('[data-cl-action="run-demo"]'),
+        'Guided SQL toolbar renders Run Query button'
+      );
+      assert.ok(
+        mountEl.querySelector('[data-cl-action="verify-step"]'),
+        'Guided SQL toolbar renders Verify Step button'
+      );
 
-    // Run and Explain must NOT mark Step 1 completed
-    await wb.runSql('run');
-    assert.equal(wb.completedSteps.has('s1'), false, 'runSql("run") must not auto-complete Step 1');
-    await wb.runSql('explain');
-    assert.equal(wb.completedSteps.has('s1'), false, 'runSql("explain") must not auto-complete Step 1');
-    assert.match(wb.lastSqlResult.plan || '', /idx_orders_customer_status/);
+      // Run and Explain must NOT mark Step 1 completed
+      await wb.runSql('run');
+      assert.equal(
+        wb.completedSteps.has('s1'),
+        false,
+        'runSql("run") must not auto-complete Step 1'
+      );
+      await wb.runSql('explain');
+      assert.equal(
+        wb.completedSteps.has('s1'),
+        false,
+        'runSql("explain") must not auto-complete Step 1'
+      );
+      assert.match(wb.lastSqlResult.plan || '', /idx_orders_customer_status/);
 
-    // Explicit verify marks Step 1 completed
-    await wb.runSql('verify');
-    assert.equal(wb.completedSteps.has('s1'), true, 'runSql("verify") marks Step 1 completed when passing');
-    assert.deepEqual(runnerModes, ['run', 'explain', 'verify']);
-    wb.destroy();
+      // Explicit verify marks Step 1 completed
+      await wb.runSql('verify');
+      assert.equal(
+        wb.completedSteps.has('s1'),
+        true,
+        'runSql("verify") marks Step 1 completed when passing'
+      );
+      assert.deepEqual(runnerModes, ['run', 'explain', 'verify']);
+      wb.destroy();
 
-    // Inline editor: portal completions outside .cl-sql-surface, cleanup on destroy, input clears diagnostics, Cmd/Ctrl+Shift+F free, Esc pill visible
-    const inlineHost = doc.createElement('div');
-    doc.body.appendChild(inlineHost);
-    const portalsBefore = doc.body.querySelectorAll('.cl-sql-completions').length;
-    const inlineEd = CodeLabSql.createSqlEditor(inlineHost, {
-      mode: 'inline',
-      dialect: 'postgres',
-      schema: ECOMMERCE_SCHEMA,
-      value: 'select id from customers;',
-      minLines: 3,
-      maxLines: 6
-    });
-    const ta = inlineHost.querySelector('.cl-sql-textarea');
-    const surface = inlineHost.querySelector('.cl-sql-surface');
-    assert.equal(surface.querySelectorAll('.cl-sql-completions').length, 0, '.cl-sql-completions must NOT be mounted inside .cl-sql-surface');
-    assert.equal(doc.body.querySelectorAll('.cl-sql-completions').length, portalsBefore + 1, '.cl-sql-completions is mounted in body portal');
+      // Inline editor: portal completions outside .cl-sql-surface, cleanup on destroy, input clears diagnostics, Cmd/Ctrl+Shift+F free, Esc pill visible
+      const inlineHost = doc.createElement('div');
+      doc.body.appendChild(inlineHost);
+      const portalsBefore = doc.body.querySelectorAll('.cl-sql-completions').length;
+      const inlineEd = CodeLabSql.createSqlEditor(inlineHost, {
+        mode: 'inline',
+        dialect: 'postgres',
+        schema: ECOMMERCE_SCHEMA,
+        value: 'select id from customers;',
+        minLines: 3,
+        maxLines: 6
+      });
+      const ta = inlineHost.querySelector('.cl-sql-textarea');
+      const surface = inlineHost.querySelector('.cl-sql-surface');
+      assert.equal(
+        surface.querySelectorAll('.cl-sql-completions').length,
+        0,
+        '.cl-sql-completions must NOT be mounted inside .cl-sql-surface'
+      );
+      assert.equal(
+        doc.body.querySelectorAll('.cl-sql-completions').length,
+        portalsBefore + 1,
+        '.cl-sql-completions is mounted in body portal'
+      );
 
-    // Cmd/Ctrl+Shift+F must NOT be intercepted or format SQL
-    const unformatted = inlineEd.getValue();
-    const cmdShiftF = fireKey(ta, { key: 'F', metaKey: true, shiftKey: true });
-    assert.equal(cmdShiftF.defaultPrevented, false, 'Cmd+Shift+F must not be prevented by SQL editor');
-    assert.equal(inlineEd.getValue(), unformatted, 'Cmd+Shift+F must not format SQL');
+      // Cmd/Ctrl+Shift+F must NOT be intercepted or format SQL
+      const unformatted = inlineEd.getValue();
+      const cmdShiftF = fireKey(ta, { key: 'F', metaKey: true, shiftKey: true });
+      assert.equal(
+        cmdShiftF.defaultPrevented,
+        false,
+        'Cmd+Shift+F must not be prevented by SQL editor'
+      );
+      assert.equal(inlineEd.getValue(), unformatted, 'Cmd+Shift+F must not format SQL');
 
-    // Shift+Alt+F still formats SQL
-    const shiftAltF = fireKey(ta, { key: 'F', shiftKey: true, altKey: true });
-    assert.equal(shiftAltF.defaultPrevented, true, 'Shift+Alt+F is handled by SQL editor');
-    assert.match(inlineEd.getValue(), /^SELECT\s+id\nFROM customers;/);
+      // Shift+Alt+F still formats SQL
+      const shiftAltF = fireKey(ta, { key: 'F', shiftKey: true, altKey: true });
+      assert.equal(shiftAltF.defaultPrevented, true, 'Shift+Alt+F is handled by SQL editor');
+      assert.match(inlineEd.getValue(), /^SELECT\s+id\nFROM customers;/);
 
-    // Typing clears active diagnostics and aria-invalid immediately
-    const errDiag = CodeLabSql.parseSqlEngineError(
-      { message: 'ERROR: column "id" does not exist', position: '8' },
-      inlineEd.getValue(),
-      'postgres'
-    );
-    inlineEd.setDiagnostics([errDiag]);
-    assert.equal(ta.getAttribute('aria-invalid'), 'true');
-    assert.ok(inlineHost.querySelector('.cl-sql-diag-error'));
-    ta.value = inlineEd.getValue() + ' ';
-    ta.dispatchEvent(new DOMEvent('input', { bubbles: true }));
-    assert.equal(inlineEd.getDiagnostics().length, 0, 'input clears active diagnostics');
-    assert.equal(ta.getAttribute('aria-invalid'), null, 'input resets aria-invalid');
-    assert.equal(inlineHost.querySelectorAll('.cl-sql-diag-error').length, 0, 'input clears stale diagnostic highlight');
+      // Typing clears active diagnostics and aria-invalid immediately
+      const errDiag = CodeLabSql.parseSqlEngineError(
+        { message: 'ERROR: column "id" does not exist', position: '8' },
+        inlineEd.getValue(),
+        'postgres'
+      );
+      inlineEd.setDiagnostics([errDiag]);
+      assert.equal(ta.getAttribute('aria-invalid'), 'true');
+      assert.ok(inlineHost.querySelector('.cl-sql-diag-error'));
+      ta.value = inlineEd.getValue() + ' ';
+      ta.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(inlineEd.getDiagnostics().length, 0, 'input clears active diagnostics');
+      assert.equal(ta.getAttribute('aria-invalid'), null, 'input resets aria-invalid');
+      assert.equal(
+        inlineHost.querySelectorAll('.cl-sql-diag-error').length,
+        0,
+        'input clears stale diagnostic highlight'
+      );
 
-    // Esc in inline mode toggles visible tab-mode-indicator pill
-    const tabPill = inlineHost.querySelector('.cl-sql-tab-pill[data-role="tab-mode-indicator"]');
-    assert.ok(tabPill, 'inline mode renders compact tab-mode-indicator pill');
-    assert.equal(tabPill.getAttribute('data-visible'), 'false');
-    fireKey(ta, { key: 'Escape' });
-    assert.equal(tabPill.getAttribute('data-visible'), 'true');
-    assert.ok(tabPill.textContent.includes('Tab moves focus'));
+      // Esc in inline mode toggles visible tab-mode-indicator pill
+      const tabPill = inlineHost.querySelector('.cl-sql-tab-pill[data-role="tab-mode-indicator"]');
+      assert.ok(tabPill, 'inline mode renders compact tab-mode-indicator pill');
+      assert.equal(tabPill.getAttribute('data-visible'), 'false');
+      fireKey(ta, { key: 'Escape' });
+      assert.equal(tabPill.getAttribute('data-visible'), 'true');
+      assert.ok(tabPill.textContent.includes('Tab moves focus'));
 
-    // destroy() removes portal node cleanly
-    inlineEd.destroy();
-    assert.equal(doc.body.querySelectorAll('.cl-sql-completions').length, portalsBefore, 'destroy() removes portal completion list');
-  });
+      // destroy() removes portal node cleanly
+      inlineEd.destroy();
+      assert.equal(
+        doc.body.querySelectorAll('.cl-sql-completions').length,
+        portalsBefore,
+        'destroy() removes portal completion list'
+      );
+    }
+  );
 
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {

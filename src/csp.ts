@@ -116,7 +116,8 @@ const ALLOWED_KEYWORDS: ReadonlyArray<string> = [
  * `*`, `https:` and friends would silently disable the allowlist, and a `;`
  * would inject an extra directive. Only concrete sources survive.
  */
-const SOURCE_PATTERN = /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
+const SOURCE_PATTERN =
+  /^(?:https?:\/\/[A-Za-z0-9._~%-]+(?::\d{1,5})?(?:\/[^\s;,'"]*)?|data:|blob:|filesystem:)$/;
 
 function isSafeSource(source: string): boolean {
   return ALLOWED_KEYWORDS.indexOf(source) !== -1 || SOURCE_PATTERN.test(source);
@@ -160,9 +161,10 @@ export function normalizePreviewCspConfig(raw: unknown): NormalizedPreviewCsp {
   // normalized shape (`{ mode, allow: { scriptSrc } }`) so callers can pass a
   // stored `previewCsp` value straight back in.
   const nested = (input as { allow?: unknown }).allow;
-  const sources = (nested && typeof nested === 'object' && !Array.isArray(nested))
-    ? nested as PreviewCspSources
-    : input;
+  const sources =
+    nested && typeof nested === 'object' && !Array.isArray(nested)
+      ? (nested as PreviewCspSources)
+      : input;
   const allow: PreviewCspSources = {};
   for (const key of SOURCE_KEYS) {
     const list = cleanSources(sources[key]);
@@ -171,7 +173,11 @@ export function normalizePreviewCspConfig(raw: unknown): NormalizedPreviewCsp {
   return { mode: normalizeMode(input.mode), allow };
 }
 
-function sourcesFor(mode: PreviewCspMode, allow: PreviewCspSources, key: keyof PreviewCspSources): string[] {
+function sourcesFor(
+  mode: PreviewCspMode,
+  allow: PreviewCspSources,
+  key: keyof PreviewCspSources
+): string[] {
   const preset = mode === 'custom' ? {} : PRESETS[mode];
   // Clean here too: buildPreviewPolicy is public and must not splice unvalidated
   // strings into the policy even when the caller skipped normalization.
@@ -200,9 +206,14 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
   // buildHtmlPreviewResponse in src/shell.ts). Without it, any project with
   // local ES modules fails to boot. `'unsafe-inline'` already allows inline
   // script, so this does not widen the practical attack surface.
-  const script = (): string[] => [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(sourcesFor(mode, allow, 'scriptSrc'));
-  const style = (): string[] => [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
-  const withData = (key: keyof PreviewCspSources): string[] => [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
+  const script = (): string[] =>
+    [self, 'data:', 'blob:', "'unsafe-inline'", "'unsafe-eval'"].concat(
+      sourcesFor(mode, allow, 'scriptSrc')
+    );
+  const style = (): string[] =>
+    [self, "'unsafe-inline'"].concat(sourcesFor(mode, allow, 'styleSrc'));
+  const withData = (key: keyof PreviewCspSources): string[] =>
+    [self, 'data:', 'blob:'].concat(sourcesFor(mode, allow, key));
 
   return [
     directive('default-src', [self, 'data:', 'blob:']),
@@ -217,12 +228,16 @@ export function buildPreviewPolicy(options: PreviewCspOptions = {}): string {
     directive('worker-src', [self, 'blob:'].concat(sourcesFor(mode, allow, 'workerSrc'))),
     directive('frame-src', withData('frameSrc')),
     directive('form-action', [self]),
-    directive('frame-ancestors', (() => {
-      const rawFa = typeof options.frameAncestors === 'string' ? options.frameAncestors.trim() : '';
-      if (!rawFa) return ["'self'"];
-      const tokens = cleanSources(rawFa.split(/\s+/));
-      return tokens.length > 0 ? tokens : ["'self'"];
-    })())
+    directive(
+      'frame-ancestors',
+      (() => {
+        const rawFa =
+          typeof options.frameAncestors === 'string' ? options.frameAncestors.trim() : '';
+        if (!rawFa) return ["'self'"];
+        const tokens = cleanSources(rawFa.split(/\s+/));
+        return tokens.length > 0 ? tokens : ["'self'"];
+      })()
+    )
   ].join('; ');
 }
 
@@ -235,7 +250,9 @@ export function describePreviewNetwork(config: unknown): string[] {
   if (normalized.mode === 'strict') return [];
   const preset = normalized.mode === 'custom' ? {} : PRESETS[normalized.mode];
   const hosts: string[] = [];
-  for (const key of ['scriptSrc', 'connectSrc', 'imgSrc', 'styleSrc', 'fontSrc'] as Array<keyof PreviewCspSources>) {
+  for (const key of ['scriptSrc', 'connectSrc', 'imgSrc', 'styleSrc', 'fontSrc'] as Array<
+    keyof PreviewCspSources
+  >) {
     for (const source of unique(preset[key], normalized.allow[key])) {
       if (!/^https?:\/\//i.test(source)) continue;
       let host: string;
@@ -579,12 +596,132 @@ export function buildPreviewShims(): string {
 </script>`;
 }
 
+/**
+ * Remove HTML comments (both closed `<!-- ... -->` / `<!-- ... --!>` and
+ * unclosed `<!-- ...`) so marker checks cannot be fooled by commented-out tags.
+ */
+export function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+}
+
+/** Find the index immediately after the closing `>` of a tag, respecting quotes. */
+function findTagEnd(html: string, start: number): number {
+  let quote = '';
+  for (let i = start + 1; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Skip whitespace and HTML comments starting at `pos`. */
+function skipWhitespaceAndComments(html: string, pos: number): number {
+  let i = pos;
+  while (i < html.length) {
+    while (i < html.length && /\s/.test(html[i])) i++;
+    if (html.startsWith('<!--', i)) {
+      const closeMatch = /--!?>/g;
+      closeMatch.lastIndex = i + 4;
+      const found = closeMatch.exec(html);
+      if (!found) return html.length;
+      i = found.index + found[0].length;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+/** Match an opening tag name (case-insensitive) at `pos`, returning end index or -1. */
+function matchOpeningTag(html: string, pos: number, tagName: string): number {
+  const prefix = '<' + tagName;
+  if (html.slice(pos, pos + prefix.length).toLowerCase() !== prefix) return -1;
+  const nextChar = html[pos + prefix.length];
+  if (nextChar && !/[\s/>]/.test(nextChar)) return -1;
+  return findTagEnd(html, pos);
+}
+
+/**
+ * Insert security tags (`<meta>`, `<base>`, shims) into an HTML/XHTML document
+ * outside any HTML comment while preserving leading BOM, XML declarations, and
+ * `<!doctype ...>` declarations so browsers remain in standards mode.
+ */
+export function insertIntoHtmlHead(html: string, injection: string): string {
+  if (!injection) return html;
+
+  let i = 0;
+  let prologueEnd = 0;
+
+  // Preserve leading UTF-8 BOM.
+  if (html.charCodeAt(0) === 0xfeff) {
+    i = 1;
+    prologueEnd = 1;
+  }
+
+  // Walk past leading whitespace, comments, XML declarations, and <!doctype ...>.
+  // Only advance `prologueEnd` past BOM / XML declarations / doctypes so an
+  // unclosed leading comment can never trap the injected tags.
+  while (i < html.length) {
+    while (i < html.length && /\s/.test(html[i])) i++;
+    if (html.startsWith('<!--', i)) {
+      const closeMatch = /--!?>/g;
+      closeMatch.lastIndex = i + 4;
+      const found = closeMatch.exec(html);
+      if (!found) {
+        return html.slice(0, prologueEnd) + `<head>${injection}</head>` + html.slice(prologueEnd);
+      }
+      i = found.index + found[0].length;
+      continue;
+    }
+    if (html.startsWith('<?', i)) {
+      const piEnd = html.indexOf('?>', i + 2);
+      if (piEnd === -1) break;
+      i = piEnd + 2;
+      prologueEnd = i;
+      continue;
+    }
+    if (/^<!doctype\b/i.test(html.slice(i, i + 10))) {
+      const dtEnd = findTagEnd(html, i);
+      if (dtEnd === -1) break;
+      i = dtEnd;
+      prologueEnd = i;
+      continue;
+    }
+    break;
+  }
+
+  const htmlTagEnd = matchOpeningTag(html, i, 'html');
+  if (htmlTagEnd !== -1) {
+    const afterHtml = skipWhitespaceAndComments(html, htmlTagEnd);
+    const headTagEnd = matchOpeningTag(html, afterHtml, 'head');
+    if (headTagEnd !== -1) {
+      return html.slice(0, headTagEnd) + injection + html.slice(headTagEnd);
+    }
+    return html.slice(0, htmlTagEnd) + `<head>${injection}</head>` + html.slice(htmlTagEnd);
+  }
+
+  const headTagEnd = matchOpeningTag(html, i, 'head');
+  if (headTagEnd !== -1) {
+    return html.slice(0, headTagEnd) + injection + html.slice(headTagEnd);
+  }
+
+  return html.slice(0, prologueEnd) + `<head>${injection}</head>` + html.slice(prologueEnd);
+}
+
 /** Default export keeps the IIFE global (`CodeLabCsp`) shaped like the sources. */
 export default {
   buildPreviewPolicy,
   buildPreviewShims,
   describePreviewNetwork,
+  insertIntoHtmlHead,
   normalizePreviewCspConfig,
   normalizeOrigin,
-  PREVIEW_SHIM_MARKER
+  PREVIEW_SHIM_MARKER,
+  stripHtmlComments
 };

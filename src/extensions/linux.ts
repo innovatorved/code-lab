@@ -45,12 +45,24 @@ export interface UnkernelVm {
   exec(
     file: string,
     args?: string[],
-    opts?: { input?: string | Uint8Array; user?: string | number; cwd?: string; env?: Record<string, string>; signal?: AbortSignal }
+    opts?: {
+      input?: string | Uint8Array;
+      user?: string | number;
+      cwd?: string;
+      env?: Record<string, string>;
+      signal?: AbortSignal;
+    }
   ): Promise<UnkernelExecResult>;
   spawn(
     file?: string,
     args?: string[],
-    opts?: { cols?: number; rows?: number; cwd?: string; user?: string | number; env?: Record<string, string> }
+    opts?: {
+      cols?: number;
+      rows?: number;
+      cwd?: string;
+      user?: string | number;
+      env?: Record<string, string>;
+    }
   ): Promise<UnkernelPty>;
   snapshot(opts?: { stop?: boolean }): Promise<unknown>;
   stop(): void;
@@ -93,7 +105,10 @@ interface TerminalSession {
   closed: boolean;
 }
 
-type StatusListener = (status: LinuxStatus, detail?: { problems?: string[]; error?: string }) => void;
+type StatusListener = (
+  status: LinuxStatus,
+  detail?: { problems?: string[]; error?: string }
+) => void;
 
 export type LinuxControllerOptions = LinuxExtensionOptions & {
   /** Test seam / advanced hosts: supply the SDK object (or a loader) instead of importing `sdkUrl`. */
@@ -101,19 +116,147 @@ export type LinuxControllerOptions = LinuxExtensionOptions & {
 };
 
 const SKIP_SYNC_PREFIXES = ['.git/', '.codelab/', 'node_modules/'];
+const MAX_PULL_FILE_BYTES = 524288;
+const BASE64_LINE_WIDTH = 4096;
 
-/** Accepts `dir/file.sh`-style relative paths only: no absolute paths, `.`/`..` segments, NUL, or backslashes. */
+interface PullCacheEntry {
+  size: number;
+  fingerprint: string;
+  content: string;
+}
+
+interface ManifestDirEntry {
+  kind: 'D';
+  rel: string;
+}
+
+interface ManifestFileEntry {
+  kind: 'F';
+  rel: string;
+  size: number | null;
+  fingerprint: string | null;
+}
+
+type ManifestEntry = ManifestDirEntry | ManifestFileEntry;
+
+/** Accepts `dir/file.sh`-style relative paths only: no absolute paths, `.`/`..` segments, NUL, newlines, or backslashes. */
 export function isSafeWorkspacePath(rel: string): boolean {
   if (typeof rel !== 'string' || rel.length === 0 || rel.length > 1024) return false;
-  if (rel.startsWith('/') || rel.includes('\\') || rel.includes('\u0000')) return false;
+  if (
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.includes('\u0000') ||
+    rel.includes('\n') ||
+    rel.includes('\r')
+  )
+    return false;
   return rel.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
+}
+
+function encodeBase64(data: string | Uint8Array): string {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  if (bytes.length === 0) return '';
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(clean, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function formatBatchWritePayload(
+  entries: Array<{ path: string; data: string | Uint8Array }>
+): string {
+  const parts: string[] = [];
+  for (const entry of entries) {
+    parts.push(`${entry.path}\n`);
+    const b64 = encodeBase64(entry.data);
+    for (let i = 0; i < b64.length; i += BASE64_LINE_WIDTH) {
+      parts.push(`${b64.slice(i, i + BASE64_LINE_WIDTH)}\n`);
+    }
+    parts.push('.\n');
+  }
+  return parts.join('');
+}
+
+function parseManifestLine(rawLine: string): ManifestEntry | null {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  if (!line) return null;
+  if (line.startsWith('D\t')) {
+    const rel = line.slice(2).replace(/^\.\//, '').replace(/\/+$/, '');
+    return { kind: 'D', rel };
+  }
+  if (line.startsWith('F\t')) {
+    const t1 = line.indexOf('\t', 2);
+    const t2 = t1 !== -1 ? line.indexOf('\t', t1 + 1) : -1;
+    if (t1 === -1 || t2 === -1) {
+      const rel = line.slice(2).replace(/^\.\//, '').replace(/\/+$/, '');
+      return { kind: 'F', rel, size: null, fingerprint: null };
+    }
+    const sizeRaw = line.slice(2, t1);
+    const fpRaw = line.slice(t1 + 1, t2);
+    const rel = line
+      .slice(t2 + 1)
+      .replace(/^\.\//, '')
+      .replace(/\/+$/, '');
+    const size = /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : null;
+    const fingerprint = fpRaw.length > 0 ? fpRaw : null;
+    return { kind: 'F', rel, size, fingerprint };
+  }
+  return null;
+}
+
+function parseBatchReadOutput(stdout: string): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  let currentRel: string | null = null;
+  let chunks: string[] = [];
+  for (const rawLine of stdout.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (currentRel === null) {
+      if (line.startsWith('OK\t')) {
+        currentRel = line.slice(3);
+        chunks = [];
+      }
+      continue;
+    }
+    if (line === '.') {
+      out.set(currentRel, decodeBase64ToBytes(chunks.join('')));
+      currentRel = null;
+      chunks = [];
+    } else if (line.length > 0) {
+      chunks.push(line);
+    }
+  }
+  return out;
 }
 
 function joinGuestPath(dir: string, rel: string): string {
   return `${dir.replace(/\/+$/, '')}/${rel}`;
 }
 
-function flattenMountTree(tree: LinuxMountTree, prefix: string, out: Array<{ path: string; data: string | Uint8Array }>): void {
+function flattenMountTree(
+  tree: LinuxMountTree,
+  prefix: string,
+  out: Array<{ path: string; data: string | Uint8Array }>
+): void {
   for (const [name, value] of Object.entries(tree)) {
     if (!isSafeWorkspacePath(name) || name.includes('/')) {
       throw new Error(`linux: invalid lesson file name "${name}"`);
@@ -128,10 +271,13 @@ function flattenMountTree(tree: LinuxMountTree, prefix: string, out: Array<{ pat
 }
 
 async function importSdk(sdkUrl: string): Promise<UnkernelSdk> {
-  if (!isSafeAssetUrl(sdkUrl)) throw new Error('linux: sdkUrl must be an https: URL or a same-origin path');
+  if (!isSafeAssetUrl(sdkUrl))
+    throw new Error('linux: sdkUrl must be an https: URL or a same-origin path');
   const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : undefined;
   const resolved = base ? new URL(sdkUrl, base).href : sdkUrl;
-  const mod = (await import(/* @vite-ignore */ /* webpackIgnore: true */ resolved)) as Partial<UnkernelSdk>;
+  const mod = (await import(
+    /* @vite-ignore */ /* webpackIgnore: true */ resolved
+  )) as Partial<UnkernelSdk>;
   if (typeof mod.createKernel !== 'function' || typeof mod.checkSupport !== 'function') {
     throw new Error(`linux: ${resolved} is not an unkernel SDK module`);
   }
@@ -157,6 +303,7 @@ export class LinuxController {
   private _baseSnapshot: unknown = null;
   private _stepSnapshot: unknown = null;
   private _synced = new Map<string, string>();
+  private _pullCache = new Map<string, PullCacheEntry>();
   private _queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: LinuxControllerOptions) {
@@ -181,11 +328,11 @@ export class LinuxController {
       case 'ready':
         return `Linux · ${this.options.distroName} · ready`;
       case 'booting':
-        return `Linux · booting ${this.options.distroName}…`;
+        return `Linux · starting ${this.options.distroName}…`;
       case 'unsupported':
-        return 'Simulated shell (browser lacks JSPI)';
+        return 'Simulated shell (browser not supported)';
       case 'error':
-        return 'Linux failed to boot · simulated shell';
+        return 'Linux unavailable · Click to retry';
       default:
         return `Linux · ${this.options.distroName}`;
     }
@@ -238,12 +385,15 @@ export class LinuxController {
 
   private async _boot(): Promise<boolean> {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.lastError = null;
     this._setStatus('booting');
     try {
       const sdk = await this._loadSdk();
       const support = await sdk.checkSupport();
       if (!support || !support.ok) {
-        this.problems = (support && support.problems) || ['WebAssembly JSPI is not available'];
+        this.problems = (support && support.problems) || [
+          'Browser lacks required WebAssembly features'
+        ];
         this._setStatus('unsupported', { problems: this.problems });
         this._resolveReady(false);
         return false;
@@ -253,7 +403,9 @@ export class LinuxController {
       if (this.options.persist === 'none') {
         this._baseSnapshot = await this.vm.snapshot();
       }
-      this.bootMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0);
+      this.bootMs = Math.round(
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
+      );
       this._setStatus('ready');
       for (const s of this._sessions.values()) {
         if (!s.closed && !s.pty) await this._openPty(s);
@@ -261,27 +413,62 @@ export class LinuxController {
       this._resolveReady(true);
       return true;
     } catch (err) {
+      this._bootPromise = null;
+      this.vm = null;
       this.lastError = err instanceof Error ? err.message : String(err);
       this._setStatus('error', { error: this.lastError });
       this._resolveReady(false);
+      this.ready = new Promise<boolean>((resolve) => {
+        this._resolveReady = resolve;
+      });
       return false;
     }
+  }
+
+  private async _writeFilesBatch(
+    vm: UnkernelVm,
+    entries: Array<{ path: string; data: string | Uint8Array }>,
+    opts: { user?: string | number; chmodAllRead?: boolean } = {}
+  ): Promise<UnkernelExecResult> {
+    const chmodLine = opts.chmodAllRead ? '  chmod a+r "$p" || exit 1\n' : '';
+    const script = [
+      'while IFS= read -r p; do',
+      '  [ -n "$p" ] || continue',
+      '  mkdir -p "$(dirname "$p")" || exit 1',
+      '  {',
+      '    while IFS= read -r chunk; do',
+      '      [ "$chunk" = "." ] && break',
+      '      printf \'%s\\n\' "$chunk"',
+      '    done',
+      '  } | base64 -d > "$p" || exit 1',
+      chmodLine ? chmodLine.trimEnd() : '',
+      'done'
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const execOpts: { input: string; user?: string | number } = {
+      input: formatBatchWritePayload(entries)
+    };
+    if (opts.user !== undefined) execOpts.user = opts.user;
+    return vm.exec('sh', ['-c', script], execOpts);
   }
 
   private async _prepareGuest(): Promise<void> {
     const vm = this._requireVm();
     const dir = this.options.workspaceDir;
-    await vm.exec('sh', ['-c', 'mkdir -p "$1" && chown 1000:1000 "$1" 2>/dev/null; true', 'sh', dir], { user: 'root' });
+    await vm.exec(
+      'sh',
+      ['-c', 'mkdir -p "$1" && chown 1000:1000 "$1" 2>/dev/null; true', 'sh', dir],
+      { user: 'root' }
+    );
     const mounts = this.options.lessonMounts || {};
+    const files: Array<{ path: string; data: string | Uint8Array }> = [];
     for (const [root, tree] of Object.entries(mounts)) {
-      const files: Array<{ path: string; data: string | Uint8Array }> = [];
       flattenMountTree(tree, root.replace(/\/+$/, ''), files);
-      for (const f of files) {
-        await vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1" && chmod a+r "$1"', 'sh', f.path], {
-          user: 'root',
-          input: f.data
-        });
-      }
+    }
+    if (files.length > 0) {
+      const r = await this._writeFilesBatch(vm, files, { user: 'root', chmodAllRead: true });
+      if (r.exitCode !== 0) throw new Error(`linux: could not write lesson mounts: ${r.stderr}`);
     }
   }
 
@@ -300,7 +487,11 @@ export class LinuxController {
     return run;
   }
 
-  public async exec(file: string, args: string[] = [], opts: LinuxRunOptions = {}): Promise<LinuxCheckResult> {
+  public async exec(
+    file: string,
+    args: string[] = [],
+    opts: LinuxRunOptions = {}
+  ): Promise<LinuxCheckResult> {
     if (!(await this.boot())) throw new Error(`linux: machine unavailable (${this.status})`);
     const vm = this._requireVm();
     const timeoutMs = opts.timeoutMs || this.options.defaultTimeoutMs;
@@ -324,7 +515,14 @@ export class LinuxController {
       };
     } catch (err) {
       if (ctrl.signal.aborted) {
-        return { pass: false, exitCode: null, stdout: '', stderr: `Timed out after ${timeoutMs} ms\n`, timedOut: true, durationMs: Date.now() - t0 };
+        return {
+          pass: false,
+          exitCode: null,
+          stdout: '',
+          stderr: `Timed out after ${timeoutMs} ms\n`,
+          timedOut: true,
+          durationMs: Date.now() - t0
+        };
       }
       throw err;
     } finally {
@@ -337,80 +535,149 @@ export class LinuxController {
     return this._enqueue(async () => {
       if (!(await this.boot())) return 0;
       const vm = this._requireVm();
-      let written = 0;
+      const pending: Array<{ rel: string; path: string; data: string }> = [];
       for (const [rel, content] of Object.entries(files || {})) {
         if (SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p))) continue;
-        if (!isSafeWorkspacePath(rel)) throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
+        if (!isSafeWorkspacePath(rel))
+          throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
         const text = String(content ?? '');
         if (this._synced.get(rel) === text) continue;
-        const target = joinGuestPath(this.options.workspaceDir, rel);
-        const r = await vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', target], { input: text });
-        if (r.exitCode !== 0) throw new Error(`linux: could not write ${target}: ${r.stderr}`);
-        this._synced.set(rel, text);
-        written++;
+        pending.push({ rel, path: joinGuestPath(this.options.workspaceDir, rel), data: text });
       }
-      return written;
+      if (pending.length === 0) return 0;
+      const r = await this._writeFilesBatch(vm, pending);
+      for (const entry of pending) {
+        this._pullCache.delete(entry.rel);
+      }
+      if (r.exitCode !== 0) {
+        throw new Error(`linux: could not write workspace files: ${r.stderr}`);
+      }
+      for (const entry of pending) {
+        this._synced.set(entry.rel, entry.data);
+      }
+      return pending.length;
     });
   }
 
   /** Read a workspace file back from the guest (for example after the learner edited it with vim). */
   public async readFile(rel: string): Promise<string | null> {
-    if (!isSafeWorkspacePath(rel)) throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
+    if (!isSafeWorkspacePath(rel))
+      throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
     const r = await this.exec('cat', [joinGuestPath(this.options.workspaceDir, rel)]);
     return r.exitCode === 0 ? r.stdout : null;
   }
 
   /** Pull workspace files and directories from the guest (`workspaceDir`) back to the host. */
-  public pullWorkspaceFiles(): Promise<{ files: Record<string, string>; folders: string[] } | null> {
+  public pullWorkspaceFiles(): Promise<{
+    files: Record<string, string>;
+    folders: string[];
+  } | null> {
     return this._enqueue(async () => {
       if (!this.isReady || !this.vm) return null;
       const vm = this.vm;
       const wsDir = this.options.workspaceDir.replace(/\/+$/, '') || '/workspace';
-      // POSIX-portable find (no GNU -mindepth) so BusyBox/toybox distros work reliably.
-      const listScript = [
-        `cd "$1" 2>/dev/null || exit 0`,
-        `find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune -o -print | while IFS= read -r p; do`,
-        `  [ "$p" = "." ] && continue`,
-        `  rel="\${p#./}"`,
-        `  if [ -d "$rel" ]; then`,
-        `    printf 'D\\t%s\\n' "$rel"`,
-        `  elif [ -f "$rel" ]; then`,
-        `    sz=$(wc -c < "$rel" 2>/dev/null || echo 0)`,
-        `    if [ "$sz" -le 524288 ] 2>/dev/null; then`,
-        `      printf 'F\\t%s\\n' "$rel"`,
-        `    fi`,
-        `  fi`,
-        `done`
+      // POSIX-portable find + batched stat (no GNU -mindepth, no per-file wc -c forks) so BusyBox/toybox distros work reliably.
+      const manifestScript = [
+        'cd "$1" 2>/dev/null || exit 0',
+        "if stat -c '%s\t%i|%Y|%Z|%y' . >/dev/null 2>&1; then",
+        "  fmt='F\t%s\t%i|%Y|%Z|%y\t%n'",
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
+        '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
+        "elif stat -c '%s\t%i|%Y|%Z' . >/dev/null 2>&1; then",
+        "  fmt='F\t%s\t%i|%Y|%Z\t%n'",
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
+        '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
+        'else',
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        "    -o \\( -type d ! -name . -exec printf 'D\\t%s\\n' {} + \\) \\",
+        "    -o \\( -type f -exec printf 'F\\t\\t\\t%s\\n' {} + \\)",
+        'fi'
       ].join('\n');
-      const listRes = await vm.exec('sh', ['-c', listScript, 'sh', wsDir], { user: 'root' });
+      const listRes = await vm.exec('sh', ['-c', manifestScript, 'sh', wsDir], { user: 'root' });
       if (listRes.exitCode !== 0) return null;
 
       const folders: string[] = [];
-      const filePaths: string[] = [];
-      for (const line of String(listRes.stdout || '').split('\n')) {
-        if (!line) continue;
-        const tab = line.indexOf('\t');
-        if (tab <= 0) continue;
-        const kind = line.slice(0, tab);
-        const rel = line.slice(tab + 1).replace(/\/+$/, '');
-        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel)) continue;
-        if (kind === 'D') folders.push(rel);
-        else if (kind === 'F') filePaths.push(rel);
-      }
-
+      const seenFolders = new Set<string>();
       const files: Record<string, string> = {};
-      for (const rel of filePaths) {
-        const target = joinGuestPath(wsDir, rel);
-        const r = await vm.exec('cat', [target], { user: 'root' });
-        if (r.exitCode === 0) {
-          files[rel] = r.stdout;
-          this._synced.set(rel, r.stdout);
+      const toFetch: ManifestFileEntry[] = [];
+      const fetchMeta = new Map<string, ManifestFileEntry>();
+
+      for (const rawLine of String(listRes.stdout || '').split('\n')) {
+        const entry = parseManifestLine(rawLine);
+        if (!entry) continue;
+        const rel = entry.rel;
+        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel))
+          continue;
+        if (entry.kind === 'D') {
+          if (!seenFolders.has(rel)) {
+            seenFolders.add(rel);
+            folders.push(rel);
+          }
+          continue;
+        }
+        if (entry.size !== null && entry.size > MAX_PULL_FILE_BYTES) continue;
+        const cached = this._pullCache.get(rel);
+        if (
+          cached &&
+          entry.size !== null &&
+          entry.fingerprint !== null &&
+          cached.size === entry.size &&
+          cached.fingerprint === entry.fingerprint
+        ) {
+          files[rel] = cached.content;
+          this._synced.set(rel, cached.content);
+        } else {
+          toFetch.push(entry);
+          fetchMeta.set(rel, entry);
         }
       }
-      // Prune deleted paths from _synced cache
+
+      if (toFetch.length > 0) {
+        const fetchScript = [
+          'cd "$1" 2>/dev/null || exit 0',
+          'while IFS= read -r rel; do',
+          '  [ -n "$rel" ] || continue',
+          '  [ -f "$rel" ] && [ -r "$rel" ] || continue',
+          '  printf \'OK\\t%s\\n\' "$rel"',
+          '  base64 < "$rel"',
+          "  printf '\\n.\\n'",
+          'done'
+        ].join('\n');
+        const fetchInput = `${toFetch.map((e) => e.rel).join('\n')}\n`;
+        const fetchRes = await vm.exec('sh', ['-c', fetchScript, 'sh', wsDir], {
+          user: 'root',
+          input: fetchInput
+        });
+        if (fetchRes.exitCode !== 0) return null;
+
+        const decoder = new TextDecoder();
+        const fetchedBytes = parseBatchReadOutput(String(fetchRes.stdout || ''));
+        for (const [rel, bytes] of fetchedBytes.entries()) {
+          const meta = fetchMeta.get(rel);
+          if (!meta) continue;
+          if (bytes.byteLength > MAX_PULL_FILE_BYTES) continue;
+          const content = decoder.decode(bytes);
+          files[rel] = content;
+          this._synced.set(rel, content);
+          if (meta.size !== null && meta.fingerprint !== null) {
+            this._pullCache.set(rel, { size: meta.size, fingerprint: meta.fingerprint, content });
+          } else {
+            this._pullCache.delete(rel);
+          }
+        }
+      }
+
+      // Prune deleted paths from _synced and _pullCache
       for (const key of Array.from(this._synced.keys())) {
         if (!Object.prototype.hasOwnProperty.call(files, key)) {
           this._synced.delete(key);
+        }
+      }
+      for (const key of Array.from(this._pullCache.keys())) {
+        if (!Object.prototype.hasOwnProperty.call(files, key)) {
+          this._pullCache.delete(key);
         }
       }
       return { files, folders };
@@ -430,7 +697,12 @@ export class LinuxController {
   }
 
   private _noteTerminalInput(data: string): void {
-    if (data.includes('\r') || data.includes('\n') || data.includes('\x03') || data.includes('\x04')) {
+    if (
+      data.includes('\r') ||
+      data.includes('\n') ||
+      data.includes('\x03') ||
+      data.includes('\x04')
+    ) {
       this._commandPending = true;
       this._scheduleWorkspaceActivity(300);
     } else if (data.length > 0) {
@@ -444,7 +716,11 @@ export class LinuxController {
     this._activityTimer = setTimeout(() => {
       this._activityTimer = null;
       for (const fn of this._activityListeners) {
-        try { fn(); } catch (_e) { void _e; }
+        try {
+          fn();
+        } catch (_e) {
+          void _e;
+        }
       }
     }, delayMs);
   }
@@ -470,10 +746,15 @@ export class LinuxController {
   }
 
   /** Run a step's check script as root; exit code 0 means the step passes. */
-  public check(script: string, opts: LinuxRunOptions & { files?: Record<string, string> } = {}): Promise<LinuxCheckResult> {
+  public check(
+    script: string,
+    opts: LinuxRunOptions & { files?: Record<string, string> } = {}
+  ): Promise<LinuxCheckResult> {
     const { files, ...runOpts } = opts;
     const sync = files ? this.syncFiles(files) : Promise.resolve(0);
-    return sync.then(() => this._enqueue(() => this.exec('sh', ['-c', script], { user: 'root', ...runOpts })));
+    return sync.then(() =>
+      this._enqueue(() => this.exec('sh', ['-c', script], { user: 'root', ...runOpts }))
+    );
   }
 
   public snapshot(): Promise<unknown> {
@@ -501,6 +782,13 @@ export class LinuxController {
   }
 
   private async _restore(snap?: unknown): Promise<boolean> {
+    if (this.status === 'unsupported') return false;
+    if (!snap && (!this.vm || this.status === 'error')) {
+      if (this.status === 'error') {
+        this._bootPromise = null;
+      }
+      return this.boot();
+    }
     if (!(await this.boot())) return false;
     const sdk = await this._loadSdk();
     const target = snap || this._stepSnapshot || this._baseSnapshot;
@@ -508,6 +796,7 @@ export class LinuxController {
     const old = this.vm;
     this.vm = null;
     this._synced.clear();
+    this._pullCache.clear();
     this._setStatus('booting');
     try {
       if (old) old.stop();
@@ -524,6 +813,8 @@ export class LinuxController {
       }
       return true;
     } catch (err) {
+      this._bootPromise = null;
+      this.vm = null;
       this.lastError = err instanceof Error ? err.message : String(err);
       this._setStatus('error', { error: this.lastError });
       return false;
@@ -533,7 +824,10 @@ export class LinuxController {
   // ── Terminal sessions ─────────────────────────────────────────────────────
 
   /** Bind a raw-mode terminal to a fresh login shell in the guest. Returns a session id. */
-  public attachTerminal(target: LinuxTerminalTarget, size?: { cols?: number; rows?: number }): string {
+  public attachTerminal(
+    target: LinuxTerminalTarget,
+    size?: { cols?: number; rows?: number }
+  ): string {
     const id = `linux-pty-${++this._sessionSeq}`;
     const session: TerminalSession = {
       id,
@@ -547,7 +841,9 @@ export class LinuxController {
     this._bindSessionInput(session);
     if (this.isReady) {
       this._openPty(session).catch((err) => {
-        target.writeRaw(`\r\n\x1b[31m[linux] could not open a shell: ${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`);
+        target.writeRaw(
+          `\r\n\x1b[31m[linux] could not open a shell: ${err instanceof Error ? err.message : String(err)}\x1b[0m\r\n`
+        );
       });
     } else {
       target.writeRaw(`\x1b[2mBooting Linux (${this.options.distroName})…\x1b[0m\r\n`);
@@ -592,7 +888,11 @@ export class LinuxController {
 
   private async _openPty(s: TerminalSession): Promise<void> {
     const vm = this._requireVm();
-    const pty = await vm.spawn(undefined, [], { cols: s.cols, rows: s.rows, cwd: this.options.workspaceDir });
+    const pty = await vm.spawn(undefined, [], {
+      cols: s.cols,
+      rows: s.rows,
+      cwd: this.options.workspaceDir
+    });
     if (s.closed) {
       await pty.close().catch(() => undefined);
       return;
@@ -648,6 +948,8 @@ export class LinuxController {
     for (const id of [...this._sessions.keys()]) await this.detachTerminal(id);
     const vm = this.vm;
     this.vm = null;
+    this._synced.clear();
+    this._pullCache.clear();
     this._baseSnapshot = null;
     this._stepSnapshot = null;
     if (vm) {
@@ -681,7 +983,10 @@ export interface LinuxPlugin {
   install: LinuxPlugin;
 }
 
-function installLinuxExtension(workbench: LinuxWorkbenchHost | null, options: LinuxControllerOptions): LinuxController {
+function installLinuxExtension(
+  workbench: LinuxWorkbenchHost | null,
+  options: LinuxControllerOptions
+): LinuxController {
   const controller = new LinuxController(options);
   if (!workbench) {
     if (controller.options.autoBoot) void controller.boot();
@@ -692,7 +997,8 @@ function installLinuxExtension(workbench: LinuxWorkbenchHost | null, options: Li
   }
   workbench.linux = controller;
 
-  const langs = workbench.enabledLanguages instanceof Set ? workbench.enabledLanguages : new Set<string>();
+  const langs =
+    workbench.enabledLanguages instanceof Set ? workbench.enabledLanguages : new Set<string>();
   langs.add('sh');
   workbench.enabledLanguages = langs;
   workbench.hasMultipleLanguages = langs.size > 1;
@@ -723,7 +1029,10 @@ function isWorkbenchHost(value: unknown): value is LinuxWorkbenchHost {
  * `linuxExtension(workbench, options)` installs immediately and returns the controller.
  * `linuxExtension(options)` returns a plugin for `CodeLab.mount(el, { extensions: [...] })`.
  */
-export function linuxExtension(workbench: LinuxWorkbenchHost | null, options: LinuxControllerOptions): LinuxController;
+export function linuxExtension(
+  workbench: LinuxWorkbenchHost | null,
+  options: LinuxControllerOptions
+): LinuxController;
 export function linuxExtension(options: LinuxControllerOptions): LinuxPlugin;
 export function linuxExtension(
   workbenchOrOptions: LinuxWorkbenchHost | LinuxControllerOptions | null,

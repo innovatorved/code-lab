@@ -1,7 +1,4 @@
-import {
-  GuidedLabExtensionOptions,
-  GuidedLabExtensionOptionsSchema
-} from '../schemas';
+import { type GuidedLabExtensionOptions, parseGuidedLabOptions } from '../extension-options';
 
 /**
  * Guided Lab Extension for CodeLab
@@ -13,8 +10,26 @@ import {
  * - Reference solution diff viewer
  * - Multi-language (JS/TS) curriculum switching
  */
-export function guidedLabExtension(workbench: any, options: Partial<GuidedLabExtensionOptions> = {}) {
-  const parsed = GuidedLabExtensionOptionsSchema.partial().parse(options);
+/** The slice of `CodeLabWorkbench` touched by the Guided Lab extension. */
+export interface GuidedLabWorkbenchHost {
+  hasGuidedLab?: boolean;
+  steps?: GuidedLabExtensionOptions['steps'];
+  mode?: GuidedLabExtensionOptions['mode'];
+  activeStepIndex?: number;
+  guidedConfig?: Partial<GuidedLabExtensionOptions> & Record<string, unknown>;
+  enabledLanguages?: Set<string>;
+  hasMultipleLanguages?: boolean;
+  container?: unknown;
+  _renderShell?: () => unknown;
+  _bindEvents?: () => unknown;
+  _renderFileLists?: () => unknown;
+}
+
+export function guidedLabExtension<T extends GuidedLabWorkbenchHost>(
+  workbench: T,
+  options: Partial<GuidedLabExtensionOptions> = {}
+): T {
+  const parsed = parseGuidedLabOptions(options);
 
   workbench.hasGuidedLab = true;
   if (parsed.steps && parsed.steps.length > 0) {

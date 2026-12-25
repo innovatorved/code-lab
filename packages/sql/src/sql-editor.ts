@@ -1,7 +1,19 @@
-import { completeSql } from './completions';
+import {
+  createComboboxAriaController,
+  createTabEscapeController,
+  updateAriaDescribedByTokens,
+  type IAriaElementAdapter
+} from '@code-lab/core';
+import { completeSqlFromTokens } from './completions';
 import { formatSql } from './formatter';
 import { ensureSqlStylesInjected } from './styles';
-import { escapeSqlHtml, highlightSql } from './tokenizer';
+import {
+  computeLineStarts,
+  escapeSqlHtml,
+  highlightSqlFromTokens,
+  tokenizeSql,
+  type SqlToken
+} from './tokenizer';
 import type {
   SqlCompletionItem,
   SqlDiagnostic,
@@ -16,10 +28,19 @@ import type {
 
 let instanceSeq = 0;
 
-const AUTO_INDENT_CLAUSES = /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
+const MAX_HISTORY_ENTRIES = 100;
+
+interface SqlHistorySnapshot {
+  readonly value: string;
+  readonly selStart: number;
+  readonly selEnd: number;
+}
+
+const AUTO_INDENT_CLAUSES =
+  /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
 const PAIR_MAP: Readonly<Record<string, string>> = {
   '(': ')',
-  '\'': '\'',
+  "'": "'",
   '"': '"'
 };
 
@@ -38,6 +59,32 @@ function kindAbbrev(kind: SqlCompletionItem['kind']): string {
   }
 }
 
+function offsetToLine(lineStarts: readonly number[], offset: number): number {
+  const target = Math.max(0, offset);
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid] <= target) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo + 1;
+}
+
+function sameSeverityMap(
+  a: ReadonlyMap<number, 'error' | 'warning'>,
+  b: ReadonlyMap<number, 'error' | 'warning'>
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [line, sev] of a) {
+    if (b.get(line) !== sev) return false;
+  }
+  return true;
+}
+
 export function createSqlEditor(
   containerEl: HTMLElement,
   options: SqlEditorOptions = {}
@@ -46,13 +93,15 @@ export function createSqlEditor(
     throw new Error('createSqlEditor requires a valid container element');
   }
 
-  const ownerDoc = containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  const ownerDoc =
+    containerEl.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
   ensureSqlStylesInjected(ownerDoc);
 
   const uid = `cl-sql-${++instanceSeq}`;
   const diagId = `${uid}-diagnostics`;
   const listboxId = `${uid}-completions`;
   const statusId = `${uid}-a11y-status`;
+  const hintId = `${uid}-keyboard-hint`;
 
   let currentValue = options.value ?? '';
   let dialect: SqlDialect = options.dialect ?? options.schema?.dialect ?? 'postgres';
@@ -63,12 +112,15 @@ export function createSqlEditor(
   let diagnostics: SqlDiagnostic[] = [];
   let completions: SqlCompletionItem[] = [];
   let activeCompletionIdx = 0;
-  let tabMovesFocus = false;
   let destroyed = false;
+  let undoStack: SqlHistorySnapshot[] = [];
+  let redoStack: SqlHistorySnapshot[] = [];
+  let lastSelStart = currentValue.length;
+  let lastSelEnd = currentValue.length;
 
   const minLines = Math.max(1, options.minLines ?? (mode === 'playground' ? 10 : 3));
   const maxLines = Math.max(minLines, options.maxLines ?? (mode === 'playground' ? 28 : 16));
-  const showToolbar = options.showToolbar ?? (mode === 'playground');
+  const showToolbar = options.showToolbar ?? mode === 'playground';
 
   const docFactory = ownerDoc ?? document;
   const rootEl = docFactory.createElement('div');
@@ -113,11 +165,8 @@ export function createSqlEditor(
 
   const textareaEl = docFactory.createElement('textarea');
   textareaEl.className = 'cl-sql-textarea';
-  textareaEl.setAttribute('role', 'textbox');
-  textareaEl.setAttribute('aria-multiline', 'true');
   textareaEl.setAttribute('aria-label', options.ariaLabel ?? `${dialect.toUpperCase()} SQL Editor`);
-  textareaEl.setAttribute('aria-autocomplete', 'list');
-  textareaEl.setAttribute('aria-controls', listboxId);
+  textareaEl.setAttribute('aria-describedby', hintId);
   textareaEl.setAttribute('spellcheck', 'false');
   textareaEl.setAttribute('autocapitalize', 'off');
   textareaEl.setAttribute('autocomplete', 'off');
@@ -169,12 +218,31 @@ export function createSqlEditor(
   diagBannerEl.setAttribute('aria-live', 'polite');
   rootEl.appendChild(diagBannerEl);
 
-  // Screen-reader status & optional footer
+  // Screen-reader status & persistent keyboard escape instructions
   const srStatusEl = docFactory.createElement('div');
   srStatusEl.id = statusId;
   srStatusEl.className = 'cl-sql-sr-only';
+  srStatusEl.setAttribute('role', 'status');
   srStatusEl.setAttribute('aria-live', 'polite');
   rootEl.appendChild(srStatusEl);
+
+  const toAriaAdapter = (el: HTMLElement): IAriaElementAdapter => ({
+    setAttribute: (name: string, value: string): void => el.setAttribute(name, value),
+    removeAttribute: (name: string): void => el.removeAttribute(name),
+    setText: (text: string): void => {
+      el.textContent = text;
+    }
+  });
+
+  const comboboxAria = createComboboxAriaController({
+    input: toAriaAdapter(textareaEl),
+    listbox: toAriaAdapter(completionListEl),
+    status: toAriaAdapter(srStatusEl),
+    listboxId,
+    listboxLabel: 'SQL Completions',
+    idPrefix: uid,
+    itemLabel: 'suggestion'
+  });
 
   let footerSlot: HTMLElement | null = null;
   let tabPillEl: HTMLElement | null = null;
@@ -182,10 +250,17 @@ export function createSqlEditor(
     footerSlot = docFactory.createElement('div');
     footerSlot.className = 'cl-sql-footer';
     footerSlot.innerHTML =
-      `<span data-role="shortcut-hint">Cmd/Ctrl+Enter Run · Shift+Alt+F Format · Esc toggles Tab focus</span>` +
+      `<span id="${hintId}" data-role="shortcut-hint">Cmd/Ctrl+Enter Run · Shift+Alt+F Format · Press Escape then Tab to move focus</span>` +
       `<span data-role="tab-mode-indicator"></span>`;
     rootEl.appendChild(footerSlot);
   } else {
+    const inlineHintEl = docFactory.createElement('div');
+    inlineHintEl.id = hintId;
+    inlineHintEl.className = 'cl-sql-sr-only';
+    inlineHintEl.setAttribute('data-role', 'shortcut-hint');
+    inlineHintEl.textContent = 'Press Escape then Tab to move focus';
+    rootEl.appendChild(inlineHintEl);
+
     tabPillEl = docFactory.createElement('div');
     tabPillEl.className = 'cl-sql-tab-pill';
     tabPillEl.setAttribute('data-role', 'tab-mode-indicator');
@@ -252,6 +327,29 @@ export function createSqlEditor(
     }
   }
 
+  let cachedTokensSql: string | null = null;
+  let cachedTokensDialect: SqlDialect | null = null;
+  let cachedTokens: readonly SqlToken[] = [];
+  let cachedLineStarts: readonly number[] = [0];
+  let lastGutterHeight = -1;
+  let lastGutterLineCount = -1;
+  let lastGutterSeverity = new Map<number, 'error' | 'warning'>();
+
+  const getTokensAndLineStarts = (): {
+    readonly tokens: readonly SqlToken[];
+    readonly lineStarts: readonly number[];
+  } => {
+    if (cachedTokensSql !== currentValue || cachedTokensDialect !== dialect) {
+      cachedTokens = tokenizeSql(currentValue, dialect);
+      if (cachedTokensSql !== currentValue) {
+        cachedLineStarts = computeLineStarts(currentValue);
+      }
+      cachedTokensSql = currentValue;
+      cachedTokensDialect = dialect;
+    }
+    return { tokens: cachedTokens, lineStarts: cachedLineStarts };
+  };
+
   const getComputedLineHeightPx = (): number => {
     if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
       try {
@@ -305,28 +403,38 @@ export function createSqlEditor(
     return expanded.length * (fontSizePx * 0.6);
   };
 
-  const updateHeightAndGutter = (): void => {
-    const lineCount = Math.max(1, currentValue.split('\n').length);
+  const updateHeightAndGutter = (lineStarts: readonly number[]): void => {
+    const lineCount = Math.max(1, lineStarts.length);
     const clampedLines = Math.max(minLines, Math.min(maxLines, lineCount));
     const lineHeightPx = getComputedLineHeightPx();
     const verticalPaddingPx = getComputedVerticalPaddingPx();
     const targetHeight = Math.round(clampedLines * lineHeightPx + verticalPaddingPx);
-    surfaceEl.style.height = `${targetHeight}px`;
+    if (targetHeight !== lastGutterHeight) {
+      lastGutterHeight = targetHeight;
+      surfaceEl.style.height = `${targetHeight}px`;
+    }
 
-    // Compute per-line diagnostics for gutter dots
+    // Compute per-line diagnostics for gutter dots using O(log L) binary search
     const lineSeverity = new Map<number, 'error' | 'warning'>();
     for (const d of diagnostics) {
       let line = d.line;
       if (line === undefined && d.fromOffset !== undefined) {
-        line = currentValue.slice(0, Math.max(0, d.fromOffset)).split('\n').length;
+        line = offsetToLine(lineStarts, d.fromOffset);
       }
-      if (line !== undefined && line >= 1) {
+      if (line !== undefined && line >= 1 && line <= lineCount) {
         const prev = lineSeverity.get(line);
         if (d.severity === 'error' || (!prev && d.severity === 'warning')) {
           lineSeverity.set(line, d.severity === 'error' ? 'error' : 'warning');
         }
       }
     }
+
+    if (lineCount === lastGutterLineCount && sameSeverityMap(lineSeverity, lastGutterSeverity)) {
+      return;
+    }
+
+    lastGutterLineCount = lineCount;
+    lastGutterSeverity = lineSeverity;
 
     const gutterHtml: string[] = [];
     for (let ln = 1; ln <= lineCount; ln++) {
@@ -342,7 +450,10 @@ export function createSqlEditor(
     if (diagnostics.length === 0) {
       diagBannerEl.setAttribute('data-visible', 'false');
       diagBannerEl.innerHTML = '';
-      textareaEl.removeAttribute('aria-describedby');
+      textareaEl.setAttribute(
+        'aria-describedby',
+        updateAriaDescribedByTokens(textareaEl.getAttribute('aria-describedby'), [hintId], [diagId])
+      );
       textareaEl.removeAttribute('aria-invalid');
       return;
     }
@@ -353,7 +464,10 @@ export function createSqlEditor(
     } else {
       textareaEl.removeAttribute('aria-invalid');
     }
-    textareaEl.setAttribute('aria-describedby', diagId);
+    textareaEl.setAttribute(
+      'aria-describedby',
+      updateAriaDescribedByTokens(textareaEl.getAttribute('aria-describedby'), [hintId, diagId])
+    );
 
     diagBannerEl.innerHTML = diagnostics
       .map((d) => {
@@ -370,16 +484,110 @@ export function createSqlEditor(
   };
 
   const renderHighlight = (): void => {
-    backdropEl.innerHTML = highlightSql(currentValue, dialect, diagnostics);
-    updateHeightAndGutter();
+    const { tokens, lineStarts } = getTokensAndLineStarts();
+    backdropEl.innerHTML = highlightSqlFromTokens(currentValue, tokens, diagnostics, lineStarts);
+    updateHeightAndGutter(lineStarts);
   };
 
-  const closeCompletions = (): void => {
+  const closeCompletions = (announceEmpty = false): void => {
+    const wasOpen = comboboxAria.isOpen;
     completions = [];
     activeCompletionIdx = 0;
     completionListEl.setAttribute('data-open', 'false');
     completionListEl.innerHTML = '';
-    textareaEl.removeAttribute('aria-activedescendant');
+    if (announceEmpty && wasOpen) {
+      comboboxAria.collapse({ clearStatus: false });
+      comboboxAria.announce('No SQL suggestions');
+    } else {
+      comboboxAria.collapse();
+    }
+  };
+
+  const clampOffset = (offset: number, length: number): number => {
+    if (!Number.isFinite(offset)) return length;
+    return Math.max(0, Math.min(length, offset));
+  };
+
+  const setTextareaSelection = (start: number, end: number): void => {
+    if (typeof textareaEl.setSelectionRange === 'function') {
+      try {
+        textareaEl.setSelectionRange(start, end);
+      } catch (_err) {
+        textareaEl.selectionStart = start;
+        textareaEl.selectionEnd = end;
+      }
+    } else {
+      textareaEl.selectionStart = start;
+      textareaEl.selectionEnd = end;
+    }
+  };
+
+  const syncSelectionTracker = (): void => {
+    const start = clampOffset(
+      textareaEl.selectionStart ?? currentValue.length,
+      currentValue.length
+    );
+    const end = clampOffset(textareaEl.selectionEnd ?? start, currentValue.length);
+    lastSelStart = start;
+    lastSelEnd = end;
+  };
+
+  const pushUndoSnapshot = (value: string, selStart: number, selEnd: number): void => {
+    undoStack.push({
+      value,
+      selStart: clampOffset(selStart, value.length),
+      selEnd: clampOffset(selEnd, value.length)
+    });
+    if (undoStack.length > MAX_HISTORY_ENTRIES) {
+      undoStack.shift();
+    }
+    redoStack.length = 0;
+  };
+
+  const commitEdit = (nextValue: string, nextSelStart: number, nextSelEnd: number): boolean => {
+    if (nextValue === currentValue) {
+      return false;
+    }
+    const prevSelStart = clampOffset(
+      textareaEl.selectionStart ?? lastSelStart,
+      currentValue.length
+    );
+    const prevSelEnd = clampOffset(textareaEl.selectionEnd ?? lastSelEnd, currentValue.length);
+    pushUndoSnapshot(currentValue, prevSelStart, prevSelEnd);
+    currentValue = nextValue;
+    textareaEl.value = nextValue;
+    const clampedStart = clampOffset(nextSelStart, nextValue.length);
+    const clampedEnd = clampOffset(nextSelEnd, nextValue.length);
+    setTextareaSelection(clampedStart, clampedEnd);
+    lastSelStart = clampedStart;
+    lastSelEnd = clampedEnd;
+    return true;
+  };
+
+  const applyHistoryStep = (direction: 'undo' | 'redo'): boolean => {
+    if (readOnly || destroyed) return false;
+    const fromStack = direction === 'redo' ? redoStack : undoStack;
+    const toStack = direction === 'redo' ? undoStack : redoStack;
+    const snap = fromStack.pop();
+    if (!snap) return false;
+    const curSelStart = clampOffset(textareaEl.selectionStart ?? lastSelStart, currentValue.length);
+    const curSelEnd = clampOffset(textareaEl.selectionEnd ?? lastSelEnd, currentValue.length);
+    toStack.push({ value: currentValue, selStart: curSelStart, selEnd: curSelEnd });
+    if (toStack.length > MAX_HISTORY_ENTRIES) {
+      toStack.shift();
+    }
+    currentValue = snap.value;
+    textareaEl.value = snap.value;
+    const nextStart = clampOffset(snap.selStart, snap.value.length);
+    const nextEnd = clampOffset(snap.selEnd, snap.value.length);
+    lastSelStart = nextStart;
+    lastSelEnd = nextEnd;
+    closeCompletions();
+    renderHighlight();
+    textareaEl.focus();
+    setTextareaSelection(nextStart, nextEnd);
+    options.onChange?.(currentValue);
+    return true;
   };
 
   const applyCompletion = (item: SqlCompletionItem): void => {
@@ -387,10 +595,7 @@ export function createSqlEditor(
     const after = currentValue.slice(item.replaceTo);
     const nextVal = before + item.insertText + after;
     const nextCursor = before.length + item.insertText.length;
-    currentValue = nextVal;
-    textareaEl.value = nextVal;
-    textareaEl.selectionStart = nextCursor;
-    textareaEl.selectionEnd = nextCursor;
+    commitEdit(nextVal, nextCursor, nextCursor);
     closeCompletions();
     renderHighlight();
     options.onChange?.(currentValue);
@@ -447,7 +652,8 @@ export function createSqlEditor(
     const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024;
     const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 768;
     const popupWidth = completionListEl.offsetWidth || Math.min(380, Math.max(220, vw - 16));
-    const popupHeight = completionListEl.offsetHeight || Math.min(210, completions.length * 30 + 10);
+    const popupHeight =
+      completionListEl.offsetHeight || Math.min(210, completions.length * 30 + 10);
 
     const left = Math.max(8, Math.min(caretLeft, vw - popupWidth - 8));
     const spaceBelow = vh - caretBottom - 8;
@@ -473,20 +679,20 @@ export function createSqlEditor(
 
   const renderCompletions = (): void => {
     if (completions.length === 0 || readOnly) {
-      closeCompletions();
+      closeCompletions(completions.length === 0 && !readOnly);
       return;
     }
     completionListEl.setAttribute('data-open', 'true');
-    const activeId = `${uid}-opt-${activeCompletionIdx}`;
-    textareaEl.setAttribute('aria-activedescendant', activeId);
 
     completionListEl.innerHTML = completions
       .map((item, idx) => {
-        const optId = `${uid}-opt-${idx}`;
+        const optId = comboboxAria.getOptionId(idx);
         const selected = idx === activeCompletionIdx ? 'true' : 'false';
         const badges: string[] = [];
         if (item.secondaryBadge) {
-          badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`);
+          badges.push(
+            `<span class="cl-sql-comp-badge">${escapeSqlHtml(item.secondaryBadge)}</span>`
+          );
         }
         if (item.badge) {
           badges.push(`<span class="cl-sql-comp-badge">${escapeSqlHtml(item.badge)}</span>`);
@@ -505,6 +711,7 @@ export function createSqlEditor(
         );
       })
       .join('');
+    comboboxAria.syncOpen(completions.length, activeCompletionIdx);
     positionCompletions();
   };
 
@@ -518,7 +725,8 @@ export function createSqlEditor(
       closeCompletions();
       return;
     }
-    const items = completeSql(currentValue, cursor, schema, dialect, 24);
+    const { tokens } = getTokensAndLineStarts();
+    const items = completeSqlFromTokens(currentValue, cursor, tokens, schema, dialect, 24);
     // Avoid showing single exact match identical to what user already typed
     if (
       items.length === 1 &&
@@ -572,29 +780,31 @@ export function createSqlEditor(
       return l.length > 0 ? `-- ${l}` : '--';
     });
     const replacement = updatedLines.join('\n');
-    currentValue = currentValue.slice(0, lineStart) + replacement + currentValue.slice(lineEnd);
-    textareaEl.value = currentValue;
-    textareaEl.selectionStart = lineStart;
-    textareaEl.selectionEnd = lineStart + replacement.length;
+    const nextVal = currentValue.slice(0, lineStart) + replacement + currentValue.slice(lineEnd);
+    commitEdit(nextVal, lineStart, lineStart + replacement.length);
     renderHighlight();
     options.onChange?.(currentValue);
   };
 
-  const setTabFocusIndicator = (enabled: boolean): void => {
-    tabMovesFocus = enabled;
-    rootEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
-    srStatusEl.textContent = enabled
-      ? 'Tab moves focus mode enabled. Press Tab to leave the SQL editor.'
-      : 'Tab inserts indentation.';
-    const indicator = footerSlot?.querySelector('[data-role="tab-mode-indicator"]');
-    if (indicator) {
-      indicator.textContent = enabled ? 'Tab moves focus' : '';
+  const tabEscape = createTabEscapeController({
+    trigger: 'escape',
+    onModeChange: (enabled, reason) => {
+      rootEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+      const indicator = footerSlot?.querySelector('[data-role="tab-mode-indicator"]');
+      if (indicator) {
+        indicator.textContent = enabled ? 'Tab moves focus' : '';
+      }
+      if (reason === 'toggle' || reason === 'input') {
+        srStatusEl.textContent = enabled
+          ? 'Tab moves focus. Press Tab or Shift+Tab to leave the SQL editor.'
+          : 'Tab inserts indentation.';
+      }
+      if (tabPillEl) {
+        tabPillEl.setAttribute('data-visible', enabled ? 'true' : 'false');
+        tabPillEl.textContent = enabled ? 'Tab moves focus · Esc to indent' : '';
+      }
     }
-    if (tabPillEl) {
-      tabPillEl.setAttribute('data-visible', enabled ? 'true' : 'false');
-      tabPillEl.textContent = enabled ? 'Tab moves focus · Esc to indent' : '';
-    }
-  };
+  });
 
   // Sync scroll between `<textarea>`, `<pre>`, and gutter, and keep fixed completion portal anchored
   on(textareaEl, 'scroll', () => {
@@ -616,9 +826,18 @@ export function createSqlEditor(
     });
   }
 
+  on(textareaEl, 'keyup', syncSelectionTracker);
+  on(textareaEl, 'click', syncSelectionTracker);
+  on(textareaEl, 'select', syncSelectionTracker);
+
   on(textareaEl, 'input', () => {
-    currentValue = textareaEl.value;
-    if (tabMovesFocus) setTabFocusIndicator(false);
+    const nextVal = textareaEl.value;
+    if (nextVal !== currentValue) {
+      pushUndoSnapshot(currentValue, lastSelStart, lastSelEnd);
+      currentValue = nextVal;
+    }
+    syncSelectionTracker();
+    tabEscape.handleInput();
     if (diagnostics.length > 0) {
       diagnostics = [];
       renderDiagnosticsBanner();
@@ -631,6 +850,7 @@ export function createSqlEditor(
   });
 
   on(textareaEl, 'blur', () => {
+    tabEscape.handleBlur();
     // Delay slightly so touch/mousedown on completion item fires first
     setTimeout(() => {
       if (!destroyed) closeCompletions();
@@ -668,6 +888,23 @@ export function createSqlEditor(
     }
 
     const mod = event.metaKey || event.ctrlKey;
+    const keyLower = (event.key || '').toLowerCase();
+
+    // 0. Undo / Redo (`Cmd/Ctrl + Z`, `Cmd/Ctrl + Shift + Z`, `Ctrl + Y`)
+    if (mod && !event.altKey && keyLower === 'z') {
+      event.preventDefault();
+      if (!readOnly) {
+        applyHistoryStep(event.shiftKey ? 'redo' : 'undo');
+      }
+      return;
+    }
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && keyLower === 'y') {
+      event.preventDefault();
+      if (!readOnly) {
+        applyHistoryStep('redo');
+      }
+      return;
+    }
 
     // 1. `Cmd/Ctrl + Enter` -> Run query (selection or full SQL)
     if (mod && event.key === 'Enter') {
@@ -716,37 +953,35 @@ export function createSqlEditor(
       }
     }
 
-    // 5. WCAG 2.1 AA Keyboard Escape: `Esc` enables "Tab moves focus" mode so `Esc` -> `Tab` always leaves editor
-    if (event.key === 'Escape') {
+    // 5. WCAG 2.2 SC 2.1.2 Keyboard Escape: shared Escape-then-Tab state machine
+    const tabAction = tabEscape.handleKeyDown(event, {
+      readOnly,
+      hasOpenPopup: completions.length > 0
+    });
+    if (tabAction === 'toggle') {
       event.preventDefault();
-      setTabFocusIndicator(!tabMovesFocus);
       return;
     }
-
-    if (event.key === 'Tab') {
-      if (tabMovesFocus || readOnly) {
-        // Do NOT preventDefault — let browser move focus naturally out of the editor!
-        return;
-      }
+    if (tabAction === 'allow-tab') {
+      // Do NOT preventDefault — let browser move focus naturally out of the editor!
+      return;
+    }
+    if (tabAction === 'intercept-tab') {
       event.preventDefault();
       const start = textareaEl.selectionStart ?? 0;
       const end = textareaEl.selectionEnd ?? start;
       if (event.shiftKey) {
         const lineStart = currentValue.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
         if (currentValue.slice(lineStart, lineStart + 2) === '  ') {
-          currentValue = currentValue.slice(0, lineStart) + currentValue.slice(lineStart + 2);
-          textareaEl.value = currentValue;
+          const nextVal = currentValue.slice(0, lineStart) + currentValue.slice(lineStart + 2);
           const nextPos = Math.max(lineStart, start - 2);
-          textareaEl.selectionStart = nextPos;
-          textareaEl.selectionEnd = Math.max(lineStart, end - 2);
+          commitEdit(nextVal, nextPos, Math.max(lineStart, end - 2));
           renderHighlight();
           options.onChange?.(currentValue);
         }
       } else {
-        currentValue = currentValue.slice(0, start) + '  ' + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 2;
-        textareaEl.selectionEnd = start + 2;
+        const nextVal = currentValue.slice(0, start) + '  ' + currentValue.slice(end);
+        commitEdit(nextVal, start + 2, start + 2);
         renderHighlight();
         options.onChange?.(currentValue);
       }
@@ -768,11 +1003,9 @@ export function createSqlEditor(
         trimmedBefore.endsWith('(') || AUTO_INDENT_CLAUSES.test(trimmedBefore);
       const nextIndent = leadingSpaces + (shouldIndentExtra ? '  ' : '');
       const insert = '\n' + nextIndent;
-      currentValue = currentValue.slice(0, start) + insert + currentValue.slice(end);
-      textareaEl.value = currentValue;
+      const nextVal = currentValue.slice(0, start) + insert + currentValue.slice(end);
       const pos = start + insert.length;
-      textareaEl.selectionStart = pos;
-      textareaEl.selectionEnd = pos;
+      commitEdit(nextVal, pos, pos);
       renderHighlight();
       options.onChange?.(currentValue);
       return;
@@ -787,28 +1020,26 @@ export function createSqlEditor(
       if (end > start) {
         event.preventDefault();
         const selected = currentValue.slice(start, end);
-        currentValue = currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = end + 1;
+        const nextVal =
+          currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
+        commitEdit(nextVal, start + 1, end + 1);
         renderHighlight();
         options.onChange?.(currentValue);
         return;
       }
       // Skip over closing quote/paren if already right ahead
-      if ((openChar === '\'' || openChar === '"') && currentValue[start] === closeChar) {
+      if ((openChar === "'" || openChar === '"') && currentValue[start] === closeChar) {
         event.preventDefault();
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        setTextareaSelection(start + 1, start + 1);
+        syncSelectionTracker();
         return;
       }
       const nextCh = currentValue[start] ?? '';
       if (!nextCh || /[\s),;]/.test(nextCh)) {
         event.preventDefault();
-        currentValue = currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        const nextVal =
+          currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
+        commitEdit(nextVal, start + 1, start + 1);
         renderHighlight();
         options.onChange?.(currentValue);
         return;
@@ -820,8 +1051,8 @@ export function createSqlEditor(
       const end = textareaEl.selectionEnd ?? start;
       if (start === end && currentValue[start] === ')') {
         event.preventDefault();
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        setTextareaSelection(start + 1, start + 1);
+        syncSelectionTracker();
       }
     }
   });
@@ -839,6 +1070,10 @@ export function createSqlEditor(
     setValue(sql: string): void {
       currentValue = String(sql ?? '');
       textareaEl.value = currentValue;
+      undoStack = [];
+      redoStack = [];
+      lastSelStart = currentValue.length;
+      lastSelEnd = currentValue.length;
       closeCompletions();
       renderHighlight();
     },
@@ -854,11 +1089,9 @@ export function createSqlEditor(
       const ins = String(text ?? '');
       const start = textareaEl.selectionStart ?? currentValue.length;
       const end = textareaEl.selectionEnd ?? start;
-      currentValue = currentValue.slice(0, start) + ins + currentValue.slice(end);
-      textareaEl.value = currentValue;
+      const nextVal = currentValue.slice(0, start) + ins + currentValue.slice(end);
       const nextPos = start + ins.length;
-      textareaEl.selectionStart = nextPos;
-      textareaEl.selectionEnd = nextPos;
+      commitEdit(nextVal, nextPos, nextPos);
       renderHighlight();
       options.onChange?.(currentValue);
       textareaEl.focus();
@@ -866,13 +1099,20 @@ export function createSqlEditor(
 
     format(): string {
       const formatted = formatSql(currentValue, { dialect, indent: 2, keywordCase: 'upper' });
-      currentValue = formatted;
-      textareaEl.value = formatted;
+      commitEdit(formatted, formatted.length, formatted.length);
       closeCompletions();
       renderHighlight();
       options.onFormat?.(formatted);
       options.onChange?.(formatted);
       return formatted;
+    },
+
+    undo(): boolean {
+      return applyHistoryStep('undo');
+    },
+
+    redo(): boolean {
+      return applyHistoryStep('redo');
     },
 
     setDialect(nextDialect: SqlDialect): void {

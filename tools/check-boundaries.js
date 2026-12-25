@@ -183,7 +183,9 @@ function checkBoundaries(rootDir = ROOT) {
     const entryIndex = path.join(srcDir, 'index.ts');
 
     if (!fs.existsSync(entryIndex)) {
-      violations.push(`${meta.dir}: [missing-index] Package ${pkgName} must expose ${meta.dir}/src/index.ts`);
+      violations.push(
+        `${meta.dir}: [missing-index] Package ${pkgName} must expose ${meta.dir}/src/index.ts`
+      );
       continue;
     }
 
@@ -192,7 +194,13 @@ function checkBoundaries(rootDir = ROOT) {
       fileCount++;
       const relPath = path.relative(rootDir, fileAbs).replace(/\\/g, '/');
       const source = fs.readFileSync(fileAbs, 'utf8');
-      const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const sf = ts.createSourceFile(
+        relPath,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS
+      );
 
       if (pkgName === '@code-lab/core') {
         checkCoreDomGlobals(sf, relPath, violations);
@@ -255,7 +263,12 @@ function checkBoundaries(rootDir = ROOT) {
     violations.push(`[circular-dependency] Cycle detected: ${formatted}`);
   }
 
-  return { ok: violations.length === 0, violations, fileCount, packageCount: Object.keys(PACKAGE_LAYERS).length };
+  return {
+    ok: violations.length === 0,
+    violations,
+    fileCount,
+    packageCount: Object.keys(PACKAGE_LAYERS).length
+  };
 }
 
 if (require.main === module) {

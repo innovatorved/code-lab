@@ -25,24 +25,84 @@ if (typeof CodeLab.renderMarkdown !== 'function') {
   process.exit(1);
 }
 
-const render = md => CodeLab.renderMarkdown(md);
+const render = (md) => CodeLab.renderMarkdown(md);
 
 // ── Output validators ───────────────────────────────────────────────────────
 
 // Tags the renderer is allowed to emit. Anything else in the output came from
 // the input and is a security bug.
 const ALLOWED_TAGS = new Set([
-  'a', 'blockquote', 'br', 'button', 'circle', 'code', 'del', 'div', 'em',
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'input', 'li', 'line', 'ol', 'p',
-  'path', 'pre', 'rect', 'span', 'strong', 'svg', 'table', 'tbody', 'td',
-  'th', 'thead', 'tr', 'ul'
+  'a',
+  'blockquote',
+  'br',
+  'button',
+  'circle',
+  'code',
+  'del',
+  'div',
+  'em',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'input',
+  'li',
+  'line',
+  'ol',
+  'p',
+  'path',
+  'pre',
+  'rect',
+  'span',
+  'strong',
+  'svg',
+  'table',
+  'tbody',
+  'td',
+  'th',
+  'thead',
+  'tr',
+  'ul'
 ]);
 
 const ALLOWED_ATTRS = new Set([
-  'aria-label', 'checked', 'class', 'cx', 'cy', 'd', 'data-cl-action',
-  'data-cl-code', 'data-cl-task-idx', 'disabled', 'fill', 'height', 'href',
-  'id', 'rel', 'role', 'r', 'rx', 'ry', 'stroke', 'stroke-width', 'style', 'tabindex',
-  'target', 'title', 'type', 'viewbox', 'width', 'x', 'x1', 'x2', 'y', 'y1', 'y2'
+  'aria-label',
+  'checked',
+  'class',
+  'cx',
+  'cy',
+  'd',
+  'data-cl-action',
+  'data-cl-code',
+  'data-cl-task-idx',
+  'disabled',
+  'fill',
+  'height',
+  'href',
+  'id',
+  'rel',
+  'role',
+  'r',
+  'rx',
+  'ry',
+  'stroke',
+  'stroke-width',
+  'style',
+  'tabindex',
+  'target',
+  'title',
+  'type',
+  'viewbox',
+  'width',
+  'x',
+  'x1',
+  'x2',
+  'y',
+  'y1',
+  'y2'
 ]);
 
 const DANGEROUS_SCHEME = /^(?:javascript|data|vbscript|file|blob):/i;
@@ -68,7 +128,7 @@ function parseAttrs(attrString) {
   while ((match = re.exec(attrString)) !== null) {
     attrs.push({
       name: match[1].toLowerCase(),
-      value: match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4])
+      value: match[2] !== undefined ? match[2] : match[3] !== undefined ? match[3] : match[4]
     });
   }
   return attrs;
@@ -115,8 +175,11 @@ function validateHtml(html, context) {
   // Event handlers and dangerous tags on real elements are covered by the tag
   // allowlist above. Event-handler-looking text is allowed to appear as visible
   // text (e.g. a README documenting `onerror=`), so do not grep raw output.
-  assert.doesNotMatch(html, /<(?:script|iframe|object|embed|style|link|meta|base|form|math|template|noscript)\b/i,
-    `${context}: dangerous raw tag in output\n${html}`);
+  assert.doesNotMatch(
+    html,
+    /<(?:script|iframe|object|embed|style|link|meta|base|form|math|template|noscript)\b/i,
+    `${context}: dangerous raw tag in output\n${html}`
+  );
 }
 
 // ── Tiny test harness ───────────────────────────────────────────────────────
@@ -261,15 +324,17 @@ for (const url of BLOCKED_URLS) {
 // ── Benign markdown still renders ───────────────────────────────────────────
 
 test('headings, emphasis, and code still render', () => {
-  const html = render([
-    '# Title',
-    '',
-    'Some **bold**, *italic*, ~~gone~~, and `inline`.',
-    '',
-    '```js',
-    'const x = 1 < 2;',
-    '```'
-  ].join('\n'));
+  const html = render(
+    [
+      '# Title',
+      '',
+      'Some **bold**, *italic*, ~~gone~~, and `inline`.',
+      '',
+      '```js',
+      'const x = 1 < 2;',
+      '```'
+    ].join('\n')
+  );
 
   assert.match(html, /<h2>Title<\/h2>/);
   assert.match(html, /<strong>bold<\/strong>/);
@@ -297,17 +362,19 @@ test('autolinks still render', () => {
 });
 
 test('tables, callouts, task lists still render', () => {
-  const html = render([
-    '> [!WARNING]',
-    '> Be careful',
-    '',
-    '| Name | Value |',
-    '| :--- | ---: |',
-    '| a | 1 |',
-    '',
-    '- [x] done',
-    '- [ ] todo'
-  ].join('\n'));
+  const html = render(
+    [
+      '> [!WARNING]',
+      '> Be careful',
+      '',
+      '| Name | Value |',
+      '| :--- | ---: |',
+      '| a | 1 |',
+      '',
+      '- [x] done',
+      '- [ ] todo'
+    ].join('\n')
+  );
 
   assert.match(html, /codelab-callout--warning/);
   assert.match(html, /<table class="codelab-table">/);
@@ -356,7 +423,12 @@ test('SafeHtml tagged template (html, raw, isSafeHtml) escapes untrusted values 
   );
 
   // Forged object without the Symbol brand is treated as untrusted
-  const forged = { __html: '<script>alert(1)</script>', toString() { return this.__html; } };
+  const forged = {
+    __html: '<script>alert(1)</script>',
+    toString() {
+      return this.__html;
+    }
+  };
   assert.equal(isSafeHtml(forged), false);
   const forgedOut = String(html`<p>${forged}</p>`);
   assert.ok(!forgedOut.includes('<script>'), forgedOut);
