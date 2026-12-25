@@ -11,25 +11,61 @@ Thank you for contributing to `@innovatorved/code-lab`! This document covers the
 ## Quick Start
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (automatically activates .githooks/pre-commit via core.hooksPath)
 bun install
 
-# 2. Build all distribution bundles into dist/
-bun run build
-
-# 3. Run static analysis, boundary & bundle size gates
-bun run lint
-bun run check:boundaries
-bun run check:size
+# 2. Run static analysis, formatting, boundary & security gates
 bun run typecheck
 bun run typecheck:strict
+bun run lint
+bun run format:check
+bun run check:boundaries
+bun audit
+
+# 3. Build all distribution bundles into dist/ and verify example + bundle size
+bun run build
+(cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
+bun run check:size
 
 # 4. Run the 47 automated test suites under Bun and Node
 bun run tests/run-all.js
 node tests/run-all.js
 
-# 5. Run real Chromium E2E tests
+# 5. Verify publishable package
+bun run pack:check
+
+# 6. Run real Chromium E2E tests
 bun run test:browser
+```
+
+## Code Formatting & Git Hooks
+
+This repository enforces consistent formatting with Prettier (configured in `.prettierrc.json` and `.prettierignore`):
+
+```bash
+# Auto-format all tracked files
+bun run format
+
+# Verify formatting without modifying files (same check run in CI)
+bun run format:check
+```
+
+Running `bun install` automatically configures Git to use the repository's native hooks directory via `git config core.hooksPath .githooks`. On every `git commit`, `.githooks/pre-commit` verifies:
+
+1. Staged files match Prettier formatting (`prettier --check --ignore-unknown`).
+2. `bun run lint` passes.
+3. `bun run typecheck:strict` passes.
+
+If hooks are not active in an existing clone, enable them manually with:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+To skip the one-time baseline formatting commit in `git blame`, configure:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
 ## Development Invariants
@@ -48,8 +84,8 @@ bun run test:browser
 
 ## Pull Request Checklist
 
-- [ ] `bun run build` succeeds, `bun run check:size` passes, and `bun run pack:check` passes.
-- [ ] `bun run lint`, `bun run check:boundaries`, `bun run typecheck`, and `bun run typecheck:strict` pass with zero errors.
+- [ ] `bun run typecheck`, `bun run typecheck:strict`, `bun run lint`, `bun run format:check`, `bun run check:boundaries`, and `bun audit` pass with zero errors.
+- [ ] `bun run build` succeeds, `examples/cloud-ide` builds cleanly, `bun run check:size` passes, and `bun run pack:check` passes.
 - [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all 47 suites.
 - [ ] `bun run test:browser` passes all Playwright Chromium specs.
 - [ ] New features or bug fixes include regression tests in `tests/`.
