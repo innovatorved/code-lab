@@ -1114,12 +1114,8 @@ export class CppToolchainManager {
     outputPath: string
   ): Promise<CppCompileResult> {
     const vfs = req.vfs;
-    let stdoutAcc = '';
+    const stdoutAcc = '';
     let stderrAcc = '';
-    const handleOut = (t: string) => {
-      stdoutAcc += t;
-      if (req.onStdout) req.onStdout(t);
-    };
     const handleErr = (t: string) => {
       stderrAcc += t;
       if (req.onStderr) req.onStderr(t);

@@ -3,9 +3,9 @@
  * Zero-dependency architectural & quality linter for @innovatorved/code-lab.
  *
  * Uses the already-installed TypeScript compiler AST + source checks to enforce:
- *   1. Zero empty or comment-only `catch` blocks across `src/`, `packages/`, and `apps/`.
- *   2. `@ts-nocheck` is restricted to the legacy allowlist (forbidden in all `packages/*` & `apps/*`).
- *   3. Strict modules (`tsconfig.strict.json`, `packages/*`, `apps/*`) must not use `any`.
+ *   1. Zero empty or comment-only `catch` blocks across `src/`, `packages/`, `examples/cloud-ide/src/`, and `tools/`.
+ *   2. `@ts-nocheck` is restricted to the legacy allowlist (forbidden outside allowlisted `src/` files).
+ *   3. Strict modules (`src/` and `packages/` `.ts` files not in `tsconfig.strict.json` `exclude`) must not use `any`.
  *   4. 4-layer one-way package DAG, `index.ts` encapsulation, 0 cycles, and 0 DOM globals in `core`.
  */
 
@@ -19,7 +19,9 @@ const { checkBoundaries } = require('./check-boundaries');
 const ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = [
   path.join(ROOT, 'src'),
-  path.join(ROOT, 'packages')
+  path.join(ROOT, 'packages'),
+  path.join(ROOT, 'examples', 'cloud-ide', 'src'),
+  path.join(ROOT, 'tools')
 ];
 
 const TS_NOCHECK_ALLOWLIST = new Set([
@@ -28,6 +30,8 @@ const TS_NOCHECK_ALLOWLIST = new Set([
   'src/terminal.ts',
   'src/workbench.ts'
 ]);
+
+const TS_NOCHECK_RE = /^\s*\/\/\/?\s*@ts-nocheck\b/m;
 
 const EMPTY_CATCH_RE =
   /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
@@ -39,7 +43,7 @@ function walk(dir, out = []) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(full, out);
-    } else if (/\.(?:ts|js)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+    } else if (/\.(?:ts|js|astro)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
       out.push(full);
     }
   }
@@ -54,8 +58,8 @@ function lineAndCol(sourceFile, pos) {
 const strictConfig = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8')
 );
-const strictExplicit = new Set(
-  (Array.isArray(strictConfig.include) ? strictConfig.include : []).filter((p) => !p.includes('*'))
+const strictExcluded = new Set(
+  Array.isArray(strictConfig.exclude) ? strictConfig.exclude : []
 );
 
 const violations = [];
@@ -71,8 +75,8 @@ for (const absPath of files) {
   const rel = path.relative(ROOT, absPath).replace(/\\/g, '/');
   const source = fs.readFileSync(absPath, 'utf8');
 
-  // 1. @ts-nocheck allowlist check
-  if (/@ts-nocheck\b/.test(source) && !TS_NOCHECK_ALLOWLIST.has(rel)) {
+  // 1. @ts-nocheck allowlist check (comment directives only)
+  if (TS_NOCHECK_RE.test(source) && !TS_NOCHECK_ALLOWLIST.has(rel)) {
     violations.push(`${rel}:1:1: [no-ts-nocheck] @ts-nocheck is forbidden outside the legacy allowlist`);
   }
 
@@ -85,6 +89,10 @@ for (const absPath of files) {
     violations.push(`${rel}:${line}:1: [no-empty-catch] Empty or comment-only catch block`);
   }
 
+  if (rel.endsWith('.astro')) {
+    continue;
+  }
+
   // 3. TypeScript AST checks
   const sf = ts.createSourceFile(
     rel,
@@ -95,8 +103,9 @@ for (const absPath of files) {
   );
 
   const isStrictModule =
-    strictExplicit.has(rel) ||
-    rel.startsWith('packages/');
+    rel.endsWith('.ts') &&
+    (rel.startsWith('src/') || rel.startsWith('packages/')) &&
+    !strictExcluded.has(rel);
   if (isStrictModule) strictCheckedCount++;
 
   function visit(node) {

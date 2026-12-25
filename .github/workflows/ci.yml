@@ -38,8 +38,9 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      # New leaf modules (src/csp.ts today) are held to `strict: true` from day
-      # one; the allowlist only grows down.
+      # All `src/**/*.ts` and `packages/*/src/**/*.ts` modules are held to `strict: true`
+      # by default; only legacy modules listed in `tsconfig.strict.json`'s `exclude`
+      # array are exempt, and that exclusion list only shrinks over time.
       - name: Strict typecheck (new modules)
         run: bun run typecheck:strict
 
