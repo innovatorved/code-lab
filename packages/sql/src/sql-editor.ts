@@ -1,7 +1,13 @@
-import { completeSql } from './completions';
+import { completeSqlFromTokens } from './completions';
 import { formatSql } from './formatter';
 import { ensureSqlStylesInjected } from './styles';
-import { escapeSqlHtml, highlightSql } from './tokenizer';
+import {
+  computeLineStarts,
+  escapeSqlHtml,
+  highlightSqlFromTokens,
+  tokenizeSql,
+  type SqlToken
+} from './tokenizer';
 import type {
   SqlCompletionItem,
   SqlDiagnostic,
@@ -36,6 +42,32 @@ function kindAbbrev(kind: SqlCompletionItem['kind']): string {
     case 'keyword':
       return 'K';
   }
+}
+
+function offsetToLine(lineStarts: readonly number[], offset: number): number {
+  const target = Math.max(0, offset);
+  let lo = 0;
+  let hi = lineStarts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (lineStarts[mid] <= target) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo + 1;
+}
+
+function sameSeverityMap(
+  a: ReadonlyMap<number, 'error' | 'warning'>,
+  b: ReadonlyMap<number, 'error' | 'warning'>
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [line, sev] of a) {
+    if (b.get(line) !== sev) return false;
+  }
+  return true;
 }
 
 export function createSqlEditor(
@@ -240,27 +272,63 @@ export function createSqlEditor(
     }
   }
 
-  const updateHeightAndGutter = (): void => {
-    const lineCount = Math.max(1, currentValue.split('\n').length);
+  let cachedTokensSql: string | null = null;
+  let cachedTokensDialect: SqlDialect | null = null;
+  let cachedTokens: readonly SqlToken[] = [];
+  let cachedLineStarts: readonly number[] = [0];
+  let lastGutterHeight = -1;
+  let lastGutterLineCount = -1;
+  let lastGutterSeverity = new Map<number, 'error' | 'warning'>();
+
+  const getTokensAndLineStarts = (): {
+    readonly tokens: readonly SqlToken[];
+    readonly lineStarts: readonly number[];
+  } => {
+    if (cachedTokensSql !== currentValue || cachedTokensDialect !== dialect) {
+      cachedTokens = tokenizeSql(currentValue, dialect);
+      if (cachedTokensSql !== currentValue) {
+        cachedLineStarts = computeLineStarts(currentValue);
+      }
+      cachedTokensSql = currentValue;
+      cachedTokensDialect = dialect;
+    }
+    return { tokens: cachedTokens, lineStarts: cachedLineStarts };
+  };
+
+  const updateHeightAndGutter = (lineStarts: readonly number[]): void => {
+    const lineCount = Math.max(1, lineStarts.length);
     const clampedLines = Math.max(minLines, Math.min(maxLines, lineCount));
     const lineHeightPx = 21;
     const targetHeight = Math.round(clampedLines * lineHeightPx + 20);
-    surfaceEl.style.height = `${targetHeight}px`;
+    if (targetHeight !== lastGutterHeight) {
+      lastGutterHeight = targetHeight;
+      surfaceEl.style.height = `${targetHeight}px`;
+    }
 
-    // Compute per-line diagnostics for gutter dots
+    // Compute per-line diagnostics for gutter dots using O(log L) binary search
     const lineSeverity = new Map<number, 'error' | 'warning'>();
     for (const d of diagnostics) {
       let line = d.line;
       if (line === undefined && d.fromOffset !== undefined) {
-        line = currentValue.slice(0, Math.max(0, d.fromOffset)).split('\n').length;
+        line = offsetToLine(lineStarts, d.fromOffset);
       }
-      if (line !== undefined && line >= 1) {
+      if (line !== undefined && line >= 1 && line <= lineCount) {
         const prev = lineSeverity.get(line);
         if (d.severity === 'error' || (!prev && d.severity === 'warning')) {
           lineSeverity.set(line, d.severity === 'error' ? 'error' : 'warning');
         }
       }
     }
+
+    if (
+      lineCount === lastGutterLineCount &&
+      sameSeverityMap(lineSeverity, lastGutterSeverity)
+    ) {
+      return;
+    }
+
+    lastGutterLineCount = lineCount;
+    lastGutterSeverity = lineSeverity;
 
     const gutterHtml: string[] = [];
     for (let ln = 1; ln <= lineCount; ln++) {
@@ -304,8 +372,9 @@ export function createSqlEditor(
   };
 
   const renderHighlight = (): void => {
-    backdropEl.innerHTML = highlightSql(currentValue, dialect, diagnostics);
-    updateHeightAndGutter();
+    const { tokens, lineStarts } = getTokensAndLineStarts();
+    backdropEl.innerHTML = highlightSqlFromTokens(currentValue, tokens, diagnostics, lineStarts);
+    updateHeightAndGutter(lineStarts);
   };
 
   const closeCompletions = (): void => {
@@ -377,7 +446,8 @@ export function createSqlEditor(
       closeCompletions();
       return;
     }
-    const items = completeSql(currentValue, cursor, schema, dialect, 24);
+    const { tokens } = getTokensAndLineStarts();
+    const items = completeSqlFromTokens(currentValue, cursor, tokens, schema, dialect, 24);
     // Avoid showing single exact match identical to what user already typed
     if (
       items.length === 1 &&

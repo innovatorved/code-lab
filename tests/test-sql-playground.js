@@ -394,6 +394,261 @@ async function main() {
     wbFallback.destroy();
   });
 
+  await runTest('[S8] highlightSql sorted diagnostic sweep produces byte-identical HTML to first-match reference on overlapping diagnostics', () => {
+    const sql = 'SELECT o.id, o.total_cents, c.email\nFROM orders o\nJOIN customers c ON c.id = o.customer_id\nWHERE o.total_cents > 100;';
+    const diagnostics = [
+      // Later range appears FIRST in diagnostics array (must win over broader earlier-starting range)
+      { severity: 'error', message: 'first-in-array-error <check>', fromOffset: sql.indexOf('total_cents'), toOffset: sql.indexOf('total_cents') + 'total_cents'.length },
+      // Broad warning spanning line 1 (starts earlier than diagnostic 0, must lose on `total_cents`, win on `SELECT`, `o`, `id`, `c`, `email`)
+      { severity: 'warning', message: 'broad-line-1-warning', line: 1 },
+      // Exact same span as diagnostic 0 with different severity (must lose to diagnostic 0)
+      { severity: 'info', message: 'duplicate-span-info', fromOffset: sql.indexOf('total_cents'), toOffset: sql.indexOf('total_cents') + 'total_cents'.length },
+      // Line+column diagnostic on line 3
+      { severity: 'info', message: 'line3-col-info', line: 3, column: 6 },
+      // Line 4 second `total_cents`
+      { severity: 'warning', message: 'line4-warning', fromOffset: sql.lastIndexOf('total_cents'), toOffset: sql.lastIndexOf('total_cents') + 'total_cents'.length }
+    ];
+
+    // Reference O(T * D) implementation matching baseline commit ebf3d46
+    function referenceHighlight(src, dialect, diags) {
+      const tokens = CodeLabSql.tokenizeSql(src, dialect);
+      const lineStarts = [0];
+      for (let i = 0; i < src.length; i++) {
+        if (src[i] === '\n') lineStarts.push(i + 1);
+      }
+      const ranges = [];
+      for (const d of diags) {
+        let from = d.fromOffset;
+        let to = d.toOffset;
+        if (from === undefined && d.line !== undefined && d.line >= 1) {
+          const lineIdx = Math.min(d.line - 1, lineStarts.length - 1);
+          const lineStart = lineStarts[lineIdx];
+          const nextNl = src.indexOf('\n', lineStart);
+          const lineEnd = nextNl === -1 ? src.length : nextNl;
+          if (d.column !== undefined && d.column >= 1) {
+            from = Math.min(lineStart + d.column - 1, lineEnd);
+            let tokEnd = from;
+            while (tokEnd < lineEnd && !/\s|[(),;]/.test(src[tokEnd])) tokEnd++;
+            to = tokEnd > from ? tokEnd : Math.min(from + 1, lineEnd);
+          } else {
+            from = lineStart;
+            to = lineEnd;
+          }
+        }
+        if (from !== undefined) {
+          const safeFrom = Math.max(0, Math.min(from, src.length));
+          const safeTo = Math.max(safeFrom + 1, Math.min(to ?? safeFrom + 1, src.length));
+          if (safeFrom < src.length) {
+            ranges.push({ from: safeFrom, to: safeTo, severity: d.severity, message: d.message });
+          }
+        }
+      }
+      const clsMap = {
+        keyword: 'cl-sql-tok-kw',
+        function: 'cl-sql-tok-fn',
+        type: 'cl-sql-tok-type',
+        cast: 'cl-sql-tok-type',
+        string: 'cl-sql-tok-str',
+        number: 'cl-sql-tok-num',
+        operator: 'cl-sql-tok-op',
+        param: 'cl-sql-tok-param',
+        'quoted-ident': 'cl-sql-tok-qident',
+        comment: 'cl-sql-tok-comment'
+      };
+      const parts = [];
+      for (const tok of tokens) {
+        const cls = clsMap[tok.type] || null;
+        const overlapping = ranges.find((r) => tok.start < r.to && tok.end > r.from);
+        const escaped = CodeLabSql.escapeSqlHtml(tok.value);
+        let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
+        if (overlapping && tok.type !== 'whitespace') {
+          const diagCls =
+            overlapping.severity === 'error'
+              ? 'cl-sql-diag-error'
+              : overlapping.severity === 'warning'
+                ? 'cl-sql-diag-warning'
+                : 'cl-sql-diag-info';
+          rendered = `<span class="${diagCls}" title="${CodeLabSql.escapeSqlHtml(overlapping.message)}">${rendered}</span>`;
+        }
+        parts.push(rendered);
+      }
+      if (src.endsWith('\n') || src.length === 0) parts.push(' ');
+      return parts.join('');
+    }
+
+    const actual = CodeLabSql.highlightSql(sql, 'postgres', diagnostics);
+    const expected = referenceHighlight(sql, 'postgres', diagnostics);
+    assert.equal(actual, expected, 'highlightSql must be byte-identical to first-match reference');
+
+    // Also verify empty diagnostics and trailing newline
+    assert.equal(
+      CodeLabSql.highlightSql(sql + '\n', 'postgres', []),
+      referenceHighlight(sql + '\n', 'postgres', []),
+      'highlightSql with empty diagnostics and trailing newline must match'
+    );
+  });
+
+  await runTest('[S9] Single-pass tokenization on input events, lazy alias extraction, and maxItems early exit', () => {
+    const esbuild = require('esbuild');
+    const vm = require('node:vm');
+    const built = esbuild.buildSync({
+      entryPoints: [path.resolve(__dirname, '..', 'packages', 'sql', 'src', 'index.ts')],
+      bundle: true,
+      write: false,
+      format: 'cjs',
+      platform: 'neutral',
+      mainFields: ['module', 'main']
+    });
+    let code = built.outputFiles[0].text;
+    assert.ok(code.includes('function tokenizeSql('), 'unminified bundle exposes tokenizeSql');
+    assert.ok(code.includes('function extractTableAliasesFromTokens('), 'unminified bundle exposes extractTableAliasesFromTokens');
+    code = code.replace(
+      /function tokenizeSql\(([^)]*)\)\s*\{/,
+      'function tokenizeSql($1) { __counts.tokenize++;'
+    );
+    code = code.replace(
+      /function extractTableAliasesFromTokens\(([^)]*)\)\s*\{/,
+      'function extractTableAliasesFromTokens($1) { __counts.aliases++;'
+    );
+
+    const counts = { tokenize: 0, aliases: 0 };
+    const mod = { exports: {} };
+    vm.runInNewContext(code, {
+      module: mod,
+      exports: mod.exports,
+      __counts: counts,
+      document: doc,
+      window: globalThis.window,
+      MutationObserver: globalThis.MutationObserver,
+      setTimeout
+    });
+    const InstrumentedSql = mod.exports;
+
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const editor = InstrumentedSql.createSqlEditor(host, {
+      mode: 'inline',
+      dialect: 'postgres',
+      schema: ECOMMERCE_SCHEMA,
+      value: 'SELECT o.id FROM customers c JOIN orders o ON o.customer_id = c.id;'
+    });
+    const textarea = host.querySelector('.cl-sql-textarea');
+
+    // 1. Ordinary character input with prefix -> tokenizeSql called at most ONCE
+    counts.tokenize = 0;
+    counts.aliases = 0;
+    textarea.value = 'SELECT tot FROM customers c JOIN orders o ON o.customer_id = c.id;';
+    textarea.selectionStart = 10;
+    textarea.selectionEnd = 10;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(counts.tokenize, 1, 'input with prefix must call tokenizeSql exactly once');
+    assert.equal(counts.aliases, 1, 'input with prefix extracts aliases once');
+
+    // 2. Dot qualifier input `o.` -> tokenizeSql called at most ONCE
+    counts.tokenize = 0;
+    counts.aliases = 0;
+    textarea.value = 'SELECT o. FROM customers c JOIN orders o ON o.customer_id = c.id;';
+    textarea.selectionStart = 9;
+    textarea.selectionEnd = 9;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(counts.tokenize, 1, 'input with dot qualifier must call tokenizeSql exactly once');
+    assert.equal(counts.aliases, 1, 'dot qualifier extracts aliases once');
+
+    // 3. Space / non-triggering cursor -> tokenizeSql called ONCE and alias extraction SKIPPED
+    counts.tokenize = 0;
+    counts.aliases = 0;
+    textarea.value = 'SELECT o.id,  FROM customers c JOIN orders o ON o.customer_id = c.id;';
+    textarea.selectionStart = 13;
+    textarea.selectionEnd = 13;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(counts.tokenize, 1, 'non-triggering input must call tokenizeSql exactly once');
+    assert.equal(counts.aliases, 0, 'non-triggering cursor must skip extractTableAliases');
+
+    // 4. setDiagnostics / clearDiagnostics with unchanged SQL -> 0 tokenizeSql calls
+    counts.tokenize = 0;
+    editor.setDiagnostics([{ severity: 'error', message: 'boom', fromOffset: 7, toOffset: 11 }]);
+    editor.clearDiagnostics();
+    assert.equal(counts.tokenize, 0, 'setDiagnostics/clearDiagnostics reuse cached tokens');
+
+    // 5. Direct completeSql skips extractTableAliases when cursor has no trigger
+    counts.aliases = 0;
+    const noTrigger = InstrumentedSql.completeSql('SELECT 1 + ', 11, ECOMMERCE_SCHEMA, 'postgres', 10);
+    assert.equal(noTrigger.length, 0);
+    assert.equal(counts.aliases, 0, 'completeSql skips alias extraction when no trigger');
+
+    // 6. maxItems cap stops early and preserves exact order
+    const capped = CodeLabSql.completeSql('SELECT c FROM orders o', 8, ECOMMERCE_SCHEMA, 'postgres', 2);
+    const full = CodeLabSql.completeSql('SELECT c FROM orders o', 8, ECOMMERCE_SCHEMA, 'postgres', 40);
+    assert.equal(capped.length, 2);
+    assert.deepEqual(capped, full.slice(0, 2), 'maxItems cap preserves exact ordering');
+
+    // 7. Unclosed string/comment & edge-case prefix checks
+    assert.equal(CodeLabSql.completeSql("SELECT /* unclosed o.", 21, ECOMMERCE_SCHEMA, 'postgres').length, 0);
+    assert.equal(CodeLabSql.completeSql("SELECT $$unclosed o.", 20, ECOMMERCE_SCHEMA, 'postgres').length, 0);
+    assert.ok(CodeLabSql.completeSql("SELECT E'hello'", 8, ECOMMERCE_SCHEMA, 'postgres').length > 0, 'cursor between E and quote is not inside string');
+
+    editor.destroy();
+  });
+
+  await runTest('[S10] updateHeightAndGutter skips gutterEl.innerHTML writes when line count and diagnostic severities are unchanged', () => {
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const editor = CodeLabSql.createSqlEditor(host, {
+      mode: 'inline',
+      dialect: 'postgres',
+      schema: ECOMMERCE_SCHEMA,
+      value: 'SELECT id\nFROM orders\nWHERE total_cents > 0;'
+    });
+    const textarea = host.querySelector('.cl-sql-textarea');
+    const gutter = host.querySelector('.cl-sql-gutter');
+
+    // Instrument gutter.innerHTML setter
+    const protoDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(gutter), 'innerHTML');
+    let gutterWrites = 0;
+    Object.defineProperty(gutter, 'innerHTML', {
+      configurable: true,
+      get() {
+        return protoDesc.get.call(this);
+      },
+      set(val) {
+        gutterWrites++;
+        protoDesc.set.call(this, val);
+      }
+    });
+
+    // Ordinary character edit on same line count with no diagnostic changes -> 0 gutter writes
+    textarea.value = 'SELECT id, total_cents\nFROM orders\nWHERE total_cents > 0;';
+    textarea.selectionStart = 22;
+    textarea.selectionEnd = 22;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(gutterWrites, 0, 'ordinary single-line edit must not rewrite gutterEl.innerHTML');
+
+    // Adding a newline changes line count -> 1 gutter write
+    textarea.value = 'SELECT id, total_cents\nFROM orders\nWHERE total_cents > 0\nLIMIT 10;';
+    textarea.selectionStart = textarea.value.length;
+    textarea.selectionEnd = textarea.value.length;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(gutterWrites, 1, 'changing line count must rewrite gutterEl.innerHTML once');
+
+    // Setting an offset-based diagnostic on line 2 -> 1 gutter write with data-diag="error" on line 2
+    const ordersOffset = textarea.value.indexOf('orders');
+    editor.setDiagnostics([{ severity: 'error', message: 'missing table', fromOffset: ordersOffset, toOffset: ordersOffset + 6 }]);
+    assert.equal(gutterWrites, 2, 'adding diagnostic must update gutterEl.innerHTML');
+    const gutterLines = gutter.querySelectorAll('.cl-sql-gutter-line');
+    assert.equal(gutterLines.length, 4);
+    assert.equal(gutterLines[1].getAttribute('data-diag'), 'error', 'binary search resolves offset to line 2');
+
+    // Re-setting equivalent diagnostic on same line -> 0 additional gutter writes
+    editor.setDiagnostics([{ severity: 'error', message: 'different msg same line', fromOffset: ordersOffset, toOffset: ordersOffset + 6 }]);
+    assert.equal(gutterWrites, 2, 'unchanged line severities must skip gutterEl.innerHTML write');
+
+    // Clearing diagnostics -> 1 gutter write
+    editor.clearDiagnostics();
+    assert.equal(gutterWrites, 3, 'clearing diagnostics must update gutterEl.innerHTML');
+
+    editor.destroy();
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
