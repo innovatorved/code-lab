@@ -1521,6 +1521,7 @@ int main() {
       this._collapsedProblemFiles = new Set();
       this._problemNavIdx = -1;
       this._lintDebounceTimer = null;
+      this._gitGutterDebounceTimer = null;
       this._activeScmDiffFile = null;
       this._activeScmDiffStaged = false;
       this._scmCreatingBranch = false;
@@ -11182,7 +11183,15 @@ int main() {
       if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
         this._renderScmSidebar();
       }
-      this._updateEditorGitGutter();
+      if (this._gitGutterDebounceTimer) {
+        clearTimeout(this._gitGutterDebounceTimer);
+      }
+      this._gitGutterDebounceTimer = setTimeout(() => {
+        this._gitGutterDebounceTimer = null;
+        if (!this._destroyed) {
+          this._updateEditorGitGutter();
+        }
+      }, 150);
       if (this.activeSidebarView === 'explorer' && typeof this._renderExplorerOutlineAndTimeline === 'function') {
         this._renderExplorerOutlineAndTimeline();
       }
@@ -11375,6 +11384,10 @@ int main() {
     }
 
     _updateEditorGitGutter() {
+      if (this._gitGutterDebounceTimer) {
+        clearTimeout(this._gitGutterDebounceTimer);
+        this._gitGutterDebounceTimer = null;
+      }
       if (!this.editor || !this.monaco || !this.activeFile || this.activeTab === '__settings__' || this.activeTab === '__welcome__') {
         return;
       }
@@ -21954,6 +21967,10 @@ int main() {
       if (this._lintDebounceTimer) {
         clearTimeout(this._lintDebounceTimer);
         this._lintDebounceTimer = null;
+      }
+      if (this._gitGutterDebounceTimer) {
+        clearTimeout(this._gitGutterDebounceTimer);
+        this._gitGutterDebounceTimer = null;
       }
       if (this._breadcrumbRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(this._breadcrumbRafId);

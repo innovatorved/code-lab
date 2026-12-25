@@ -1360,7 +1360,49 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
   const m = b.length;
   if (n === 0 && m === 0) return [];
 
-  const max = n + m;
+  let prefix = 0;
+  const minLen = Math.min(n, m);
+  while (prefix < minLen && a[prefix] === b[prefix]) {
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < n - prefix &&
+    suffix < m - prefix &&
+    a[n - 1 - suffix] === b[m - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const nMid = n - prefix - suffix;
+  const mMid = m - prefix - suffix;
+
+  if (nMid === 0 || mMid === 0) {
+    const ops: DiffLineOp[] = [];
+    for (let i = 0; i < prefix; i++) {
+      ops.push({ type: 'common', line: a[i], oldLineNumber: i + 1, newLineNumber: i + 1 });
+    }
+    for (let i = 0; i < nMid; i++) {
+      ops.push({ type: 'removed', line: a[prefix + i], oldLineNumber: prefix + i + 1 });
+    }
+    for (let j = 0; j < mMid; j++) {
+      ops.push({ type: 'added', line: b[prefix + j], newLineNumber: prefix + j + 1 });
+    }
+    for (let s = 0; s < suffix; s++) {
+      const oldIdx = n - suffix + s;
+      const newIdx = m - suffix + s;
+      ops.push({
+        type: 'common',
+        line: a[oldIdx],
+        oldLineNumber: oldIdx + 1,
+        newLineNumber: newIdx + 1
+      });
+    }
+    return ops;
+  }
+
+  const max = nMid + mMid;
   const offset = max;
   const v = new Int32Array(2 * max + 2);
   v.fill(-1);
@@ -1369,7 +1411,7 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
 
   let foundD = max;
   for (let d = 0; d <= max; d++) {
-    trace.push(new Int32Array(v));
+    trace.push(v.slice(offset - d, offset + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x: number;
       if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
@@ -1378,12 +1420,12 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
         x = v[offset + k - 1] + 1;
       }
       let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
+      while (x < nMid && y < mMid && a[prefix + x] === b[prefix + y]) {
         x++;
         y++;
       }
       v[offset + k] = x;
-      if (x >= n && y >= m) {
+      if (x >= nMid && y >= mMid) {
         foundD = d;
         d = max + 1;
         break;
@@ -1392,38 +1434,64 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
   }
 
   const ops: DiffLineOp[] = [];
-  let x = n;
-  let y = m;
+  for (let s = suffix - 1; s >= 0; s--) {
+    const oldIdx = n - suffix + s;
+    const newIdx = m - suffix + s;
+    ops.push({
+      type: 'common',
+      line: a[oldIdx],
+      oldLineNumber: oldIdx + 1,
+      newLineNumber: newIdx + 1
+    });
+  }
+
+  let x = nMid;
+  let y = mMid;
   for (let d = foundD; d > 0; d--) {
     const prevV = trace[d];
     const k = x - y;
     let prevK: number;
-    if (k === -d || (k !== d && prevV[offset + k - 1] < prevV[offset + k + 1])) {
+    if (k === -d || (k !== d && prevV[d + k - 1] < prevV[d + k + 1])) {
       prevK = k + 1;
     } else {
       prevK = k - 1;
     }
-    const prevX = prevV[offset + prevK];
+    const prevX = prevV[d + prevK];
     const prevY = prevX - prevK;
 
     while (x > prevX && y > prevY) {
       x--;
       y--;
-      ops.push({ type: 'common', line: a[x], oldLineNumber: x + 1, newLineNumber: y + 1 });
+      ops.push({
+        type: 'common',
+        line: a[prefix + x],
+        oldLineNumber: prefix + x + 1,
+        newLineNumber: prefix + y + 1
+      });
     }
     if (x === prevX) {
       y--;
-      ops.push({ type: 'added', line: b[y], newLineNumber: y + 1 });
+      ops.push({ type: 'added', line: b[prefix + y], newLineNumber: prefix + y + 1 });
     } else {
       x--;
-      ops.push({ type: 'removed', line: a[x], oldLineNumber: x + 1 });
+      ops.push({ type: 'removed', line: a[prefix + x], oldLineNumber: prefix + x + 1 });
     }
   }
   while (x > 0 && y > 0) {
     x--;
     y--;
-    ops.push({ type: 'common', line: a[x], oldLineNumber: x + 1, newLineNumber: y + 1 });
+    ops.push({
+      type: 'common',
+      line: a[prefix + x],
+      oldLineNumber: prefix + x + 1,
+      newLineNumber: prefix + y + 1
+    });
   }
+
+  for (let i = prefix - 1; i >= 0; i--) {
+    ops.push({ type: 'common', line: a[i], oldLineNumber: i + 1, newLineNumber: i + 1 });
+  }
+
   ops.reverse();
   return ops;
 }
