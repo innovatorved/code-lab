@@ -91,6 +91,7 @@ dialog.codelab-dialog {
   --cl-tok-punctuation: var(--syn-operator, #a1a1aa);
 
   /* Radii & Tokenized Geist Typography Scale */
+  --cl-target-min: 24px;
   --cl-radius-sm: var(--ds-radius-sm, 4px);
   --cl-radius-md: var(--ds-radius-md, 6px);
   --cl-radius-lg: var(--ds-radius-lg, 8px);
@@ -637,36 +638,62 @@ code-lab {
 }
 
 .codelab-splitter-v {
-  width: 5px;
-  flex: 0 0 5px;
-  background: var(--cl-bg-elevated);
-  border-right: 1px solid var(--cl-border);
+  width: var(--cl-target-min);
+  flex: 0 0 var(--cl-target-min);
+  margin-inline: calc((var(--cl-target-min) - 5px) / -2);
+  background: transparent;
   cursor: col-resize;
   position: relative;
   z-index: 10;
-  transition: background 120ms ease;
   order: 3;
 }
 
-.codelab-splitter-v:hover,
-.codelab-splitter-v.is-dragging {
+.codelab-splitter-v::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
+  background: var(--cl-bg-elevated);
+  border-right: 1px solid var(--cl-border);
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-v:hover::before,
+.codelab-splitter-v.is-dragging::before {
   background: var(--cl-border-strong);
 }
 
 .codelab-splitter-h {
-  height: 5px;
-  flex: 0 0 5px;
-  background: var(--cl-bg-elevated);
-  border-top: 1px solid var(--cl-border);
+  height: var(--cl-target-min);
+  flex: 0 0 var(--cl-target-min);
+  margin-block: calc((var(--cl-target-min) - 5px) / -2);
+  background: transparent;
   cursor: row-resize;
   flex-shrink: 0;
   position: relative;
   z-index: 10;
-  transition: background 120ms ease;
 }
 
-.codelab-splitter-h:hover,
-.codelab-splitter-h.is-dragging {
+.codelab-splitter-h::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  background: var(--cl-bg-elevated);
+  border-top: 1px solid var(--cl-border);
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-h:hover::before,
+.codelab-splitter-h.is-dragging::before {
   background: var(--cl-border-strong);
 }
 
@@ -1144,18 +1171,31 @@ code-lab {
 
 /* Explorer / Primary Sidebar Resize Splitter */
 .codelab-splitter-files {
-  width: 4px;
-  flex: 0 0 4px;
+  width: var(--cl-target-min);
+  flex: 0 0 var(--cl-target-min);
+  margin-inline: calc((var(--cl-target-min) - 4px) / -2);
   background: transparent;
   cursor: col-resize;
   position: relative;
   z-index: 6;
-  transition: background 120ms ease;
   order: 5;
 }
 
-.codelab-splitter-files:hover,
-.codelab-splitter-files.is-dragging {
+.codelab-splitter-files::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-files:hover::before,
+.codelab-splitter-files.is-dragging::before {
   background: var(--cl-border-strong);
 }
 
@@ -1205,7 +1245,7 @@ code-lab {
   align-items: center;
   justify-content: space-between;
   height: 35px;
-  padding: 0 8px 0 12px;
+  padding: 0 12px 0 12px;
   font-family: var(--cl-font-sans);
   font-size: 11px;
   font-weight: 600;
@@ -1214,6 +1254,8 @@ code-lab {
   color: var(--cl-fg-muted);
   border-bottom: 1px solid var(--cl-border-subtle);
   flex-shrink: 0;
+  position: relative;
+  z-index: 7;
 }
 
 .codelab-file-item {
@@ -1222,7 +1264,8 @@ code-lab {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 22px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   padding: 2px 10px 2px 14px;
   border-radius: 0;
   border: none;
@@ -1297,8 +1340,10 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
   border-radius: 3px;
   border: none;
   background: transparent;
@@ -1349,10 +1394,11 @@ code-lab {
 .codelab-folder-item {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
-  min-height: 22px;
-  padding: 2px 8px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  padding: 0 8px 0 4px;
   border-radius: 0;
   border: none;
   background: transparent;
@@ -1381,8 +1427,10 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0;
   border: none;
   background: transparent;
@@ -1427,8 +1475,10 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0;
   border-radius: 3px;
   border: none;
@@ -1543,7 +1593,7 @@ code-lab {
   align-items: center;
   gap: 6px;
   height: 100%;
-  padding: 0 10px 0 12px;
+  padding: 0 6px 0 12px;
   font-family: var(--cl-font-sans);
   font-size: 13px;
   font-weight: 400;
@@ -1595,8 +1645,10 @@ code-lab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
   border-radius: 3px;
   font-size: 14px;
   line-height: 1;
@@ -2538,7 +2590,8 @@ code-lab {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 24px;
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 8px;
   background: var(--cl-bg-elevated);
   border-top: 1px solid var(--cl-border);
@@ -2569,7 +2622,8 @@ code-lab {
   align-items: center;
   gap: 5px;
   padding: 0 5px;
-  height: 22px;
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -2577,8 +2631,11 @@ code-lab {
 .codelab-statusbar__btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 20px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 6px;
   border: none;
   border-radius: 3px;
@@ -2697,14 +2754,14 @@ code-lab {
   line-height: 1.55;
 }
 
-/* ── 22px VS Code Editor Breadcrumbs Bar ─────────────────────────────────── */
+/* ── 26px VS Code Editor Breadcrumbs Bar ─────────────────────────────────── */
 .codelab-breadcrumbs {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 22px;
-  height: 22px;
+  min-height: 26px;
+  height: 26px;
   padding: 0 12px;
   background: var(--cl-bg);
   border-bottom: 1px solid var(--cl-border-subtle);
@@ -2718,8 +2775,11 @@ code-lab {
 .codelab-guide__expand-btn {
   display: none;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 18px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 6px;
   font-size: 11px;
   font-family: var(--cl-font-sans);
@@ -2775,8 +2835,12 @@ code-lab {
 .codelab-breadcrumbs__item {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 1px 4px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
+  padding: 0 6px;
   border: none;
   border-radius: 3px;
   background: transparent;
@@ -2840,7 +2904,9 @@ code-lab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   padding: 0 7px;
   border: 1px solid var(--cl-border);
   border-radius: 4px;
@@ -2986,8 +3052,11 @@ code-lab {
 .codelab-breadcrumb__btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 20px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  height: var(--cl-target-min);
   line-height: 1;
   padding: 0 7px;
   border: 1px solid var(--cl-border);
@@ -3700,31 +3769,46 @@ code-lab {
 .codelab-task-checkbox {
   appearance: none;
   -webkit-appearance: none;
-  margin-top: 2.5px;
+  position: relative;
+  margin: -2px 0 -2px -5px;
+  padding: 0;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--cl-radius-sm);
+  background: transparent;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+}
+
+.codelab-task-checkbox::before {
+  content: "";
   width: 14px;
   height: 14px;
-  flex-shrink: 0;
+  box-sizing: border-box;
   border: 1px solid var(--cl-border-strong);
   border-radius: var(--cl-radius-sm);
   background: var(--cl-bg);
-  cursor: pointer;
-  display: inline-grid;
-  place-content: center;
   transition: all 0.15s ease;
 }
 
-.codelab-task-checkbox:hover {
+.codelab-task-checkbox:hover::before {
   border-color: var(--cl-fg-muted);
   background: var(--cl-bg-hover);
 }
 
-.codelab-task-checkbox:checked {
+.codelab-task-checkbox:checked::before {
   background: var(--cl-accent);
   border-color: var(--cl-accent);
 }
 
-.codelab-task-checkbox:checked::before {
+.codelab-task-checkbox:checked::after {
   content: "";
+  position: absolute;
   width: 8px;
   height: 4.5px;
   border-left: 1.8px solid var(--cl-accent-fg);
@@ -3734,7 +3818,7 @@ code-lab {
 
 .codelab-task-checkbox:focus-visible {
   outline: 2px solid var(--cl-blue);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .codelab-task-item--checked {
@@ -4270,16 +4354,30 @@ code-lab {
 
 .codelab-splitter-preview {
   display: none;
-  width: 5px;
+  width: var(--cl-target-min);
+  justify-self: center;
   cursor: col-resize;
   background: transparent;
-  transition: background 120ms ease;
+  position: relative;
   flex-shrink: 0;
   z-index: 5;
 }
 
-.codelab-splitter-preview:hover,
-.codelab-splitter-preview.is-dragging {
+.codelab-splitter-preview::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-splitter-preview:hover::before,
+.codelab-splitter-preview.is-dragging::before {
   background: var(--cl-border-strong);
 }
 
