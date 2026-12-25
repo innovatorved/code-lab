@@ -3818,10 +3818,20 @@ function __initVirtualRuntime(rootScope) {
 
   const _defaultPortTable = createVirtualPortTable();
 
-  function createVirtualHttp(resourceTracker, activePortTable = null) {
+  function createVirtualHttp(resourceTracker, activePortTable = null, onHttpTrace = null) {
     const activeServers = new Map(); // port -> VirtualServer
     const httpTrace = [];
     let nextEphemeralPort = 31000;
+
+    function emitHttpTrace(entry) {
+      if (typeof onHttpTrace !== 'function' || !entry) return;
+      try {
+        const { _t0, ...rest } = entry;
+        onHttpTrace(rest);
+      } catch (err) {
+        _runtimeLogger.debug('onHttpTrace callback threw', err);
+      }
+    }
 
     function lowercaseHeaders(hdrs: any = {}) {
       const out = {};
@@ -4023,6 +4033,7 @@ function __initVirtualRuntime(rootScope) {
           this._traceEntry.status = this.statusCode;
           this._traceEntry.durationMs = Math.max(0, performance.now() - this._traceEntry._t0);
           this._traceEntry.responseHeaders = { ...this._headers };
+          emitHttpTrace(this._traceEntry);
         }
         const res = this._clientRes;
         const req = this._clientReq;
@@ -4235,6 +4246,7 @@ function __initVirtualRuntime(rootScope) {
                 traceEntry.responseHeaders = resHeaders;
                 if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
                 if (res && res._chaosEffect) traceEntry.chaosEffect = res._chaosEffect;
+                if (!activePortTable || !activePortTable._clWrapped) emitHttpTrace(traceEntry);
                 const clientRes = new IncomingMessage({
                   statusCode: (res && res.status) || 200,
                   headers: resHeaders
@@ -4257,6 +4269,7 @@ function __initVirtualRuntime(rootScope) {
                 traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
                 if (inferredFromPort) traceEntry.fromPort = inferredFromPort;
                 if (err && err.chaosEffect) traceEntry.chaosEffect = err.chaosEffect;
+                if (!activePortTable || !activePortTable._clWrapped) emitHttpTrace(traceEntry);
                 this._finishInFlight();
                 this.emit('error', err);
               });
@@ -4271,6 +4284,7 @@ function __initVirtualRuntime(rootScope) {
             err.port = this.port;
             traceEntry.status = 'ECONNREFUSED';
             traceEntry.durationMs = Math.max(0, performance.now() - traceEntry._t0);
+            emitHttpTrace(traceEntry);
             this._finishInFlight();
             this.emit('error', err);
             return;
@@ -4321,6 +4335,7 @@ function __initVirtualRuntime(rootScope) {
         if (this._traceEntry && this._traceEntry.status === 'PENDING') {
           this._traceEntry.status = err && err.code ? err.code : 'ABORTED';
           this._traceEntry.durationMs = Math.max(0, performance.now() - this._traceEntry._t0);
+          emitHttpTrace(this._traceEntry);
         }
         this._finishInFlight();
         if (this._serverRes && !this._serverRes.writableFinished) {
@@ -7979,6 +7994,7 @@ function __initVirtualRuntime(rootScope) {
       onStdout = null,
       onStderr = null,
       onTestResult = null,
+      onHttpTrace = null,
       vfs: optVfs = null,
       activePortTable: optPortTable = null,
       portTable = null,
@@ -8242,7 +8258,7 @@ function __initVirtualRuntime(rootScope) {
     if (typeof vfs._setActiveStdin === 'function') {
       vfs._setActiveStdin(options && options.stdin ? String(options.stdin) : '');
     }
-    const vhttp = createVirtualHttp(resourceTracker, activePortTable);
+    const vhttp = createVirtualHttp(resourceTracker, activePortTable, onHttpTrace);
     const vnet = createVirtualNet(resourceTracker, vhttp.getTrace());
 
     const injectedPackages = new Map();

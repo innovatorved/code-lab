@@ -3351,7 +3351,11 @@ class CodeLabWorkbench {
             formattedBody
           });
           const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
-          if (netPill) netPill.textContent = `${this.lastHttpTrace.length} reqs`;
+          if (netPill) {
+            netPill.textContent = `${this.lastHttpTrace.length} reqs`;
+            if (netPill.style) netPill.style.display = 'inline-flex';
+          }
+          if (this.drawerTab === 'network') this._renderDrawerBody();
           return res;
         } catch (err) {
           const durationMs = Math.max(
@@ -3380,7 +3384,11 @@ class CodeLabWorkbench {
             formattedBody: errMsg
           });
           const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
-          if (netPill) netPill.textContent = `${this.lastHttpTrace.length} reqs`;
+          if (netPill) {
+            netPill.textContent = `${this.lastHttpTrace.length} reqs`;
+            if (netPill.style) netPill.style.display = 'inline-flex';
+          }
+          if (this.drawerTab === 'network') this._renderDrawerBody();
           throw err;
         }
       };
@@ -4773,6 +4781,7 @@ class CodeLabWorkbench {
   _markVfsPathDirty(rawPath, data, isDeleteOrMove = false) {
     if (typeof rawPath !== 'string') return;
     const clean = rawPath.replace(/\/+/g, '/');
+    this._fsSnapshotDirty = true;
     if (
       clean === '/workspace/.git' ||
       clean.startsWith('/workspace/.git/') ||
@@ -4782,6 +4791,9 @@ class CodeLabWorkbench {
       if (clean === '/workspace/.git' || clean.startsWith('/workspace/.git/')) {
         return;
       }
+    }
+    if (clean === '/tmp' || clean.startsWith('/tmp/')) {
+      return;
     }
     if (clean === '/workspace' || clean.startsWith('/workspace/')) {
       const rel = clean.startsWith('/workspace/') ? clean.slice('/workspace/'.length) : '';
@@ -4859,6 +4871,40 @@ class CodeLabWorkbench {
       vfs.copyFileSync = function (src, dst) {
         const res = origCopy(src, dst);
         self._markVfsPathDirty(dst, null, true);
+        return res;
+      };
+    }
+    if (typeof vfs.mkdirSync === 'function') {
+      const origMkdir = vfs.mkdirSync.bind(vfs);
+      vfs.mkdirSync = function (p, opts) {
+        const res = origMkdir(p, opts);
+        self._markVfsPathDirty(p, null, false);
+        return res;
+      };
+    }
+    if (typeof vfs._applySyncedChanges === 'function') {
+      const origApplySynced = vfs._applySyncedChanges.bind(vfs);
+      vfs._applySyncedChanges = function (vfsChanges) {
+        const res = origApplySynced(vfsChanges);
+        if (vfsChanges && typeof vfsChanges === 'object') {
+          self._fsSnapshotDirty = true;
+          const modified = vfsChanges.modifiedFiles;
+          if (modified && typeof modified === 'object') {
+            for (const [p, data] of Object.entries(modified)) {
+              self._markVfsPathDirty(p, data, false);
+            }
+          }
+          if (Array.isArray(vfsChanges.deletedFiles)) {
+            for (const p of vfsChanges.deletedFiles) {
+              self._markVfsPathDirty(p, null, true);
+            }
+          }
+          if (Array.isArray(vfsChanges.createdDirs)) {
+            for (const d of vfsChanges.createdDirs) {
+              self._markVfsPathDirty(d, null, false);
+            }
+          }
+        }
         return res;
       };
     }
@@ -13654,7 +13700,9 @@ class CodeLabWorkbench {
             (ws && ws.classList && ws.classList.contains('has-preview-split')) ||
             (splitHost && splitHost.style && splitHost.style.display === 'flex')
           );
-          const explicitSplitDock = Boolean(this.options && this.options.previewDock === 'split');
+          const explicitSplitDock = Boolean(
+            (this.options && this.options.previewDock === 'split') || this._hasExplicitPreviewDock
+          );
           const previewOpen = Boolean(
             this._openingWebPreview ||
             (this.panelVisible && this.drawerTab === 'preview') ||
@@ -14837,6 +14885,7 @@ class CodeLabWorkbench {
 
   _renderWebPreview(bodyEl) {
     if (!bodyEl) return;
+    this._installPreviewViolationListener();
     this._warnPreviewIsolation();
     const splitHost = this.container ? this.container.querySelector('#cl-preview-split') : null;
     const splitBar = this.container ? this.container.querySelector('#cl-splitter-preview') : null;
@@ -22700,6 +22749,30 @@ class CodeLabWorkbench {
     return Boolean(res.cancelled || res.aborted || res.exitCode === 130);
   }
 
+  _recordLiveHttpTrace(traceEntry) {
+    if (!traceEntry || typeof traceEntry !== 'object') return;
+    if (!Array.isArray(this.lastHttpTrace)) this.lastHttpTrace = [];
+    this.lastHttpTrace.push({
+      ...traceEntry,
+      id:
+        traceEntry.id !== undefined
+          ? traceEntry.id
+          : 'trace_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      timestamp: traceEntry.timestamp || new Date().toLocaleTimeString()
+    });
+    if (this.lastHttpTrace.length > 500) {
+      this.lastHttpTrace.splice(0, this.lastHttpTrace.length - 500);
+    }
+    const netPill = this.container ? this.container.querySelector('#cl-network-pill') : null;
+    if (netPill) {
+      netPill.textContent = `${this.lastHttpTrace.length} reqs`;
+      if (netPill.style) netPill.style.display = 'inline-flex';
+    }
+    if (this.drawerTab === 'network') {
+      this._renderDrawerBody();
+    }
+  }
+
   async _executeRuntime(execOptions) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const configuredTimeoutMs = this.configuration
@@ -22709,8 +22782,41 @@ class CodeLabWorkbench {
         )
       : 8000;
     const activeSignal = execOptions.signal || this._activeCommandAbortController?.signal;
+    const liveVfs =
+      execOptions && execOptions.vfs !== undefined
+        ? execOptions.vfs
+        : this.shell && this.shell.vfs
+          ? this.shell.vfs
+          : undefined;
+    const entrySource =
+      execOptions &&
+      execOptions.entry &&
+      execOptions.files &&
+      typeof execOptions.files[execOptions.entry] === 'string'
+        ? execOptions.files[execOptions.entry]
+        : execOptions && typeof execOptions.replCode === 'string'
+          ? execOptions.replCode
+          : '';
+    const hasActivePortServers = Boolean(
+      this.portTable &&
+      typeof this.portTable.listServers === 'function' &&
+      this.portTable.listServers().length > 0
+    );
+    const needsPortTable = Boolean(
+      (execOptions && (execOptions.activePortTable || execOptions.portTable)) ||
+      hasActivePortServers ||
+      /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(
+        entrySource
+      )
+    );
     const payload = {
       ...execOptions,
+      ...(liveVfs ? { vfs: liveVfs } : {}),
+      ...(needsPortTable &&
+      this.portTable &&
+      (!execOptions || (!execOptions.activePortTable && !execOptions.portTable))
+        ? { activePortTable: this.portTable }
+        : {}),
       timeoutMs:
         execOptions && execOptions.timeoutMs !== undefined
           ? execOptions.timeoutMs
@@ -22720,6 +22826,7 @@ class CodeLabWorkbench {
       cppCompiler: execOptions.cppCompiler || this.cppCompiler,
       onStdout: execOptions.onStdout || ((chunk) => this._appendTerminalStream('stdout', chunk)),
       onStderr: execOptions.onStderr || ((chunk) => this._appendTerminalStream('stderr', chunk)),
+      onHttpTrace: execOptions.onHttpTrace || ((entry) => this._recordLiveHttpTrace(entry)),
       onRequestStdin:
         execOptions.onRequestStdin ||
         ((promptText) => this._requestInteractiveTerminalStdin(promptText, activeSignal)),
@@ -23117,6 +23224,8 @@ class CodeLabWorkbench {
 
     try {
       const wantFsSnapshot = this.drawerTab === 'inspector';
+      const traceStartLen = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+      let liveTracesAdded = 0;
       const res = await this._executeRuntime({
         files: { ...this.files },
         entry,
@@ -23131,6 +23240,10 @@ class CodeLabWorkbench {
         onStderr: (c) => {
           streamedStderr = true;
           this._appendTerminalStream('stderr', c);
+        },
+        onHttpTrace: (trace) => {
+          liveTracesAdded++;
+          this._recordLiveHttpTrace(trace);
         }
       });
       lastRes = res;
@@ -23156,7 +23269,12 @@ class CodeLabWorkbench {
         }
         this.lastFsFileCount =
           typeof res.fsFileCount === 'number' ? res.fsFileCount : this.lastFsSnapshot.length;
-        this.lastHttpTrace = res.httpTrace || [];
+        if (
+          liveTracesAdded === 0 &&
+          (!Array.isArray(this.lastHttpTrace) || this.lastHttpTrace.length === traceStartLen)
+        ) {
+          this.lastHttpTrace = res.httpTrace || [];
+        }
         if (res.durationMs !== undefined) this.lastDurationMs = res.durationMs;
         if (res.peakMemoryBytes !== undefined) this.lastPeakMemoryBytes = res.peakMemoryBytes;
         this._updateTelemetryHud();
@@ -24303,6 +24421,14 @@ class CodeLabWorkbench {
     const rawError = caughtErr || (res && res.error ? res.error : null);
 
     this._ensureDiagnosticsStore();
+    const monacoApi =
+      this.monaco ||
+      (typeof root !== 'undefined' && root.monaco) ||
+      (typeof window !== 'undefined' && (window as any).monaco) ||
+      null;
+    const sqlModel =
+      (this.models && typeof this.models.get === 'function' && this.models.get(targetFile)) ||
+      (this.editor && typeof this.editor.getModel === 'function' ? this.editor.getModel() : null);
 
     if (rawError) {
       const parsedDiag =
@@ -24341,6 +24467,34 @@ class CodeLabWorkbench {
           'sql'
         );
       }
+      if (
+        monacoApi &&
+        monacoApi.editor &&
+        typeof monacoApi.editor.setModelMarkers === 'function' &&
+        sqlModel
+      ) {
+        const startLine = Math.max(1, Number(parsedDiag.line) || 1);
+        const startCol = Math.max(1, Number(parsedDiag.column) || 1);
+        const endLine = Math.max(startLine, Number(parsedDiag.endLine) || startLine);
+        const endCol = Math.max(startCol + 1, Number(parsedDiag.endColumn) || startCol + 1);
+        const severity =
+          monacoApi.MarkerSeverity && monacoApi.MarkerSeverity.Error !== undefined
+            ? monacoApi.MarkerSeverity.Error
+            : 8;
+        monacoApi.editor.setModelMarkers(sqlModel, 'codelab-sql', [
+          {
+            startLineNumber: startLine,
+            startColumn: startCol,
+            endLineNumber: endLine,
+            endColumn: endCol,
+            message: parsedDiag.hint
+              ? `${parsedDiag.message} (Hint: ${parsedDiag.hint})`
+              : String(parsedDiag.message || 'SQL query error'),
+            severity,
+            source: 'sql'
+          }
+        ]);
+      }
       this.lastSqlResult = {
         columns: [],
         rows: [],
@@ -24364,6 +24518,14 @@ class CodeLabWorkbench {
         typeof this._diagnosticsStore.setFileDiagnostics === 'function'
       ) {
         this._diagnosticsStore.setFileDiagnostics(targetFile, [], 'sql');
+      }
+      if (
+        monacoApi &&
+        monacoApi.editor &&
+        typeof monacoApi.editor.setModelMarkers === 'function' &&
+        sqlModel
+      ) {
+        monacoApi.editor.setModelMarkers(sqlModel, 'codelab-sql', []);
       }
       const rows = res && Array.isArray(res.rows) ? res.rows : [];
       let cols = res && Array.isArray(res.columns) ? [...res.columns] : [];
@@ -26079,7 +26241,13 @@ class CodeLabWorkbench {
   }
 
   async _handleReplCommand(cmd, opts = null) {
-    if (this.isRunning) return;
+    const hasListeningServer = Boolean(
+      this.portTable &&
+      typeof this.portTable.listServers === 'function' &&
+      this.portTable.listServers().length > 0
+    );
+    if (this.isRunning && !hasListeningServer) return;
+    const wasAlreadyRunning = Boolean(this.isRunning);
     const trimmed = (cmd || '').trim();
     if (!trimmed) return;
     if (this.replHistory[this.replHistory.length - 1] !== trimmed) {
@@ -26129,9 +26297,11 @@ class CodeLabWorkbench {
         return;
       }
       const abortCtrl = new AbortController();
-      this._activeCommandAbortController = abortCtrl;
-      this.isRunning = true;
-      this._updateRunStateUI();
+      if (!wasAlreadyRunning) {
+        this._activeCommandAbortController = abortCtrl;
+        this.isRunning = true;
+        this._updateRunStateUI();
+      }
       let streamedStdout = false;
       let streamedStderr = false;
       try {
@@ -26168,11 +26338,13 @@ class CodeLabWorkbench {
           this._pushTerminalLog({ type: 'stderr', text: formatErrorText(err) });
         }
       } finally {
-        if (this._activeCommandAbortController === abortCtrl) {
-          this._activeCommandAbortController = null;
+        if (!wasAlreadyRunning) {
+          if (this._activeCommandAbortController === abortCtrl) {
+            this._activeCommandAbortController = null;
+          }
+          this.isRunning = false;
+          this._updateRunStateUI();
         }
-        this.isRunning = false;
-        this._updateRunStateUI();
       }
       this._renderDrawerBody();
       return;
@@ -26237,11 +26409,13 @@ class CodeLabWorkbench {
         targetSession.abortController = abortCtrl;
         targetSession.isRunning = true;
       }
-      if (targetSessionId === this._activeTerminalSessionId) {
+      if (targetSessionId === this._activeTerminalSessionId && !wasAlreadyRunning) {
         this._activeCommandAbortController = abortCtrl;
         this.isRunning = true;
       }
-      this._updateRunStateUI();
+      if (!wasAlreadyRunning) {
+        this._updateRunStateUI();
+      }
       let streamedStdout = false;
       let streamedStderr = false;
 
@@ -26355,18 +26529,22 @@ class CodeLabWorkbench {
         if (this._activeCommandAbortController === abortCtrl) {
           this._activeCommandAbortController = null;
         }
-        if (targetSessionId === this._activeTerminalSessionId) {
+        if (targetSessionId === this._activeTerminalSessionId && !wasAlreadyRunning) {
           this.isRunning = false;
         }
-        this._updateRunStateUI();
+        if (!wasAlreadyRunning) {
+          this._updateRunStateUI();
+        }
       }
     }
 
     // Fallback: Evaluate arbitrary JS/TS expression in the Virtual Runtime
     const fallbackAbortCtrl = new AbortController();
-    this._activeCommandAbortController = fallbackAbortCtrl;
-    this.isRunning = true;
-    this._updateRunStateUI();
+    if (!wasAlreadyRunning) {
+      this._activeCommandAbortController = fallbackAbortCtrl;
+      this.isRunning = true;
+      this._updateRunStateUI();
+    }
     let streamedFallbackStdout = false;
     let streamedFallbackStderr = false;
 
@@ -26417,11 +26595,13 @@ class CodeLabWorkbench {
         this._pushTerminalLog({ type: 'stderr', text: formatErrorText(err) });
       }
     } finally {
-      if (this._activeCommandAbortController === fallbackAbortCtrl) {
-        this._activeCommandAbortController = null;
+      if (!wasAlreadyRunning) {
+        if (this._activeCommandAbortController === fallbackAbortCtrl) {
+          this._activeCommandAbortController = null;
+        }
+        this.isRunning = false;
+        this._updateRunStateUI();
       }
-      this.isRunning = false;
-      this._updateRunStateUI();
     }
     this._renderDrawerBody();
   }
