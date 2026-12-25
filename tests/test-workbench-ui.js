@@ -1857,6 +1857,62 @@ async function runTier4() {
     assert.ok(!workbench.container.querySelector('.codelab-scope-up'), 'scope-up row removed at root');
   });
 
+  await registerTest('tier4', 'T4.15', 'Explorer: _renderFileLists hoists getGitStatus once per render and preserves U/A/D/M badges', () => {
+    const { workbench } = createTestLab({ mode: 'guided' });
+    workbench.createFile('src/alpha/untracked.js', 'export const u = 1;\n');
+    workbench.createFile('src/beta/added.js', 'export const a = 2;\n');
+    workbench.createFile('src/gamma/nested/deleted.js', 'export const d = 3;\n');
+    workbench.createFile('src/delta/modified.js', 'export const m = 4;\n');
+    workbench.collapsedFolders.clear();
+
+    let calls = 0;
+    let mockReturn = [
+      { path: 'src/alpha/untracked.js', status: 'untracked' },
+      { path: 'src/beta/added.js', status: 'added' },
+      { path: 'src/gamma/nested/deleted.js', status: 'deleted' },
+      { path: 'src/delta/modified.js', status: 'added' },
+      { path: 'src/delta/modified.js', status: 'modified' },
+    ];
+    workbench.getGitStatus = () => {
+      calls++;
+      if (typeof mockReturn === 'function') return mockReturn();
+      return mockReturn;
+    };
+
+    workbench._renderFileLists();
+    assert.equal(calls, 1, 'getGitStatus should be called exactly once per _renderFileLists pass across nested expanded folders');
+
+    const explorer = workbench.container.querySelector('#cl-explorer-list');
+    const getRow = (filePath) => explorer.querySelector(`[data-cl-file="${filePath}"]`);
+    assert.equal(getRow('src/alpha/untracked.js')?.getAttribute('data-git-status'), 'U', 'untracked file should render U badge');
+    assert.equal(getRow('src/beta/added.js')?.getAttribute('data-git-status'), 'A', 'added file should render A badge');
+    assert.equal(getRow('src/gamma/nested/deleted.js')?.getAttribute('data-git-status'), 'D', 'deleted file should render D badge');
+    assert.equal(getRow('src/delta/modified.js')?.getAttribute('data-git-status'), 'M', 'duplicate path should keep last-entry-wins M badge');
+
+    // Non-array return value falls back cleanly to default file badges.
+    calls = 0;
+    mockReturn = { invalid: true };
+    workbench._renderFileLists();
+    assert.equal(calls, 1, 'getGitStatus still called once when returning non-array');
+    assert.equal(getRow('src/alpha/untracked.js')?.getAttribute('data-git-status'), null, 'non-array return omits git badge');
+    assert.ok(getRow('src/alpha/untracked.js')?.querySelector('.codelab-file-badge'), 'non-array return keeps default file badge');
+
+    // Thrown error falls back cleanly to default file badges.
+    calls = 0;
+    mockReturn = () => { throw new Error('boom'); };
+    workbench._renderFileLists();
+    assert.equal(calls, 1, 'getGitStatus still called once when throwing');
+    assert.equal(getRow('src/alpha/untracked.js')?.getAttribute('data-git-status'), null, 'thrown error omits git badge');
+    assert.ok(getRow('src/alpha/untracked.js')?.querySelector('.codelab-file-badge'), 'thrown error keeps default file badge');
+
+    // Booting guard skips getGitStatus completely.
+    calls = 0;
+    workbench._isBooting = true;
+    workbench._renderFileLists();
+    workbench._isBooting = false;
+    assert.equal(calls, 0, 'getGitStatus should be skipped while _isBooting is true');
+  });
+
   await registerTest('tier4', 'T4.10', 'VSCode-4: Inline & Side-by-Side Diff Viewer (Compare with Solution & Starter)', () => {
     const { workbench } = createTestLab({ mode: 'guided' });
     workbench.showDiffModal('lru.js', 'solution');
