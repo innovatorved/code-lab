@@ -12,33 +12,212 @@ import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
 
-interface XtermRuntimeClasses {
+export interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
   FitAddon: typeof FitAddon;
   WebLinksAddon: typeof WebLinksAddon;
 }
 
 let _cachedXtermClasses: XtermRuntimeClasses | null = null;
+let _xtermRuntimeUrl: string | null = null;
+let _xtermLoadPromise: Promise<XtermRuntimeClasses | null> | null = null;
+let _xtermLoadFailed = false;
 
-function getXtermRuntimeClasses(): XtermRuntimeClasses {
-  if (!_cachedXtermClasses) {
-    // Lazy-require ESM builds so esbuild wraps xterm in a deferred __esm/__commonJS factory
-    // (keeping Node/Bun headless imports free of xterm's MessageChannel queue and ~38 KB smaller gzipped)
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const xtermMod = require('@xterm/xterm/lib/xterm.mjs') as { Terminal: typeof Terminal };
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fitMod = require('@xterm/addon-fit/lib/addon-fit.mjs') as { FitAddon: typeof FitAddon };
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const linksMod = require('@xterm/addon-web-links/lib/addon-web-links.mjs') as {
-      WebLinksAddon: typeof WebLinksAddon;
-    };
-    _cachedXtermClasses = {
-      Terminal: xtermMod.Terminal,
-      FitAddon: fitMod.FitAddon,
-      WebLinksAddon: linksMod.WebLinksAddon
-    };
+const _capturedXtermScriptSrc: string | null = (() => {
+  try {
+    if (typeof document !== 'undefined') {
+      const cs = document.currentScript as HTMLScriptElement | null;
+      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
+        return cs.src;
+      }
+    }
+  } catch (_err) {
+    void _err;
   }
-  return _cachedXtermClasses;
+  return null;
+})();
+
+function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClasses {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<XtermRuntimeClasses>;
+  return (
+    typeof obj.Terminal === 'function' &&
+    typeof obj.FitAddon === 'function' &&
+    typeof obj.WebLinksAddon === 'function'
+  );
+}
+
+function readGlobalXtermRuntime(): XtermRuntimeClasses | null {
+  const g = globalThis as unknown as { CodeLabXtermRuntime?: unknown };
+  if (isValidXtermRuntime(g.CodeLabXtermRuntime)) {
+    _cachedXtermClasses = g.CodeLabXtermRuntime;
+    _xtermLoadFailed = false;
+    return _cachedXtermClasses;
+  }
+  return null;
+}
+
+export function registerXtermRuntime(classes: XtermRuntimeClasses | null): void {
+  _cachedXtermClasses = classes;
+  _xtermLoadFailed = false;
+  _xtermLoadPromise = null;
+}
+
+export function configureXtermRuntimeUrl(url: string | null): void {
+  _xtermRuntimeUrl = url;
+  _xtermLoadFailed = false;
+  _xtermLoadPromise = null;
+}
+
+export function getLoadedXtermRuntimeClasses(): XtermRuntimeClasses | null {
+  return _cachedXtermClasses || readGlobalXtermRuntime();
+}
+
+export function isXtermRuntimeLoaded(): boolean {
+  return getLoadedXtermRuntimeClasses() !== null;
+}
+
+export function hasXtermRuntimeLoadFailed(): boolean {
+  return _xtermLoadFailed;
+}
+
+function resolveXtermRuntimeUrl(explicitUrl?: string): string {
+  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
+    return explicitUrl.trim();
+  }
+  if (typeof _xtermRuntimeUrl === 'string' && _xtermRuntimeUrl.trim().length > 0) {
+    return _xtermRuntimeUrl.trim();
+  }
+  const g = globalThis as unknown as { __CODELAB_XTERM_RUNTIME_URL__?: unknown };
+  if (typeof g.__CODELAB_XTERM_RUNTIME_URL__ === 'string' && g.__CODELAB_XTERM_RUNTIME_URL__.trim().length > 0) {
+    return g.__CODELAB_XTERM_RUNTIME_URL__.trim();
+  }
+  if (_capturedXtermScriptSrc) {
+    try {
+      return new URL('./chunks/xterm-runtime.js', _capturedXtermScriptSrc).href;
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    const scripts = document.querySelectorAll('script[src]');
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      const src = (scripts[i] as HTMLScriptElement).src;
+      if (src && /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
+        try {
+          return new URL('./chunks/xterm-runtime.js', src).href;
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  }
+  return '/dist/chunks/xterm-runtime.js';
+}
+
+export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRuntimeClasses | null> {
+  const existing = getLoadedXtermRuntimeClasses();
+  if (existing) return Promise.resolve(existing);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return Promise.resolve(null);
+  }
+  if (_xtermLoadPromise && !explicitUrl) {
+    return _xtermLoadPromise;
+  }
+
+  const url = resolveXtermRuntimeUrl(explicitUrl);
+  const promise = new Promise<XtermRuntimeClasses | null>((resolve) => {
+    const alreadyLoaded = getLoadedXtermRuntimeClasses();
+    if (alreadyLoaded) {
+      resolve(alreadyLoaded);
+      return;
+    }
+
+    try {
+      const existingScript =
+        typeof document.querySelector === 'function'
+          ? (document.querySelector(`script[data-codelab-xterm-runtime="${url}"]`) as HTMLScriptElement | null)
+          : null;
+      if (existingScript) {
+        if (existingScript.dataset.codelabLoaded === 'true') {
+          const rt = getLoadedXtermRuntimeClasses();
+          if (!rt) _xtermLoadFailed = true;
+          resolve(rt);
+          return;
+        }
+        if (existingScript.dataset.codelabLoaded === 'error') {
+          _xtermLoadFailed = true;
+          resolve(null);
+          return;
+        }
+        existingScript.addEventListener(
+          'load',
+          () => {
+            const rt = getLoadedXtermRuntimeClasses();
+            if (!rt) _xtermLoadFailed = true;
+            resolve(rt);
+          },
+          { once: true }
+        );
+        existingScript.addEventListener(
+          'error',
+          () => {
+            _xtermLoadFailed = true;
+            _xtermLoadPromise = null;
+            resolve(null);
+          },
+          { once: true }
+        );
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = url;
+      script.async = true;
+      script.dataset.codelabXtermRuntime = url;
+      script.addEventListener(
+        'load',
+        () => {
+          script.dataset.codelabLoaded = 'true';
+          const rt = getLoadedXtermRuntimeClasses();
+          if (!rt) {
+            _xtermLoadFailed = true;
+            _xtermLoadPromise = null;
+          }
+          resolve(rt);
+        },
+        { once: true }
+      );
+      script.addEventListener(
+        'error',
+        () => {
+          script.dataset.codelabLoaded = 'error';
+          _xtermLoadFailed = true;
+          _xtermLoadPromise = null;
+          resolve(null);
+        },
+        { once: true }
+      );
+      const parent = document.head || document.documentElement || document.body;
+      if (!parent) {
+        _xtermLoadFailed = true;
+        _xtermLoadPromise = null;
+        resolve(null);
+        return;
+      }
+      parent.appendChild(script);
+    } catch (_err) {
+      void _err;
+      _xtermLoadFailed = true;
+      _xtermLoadPromise = null;
+      resolve(null);
+    }
+  });
+
+  if (!explicitUrl) {
+    _xtermLoadPromise = promise;
+  }
+  return promise;
 }
 
 interface SharedTerminalHelpers {
@@ -99,6 +278,8 @@ export interface XtermAdapterOptions {
   onOpenUrl?: (url: string) => boolean | void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
+  xtermRuntimeUrl?: string;
+  onXtermUnavailable?: () => void;
 }
 
 const VALID_LOG_TYPES = new Set([
@@ -786,151 +967,20 @@ export class XtermTerminalEngine {
     const surface = this.container.querySelector('#cl-terminal-surface') as HTMLElement | null;
 
     if (xtermMount && canUseXtermInEnvironment(xtermMount)) {
-      const { Terminal: XtermTerminal, FitAddon: XtermFitAddon, WebLinksAddon: XtermWebLinksAddon } =
-        getXtermRuntimeClasses();
-      const computedMono =
-        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-          ? window.getComputedStyle(xtermMount).getPropertyValue('--cl-font-mono').trim()
-          : '';
-      const term = new XtermTerminal({
-        fontFamily:
-          this.options.fontFamily ||
-          computedMono ||
-          '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
-        fontSize: this.options.fontSize || 13,
-        lineHeight: 1.35,
-        cursorBlink: true,
-        cursorStyle: 'block',
-        convertEol: this.mode !== 'raw',
-        scrollback: this.maxScrollback,
-        allowProposedApi: true,
-        theme: getXtermTheme(this._themeMode)
-      });
-
-      const fitAddon = new XtermFitAddon();
-      term.loadAddon(fitAddon);
-
-      const webLinksAddon = new XtermWebLinksAddon((_event, uri) => {
-        if (this.options.onOpenUrl) {
-          const handled = this.options.onOpenUrl(uri);
-          if (handled === true) return;
-        }
-        if (typeof window !== 'undefined') {
-          window.open(uri, '_blank', 'noopener,noreferrer');
-        }
-      });
-      term.loadAddon(webLinksAddon);
-
-      // Register file:line:col clickable diagnostic links
-      term.registerLinkProvider({
-        provideLinks: (bufferLineNumber, callback) => {
-          const line = term.buffer.active.getLine(bufferLineNumber - 1);
-          if (!line) {
-            callback(undefined);
-            return;
-          }
-          const lineText = line.translateToString(true);
-          const links: Array<{
-            range: { start: { x: number; y: number }; end: { x: number; y: number } };
-            text: string;
-            activate: () => void;
-          }> = [];
-          FILE_LINK_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = FILE_LINK_RE.exec(lineText)) !== null) {
-            const fullMatch = m[0];
-            const relFile = m[1];
-            const lineNum = Number(m[2] || m[4] || 1);
-            const colNum = Number(m[3] || m[5] || 1);
-            const startX = m.index + 1;
-            const endX = m.index + fullMatch.length;
-            links.push({
-              range: {
-                start: { x: startX, y: bufferLineNumber },
-                end: { x: endX, y: bufferLineNumber }
-              },
-              text: fullMatch,
-              activate: () => {
-                if (this.options.onOpenFileLink) {
-                  this.options.onOpenFileLink(relFile, lineNum, colNum);
-                }
-              }
-            });
-          }
-          callback(links.length > 0 ? links : undefined);
-        }
-      });
-
-      term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
-        if (ev.type !== 'keydown') return true;
-        const isMetaOnly = ev.metaKey && !ev.ctrlKey;
-        const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
-        // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
-        if ((isMetaOnly && (ev.key === 'c' || ev.key === 'C')) || (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))) {
-          if (term.hasSelection() && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(term.getSelection()).catch((err) => {
-              if (typeof console !== 'undefined' && console.debug) {
-                console.debug('[xterm] clipboard write failed:', err);
-              }
-            });
-          }
-          return false;
-        }
-        // Cmd+K clears terminal on macOS
-        if (isMetaOnly && (ev.key === 'k' || ev.key === 'K')) {
-          ev.preventDefault();
-          this.clear();
-          return false;
-        }
-        // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
-        if (this.mode === 'raw') {
-          if (ev.ctrlKey && ev.key === '`') return false;
-          if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) return false;
-          return true;
-        }
-        // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
-        if (ev.ctrlKey && ev.key === '`') {
-          return false;
-        }
-        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) {
-          return false;
-        }
-        return true;
-      });
-
-      term.open(xtermMount);
-      this.xterm = term;
-      this.fitAddon = fitAddon;
-
-      if (this.mode === 'raw') {
-        if (this._rawReplay) term.write(this._rawReplay);
+      const loaded = getLoadedXtermRuntimeClasses();
+      if (loaded) {
+        this._attachXtermInstance(xtermMount, loaded);
       } else {
-        // Replay initial logs if session already had history before remount
-        for (const entry of this.logs) {
-          const txt = String(entry.text || '');
-          if (!txt) continue;
-          const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
-          term.write(this._toCrLf(withNewline));
-        }
-      }
-
-      term.onData((data) => {
-        if (this.mode === 'raw') {
-          if (this.onData) this.onData(data);
-          return;
-        }
-        this._handleXtermData(data);
-      });
-
-      if (typeof ResizeObserver !== 'undefined') {
-        this._resizeObserver = new ResizeObserver(() => {
-          this._scheduleFit();
+        this.updateActiveLine();
+        void loadXtermRuntimeClasses(this.options.xtermRuntimeUrl).then((classes) => {
+          if (this._disposed || this.container !== container || this.xterm) return;
+          if (classes) {
+            this._attachXtermInstance(xtermMount, classes);
+          } else if (typeof this.options.onXtermUnavailable === 'function') {
+            this.options.onXtermUnavailable();
+          }
         });
-        this._resizeObserver.observe(xtermMount);
       }
-
-      this._scheduleFit();
-      this.updateActiveLine();
     }
 
     if (surface) {
@@ -1636,6 +1686,154 @@ export class XtermTerminalEngine {
     }
     this.updateActiveLine();
     this._scheduleFit();
+  }
+
+  private _attachXtermInstance(xtermMount: HTMLElement, classes: XtermRuntimeClasses): void {
+    if (this._disposed || this.xterm) return;
+    const { Terminal: XtermTerminal, FitAddon: XtermFitAddon, WebLinksAddon: XtermWebLinksAddon } = classes;
+    const computedMono =
+      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(xtermMount).getPropertyValue('--cl-font-mono').trim()
+        : '';
+    const term = new XtermTerminal({
+      fontFamily:
+        this.options.fontFamily ||
+        computedMono ||
+        '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+      fontSize: this.options.fontSize || 13,
+      lineHeight: 1.35,
+      cursorBlink: true,
+      cursorStyle: 'block',
+      convertEol: this.mode !== 'raw',
+      scrollback: this.maxScrollback,
+      allowProposedApi: true,
+      theme: getXtermTheme(this._themeMode)
+    });
+
+    const fitAddon = new XtermFitAddon();
+    term.loadAddon(fitAddon);
+
+    const webLinksAddon = new XtermWebLinksAddon((_event, uri) => {
+      if (this.options.onOpenUrl) {
+        const handled = this.options.onOpenUrl(uri);
+        if (handled === true) return;
+      }
+      if (typeof window !== 'undefined') {
+        window.open(uri, '_blank', 'noopener,noreferrer');
+      }
+    });
+    term.loadAddon(webLinksAddon);
+
+    // Register file:line:col clickable diagnostic links
+    term.registerLinkProvider({
+      provideLinks: (bufferLineNumber, callback) => {
+        const line = term.buffer.active.getLine(bufferLineNumber - 1);
+        if (!line) {
+          callback(undefined);
+          return;
+        }
+        const lineText = line.translateToString(true);
+        const links: Array<{
+          range: { start: { x: number; y: number }; end: { x: number; y: number } };
+          text: string;
+          activate: () => void;
+        }> = [];
+        FILE_LINK_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = FILE_LINK_RE.exec(lineText)) !== null) {
+          const fullMatch = m[0];
+          const relFile = m[1];
+          const lineNum = Number(m[2] || m[4] || 1);
+          const colNum = Number(m[3] || m[5] || 1);
+          const startX = m.index + 1;
+          const endX = m.index + fullMatch.length;
+          links.push({
+            range: {
+              start: { x: startX, y: bufferLineNumber },
+              end: { x: endX, y: bufferLineNumber }
+            },
+            text: fullMatch,
+            activate: () => {
+              if (this.options.onOpenFileLink) {
+                this.options.onOpenFileLink(relFile, lineNum, colNum);
+              }
+            }
+          });
+        }
+        callback(links.length > 0 ? links : undefined);
+      }
+    });
+
+    term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
+      if (ev.type !== 'keydown') return true;
+      const isMetaOnly = ev.metaKey && !ev.ctrlKey;
+      const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
+      // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
+      if ((isMetaOnly && (ev.key === 'c' || ev.key === 'C')) || (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))) {
+        if (term.hasSelection() && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(term.getSelection()).catch((err) => {
+            if (typeof console !== 'undefined' && console.debug) {
+              console.debug('[xterm] clipboard write failed:', err);
+            }
+          });
+        }
+        return false;
+      }
+      // Cmd+K clears terminal on macOS
+      if (isMetaOnly && (ev.key === 'k' || ev.key === 'K')) {
+        ev.preventDefault();
+        this.clear();
+        return false;
+      }
+      // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
+      if (this.mode === 'raw') {
+        if (ev.ctrlKey && ev.key === '`') return false;
+        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) return false;
+        return true;
+      }
+      // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
+      if (ev.ctrlKey && ev.key === '`') {
+        return false;
+      }
+      if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) {
+        return false;
+      }
+      return true;
+    });
+
+    term.open(xtermMount);
+    this.xterm = term;
+    this.fitAddon = fitAddon;
+
+    if (this.mode === 'raw') {
+      if (this._rawReplay) term.write(this._rawReplay);
+    } else {
+      // Replay initial logs if session already had history before remount
+      for (const entry of this.logs) {
+        const txt = String(entry.text || '');
+        if (!txt) continue;
+        const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
+        term.write(this._toCrLf(withNewline));
+      }
+    }
+
+    term.onData((data) => {
+      if (this.mode === 'raw') {
+        if (this.onData) this.onData(data);
+        return;
+      }
+      this._handleXtermData(data);
+    });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver(() => {
+        this._scheduleFit();
+      });
+      this._resizeObserver.observe(xtermMount);
+    }
+
+    this._scheduleFit();
+    this.updateActiveLine();
   }
 
   public destroy(): void {

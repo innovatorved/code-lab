@@ -54,6 +54,26 @@ const BUDGETS = [
     maxGzipKb: 250
   },
   {
+    label: '@innovatorved/code-lab/shell',
+    files: ['shell.js'],
+    maxGzipKb: 80
+  },
+  {
+    label: '@innovatorved/code-lab/extensions/guided-lab',
+    files: ['extensions/guided-lab.js'],
+    maxGzipKb: 10
+  },
+  {
+    label: '@innovatorved/code-lab/extensions/cpp',
+    files: ['extensions/cpp.js'],
+    maxGzipKb: 25
+  },
+  {
+    label: '@innovatorved/code-lab/extensions/python',
+    files: ['extensions/python.js'],
+    maxGzipKb: 20
+  },
+  {
     label: '@innovatorved/code-lab/extensions/linux',
     files: ['extensions/linux.js'],
     maxGzipKb: 30
@@ -61,7 +81,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab (Full Umbrella IDE + CSS)',
     files: ['code-lab.js', 'code-lab.css'],
-    maxGzipKb: 650
+    maxGzipKb: 430
   }
 ];
 

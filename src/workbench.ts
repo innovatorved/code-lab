@@ -9095,10 +9095,45 @@ int main() {
     _shouldUseXterm() {
       const mode = (this.options && this.options.terminalEngine) || 'auto';
       if (mode === 'dom') return false;
+      if (this._xtermLoadFailed) return false;
       if (!_wbComponents || typeof _wbComponents.canUseXtermInEnvironment !== 'function' || typeof _wbComponents.XtermTerminalEngine !== 'function') {
         return false;
       }
-      return Boolean(_wbComponents.canUseXtermInEnvironment(this.container));
+      if (!_wbComponents.canUseXtermInEnvironment(this.container)) {
+        return false;
+      }
+      if (typeof _wbComponents.isXtermRuntimeLoaded === 'function' && !_wbComponents.isXtermRuntimeLoaded()) {
+        this._requestXtermRuntimeLoad();
+        return false;
+      }
+      return true;
+    }
+
+    _requestXtermRuntimeLoad() {
+      if (this._xtermLoadFailed || this._xtermChunkLoading) return;
+      if (!_wbComponents || typeof _wbComponents.loadXtermRuntimeClasses !== 'function') {
+        this._xtermLoadFailed = true;
+        return;
+      }
+      this._xtermChunkLoading = true;
+      const customUrl = this.options && this.options.xtermRuntimeUrl;
+      Promise.resolve(_wbComponents.loadXtermRuntimeClasses(customUrl)).then((classes) => {
+        this._xtermChunkLoading = false;
+        if (!classes) {
+          this._xtermLoadFailed = true;
+          return;
+        }
+        if (this._disposed || !this.container) return;
+        if (this.drawerTab === 'terminal' && typeof this._renderDrawerBody === 'function') {
+          this._renderDrawerBody();
+        }
+      }).catch((err) => {
+        this._xtermChunkLoading = false;
+        this._xtermLoadFailed = true;
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('xterm runtime chunk load failed, falling back to DOM terminal', err);
+        }
+      });
     }
 
     _getActiveXtermEngine() {

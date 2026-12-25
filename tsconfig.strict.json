@@ -33,6 +33,7 @@
     "src/workbench/intellisense.ts",
     "src/extensions/linux.ts",
     "src/linux-options.ts",
+    "src/extension-options.ts",
     "packages/*/src/**/*.ts"
   ]
 }

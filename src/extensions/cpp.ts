@@ -1,4 +1,4 @@
-import { CppExtensionOptions, CppExtensionOptionsSchema, CppToolchainProgress } from '../schemas';
+import { type CppExtensionOptions, type CppToolchainProgress, parseCppOptions } from '../extension-options';
 import type { DiagnosticItem } from '../diagnostics';
 
 /**
@@ -743,7 +743,7 @@ export class CppToolchainManager {
   private _lldCompiledBytes: Uint8Array | null = null;
 
   constructor(options: ExtendedCppExtensionOptions = {}) {
-    const parsed = CppExtensionOptionsSchema.parse(options);
+    const parsed = parseCppOptions(options);
     this.options = { ...parsed, ...options };
     if (options.clangWasm) this.clangWasm = options.clangWasm;
     if (options.lldWasm) this.lldWasm = options.lldWasm;

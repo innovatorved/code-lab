@@ -9,21 +9,272 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
-import { Buffer as BrowserBuffer } from 'buffer';
-import {
-  init as isoInit,
-  add as isoAdd,
-  commit as isoCommit,
-  currentBranch as isoCurrentBranch,
-  listBranches as isoListBranches,
-  log as isoLog
-} from 'isomorphic-git';
+export interface IsoGitLogEntry {
+  oid: string;
+  commit: {
+    message: string;
+    author: {
+      name: string;
+      email: string;
+      timestamp: number;
+    };
+  };
+}
 
-if (typeof globalThis !== 'undefined') {
-  const g = globalThis as unknown as Record<string, unknown>;
-  if (typeof g.Buffer === 'undefined') {
-    g.Buffer = BrowserBuffer;
+export interface IsoGitRuntime {
+  init(args: { fs: unknown; dir: string; defaultBranch?: string } & Record<string, unknown>): Promise<void>;
+  add(args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>): Promise<void>;
+  commit(
+    args: {
+      fs: unknown;
+      dir: string;
+      message: string;
+      author: { name: string; email: string; timestamp?: number };
+    } & Record<string, unknown>
+  ): Promise<string>;
+  currentBranch(
+    args: { fs: unknown; dir: string; fullname?: boolean } & Record<string, unknown>
+  ): Promise<string | void>;
+  listBranches(args: { fs: unknown; dir: string } & Record<string, unknown>): Promise<string[]>;
+  log(args: { fs: unknown; dir: string; depth?: number } & Record<string, unknown>): Promise<IsoGitLogEntry[]>;
+}
+
+let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
+let _isoGitRuntimeUrl: string | null = null;
+let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
+
+const _capturedScmScriptSrc: string | null = (() => {
+  try {
+    if (typeof document !== 'undefined') {
+      const cs = document.currentScript as HTMLScriptElement | null;
+      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
+        return cs.src;
+      }
+    }
+  } catch (_err) {
+    void _err;
   }
+  return null;
+})();
+
+function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<IsoGitRuntime>;
+  return (
+    typeof obj.init === 'function' &&
+    typeof obj.add === 'function' &&
+    typeof obj.commit === 'function' &&
+    typeof obj.currentBranch === 'function' &&
+    typeof obj.listBranches === 'function' &&
+    typeof obj.log === 'function'
+  );
+}
+
+function readGlobalIsoGitRuntime(): IsoGitRuntime | null {
+  const g = globalThis as unknown as { CodeLabIsoGitRuntime?: unknown };
+  if (isValidIsoGitRuntime(g.CodeLabIsoGitRuntime)) {
+    _cachedIsoGitRuntime = g.CodeLabIsoGitRuntime;
+    return _cachedIsoGitRuntime;
+  }
+  return null;
+}
+
+export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
+  _cachedIsoGitRuntime = runtime;
+  _isoGitLoadPromise = null;
+}
+
+export function configureIsoGitRuntimeUrl(url: string | null): void {
+  _isoGitRuntimeUrl = url;
+  _isoGitLoadPromise = null;
+}
+
+function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
+  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
+    return explicitUrl.trim();
+  }
+  if (typeof _isoGitRuntimeUrl === 'string' && _isoGitRuntimeUrl.trim().length > 0) {
+    return _isoGitRuntimeUrl.trim();
+  }
+  const g = globalThis as unknown as { __CODELAB_ISOGIT_RUNTIME_URL__?: unknown };
+  if (typeof g.__CODELAB_ISOGIT_RUNTIME_URL__ === 'string' && g.__CODELAB_ISOGIT_RUNTIME_URL__.trim().length > 0) {
+    return g.__CODELAB_ISOGIT_RUNTIME_URL__.trim();
+  }
+  if (_capturedScmScriptSrc) {
+    try {
+      return new URL('./chunks/isogit-runtime.js', _capturedScmScriptSrc).href;
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    const scripts = document.querySelectorAll('script[src]');
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      const src = (scripts[i] as HTMLScriptElement).src;
+      if (src && /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
+        try {
+          return new URL('./chunks/isogit-runtime.js', src).href;
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  }
+  return '/dist/chunks/isogit-runtime.js';
+}
+
+function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
+  if (isValidIsoGitRuntime(mod)) return mod;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    const def = (mod as { default?: unknown }).default;
+    if (isValidIsoGitRuntime(def)) return def;
+  }
+  return null;
+}
+
+async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
+  const candidates: string[] = [];
+  if (typeof __dirname === 'string' && __dirname.length > 0) {
+    candidates.push(`${__dirname}/chunks/isogit-runtime.js`);
+    candidates.push(`${__dirname}/../dist/chunks/isogit-runtime.js`);
+  }
+  if (typeof process !== 'undefined' && typeof process.cwd === 'function') {
+    candidates.push(`${process.cwd()}/dist/chunks/isogit-runtime.js`);
+  }
+
+  // Dynamic CJS require with non-literal specifier (prevents esbuild static bundling)
+  if (typeof require === 'function') {
+    const dynRequire: (id: string) => unknown = require;
+    for (const candidate of candidates) {
+      try {
+        const mod = dynRequire(candidate);
+        const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
+        if (rt) {
+          _cachedIsoGitRuntime = rt;
+          return rt;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+  }
+
+  // Fallback for Node/Bun ESM where `require` is unavailable
+  for (const candidate of candidates) {
+    try {
+      const fileUrl = candidate.startsWith('file://') ? candidate : `file://${candidate}`;
+      const mod: unknown = await import(/* @vite-ignore */ fileUrl);
+      const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
+      if (rt) {
+        _cachedIsoGitRuntime = rt;
+        return rt;
+      }
+    } catch (_err) {
+      void _err;
+    }
+  }
+
+  return null;
+}
+
+export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
+  const existing = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+  if (existing) return Promise.resolve(existing);
+
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    if (!_isoGitLoadPromise) {
+      _isoGitLoadPromise = loadIsoGitRuntimeInNode().then((rt) => {
+        if (!rt) _isoGitLoadPromise = null;
+        return rt;
+      });
+    }
+    return _isoGitLoadPromise;
+  }
+
+  if (_isoGitLoadPromise && !explicitUrl) {
+    return _isoGitLoadPromise;
+  }
+
+  const url = resolveIsoGitRuntimeUrl(explicitUrl);
+  const promise = new Promise<IsoGitRuntime | null>((resolve) => {
+    const alreadyLoaded = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+    if (alreadyLoaded) {
+      resolve(alreadyLoaded);
+      return;
+    }
+
+    try {
+      const existingScript =
+        typeof document.querySelector === 'function'
+          ? (document.querySelector(`script[data-codelab-isogit-runtime="${url}"]`) as HTMLScriptElement | null)
+          : null;
+      if (existingScript) {
+        if (existingScript.dataset.codelabLoaded === 'true') {
+          resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime());
+          return;
+        }
+        if (existingScript.dataset.codelabLoaded === 'error') {
+          resolve(null);
+          return;
+        }
+        existingScript.addEventListener(
+          'load',
+          () => resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime()),
+          { once: true }
+        );
+        existingScript.addEventListener(
+          'error',
+          () => {
+            _isoGitLoadPromise = null;
+            resolve(null);
+          },
+          { once: true }
+        );
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = url;
+      script.async = true;
+      script.dataset.codelabIsoGitRuntime = url;
+      script.setAttribute('data-codelab-isogit-runtime', url);
+      script.addEventListener(
+        'load',
+        () => {
+          script.dataset.codelabLoaded = 'true';
+          const rt = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+          if (!rt) _isoGitLoadPromise = null;
+          resolve(rt);
+        },
+        { once: true }
+      );
+      script.addEventListener(
+        'error',
+        () => {
+          script.dataset.codelabLoaded = 'error';
+          _isoGitLoadPromise = null;
+          resolve(null);
+        },
+        { once: true }
+      );
+      const parent = document.head || document.documentElement || document.body;
+      if (!parent) {
+        _isoGitLoadPromise = null;
+        resolve(null);
+        return;
+      }
+      parent.appendChild(script);
+    } catch (_err) {
+      void _err;
+      _isoGitLoadPromise = null;
+      resolve(null);
+    }
+  });
+
+  if (!explicitUrl) {
+    _isoGitLoadPromise = promise;
+  }
+  return promise;
 }
 
 export type GitFileChangeType = 'modified' | 'added' | 'deleted' | 'untracked';
@@ -2393,17 +2644,19 @@ export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Pro
   const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
-    await isoInit({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
+    const rt = await loadIsoGitRuntime();
+    if (!rt) return;
+    await rt.init({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
     if (gitState.commits.length > 0) {
       const latest = gitState.commits[0];
       const headFiles = gitState.headFiles || gitState.headSnapshot || {};
       for (const rel of Object.keys(headFiles)) {
         const abs = `${dir}/${rel}`;
         if (vfs.existsSync?.(abs)) {
-          await isoAdd({ fs: fsAdapter, dir, filepath: rel });
+          await rt.add({ fs: fsAdapter, dir, filepath: rel });
         }
       }
-      await isoCommit({
+      await rt.commit({
         fs: fsAdapter,
         dir,
         message: latest.message || 'commit',
@@ -2434,9 +2687,11 @@ export async function hydrateFromIsoGitRepo(
   if (!vfs || !vfs.existsSync?.(headPath)) return null;
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
-    const currentBranch = (await isoCurrentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
-    const branches = await isoListBranches({ fs: fsAdapter, dir });
-    const logEntries = await isoLog({ fs: fsAdapter, dir, depth: 50 }).catch(() => []);
+    const rt = await loadIsoGitRuntime();
+    if (!rt) return null;
+    const currentBranch = (await rt.currentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
+    const branches = await rt.listBranches({ fs: fsAdapter, dir });
+    const logEntries = await rt.log({ fs: fsAdapter, dir, depth: 50 }).catch(() => []);
     const commits: GitCommitRecord[] = [];
     for (const entry of logEntries) {
       commits.push({
@@ -2472,13 +2727,39 @@ export async function hydrateFromIsoGitRepo(
   }
 }
 
-const isoGit = {
-  init: isoInit,
-  add: isoAdd,
-  commit: isoCommit,
-  currentBranch: isoCurrentBranch,
-  listBranches: isoListBranches,
-  log: isoLog
+async function requireIsoGitRuntime(): Promise<IsoGitRuntime> {
+  const rt = await loadIsoGitRuntime();
+  if (!rt) {
+    throw new Error('isomorphic-git runtime chunk could not be loaded');
+  }
+  return rt;
+}
+
+const isoGit: IsoGitRuntime = {
+  async init(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.init(args);
+  },
+  async add(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.add(args);
+  },
+  async commit(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.commit(args);
+  },
+  async currentBranch(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.currentBranch(args);
+  },
+  async listBranches(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.listBranches(args);
+  },
+  async log(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.log(args);
+  }
 };
 
 export { isoGit };

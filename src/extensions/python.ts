@@ -1,4 +1,4 @@
-import { PythonExtensionOptions, PythonExtensionOptionsSchema, PythonToolchainProgress } from '../schemas';
+import { type PythonExtensionOptions, type PythonToolchainProgress, parsePythonOptions } from '../extension-options';
 import type { DiagnosticItem } from '../diagnostics';
 import { CodeLabTestParser, type TestResultItem } from '../runtime/test-harness';
 
@@ -1064,7 +1064,7 @@ export class PythonToolchainManager {
   private _loadingPromise: Promise<any> | null = null;
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
-    const parsed = PythonExtensionOptionsSchema.parse(options);
+    const parsed = parsePythonOptions(options);
     this.options = (options as any).headlessMock !== undefined
       ? { ...parsed, headlessMock: (options as any).headlessMock }
       : parsed;
