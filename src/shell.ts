@@ -9724,16 +9724,21 @@
       return env[name] !== undefined ? String(env[name]) : '';
     }
 
-    async _executeSubshell(commandStr, env) {
-      const subShell = new PosixShell({
+    _createChildShell(env) {
+      return new PosixShell({
         ...this.options,
+        files: undefined,
         vfs: this.vfs,
         portTable: this.portTable,
         gitState: this.gitState,
         _initialBootRoot: this._initialBootRoot,
         _initialBootSnapshot: this._initialBootSnapshot,
-        env: { ...env, PWD: this.cwd }
+        env
       });
+    }
+
+    async _executeSubshell(commandStr, env) {
+      const subShell = this._createChildShell({ ...env, PWD: this.cwd });
       subShell.cwd = this.cwd;
       const res = await subShell.execute(commandStr);
       // POSIX removes trailing newlines from command substitution
@@ -10449,15 +10454,7 @@
       // 10. Subshell
       if (node.type === 'Subshell') {
         return this._executeWithRedirects(node.redirects, context, async (innerCtx) => {
-          const subShell = new PosixShell({
-            ...this.options,
-            vfs: this.vfs,
-            portTable: this.portTable,
-            gitState: this.gitState,
-            _initialBootRoot: this._initialBootRoot,
-            _initialBootSnapshot: this._initialBootSnapshot,
-            env: Object.assign({}, this.env, innerCtx.env || {})
-          });
+          const subShell = this._createChildShell(Object.assign({}, this.env, innerCtx.env || {}));
           subShell.cwd = innerCtx.cwd || this.cwd;
           const subContext = {
             ...innerCtx,
@@ -10529,15 +10526,7 @@
         let res;
         if (isolateSubshells) {
           const stageEnv = Object.assign({}, this.env, context.env || {});
-          const stageShell = new PosixShell({
-            ...this.options,
-            vfs: this.vfs,
-            portTable: this.portTable,
-            gitState: this.gitState,
-            _initialBootRoot: this._initialBootRoot,
-            _initialBootSnapshot: this._initialBootSnapshot,
-            env: stageEnv
-          });
+          const stageShell = this._createChildShell(stageEnv);
           stageShell.cwd = context.cwd || parentCwd;
           stageShell.functions = Object.assign({}, this.functions || {});
           res = await stageShell._executeAstNode(cmd, {
