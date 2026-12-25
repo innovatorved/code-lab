@@ -9634,24 +9634,25 @@ int main() {
       const escapedMetaCsp = escapeAttr(metaPolicy);
       const escapedHttpCsp = escapeAttr(rawPolicy);
       const tags = [];
-      if (!/<meta[^>]+http-equiv=["']?content-security-policy/i.test(html)) {
-        tags.push(`<meta http-equiv="Content-Security-Policy" content="${escapedMetaCsp}" data-codelab-http-policy="${escapedHttpCsp}">`);
-      }
-      if (!/<base\b/i.test(html)) {
+      // Always inject the workbench CSP <meta>: browsers intersect multiple
+      // policies, so untrusted or empty page-supplied CSP tags can never weaken
+      // or suppress the host policy.
+      tags.push(`<meta http-equiv="Content-Security-Policy" content="${escapedMetaCsp}" data-codelab-http-policy="${escapedHttpCsp}">`);
+      const uncommented = (PreviewCsp && typeof PreviewCsp.stripHtmlComments === 'function')
+        ? PreviewCsp.stripHtmlComments(html)
+        : html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+      if (!/<base\b/i.test(uncommented)) {
         tags.push(`<base href="/__preview/${Number(port) || 3000}/">`);
       }
-      if (html.indexOf('data-codelab-preview-shims') === -1 &&
+      if (!/<script\b[^>]*\bdata-codelab-preview-shims\b/i.test(uncommented) &&
           PreviewCsp && typeof PreviewCsp.buildPreviewShims === 'function') {
         tags.push(PreviewCsp.buildPreviewShims());
       }
       if (tags.length === 0) return html;
 
       const injection = tags.join('');
-      if (/<head\b[^>]*>/i.test(html)) {
-        return html.replace(/<head\b[^>]*>/i, (match) => match + injection);
-      }
-      if (/<html\b[^>]*>/i.test(html)) {
-        return html.replace(/<html\b[^>]*>/i, (match) => `${match}<head>${injection}</head>`);
+      if (PreviewCsp && typeof PreviewCsp.insertIntoHtmlHead === 'function') {
+        return PreviewCsp.insertIntoHtmlHead(html, injection);
       }
       return `<head>${injection}</head>${html}`;
     }
@@ -10272,11 +10273,25 @@ int main() {
       // race conditions and 100% deterministic loading inside sandboxed iframes.
       return this._dispatchPreviewRequest({ port, url: fullUrl, method: 'GET' })
         .then((res) => {
-          let body = res.body || '';
-          const contentType = res.headers['content-type'] || res.headers['Content-Type'] || '';
-          if (/text\/html/i.test(contentType)) {
-            body = this._injectPreviewCsp(body, port);
+          let body = res && res.body != null ? String(res.body) : '';
+          const headers = (res && res.headers) || {};
+          let contentType = '';
+          if (typeof headers.get === 'function') {
+            contentType = headers.get('content-type') || '';
+          } else {
+            for (const key of Object.keys(headers)) {
+              if (key.toLowerCase() === 'content-type') {
+                contentType = String(headers[key] || '');
+                break;
+              }
+            }
           }
+          const mimeType = contentType.split(';')[0].trim().toLowerCase();
+          const isHtmlLike = mimeType === 'text/html' || mimeType === 'application/xhtml+xml';
+          if (!isHtmlLike) {
+            body = `<!doctype html><html><head><meta charset="utf-8"></head><body><pre style="margin:0;padding:12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace">${escapeHtml(body)}</pre></body></html>`;
+          }
+          body = this._injectPreviewCsp(body, port);
           this.previewState.srcdoc = body;
           this.previewState.loading = false;
           if (typeof iframe.removeAttribute === 'function') iframe.removeAttribute('src');

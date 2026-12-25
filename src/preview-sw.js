@@ -116,22 +116,26 @@ function injectPreviewHead(html, port) {
   const csp = previewPolicy();
   const safeCsp = escapeMetaAttr(csp);
   const shims = previewShims();
+  const cspMod = cspModule();
   const tags = [];
-  const hasCsp = /<meta[^>]+http-equiv=["']?content-security-policy/i.test(html);
-  const hasBase = /<base\b/i.test(html);
-  const hasShims = html.indexOf('data-codelab-preview-shims') !== -1;
+  // Always inject the workbench CSP <meta>: browsers intersect multiple
+  // policies, so untrusted or empty page-supplied CSP tags can never weaken
+  // or suppress the host policy.
+  tags.push(`<meta http-equiv="Content-Security-Policy" content="${safeCsp}">`);
 
-  if (!hasCsp) tags.push(`<meta http-equiv="Content-Security-Policy" content="${safeCsp}">`);
+  const uncommented = (cspMod && typeof cspMod.stripHtmlComments === 'function')
+    ? cspMod.stripHtmlComments(html)
+    : html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+  const hasBase = /<base\b/i.test(uncommented);
+  const hasShims = /<script\b[^>]*\bdata-codelab-preview-shims\b/i.test(uncommented);
+
   if (!hasBase) tags.push(`<base href="${PREVIEW_PREFIX}${Number(port) || 3000}/">`);
   if (!hasShims && shims) tags.push(shims);
   if (tags.length === 0) return html;
 
   const injection = tags.join('');
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, (match) => match + injection);
-  }
-  if (/<html\b[^>]*>/i.test(html)) {
-    return html.replace(/<html\b[^>]*>/i, (match) => `${match}<head>${injection}</head>`);
+  if (cspMod && typeof cspMod.insertIntoHtmlHead === 'function') {
+    return cspMod.insertIntoHtmlHead(html, injection);
   }
   return `<head>${injection}</head>${html}`;
 }

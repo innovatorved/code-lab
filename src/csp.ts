@@ -579,12 +579,132 @@ export function buildPreviewShims(): string {
 </script>`;
 }
 
+/**
+ * Remove HTML comments (both closed `<!-- ... -->` / `<!-- ... --!>` and
+ * unclosed `<!-- ...`) so marker checks cannot be fooled by commented-out tags.
+ */
+export function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, '');
+}
+
+/** Find the index immediately after the closing `>` of a tag, respecting quotes. */
+function findTagEnd(html: string, start: number): number {
+  let quote = '';
+  for (let i = start + 1; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** Skip whitespace and HTML comments starting at `pos`. */
+function skipWhitespaceAndComments(html: string, pos: number): number {
+  let i = pos;
+  while (i < html.length) {
+    while (i < html.length && /\s/.test(html[i])) i++;
+    if (html.startsWith('<!--', i)) {
+      const closeMatch = /--!?>/g;
+      closeMatch.lastIndex = i + 4;
+      const found = closeMatch.exec(html);
+      if (!found) return html.length;
+      i = found.index + found[0].length;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+/** Match an opening tag name (case-insensitive) at `pos`, returning end index or -1. */
+function matchOpeningTag(html: string, pos: number, tagName: string): number {
+  const prefix = '<' + tagName;
+  if (html.slice(pos, pos + prefix.length).toLowerCase() !== prefix) return -1;
+  const nextChar = html[pos + prefix.length];
+  if (nextChar && !/[\s/>]/.test(nextChar)) return -1;
+  return findTagEnd(html, pos);
+}
+
+/**
+ * Insert security tags (`<meta>`, `<base>`, shims) into an HTML/XHTML document
+ * outside any HTML comment while preserving leading BOM, XML declarations, and
+ * `<!doctype ...>` declarations so browsers remain in standards mode.
+ */
+export function insertIntoHtmlHead(html: string, injection: string): string {
+  if (!injection) return html;
+
+  let i = 0;
+  let prologueEnd = 0;
+
+  // Preserve leading UTF-8 BOM.
+  if (html.charCodeAt(0) === 0xfeff) {
+    i = 1;
+    prologueEnd = 1;
+  }
+
+  // Walk past leading whitespace, comments, XML declarations, and <!doctype ...>.
+  // Only advance `prologueEnd` past BOM / XML declarations / doctypes so an
+  // unclosed leading comment can never trap the injected tags.
+  while (i < html.length) {
+    while (i < html.length && /\s/.test(html[i])) i++;
+    if (html.startsWith('<!--', i)) {
+      const closeMatch = /--!?>/g;
+      closeMatch.lastIndex = i + 4;
+      const found = closeMatch.exec(html);
+      if (!found) {
+        return html.slice(0, prologueEnd) + `<head>${injection}</head>` + html.slice(prologueEnd);
+      }
+      i = found.index + found[0].length;
+      continue;
+    }
+    if (html.startsWith('<?', i)) {
+      const piEnd = html.indexOf('?>', i + 2);
+      if (piEnd === -1) break;
+      i = piEnd + 2;
+      prologueEnd = i;
+      continue;
+    }
+    if (/^<!doctype\b/i.test(html.slice(i, i + 10))) {
+      const dtEnd = findTagEnd(html, i);
+      if (dtEnd === -1) break;
+      i = dtEnd;
+      prologueEnd = i;
+      continue;
+    }
+    break;
+  }
+
+  const htmlTagEnd = matchOpeningTag(html, i, 'html');
+  if (htmlTagEnd !== -1) {
+    const afterHtml = skipWhitespaceAndComments(html, htmlTagEnd);
+    const headTagEnd = matchOpeningTag(html, afterHtml, 'head');
+    if (headTagEnd !== -1) {
+      return html.slice(0, headTagEnd) + injection + html.slice(headTagEnd);
+    }
+    return html.slice(0, htmlTagEnd) + `<head>${injection}</head>` + html.slice(htmlTagEnd);
+  }
+
+  const headTagEnd = matchOpeningTag(html, i, 'head');
+  if (headTagEnd !== -1) {
+    return html.slice(0, headTagEnd) + injection + html.slice(headTagEnd);
+  }
+
+  return html.slice(0, prologueEnd) + `<head>${injection}</head>` + html.slice(prologueEnd);
+}
+
 /** Default export keeps the IIFE global (`CodeLabCsp`) shaped like the sources. */
 export default {
   buildPreviewPolicy,
   buildPreviewShims,
   describePreviewNetwork,
+  insertIntoHtmlHead,
   normalizePreviewCspConfig,
   normalizeOrigin,
-  PREVIEW_SHIM_MARKER
+  PREVIEW_SHIM_MARKER,
+  stripHtmlComments
 };
