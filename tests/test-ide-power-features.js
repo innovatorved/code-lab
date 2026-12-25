@@ -292,6 +292,7 @@ function makeContainer() {
     } finally {
       global.window = origWindow;
       if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      else delete globalThis.navigator;
     }
   });
 
@@ -412,6 +413,7 @@ function makeContainer() {
     } finally {
       global.window = origWindow;
       if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+      else delete globalThis.navigator;
     }
   });
 
