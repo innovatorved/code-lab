@@ -245,7 +245,112 @@ async function main() {
         mutedSurfaceContrast >= 4.5,
         `${theme.id} fg-muted vs surface contrast ${mutedSurfaceContrast.toFixed(2)} must be >= 4.5`
       );
+
+      // WCAG 2.2 SC 1.4.11: --cl-focus-ring must achieve >= 3.0:1 against every adjacent background token
+      assert.ok(theme.colors['--cl-focus-ring'], `${theme.id} defines --cl-focus-ring`);
+      const adjacentBgTokens = [
+        '--cl-bg',
+        '--cl-bg-elevated',
+        '--cl-bg-panel',
+        '--cl-bg-hover',
+        '--cl-bg-active',
+        '--cl-editor-bg',
+        '--cl-code-bg',
+        '--cl-surface',
+        '--cl-chrome-bg',
+        '--cl-widget-bg',
+        '--cl-input-bg',
+        '--cl-list-hover',
+        '--cl-list-active'
+      ];
+      for (const bgToken of adjacentBgTokens) {
+        const bgColor = theme.colors[bgToken];
+        assert.ok(bgColor, `${theme.id} defines ${bgToken}`);
+        const ringContrast = wcagContrastRatio(theme.colors['--cl-focus-ring'], bgColor);
+        assert.ok(
+          ringContrast >= 3.0,
+          `${theme.id} --cl-focus-ring (${theme.colors['--cl-focus-ring']}) vs ${bgToken} (${bgColor}) contrast ${ringContrast.toFixed(2)} must be >= 3.0`
+        );
+      }
     }
+
+    // Static CSS regression audit: --cl-focus-ring token, forced-colors fallback, and zero bare outline: none
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const rootDir = path.resolve(__dirname, '..');
+    const cssTargets = [
+      { rel: 'src/code-lab.css', content: fs.readFileSync(path.join(rootDir, 'src/code-lab.css'), 'utf8') },
+      {
+        rel: 'packages/sql/src/styles.ts',
+        content: fs.readFileSync(path.join(rootDir, 'packages/sql/src/styles.ts'), 'utf8')
+      },
+      {
+        rel: 'packages/ui/src/settings-dialog.ts',
+        content: fs.readFileSync(path.join(rootDir, 'packages/ui/src/settings-dialog.ts'), 'utf8')
+      }
+    ];
+
+    for (const { rel, content } of cssTargets) {
+      assert.ok(
+        content.includes('--cl-focus-ring'),
+        `${rel} must reference --cl-focus-ring`
+      );
+      assert.ok(
+        /@media\s*\(\s*forced-colors\s*:\s*active\s*\)/.test(content),
+        `${rel} must include @media (forced-colors: active) fallback`
+      );
+      assert.ok(
+        content.includes('Highlight'),
+        `${rel} must use system Highlight color in forced-colors fallback`
+      );
+
+      // Verify every `outline: none` declaration belongs strictly to a `:focus:not(:focus-visible)` rule
+      const splitTopLevelCommas = (selList) => {
+        const parts = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < selList.length; i++) {
+          const ch = selList[i];
+          if (ch === '(') depth++;
+          else if (ch === ')') depth = Math.max(0, depth - 1);
+          else if (ch === ',' && depth === 0) {
+            parts.push(selList.slice(start, i).trim());
+            start = i + 1;
+          }
+        }
+        parts.push(selList.slice(start).trim());
+        return parts.filter(Boolean);
+      };
+
+      const blocks = content.match(/[^{}]+\{[^{}]*\}/g) || [];
+      for (const block of blocks) {
+        if (/outline\s*:\s*(?:none|0)\b/i.test(block)) {
+          const selector = block.slice(0, block.indexOf('{')).trim();
+          const selectors = splitTopLevelCommas(selector);
+          for (const sel of selectors) {
+            assert.ok(
+              sel.includes(':focus:not(:focus-visible)'),
+              `${rel} has bare outline: none without :focus:not(:focus-visible) guard on selector "${sel}"`
+            );
+          }
+        }
+      }
+    }
+
+    // SQL textarea must use 2px solid outline with -2px offset instead of inset box-shadow
+    const sqlCss = cssTargets.find((t) => t.rel === 'packages/sql/src/styles.ts').content;
+    assert.ok(
+      /\.cl-sql-textarea:focus-visible\s*\{[^}]*outline:\s*2px\s+solid\s+var\(--cl-focus-ring/.test(sqlCss),
+      'packages/sql/src/styles.ts .cl-sql-textarea:focus-visible must use 2px solid var(--cl-focus-ring)'
+    );
+    assert.ok(
+      /\.cl-sql-textarea:focus-visible\s*\{[^}]*outline-offset:\s*-2px/.test(sqlCss),
+      'packages/sql/src/styles.ts .cl-sql-textarea:focus-visible must use outline-offset: -2px'
+    );
+    assert.ok(
+      !/\.cl-sql-textarea:focus-visible\s*\{[^}]*box-shadow/.test(sqlCss),
+      'packages/sql/src/styles.ts .cl-sql-textarea:focus-visible must not rely on box-shadow'
+    );
 
     // pickContrastingFg across spectrum & fallback
     for (const sample of ['#000000', '#0369a1', '#0284c7', '#757575', '#767676', '#0ea5e9', '#facc15', '#ffffff']) {

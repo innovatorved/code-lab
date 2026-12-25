@@ -33,6 +33,7 @@ dialog.codelab-dialog {
   --cl-border: var(--ds-border, var(--border, #686870));
   --cl-border-strong: var(--ds-border-strong, var(--border-strong, #82828c));
   --cl-focus-border: var(--border-focus, #a1a1aa);
+  --cl-focus-ring: var(--focus-ring, #f4f4f5);
 
   /* Foreground hierarchy (WCAG AAA >= 7:1 against #0f0f10 and #141415) */
   --cl-fg: var(--ds-ink, var(--fg, #f4f4f5));
@@ -159,6 +160,7 @@ dialog.codelab-dialog[data-cl-theme="light"] {
   --cl-border: var(--ds-border, var(--border, #8a8a8a));
   --cl-border-strong: var(--ds-border-strong, var(--border-strong, #737373));
   --cl-focus-border: var(--border-focus, #404040);
+  --cl-focus-ring: var(--focus-ring, #171717);
 
   --cl-fg: var(--ds-ink, var(--fg, #171717));
   --cl-fg-active: #0a0a0a;
@@ -1485,7 +1487,6 @@ code-lab {
   color: var(--cl-fg);
   font-family: var(--cl-font-sans);
   font-size: var(--cl-text-xs, 0.75rem);
-  outline: none;
 }
 
 .codelab-tree-input:focus {
@@ -1664,7 +1665,6 @@ code-lab {
   color: var(--cl-fg);
   font-family: var(--cl-font-mono);
   font-size: 11.5px;
-  outline: none;
 }
 
 .codelab-new-file-input:focus {
@@ -1765,11 +1765,15 @@ code-lab {
   font-size: 13px;
   line-height: 1.6;
   border: none;
-  outline: none;
   resize: none;
   tab-size: 2;
   white-space: pre;
   overflow: auto;
+}
+
+.codelab-fallback-editor:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 /* ── 2. Active Markdown File Preview Pane (#cl-md-preview, .codelab-md-preview) */
@@ -2431,11 +2435,15 @@ code-lab {
   flex: 1;
   background: transparent;
   border: none;
-  outline: none;
   color: var(--cl-fg);
   font-family: var(--cl-font-mono);
   font-size: 12.5px;
   padding: 0;
+}
+
+.codelab-repl__input:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 /* Exit Lab / Close Workbench button in topbar */
@@ -3059,7 +3067,11 @@ code-lab {
   color: var(--cl-fg);
   font-family: var(--cl-font-sans);
   font-size: 13px;
-  outline: none;
+}
+
+.codelab-palette__input:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 .codelab-palette__hint {
@@ -3747,8 +3759,8 @@ code-lab {
 }
 
 .codelab-task-checkbox:focus-visible {
-  outline: 2px solid var(--cl-blue);
-  outline-offset: 1px;
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: 2px;
 }
 
 .codelab-task-item--checked {
@@ -4124,7 +4136,7 @@ code-lab {
   padding: 0 8px;
 }
 
-.codelab-preview-url-input:focus { outline: none; border-color: var(--cl-border-strong); }
+.codelab-preview-url-input:focus { border-color: var(--cl-border-strong); }
 
 .codelab-preview-modes { display: flex; gap: 2px; flex: 0 0 auto; }
 
@@ -4579,9 +4591,7 @@ code-lab {
 .codelab-select:focus,
 .codelab-input:focus,
 .codelab-textarea:focus {
-  border-color: var(--cl-focus-border);
-  outline: 2px solid var(--cl-focus-border);
-  outline-offset: 1px;
+  border-color: var(--cl-border-strong);
 }
 
 .codelab-http-editors {
@@ -5131,7 +5141,7 @@ code-lab {
 .codelab-split-menu__item:focus-visible {
   background: var(--cl-list-active);
   color: var(--cl-list-active-fg);
-  outline: 2px solid var(--cl-focus-border);
+  outline: 2px solid var(--cl-focus-ring);
   outline-offset: -2px;
 }
 
@@ -5193,7 +5203,6 @@ code-lab {
   line-height: 1.5;
   padding: 8px;
   resize: none;
-  outline: none;
   box-sizing: border-box;
 }
 .codelab-stdin-panel__textarea:focus {
@@ -5247,7 +5256,6 @@ code-lab {
   border-radius: var(--cl-radius-sm, 4px);
   font-family: var(--cl-font-mono);
   font-size: var(--cl-text-xs, 0.75rem);
-  outline: none;
 }
 .codelab-modal-input:focus {
   border-color: var(--cl-focus-border);
@@ -5317,7 +5325,8 @@ code-lab {
 [data-theme="high-contrast"],
 [data-cl-theme="high-contrast"],
 .codelab[data-theme="high-contrast"],
-.codelab-workbench--high-contrast {
+.codelab-workbench--high-contrast,
+dialog.codelab-dialog[data-cl-theme="high-contrast"] {
   color-scheme: dark;
   --cl-bg: #000000;
   --cl-bg-editor: #000000;
@@ -5332,6 +5341,7 @@ code-lab {
   --cl-border: #d4d4d8;
   --cl-border-strong: #ffffff;
   --cl-focus-border: #ffffff;
+  --cl-focus-ring: #fbbf24;
   --cl-fg: #ffffff;
   --cl-fg-muted: #e4e4e7;
   --cl-fg-faint: #d4d4d8;
@@ -5532,18 +5542,31 @@ dialog.cl-settings-dialog {
   }
 }
 
-.codelab :where(button, a[href], input[type="checkbox"], input[type="radio"], [tabindex]):focus-visible,
-.codelab-workbench :where(button, a[href], input[type="checkbox"], input[type="radio"], [tabindex]):focus-visible,
-dialog.codelab-dialog :where(button, a[href], input[type="checkbox"], input[type="radio"], [tabindex]):focus-visible {
-  outline: 2px solid var(--cl-accent);
+:where(.codelab, .codelab-workbench, dialog.codelab-dialog) :where(button, a[href], input, select, textarea, [role="menuitem"], [tabindex]):focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
   outline-offset: 2px;
 }
 
-.codelab :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible,
-.codelab-workbench :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible,
-dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible {
+:where(.codelab, .codelab-workbench, dialog.codelab-dialog) :where(button, a[href], input, select, textarea, [role="menuitem"], [tabindex]):focus:not(:focus-visible) {
   outline: none;
+}
+
+:where(.codelab, .codelab-workbench, dialog.codelab-dialog) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus-visible {
   border-color: var(--cl-focus-border);
+}
+
+@media (forced-colors: active) {
+  :where(.codelab, .codelab-workbench, dialog.codelab-dialog) :where(button, a[href], input, select, textarea, [role="menuitem"], [tabindex]):focus-visible,
+  .codelab-fallback-editor:focus-visible,
+  .codelab-repl__input:focus-visible,
+  .codelab-palette__input:focus-visible,
+  .codelab-split-menu__item:focus-visible,
+  .codelab-topbar-menu__item:focus-visible,
+  .codelab .xterm:focus-visible,
+  .codelab .xterm:has(.xterm-helper-textarea:focus-visible) {
+    outline: 2px solid CanvasText;
+    outline-color: Highlight;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5650,7 +5673,11 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 .codelab-topbar-menu__item.is-active {
   background: var(--cl-list-active);
   color: var(--cl-list-active-fg);
-  outline: none;
+}
+
+.codelab-topbar-menu__item:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 .codelab-topbar-menu__item[aria-disabled="true"],
@@ -5908,7 +5935,6 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   color: var(--cl-fg);
   font-family: var(--cl-font-sans);
   font-size: var(--cl-text-xs, 0.75rem);
-  outline: none;
 }
 
 .codelab-sidebar-input:focus {
@@ -6268,8 +6294,8 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 }
 
 .codelab-clone-input:focus-visible {
-  outline: 2px solid var(--cl-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: 2px;
 }
 
 .codelab-clone-error {
@@ -6331,8 +6357,11 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 .codelab-recent-ws-item:focus-visible {
   background: var(--cl-bg-hover) !important;
   border-color: var(--cl-border-strong) !important;
-  outline: 2px solid var(--cl-accent);
-  outline-offset: -1px;
+}
+
+.codelab-recent-ws-item:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 /* ── M2.3 Search & Replace, Source Control Inline Diff, Problems Filters & Multi-Session Terminal ── */
@@ -6388,8 +6417,8 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 }
 
 .codelab-problems-sev-btn:focus-visible {
-  outline: 2px solid var(--cl-accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: 2px;
 }
 
 .codelab-problems-sev-btn.active,
@@ -6427,7 +6456,7 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 
 .codelab-problems-group__header:focus-visible,
 .codelab-problem-item:focus-visible {
-  outline: 2px solid var(--cl-accent);
+  outline: 2px solid var(--cl-focus-ring);
   outline-offset: -2px;
 }
 
@@ -6595,12 +6624,11 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 .codelab-search-match__jump:hover,
 .codelab-search-match__jump:focus-visible {
   background: var(--cl-bg-hover);
-  outline: none;
 }
 
 .codelab-search-match__jump:focus-visible {
-  outline: 2px solid var(--cl-accent);
-  outline-offset: -1px;
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 .codelab-search-match__loc {
@@ -6638,8 +6666,8 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
 }
 
 .codelab-scm-branch-select:focus-visible {
-  outline: 1px solid var(--cl-focus-border);
-  outline-offset: 0;
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: 2px;
 }
 
 .codelab-scm-new-branch-row {
@@ -7013,7 +7041,6 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   color: var(--cl-fg);
   font-family: var(--cl-font-mono);
   font-size: var(--cl-text-xs, 0.75rem);
-  outline: none;
 }
 
 .codelab-welcome__clone-input:focus {
@@ -7204,9 +7231,14 @@ dialog.codelab-dialog .codelab-modal {
   -webkit-user-select: none;
 }
 
-.codelab .xterm.focus,
-.codelab .xterm:focus {
+.codelab .xterm:focus:not(:focus-visible) {
   outline: none;
+}
+
+.codelab .xterm:focus-visible,
+.codelab .xterm:has(.xterm-helper-textarea:focus-visible) {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
 }
 
 .codelab .xterm .xterm-helpers {
@@ -7631,7 +7663,6 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   color: var(--cl-fg);
   font-family: var(--cl-font-sans);
   font-size: var(--cl-text-sm, 0.8125rem);
-  outline: none;
 }
 
 .cl-ui-input--mono {
