@@ -1,4 +1,9 @@
-import { createComboboxAriaController, type IAriaElementAdapter } from '@code-lab/core';
+import {
+  createComboboxAriaController,
+  createTabEscapeController,
+  updateAriaDescribedByTokens,
+  type IAriaElementAdapter
+} from '@code-lab/core';
 import { completeSqlFromTokens } from './completions';
 import { formatSql } from './formatter';
 import { ensureSqlStylesInjected } from './styles';
@@ -86,6 +91,7 @@ export function createSqlEditor(
   const diagId = `${uid}-diagnostics`;
   const listboxId = `${uid}-completions`;
   const statusId = `${uid}-a11y-status`;
+  const hintId = `${uid}-keyboard-hint`;
 
   let currentValue = options.value ?? '';
   let dialect: SqlDialect = options.dialect ?? options.schema?.dialect ?? 'postgres';
@@ -96,7 +102,6 @@ export function createSqlEditor(
   let diagnostics: SqlDiagnostic[] = [];
   let completions: SqlCompletionItem[] = [];
   let activeCompletionIdx = 0;
-  let tabMovesFocus = false;
   let destroyed = false;
 
   const minLines = Math.max(1, options.minLines ?? (mode === 'playground' ? 10 : 3));
@@ -147,6 +152,7 @@ export function createSqlEditor(
   const textareaEl = docFactory.createElement('textarea');
   textareaEl.className = 'cl-sql-textarea';
   textareaEl.setAttribute('aria-label', options.ariaLabel ?? `${dialect.toUpperCase()} SQL Editor`);
+  textareaEl.setAttribute('aria-describedby', hintId);
   textareaEl.setAttribute('spellcheck', 'false');
   textareaEl.setAttribute('autocapitalize', 'off');
   textareaEl.setAttribute('autocomplete', 'off');
@@ -196,10 +202,12 @@ export function createSqlEditor(
   diagBannerEl.setAttribute('aria-live', 'polite');
   rootEl.appendChild(diagBannerEl);
 
-  // Screen-reader status & optional footer
+  // Screen-reader status & persistent keyboard escape instructions
   const srStatusEl = docFactory.createElement('div');
   srStatusEl.id = statusId;
   srStatusEl.className = 'cl-sql-sr-only';
+  srStatusEl.setAttribute('role', 'status');
+  srStatusEl.setAttribute('aria-live', 'polite');
   rootEl.appendChild(srStatusEl);
 
   const toAriaAdapter = (el: HTMLElement): IAriaElementAdapter => ({
@@ -225,9 +233,16 @@ export function createSqlEditor(
     footerSlot = docFactory.createElement('div');
     footerSlot.className = 'cl-sql-footer';
     footerSlot.innerHTML =
-      `<span data-role="shortcut-hint">Cmd/Ctrl+Enter Run · Shift+Alt+F Format · Esc toggles Tab focus</span>` +
+      `<span id="${hintId}" data-role="shortcut-hint">Cmd/Ctrl+Enter Run · Shift+Alt+F Format · Press Escape then Tab to move focus</span>` +
       `<span data-role="tab-mode-indicator"></span>`;
     rootEl.appendChild(footerSlot);
+  } else {
+    const inlineHintEl = docFactory.createElement('div');
+    inlineHintEl.id = hintId;
+    inlineHintEl.className = 'cl-sql-sr-only';
+    inlineHintEl.setAttribute('data-role', 'shortcut-hint');
+    inlineHintEl.textContent = 'Press Escape then Tab to move focus';
+    rootEl.appendChild(inlineHintEl);
   }
 
   containerEl.innerHTML = '';
@@ -358,7 +373,10 @@ export function createSqlEditor(
     if (diagnostics.length === 0) {
       diagBannerEl.setAttribute('data-visible', 'false');
       diagBannerEl.innerHTML = '';
-      textareaEl.removeAttribute('aria-describedby');
+      textareaEl.setAttribute(
+        'aria-describedby',
+        updateAriaDescribedByTokens(textareaEl.getAttribute('aria-describedby'), [hintId], [diagId])
+      );
       textareaEl.removeAttribute('aria-invalid');
       return;
     }
@@ -369,7 +387,10 @@ export function createSqlEditor(
     } else {
       textareaEl.removeAttribute('aria-invalid');
     }
-    textareaEl.setAttribute('aria-describedby', diagId);
+    textareaEl.setAttribute(
+      'aria-describedby',
+      updateAriaDescribedByTokens(textareaEl.getAttribute('aria-describedby'), [hintId, diagId])
+    );
 
     diagBannerEl.innerHTML = diagnostics
       .map((d) => {
@@ -529,17 +550,21 @@ export function createSqlEditor(
     options.onChange?.(currentValue);
   };
 
-  const setTabFocusIndicator = (enabled: boolean): void => {
-    tabMovesFocus = enabled;
-    rootEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
-    srStatusEl.textContent = enabled
-      ? 'Tab moves focus mode enabled. Press Tab to leave the SQL editor.'
-      : 'Tab inserts indentation.';
-    const indicator = footerSlot?.querySelector('[data-role="tab-mode-indicator"]');
-    if (indicator) {
-      indicator.textContent = enabled ? 'Tab moves focus' : '';
+  const tabEscape = createTabEscapeController({
+    trigger: 'escape',
+    onModeChange: (enabled, reason) => {
+      rootEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+      const indicator = footerSlot?.querySelector('[data-role="tab-mode-indicator"]');
+      if (indicator) {
+        indicator.textContent = enabled ? 'Tab moves focus' : '';
+      }
+      if (reason === 'toggle' || reason === 'input') {
+        srStatusEl.textContent = enabled
+          ? 'Tab moves focus. Press Tab or Shift+Tab to leave the SQL editor.'
+          : 'Tab inserts indentation.';
+      }
     }
-  };
+  });
 
   // Sync scroll between `<textarea>`, `<pre>`, and gutter
   on(textareaEl, 'scroll', () => {
@@ -550,13 +575,14 @@ export function createSqlEditor(
 
   on(textareaEl, 'input', () => {
     currentValue = textareaEl.value;
-    if (tabMovesFocus) setTabFocusIndicator(false);
+    tabEscape.handleInput();
     renderHighlight();
     updateCompletionsFromCursor();
     options.onChange?.(currentValue);
   });
 
   on(textareaEl, 'blur', () => {
+    tabEscape.handleBlur();
     // Delay slightly so touch/mousedown on completion item fires first
     setTimeout(() => {
       if (!destroyed) closeCompletions();
@@ -645,18 +671,20 @@ export function createSqlEditor(
       }
     }
 
-    // 5. WCAG 2.1 AA Keyboard Escape: `Esc` enables "Tab moves focus" mode so `Esc` -> `Tab` always leaves editor
-    if (event.key === 'Escape') {
+    // 5. WCAG 2.2 SC 2.1.2 Keyboard Escape: shared Escape-then-Tab state machine
+    const tabAction = tabEscape.handleKeyDown(event, {
+      readOnly,
+      hasOpenPopup: completions.length > 0
+    });
+    if (tabAction === 'toggle') {
       event.preventDefault();
-      setTabFocusIndicator(!tabMovesFocus);
       return;
     }
-
-    if (event.key === 'Tab') {
-      if (tabMovesFocus || readOnly) {
-        // Do NOT preventDefault — let browser move focus naturally out of the editor!
-        return;
-      }
+    if (tabAction === 'allow-tab') {
+      // Do NOT preventDefault — let browser move focus naturally out of the editor!
+      return;
+    }
+    if (tabAction === 'intercept-tab') {
       event.preventDefault();
       const start = textareaEl.selectionStart ?? 0;
       const end = textareaEl.selectionEnd ?? start;

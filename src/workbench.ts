@@ -3687,6 +3687,75 @@ int main() {
       this._updateStatusBar();
     }
 
+    _createTabEscapeController(options = {}) {
+      const modular = getModular();
+      if (modular && typeof modular.createTabEscapeController === 'function') {
+        return modular.createTabEscapeController(options);
+      }
+      let active = false;
+      let trigger = options.trigger === 'shift-escape' ? 'shift-escape' : 'escape';
+      const onModeChange = typeof options.onModeChange === 'function' ? options.onModeChange : null;
+      const setActive = (next, reason) => {
+        if (active === next) return;
+        active = next;
+        if (onModeChange) onModeChange(active, reason);
+      };
+      return {
+        get tabMovesFocus() { return active; },
+        get trigger() { return trigger; },
+        get instructionText() {
+          return trigger === 'shift-escape'
+            ? 'Press Shift+Escape then Tab to move focus'
+            : 'Press Escape then Tab to move focus';
+        },
+        setTrigger(nextTrigger) {
+          const normalized = nextTrigger === 'shift-escape' ? 'shift-escape' : 'escape';
+          if (normalized === trigger) return;
+          trigger = normalized;
+          setActive(false, 'reset');
+        },
+        setTabMovesFocus(enabled, reason = 'toggle') { setActive(Boolean(enabled), reason); },
+        handleKeyDown(ev, keyOpts) {
+          if (!ev || ev.isComposing || ev.keyCode === 229) return 'none';
+          const hasPrimary = Boolean(ev.ctrlKey || ev.metaKey || ev.altKey);
+          if (ev.key === 'Escape' && !hasPrimary) {
+            if (keyOpts && keyOpts.hasOpenPopup) return 'none';
+            const matches = trigger === 'shift-escape' ? Boolean(ev.shiftKey) : !ev.shiftKey;
+            if (matches) {
+              setActive(!active, 'toggle');
+              return 'toggle';
+            }
+            return 'none';
+          }
+          if (ev.key === 'Tab' && !hasPrimary) {
+            return (active || (keyOpts && keyOpts.readOnly)) ? 'allow-tab' : 'intercept-tab';
+          }
+          if (active && !hasPrimary && typeof ev.key === 'string' && ev.key.length === 1) {
+            setActive(false, 'input');
+          }
+          return 'none';
+        },
+        handleInput() { setActive(false, 'input'); },
+        handleBlur() { setActive(false, 'blur'); },
+        reset() { setActive(false, 'reset'); }
+      };
+    }
+
+    _announceTabEscapeMode(enabled, message, reason) {
+      if (!this.container) return;
+      const tabModeEl = this.container.querySelector('#cl-status-tab-mode');
+      if (tabModeEl) {
+        tabModeEl.textContent = enabled ? 'Tab moves focus' : '';
+        tabModeEl.style.display = enabled ? 'inline-flex' : 'none';
+      }
+      if (reason === 'toggle' || reason === 'input') {
+        const a11yEl = this.container.querySelector('#cl-status-a11y');
+        if (a11yEl) {
+          a11yEl.textContent = message || (enabled ? 'Tab moves focus' : 'Normal Tab mode');
+        }
+      }
+    }
+
     _updateStatusBar() {
       if (!this.container) return;
       const dotEl = this.container.querySelector('#cl-status-dot');
@@ -5031,8 +5100,9 @@ int main() {
                     <div class="codelab-monaco-host" id="cl-monaco-host"></div>
                     <div class="codelab-sql-host" id="cl-sql-editor-host" style="display:none"></div>
                     <div class="codelab-fallback-wrap" id="cl-fallback-wrap" style="display:none">
+                      <span class="codelab-sr-only" id="cl-fallback-editor-hint">Press Escape then Tab to move focus</span>
                       <div class="codelab-fallback-gutter" id="cl-fallback-gutter" aria-hidden="true">1</div>
-                      <textarea class="codelab-fallback-editor" id="cl-fallback-editor" spellcheck="false" aria-label="Code Editor"></textarea>
+                      <textarea class="codelab-fallback-editor" id="cl-fallback-editor" spellcheck="false" aria-label="Code Editor" aria-describedby="cl-fallback-editor-hint"></textarea>
                     </div>
                     <div class="codelab-md-preview prose" id="cl-md-preview" style="display:none"></div>
                     <div class="codelab-settings-host" id="cl-settings-host" role="region" aria-label="Settings Editor" hidden style="display:none"></div>
@@ -5149,6 +5219,8 @@ int main() {
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <span class="codelab-statusbar__item" id="cl-status-file">${escapeHtml(this.activeFile || 'workspace')}</span>
               <span class="codelab-statusbar__item codelab-statusbar__save" id="cl-status-save" data-save-state="saved" style="display:none"></span>
+              <span class="codelab-statusbar__item codelab-statusbar__tab-mode" id="cl-status-tab-mode" style="display:none"></span>
+              <span class="codelab-sr-only" id="cl-status-a11y"></span>
             </div>
             <div class="codelab-statusbar__right">
               <span class="codelab-statusbar__item" id="cl-status-duration" style="display:none"></span>
@@ -7461,7 +7533,7 @@ int main() {
         const afterHtml = this.isRunning ? '' : escapeHtml(this._ptyInputAfterCursor || '');
         const cursorClass = this.isRunning ? 'codelab-pty__cursor' : 'codelab-pty__cursor blink';
         const cursorCharHtml = this.isRunning ? '' : '&#x2588;';
-        bodyEl.innerHTML = `<div class="codelab-terminal" id="cl-terminal-surface" tabindex="0" style="font-size:${termFontPx}px;"><div class="codelab-terminal__log" id="cl-terminal-log">${logsHtml}</div><div class="codelab-pty__active-line" id="cl-pty-active-line"${busyAttr} style="font-size:${termFontPx}px;"><span class="codelab-pty__prompt">${promptHtml}</span><span class="codelab-pty__before">${beforeHtml}</span><span class="${cursorClass}">${cursorCharHtml}</span><span class="codelab-pty__after">${afterHtml}</span></div><form class="codelab-repl" id="cl-repl-form" style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;"><span class="codelab-repl__prompt">${escapeHtml(promptLabel)}</span><input type="text" class="codelab-repl__input" id="cl-repl-input" placeholder="ls, pwd, cat file.js, node demo.js, node test.js, or JS/TS expression…" autocomplete="off" spellcheck="false" aria-label="REPL command input"></form></div>`;
+        bodyEl.innerHTML = `<div class="codelab-terminal" id="cl-terminal-surface" tabindex="-1" style="font-size:${termFontPx}px;"><span class="codelab-sr-only" id="cl-repl-input-hint">Press Escape then Tab to move focus</span><div class="codelab-terminal__log" id="cl-terminal-log">${logsHtml}</div><div class="codelab-pty__active-line" id="cl-pty-active-line"${busyAttr} style="font-size:${termFontPx}px;"><span class="codelab-pty__prompt">${promptHtml}</span><span class="codelab-pty__before">${beforeHtml}</span><span class="${cursorClass}">${cursorCharHtml}</span><span class="codelab-pty__after">${afterHtml}</span></div><form class="codelab-repl" id="cl-repl-form" style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;"><span class="codelab-repl__prompt">${escapeHtml(promptLabel)}</span><input type="text" class="codelab-repl__input" id="cl-repl-input" placeholder="ls, pwd, cat file.js, node demo.js, node test.js, or JS/TS expression…" autocomplete="off" spellcheck="false" aria-label="REPL command input" aria-describedby="cl-repl-input-hint"></form></div>`;
         bodyEl.scrollTop = bodyEl.scrollHeight;
         const termSurface = bodyEl.querySelector('#cl-terminal-surface');
         const input = bodyEl.querySelector('#cl-repl-input');
@@ -7474,6 +7546,19 @@ int main() {
         }
         if (input) {
           input.value = this.isRunning ? '' : ((this._ptyInputBeforeCursor || '') + (this._ptyInputAfterCursor || ''));
+          const replTabEscape = this._createTabEscapeController({
+            trigger: 'escape',
+            onModeChange: (enabled, reason) => {
+              input.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+              this._announceTabEscapeMode(
+                enabled,
+                enabled
+                  ? 'Tab moves focus. Press Tab or Shift+Tab to leave the terminal.'
+                  : 'Tab completes input.',
+                reason
+              );
+            }
+          });
           const syncCaretFromInput = () => {
             if (this.isRunning) {
               input.value = '';
@@ -7485,7 +7570,13 @@ int main() {
             this._ptyInputAfterCursor = val.slice(pos);
             this._updatePtyActiveLine();
           };
-          input.addEventListener('input', syncCaretFromInput);
+          input.addEventListener('input', () => {
+            replTabEscape.handleInput();
+            syncCaretFromInput();
+          });
+          input.addEventListener('blur', () => {
+            replTabEscape.handleBlur();
+          });
           input.addEventListener('click', syncCaretFromInput);
           input.addEventListener('keyup', e => {
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
@@ -7493,6 +7584,15 @@ int main() {
             }
           });
           input.addEventListener('keydown', e => {
+            if (e.isComposing || e.keyCode === 229) return;
+            const tabAction = replTabEscape.handleKeyDown(e);
+            if (tabAction === 'toggle') {
+              e.preventDefault();
+              return;
+            }
+            if (tabAction === 'allow-tab') {
+              return;
+            }
             if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
               e.preventDefault();
               this._handleInterrupt();
@@ -7510,7 +7610,7 @@ int main() {
               e.preventDefault();
               return;
             }
-            if (e.key === 'Tab') {
+            if (tabAction === 'intercept-tab') {
               e.preventDefault();
               this._handlePtyTabCompletion(input);
             } else if (e.key === 'ArrowUp') {
@@ -9347,6 +9447,9 @@ int main() {
               this.openFile(clean);
               this._revealLineColInActiveEditor(lineNum || 1, colNum || 1);
             }
+          },
+          onTabEscapeChange: (enabled, message, reason) => {
+            this._announceTabEscapeMode(enabled, message, reason);
           }
         });
         session.logs = eng.logs;
@@ -9457,6 +9560,7 @@ int main() {
           const isPaneActive = sid === activeSession.id;
           pane.classList.toggle('is-focused', isPaneActive);
           pane.querySelectorAll('[id]').forEach(el => {
+            if (el.hasAttribute('data-cl-preserve-id')) return;
             const baseId = el.getAttribute('data-cl-base-id') || el.id.replace(new RegExp(`-${sid}$`), '');
             el.setAttribute('data-cl-base-id', baseId);
             el.id = (!isSplit || isPaneActive) ? baseId : `${baseId}-${sid}`;
@@ -11215,11 +11319,31 @@ int main() {
         }
       });
 
+      const fallbackTabEscape = this._createTabEscapeController({
+        trigger: 'escape',
+        onModeChange: (enabled, reason) => {
+          fallbackEl.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+          this._announceTabEscapeMode(
+            enabled,
+            enabled
+              ? 'Tab moves focus. Press Tab or Shift+Tab to leave the editor.'
+              : 'Tab inserts indentation.',
+            reason
+          );
+        }
+      });
+
+      fallbackEl.addEventListener('blur', () => {
+        fallbackTabEscape.handleBlur();
+      });
+
       fallbackEl.addEventListener('input', () => {
+        fallbackTabEscape.handleInput();
         commitFallbackValue();
       });
 
       fallbackEl.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
         const keyLower = (e.key || '').toLowerCase();
         if ((e.metaKey || e.ctrlKey) && !e.altKey && keyLower === 'z') {
           e.preventDefault();
@@ -11231,17 +11355,43 @@ int main() {
           this._applyFallbackHistoryStep('redo');
           return;
         }
-        if (e.key === 'Tab') {
+        const tabAction = fallbackTabEscape.handleKeyDown(e, {
+          readOnly: Boolean(fallbackEl.readOnly)
+        });
+        if (tabAction === 'toggle') {
+          e.preventDefault();
+          return;
+        }
+        if (tabAction === 'allow-tab') {
+          return;
+        }
+        if (tabAction === 'intercept-tab') {
           e.preventDefault();
           const tabSize = this.configuration
             ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
             : 2;
-          const spaces = ' '.repeat(tabSize);
           const start = fallbackEl.selectionStart;
           const end = fallbackEl.selectionEnd;
-          fallbackEl.value = fallbackEl.value.substring(0, start) + spaces + fallbackEl.value.substring(end);
-          fallbackEl.selectionStart = fallbackEl.selectionEnd = start + tabSize;
-          commitFallbackValue();
+          if (e.shiftKey) {
+            const val = fallbackEl.value;
+            const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+            const linePrefix = val.slice(lineStart, lineStart + tabSize);
+            let removeCount = 0;
+            while (removeCount < linePrefix.length && linePrefix[removeCount] === ' ') {
+              removeCount++;
+            }
+            if (removeCount > 0) {
+              fallbackEl.value = val.slice(0, lineStart) + val.slice(lineStart + removeCount);
+              fallbackEl.selectionStart = Math.max(lineStart, start - removeCount);
+              fallbackEl.selectionEnd = Math.max(lineStart, end - removeCount);
+              commitFallbackValue();
+            }
+          } else {
+            const spaces = ' '.repeat(tabSize);
+            fallbackEl.value = fallbackEl.value.substring(0, start) + spaces + fallbackEl.value.substring(end);
+            fallbackEl.selectionStart = fallbackEl.selectionEnd = start + tabSize;
+            commitFallbackValue();
+          }
         } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'Enter') {
           e.preventDefault();
           this.runDemo();
