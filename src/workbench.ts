@@ -15051,11 +15051,17 @@ int main() {
       });
 
       this._syncSplitterAria();
-      if (!this._splitterResizeHandler && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        this._splitterResizeHandler = () => {
-          this._syncSplitterAria();
-        };
-        window.addEventListener('resize', this._splitterResizeHandler);
+      if (typeof ResizeObserver !== 'undefined') {
+        const shellEl = this.container.querySelector('.codelab-shell') || this.container;
+        if (this._splitterResizeObserver) {
+          this._splitterResizeObserver.disconnect();
+        }
+        if (shellEl) {
+          this._splitterResizeObserver = new ResizeObserver(() => {
+            this._syncSplitterAria();
+          });
+          this._splitterResizeObserver.observe(shellEl);
+        }
       }
     }
 
@@ -22259,10 +22265,10 @@ int main() {
         window.removeEventListener('message', this._previewViolationHandler);
       }
       this._previewViolationHandler = null;
-      if (this._splitterResizeHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-        window.removeEventListener('resize', this._splitterResizeHandler);
+      if (this._splitterResizeObserver) {
+        this._splitterResizeObserver.disconnect();
+        this._splitterResizeObserver = null;
       }
-      this._splitterResizeHandler = null;
       if (this._swMessageHandler && typeof navigator !== 'undefined' && navigator.serviceWorker &&
           typeof navigator.serviceWorker.removeEventListener === 'function') {
         navigator.serviceWorker.removeEventListener('message', this._swMessageHandler);
