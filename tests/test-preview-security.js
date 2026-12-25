@@ -312,9 +312,9 @@ async function runSuite() {
       const handler = wb._previewViolationHandler;
       assert.ok(handler, 'listener must be installed');
       wb.destroy();
-      assert.equal(removed.length, 1);
-      assert.equal(removed[0].type, 'message');
-      assert.equal(removed[0].handler, handler);
+      const messageRemovals = removed.filter(r => r.type === 'message');
+      assert.equal(messageRemovals.length, 1);
+      assert.equal(messageRemovals[0].handler, handler);
       assert.equal(wb._previewViolationHandler, null);
     } finally {
       globalThis.window.addEventListener = prevAdd;

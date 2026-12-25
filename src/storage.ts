@@ -13,6 +13,12 @@
 
 export type StorageBackendType = 'indexeddb' | 'localstorage' | 'memory';
 
+export interface SaveProjectResult {
+  ok: boolean;
+  backend: StorageBackendType;
+  reason?: string;
+}
+
 export interface StoredProject {
   id: string;
   name: string;
@@ -512,6 +518,29 @@ function isIndexedDbAvailable(): boolean {
   }
 }
 
+function formatStorageError(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    const name = err.name ? err.name.trim() : '';
+    const msg = err.message ? err.message.trim() : '';
+    if (name && msg) {
+      return msg.includes(name) ? msg : `${name}: ${msg}`;
+    }
+    return msg || name || fallback;
+  }
+  if (typeof err === 'string' && err.trim()) {
+    return err.trim();
+  }
+  if (isPlainRecord(err)) {
+    const name = typeof err.name === 'string' ? err.name.trim() : '';
+    const msg = typeof err.message === 'string' ? err.message.trim() : '';
+    if (name && msg) {
+      return msg.includes(name) ? msg : `${name}: ${msg}`;
+    }
+    if (msg || name) return msg || name;
+  }
+  return fallback;
+}
+
 export class WorkspaceStorage {
   public static readonly WORKSPACE_REGISTRY_KEY = WORKSPACE_REGISTRY_KEY;
   public static readonly listWorkspaces = listWorkspaces;
@@ -526,7 +555,9 @@ export class WorkspaceStorage {
   private readonly summaryStoreName: string;
   private readonly storagePrefix: string;
   private readonly summaryIndexKey: string;
+  private readonly preferredBackend?: StorageBackendType;
   private backendType: StorageBackendType;
+  private hadStorageDegradation = false;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -536,6 +567,7 @@ export class WorkspaceStorage {
     this.summaryStoreName = DEFAULT_SUMMARY_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
     this.summaryIndexKey = `${DEFAULT_LS_SUMMARY_PREFIX}${this.storagePrefix}`;
+    this.preferredBackend = options.preferredBackend;
 
     if (options.preferredBackend) {
       this.backendType = options.preferredBackend;
@@ -661,13 +693,31 @@ export class WorkspaceStorage {
     }
   }
 
-  public async saveProject(project: StoredProject, options?: SaveProjectOptions): Promise<boolean> {
+  private tryRestoreDurableBackend(): void {
+    if (this.preferredBackend === 'memory') return;
+    if (!this.hadStorageDegradation && this.backendType !== 'memory') return;
+    if (this.preferredBackend !== 'localstorage' && isIndexedDbAvailable()) {
+      if (this.backendType !== 'indexeddb') {
+        this.dbPromise = null;
+        this.backendType = 'indexeddb';
+      }
+      return;
+    }
+    if (isLocalStorageAvailable(this.storagePrefix)) {
+      this.backendType = 'localstorage';
+    }
+  }
+
+  public async saveProject(project: StoredProject, options?: SaveProjectOptions): Promise<SaveProjectResult> {
     if (!project || typeof project.id !== 'string' || !project.id.trim()) {
-      return false;
+      return { ok: false, backend: this.backendType, reason: 'Invalid project id' };
     }
     const isolated = Boolean(options && options.isolated);
     const summary = toProjectSummary(project);
     const hasFiles = summary.fileCount > 0;
+
+    this.tryRestoreDurableBackend();
+    let failureReason: string | undefined;
 
     if (this.backendType === 'indexeddb') {
       const normalized = isolated ? normalizeIsolatedProject(project) : cloneProject(project);
@@ -675,10 +725,12 @@ export class WorkspaceStorage {
       this.memoryStore.set(normalized.id, normalized);
       const db = await this.openIdb();
       if (!db) {
+        failureReason = 'IndexedDB unavailable';
+        this.hadStorageDegradation = true;
         this.downgradeFromIdb();
       } else {
         const includeSummaries = this.hasSummaryStore(db);
-        const ok = await new Promise<boolean>((resolve) => {
+        const idbResult = await new Promise<{ ok: boolean; reason?: string }>((resolve) => {
           try {
             if (includeSummaries) {
               const tx = db.transaction([this.storeName, this.summaryStoreName], 'readwrite');
@@ -691,38 +743,48 @@ export class WorkspaceStorage {
                 remaining -= 1;
                 if (remaining <= 0) {
                   settled = true;
-                  resolve(true);
+                  resolve({ ok: true });
                 }
               };
-              const onFail = () => {
+              const onFail = (reqErr: unknown) => {
                 if (settled) return;
                 settled = true;
-                resolve(false);
+                resolve({
+                  ok: false,
+                  reason: formatStorageError(reqErr, 'IndexedDB write failed')
+                });
               };
               const req = store.put(normalized);
               req.onsuccess = onDone;
-              req.onerror = onFail;
+              req.onerror = () => onFail(req.error);
               const summaryReq = summaryStore.put(summary);
               summaryReq.onsuccess = onDone;
-              summaryReq.onerror = onFail;
+              summaryReq.onerror = () => onFail(summaryReq.error);
             } else {
               const tx = db.transaction(this.storeName, 'readwrite');
               const store = tx.objectStore(this.storeName);
               const req = store.put(normalized);
-              req.onsuccess = () => resolve(true);
-              req.onerror = () => resolve(false);
+              req.onsuccess = () => resolve({ ok: true });
+              req.onerror = () => resolve({
+                ok: false,
+                reason: formatStorageError(req.error, 'IndexedDB write failed')
+              });
             }
           } catch (err) {
-            const _ignored = err;
-            void _ignored;
-            resolve(false);
+            resolve({
+              ok: false,
+              reason: formatStorageError(err, 'IndexedDB write failed')
+            });
           }
         });
-        if (ok) {
+        if (idbResult.ok) {
+          this.hadStorageDegradation = false;
           if (hasFiles) memoryOrIdbNonEmptyProjects.add(normalized.id);
           else memoryOrIdbNonEmptyProjects.delete(normalized.id);
-          return true;
+          return { ok: true, backend: 'indexeddb' };
         }
+        failureReason = idbResult.reason;
+        this.hadStorageDegradation = true;
         this.downgradeFromIdb();
       }
     }
@@ -743,12 +805,13 @@ export class WorkspaceStorage {
         } else {
           this.memoryStore.delete(summary.id);
         }
+        this.hadStorageDegradation = false;
         memoryOrIdbNonEmptyProjects.delete(summary.id);
-        return true;
+        return { ok: true, backend: 'localstorage' };
       } catch (err) {
         // QuotaExceededError or disabled storage -> fallback to memory
-        const _ignored = err;
-        void _ignored;
+        failureReason = formatStorageError(err, 'localStorage write failed');
+        this.hadStorageDegradation = true;
         this.backendType = 'memory';
       }
     }
@@ -757,7 +820,11 @@ export class WorkspaceStorage {
     this.memoryStore.set(memRecord.id, memRecord);
     if (hasFiles) memoryOrIdbNonEmptyProjects.add(memRecord.id);
     else memoryOrIdbNonEmptyProjects.delete(memRecord.id);
-    return true;
+    return {
+      ok: false,
+      backend: 'memory',
+      reason: failureReason || 'Durable storage unavailable; saved in memory only'
+    };
   }
 
   public async loadProject(id: string): Promise<StoredProject | null> {

@@ -40,9 +40,9 @@ class MemoryWorkspaceStorage {
     this.projects = new Map();
   }
   async saveProject(project) {
-    if (!project || !project.id) return false;
+    if (!project || !project.id) return { ok: false, backend: 'memory', reason: 'Invalid project id' };
     this.projects.set(project.id, JSON.parse(JSON.stringify(project)));
-    return true;
+    return { ok: false, backend: 'memory', reason: 'Durable storage unavailable; saved in memory only' };
   }
   async loadProject(id) {
     if (!this.projects.has(id)) return null;
@@ -110,7 +110,14 @@ async function run() {
     };
 
     const saved = await storage.saveProject(project);
-    assert.equal(saved, true, 'saveProject must return true on success');
+    assert.equal(typeof saved, 'object', 'saveProject must return a SaveProjectResult object');
+    assert.ok(['indexeddb', 'localstorage', 'memory'].includes(saved.backend), 'SaveProjectResult must include backend');
+    if (saved.backend === 'memory') {
+      assert.equal(saved.ok, false, 'memory-only save must report ok: false');
+      assert.equal(typeof saved.reason, 'string', 'memory-only save must include a reason');
+    } else {
+      assert.equal(saved.ok, true, 'durable save must report ok: true');
+    }
 
     const loaded = await storage.loadProject('proj-001');
     assert.ok(loaded, 'loadProject must return the project object');
@@ -252,6 +259,77 @@ async function run() {
     const reloadedReact = await storage.loadProject('react-app');
     assert.equal(reloadedReact.files['App.jsx'], 'export default () => <h1>React v2</h1>;');
   });
+
+  if (hasEngine && storageMod.WorkspaceStorage) {
+    await test('T4.2: localStorage QuotaExceededError returns { ok: false, backend: "memory", reason } and recovers on retry', async () => {
+      const prevLS = globalThis.localStorage;
+      const backing = new Map();
+      let failQuota = false;
+
+      globalThis.localStorage = {
+        get length() { return backing.size; },
+        key(idx) { return Array.from(backing.keys())[idx] ?? null; },
+        getItem(k) { return backing.has(k) ? backing.get(k) : null; },
+        setItem(k, v) {
+          if (failQuota && !String(k).endsWith('__probe__')) {
+            const err = new Error('The quota has been exceeded.');
+            err.name = 'QuotaExceededError';
+            throw err;
+          }
+          backing.set(k, String(v));
+        },
+        removeItem(k) { backing.delete(k); },
+        clear() { backing.clear(); }
+      };
+
+      try {
+        const lsStorage = new storageMod.WorkspaceStorage({ preferredBackend: 'localstorage' });
+
+        // 1. Normal localStorage save succeeds
+        const okRes = await lsStorage.saveProject({
+          id: 'quota-proj',
+          name: 'Quota Project',
+          files: { 'index.js': 'console.log(1);' },
+          updatedAt: 1000
+        });
+        assert.deepEqual(okRes, { ok: true, backend: 'localstorage' });
+
+        // 2. QuotaExceededError degrades to memory and returns ok: false with reason
+        failQuota = true;
+        const failRes = await lsStorage.saveProject({
+          id: 'quota-proj',
+          name: 'Quota Project',
+          files: { 'index.js': 'console.log(2);' },
+          updatedAt: 2000
+        });
+        assert.equal(failRes.ok, false, 'QuotaExceededError must return ok: false');
+        assert.equal(failRes.backend, 'memory', 'QuotaExceededError must degrade backend to memory');
+        assert.ok(
+          typeof failRes.reason === 'string' && failRes.reason.includes('QuotaExceededError'),
+          `Expected QuotaExceededError reason, got: ${failRes.reason}`
+        );
+        assert.equal(lsStorage.getBackendType(), 'memory');
+
+        // Memory mirror still has the latest edit for the active session
+        const memLoaded = await lsStorage.loadProject('quota-proj');
+        assert.equal(memLoaded.files['index.js'], 'console.log(2);');
+
+        // 3. Once space is freed, retry restores localStorage writes
+        failQuota = false;
+        const retryRes = await lsStorage.saveProject({
+          id: 'quota-proj',
+          name: 'Quota Project',
+          files: { 'index.js': 'console.log(3);' },
+          updatedAt: 3000
+        });
+        assert.deepEqual(retryRes, { ok: true, backend: 'localstorage' });
+        assert.equal(lsStorage.getBackendType(), 'localstorage');
+      } finally {
+        if (prevLS === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = prevLS;
+      }
+    });
+  }
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Cascading Storage Suite Complete: ${passed} passed, ${failed} failed`);
