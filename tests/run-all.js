@@ -25,6 +25,7 @@ const SUITE_TIMEOUT_MS = 5 * 60 * 1000;
 const SUITES = [
   'tests/test-dist-only-imports.js',
   'tests/test-all-builds.js',
+  'tests/test-vfs-adjacency-index.js',
   'tests/test-runtime-advanced.js',
   'tests/test-option1-shell-bun-http.js',
   'tests/test-frameworks.js',

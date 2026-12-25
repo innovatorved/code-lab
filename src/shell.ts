@@ -1701,9 +1701,65 @@
   // =========================================================================
   function createFallbackVfs() {
     const files = new Map();
-    const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
+    const dirs = new Set();
+    const childrenByDir = new Map(); // normalizedDirPath -> Set<directChildName>
     let _activeStdin = '';
     let _currentCwd = '/workspace';
+
+    function isProtectedDir(dirPath) {
+      return dirPath === '/' || dirPath === '/workspace' || dirPath === '/tmp';
+    }
+
+    function indexChild(np) {
+      if (np === '/') return;
+      const idx = np.lastIndexOf('/');
+      const parent = idx <= 0 ? '/' : np.slice(0, idx);
+      const name = np.slice(idx + 1);
+      if (!name) return;
+      let set = childrenByDir.get(parent);
+      if (!set) {
+        set = new Set();
+        childrenByDir.set(parent, set);
+      }
+      set.add(name);
+    }
+
+    function unindexChild(np) {
+      if (np === '/') return;
+      const idx = np.lastIndexOf('/');
+      const parent = idx <= 0 ? '/' : np.slice(0, idx);
+      const name = np.slice(idx + 1);
+      const set = childrenByDir.get(parent);
+      if (set) set.delete(name);
+    }
+
+    function addDir(dirPath) {
+      dirs.add(dirPath);
+      if (!childrenByDir.has(dirPath)) {
+        childrenByDir.set(dirPath, new Set());
+      }
+      indexChild(dirPath);
+    }
+
+    function deleteDir(dirPath) {
+      dirs.delete(dirPath);
+      childrenByDir.delete(dirPath);
+      if (!files.has(dirPath)) unindexChild(dirPath);
+    }
+
+    function setFile(filePath, entry) {
+      files.set(filePath, entry);
+      indexChild(filePath);
+    }
+
+    function deleteFile(filePath) {
+      files.delete(filePath);
+      if (!dirs.has(filePath)) unindexChild(filePath);
+    }
+
+    for (const defaultDir of ['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']) {
+      addDir(defaultDir);
+    }
 
     function norm(p) {
       const s = String(p);
@@ -1758,7 +1814,7 @@
         const np = norm(p);
         const targetAbs = norm(target);
         const content = files.has(targetAbs) ? files.get(targetAbs).data : '';
-        files.set(np, { data: content, mtimeMs: Date.now(), mode: 0o120777, symlinkTarget: target });
+        setFile(np, { data: content, mtimeMs: Date.now(), mode: 0o120777, symlinkTarget: target });
       },
       chmodSync(p, mode) {
         const np = norm(p);
@@ -1780,21 +1836,8 @@
           err.code = 'ENOTDIR';
           throw err;
         }
-        const prefix = np === '/' ? '/' : np + '/';
-        const children = new Set();
-        for (const d of dirs) {
-          if (d !== np && d.startsWith(prefix)) {
-            const rest = d.slice(prefix.length).split('/')[0];
-            if (rest) children.add(rest);
-          }
-        }
-        for (const f of files.keys()) {
-          if (f.startsWith(prefix)) {
-            const rest = f.slice(prefix.length);
-            if (!rest.includes('/')) children.add(rest);
-          }
-        }
-        return Array.from(children).sort();
+        const childSet = childrenByDir.get(np);
+        return childSet ? Array.from(childSet).sort() : [];
       },
       readFileSync(p, encoding) {
         if (p === 0 || p === '/dev/stdin') {
@@ -1843,7 +1886,7 @@
         if (!dirs.has(parent)) {
           const parts = parent.split('/').filter(Boolean);
           let cur = '';
-          for (const pt of parts) { cur += '/' + pt; dirs.add(cur); }
+          for (const pt of parts) { cur += '/' + pt; addDir(cur); }
         }
         const isBinary = data instanceof Uint8Array;
         const rawBytes = isBinary ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
@@ -1851,7 +1894,7 @@
           ? new TextDecoder('utf-8').decode(rawBytes)
           : (typeof data === 'string' ? data : (data && data.toString ? data.toString('utf8') : String(data)));
         const prevMode = files.has(np) ? files.get(np).mode : 0o100644;
-        files.set(np, { data: str, rawBytes, mtimeMs: Date.now(), mode: prevMode });
+        setFile(np, { data: str, rawBytes, mtimeMs: Date.now(), mode: prevMode });
       },
       appendFileSync(p, data) {
         const np = norm(p);
@@ -1869,10 +1912,10 @@
           if (!recursive) throw new Error(`ENOENT: no such file or directory, mkdir '${p}'`);
           const parts = np.split('/').filter(Boolean);
           let cur = '';
-          for (const pt of parts) { cur += '/' + pt; dirs.add(cur); }
+          for (const pt of parts) { cur += '/' + pt; addDir(cur); }
           return;
         }
-        dirs.add(np);
+        addDir(np);
       },
       rmdirSync(p, opts = {}) {
         const np = norm(p);
@@ -1883,22 +1926,13 @@
           throw err;
         }
         if (!recursive) {
-          const prefix = np === '/' ? '/' : np + '/';
-          for (const f of files.keys()) {
-            if (f.startsWith(prefix)) {
-              const err = new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
-              err.code = 'ENOTEMPTY';
-              throw err;
-            }
+          const children = childrenByDir.get(np);
+          if (children && children.size > 0) {
+            const err = new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
+            err.code = 'ENOTEMPTY';
+            throw err;
           }
-          for (const d of dirs) {
-            if (d !== np && d.startsWith(prefix)) {
-              const err = new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
-              err.code = 'ENOTEMPTY';
-              throw err;
-            }
-          }
-          if (np !== '/' && np !== '/workspace' && np !== '/tmp') dirs.delete(np);
+          if (!isProtectedDir(np)) deleteDir(np);
           return;
         }
         this.rmSync(p, { ...opts, recursive: true });
@@ -1906,13 +1940,13 @@
       unlinkSync(p) {
         const np = norm(p);
         if (!files.has(np)) throw new Error(`ENOENT: no such file or directory, unlink '${p}'`);
-        files.delete(np);
+        deleteFile(np);
       },
       rmSync(p, opts = {}) {
         const np = norm(p);
         const recursive = Boolean(opts && opts.recursive);
         const force = Boolean(opts && opts.force);
-        if (files.has(np)) { files.delete(np); return; }
+        if (files.has(np)) { deleteFile(np); return; }
         if (dirs.has(np)) {
           if (!recursive) {
             const err = new Error(`EISDIR: illegal operation on a directory, rm '${p}'`);
@@ -1921,12 +1955,12 @@
           }
           const prefix = np === '/' ? '/' : np + '/';
           for (const f of Array.from(files.keys())) {
-            if (f.startsWith(prefix)) files.delete(f);
+            if (f.startsWith(prefix)) deleteFile(f);
           }
           for (const d of Array.from(dirs)) {
-            if (d.startsWith(prefix) && d !== '/' && d !== '/workspace' && d !== '/tmp') dirs.delete(d);
+            if (d.startsWith(prefix) && !isProtectedDir(d)) deleteDir(d);
           }
-          if (np !== '/' && np !== '/workspace' && np !== '/tmp') dirs.delete(np);
+          if (!isProtectedDir(np)) deleteDir(np);
           return;
         }
         if (!force) throw new Error(`ENOENT: no such file or directory, rm '${p}'`);
@@ -1935,23 +1969,35 @@
         const src = norm(oldP);
         const dst = norm(newP);
         if (files.has(src)) {
-          files.set(dst, files.get(src));
-          files.delete(src);
+          if (src === dst) return;
+          const entry = files.get(src);
+          deleteFile(src);
+          setFile(dst, entry);
         } else if (dirs.has(src)) {
+          if (src === dst) return;
           const prefix = src === '/' ? '/' : src + '/';
-          dirs.add(dst);
-          if (src !== '/' && src !== '/workspace' && src !== '/tmp') dirs.delete(src);
-          for (const d of Array.from(dirs)) {
-            if (d.startsWith(prefix)) {
-              dirs.add(dst + '/' + d.slice(prefix.length));
-              dirs.delete(d);
-            }
+          const dstPrefix = dst === '/' ? '/' : dst + '/';
+          const dirsToRename = [];
+          for (const d of dirs) {
+            if (d !== src && d.startsWith(prefix)) dirsToRename.push(d);
           }
-          for (const [f, val] of Array.from(files.entries())) {
-            if (f.startsWith(prefix)) {
-              files.set(dst + '/' + f.slice(prefix.length), val);
-              files.delete(f);
-            }
+          const filesToRename = [];
+          for (const [f, val] of files.entries()) {
+            if (f.startsWith(prefix)) filesToRename.push([f, val]);
+          }
+          for (const [f] of filesToRename) {
+            deleteFile(f);
+          }
+          for (const d of dirsToRename) {
+            if (!isProtectedDir(d)) deleteDir(d);
+          }
+          if (!isProtectedDir(src)) deleteDir(src);
+          addDir(dst);
+          for (const d of dirsToRename) {
+            addDir(dstPrefix + d.slice(prefix.length));
+          }
+          for (const [f, val] of filesToRename) {
+            setFile(dstPrefix + f.slice(prefix.length), val);
           }
         } else {
           throw new Error(`ENOENT: no such file or directory, rename '${oldP}' -> '${newP}'`);
@@ -1965,7 +2011,7 @@
         const rawCopy = srcEntry.rawBytes instanceof Uint8Array
           ? new Uint8Array(srcEntry.rawBytes)
           : null;
-        files.set(d, {
+        setFile(d, {
           data: srcEntry.data,
           rawBytes: rawCopy,
           mtimeMs: Date.now(),
