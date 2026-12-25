@@ -15,7 +15,81 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { getZipEngine } = require('./helpers/modules.js');
+
+function buildCustomZip(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const rawBuf = Buffer.isBuffer(e.data)
+      ? e.data
+      : e.data instanceof Uint8Array
+        ? Buffer.from(e.data)
+        : Buffer.from(String(e.data ?? ''), 'utf8');
+    const method = e.method ?? 8;
+    const flags = e.flags ?? 0x0800;
+    const compBuf = e.rawCompressed
+      ? Buffer.from(e.rawCompressed)
+      : method === 8
+        ? zlib.deflateRawSync(rawBuf)
+        : rawBuf;
+    const crc = e.crc !== undefined ? e.crc : computeCrc32(rawBuf);
+    const uncompressedSize = e.uncompressedSize !== undefined ? e.uncompressedSize : rawBuf.length;
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(flags, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt16LE(0, 10);
+    lfh.writeUInt16LE(0x2100, 12);
+    lfh.writeUInt32LE(crc >>> 0, 14);
+    lfh.writeUInt32LE(compBuf.length, 18);
+    lfh.writeUInt32LE(uncompressedSize, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(flags, 8);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt16LE(0, 12);
+    cdh.writeUInt16LE(0x2100, 14);
+    cdh.writeUInt32LE(crc >>> 0, 16);
+    cdh.writeUInt32LE(compBuf.length, 20);
+    cdh.writeUInt32LE(uncompressedSize, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt16LE(0, 30);
+    cdh.writeUInt16LE(0, 32);
+    cdh.writeUInt16LE(0, 34);
+    cdh.writeUInt16LE(0, 36);
+    cdh.writeUInt32LE(0, 38);
+    cdh.writeUInt32LE(offset, 42);
+
+    localParts.push(lfh, nameBuf, compBuf);
+    cdParts.push(cdh, nameBuf);
+    offset += lfh.length + nameBuf.length + compBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
+}
 
 let passed = 0;
 let failed = 0;
@@ -260,6 +334,309 @@ async function run() {
     const unpacked = await zip.extractZip(zipBuffer);
     assert.equal(Object.keys(unpacked).length, 25);
     assert.ok(unpacked['src/components/Component10.tsx'].includes('Component 10'));
+  });
+
+  // ── Tier 5: DEFLATE (Method 8), Binary Guards & Security ──────────────────
+  console.log('── Tier 5: DEFLATE (Method 8), Binary Guards & Security ──');
+
+  await test('T5.1: Standard DEFLATE (method 8) archive extracts cleanly with CRC32 verification', async () => {
+    if (!hasEngine) return;
+    const deflateZip = buildCustomZip([
+      { name: 'a.txt', data: 'Hello from DEFLATE method 8! '.repeat(20), method: 8 },
+      { name: 'src/app.ts', data: 'export const answer: number = 42;\n', method: 8 },
+      { name: 'stored.txt', data: 'Mixed Store method 0 entry', method: 0 }
+    ]);
+    const extracted = await zip.extractZip(deflateZip);
+    assert.equal(extracted['a.txt'], 'Hello from DEFLATE method 8! '.repeat(20));
+    assert.equal(extracted['src/app.ts'], 'export const answer: number = 42;\n');
+    assert.equal(extracted['stored.txt'], 'Mixed Store method 0 entry');
+  });
+
+  await test('T5.2: Corrupted CRC32 on DEFLATE entry throws integrity mismatch error', async () => {
+    if (!hasEngine) return;
+    const badCrcZip = buildCustomZip([
+      { name: 'bad.txt', data: 'CRC check payload', method: 8, crc: 0xdeadbeef }
+    ]);
+    await assert.rejects(
+      async () => zip.extractZip(badCrcZip),
+      /CRC32 integrity mismatch/
+    );
+  });
+
+  await test('T5.3: Encrypted ZIP entries (flag bit 0 and WinZip AES method 99) are rejected clearly', async () => {
+    if (!hasEngine) return;
+    const encryptedFlagZip = buildCustomZip([
+      { name: 'secret.txt', data: 'top secret', method: 8, flags: 0x0801 }
+    ]);
+    await assert.rejects(
+      async () => zip.extractZip(encryptedFlagZip),
+      /Encrypted ZIP entry is not supported/
+    );
+
+    const aesZip = buildCustomZip([
+      { name: 'aes.txt', data: 'aes payload', method: 99, flags: 0x0800 }
+    ]);
+    await assert.rejects(
+      async () => zip.extractZip(aesZip),
+      /Encrypted ZIP entry is not supported/
+    );
+  });
+
+  await test('T5.4: Unsupported compression methods beyond Store (0) and DEFLATE (8) are rejected clearly', async () => {
+    if (!hasEngine) return;
+    const bzip2Zip = buildCustomZip([
+      { name: 'bzip.txt', data: 'compressed', method: 12 }
+    ]);
+    await assert.rejects(
+      async () => zip.extractZip(bzip2Zip),
+      /Unsupported ZIP compression method 12.*only Store=0 and DEFLATE=8/
+    );
+  });
+
+  await test('T5.5: Binary guard skips PNG/binary bytes while keeping UTF-8 text and SVG', async () => {
+    if (!hasEngine) return;
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const svgText = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
+    assert.equal(zip.isBinaryBytes(pngBytes), true, 'PNG bytes must be detected as binary');
+    assert.equal(zip.isBinaryBytes(new TextEncoder().encode(svgText)), false, 'SVG UTF-8 text must not be binary');
+
+    const mixedZip = buildCustomZip([
+      { name: 'repo-main/package.json', data: '{"name":"demo"}', method: 8 },
+      { name: 'repo-main/icon.svg', data: svgText, method: 8 },
+      { name: 'repo-main/logo.png', data: pngBytes, method: 8 },
+      { name: '__MACOSX/repo-main/._package.json', data: pngBytes, method: 8 }
+    ]);
+    const detailed = await zip.extractZipDetailed(mixedZip, {
+      skipBinary: true,
+      stripCommonRoot: 'auto'
+    });
+    assert.equal(detailed.strippedRoot, 'repo-main');
+    assert.equal(detailed.skippedBinary, 1);
+    assert.equal(detailed.files['package.json'], '{"name":"demo"}');
+    assert.equal(detailed.files['icon.svg'], svgText);
+    assert.equal(detailed.files['logo.png'], undefined);
+  });
+
+  await test('T5.6: Uncompressed byte caps block zip bombs and skip oversized files', async () => {
+    if (!hasEngine) return;
+    const bigText = 'A'.repeat(20000);
+    const smallText = 'small';
+    const zipBytes = buildCustomZip([
+      { name: 'big.txt', data: bigText, method: 8 },
+      { name: 'small.txt', data: smallText, method: 8 }
+    ]);
+
+    const detailed = await zip.extractZipDetailed(zipBytes, { maxFileBytes: 1024 });
+    assert.equal(detailed.skippedOversized, 1);
+    assert.equal(detailed.files['big.txt'], undefined);
+    assert.equal(detailed.files['small.txt'], 'small');
+
+    await assert.rejects(
+      async () => zip.extractZipDetailed(zipBytes, { maxTotalBytes: 4096 }),
+      /exceeds maximum uncompressed size limit/
+    );
+  });
+
+  // ── Tier 6: Workbench DEFLATE ZIP, Explorer Drop & Folder Import ──────────
+  console.log('── Tier 6: Workbench DEFLATE ZIP, Explorer Drop & Folder Import ──');
+
+  const { doc, localStorageStore } = require('./helpers/mock-dom.js');
+  const loader = require('./helpers/load.js');
+  const CodeLab = loader.loadCodeLab();
+  const { CodeLabWorkbench } = CodeLab;
+
+  function makeContainer(id) {
+    localStorageStore.clear();
+    const el = doc.createElement('div');
+    el.setAttribute('id', id);
+    doc.body.appendChild(el);
+    return el;
+  }
+
+  function makeMockFile(name, content, opts = {}) {
+    const bytes = content instanceof Uint8Array
+      ? content
+      : Buffer.from(String(content ?? ''), 'utf8');
+    return {
+      name,
+      type: opts.type || '',
+      size: opts.size !== undefined ? opts.size : bytes.byteLength,
+      webkitRelativePath: opts.webkitRelativePath || '',
+      async arrayBuffer() {
+        return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      },
+      async text() {
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+    };
+  }
+
+  function makeDirEntry(name, children) {
+    return {
+      name,
+      isDirectory: true,
+      isFile: false,
+      createReader() {
+        let sent = false;
+        return {
+          readEntries(onSuccess) {
+            if (!sent) {
+              sent = true;
+              onSuccess(children);
+            } else {
+              onSuccess([]);
+            }
+          }
+        };
+      }
+    };
+  }
+
+  function makeFileEntry(name, mockFile) {
+    return {
+      name,
+      isDirectory: false,
+      isFile: true,
+      file(onSuccess) {
+        onSuccess(mockFile);
+      }
+    };
+  }
+
+  await test('T6.1: importZip extracts GitHub-style DEFLATE ZIP, strips common root, skips binary & .git/node_modules', async () => {
+    const wb = new CodeLabWorkbench(makeContainer('zip-t6-1'), {
+      instanceId: 'zip-t6-1',
+      files: { 'old.js': '// old' }
+    });
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const zipBytes = buildCustomZip([
+      { name: 'starter-main/package.json', data: '{"name":"starter"}', method: 8 },
+      { name: 'starter-main/src/index.js', data: 'console.log("deflate");\n', method: 8 },
+      { name: 'starter-main/assets/logo.png', data: pngBytes, method: 8 },
+      { name: 'starter-main/.git/HEAD', data: 'ref: refs/heads/main\n', method: 8 },
+      { name: 'starter-main/node_modules/pkg/index.js', data: 'module.exports = 1;', method: 8 }
+    ]);
+
+    const count = await wb.importZip(zipBytes, { merge: false });
+    assert.equal(count, 2);
+    assert.equal(wb.files['package.json'], '{"name":"starter"}');
+    assert.equal(wb.files['src/index.js'], 'console.log("deflate");\n');
+    assert.equal(wb.files['assets/logo.png'], undefined);
+    assert.equal(wb.files['.git/HEAD'], undefined);
+    assert.equal(wb.files['node_modules/pkg/index.js'], undefined);
+    assert.equal(wb.files['old.js'], undefined);
+    wb.destroy();
+  });
+
+  await test('T6.2: importZip sanitizes ../ traversal paths and preserves merge: true on importProjectZip', async () => {
+    const wb = new CodeLabWorkbench(makeContainer('zip-t6-2'), {
+      instanceId: 'zip-t6-2',
+      files: { 'keep.js': 'export const keep = 1;\n' }
+    });
+    const zipBytes = buildCustomZip([
+      { name: '../../etc/passwd', data: 'sanitized', method: 8 },
+      { name: '__proto__/evil.js', data: 'blocked', method: 8 },
+      { name: 'added.js', data: 'export const added = 2;\n', method: 8 }
+    ]);
+
+    const ok = await wb.importProjectZip(zipBytes, { merge: true });
+    assert.equal(ok, true);
+    assert.equal(wb.files['keep.js'], 'export const keep = 1;\n');
+    assert.equal(wb.files['added.js'], 'export const added = 2;\n');
+    assert.equal(wb.files['etc/passwd'], 'sanitized');
+    assert.equal(Object.prototype.hasOwnProperty.call(wb.files, '__proto__/evil.js'), false);
+    for (const k of Object.keys(wb.files)) {
+      assert.ok(!k.startsWith('..') && !k.includes('/../'), `Path ${k} must not escape workspace`);
+    }
+    wb.destroy();
+  });
+
+  await test('T6.3: Dropping a .zip onto Explorer subfolder extracts DEFLATE archive instead of file.text()', async () => {
+    const wb = new CodeLabWorkbench(makeContainer('zip-t6-3'), {
+      instanceId: 'zip-t6-3',
+      files: { 'main.js': '// root' }
+    });
+    const toasts = [];
+    wb._showToast = (msg, type) => toasts.push({ msg, type });
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+    const zipBytes = buildCustomZip([
+      { name: 'lib-main/package.json', data: '{"name":"lib"}', method: 8 },
+      { name: 'lib-main/index.js', data: 'export const x = 42;', method: 8 },
+      { name: 'lib-main/icon.png', data: pngBytes, method: 8 }
+    ]);
+
+    const zipFile = makeMockFile('lib-main.zip', zipBytes, { type: 'application/zip' });
+    const imported = await wb.importDroppedFiles([zipFile], 'vendor');
+
+    assert.ok(imported.includes('vendor/package.json'));
+    assert.ok(imported.includes('vendor/index.js'));
+    assert.equal(wb.files['vendor/index.js'], 'export const x = 42;');
+    assert.equal(wb.files['vendor/lib-main.zip'], undefined);
+    assert.equal(wb.files['vendor/icon.png'], undefined);
+    assert.ok(toasts.some((t) => t.msg.includes('Imported 2 files') && t.msg.includes('1 binary')));
+    wb.destroy();
+  });
+
+  await test('T6.4: importDroppedDataTransfer recursively traverses nested folders via webkitGetAsEntry', async () => {
+    const wb = new CodeLabWorkbench(makeContainer('zip-t6-4'), {
+      instanceId: 'zip-t6-4',
+      files: { 'main.js': '// init' }
+    });
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const rootDir = makeDirEntry('my-component', [
+      makeFileEntry('index.ts', makeMockFile('index.ts', 'export * from "./ui/Button";\n')),
+      makeDirEntry('ui', [
+        makeFileEntry('Button.tsx', makeMockFile('Button.tsx', 'export const Button = () => null;\n')),
+        makeFileEntry('preview.png', makeMockFile('preview.png', pngBytes))
+      ]),
+      makeDirEntry('.git', [
+        makeFileEntry('config', makeMockFile('config', '[core]\n'))
+      ]),
+      makeDirEntry('node_modules', [
+        makeFileEntry('dep.js', makeMockFile('dep.js', 'module.exports = 1;\n'))
+      ])
+    ]);
+
+    const dt = {
+      items: [{ kind: 'file', webkitGetAsEntry: () => rootDir }],
+      files: []
+    };
+
+    const imported = await wb.importDroppedDataTransfer(dt, 'src');
+    assert.deepEqual(imported.sort(), ['src/my-component/index.ts', 'src/my-component/ui/Button.tsx']);
+    assert.equal(wb.files['src/my-component/ui/preview.png'], undefined);
+    assert.equal(wb.files['src/my-component/.git/config'], undefined);
+    assert.equal(wb.files['src/my-component/node_modules/dep.js'], undefined);
+    assert.ok(wb.folders.has('src/my-component/ui'));
+    wb.destroy();
+  });
+
+  await test('T6.5: File menu, command dispatcher, and hidden file inputs wire ZIP & local folder import', async () => {
+    const wb = new CodeLabWorkbench(makeContainer('zip-t6-5'), {
+      instanceId: 'zip-t6-5',
+      files: { 'main.js': '// init' }
+    });
+
+    const menus = wb._getTopbarMenuDefinitions();
+    const fileLabels = menus.file.map((m) => m.label).filter(Boolean);
+    assert.ok(fileLabels.includes('Import Workspace from ZIP...'));
+    assert.ok(fileLabels.includes('Import Local Folder...'));
+
+    wb._executeTopbarMenuCommand('file:import-zip');
+    assert.ok(wb._zipImportInput && String(wb._zipImportInput.accept).includes('.zip'));
+
+    wb._executeTopbarMenuCommand('file:import-folder');
+    assert.ok(wb._folderImportInput && wb._folderImportInput.webkitdirectory === true);
+
+    const folderFiles = [
+      makeMockFile('package.json', '{"name":"local-app"}', { webkitRelativePath: 'local-app/package.json' }),
+      makeMockFile('index.js', 'console.log(1);', { webkitRelativePath: 'local-app/src/index.js' })
+    ];
+    const imported = await wb.importDroppedFiles(folderFiles, '', { stripCommonRoot: true });
+    assert.ok(imported.includes('package.json'));
+    assert.ok(imported.includes('src/index.js'));
+    wb.destroy();
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
