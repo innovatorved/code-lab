@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * @innovatorved/code-lab - Pure-JS PTY Terminal Emulator Component
  *
@@ -15,39 +14,13 @@
  * (C) 2026 InnovatorVed / CodeLab. MIT License.
  */
 
-(function (root, factory) {
-  const exports = factory();
-  if (root) {
-    root.CodeLabTerminal = exports;
-    root.PTYTerminalEngine = exports.PTYTerminalEngine;
-    root.createPTYTerminalEngine = exports.createPTYTerminalEngine;
-    root.createTerminal = exports.createTerminal;
-    root.ansiToHtml = exports.ansiToHtml;
-    root.parseAnsiToHtml = exports.parseAnsiToHtml;
-  }
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = exports;
-  } else if (typeof define === 'function' && define.amd) {
-    define([], function () { return exports; });
-  }
-})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
-  'use strict';
+import { createLogger } from './logger';
+import {
+  TerminalLineController,
+  sanitizeLogType
+} from './terminal-line-controller';
 
-  const _termRoot = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : {});
-  const _terminalLogger = (_termRoot && _termRoot.CodeLabLogger && typeof _termRoot.CodeLabLogger.createLogger === 'function')
-    ? _termRoot.CodeLabLogger.createLogger()
-    : {
-        debug() {},
-        info(...args) { if (typeof console !== 'undefined' && console.info) console.info('[code-lab]', ...args); },
-        warn(...args) { if (typeof console !== 'undefined' && console.warn) console.warn('[code-lab]', ...args); },
-        error(...args) { if (typeof console !== 'undefined' && console.error) console.error('[code-lab]', ...args); }
-      };
-  const _lineControllerMod =
-    (typeof CodeLabTerminalLineController !== 'undefined' && CodeLabTerminalLineController) ||
-    (_termRoot && _termRoot.CodeLabTerminalLineController) ||
-    (typeof require === 'function' ? require('./terminal-line-controller') : null);
-  const sanitizeLogType = _lineControllerMod.sanitizeLogType;
-  const TerminalLineController = _lineControllerMod.TerminalLineController;
+const _terminalLogger = createLogger();
 
   const ANSI_CODE_MAP = {
     1: 'cl-ansi-bold',
@@ -340,7 +313,38 @@
   const MAX_SCROLLBACK = 2000;
 
   class PTYTerminalEngine {
-    constructor(container, options = {}) {
+    container: any;
+    options: any;
+    maxScrollback: number;
+    maxHistory: number;
+    logs: any[];
+    cwd: string;
+    replMode: boolean;
+    promptOverride: string | null;
+    history: string[];
+    historyIdx: number;
+    savedBuffer: string;
+    buffer: string;
+    cursor: number;
+    searchMode: boolean;
+    searchQuery: string;
+    searchMatchIdx: number;
+    _readLineQueue: any[];
+    isBusy: boolean;
+    onCommand: ((cmd: string, engine?: any) => any) | null;
+    getCompletions: ((buffer: string, cursor?: number) => any) | null;
+    onKey: ((ev: any) => any) | null;
+    onInterrupt: (() => any) | null;
+    _activeLineCommitted: boolean;
+    _cursorCol: number;
+    _pendingEscape: string;
+    _targetLineIdx: number;
+    _needsRewrite: boolean;
+    _activeLineEl: any;
+    _mounted: boolean;
+    _listeners: any[];
+
+    constructor(container?: any, options: any = {}) {
       if (
         container &&
         typeof container === 'object' &&
@@ -945,7 +949,7 @@
       return [...this.history];
     }
 
-    readLine(promptText = '', options = {}) {
+    readLine(promptText = '', options: { signal?: AbortSignal } = {}) {
       return this._lineController.readLine(promptText, options);
     }
 
@@ -1480,13 +1484,13 @@
     }
   }
 
-  function createTerminal(container, options = {}) {
+  function createTerminal(container?: any, options: any = {}) {
     return new PTYTerminalEngine(container, options);
   }
 
   const createPTYTerminalEngine = createTerminal;
 
-  return {
+  const _terminalExports = {
     PTYTerminalEngine,
     createPTYTerminalEngine,
     createTerminal,
@@ -1497,20 +1501,17 @@
     ansi256ToColor,
     resolveAnsiControlCodes
   };
-});
 
-// ── TypeScript module surface (stripped from browser bundles) ──────────────
-const _hostTerminal: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabTerminal : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
+  export {
+    PTYTerminalEngine,
+    createPTYTerminalEngine,
+    createTerminal,
+    ansiToHtml,
+    parseAnsiToHtml,
+    escapeHtml,
+    ANSI_CODE_MAP,
+    ansi256ToColor,
+    resolveAnsiControlCodes
+  };
 
-export const ANSI_CODE_MAP: Record<number, string> = _hostTerminal.ANSI_CODE_MAP;
-export const ansi256ToColor: (n: number | string) => string | null = _hostTerminal.ansi256ToColor;
-export const escapeHtml: (str: any) => string = _hostTerminal.escapeHtml;
-export const resolveAnsiControlCodes: (raw: any) => string = _hostTerminal.resolveAnsiControlCodes;
-export const ansiToHtml: (str: any) => string = _hostTerminal.ansiToHtml;
-export const parseAnsiToHtml: (str: any) => string = _hostTerminal.parseAnsiToHtml;
-export const PTYTerminalEngine: any = _hostTerminal.PTYTerminalEngine;
-export const createTerminal: (container?: any, options?: any) => any = _hostTerminal.createTerminal;
-export const createPTYTerminalEngine: (container?: any, options?: any) => any = _hostTerminal.createPTYTerminalEngine;
-
-export default _hostTerminal;
+  export default _terminalExports;

@@ -22,12 +22,7 @@ const SCAN_DIRS = [
   path.join(ROOT, 'packages')
 ];
 
-const TS_NOCHECK_ALLOWLIST = new Set([
-  'src/runtime.ts',
-  'src/shell.ts',
-  'src/terminal.ts',
-  'src/workbench.ts'
-]);
+const TS_NOCHECK_ALLOWLIST = new Set();
 
 const EMPTY_CATCH_RE =
   /\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;

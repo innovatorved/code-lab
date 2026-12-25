@@ -29,8 +29,6 @@ if (!PKG_VERSION || !/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(PKG_VERSION)) {
   throw new Error(`package.json has an invalid version: ${JSON.stringify(PKG_VERSION)}`);
 }
 
-const TS_MODULE_SURFACE = '// ── TypeScript module surface';
-
 // Resolve project binaries from node_modules so the build is hermetic: no
 // network, no dependency on whatever `npx` happens to download today.
 function localBin(name) {
@@ -38,62 +36,35 @@ function localBin(name) {
   return fs.existsSync(file) ? file : name;
 }
 
-// The .ts sources end with a TypeScript-only export footer so `tsc` can emit
-// declarations. Browser bundles are classic scripts, so strip that footer
-// before concatenation.
-function stripTypeScriptModuleSurface(code) {
-  const marker = code.indexOf(TS_MODULE_SURFACE);
-  return marker === -1 ? code : code.slice(0, marker);
-}
-
-function minifyClassicScript(code, label) {
-  try {
-    return execFileSync(localBin('esbuild'), ['--loader=ts', '--minify'], {
-      cwd: PKG_DIR,
-      input: code,
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024
-    });
-  } catch (err) {
-    throw new Error(`Failed to minify ${label}: ${err.message}`);
-  }
-}
-
-function bundleIife(entry, globalName) {
+function bundleIife(entry, globalName, extraArgs = []) {
   try {
     return execFileSync(
       localBin('esbuild'),
-      [entry, '--bundle', '--minify', '--format=iife', `--global-name=${globalName}`],
-      { cwd: PKG_DIR, encoding: 'utf8' }
+      [entry, '--bundle', '--minify', '--format=iife', `--global-name=${globalName}`, ...extraArgs],
+      { cwd: PKG_DIR, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }
     );
   } catch (err) {
     throw new Error(`Failed to bundle ${entry}: ${err.message}`);
   }
 }
 
-const runtimeCode = minifyClassicScript(
-  stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'runtime.ts'), 'utf8')),
-  'src/runtime.ts'
-);
-const shellCode = minifyClassicScript(
-  stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'shell.ts'), 'utf8')),
-  'src/shell.ts'
-);
-const terminalCode = minifyClassicScript(
-  stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'terminal.ts'), 'utf8')),
-  'src/terminal.ts'
-);
-let workbenchRaw = stripTypeScriptModuleSurface(fs.readFileSync(path.join(SRC_DIR, 'workbench.ts'), 'utf8'));
+const runtimeCode = bundleIife('src/runtime.ts', 'CodeLabRuntime');
+const shellCode = bundleIife('src/shell.ts', 'CodeLabShell');
+const terminalCode = bundleIife('src/terminal.ts', 'CodeLabTerminal');
+const workbenchSource = fs.readFileSync(path.join(SRC_DIR, 'workbench.ts'), 'utf8');
 const cssPath = path.join(SRC_DIR, 'code-lab.css');
 
 // Single source of truth for the shipped SDK version. Fail the build if the
 // injection point disappears rather than silently shipping a stale version.
 const VERSION_SENTINEL = /const CODELAB_VERSION = '[^']*';/;
-if (!VERSION_SENTINEL.test(workbenchRaw)) {
+if (!VERSION_SENTINEL.test(workbenchSource)) {
   throw new Error('src/workbench.ts must declare `const CODELAB_VERSION = ...` for the build to inject package.json.version');
 }
-workbenchRaw = workbenchRaw.replace(VERSION_SENTINEL, '');
-const workbenchCode = `const CODELAB_VERSION = '${PKG_VERSION}';\n` + minifyClassicScript(workbenchRaw, 'src/workbench.ts');
+const workbenchCode =
+  `const CODELAB_VERSION = '${PKG_VERSION}';\n` +
+  bundleIife('src/workbench.ts', 'CodeLabWorkbenchBundle', [
+    `--define:__CODELAB_VERSION__=${JSON.stringify(PKG_VERSION)}`
+  ]);
 
 // Shared preview-CSP module. Written as real, strict TypeScript and bundled to a
 // classic script (`var CodeLabCsp`) that is embedded in BOTH the workbench
@@ -159,25 +130,30 @@ ${workbenchComponentsCode}
   root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
   // --- Module 1: Runtime Engine ---
-  (function () {
 ${runtimeCode}
-  })();
-
-  const CodeLabRuntime = root.CodeLabRuntime;
+  root.CodeLabRuntime = CodeLabRuntime;
+  if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
 
   // --- Module 2: POSIX Shell & Coreutils ---
-  (function () {
 ${shellCode}
-  })();
-
-  const CodeLabShell = root.CodeLabShell;
+  root.CodeLabShell = CodeLabShell;
+  root.createPosixShell = CodeLabShell.createPosixShell;
+  root.PosixShell = CodeLabShell.PosixShell;
+  root.parseShellCommand = CodeLabShell.parseShellCommand;
+  root.tokenizeShell = CodeLabShell.tokenizeShell;
+  root.COREUTILS = CodeLabShell.COREUTILS;
+  root.createVirtualPortTable = CodeLabShell.createVirtualPortTable;
+  root.parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
+  root.cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
 
   // --- Module 3: PTY Terminal Engine ---
-  (function () {
 ${terminalCode}
-  })();
-
-  const CodeLabTerminal = root.CodeLabTerminal;
+  root.CodeLabTerminal = CodeLabTerminal;
+  root.PTYTerminalEngine = CodeLabTerminal.PTYTerminalEngine;
+  root.createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine;
+  root.createTerminal = CodeLabTerminal.createTerminal;
+  root.ansiToHtml = CodeLabTerminal.ansiToHtml;
+  root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
   // --- Module 3.5: Modular Packages (@code-lab/*) & SQL Pack ---
 ${modularKernelCode}
@@ -199,9 +175,12 @@ ${modularKernelCode}
   root.CodeLabSql = CodeLabSql;
 
   // --- Module 4: IDE Workbench & Web Component ---
-  (function () {
 ${workbenchCode}
-  })();
+  root.CodeLab = CodeLabWorkbenchBundle.CodeLab;
+  root.CodeLabWorkbench = CodeLabWorkbenchBundle.CodeLabWorkbench;
+  if (CodeLabWorkbenchBundle.CodeLabElement) {
+    root.CodeLabElement = CodeLabWorkbenchBundle.CodeLabElement;
+  }
 
   // --- Module 5: Language Extensions ---
 ${umbrellaExtCode}
@@ -365,19 +344,30 @@ _root.CodeLabScm = CodeLabScm;
 _root.CodeLabWorkbenchComponents = CodeLabWorkbenchComponents;
 
 // --- Module 1: Runtime Engine ---
-(function () {
 ${runtimeCode}
-})();
+_root.CodeLabRuntime = CodeLabRuntime;
+if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
 
 // --- Module 2: POSIX Shell & Coreutils ---
-(function () {
 ${shellCode}
-})();
+_root.CodeLabShell = CodeLabShell;
+_root.createPosixShell = CodeLabShell.createPosixShell;
+_root.PosixShell = CodeLabShell.PosixShell;
+_root.parseShellCommand = CodeLabShell.parseShellCommand;
+_root.tokenizeShell = CodeLabShell.tokenizeShell;
+_root.COREUTILS = CodeLabShell.COREUTILS;
+_root.createVirtualPortTable = CodeLabShell.createVirtualPortTable;
+_root.parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
+_root.cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
 
 // --- Module 3: PTY Terminal Engine ---
-(function () {
 ${terminalCode}
-})();
+_root.CodeLabTerminal = CodeLabTerminal;
+_root.PTYTerminalEngine = CodeLabTerminal.PTYTerminalEngine;
+_root.createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine;
+_root.createTerminal = CodeLabTerminal.createTerminal;
+_root.ansiToHtml = CodeLabTerminal.ansiToHtml;
+_root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
 // --- Module 3.5: Modular Packages (@code-lab/*) & SQL Pack ---
 ${modularKernelCode}
@@ -399,16 +389,16 @@ _root.CodeLabModular = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
 
 // --- Module 4: IDE Workbench & Web Component ---
-(function () {
 ${workbenchCode}
-})();
+_root.CodeLab = CodeLabWorkbenchBundle.CodeLab;
+_root.CodeLabWorkbench = CodeLabWorkbenchBundle.CodeLabWorkbench;
+if (CodeLabWorkbenchBundle.CodeLabElement) {
+  _root.CodeLabElement = CodeLabWorkbenchBundle.CodeLabElement;
+}
 
 // --- Module 5: Language Extensions ---
 ${umbrellaExtCode}
 
-const CodeLabRuntime = _root.CodeLabRuntime;
-const CodeLabShell = _root.CodeLabShell;
-const CodeLabTerminal = _root.CodeLabTerminal;
 const CodeLabWorkbench = _root.CodeLabWorkbench;
 const CodeLabElement = _root.CodeLabElement;
 const CodeLab = _root.CodeLab;
@@ -651,9 +641,9 @@ export default CodeLab;
 const RUNTIME_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
-  (function () {
 ${runtimeCode}
-  })();
+  root.CodeLabRuntime = CodeLabRuntime;
+  if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = root.CodeLabRuntime;
@@ -663,11 +653,10 @@ ${runtimeCode}
 
 const RUNTIME_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
-(function () {
 ${runtimeCode}
-})();
+_root.CodeLabRuntime = CodeLabRuntime;
+if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
 
-const CodeLabRuntime = _root.CodeLabRuntime;
 const VirtualBuffer = CodeLabRuntime.VirtualBuffer;
 const VirtualCrypto = CodeLabRuntime.VirtualCrypto;
 const VirtualZlib = CodeLabRuntime.VirtualZlib;
@@ -746,9 +735,16 @@ ${pathCode}
   if (typeof CodeLabPath !== 'undefined') root.CodeLabPath = CodeLabPath;
 ${scmCode}
   if (typeof CodeLabScm !== 'undefined') root.CodeLabScm = CodeLabScm;
-  (function () {
 ${shellCode}
-  })();
+  root.CodeLabShell = CodeLabShell;
+  root.createPosixShell = CodeLabShell.createPosixShell;
+  root.PosixShell = CodeLabShell.PosixShell;
+  root.parseShellCommand = CodeLabShell.parseShellCommand;
+  root.tokenizeShell = CodeLabShell.tokenizeShell;
+  root.COREUTILS = CodeLabShell.COREUTILS;
+  root.createVirtualPortTable = CodeLabShell.createVirtualPortTable;
+  root.parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
+  root.cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = root.CodeLabShell;
@@ -764,11 +760,17 @@ ${pathCode}
 if (typeof CodeLabPath !== 'undefined') _root.CodeLabPath = CodeLabPath;
 ${scmCode}
 if (typeof CodeLabScm !== 'undefined') _root.CodeLabScm = CodeLabScm;
-(function () {
 ${shellCode}
-})();
+_root.CodeLabShell = CodeLabShell;
+_root.createPosixShell = CodeLabShell.createPosixShell;
+_root.PosixShell = CodeLabShell.PosixShell;
+_root.parseShellCommand = CodeLabShell.parseShellCommand;
+_root.tokenizeShell = CodeLabShell.tokenizeShell;
+_root.COREUTILS = CodeLabShell.COREUTILS;
+_root.createVirtualPortTable = CodeLabShell.createVirtualPortTable;
+_root.parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
+_root.cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
 
-const CodeLabShell = _root.CodeLabShell;
 const createPosixShell = CodeLabShell.createPosixShell;
 const PosixShell = CodeLabShell.PosixShell;
 const parseShellCommand = CodeLabShell.parseShellCommand;
@@ -801,10 +803,13 @@ const TERMINAL_IIFE = `${BANNER}(function (root) {
 ${loggerCode}
 ${htmlCode}
   if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
-${terminalLineControllerCode}
-  (function () {
 ${terminalCode}
-  })();
+  root.CodeLabTerminal = CodeLabTerminal;
+  root.PTYTerminalEngine = CodeLabTerminal.PTYTerminalEngine;
+  root.createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine;
+  root.createTerminal = CodeLabTerminal.createTerminal;
+  root.ansiToHtml = CodeLabTerminal.ansiToHtml;
+  root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = root.CodeLabTerminal;
@@ -816,12 +821,14 @@ const TERMINAL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ?
 ${loggerCode}
 ${htmlCode}
 if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
-${terminalLineControllerCode}
-(function () {
 ${terminalCode}
-})();
+_root.CodeLabTerminal = CodeLabTerminal;
+_root.PTYTerminalEngine = CodeLabTerminal.PTYTerminalEngine;
+_root.createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine;
+_root.createTerminal = CodeLabTerminal.createTerminal;
+_root.ansiToHtml = CodeLabTerminal.ansiToHtml;
+_root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-const CodeLabTerminal = _root.CodeLabTerminal;
 const PTYTerminalEngine = CodeLabTerminal.PTYTerminalEngine;
 const createTerminal = CodeLabTerminal.createTerminal;
 const createPTYTerminalEngine = CodeLabTerminal.createPTYTerminalEngine;

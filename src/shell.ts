@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * @innovatorved/code-lab - POSIX Shell Engine & UNIX Coreutils
  *
@@ -24,41 +23,17 @@
  * (C) 2026 InnovatorVed / CodeLab. MIT License.
  */
 
-(function (root, factory) {
-  const exports = factory(root);
-  if (root) {
-    root.CodeLabShell = exports;
-    root.createPosixShell = exports.createPosixShell;
-    root.PosixShell = exports.PosixShell;
-    root.parseShellCommand = exports.parseShellCommand;
-    root.tokenizeShell = exports.tokenizeShell;
-    root.COREUTILS = exports.COREUTILS;
-    root.createVirtualPortTable = exports.createVirtualPortTable;
-    root.parseGitHubRepoUrl = exports.parseGitHubRepoUrl;
-    root.cloneGitHubRepository = exports.cloneGitHubRepository;
-  }
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = exports;
-  } else if (typeof define === 'function' && define.amd) {
-    define([], function () { return exports; });
-  }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
-  'use strict';
+import { createLogger } from './logger';
 
-  const _shellLogger = (root && root.CodeLabLogger && typeof root.CodeLabLogger.createLogger === 'function')
-    ? root.CodeLabLogger.createLogger()
-    : {
-        debug() {},
-        info(...args) { if (typeof console !== 'undefined' && console.info) console.info('[code-lab]', ...args); },
-        warn(...args) { if (typeof console !== 'undefined' && console.warn) console.warn('[code-lab]', ...args); },
-        error(...args) { if (typeof console !== 'undefined' && console.error) console.error('[code-lab]', ...args); }
-      };
+const _shellRoot: any = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : {});
+const _shellLogger = createLogger();
 
   function getRuntimeModule() {
-    if (typeof root !== 'undefined' && root && root.CodeLabRuntime) return root.CodeLabRuntime;
-    if (typeof globalThis !== 'undefined' && globalThis.CodeLabRuntime) return globalThis.CodeLabRuntime;
+    if (_shellRoot && _shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
+    if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabRuntime) return (globalThis as any).CodeLabRuntime;
     try {
-      if (typeof require !== 'undefined') return require('./runtime.js');
+      const runtimeSpec = './runtime.js';
+      if (typeof require !== 'undefined') return require(runtimeSpec);
     } catch (err) {
       _shellLogger.debug('Optional ./runtime.js require skipped in shell.', err);
     }
@@ -66,10 +41,11 @@
   }
 
   function getScmModule() {
-    if (typeof root !== 'undefined' && root && root.CodeLabScm) return root.CodeLabScm;
-    if (typeof globalThis !== 'undefined' && globalThis.CodeLabScm) return globalThis.CodeLabScm;
+    if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm;
+    if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabScm) return (globalThis as any).CodeLabScm;
     try {
-      if (typeof require !== 'undefined') return require('./scm.js');
+      const scmSpec = './scm.js';
+      if (typeof require !== 'undefined') return require(scmSpec);
     } catch (err) {
       _shellLogger.debug('Optional ./scm.js require skipped in shell.', err);
     }
@@ -213,16 +189,15 @@
   const _corePathMod =
     (typeof CodeLabPath !== 'undefined' && CodeLabPath) ||
     (root && root.CodeLabPath) ||
-    (typeof globalThis !== 'undefined' && globalThis.CodeLabPath) ||
+    (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabPath) ||
     null;
   const _corePosixPath = _corePathMod && _corePathMod.PosixPath;
   const _coreGlobToRegExp = _corePathMod && _corePathMod.globToRegExp;
 
-  const PosixPath = {
+  const PosixPath: any = {
     isAbsolute(p) {
       return typeof p === 'string' ? _corePosixPath.isAbsolute(p) : false;
     },
-
     normalize(p) {
       if (typeof p !== 'string' || !p) return '/';
       return _corePosixPath.normalize(p);
@@ -249,7 +224,7 @@
       return _corePosixPath.dirname(p);
     },
 
-    basename(p, ext) {
+    basename(p, ext?) {
       if (typeof p !== 'string' || !p) return '/';
       const base = _corePosixPath.basename(p);
       if (ext && base.endsWith(ext) && base !== ext) {
@@ -287,7 +262,7 @@
   /**
    * Pure-JS CSP-safe arithmetic evaluator for $(( ... ))
    */
-  function evaluateArithmetic(exprStr, env = {}, shellEnv = null) {
+  function evaluateArithmetic(exprStr, env: any = {}, shellEnv = null) {
     const src = String(exprStr || '').trim();
     if (!src) return 0;
 
@@ -1660,7 +1635,7 @@
             mode: f.mode !== undefined ? f.mode : 0o100644
           };
         }
-        const err = new Error(`ENOENT: no such file or directory, stat '${p}'`);
+        const err: any = new Error(`ENOENT: no such file or directory, stat '${p}'`);
         err.code = 'ENOENT';
         throw err;
       },
@@ -1678,7 +1653,7 @@
         if (dirs.has(np)) return;
         const f = files.get(np);
         if (!f) {
-          const err = new Error(`ENOENT: no such file or directory, chmod '${p}'`);
+          const err: any = new Error(`ENOENT: no such file or directory, chmod '${p}'`);
           err.code = 'ENOENT';
           throw err;
         }
@@ -1689,7 +1664,7 @@
       readdirSync(p) {
         const np = norm(p);
         if (!dirs.has(np)) {
-          const err = new Error(`ENOTDIR: not a directory, scandir '${p}'`);
+          const err: any = new Error(`ENOTDIR: not a directory, scandir '${p}'`);
           err.code = 'ENOTDIR';
           throw err;
         }
@@ -1706,7 +1681,7 @@
         const np = norm(p);
         const f = files.get(np);
         if (!f) {
-          const err = new Error(`ENOENT: no such file or directory, open '${p}'`);
+          const err: any = new Error(`ENOENT: no such file or directory, open '${p}'`);
           err.code = 'ENOENT';
           throw err;
         }
@@ -1759,7 +1734,7 @@
         const str = typeof data === 'string' ? data : (data.toString ? data.toString('utf8') : String(data));
         this.writeFileSync(np, prev + str);
       },
-      mkdirSync(p, opts = {}) {
+      mkdirSync(p, opts: any = {}) {
         const np = norm(p);
         const recursive = Boolean(opts && opts.recursive);
         if (files.has(np)) throw new Error(`EEXIST: file already exists, mkdir '${p}'`);
@@ -1774,18 +1749,18 @@
         }
         addDir(np);
       },
-      rmdirSync(p, opts = {}) {
+      rmdirSync(p, opts: any = {}) {
         const np = norm(p);
         const recursive = Boolean(opts && opts.recursive);
         if (!dirs.has(np)) {
-          const err = new Error(`ENOENT: no such file or directory, rmdir '${p}'`);
+          const err: any = new Error(`ENOENT: no such file or directory, rmdir '${p}'`);
           err.code = 'ENOENT';
           throw err;
         }
         if (!recursive) {
           const children = childrenByDir.get(np);
           if (children && children.size > 0) {
-            const err = new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
+            const err: any = new Error(`ENOTEMPTY: directory not empty, rmdir '${p}'`);
             err.code = 'ENOTEMPTY';
             throw err;
           }
@@ -1799,14 +1774,14 @@
         if (!files.has(np)) throw new Error(`ENOENT: no such file or directory, unlink '${p}'`);
         deleteFile(np);
       },
-      rmSync(p, opts = {}) {
+      rmSync(p, opts: any = {}) {
         const np = norm(p);
         const recursive = Boolean(opts && opts.recursive);
         const force = Boolean(opts && opts.force);
         if (files.has(np)) { deleteFile(np); return; }
         if (dirs.has(np)) {
           if (!recursive) {
-            const err = new Error(`EISDIR: illegal operation on a directory, rm '${p}'`);
+            const err: any = new Error(`EISDIR: illegal operation on a directory, rm '${p}'`);
             err.code = 'EISDIR';
             throw err;
           }
@@ -2139,7 +2114,7 @@
     return normalizedVal !== headFiles[relPath];
   }
 
-  function applyShellStagedEntry(gitState, map, rawPath, rawVal, resolvedHeadFiles) {
+  function applyShellStagedEntry(gitState, map, rawPath, rawVal, resolvedHeadFiles?) {
     const root = (gitState && gitState.repoRoot) || '/workspace';
     const rel = normalizeGitRelPath(rawPath, root);
     if (!rel) return;
@@ -2151,7 +2126,7 @@
     }
   }
 
-  function pruneShellStagedMap(gitState, map, resolvedHeadFiles) {
+  function pruneShellStagedMap(gitState, map, resolvedHeadFiles?) {
     if (!(map instanceof Map)) return;
     const root = (gitState && gitState.repoRoot) || '/workspace';
     const headFiles =
@@ -2282,7 +2257,7 @@
     return null;
   }
 
-  function createUnifiedShellGitState(vfs, cwd, options = {}) {
+  function createUnifiedShellGitState(vfs, cwd, options: any = {}) {
     const cleanCwd = PosixPath.normalize(cwd || '/workspace');
     const hasDotGit = Boolean(
       vfs &&
@@ -2367,7 +2342,7 @@
     return 10 + depth * 0.1;
   }
 
-  async function _cloneGitHubRepository(repoInput, vfs, options = {}) {
+  async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     if (onProgress) {
       onProgress({ phase: 'connecting', message: `Connecting to repository '${repoInput}'...` });
@@ -2678,7 +2653,7 @@
 
   // Public wrapper: guarantee an `error` progress event when the clone fails
   // for any reason (invalid URL, missing vfs, fetch rejection, abort, ...).
-  async function cloneGitHubRepository(repoInput, vfs, options = {}) {
+  async function cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     try {
       return await _cloneGitHubRepository(repoInput, vfs, options);
@@ -2868,7 +2843,7 @@
   // Small promise-based delay. Used only for CDN retry backoff; falls back to an
   // immediate resolve if `setTimeout` is unavailable in the host.
   function cdnBackoff(ms) {
-    return new Promise((resolve) => {
+    return new Promise<void>((resolve) => {
       if (typeof setTimeout === 'function') setTimeout(resolve, ms);
       else resolve();
     });
@@ -3081,7 +3056,7 @@
         if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', full);
       }
       const modPkgPath = PosixPath.join(dir, 'package.json');
-      const modPkg = { name, version: info.version || '1.0.0', main: './' + (info.entry || 'index.js') };
+      const modPkg: any = { name, version: info.version || '1.0.0', main: './' + (info.entry || 'index.js') };
       if (info.pkgBin) modPkg.bin = info.pkgBin;
       if (info.pkgExports && typeof info.pkgExports === 'object') {
         const normalized = { '.': './' + (info.entry || 'index.js') };
@@ -3940,7 +3915,7 @@
         const binaryBody = rawBytes instanceof Uint8Array
           ? rawBytes
           : (typeof rawBytes === 'string' ? new TextEncoder().encode(rawBytes) : new Uint8Array(0));
-        return new Response(binaryBody, { status: 200, headers: { 'content-type': mimeType } });
+        return new Response(binaryBody as any, { status: 200, headers: { 'content-type': mimeType } });
       }
 
       let body = readText(target);
@@ -4046,7 +4021,7 @@
     });
   }
 
-  async function tryDevScriptFallback(scriptName, cmd, ctx, opts) {
+  async function tryDevScriptFallback(scriptName, cmd, ctx, opts?) {
     if (!PREVIEW_TOOL_RE.test(cmd)) return null;
     const bin = (cmd.match(PREVIEW_TOOL_RE) || [])[1];
     const force = Boolean(opts && opts.force);
@@ -5854,7 +5829,7 @@
       if (ctx && ctx.signal && ctx.signal.aborted) {
         return { code: 130, stdout: '', stderr: '' };
       }
-      await new Promise((resolve) => {
+      await new Promise<void>((resolve) => {
         let timer = null;
         const onAbort = () => {
           if (timer) clearTimeout(timer);
@@ -6072,7 +6047,7 @@
       }
 
       let repoRoot = PosixPath.normalize(gitState.repoRoot || ctx.cwd);
-      const stagedMap = ensureShellStagedMap(gitState, ctx.vfs, repoRoot);
+      const stagedMap: Map<string, any> = ensureShellStagedMap(gitState, ctx.vfs, repoRoot);
 
       const toRepoRel = (p) => {
         const abs = ctx.resolvePath(p);
@@ -7500,8 +7475,8 @@
 
       const cppCompiler =
         (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
-        (typeof globalThis !== 'undefined' && globalThis.__codelabCppCompiler) ||
-        (typeof window !== 'undefined' && window.__codelabCppCompiler);
+        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabCppCompiler) ||
+        (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
 
       if (typeof cppCompiler !== 'function') {
         return {
@@ -7593,8 +7568,8 @@
 
       const pyCompiler =
         (ctx.shell && ctx.shell.options && ctx.shell.options.pythonCompiler) ||
-        (typeof globalThis !== 'undefined' && globalThis.__codelabPythonCompiler) ||
-        (typeof window !== 'undefined' && window.__codelabPythonCompiler);
+        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonCompiler) ||
+        (typeof window !== 'undefined' && (window as any).__codelabPythonCompiler);
 
       const onRequestStdin =
         (typeof ctx.onRequestStdin === 'function' ? ctx.onRequestStdin : null) ||
@@ -7731,8 +7706,8 @@
         const pkgs = args.slice(1).filter((p) => !p.startsWith('-'));
         const toolchain =
           (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
-          (typeof globalThis !== 'undefined' && globalThis.__codelabPythonToolchain) ||
-          (typeof window !== 'undefined' && window.__codelabPythonToolchain);
+          (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+          (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
         if (toolchain && typeof toolchain.installPackages === 'function') {
           const res = await toolchain.installPackages(pkgs);
           if (res.ok) {
@@ -8706,8 +8681,7 @@
       const rm = getRuntimeModule();
       const createDb =
         (rm && typeof rm.createSqliteDatabase === 'function' ? rm.createSqliteDatabase : null) ||
-        (typeof _hostRuntime !== 'undefined' && _hostRuntime && _hostRuntime.createSqliteDatabase) ||
-        (typeof globalThis !== 'undefined' && globalThis._codeLabCreateSqliteDatabase);
+        (typeof globalThis !== 'undefined' && (globalThis as any)._codeLabCreateSqliteDatabase);
 
       if (typeof createDb !== 'function') {
         return { code: 1, stdout: '', stderr: 'sqlite3: SQLite engine not initialized in runtime\n' };
@@ -9379,7 +9353,7 @@
     if (cmd === 'ZRANGE' || cmd === 'ZREVRANGE') {
       const [key, sRaw, eRaw, flag] = rest;
       const z = state.zsets[key] || {};
-      const entries = Object.entries(z).sort((a, b) =>
+      const entries = (Object.entries(z) as [string, number][]).sort((a, b) =>
         cmd === 'ZREVRANGE'
           ? (b[1] - a[1] || b[0].localeCompare(a[0]))
           : (a[1] - b[1] || a[0].localeCompare(b[0]))
@@ -9442,7 +9416,8 @@
   // 8. POSIX SHELL EXECUTION ENGINE
   // =========================================================================
   class PosixShell {
-    constructor(options = {}) {
+    [key: string]: any;
+    constructor(options: any = {}) {
       this.options = options;
       this.portTable = options.portTable || (typeof createVirtualPortTable === 'function' ? createVirtualPortTable() : null);
       this.vfs = options.vfs || createFallbackVfs();
@@ -9669,7 +9644,7 @@
     }
 
     // Main execute entrypoint
-    async execute(commandLine, execOptions = {}) {
+    async execute(commandLine, execOptions: any = {}) {
       const trimmed = (commandLine || '').trim();
       if (!trimmed || trimmed.startsWith('#')) {
         return { code: 0, exitCode: 0, stdout: '', stderr: '', ok: true };
@@ -9704,7 +9679,7 @@
           const pid = this.nextPid++;
           const jobId = this.nextJobId++;
           const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const job = {
+          const job: any = {
             id: jobId,
             pid,
             command: trimmed,
@@ -9764,7 +9739,7 @@
       return { code: lastCode, exitCode: lastCode, stdout: combinedStdout, stderr: combinedStderr, ok: lastCode === 0 };
     }
 
-    async executeCommand(commandLine, execOptions = {}) {
+    async executeCommand(commandLine, execOptions: any = {}) {
       return this.execute(commandLine, execOptions);
     }
 
@@ -10076,7 +10051,7 @@
             const pid = this.nextPid++;
             const jobId = this.nextJobId++;
             const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const job = {
+            const job: any = {
               id: jobId,
               pid,
               command: 'background',
@@ -10410,7 +10385,7 @@
       const commands = pipelineNode.commands || [];
       let currentStdin = context.stdin || '';
       let combinedStderr = '';
-      let lastResult = { code: 0, stdout: '', stderr: '' };
+      let lastResult: any = { code: 0, stdout: '', stderr: '' };
       const isolateSubshells = commands.length > 1;
       const parentCwd = this.cwd;
 
@@ -10803,12 +10778,11 @@
     }
   }
 
-  function createPosixShell(options = {}) {
+  function createPosixShell(options: any = {}) {
     return new PosixShell(options);
   }
 
-  // Return public API
-  return {
+  const CodeLabShell = {
     createPosixShell,
     parseShellCommand,
     tokenizeShell,
@@ -10820,22 +10794,19 @@
     parseGitHubRepoUrl,
     cloneGitHubRepository
   };
-});
 
-// ── TypeScript module surface (stripped from browser bundles) ──────────────
-const _hostShell: any = (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabShell : undefined)
-  || (typeof module !== 'undefined' && module.exports ? module.exports : {});
+  export {
+    createPosixShell,
+    parseShellCommand,
+    tokenizeShell,
+    PosixShell,
+    COREUTILS,
+    PosixPath,
+    expandGlob,
+    createVirtualPortTable,
+    parseGitHubRepoUrl,
+    cloneGitHubRepository,
+    CodeLabShell
+  };
 
-export const createPosixShell: (options?: any) => any = _hostShell.createPosixShell;
-export const parseShellCommand: (cmd: string) => any = _hostShell.parseShellCommand;
-export const tokenizeShell: (input: string) => any[] = _hostShell.tokenizeShell;
-export const PosixShell: any = _hostShell.PosixShell;
-export const COREUTILS: Record<string, any> = _hostShell.COREUTILS;
-export const PosixPath: any = _hostShell.PosixPath;
-export const expandGlob: (pattern: string, cwd: string, vfs: any) => string[] = _hostShell.expandGlob;
-export const createVirtualPortTable: () => any = _hostShell.createVirtualPortTable;
-export const parseGitHubRepoUrl: (input: string) => any = _hostShell.parseGitHubRepoUrl;
-export const cloneGitHubRepository: (repoInput: string, vfs: any, options?: any) => Promise<any> = _hostShell.cloneGitHubRepository;
-export const CodeLabShell: any = _hostShell;
-
-export default _hostShell;
+  export default CodeLabShell;
