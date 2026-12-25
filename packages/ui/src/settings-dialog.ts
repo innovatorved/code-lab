@@ -1,6 +1,7 @@
 import { DisposableStore, type IDisposable } from '@code-lab/core';
 import type { IConfigurationService, SettingCategory, SettingDescriptor } from '@code-lab/settings';
 import { escapeHtml } from './html';
+import type { IThemeService } from './themes';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -15,10 +16,11 @@ export type SettingsOpenOptions = SettingsInlineMountOptions;
 
 export interface SettingsDialogOptions {
   readonly configuration: IConfigurationService;
+  readonly themes?: IThemeService;
   readonly scope?: SettingsScope;
   readonly onOpenSettingsJson?: () => void;
   readonly onOpenJson?: () => void;
-  readonly onExportSettings?: (json: string) => void;
+  readonly onExportSettings?: (json: string) => void | Promise<void>;
   readonly onWorkspaceSettingsMutated?: (nextWorkspaceSettings: Record<string, unknown>) => void;
 }
 
@@ -268,6 +270,19 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   padding: 16px 4px;
   color: var(--cl-fg-muted, #a1a1aa);
   font-size: var(--cl-ui-text-sm);
+}
+
+.cl-settings-group-heading {
+  font-size: var(--cl-ui-text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--cl-fg-muted, #a1a1aa);
+  padding: 8px 2px 2px 2px;
+}
+
+.cl-settings-group-heading:first-child {
+  padding-top: 0;
 }
 
 .cl-setting-item {
@@ -775,6 +790,18 @@ export class SettingsDialogController implements IDisposable {
         }
       })
     );
+
+    if (this.options.themes?.onDidChangeThemes) {
+      store.add(
+        this.options.themes.onDidChangeThemes(() => {
+          if (mode === 'dialog' && this.isOpen && this.dialogEl) {
+            this.renderItems(this.dialogEl);
+          } else if (mode === 'inline' && this.isInlineMounted && this.inlineRootEl) {
+            this.renderItems(this.inlineRootEl);
+          }
+        })
+      );
+    }
   }
 
   private mountDialog(hostRoot: HTMLElement): void {
@@ -940,12 +967,26 @@ export class SettingsDialogController implements IDisposable {
 
   private renderControl(desc: SettingDescriptor, currentVal: unknown): string {
     const keyAttr = escapeHtml(desc.key);
+    if (desc.key === 'workbench.colorTheme' && this.options.themes) {
+      const registeredThemes = this.options.themes.getThemes();
+      if (registeredThemes.length > 0) {
+        const opts = registeredThemes
+          .map((theme) => {
+            const sel = String(currentVal) === theme.id ? ' selected' : '';
+            const label = desc.enumLabels?.[theme.id] || theme.label || theme.id;
+            return `<option value="${escapeHtml(theme.id)}"${sel}>${escapeHtml(label)}</option>`;
+          })
+          .join('');
+        return `<select class="cl-ui-control" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}">${opts}</select>`;
+      }
+    }
     if (desc.schema.enum && desc.schema.enum.length > 0) {
       const opts = desc.schema.enum
         .map((opt) => {
           const str = String(opt);
+          const label = desc.enumLabels?.[str] ?? str;
           const sel = String(currentVal) === str ? ' selected' : '';
-          return `<option value="${escapeHtml(str)}"${sel}>${escapeHtml(str)}</option>`;
+          return `<option value="${escapeHtml(str)}"${sel}>${escapeHtml(label)}</option>`;
         })
         .join('');
       return `<select class="cl-ui-control" data-setting-key="${keyAttr}" aria-label="${escapeHtml(desc.title)}">${opts}</select>`;
@@ -981,6 +1022,9 @@ export class SettingsDialogController implements IDisposable {
       return;
     }
 
+    const showCategoryGroups = this.activeCategory === 'All';
+    let lastCategory: string | null = null;
+
     listEl.innerHTML = descriptors
       .map((desc) => {
         const insp = this.config.inspect(desc.key);
@@ -1002,13 +1046,18 @@ export class SettingsDialogController implements IDisposable {
 
         const modClass = canReset ? ' cl-setting-item--modified' : '';
 
+        let groupHeadingHtml = '';
+        if (showCategoryGroups && desc.category !== lastCategory) {
+          lastCategory = desc.category;
+          groupHeadingHtml = `<div class="cl-settings-group-heading" data-role="settings-group-heading">${escapeHtml(desc.category)}</div>`;
+        }
+
         return (
+          groupHeadingHtml +
           `<div class="cl-setting-item${modClass}" data-setting-row="${escapeHtml(desc.key)}">` +
           `<div class="cl-setting-item__top">` +
           `<div class="cl-setting-item__heading">` +
-          `<span class="cl-setting-item__cat">${escapeHtml(desc.category)}:</span>` +
-          `<strong class="cl-setting-item__title">${escapeHtml(desc.title)}</strong>` +
-          `<code class="cl-setting-item__key">${escapeHtml(desc.key)}</code>` +
+          `<strong class="cl-setting-item__title" title="Setting key: ${escapeHtml(desc.key)}">${escapeHtml(desc.title)}</strong>` +
           (badgeLabel
             ? `<span class="cl-setting-badge" data-role="setting-badge">${escapeHtml(badgeLabel)}</span>`
             : '') +

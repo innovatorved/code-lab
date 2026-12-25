@@ -2482,6 +2482,12 @@ int main() {
       if (this.themeOption === 'light' || this.themeOption === 'dark' || this.themeOption === 'high-contrast') {
         return this.themeOption;
       }
+      if (this.themeOption && this.themeOption !== 'auto' && this.themes && typeof this.themes.getThemes === 'function') {
+        const custom = this.themes.getThemes().find((t) => t.id === this.themeOption);
+        if (custom) {
+          return custom.kind === 'light' ? 'light' : custom.kind === 'high-contrast' ? 'high-contrast' : 'dark';
+        }
+      }
       if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function') {
         const docTheme = document.documentElement.getAttribute('data-theme');
         if (docTheme === 'light' || docTheme === 'high-contrast') return docTheme;
@@ -2545,8 +2551,13 @@ int main() {
           ? this.configuration.inspect('workbench.colorTheme')
           : null;
         if (themeInsp && themeInsp.effectiveSource !== 'default' && themeInsp.effectiveValue) {
-          const ct = themeInsp.effectiveValue;
-          if (ct === 'dark' || ct === 'light' || ct === 'high-contrast') {
+          const ct = String(themeInsp.effectiveValue);
+          const isRegistered =
+            ct === 'dark' ||
+            ct === 'light' ||
+            ct === 'high-contrast' ||
+            Boolean(this.themes && typeof this.themes.getThemes === 'function' && this.themes.getThemes().some((t) => t.id === ct));
+          if (isRegistered) {
             this.themeOption = ct;
           }
         }
@@ -2623,9 +2634,15 @@ int main() {
     }
 
     setTheme(nextTheme) {
+      const registeredTheme =
+        nextTheme && nextTheme !== 'auto' && this.themes && typeof this.themes.getThemes === 'function'
+          ? this.themes.getThemes().find((t) => t.id === nextTheme)
+          : null;
       const normalized = (nextTheme === 'light' || nextTheme === 'dark' || nextTheme === 'high-contrast' || nextTheme === 'auto')
         ? nextTheme
-        : 'dark';
+        : registeredTheme
+          ? registeredTheme.id
+          : 'dark';
       this.themeOption = normalized;
       this.theme = normalized;
       if (normalized === 'auto') {
@@ -2635,7 +2652,10 @@ int main() {
       if (this.themes && typeof this.themes.setTheme === 'function' && !this._applyingThemeFromService) {
         try {
           this._applyingThemeFromService = true;
-          this.themes.setTheme(resolved === 'light' ? 'light' : resolved === 'high-contrast' ? 'high-contrast' : 'dark');
+          const themeServiceId = registeredTheme
+            ? registeredTheme.id
+            : (resolved === 'light' ? 'light' : resolved === 'high-contrast' ? 'high-contrast' : 'dark');
+          this.themes.setTheme(themeServiceId);
         } catch (err) {
           this.logger.debug('themes.setTheme failed.', err);
         } finally {
@@ -2649,8 +2669,8 @@ int main() {
         if (normalized === 'auto') {
           if (typeof this.container.removeAttribute === 'function') this.container.removeAttribute('data-theme');
         } else {
-          this.container.setAttribute('data-theme', normalized);
-          this.container.classList.add(`codelab-workbench--${normalized}`);
+          this.container.setAttribute('data-theme', resolved);
+          this.container.classList.add(`codelab-workbench--${resolved}`);
         }
         if (shellEl) {
           shellEl.setAttribute('data-cl-theme', resolved);
@@ -2668,7 +2688,7 @@ int main() {
           if (normalized === 'auto') {
             if (typeof shellEl.removeAttribute === 'function') shellEl.removeAttribute('data-theme');
           } else {
-            shellEl.setAttribute('data-theme', normalized);
+            shellEl.setAttribute('data-theme', resolved);
           }
           if (this.themes && typeof this.themes.applyToElement === 'function' && shellEl.style && typeof shellEl.style.setProperty === 'function') {
             try {
@@ -2727,7 +2747,7 @@ int main() {
         this.configuration &&
         typeof this.configuration.setUserSetting === 'function'
       ) {
-        const curCfg = this.configuration.get('workbench.colorTheme', 'light');
+        const curCfg = this.configuration.get('workbench.colorTheme', 'dark');
         if (curCfg !== normalized) {
           this._applyingConfigTheme = true;
           try {
@@ -17454,12 +17474,19 @@ int main() {
       };
 
       if (affects('workbench.colorTheme') && changeEvent && !this._applyingConfigTheme) {
-        const rawTheme = String(this.configuration.get('workbench.colorTheme', 'light'));
-        const mapped = (rawTheme === 'light' || rawTheme === 'codelab-light')
-          ? 'light'
-          : (rawTheme === 'high-contrast' || rawTheme === 'hc-dark' || rawTheme === 'codelab-hc-dark')
-            ? 'high-contrast'
-            : (rawTheme === 'auto' ? 'auto' : 'dark');
+        const rawTheme = String(this.configuration.get('workbench.colorTheme', 'dark'));
+        const isRegisteredCustom = Boolean(
+          this.themes &&
+          typeof this.themes.getThemes === 'function' &&
+          this.themes.getThemes().some((t) => t.id === rawTheme)
+        );
+        const mapped = isRegisteredCustom
+          ? rawTheme
+          : (rawTheme === 'light' || rawTheme === 'codelab-light')
+            ? 'light'
+            : (rawTheme === 'high-contrast' || rawTheme === 'hc-dark' || rawTheme === 'codelab-hc-dark')
+              ? 'high-contrast'
+              : (rawTheme === 'auto' ? 'auto' : 'dark');
         this._applyingConfigTheme = true;
         try {
           this.setTheme(mapped);
@@ -17698,15 +17725,23 @@ int main() {
       if (!this._settingsDialog) {
         this._settingsDialog = new mod.SettingsDialogController({
           configuration: this.configuration,
+          themes: this.themes || undefined,
           onOpenSettingsJson: () => this.openWorkspaceSettingsJson(),
           onWorkspaceSettingsMutated: (wsRecord) => this._persistWorkspaceSettingsFromUi(wsRecord),
-          onExportSettings: (jsonStr) => {
-            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-              navigator.clipboard.writeText(jsonStr).catch((err) => {
-                void err;
-              });
+          onExportSettings: async (jsonStr) => {
+            if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+              this._showToast('Could not copy settings to clipboard. Open settings.json to copy them manually.', 'error');
+              return;
             }
-            this._showToast('Settings profile copied to clipboard', 'success');
+            try {
+              await navigator.clipboard.writeText(jsonStr);
+              this._showToast('Settings profile copied to clipboard', 'success');
+            } catch (err) {
+              if (this.logger && typeof this.logger.debug === 'function') {
+                this.logger.debug('Clipboard write failed during settings export.', err);
+              }
+              this._showToast('Could not copy settings to clipboard. Open settings.json to copy them manually.', 'error');
+            }
           }
         });
       }
@@ -17736,6 +17771,17 @@ int main() {
       this.settingsTabOpen = true;
       this.activeTab = '__settings__';
       this._syncActiveFileToView();
+      const settingsTabEl = this.container
+        ? this.container.querySelector('.codelab-tab[data-cl-tab="__settings__"]')
+        : null;
+      if (settingsTabEl && typeof settingsTabEl.scrollIntoView === 'function') {
+        try {
+          settingsTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } catch (_err) {
+          void _err;
+          settingsTabEl.scrollIntoView();
+        }
+      }
       const settingsHost = this.container ? this.container.querySelector('#cl-settings-host') : null;
       if (settingsHost) {
         const searchInput = settingsHost.querySelector('[data-role="settings-search"]');

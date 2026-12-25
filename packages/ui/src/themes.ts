@@ -301,6 +301,7 @@ export function parseCustomTheme(rawJsonc: string): ThemeDefinition {
 export interface IThemeService extends IDisposable {
   readonly activeTheme: ThemeDefinition;
   readonly onDidChangeTheme: Event<ThemeDefinition>;
+  readonly onDidChangeThemes: Event<readonly ThemeDefinition[]>;
   registerTheme(theme: ThemeDefinition): IDisposable;
   getThemes(): ThemeDefinition[];
   setTheme(themeId: string): ThemeDefinition;
@@ -313,6 +314,7 @@ export class ThemeService implements IThemeService {
   private readonly themes = new Map<string, ThemeDefinition>();
   private current: ThemeDefinition = DARK_THEME;
   private readonly changeEmitter = new Emitter<ThemeDefinition>({ name: 'theme.change' });
+  private readonly themesEmitter = new Emitter<readonly ThemeDefinition[]>({ name: 'theme.list' });
 
   public constructor() {
     this.themes.set(DARK_THEME.id, DARK_THEME);
@@ -328,11 +330,17 @@ export class ThemeService implements IThemeService {
     return this.changeEmitter.event;
   }
 
+  public get onDidChangeThemes(): Event<readonly ThemeDefinition[]> {
+    return this.themesEmitter.event;
+  }
+
   public registerTheme(theme: ThemeDefinition): IDisposable {
     this.themes.set(theme.id, theme);
+    this.themesEmitter.fire(this.getThemes());
     return toDisposable(() => {
       if (theme.id !== 'dark' && theme.id !== 'light' && theme.id !== 'high-contrast') {
         this.themes.delete(theme.id);
+        this.themesEmitter.fire(this.getThemes());
         if (this.current.id === theme.id) {
           this.setTheme('dark');
         }
@@ -392,5 +400,6 @@ export class ThemeService implements IThemeService {
 
   public dispose(): void {
     this.changeEmitter.dispose();
+    this.themesEmitter.dispose();
   }
 }

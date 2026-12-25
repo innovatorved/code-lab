@@ -16,13 +16,14 @@ export interface SettingDescriptor<T = unknown> {
   readonly description: string;
   readonly defaultValue: T;
   readonly schema: JsonSchema;
+  readonly enumLabels?: Readonly<Record<string, string>>;
 }
 
 export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
   {
     key: 'editor.fontSize',
     category: 'Editor',
-    title: 'Editor Font Size',
+    title: 'Font Size',
     description: 'Controls the font size in pixels in the code editor.',
     defaultValue: 13,
     schema: { type: 'integer', minimum: 10, maximum: 32, default: 13 }
@@ -41,12 +42,17 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     title: 'Word Wrap',
     description: 'Controls how lines should wrap in the editor.',
     defaultValue: 'off',
-    schema: { type: 'string', enum: ['off', 'on', 'wordWrapColumn'], default: 'off' }
+    schema: { type: 'string', enum: ['off', 'on', 'wordWrapColumn'], default: 'off' },
+    enumLabels: {
+      off: 'Off',
+      on: 'On',
+      wordWrapColumn: 'Wrap at Column'
+    }
   },
   {
     key: 'editor.minimap.enabled',
     category: 'Editor',
-    title: 'Minimap Enabled',
+    title: 'Minimap',
     description: 'Controls whether the editor minimap is shown.',
     defaultValue: false,
     schema: { type: 'boolean', default: false }
@@ -55,9 +61,14 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'editor.lineNumbers',
     category: 'Editor',
     title: 'Line Numbers',
-    description: 'Controls the display of line numbers in the editor gutter.',
+    description: 'Controls how line numbers are displayed in the editor.',
     defaultValue: 'on',
-    schema: { type: 'string', enum: ['on', 'off', 'relative'], default: 'on' }
+    schema: { type: 'string', enum: ['on', 'off', 'relative'], default: 'on' },
+    enumLabels: {
+      on: 'On',
+      off: 'Off',
+      relative: 'Relative'
+    }
   },
   {
     key: 'editor.formatOnSave',
@@ -71,15 +82,20 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'workbench.colorTheme',
     category: 'Workbench',
     title: 'Color Theme',
-    description: 'Specifies the color theme used in the workbench (`dark`, `light`, or `high-contrast`).',
-    defaultValue: 'light',
-    schema: { type: 'string', enum: ['dark', 'light', 'high-contrast'], default: 'light' }
+    description: 'Choose the color theme for the workspace, including installed plugin themes.',
+    defaultValue: 'dark',
+    schema: { type: 'string', enum: ['dark', 'light', 'high-contrast'], default: 'dark' },
+    enumLabels: {
+      dark: 'Dark',
+      light: 'Light',
+      'high-contrast': 'High Contrast'
+    }
   },
   {
     key: 'workbench.sideBar.visible',
     category: 'Workbench',
     title: 'Sidebar Visible',
-    description: 'Controls the visibility of the file explorer / activity sidebar.',
+    description: 'Controls whether the file explorer sidebar is shown.',
     defaultValue: true,
     schema: { type: 'boolean', default: true }
   },
@@ -87,15 +103,19 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'workbench.sidebar.defaultLocation',
     category: 'Workbench',
     title: 'Sidebar Location',
-    description: 'Controls whether the primary sidebar is docked on the left or right.',
+    description: 'Controls whether the sidebar appears on the left or right.',
     defaultValue: 'left',
-    schema: { type: 'string', enum: ['left', 'right'], default: 'left' }
+    schema: { type: 'string', enum: ['left', 'right'], default: 'left' },
+    enumLabels: {
+      left: 'Left',
+      right: 'Right'
+    }
   },
   {
     key: 'workbench.statusBar.visible',
     category: 'Workbench',
     title: 'Status Bar Visible',
-    description: 'Controls the visibility of the status bar at the bottom of the workbench.',
+    description: 'Controls whether the status bar is shown at the bottom of the workspace.',
     defaultValue: true,
     schema: { type: 'boolean', default: true }
   },
@@ -103,7 +123,7 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     key: 'workbench.panel.defaultTab',
     category: 'Workbench',
     title: 'Default Bottom Panel Tab',
-    description: 'Default active tab in the bottom panel.',
+    description: 'Choose which tab opens by default in the bottom panel.',
     defaultValue: 'terminal',
     schema: {
       type: 'string',
@@ -121,71 +141,93 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
         'sql-results'
       ],
       default: 'terminal'
+    },
+    enumLabels: {
+      terminal: 'Terminal',
+      output: 'Output',
+      problems: 'Problems',
+      tests: 'Tests',
+      stdin: 'Standard Input',
+      ports: 'Ports',
+      preview: 'Preview',
+      network: 'Network',
+      inspector: 'Inspector',
+      observability: 'Observability',
+      'sql-results': 'SQL Results'
     }
   },
   {
     key: 'files.autoSave',
     category: 'Files',
     title: 'Auto Save',
-    description: 'Controls automatic persistence of dirty files.',
+    description: 'Controls when unsaved files are saved automatically.',
     defaultValue: 'afterDelay',
-    schema: { type: 'string', enum: ['afterDelay', 'onFocusChange', 'off'], default: 'afterDelay' }
+    schema: { type: 'string', enum: ['afterDelay', 'onFocusChange', 'off'], default: 'afterDelay' },
+    enumLabels: {
+      afterDelay: 'After Delay',
+      onFocusChange: 'On Focus Change',
+      off: 'Off'
+    }
   },
   {
     key: 'files.autoSaveDelay',
     category: 'Files',
     title: 'Auto Save Delay (ms)',
-    description: 'Controls the delay in milliseconds after which a dirty file is saved automatically.',
+    description: 'Delay in milliseconds before an unsaved file is saved automatically.',
     defaultValue: 300,
     schema: { type: 'integer', minimum: 50, maximum: 30000, default: 300 }
   },
   {
     key: 'files.exclude',
     category: 'Files',
-    title: 'Excluded File Globs',
-    description: 'Configure glob patterns for excluding files and folders from the explorer and search.',
+    title: 'Excluded Files and Folders',
+    description: 'Patterns for files and folders to hide from the Explorer and Search.',
     defaultValue: ['**/node_modules/**', '**/.git/**'],
     schema: { type: 'array', items: { type: 'string' }, default: ['**/node_modules/**', '**/.git/**'] }
   },
   {
     key: 'terminal.fontSize',
     category: 'Terminal',
-    title: 'Terminal Font Size',
-    description: 'Controls the font size in pixels of the integrated PTY terminal.',
+    title: 'Font Size',
+    description: 'Controls the font size in pixels in the integrated terminal.',
     defaultValue: 13,
     schema: { type: 'integer', minimum: 10, maximum: 28, default: 13 }
   },
   {
     key: 'terminal.scrollback',
     category: 'Terminal',
-    title: 'Terminal Scrollback',
-    description: 'Controls the maximum amount of lines the terminal keeps in its buffer.',
+    title: 'Scrollback Lines',
+    description: 'Maximum number of lines the terminal keeps in its history.',
     defaultValue: 1000,
     schema: { type: 'integer', minimum: 100, maximum: 50000, default: 1000 }
   },
   {
     key: 'preview.autoReload',
     category: 'Preview',
-    title: 'Preview Auto Reload',
-    description: 'Automatically refresh the web preview iframe when workspace files change.',
+    title: 'Auto Reload',
+    description: 'Automatically refresh the web preview when workspace files change.',
     defaultValue: true,
     schema: { type: 'boolean', default: true }
   },
   {
     key: 'runtime.timeoutMs',
     category: 'Runtime',
-    title: 'Execution Watchdog Timeout (ms)',
-    description: 'Maximum execution time in milliseconds before terminating runaway sandbox workers.',
+    title: 'Execution Timeout (ms)',
+    description: 'Maximum time in milliseconds a program can run before it is stopped automatically.',
     defaultValue: 8000,
     schema: { type: 'integer', minimum: 500, maximum: 120000, default: 8000 }
   },
   {
     key: 'sql.defaultDialect',
     category: 'SQL',
-    title: 'Default SQL Dialect',
-    description: 'Default SQL dialect used for highlighting, formatting, and completions.',
+    title: 'Default Dialect',
+    description: 'Default SQL dialect used for syntax highlighting, formatting, and completions.',
     defaultValue: 'postgres',
-    schema: { type: 'string', enum: ['postgres', 'sqlite'], default: 'postgres' }
+    schema: { type: 'string', enum: ['postgres', 'sqlite'], default: 'postgres' },
+    enumLabels: {
+      postgres: 'PostgreSQL',
+      sqlite: 'SQLite'
+    }
   }
 ];
 
