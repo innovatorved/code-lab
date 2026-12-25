@@ -33,6 +33,8 @@ function loadWorker({ clients, onDispatch } = {}) {
   let captured = null;
 
   const client = {
+    id: 'workbench-1',
+    url: 'https://example.com/',
     postMessage(msg, ports) {
       captured = { msg, ports };
       if (typeof onDispatch === 'function') onDispatch(msg, ports && ports[0]);
@@ -223,25 +225,46 @@ async function run() {
     assert.match(body, /default-src 'none'/);
   });
 
-  await test('SW14 the workbench-configured policy replaces the strict default', async () => {
+  await test('SW14 the workbench-configured policy replaces the strict default after handshake', async () => {
     const { listeners } = loadWorker({ onDispatch: defaultReply });
     const configured = "default-src https://example.com https://cdn.jsdelivr.net data: blob:; object-src 'none'";
+    const updated = "default-src https://example.com https://esm.sh data: blob:; object-src 'none'";
 
-    let acked = false;
-    listeners.message({
-      data: { type: 'codelab:config', csp: configured },
-      source: { postMessage: () => { acked = true; } }
+    const channel = new MessageChannel();
+    const ackMessages = [];
+    const ackPromise = new Promise((resolve) => {
+      channel.port1.onmessage = (ev) => {
+        ackMessages.push(ev.data);
+        if (ackMessages.length === 2) resolve();
+      };
     });
-    assert.equal(acked, true, 'config must be acknowledged');
+
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', csp: configured },
+      source: { id: 'workbench-1', url: 'https://example.com/workspace' },
+      ports: [channel.port2]
+    });
 
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
     assert.equal(res.headers.get('content-security-policy'), configured);
     const body = await res.text();
     assert.match(body, /cdn\.jsdelivr\.net/);
+
+    // Subsequent config update over the bound workbench port is also accepted and acknowledged.
+    channel.port1.postMessage({ type: 'codelab:config', csp: updated });
+    await ackPromise;
+    assert.equal(ackMessages[0].type, 'codelab:config-ready', 'handshake config must be acknowledged');
+    assert.equal(ackMessages[1].type, 'codelab:config-ready', 'port config update must be acknowledged');
+    channel.port1.close();
+
+    const res2 = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    assert.equal(res2.headers.get('content-security-policy'), updated);
   });
 
   await test('SW15 malformed or oversized worker config is ignored', async () => {
     const { listeners } = loadWorker({ onDispatch: defaultReply });
+    const wbSource = { id: 'workbench-1', url: 'https://example.com/workspace' };
+    listeners.message({ data: { type: 'codelab:workbench-handshake' }, source: wbSource });
     const before = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
 
     for (const data of [
@@ -251,7 +274,7 @@ async function run() {
       { type: 'codelab:config', csp: '' },
       { type: 'codelab:config', csp: 'a'.repeat(9000) }
     ]) {
-      listeners.message({ data, source: null });
+      listeners.message({ data, source: wbSource });
     }
 
     const after = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
@@ -260,6 +283,64 @@ async function run() {
       before.headers.get('content-security-policy'),
       'invalid config must not change the policy'
     );
+  });
+
+  await test('SW16 unauthenticated, null, url-less, cross-origin, and rewritten-URL sources fail closed', async () => {
+    const { listeners } = loadWorker({ onDispatch: defaultReply });
+    const strictPolicy = "default-src https://example.com; object-src 'none'; frame-ancestors 'self'";
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', csp: strictPolicy },
+      source: { id: 'workbench-1', url: 'https://example.com/workspace' }
+    });
+
+    let unexpectedAck = false;
+    const poison = "default-src * 'unsafe-inline' https://evil.example.net; object-src 'none'";
+    for (const source of [
+      null,
+      { id: 'no-url', postMessage: () => { unexpectedAck = true; } },
+      { id: 'cross-origin', url: 'https://evil.example.net/workspace', postMessage: () => { unexpectedAck = true; } },
+      { id: 'preview-tab-1', url: 'https://example.com/not-preview', postMessage: () => { unexpectedAck = true; } }
+    ]) {
+      listeners.message({ data: { type: 'codelab:config', csp: poison }, source });
+    }
+
+    assert.equal(unexpectedAck, false, 'rejected config messages must not receive codelab:config-ready');
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    assert.equal(res.headers.get('content-security-policy'), strictPolicy);
+  });
+
+  await test('SW17 proxyVirtualRequest prefers verified workbench clients and rejects url-less clients', async () => {
+    // 1. A client without `url` must never match as a workbench.
+    const { listeners: noUrlListeners } = loadWorker({
+      clients: [{ id: 'missing-url', postMessage: () => { throw new Error('url-less client must not receive dispatch'); } }]
+    });
+    const missingUrlRes = await fireFetch(noUrlListeners, new Request('https://example.com/__preview/3000/'));
+    assert.equal(missingUrlRes.status, 503);
+
+    // 2. When a verified workbench exists, an unverified client with a rewritten URL earlier in matchAll is skipped.
+    const dispatchedTo = [];
+    const fakePreviewTab = {
+      id: 'preview-tab-1',
+      url: 'https://example.com/not-preview',
+      postMessage: () => { dispatchedTo.push('preview-tab-1'); }
+    };
+    const realWorkbench = {
+      id: 'workbench-1',
+      url: 'https://example.com/workspace',
+      postMessage: (msg, ports) => {
+        dispatchedTo.push('workbench-1');
+        defaultReply(msg, ports && ports[0]);
+      }
+    };
+    const { listeners } = loadWorker({ clients: [fakePreviewTab, realWorkbench] });
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake' },
+      source: { id: 'workbench-1', url: 'https://example.com/workspace' }
+    });
+
+    const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+    assert.equal(res.status, 200);
+    assert.deepEqual(dispatchedTo, ['workbench-1']);
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

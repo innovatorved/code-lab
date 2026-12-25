@@ -1351,9 +1351,12 @@ int main() {
       this.previewHistory = [];
       this.previewHistoryIdx = -1;
       this._previewSwReady = false;
+      this._previewSwConfigReady = false;
       this._previewSwRegistration = null;
       this._previewViolationHandler = null;
       this._swMessageHandler = null;
+      this._swControllerChangeHandler = null;
+      this._swPorts = new Set();
       this._beforeUnloadHandler = null;
       this._portToasts = new Map();
       this.isFullscreen = false;
@@ -9453,8 +9456,13 @@ int main() {
       try {
         const onMessage = (event) => this._handleServiceWorkerMessage(event);
         this._swMessageHandler = onMessage;
+        const onControllerChange = () => {
+          this._pushPreviewCsp(this._previewSwRegistration);
+        };
+        this._swControllerChangeHandler = onControllerChange;
         if (typeof navigator.serviceWorker.addEventListener === 'function') {
           navigator.serviceWorker.addEventListener('message', onMessage);
+          navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
         } else {
           navigator.serviceWorker.onmessage = onMessage;
         }
@@ -9493,15 +9501,33 @@ int main() {
 
     /**
      * The service worker cannot read workbench options, so the resolved policy
-     * is pushed to it. Without this, `previewCsp: 'strict'` would only change
-     * the srcdoc fallback and silently not the served previews.
+     * is pushed to it over an authenticated workbench handshake. Without this,
+     * `previewCsp: 'strict'` would only change the srcdoc fallback and silently
+     * not the served previews.
      */
     _pushPreviewCsp(registration) {
       const policy = this._previewPolicy();
+      const sentWorkers = new Set();
       const send = (worker) => {
-        if (!worker || typeof worker.postMessage !== 'function') return;
+        if (!worker || typeof worker.postMessage !== 'function' || sentWorkers.has(worker)) return;
+        sentWorkers.add(worker);
         try {
-          worker.postMessage({ type: 'codelab:config', csp: policy });
+          if (typeof MessageChannel === 'function') {
+            const channel = new MessageChannel();
+            if (this._swPorts) this._swPorts.add(channel.port1);
+            channel.port1.onmessage = (event) => {
+              const msg = event && event.data;
+              if (msg && msg.type === 'codelab:config-ready') {
+                this._previewSwConfigReady = true;
+              }
+            };
+            worker.postMessage(
+              { type: 'codelab:workbench-handshake', csp: policy },
+              [channel.port2]
+            );
+          } else {
+            worker.postMessage({ type: 'codelab:workbench-handshake', csp: policy });
+          }
         } catch (err) {
           this.logger.warn('Could not deliver the preview CSP to the service worker.', err);
         }
@@ -9514,6 +9540,9 @@ int main() {
       }
 
       const sw = (typeof navigator !== 'undefined' && navigator.serviceWorker) ? navigator.serviceWorker : null;
+      if (sw && sw.controller) {
+        send(sw.controller);
+      }
       if (sw && sw.ready && typeof sw.ready.then === 'function') {
         sw.ready
           .then((readyReg) => { if (readyReg) send(readyReg.active); })
@@ -21910,6 +21939,20 @@ int main() {
         navigator.serviceWorker.removeEventListener('message', this._swMessageHandler);
       }
       this._swMessageHandler = null;
+      if (this._swControllerChangeHandler && typeof navigator !== 'undefined' && navigator.serviceWorker &&
+          typeof navigator.serviceWorker.removeEventListener === 'function') {
+        navigator.serviceWorker.removeEventListener('controllerchange', this._swControllerChangeHandler);
+      }
+      this._swControllerChangeHandler = null;
+      if (this._swPorts && this._swPorts.size > 0) {
+        for (const port of this._swPorts) {
+          try {
+            port.onmessage = null;
+            if (typeof port.close === 'function') port.close();
+          } catch (_err) { void _err; }
+        }
+        this._swPorts.clear();
+      }
       if (this._themeObserver) {
         this._themeObserver.disconnect();
       }

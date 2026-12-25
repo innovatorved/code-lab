@@ -44,6 +44,7 @@ function loadPreviewSw({ clients, onDispatch } = {}) {
   const listeners = {};
 
   const defaultClient = {
+    id: 'workbench-1',
     url: 'https://ide.example.com/workspace',
     postMessage(msg, ports) {
       if (typeof onDispatch === 'function') onDispatch(msg, ports && ports[0]);
@@ -465,7 +466,7 @@ async function fireSwFetch(listeners, request) {
     assert.equal(res.headers.get('location'), 'https://ide.example.com/__preview/3000/admin/panel?tab=1');
   });
 
-  await test('P0-5c codelab:config rejects preview/blob senders and CRLF header-injection payloads', async () => {
+  await test('P0-5c codelab:config fails closed on null/url-less/unverified/preview/blob senders and CRLF payloads', async () => {
     const { listeners } = loadPreviewSw({
       onDispatch: (_msg, replyPort) => {
         replyPort.postMessage({
@@ -477,34 +478,74 @@ async function fireSwFetch(listeners, request) {
       }
     });
 
+    const validPolicy = "default-src 'self'; connect-src 'self' https://api.valid.example.com; object-src 'none'; frame-ancestors 'self'";
+    const workbenchSource = { id: 'workbench-1', url: 'https://ide.example.com/app' };
+
+    // Authenticate the legitimate workbench and set a valid strict policy.
+    listeners.message({
+      source: workbenchSource,
+      data: { type: 'codelab:workbench-handshake', csp: validPolicy }
+    });
+
     // Attempt from a preview iframe client MUST be ignored
     listeners.message({
-      source: { url: 'https://ide.example.com/__preview/3000/evil.html' },
+      source: { id: 'preview-iframe-1', url: 'https://ide.example.com/__preview/3000/evil.html' },
       data: { type: 'codelab:config', csp: "default-src * 'unsafe-inline' https://evil.example.com; object-src 'none'" }
     });
     // Attempt from blob: frame MUST be ignored
     listeners.message({
-      source: { url: 'blob:https://ide.example.com/1234' },
+      source: { id: 'blob-1', url: 'blob:https://ide.example.com/1234' },
       data: { type: 'codelab:config', csp: "default-src https://blob-evil.example.com; object-src 'none'" }
     });
-    // Attempt with CRLF header injection MUST be rejected
+    // Attempt with null source MUST fail closed
     listeners.message({
-      source: { url: 'https://ide.example.com/app' },
+      source: null,
+      data: { type: 'codelab:config', csp: "default-src https://null-source.example.com; object-src 'none'" }
+    });
+    // Attempt with source missing url MUST fail closed
+    listeners.message({
+      source: { id: 'workbench-1' },
+      data: { type: 'codelab:config', csp: "default-src https://no-url.example.com; object-src 'none'" }
+    });
+    // Attempt from cross-origin source MUST fail closed
+    listeners.message({
+      source: { id: 'workbench-1', url: 'https://attacker.example.com/app' },
+      data: { type: 'codelab:config', csp: "default-src https://cross-origin.example.com; object-src 'none'" }
+    });
+    // Attempt from an unverified client whose URL was rewritten off /__preview/ via history.replaceState MUST be ignored
+    listeners.message({
+      source: { id: 'preview-tab-1', url: 'https://ide.example.com/not-preview' },
+      data: { type: 'codelab:config', csp: "default-src https://pushstate.example.com; object-src 'none'" }
+    });
+    // Attempt with CRLF header injection from verified workbench MUST be rejected
+    listeners.message({
+      source: workbenchSource,
       data: { type: 'codelab:config', csp: "default-src 'self'\r\nSet-Cookie: pwn=1" }
     });
-    // Valid host configuration MUST apply
+
+    // A client served a /__preview/ navigation is tainted and cannot handshake after rewriting its URL
+    let navPending;
+    listeners.fetch({
+      request: new Request('https://ide.example.com/__preview/3000/index.html'),
+      resultingClientId: 'tainted-preview-tab',
+      respondWith(p) { navPending = p; }
+    });
+    await navPending;
     listeners.message({
-      source: { url: 'https://ide.example.com/app' },
-      data: {
-        type: 'codelab:config',
-        csp: "default-src 'self'; connect-src 'self' https://api.valid.example.com; object-src 'none'; frame-ancestors 'self'"
-      }
+      source: { id: 'tainted-preview-tab', url: 'https://ide.example.com/not-preview' },
+      data: { type: 'codelab:workbench-handshake', csp: "default-src https://tainted-handshake.example.com; object-src 'none'" }
     });
 
     const res = await fireSwFetch(listeners, new Request('https://ide.example.com/__preview/3000/index.html'));
     const csp = res.headers.get('content-security-policy') || '';
+    assert.equal(csp, validPolicy, 'valid host CSP config must remain intact');
     assert.ok(!csp.includes('evil.example.com'), 'preview client must not be able to overwrite configuredCsp');
     assert.ok(!csp.includes('blob-evil.example.com'), 'blob client must not be able to overwrite configuredCsp');
+    assert.ok(!csp.includes('null-source.example.com'), 'null source must not be able to overwrite configuredCsp');
+    assert.ok(!csp.includes('no-url.example.com'), 'url-less source must not be able to overwrite configuredCsp');
+    assert.ok(!csp.includes('cross-origin.example.com'), 'cross-origin source must not be able to overwrite configuredCsp');
+    assert.ok(!csp.includes('pushstate.example.com'), 'unverified rewritten-URL client must not overwrite configuredCsp');
+    assert.ok(!csp.includes('tainted-handshake.example.com'), 'tainted preview client must not authenticate via handshake');
     assert.ok(!csp.includes('Set-Cookie'), 'CRLF header injection must be rejected');
     assert.ok(csp.includes('https://api.valid.example.com'), 'valid host CSP config must apply');
   });
