@@ -1334,19 +1334,29 @@ int main() {
       this.customStdin = (options && options.stdin) || '';
       this._eventsBound = false;
       // ── Web Preview (M3) state ──
+      const explicitPreviewDock = (options && (options.previewDock === 'split' || options.previewDock === 'bottom'))
+        ? options.previewDock
+        : null;
+      const savedPreviewDock = (this.savedState && (this.savedState.previewDockMode === 'split' || this.savedState.previewDockMode === 'bottom'))
+        ? this.savedState.previewDockMode
+        : null;
+      this._hasExplicitPreviewDock = Boolean(explicitPreviewDock || savedPreviewDock);
+      this._savedPreviewDockMode = savedPreviewDock;
       this.previewState = {
         port: null,
         path: '/',
         url: '',
         frameMode: 'desktop', // 'desktop' | 'tablet' | 'mobile'
-        dockMode: (options && options.previewDock === 'split') ? 'split' : 'bottom', // 'bottom' | 'split'
+        dockMode: explicitPreviewDock || savedPreviewDock || this._resolveResponsivePreviewDockMode(), // 'bottom' | 'split'
         maximized: false,
         consoleOpen: false,
         consoleLogs: [],
         loading: false,
         error: null,
         srcdoc: '',
-        violations: []
+        violations: [],
+        stale: false,
+        autoReload: true
       };
       this.previewHistory = [];
       this.previewHistoryIdx = -1;
@@ -3033,6 +3043,7 @@ int main() {
         explorerFolder: this.explorerFolder || '',
         explorerWidth: typeof this.explorerWidth === 'number' ? this.explorerWidth : undefined,
         previewSplitWidth: this.previewSplitWidth || undefined,
+        previewDockMode: this._savedPreviewDockMode || undefined,
         activeSidebarView: this.activeSidebarView || 'explorer',
         sidebarVisible: typeof this.sidebarVisible === 'boolean' ? this.sidebarVisible : true,
         panelVisible: typeof this.panelVisible === 'boolean' ? this.panelVisible : true,
@@ -9480,9 +9491,11 @@ int main() {
             this._previewSwRegistration = reg;
             this._previewSwReady = true;
             this._pushPreviewCsp(reg);
+            this._updatePreviewPopoutUI();
           })
           .catch((err) => {
             this._previewSwReady = false;
+            this._updatePreviewPopoutUI();
             this.logger.warn('Preview service worker registration failed; using the srcdoc fallback.', err);
           });
       } catch (err) {
@@ -9812,10 +9825,138 @@ int main() {
         .join('\n');
     }
 
+    _resolveResponsivePreviewDockMode() {
+      let containerWidth = 0;
+      if (this.container) {
+        const cw = Number(this.container.clientWidth);
+        if (Number.isFinite(cw) && cw > 0) {
+          containerWidth = cw;
+        } else if (typeof this.container.getBoundingClientRect === 'function') {
+          try {
+            const rect = this.container.getBoundingClientRect();
+            const rw = rect ? Number(rect.width) : 0;
+            if (Number.isFinite(rw) && rw > 0) containerWidth = rw;
+          } catch (err) {
+            this.logger.debug('Could not read container bounds for preview dock mode.', err);
+          }
+        }
+      }
+      const windowWidth = (typeof window !== 'undefined' && window && typeof window.innerWidth === 'number' && Number.isFinite(window.innerWidth))
+        ? window.innerWidth
+        : 0;
+      const viewportWidth = containerWidth > 0 ? containerWidth : windowWidth;
+      return viewportWidth >= 1024 ? 'split' : 'bottom';
+    }
+
+    _isPreviewAutoReloadEnabled() {
+      if (this.configuration && typeof this.configuration.get === 'function') {
+        return this.configuration.get('preview.autoReload', true) !== false;
+      }
+      return this.previewState ? this.previewState.autoReload !== false : true;
+    }
+
+    _togglePreviewAutoReload() {
+      const next = !this._isPreviewAutoReloadEnabled();
+      if (this.previewState) {
+        this.previewState.autoReload = next;
+      }
+      if (this.configuration && typeof this.configuration.setUserSetting === 'function') {
+        const hadWsOverride =
+          typeof this.configuration.inspect === 'function' &&
+          this.configuration.inspect('preview.autoReload')?.workspaceValue !== undefined;
+        this.configuration.setUserSetting('preview.autoReload', next);
+        if (hadWsOverride && typeof this.configuration.setWorkspaceSetting === 'function') {
+          this.configuration.setWorkspaceSetting('preview.autoReload', next);
+        }
+      }
+      if (!next && this._previewReloadTimer) {
+        clearTimeout(this._previewReloadTimer);
+        this._previewReloadTimer = null;
+      }
+      this._updatePreviewAutoReloadUI();
+      if (next && this.previewState && this.previewState.stale && this.previewState.port) {
+        this.previewState.stale = false;
+        this._updatePreviewAutoReloadUI();
+        this._previewReload();
+      }
+      return next;
+    }
+
+    _updatePreviewAutoReloadUI() {
+      if (!this.container) return;
+      const enabled = this._isPreviewAutoReloadEnabled();
+      const stale = Boolean(this.previewState && this.previewState.stale);
+      const toggleBtn = this.container.querySelector('[data-cl-action="preview-auto-reload-toggle"]');
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('active', enabled);
+        toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        toggleBtn.setAttribute(
+          'title',
+          enabled
+            ? 'Auto-Reload is ON — click to pause live reloads while editing'
+            : 'Auto-Reload is paused — click to resume live reloads'
+        );
+        const label = toggleBtn.querySelector('.codelab-preview-auto-label');
+        if (label) {
+          label.textContent = enabled ? 'Auto-Reload' : 'Auto-Reload: Off';
+        }
+      }
+      const reloadBtn = this.container.querySelector('[data-cl-action="preview-reload"]');
+      if (reloadBtn) {
+        reloadBtn.classList.toggle('has-pending-changes', stale);
+        reloadBtn.setAttribute('title', stale ? 'Reload preview (pending changes)' : 'Reload');
+      }
+      const badge = this.container.querySelector('#cl-preview-reload-badge');
+      if (badge) {
+        if (stale) {
+          badge.hidden = false;
+          if (typeof badge.removeAttribute === 'function') badge.removeAttribute('hidden');
+        } else {
+          badge.hidden = true;
+          if (typeof badge.setAttribute === 'function') badge.setAttribute('hidden', '');
+        }
+      }
+    }
+
+    _updatePreviewPopoutUI() {
+      if (!this.container) return;
+      const swReady = Boolean(this._previewSwReady);
+      const popoutBtn = this.container.querySelector('[data-cl-action="preview-popout"]');
+      const popoutTitle = swReady
+        ? 'Open in a new browser tab'
+        : 'Pop Out unavailable: requires the preview service worker (preview-sw.js) to serve /__preview/ URLs.';
+      if (popoutBtn) {
+        popoutBtn.disabled = !swReady;
+        popoutBtn.setAttribute('title', popoutTitle);
+        if (swReady) {
+          if (typeof popoutBtn.removeAttribute === 'function') {
+            popoutBtn.removeAttribute('disabled');
+            popoutBtn.removeAttribute('aria-disabled');
+          }
+        } else {
+          popoutBtn.setAttribute('disabled', '');
+          popoutBtn.setAttribute('aria-disabled', 'true');
+        }
+      }
+      const hintEl = this.container.querySelector('#cl-preview-hint');
+      if (hintEl) {
+        hintEl.textContent = swReady
+          ? 'Serving from the in-browser virtual runtime. Use Pop Out for a standalone tab.'
+          : 'Serving from the in-browser virtual runtime. Pop Out is disabled because the preview service worker is not active.';
+      }
+    }
+
     _openWebPreview(port, path = '/') {
       const p = Number(port) || this._firstListeningPort() || 3000;
       this._warnPreviewIsolation();
       this._installPreviewViolationListener();
+      if (!this._hasExplicitPreviewDock) {
+        const ws = this.container ? this.container.querySelector('.codelab-workspace') : null;
+        const alreadySplit = Boolean(ws && ws.classList && ws.classList.contains('has-preview-split'));
+        if (!alreadySplit) {
+          this.previewState.dockMode = this._resolveResponsivePreviewDockMode();
+        }
+      }
       this.previewState.port = p;
       this.previewState.path = path || '/';
       this.previewState.url = `http://127.0.0.1:${p}${this.previewState.path}`;
@@ -9826,7 +9967,17 @@ int main() {
       this.previewHistoryIdx = this.previewHistory.length - 1;
       if (this.previewState.dockMode === 'split') {
         const splitHost = this.container ? this.container.querySelector('#cl-preview-split') : null;
-        if (splitHost) this._renderWebPreview(splitHost);
+        if (splitHost) {
+          this._renderWebPreview(splitHost);
+          if (this.drawerTab === 'preview') {
+            this.switchDrawerTab('terminal');
+          }
+          if (this.editor && typeof this.editor.layout === 'function') {
+            setTimeout(() => {
+              if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+            }, 30);
+          }
+        }
       } else {
         this.switchDrawerTab('preview');
       }
@@ -10004,6 +10155,8 @@ int main() {
 
     _togglePreviewDock() {
       this.previewState.dockMode = this.previewState.dockMode === 'split' ? 'bottom' : 'split';
+      this._hasExplicitPreviewDock = true;
+      this._savedPreviewDockMode = this.previewState.dockMode;
       this._previewRenderKey = null;
       const ws = this.container ? this.container.querySelector('.codelab-workspace') : null;
       const splitHost = this.container ? this.container.querySelector('#cl-preview-split') : null;
@@ -10028,6 +10181,9 @@ int main() {
           splitHost.innerHTML = '';
         }
         this.switchDrawerTab('preview');
+      }
+      if (typeof this._scheduleSaveState === 'function') {
+        this._scheduleSaveState();
       }
       if (this.editor && typeof this.editor.layout === 'function') {
         setTimeout(() => {
@@ -10099,9 +10255,19 @@ int main() {
       const fwdBtn = this.container.querySelector('[data-cl-action="preview-forward"]');
       if (fwdBtn) fwdBtn.disabled = this.previewHistoryIdx >= this.previewHistory.length - 1;
       this._updatePreviewConsoleUI();
+      this._updatePreviewAutoReloadUI();
+      this._updatePreviewPopoutUI();
     }
 
     _popoutPreview() {
+      if (!this._previewSwReady) {
+        const msg = 'Standalone Pop Out requires the preview service worker (preview-sw.js), which is not active in this context.';
+        this._updatePreviewPopoutUI();
+        if (typeof this._showToast === 'function') {
+          this._showToast(msg, 'info');
+        }
+        return null;
+      }
       const url = this._previewUrl();
       let popout = this._previewFrameUrl(this.previewState.port || 3000, '/');
       try {
@@ -10180,6 +10346,12 @@ int main() {
 
       const logsCount = Array.isArray(this.previewState.consoleLogs) ? this.previewState.consoleLogs.length : 0;
       const isSplit = this.previewState.dockMode === 'split';
+      const autoReloadEnabled = this._isPreviewAutoReloadEnabled();
+      const isStale = Boolean(this.previewState.stale);
+      const swReady = Boolean(this._previewSwReady);
+      const popoutTitle = swReady
+        ? 'Open in a new browser tab'
+        : 'Pop Out unavailable: requires the preview service worker (preview-sw.js) to serve /__preview/ URLs.';
 
       targetHost.innerHTML = `
         <div class="codelab-preview ${this.previewState.maximized ? 'is-maximized' : ''}">
@@ -10187,8 +10359,12 @@ int main() {
             <div class="codelab-preview-nav">
               <button type="button" class="codelab-preview-btn" data-cl-action="preview-back" title="Back" ${this.previewHistoryIdx <= 0 ? 'disabled' : ''}>${CL_ICONS.arrowLeft || '←'}</button>
               <button type="button" class="codelab-preview-btn" data-cl-action="preview-forward" title="Forward" ${this.previewHistoryIdx >= this.previewHistory.length - 1 ? 'disabled' : ''}>${CL_ICONS.arrowRight || '→'}</button>
-              <button type="button" class="codelab-preview-btn" data-cl-action="preview-reload" title="Reload">${CL_ICONS.refresh || '⟳'}</button>
+              <button type="button" class="codelab-preview-btn codelab-preview-reload-btn ${isStale ? 'has-pending-changes' : ''}" data-cl-action="preview-reload" title="${isStale ? 'Reload preview (pending changes)' : 'Reload'}">${CL_ICONS.refresh || '⟳'}<span class="codelab-preview-reload-badge" id="cl-preview-reload-badge" ${isStale ? '' : 'hidden'} aria-label="Pending changes"></span></button>
             </div>
+            <button type="button" class="codelab-preview-btn codelab-preview-btn--labeled ${autoReloadEnabled ? 'active' : ''}" data-cl-action="preview-auto-reload-toggle" aria-pressed="${autoReloadEnabled ? 'true' : 'false'}" title="${autoReloadEnabled ? 'Auto-Reload is ON — click to pause live reloads while editing' : 'Auto-Reload is paused — click to resume live reloads'}">
+              <span class="codelab-preview-auto-dot" aria-hidden="true"></span>
+              <span class="codelab-preview-auto-label">${autoReloadEnabled ? 'Auto-Reload' : 'Auto-Reload: Off'}</span>
+            </button>
             <select class="codelab-preview-port-select" data-cl-action="preview-port-change" aria-label="Preview port">${portOptions}</select>
             <input type="text" class="codelab-preview-url-input" id="cl-preview-url-input" value="${escapeHtml(this.previewState.url)}" placeholder="127.0.0.1:3000/ or https://example.com" aria-label="Preview URL" title="Localhost/virtual ports load in-frame; public URLs open in a new tab" />
             <div class="codelab-preview-modes">
@@ -10201,13 +10377,13 @@ int main() {
             <button type="button" class="codelab-preview-btn ${this.previewState.consoleOpen ? 'active' : ''}" data-cl-action="preview-console-toggle" title="Toggle Preview Console">
               ${CL_ICONS.terminal || '>_'} <span class="codelab-preview-console-pill" id="cl-preview-console-pill">${logsCount}</span>
             </button>
-            <button type="button" class="codelab-preview-btn ${isSplit ? 'active' : ''}" data-cl-action="preview-dock-toggle" title="${isSplit ? 'Dock Preview to Bottom Drawer' : 'Dock Preview to Right Split Pane'}">
-              ${CL_ICONS.layout || '◫'}
+            <button type="button" class="codelab-preview-btn codelab-preview-btn--labeled ${isSplit ? 'active' : ''}" data-cl-action="preview-dock-toggle" title="${isSplit ? 'Dock Preview to Bottom Drawer' : 'Dock Preview to Right Split Pane'}">
+              ${CL_ICONS.layout || '◫'} <span>${isSplit ? 'Dock Bottom' : 'Dock Right'}</span>
             </button>
             <button type="button" class="codelab-preview-btn ${this.previewState.maximized ? 'active' : ''}" data-cl-action="preview-maximize" title="Maximize / Restore Preview">
               ${CL_ICONS.maximize || '⛶'}
             </button>
-            <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-popout" title="Open in a new browser tab">${CL_ICONS.externalLink || '↗'} <span>Pop Out</span></button>
+            <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-popout" title="${escapeHtml(popoutTitle)}" ${swReady ? '' : 'disabled aria-disabled="true"'}>${CL_ICONS.externalLink || '↗'} <span>Pop Out</span></button>
           </div>
           <div class="codelab-preview-viewport codelab-preview-viewport--${this.previewState.frameMode}" id="cl-preview-viewport">
             <iframe class="codelab-preview-iframe" id="cl-preview-iframe" sandbox="allow-scripts allow-forms allow-modals" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'" referrerpolicy="no-referrer-when-downgrade" title="Web Preview"></iframe>
@@ -10223,7 +10399,9 @@ int main() {
             <div class="codelab-preview-console__body" id="cl-preview-console-body"></div>
           </div>
           ${servers.length
-            ? `<div class="codelab-preview-hint">Serving from the in-browser virtual runtime. Use Pop Out for a standalone tab.</div>`
+            ? `<div class="codelab-preview-hint" id="cl-preview-hint">${swReady
+                ? 'Serving from the in-browser virtual runtime. Use Pop Out for a standalone tab.'
+                : 'Serving from the in-browser virtual runtime. Pop Out is disabled because the preview service worker is not active.'}</div>`
             : `<div class="codelab-preview-empty">
                  <div class="codelab-preview-empty__icon">${CL_ICONS.globe || '🌐'}</div>
                  <div class="codelab-preview-empty__title">No server running</div>
@@ -10235,6 +10413,8 @@ int main() {
       `;
       this._updatePreviewCspStatus();
       this._updatePreviewConsoleUI();
+      this._updatePreviewAutoReloadUI();
+      this._updatePreviewPopoutUI();
       this._loadPreviewFrame();
     }
 
@@ -10255,6 +10435,8 @@ int main() {
       const fullUrl = this._previewUrl();
       this.previewState.loading = true;
       this.previewState.error = null;
+      this.previewState.stale = false;
+      this._updatePreviewAutoReloadUI();
 
       if (this.options && this.options.useServiceWorkerForIframe === true && this._previewSwReady) {
         try {
@@ -11075,15 +11257,25 @@ int main() {
       if (this.activeSidebarView === 'explorer' && typeof this._renderExplorerOutlineAndTimeline === 'function') {
         this._renderExplorerOutlineAndTimeline();
       }
-      const allowPreviewReload = !this.configuration || this.configuration.get('preview.autoReload', true) !== false;
-      if (allowPreviewReload && (this.drawerTab === 'preview' || (this.previewState && this.previewState.dockMode === 'split')) && this.previewState && this.previewState.port) {
-        if (this._previewReloadTimer) {
-          clearTimeout(this._previewReloadTimer);
+      const allowPreviewReload = this._isPreviewAutoReloadEnabled();
+      const previewActive = (this.drawerTab === 'preview' || (this.previewState && this.previewState.dockMode === 'split')) && this.previewState && this.previewState.port;
+      if (previewActive) {
+        if (allowPreviewReload) {
+          if (this._previewReloadTimer) {
+            clearTimeout(this._previewReloadTimer);
+          }
+          this._previewReloadTimer = setTimeout(() => {
+            this._previewReloadTimer = null;
+            this._previewReload();
+          }, 300);
+        } else {
+          if (this._previewReloadTimer) {
+            clearTimeout(this._previewReloadTimer);
+            this._previewReloadTimer = null;
+          }
+          this.previewState.stale = true;
+          this._updatePreviewAutoReloadUI();
         }
-        this._previewReloadTimer = setTimeout(() => {
-          this._previewReloadTimer = null;
-          this._previewReload();
-        }, 300);
       }
       if (this.onCodeChange) {
         try { this.onCodeChange(filename, code); } catch (err) { this.logger.error('onCodeChange callback threw.', err); }
@@ -13574,6 +13766,8 @@ int main() {
             this._previewForward();
           } else if (action === 'preview-reload') {
             this._previewReload();
+          } else if (action === 'preview-auto-reload-toggle') {
+            this._togglePreviewAutoReload();
           } else if (action === 'preview-mode') {
             this._previewSetFrameMode(actionBtn.dataset.mode);
           } else if (action === 'preview-popout') {
@@ -15178,10 +15372,28 @@ int main() {
     }
 
     toggleWebPreview() {
-      if (this.previewState && this.previewState.dockMode === 'split') {
-        this._togglePreviewDock();
+      const ws = this.container ? this.container.querySelector('.codelab-workspace') : null;
+      const splitHost = this.container ? this.container.querySelector('#cl-preview-split') : null;
+      const splitBar = this.container ? this.container.querySelector('#cl-splitter-preview') : null;
+      const isSplitOpen = Boolean(
+        (ws && ws.classList && ws.classList.contains('has-preview-split')) ||
+        (splitHost && splitHost.style && splitHost.style.display === 'flex' && splitHost.querySelector && splitHost.querySelector('.codelab-preview'))
+      );
+      if (isSplitOpen) {
+        if (ws) ws.classList.remove('has-preview-split');
+        if (splitBar) splitBar.style.display = 'none';
+        if (splitHost) {
+          splitHost.style.display = 'none';
+          splitHost.innerHTML = '';
+        }
+        this._previewRenderKey = null;
         if (this.drawerTab === 'preview') {
           this.switchDrawerTab('terminal');
+        }
+        if (this.editor && typeof this.editor.layout === 'function') {
+          setTimeout(() => {
+            if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+          }, 30);
         }
         return;
       }
@@ -17512,6 +17724,23 @@ int main() {
           if (defTabInsp && defTabInsp.effectiveSource !== 'default') {
             this.switchDrawerTab(normTab, { fromConfig: true, ensureVisible: false });
           }
+        }
+      }
+
+      if (affects('preview.autoReload')) {
+        const autoReloadEnabled = this._isPreviewAutoReloadEnabled();
+        if (this.previewState) {
+          this.previewState.autoReload = autoReloadEnabled;
+        }
+        if (!autoReloadEnabled && this._previewReloadTimer) {
+          clearTimeout(this._previewReloadTimer);
+          this._previewReloadTimer = null;
+        }
+        this._updatePreviewAutoReloadUI();
+        if (autoReloadEnabled && this.previewState && this.previewState.stale && this.previewState.port) {
+          this.previewState.stale = false;
+          this._updatePreviewAutoReloadUI();
+          this._previewReload();
         }
       }
 

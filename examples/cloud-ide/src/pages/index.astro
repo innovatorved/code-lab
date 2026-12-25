@@ -790,6 +790,9 @@
             labId: targetLabId,
             title: options.title || 'code-lab',
             fullbleed: true,
+            // Omit `previewDock` so desktop viewports (>= 1024px) inherit the
+            // responsive right-split default while honoring saved preferences
+            // and explicit `options.previewDock` overrides.
             theme: document.documentElement.getAttribute('data-theme') || 'dark',
             extensions: options.extensions || defaultExtensions,
             welcomeTemplates: options.welcomeTemplates || defaultWelcomeTemplates,
