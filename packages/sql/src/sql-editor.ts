@@ -16,6 +16,14 @@ import type {
 
 let instanceSeq = 0;
 
+const MAX_HISTORY_ENTRIES = 100;
+
+interface SqlHistorySnapshot {
+  readonly value: string;
+  readonly selStart: number;
+  readonly selEnd: number;
+}
+
 const AUTO_INDENT_CLAUSES = /\b(SELECT|FROM|WHERE|JOIN|LEFT\s+JOIN|INNER\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|VALUES|SET|BEGIN)\s*$/i;
 const PAIR_MAP: Readonly<Record<string, string>> = {
   '(': ')',
@@ -65,6 +73,10 @@ export function createSqlEditor(
   let activeCompletionIdx = 0;
   let tabMovesFocus = false;
   let destroyed = false;
+  let undoStack: SqlHistorySnapshot[] = [];
+  let redoStack: SqlHistorySnapshot[] = [];
+  let lastSelStart = currentValue.length;
+  let lastSelEnd = currentValue.length;
 
   const minLines = Math.max(1, options.minLines ?? (mode === 'playground' ? 10 : 3));
   const maxLines = Math.max(minLines, options.maxLines ?? (mode === 'playground' ? 28 : 16));
@@ -316,15 +328,93 @@ export function createSqlEditor(
     textareaEl.removeAttribute('aria-activedescendant');
   };
 
+  const clampOffset = (offset: number, length: number): number => {
+    if (!Number.isFinite(offset)) return length;
+    return Math.max(0, Math.min(length, offset));
+  };
+
+  const setTextareaSelection = (start: number, end: number): void => {
+    if (typeof textareaEl.setSelectionRange === 'function') {
+      try {
+        textareaEl.setSelectionRange(start, end);
+      } catch (_err) {
+        textareaEl.selectionStart = start;
+        textareaEl.selectionEnd = end;
+      }
+    } else {
+      textareaEl.selectionStart = start;
+      textareaEl.selectionEnd = end;
+    }
+  };
+
+  const syncSelectionTracker = (): void => {
+    const start = clampOffset(textareaEl.selectionStart ?? currentValue.length, currentValue.length);
+    const end = clampOffset(textareaEl.selectionEnd ?? start, currentValue.length);
+    lastSelStart = start;
+    lastSelEnd = end;
+  };
+
+  const pushUndoSnapshot = (value: string, selStart: number, selEnd: number): void => {
+    undoStack.push({
+      value,
+      selStart: clampOffset(selStart, value.length),
+      selEnd: clampOffset(selEnd, value.length)
+    });
+    if (undoStack.length > MAX_HISTORY_ENTRIES) {
+      undoStack.shift();
+    }
+    redoStack.length = 0;
+  };
+
+  const commitEdit = (nextValue: string, nextSelStart: number, nextSelEnd: number): boolean => {
+    if (nextValue === currentValue) {
+      return false;
+    }
+    const prevSelStart = clampOffset(textareaEl.selectionStart ?? lastSelStart, currentValue.length);
+    const prevSelEnd = clampOffset(textareaEl.selectionEnd ?? lastSelEnd, currentValue.length);
+    pushUndoSnapshot(currentValue, prevSelStart, prevSelEnd);
+    currentValue = nextValue;
+    textareaEl.value = nextValue;
+    const clampedStart = clampOffset(nextSelStart, nextValue.length);
+    const clampedEnd = clampOffset(nextSelEnd, nextValue.length);
+    setTextareaSelection(clampedStart, clampedEnd);
+    lastSelStart = clampedStart;
+    lastSelEnd = clampedEnd;
+    return true;
+  };
+
+  const applyHistoryStep = (direction: 'undo' | 'redo'): boolean => {
+    if (readOnly || destroyed) return false;
+    const fromStack = direction === 'redo' ? redoStack : undoStack;
+    const toStack = direction === 'redo' ? undoStack : redoStack;
+    const snap = fromStack.pop();
+    if (!snap) return false;
+    const curSelStart = clampOffset(textareaEl.selectionStart ?? lastSelStart, currentValue.length);
+    const curSelEnd = clampOffset(textareaEl.selectionEnd ?? lastSelEnd, currentValue.length);
+    toStack.push({ value: currentValue, selStart: curSelStart, selEnd: curSelEnd });
+    if (toStack.length > MAX_HISTORY_ENTRIES) {
+      toStack.shift();
+    }
+    currentValue = snap.value;
+    textareaEl.value = snap.value;
+    const nextStart = clampOffset(snap.selStart, snap.value.length);
+    const nextEnd = clampOffset(snap.selEnd, snap.value.length);
+    lastSelStart = nextStart;
+    lastSelEnd = nextEnd;
+    closeCompletions();
+    renderHighlight();
+    textareaEl.focus();
+    setTextareaSelection(nextStart, nextEnd);
+    options.onChange?.(currentValue);
+    return true;
+  };
+
   const applyCompletion = (item: SqlCompletionItem): void => {
     const before = currentValue.slice(0, item.replaceFrom);
     const after = currentValue.slice(item.replaceTo);
     const nextVal = before + item.insertText + after;
     const nextCursor = before.length + item.insertText.length;
-    currentValue = nextVal;
-    textareaEl.value = nextVal;
-    textareaEl.selectionStart = nextCursor;
-    textareaEl.selectionEnd = nextCursor;
+    commitEdit(nextVal, nextCursor, nextCursor);
     closeCompletions();
     renderHighlight();
     options.onChange?.(currentValue);
@@ -431,10 +521,8 @@ export function createSqlEditor(
       return l.length > 0 ? `-- ${l}` : '--';
     });
     const replacement = updatedLines.join('\n');
-    currentValue = currentValue.slice(0, lineStart) + replacement + currentValue.slice(lineEnd);
-    textareaEl.value = currentValue;
-    textareaEl.selectionStart = lineStart;
-    textareaEl.selectionEnd = lineStart + replacement.length;
+    const nextVal = currentValue.slice(0, lineStart) + replacement + currentValue.slice(lineEnd);
+    commitEdit(nextVal, lineStart, lineStart + replacement.length);
     renderHighlight();
     options.onChange?.(currentValue);
   };
@@ -458,8 +546,17 @@ export function createSqlEditor(
     gutterEl.scrollTop = textareaEl.scrollTop;
   });
 
+  on(textareaEl, 'keyup', syncSelectionTracker);
+  on(textareaEl, 'click', syncSelectionTracker);
+  on(textareaEl, 'select', syncSelectionTracker);
+
   on(textareaEl, 'input', () => {
-    currentValue = textareaEl.value;
+    const nextVal = textareaEl.value;
+    if (nextVal !== currentValue) {
+      pushUndoSnapshot(currentValue, lastSelStart, lastSelEnd);
+      currentValue = nextVal;
+    }
+    syncSelectionTracker();
     if (tabMovesFocus) setTabFocusIndicator(false);
     renderHighlight();
     updateCompletionsFromCursor();
@@ -504,6 +601,23 @@ export function createSqlEditor(
     }
 
     const mod = event.metaKey || event.ctrlKey;
+    const keyLower = (event.key || '').toLowerCase();
+
+    // 0. Undo / Redo (`Cmd/Ctrl + Z`, `Cmd/Ctrl + Shift + Z`, `Ctrl + Y`)
+    if (mod && !event.altKey && keyLower === 'z') {
+      event.preventDefault();
+      if (!readOnly) {
+        applyHistoryStep(event.shiftKey ? 'redo' : 'undo');
+      }
+      return;
+    }
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && keyLower === 'y') {
+      event.preventDefault();
+      if (!readOnly) {
+        applyHistoryStep('redo');
+      }
+      return;
+    }
 
     // 1. `Cmd/Ctrl + Enter` -> Run query (selection or full SQL)
     if (mod && event.key === 'Enter') {
@@ -573,19 +687,15 @@ export function createSqlEditor(
       if (event.shiftKey) {
         const lineStart = currentValue.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
         if (currentValue.slice(lineStart, lineStart + 2) === '  ') {
-          currentValue = currentValue.slice(0, lineStart) + currentValue.slice(lineStart + 2);
-          textareaEl.value = currentValue;
+          const nextVal = currentValue.slice(0, lineStart) + currentValue.slice(lineStart + 2);
           const nextPos = Math.max(lineStart, start - 2);
-          textareaEl.selectionStart = nextPos;
-          textareaEl.selectionEnd = Math.max(lineStart, end - 2);
+          commitEdit(nextVal, nextPos, Math.max(lineStart, end - 2));
           renderHighlight();
           options.onChange?.(currentValue);
         }
       } else {
-        currentValue = currentValue.slice(0, start) + '  ' + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 2;
-        textareaEl.selectionEnd = start + 2;
+        const nextVal = currentValue.slice(0, start) + '  ' + currentValue.slice(end);
+        commitEdit(nextVal, start + 2, start + 2);
         renderHighlight();
         options.onChange?.(currentValue);
       }
@@ -607,11 +717,9 @@ export function createSqlEditor(
         trimmedBefore.endsWith('(') || AUTO_INDENT_CLAUSES.test(trimmedBefore);
       const nextIndent = leadingSpaces + (shouldIndentExtra ? '  ' : '');
       const insert = '\n' + nextIndent;
-      currentValue = currentValue.slice(0, start) + insert + currentValue.slice(end);
-      textareaEl.value = currentValue;
+      const nextVal = currentValue.slice(0, start) + insert + currentValue.slice(end);
       const pos = start + insert.length;
-      textareaEl.selectionStart = pos;
-      textareaEl.selectionEnd = pos;
+      commitEdit(nextVal, pos, pos);
       renderHighlight();
       options.onChange?.(currentValue);
       return;
@@ -626,10 +734,8 @@ export function createSqlEditor(
       if (end > start) {
         event.preventDefault();
         const selected = currentValue.slice(start, end);
-        currentValue = currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = end + 1;
+        const nextVal = currentValue.slice(0, start) + openChar + selected + closeChar + currentValue.slice(end);
+        commitEdit(nextVal, start + 1, end + 1);
         renderHighlight();
         options.onChange?.(currentValue);
         return;
@@ -637,17 +743,15 @@ export function createSqlEditor(
       // Skip over closing quote/paren if already right ahead
       if ((openChar === '\'' || openChar === '"') && currentValue[start] === closeChar) {
         event.preventDefault();
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        setTextareaSelection(start + 1, start + 1);
+        syncSelectionTracker();
         return;
       }
       const nextCh = currentValue[start] ?? '';
       if (!nextCh || /[\s),;]/.test(nextCh)) {
         event.preventDefault();
-        currentValue = currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
-        textareaEl.value = currentValue;
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        const nextVal = currentValue.slice(0, start) + openChar + closeChar + currentValue.slice(end);
+        commitEdit(nextVal, start + 1, start + 1);
         renderHighlight();
         options.onChange?.(currentValue);
         return;
@@ -659,8 +763,8 @@ export function createSqlEditor(
       const end = textareaEl.selectionEnd ?? start;
       if (start === end && currentValue[start] === ')') {
         event.preventDefault();
-        textareaEl.selectionStart = start + 1;
-        textareaEl.selectionEnd = start + 1;
+        setTextareaSelection(start + 1, start + 1);
+        syncSelectionTracker();
       }
     }
   });
@@ -678,6 +782,10 @@ export function createSqlEditor(
     setValue(sql: string): void {
       currentValue = String(sql ?? '');
       textareaEl.value = currentValue;
+      undoStack = [];
+      redoStack = [];
+      lastSelStart = currentValue.length;
+      lastSelEnd = currentValue.length;
       closeCompletions();
       renderHighlight();
     },
@@ -693,11 +801,9 @@ export function createSqlEditor(
       const ins = String(text ?? '');
       const start = textareaEl.selectionStart ?? currentValue.length;
       const end = textareaEl.selectionEnd ?? start;
-      currentValue = currentValue.slice(0, start) + ins + currentValue.slice(end);
-      textareaEl.value = currentValue;
+      const nextVal = currentValue.slice(0, start) + ins + currentValue.slice(end);
       const nextPos = start + ins.length;
-      textareaEl.selectionStart = nextPos;
-      textareaEl.selectionEnd = nextPos;
+      commitEdit(nextVal, nextPos, nextPos);
       renderHighlight();
       options.onChange?.(currentValue);
       textareaEl.focus();
@@ -705,13 +811,20 @@ export function createSqlEditor(
 
     format(): string {
       const formatted = formatSql(currentValue, { dialect, indent: 2, keywordCase: 'upper' });
-      currentValue = formatted;
-      textareaEl.value = formatted;
+      commitEdit(formatted, formatted.length, formatted.length);
       closeCompletions();
       renderHighlight();
       options.onFormat?.(formatted);
       options.onChange?.(formatted);
       return formatted;
+    },
+
+    undo(): boolean {
+      return applyHistoryStep('undo');
+    },
+
+    redo(): boolean {
+      return applyHistoryStep('redo');
     },
 
     setDialect(nextDialect: SqlDialect): void {

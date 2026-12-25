@@ -19949,40 +19949,36 @@ int main() {
       } else if (cmd === 'file:reset-workspace') {
         this.resetLab({ ui: true });
       } else if (cmd === 'edit:undo') {
-        if (this.editor && typeof this.editor.trigger === 'function') {
+        const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
+        if (
+          this._sqlWorkbenchEditor &&
+          typeof this._sqlWorkbenchEditor.undo === 'function' &&
+          sqlHost &&
+          sqlHost.style &&
+          sqlHost.style.display !== 'none'
+        ) {
+          this._sqlWorkbenchEditor.undo();
+        } else if (this.editor && typeof this.editor.trigger === 'function') {
           this.editor.focus();
           this.editor.trigger('menubar', 'undo', null);
         } else {
-          const sqlTa = this.container ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea') : null;
-          const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
-          if (sqlTa && sqlHost && sqlHost.style && sqlHost.style.display !== 'none') {
-            if (typeof sqlTa.focus === 'function') sqlTa.focus();
-            try { document.execCommand('undo'); } catch (_err) { void _err; }
-          } else if (!this._applyFallbackHistoryStep('undo') && this.container) {
-            const fb = this.container.querySelector('#cl-fallback-editor');
-            if (fb && typeof fb.focus === 'function') {
-              fb.focus();
-              try { document.execCommand('undo'); } catch (_err) { void _err; }
-            }
-          }
+          this._applyFallbackHistoryStep('undo');
         }
       } else if (cmd === 'edit:redo') {
-        if (this.editor && typeof this.editor.trigger === 'function') {
+        const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
+        if (
+          this._sqlWorkbenchEditor &&
+          typeof this._sqlWorkbenchEditor.redo === 'function' &&
+          sqlHost &&
+          sqlHost.style &&
+          sqlHost.style.display !== 'none'
+        ) {
+          this._sqlWorkbenchEditor.redo();
+        } else if (this.editor && typeof this.editor.trigger === 'function') {
           this.editor.focus();
           this.editor.trigger('menubar', 'redo', null);
         } else {
-          const sqlTa = this.container ? this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea') : null;
-          const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
-          if (sqlTa && sqlHost && sqlHost.style && sqlHost.style.display !== 'none') {
-            if (typeof sqlTa.focus === 'function') sqlTa.focus();
-            try { document.execCommand('redo'); } catch (_err) { void _err; }
-          } else if (!this._applyFallbackHistoryStep('redo') && this.container) {
-            const fb = this.container.querySelector('#cl-fallback-editor');
-            if (fb && typeof fb.focus === 'function') {
-              fb.focus();
-              try { document.execCommand('redo'); } catch (_err) { void _err; }
-            }
-          }
+          this._applyFallbackHistoryStep('redo');
         }
       } else if (cmd === 'edit:find') {
         if (this.editor && typeof this.editor.getAction === 'function') {

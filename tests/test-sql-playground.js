@@ -394,6 +394,157 @@ async function main() {
     wbFallback.destroy();
   });
 
+  await runTest('[S8] createSqlEditor undo/redo history covers manual input, programmatic edits, shortcuts, guards, and setValue reset', () => {
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const changes = [];
+    const editor = CodeLabSql.createSqlEditor(host, {
+      mode: 'inline',
+      dialect: 'postgres',
+      schema: ECOMMERCE_SCHEMA,
+      value: 'select id from orders;',
+      onChange: (val) => changes.push(val)
+    });
+    const textarea = host.querySelector('.cl-sql-textarea');
+    const completionList = host.querySelector('.cl-sql-completions');
+
+    // Empty history is a clean no-op
+    assert.equal(editor.undo(), false, 'undo on empty stack returns false');
+    assert.equal(editor.redo(), false, 'redo on empty stack returns false');
+
+    // 1. Manual input event
+    textarea.selectionStart = 22;
+    textarea.selectionEnd = 22;
+    textarea.dispatchEvent(new DOMEvent('click', { bubbles: true }));
+    textarea.value = 'select id, total_cents from orders;';
+    textarea.selectionStart = 22;
+    textarea.selectionEnd = 22;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(editor.getValue(), 'select id, total_cents from orders;');
+
+    assert.equal(editor.undo(), true, 'undo reverts manual input');
+    assert.equal(editor.getValue(), 'select id from orders;');
+    assert.equal(changes[changes.length - 1], 'select id from orders;', 'undo triggers onChange');
+
+    assert.equal(editor.redo(), true, 'redo reapplies manual input');
+    assert.equal(editor.getValue(), 'select id, total_cents from orders;');
+    assert.equal(changes[changes.length - 1], 'select id, total_cents from orders;', 'redo triggers onChange');
+
+    // 2. format() undo/redo (and idempotent format does not add duplicate snapshot)
+    const beforeFormat = editor.getValue();
+    const formatted = editor.format();
+    assert.notEqual(formatted, beforeFormat);
+    editor.format(); // idempotent call should not push duplicate snapshot
+    assert.equal(editor.undo(), true, 'undo reverts format()');
+    assert.equal(editor.getValue(), beforeFormat);
+    assert.equal(editor.redo(), true, 'redo reapplies format()');
+    assert.equal(editor.getValue(), formatted);
+
+    // 3. toggleLineComments (Cmd+/) undo/redo
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = 6;
+    fireKey(textarea, { key: '/', metaKey: true });
+    assert.match(editor.getValue(), /^-- /);
+    assert.equal(editor.undo(), true, 'undo reverts toggleLineComments');
+    assert.equal(editor.getValue(), formatted);
+    assert.equal(editor.redo(), true, 'redo reapplies toggleLineComments');
+    assert.match(editor.getValue(), /^-- /);
+    editor.undo();
+
+    // 4. Tab indent & Shift+Tab outdent undo/redo
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = 0;
+    fireKey(textarea, { key: 'Tab' });
+    assert.equal(editor.getValue().startsWith('  '), true);
+    fireKey(textarea, { key: 'Tab', shiftKey: true });
+    assert.equal(editor.getValue(), formatted);
+    assert.equal(editor.undo(), true, 'undo reverts Shift+Tab outdent');
+    assert.equal(editor.getValue().startsWith('  '), true);
+    assert.equal(editor.undo(), true, 'undo reverts Tab indent');
+    assert.equal(editor.getValue(), formatted);
+
+    // 5. Auto-indent on Enter & auto-pairing undo/redo
+    editor.setValue('SELECT');
+    assert.equal(editor.undo(), false, 'setValue resets undo history');
+    textarea.selectionStart = 6;
+    textarea.selectionEnd = 6;
+    fireKey(textarea, { key: 'Enter' });
+    assert.equal(editor.getValue(), 'SELECT\n  ');
+    assert.equal(editor.undo(), true, 'undo reverts auto-indent Enter');
+    assert.equal(editor.getValue(), 'SELECT');
+
+    textarea.selectionStart = 6;
+    textarea.selectionEnd = 6;
+    fireKey(textarea, { key: '(' });
+    assert.equal(editor.getValue(), 'SELECT()');
+    assert.equal(editor.undo(), true, 'undo reverts auto-pairing');
+    assert.equal(editor.getValue(), 'SELECT');
+
+    // 6. insertAtCursor undo/redo
+    editor.setValue('SELECT  FROM orders;');
+    textarea.selectionStart = 7;
+    textarea.selectionEnd = 7;
+    editor.insertAtCursor('total_cents');
+    assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
+    assert.equal(textarea.selectionStart, 18);
+    assert.equal(editor.undo(), true, 'undo reverts insertAtCursor');
+    assert.equal(editor.getValue(), 'SELECT  FROM orders;');
+    assert.equal(textarea.selectionStart, 7, 'undo restores pre-insert cursor position');
+    assert.equal(editor.redo(), true, 'redo reapplies insertAtCursor');
+    assert.equal(editor.getValue(), 'SELECT total_cents FROM orders;');
+    assert.equal(textarea.selectionStart, 18, 'redo restores post-insert cursor position');
+
+    // 7. Completion applyCompletion undo/redo + completion dismissal on undo
+    editor.setValue('SELECT o. FROM orders o');
+    textarea.value = 'SELECT o. FROM orders o';
+    textarea.selectionStart = 9;
+    textarea.selectionEnd = 9;
+    textarea.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.equal(completionList.getAttribute('data-open'), 'true', 'completions open for o.');
+    fireKey(textarea, { key: 'Enter' });
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o');
+    assert.equal(editor.undo(), true, 'undo reverts applyCompletion');
+    assert.equal(editor.getValue(), 'SELECT o. FROM orders o');
+    assert.equal(completionList.getAttribute('data-open'), 'false', 'undo dismisses completions');
+    assert.equal(editor.redo(), true, 'redo reapplies applyCompletion');
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o');
+
+    // 8. Keyboard shortcuts (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z, Ctrl+Y) + IME & readOnly guards
+    fireKey(textarea, { key: 'z', metaKey: true, isComposing: true });
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'IME composition Cmd+Z must not undo');
+
+    fireKey(textarea, { key: 'z', ctrlKey: true });
+    assert.equal(editor.getValue(), 'SELECT o. FROM orders o', 'Ctrl+Z undoes');
+
+    fireKey(textarea, { key: 'Z', ctrlKey: true, shiftKey: true });
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'Ctrl+Shift+Z redoes');
+
+    fireKey(textarea, { key: 'z', metaKey: true });
+    assert.equal(editor.getValue(), 'SELECT o. FROM orders o', 'Cmd+Z undoes');
+
+    fireKey(textarea, { key: 'y', ctrlKey: true });
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'Ctrl+Y redoes');
+
+    editor.setReadOnly(true);
+    assert.equal(editor.undo(), false, 'readOnly blocks undo()');
+    fireKey(textarea, { key: 'z', ctrlKey: true });
+    assert.equal(editor.getValue(), 'SELECT o.id FROM orders o', 'readOnly blocks Ctrl+Z');
+    editor.setReadOnly(false);
+
+    // 9. Bounded stack (max 100 entries)
+    editor.setValue('SELECT 0;');
+    for (let i = 1; i <= 115; i++) {
+      textarea.selectionStart = editor.getValue().length;
+      textarea.selectionEnd = editor.getValue().length;
+      editor.insertAtCursor(` ${i}`);
+    }
+    let undoCount = 0;
+    while (editor.undo()) undoCount++;
+    assert.equal(undoCount, 100, 'undo stack is bounded to 100 snapshots');
+
+    editor.destroy();
+  });
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
