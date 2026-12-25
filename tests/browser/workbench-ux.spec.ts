@@ -1503,6 +1503,11 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     expect(afterOne).toContain('const beta = 2;');
 
     await page.click('[data-cl-action="search-replace-all"]');
+    await expect(page.locator('#cl-modal-slot dialog.codelab-dialog')).toBeVisible();
+    await expect(page.locator('#cl-replace-all-modal-desc')).toContainText('2 matches across 2 files');
+    await expect(page.locator('#cl-replace-all-cancel-btn')).toBeFocused();
+    await page.click('#cl-replace-all-confirm-btn');
+    await expect(page.locator('#cl-toast-container .codelab-toast')).toContainText('Replaced 2 matches across 2 files');
     const state = await page.evaluate(() => {
       const ide = (window as any).__codelabTest.ide;
       return {

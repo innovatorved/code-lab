@@ -321,6 +321,11 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
 
     const safeFile = escapeHtml(file);
+    const starterMap = this.workbench.starterFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang) : {});
+    const hasStarterSnapshot = Boolean(starterMap && Object.prototype.hasOwnProperty.call(starterMap, file));
+    const revertTitle = hasStarterSnapshot
+      ? 'Revert file to its original starter version'
+      : 'No starter snapshot is available for this file';
     diffContainer.innerHTML = `
       <div class="codelab-diff-toolbar">
         <span class="codelab-diff-toolbar__title">
@@ -332,7 +337,7 @@ export class CodeLabDiffEditorManager {
           <button type="button" class="codelab-segmented__btn ${target === 'solution' ? 'active' : ''}" id="cl-diff-toggle-solution">Solution</button>
         </div>
         <div class="codelab-diff-toolbar__actions">
-          <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-revert-btn">${CL_ICONS.refresh} Revert File</button>
+          <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-revert-btn" title="${escapeHtml(revertTitle)}"${hasStarterSnapshot ? '' : ' disabled'}>${CL_ICONS.refresh} Revert File</button>
           <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-diff-apply-btn">${CL_ICONS.check} Apply Solution</button>
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-close-btn">${CL_ICONS.x} Close Diff</button>
         </div>
@@ -376,16 +381,33 @@ export class CodeLabDiffEditorManager {
     diffContainer.querySelector('#cl-diff-toggle-solution')?.addEventListener('click', () => {
       this.openInlineDiff(file, 'solution');
     });
-    diffContainer.querySelector('#cl-diff-revert-btn')?.addEventListener('click', () => {
-      const starterMap = this.workbench.starterFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang) : {});
-      const starterCode = (starterMap && starterMap[file]) || '';
-      if (typeof this.workbench.setFile === 'function') {
-        this.workbench.setFile(file, starterCode);
-      } else {
-        this.syncFileToWorkbench(file, starterCode);
+    const revertBtn = diffContainer.querySelector('#cl-diff-revert-btn') as HTMLButtonElement | null;
+    revertBtn?.addEventListener('click', () => {
+      const currentStarterMap = this.workbench.starterFiles || (typeof this.workbench._getBaseFilesForModeAndLang === 'function' ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang) : {});
+      if (!currentStarterMap || !Object.prototype.hasOwnProperty.call(currentStarterMap, file)) {
+        return;
       }
-      this.closeInlineDiff();
-      this.workbench.openFile(file);
+      const starterCode = currentStarterMap[file];
+      const performRevert = () => {
+        if (typeof this.workbench.setFile === 'function') {
+          this.workbench.setFile(file, starterCode);
+        } else {
+          this.syncFileToWorkbench(file, starterCode);
+        }
+        this.closeInlineDiff();
+        this.workbench.openFile(file);
+      };
+      if (typeof this.workbench._openConfirmDialog === 'function') {
+        this.workbench._openConfirmDialog({
+          title: 'Revert File',
+          description: `Are you sure you want to revert "${file}" to its original starter version? Any changes you made to this file will be lost.`,
+          confirmLabel: 'Revert File',
+          idPrefix: 'cl-diff-revert',
+          triggerEl: revertBtn,
+          restoreFocusOnConfirm: false,
+          onConfirm: performRevert
+        });
+      }
     });
     diffContainer.querySelector('#cl-diff-apply-btn')?.addEventListener('click', () => {
       if (typeof this.workbench.applyReferenceSolution === 'function') {
