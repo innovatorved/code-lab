@@ -151,6 +151,68 @@ async function runSuite() {
     assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0);
   });
 
+  await test('B4 previewApp() suppresses port toast while opening Web Preview', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-preview-app',
+      files: {
+        'index.html': '<!doctype html><html><head></head><body><h1>Hello</h1></body></html>'
+      }
+    });
+    const port = await wb.previewApp();
+    assert.ok(port, 'previewApp should start server and return listening port');
+    assert.equal(wb.drawerTab, 'preview', 'previewApp should switch to preview tab');
+    assert.equal(wb._openingWebPreview, false, '_openingWebPreview flag should be reset after previewApp');
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0, 'previewApp should not show a redundant port toast');
+  });
+
+  await test('B5 port toast is suppressed when Web Preview is already open or split-docked', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast-preview-open', files: { 'index.js': '' } });
+    wb.panelVisible = true;
+    wb.drawerTab = 'preview';
+    wb.portTable.registerServer(3010, { name: 'srv-tab' });
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0, 'no toast when preview tab is visible');
+
+    const wbSplit = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast-preview-split', files: { 'index.js': '' }, previewDock: 'split' });
+    wbSplit.drawerTab = 'terminal';
+    wbSplit.portTable.registerServer(3011, { name: 'srv-split' });
+    assert.equal(wbSplit.container.querySelectorAll('.codelab-toast').length, 0, 'no toast when preview is split-docked');
+  });
+
+  await test('B6 _openWebPreview dismisses active port toast and manual servers still show toasts when preview is closed', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'm3-toast-manual', files: { 'index.js': '' } });
+    wb.panelVisible = true;
+    wb.drawerTab = 'terminal';
+    wb.portTable.registerServer(3012, {
+      name: 'manual-srv',
+      fetch: () => new Response('<html><body>ok</body></html>', { headers: { 'Content-Type': 'text/html' } })
+    });
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1, 'manual server shows toast when preview is not open');
+    await wb._openWebPreview(3012);
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0, '_openWebPreview dismisses active toast for that port');
+
+    // Collapsed drawer with preview tab selected still shows toast for a new manual server.
+    wb.panelVisible = false;
+    wb.portTable.registerServer(3013, { name: 'manual-srv-2' });
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1, 'toast still shows when drawer panel is hidden');
+  });
+
+  await test('B7 previewApp() resets _openingWebPreview when serve fails so later manual servers still show toasts', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-serve-fail',
+      files: {
+        'index.html': '<!doctype html><html><head></head><body><h1>Hello</h1></body></html>'
+      }
+    });
+    wb.shell.execute = async () => { throw new Error('serve failed'); };
+    const port = await wb.previewApp();
+    assert.equal(port, null);
+    assert.equal(wb._openingWebPreview, false, '_openingWebPreview should reset in finally on error');
+    wb.panelVisible = true;
+    wb.drawerTab = 'terminal';
+    wb.portTable.registerServer(3014, { name: 'manual-after-fail' });
+    assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1, 'manual server still shows toast after failed previewApp');
+  });
+
   console.log('\n--- Suite C: Embedded Web Preview Pane ---');
 
   function workbenchWithServer(labId, port, body, contentType = 'text/html') {
@@ -317,12 +379,12 @@ async function runSuite() {
     // project's declared version and the multi-CDN fallback.
     assert.equal(
       imports['https://cdn.jsdelivr.net/npm/react@19.3.1/+esm'],
-      'https://cdn.jsdelivr.net/npm/react@^19.0.0/+esm',
+      'https://cdn.jsdelivr.net/npm/react@19.0.0/+esm',
       'pinned React URL resolves to the declared version'
     );
     assert.equal(
       imports['https://esm.sh/react-dom@19.3.1/client'],
-      'https://cdn.jsdelivr.net/npm/react-dom@^19.0.0/client/+esm',
+      'https://cdn.jsdelivr.net/npm/react-dom@19.0.0/client/+esm',
       'pinned esm.sh subpath resolves to the declared version'
     );
   });

@@ -1356,6 +1356,7 @@ int main() {
       this._swMessageHandler = null;
       this._beforeUnloadHandler = null;
       this._portToasts = new Map();
+      this._openingWebPreview = false;
       this.isFullscreen = false;
       this.isRunning = false;
       this.isCreatingFile = false;
@@ -9367,7 +9368,12 @@ int main() {
         this._portListenerUnsubs.push(this.portTable.on('listen', (entry) => {
           this._updatePortsPill();
           if (this.drawerTab === 'ports') this._renderDrawerBody();
-          if (entry && entry.port !== undefined) this._showPortToast(entry);
+          const previewOpen = Boolean(
+            this._openingWebPreview
+            || (this.panelVisible && this.drawerTab === 'preview')
+            || (this.previewState && this.previewState.dockMode === 'split')
+          );
+          if (entry && entry.port !== undefined && !previewOpen) this._showPortToast(entry);
         }));
         this._portListenerUnsubs.push(this.portTable.on('close', (port) => {
           this._updatePortsPill();
@@ -9814,6 +9820,7 @@ int main() {
 
     _openWebPreview(port, path = '/') {
       const p = Number(port) || this._firstListeningPort() || 3000;
+      this._dismissPortToast(p);
       this._warnPreviewIsolation();
       this._installPreviewViolationListener();
       this.previewState.port = p;
@@ -9867,21 +9874,26 @@ int main() {
       this._pushTerminalLog({ type: 'system', text: `\n$ serve ${rootDir}` });
       this._renderDrawerBody();
 
+      this._openingWebPreview = true;
       try {
-        const res = await this.shell.execute(`serve ${rootDir}`, { isBackground: true });
-        if (res && res.stdout) this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
-        if (res && res.stderr) this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
-      } catch (err) {
-        this._pushTerminalLog({ type: 'stderr', text: String((err && err.message) || err) });
-      }
-      this._renderDrawerBody();
+        try {
+          const res = await this.shell.execute(`serve ${rootDir}`, { isBackground: true });
+          if (res && res.stdout) this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
+          if (res && res.stderr) this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
+        } catch (err) {
+          this._pushTerminalLog({ type: 'stderr', text: String((err && err.message) || err) });
+        }
+        this._renderDrawerBody();
 
-      const port = this._firstListeningPort();
-      if (port) {
-        this._openWebPreview(port);
-        return port;
+        const port = this._firstListeningPort();
+        if (port) {
+          this._openWebPreview(port);
+          return port;
+        }
+        return null;
+      } finally {
+        this._openingWebPreview = false;
       }
-      return null;
     }
 
     _previewGo(urlOrPath) {

@@ -3601,12 +3601,25 @@
     return Array.from(out);
   }
 
+  const PINNED_REACT_MAJOR_VERSIONS = {
+    '19': '19.3.1'
+  };
+
   function normalizeVersionRange(range) {
     if (!range || typeof range !== 'string') return 'latest';
     const v = range.trim();
     if (!v || v === '*' || /^(?:latest|next|beta|canary)$/.test(v)) return 'latest';
     if (/^(?:file|link|workspace|portal|git|https?):/.test(v)) return 'latest';
-    return v.replace(/\s+/g, '').replace(/^[v=\s]+/, '') || 'latest';
+    return v.replace(/\s+/g, '').replace(/^(?:>=|<=|[\^~><=v])+/, '') || 'latest';
+  }
+
+  function pinFloatingReactVersion(pkgName, version) {
+    if (pkgName !== 'react' && pkgName !== 'react-dom') return version;
+    const m = /^(\d+)(?:\.(?:x|\*))?$/i.exec(String(version || ''));
+    if (m && PINNED_REACT_MAJOR_VERSIONS[m[1]]) {
+      return PINNED_REACT_MAJOR_VERSIONS[m[1]];
+    }
+    return version;
   }
 
   function resolveBareVersion(vfs, rootDir, pkgName) {
@@ -3625,7 +3638,7 @@
         if (!vfs.existsSync(pkgPath)) continue;
         const parsed = JSON.parse(vfs.readFileSync(pkgPath, 'utf8'));
         const deps = Object.assign({}, parsed.dependencies || {}, parsed.devDependencies || {}, parsed.peerDependencies || {});
-        if (deps[pkgName]) return normalizeVersionRange(deps[pkgName]);
+        if (deps[pkgName]) return pinFloatingReactVersion(pkgName, normalizeVersionRange(deps[pkgName]));
       }
     } catch (err) {
       _shellLogger.debug('Could not read workspace package.json for version resolution.', pkgName, err);
@@ -3641,12 +3654,30 @@
 
   function buildPreviewImportMap(vfs, rootDir, specifiers) {
     const imports = {};
+    const entries = [];
+    const resolvedByPkg = {};
     for (const spec of specifiers) {
       const parts = String(spec).split('/');
       const pkgName = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
       if (!pkgName) continue;
       const subpath = spec.slice(pkgName.length).replace(/^\/+/, '');
       const version = resolveBareVersion(vfs, rootDir, pkgName);
+      if (!resolvedByPkg[pkgName]) resolvedByPkg[pkgName] = version;
+      entries.push({ spec, pkgName, subpath, version });
+    }
+    const reactVer = resolvedByPkg['react'];
+    const reactDomVer = resolvedByPkg['react-dom'];
+    let sharedReactVersion = null;
+    if (reactVer && reactVer !== 'latest') {
+      sharedReactVersion = pinFloatingReactVersion('react', reactVer);
+    } else if (reactDomVer && reactDomVer !== 'latest') {
+      sharedReactVersion = pinFloatingReactVersion('react-dom', reactDomVer);
+    }
+    for (const entry of entries) {
+      const { spec, pkgName, subpath } = entry;
+      const version = (sharedReactVersion && (pkgName === 'react' || pkgName === 'react-dom') && entry.version === 'latest')
+        ? sharedReactVersion
+        : pinFloatingReactVersion(pkgName, entry.version);
       if (subpath && /\.css$/i.test(subpath)) {
         const cssHref = `${CDN_ESM_BASE}/${pkgName}@${version}/${subpath.replace(/^\/+/, '')}`;
         const loader = `if(typeof document!=='undefined'){const l=document.createElement('link');l.rel='stylesheet';l.href=${JSON.stringify(cssHref)};document.head.appendChild(l);}export default ${JSON.stringify(cssHref)};`;
