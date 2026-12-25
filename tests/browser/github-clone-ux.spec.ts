@@ -1,11 +1,28 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncation banner, cancel)', () => {
+  // Block preview-sw.js registration so WebKit does not route cross-origin fetch()
+  // through the Service Worker and bypass Playwright page.route() interceptors.
+  test.use({ serviceWorkers: 'block' });
+
   test('renders RATE_LIMITED error with reset countdown and retries with in-memory token', async ({ page }) => {
     const resetEpochSec = Math.floor(Date.now() / 1000) + 900;
     const seenAuthHeaders: string[] = [];
 
     await page.route('https://api.github.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, OPTIONS',
+            'access-control-allow-headers': 'authorization, accept, content-type',
+            'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset'
+          }
+        });
+        return;
+      }
+
       const headers = route.request().headers();
       const auth = headers['authorization'] || '';
       if (auth) seenAuthHeaders.push(auth);
@@ -59,6 +76,17 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     });
 
     await page.route('https://raw.githubusercontent.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, OPTIONS',
+            'access-control-allow-headers': 'authorization, accept, content-type'
+          }
+        });
+        return;
+      }
       const auth = route.request().headers()['authorization'] || '';
       if (auth) seenAuthHeaders.push(auth);
       await route.fulfill({

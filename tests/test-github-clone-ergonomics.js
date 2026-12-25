@@ -239,6 +239,37 @@ async function runTest(name, fn) {
         err.hint.length > 0
     );
 
+    // 2b. RATE_LIMITED (403 with rate-limit JSON body and no exposed X-RateLimit-Remaining header falls back to jsDelivr)
+    let jsDelivrFallbackCalled = false;
+    const fallbackRes = await cloneGitHubRepository('acme/rate-limited-body', vfs, {
+      targetDir: '/workspace/rl-body-fallback',
+      fetchImpl: async (url) => {
+        const u = String(url);
+        if (u.includes('api.github.com')) {
+          return {
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            text: async () => JSON.stringify({ message: 'API rate limit exceeded' })
+          };
+        }
+        if (u.includes('data.jsdelivr.com/v1/package/gh/acme/rate-limited-body@main/flat')) {
+          jsDelivrFallbackCalled = true;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ files: [{ name: '/index.js', size: 20 }] })
+          };
+        }
+        if (u.includes('cdn.jsdelivr.net/gh/acme/rate-limited-body@main/index.js')) {
+          return { ok: true, status: 200, text: async () => 'export const ok = 1;\n' };
+        }
+        return { ok: false, status: 404 };
+      }
+    });
+    assert.equal(jsDelivrFallbackCalled, true, '403 with rate limit body must fall back to jsDelivr');
+    assert.equal(fallbackRes.fileCount, 1);
+
     // 3. PRIVATE_OR_UNAUTHORIZED (401)
     let jsDelivrCalledOn401 = false;
     await assert.rejects(

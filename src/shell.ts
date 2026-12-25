@@ -2695,7 +2695,7 @@
     };
     throwIfAborted();
 
-    const classifyGitHubResponse = (res, contextKind, refName) => {
+    const classifyGitHubResponse = async (res, contextKind, refName) => {
       const status = res ? res.status : null;
       const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
       const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
@@ -2707,6 +2707,30 @@
         : null;
       const resetAt = resetSec !== null ? resetSec * 1000 : null;
       const statusText = (res && res.statusText) ? String(res.statusText) : '';
+      let bodyMessage = '';
+      if (status === 403 && remainingNum !== 0 && !/rate limit/i.test(statusText) && res) {
+        try {
+          if (typeof res.text === 'function') {
+            const rawText = await res.text();
+            if (rawText) {
+              try {
+                const parsedErr = JSON.parse(rawText);
+                bodyMessage = (parsedErr && typeof parsedErr.message === 'string') ? parsedErr.message : rawText;
+              } catch (parseErr) {
+                _shellLogger.debug('GitHub 403 response body is not JSON.', parseErr);
+                bodyMessage = rawText;
+              }
+            }
+          } else if (typeof res.json === 'function') {
+            const errJson = await res.json();
+            if (errJson && typeof errJson.message === 'string') {
+              bodyMessage = errJson.message;
+            }
+          }
+        } catch (err) {
+          _shellLogger.debug('Could not read GitHub 403 response body.', err);
+        }
+      }
 
       if (status === 401) {
         return new GitHubCloneError(
@@ -2718,7 +2742,7 @@
         );
       }
 
-      if (status === 429 || (status === 403 && (remainingNum === 0 || /rate limit/i.test(statusText)))) {
+      if (status === 429 || (status === 403 && (remainingNum === 0 || /rate limit/i.test(statusText) || /rate limit/i.test(bodyMessage)))) {
         const resetMsg = resetAt
           ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
           : '';
@@ -2808,7 +2832,7 @@
           resolvedBranch = options.branch || headRef || headSha || resolvedBranch;
           repoConfirmedExists = true;
         } else if (prRes) {
-          const classified = classifyGitHubResponse(prRes, 'pull', `#${parsed.pullNumber}`);
+          const classified = await classifyGitHubResponse(prRes, 'pull', `#${parsed.pullNumber}`);
           if (classified) {
             apiError = classified;
             if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
@@ -2830,7 +2854,7 @@
             resolvedBranch = metaJson.default_branch;
           }
         } else if (metaRes) {
-          const classified = classifyGitHubResponse(metaRes, 'repo', null);
+          const classified = await classifyGitHubResponse(metaRes, 'repo', null);
           if (classified) {
             apiError = classified;
             if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
@@ -2873,7 +2897,7 @@
             if (treeRes.status === 404) {
               lastTree404Ref = cand;
             } else {
-              const classified = classifyGitHubResponse(treeRes, 'branch', cand);
+              const classified = await classifyGitHubResponse(treeRes, 'branch', cand);
               if (classified) {
                 apiError = classified;
                 if (classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
@@ -2891,7 +2915,7 @@
         // If tree returned 404 for an explicit branch/commit, distinguish missing repo vs missing branch
         if (!rawTreeEntries && !apiError && lastTree404Ref) {
           if (repoConfirmedExists) {
-            apiError = classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
+            apiError = await classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
             repoNotFound = true;
           } else {
             const checkRepoRes = await fetchFn(`https://api.github.com/repos/${cloneOwner}/${cloneRepo}`, {
@@ -2900,10 +2924,10 @@
             });
             if (checkRepoRes && checkRepoRes.ok) {
               repoConfirmedExists = true;
-              apiError = classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
+              apiError = await classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
               repoNotFound = true;
             } else if (checkRepoRes) {
-              const classified = classifyGitHubResponse(checkRepoRes, 'repo', null);
+              const classified = await classifyGitHubResponse(checkRepoRes, 'repo', null);
               if (classified) {
                 apiError = classified;
                 if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
