@@ -6962,6 +6962,13 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   color: var(--cl-fg);
 }
 
+.codelab-welcome__recent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .codelab-welcome__link {
   display: inline-flex;
   align-items: center;
@@ -6975,10 +6982,34 @@ dialog.codelab-dialog :where(input:not([type="checkbox"]):not([type="radio"]), s
   text-align: left;
   cursor: pointer;
   width: fit-content;
+  min-width: 0;
 }
 
 .codelab-welcome__link:hover {
   text-decoration: underline;
+}
+
+.codelab-welcome__recent-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--cl-radius-sm, 4px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cl-fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.codelab-welcome__recent-delete:hover,
+.codelab-welcome__recent-delete:focus-visible {
+  color: var(--cl-error, #f87171);
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
 }
 
 .codelab-welcome__clone-input {
@@ -7744,12 +7775,20 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   color: var(--cl-fg-muted);
 }
 
+.codelab-recent-ws-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+}
+
 .codelab-recent-ws-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: var(--cl-radius-md, 6px);
   border: 1px solid var(--cl-border);
@@ -7765,6 +7804,28 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
 .codelab-recent-ws-item:hover {
   background: var(--cl-bg-hover);
   border-color: var(--cl-border-strong);
+}
+
+.codelab-recent-ws-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+  border-radius: var(--cl-radius-md, 6px);
+  border: 1px solid var(--cl-border);
+  background: var(--cl-bg);
+  color: var(--cl-fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.codelab-recent-ws-delete:hover,
+.codelab-recent-ws-delete:focus-visible {
+  color: var(--cl-error, #f87171);
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(248, 113, 113, 0.35);
 }
 
 /* Observability & Error Boundary Components (@code-lab/ui) */

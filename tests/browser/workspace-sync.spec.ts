@@ -1,0 +1,271 @@
+import { test, expect } from '@playwright/test';
+
+const SESSION_STORAGE_KEY = 'codelab:cloud-ide:session';
+
+test.beforeEach(async ({ page }) => {
+  // Keep browser tests hermetic and fast by blocking external CDN requests.
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+  await page.route('https://unpkg.com/**', (route) => route.abort());
+  await page.route('https://esm.sh/**', (route) => route.abort());
+});
+
+test('switching from ?demo=sql clears demo param, updates session storage, and survives reload', async ({ page }) => {
+  await page.goto('/cloud-ide?demo=sql');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect.poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId)).toBe('sql-studio-demo');
+
+  // Switch to a new isolated blank workspace inside the workbench.
+  const blankId = await page.evaluate(async () => {
+    const ide = (window as any).__codelabIde;
+    return ide._createIsolatedBlankWorkspace('Scratch Workspace');
+  });
+  expect(blankId).toMatch(/^(?:blank-|workspace-)/);
+
+  // URL must drop ?demo=sql and write ?workspace=<blankId>.
+  const urlAfterSwitch = new URL(page.url());
+  expect(urlAfterSwitch.searchParams.get('demo')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('repo')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('blank')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('empty')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('workspace')).toBe(blankId);
+
+  // SESSION_STORAGE_KEY must sync to the newly active workspace.
+  const sessionAfterSwitch = await page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, SESSION_STORAGE_KEY);
+  expect(sessionAfterSwitch).not.toBeNull();
+  expect(sessionAfterSwitch.labId).toBe(blankId);
+  expect(sessionAfterSwitch.mode).toBe('blank');
+
+  // Reloading restores the newly active blank workspace instead of snapping back to SQL Studio.
+  await page.reload();
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect.poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId)).toBe(blankId);
+});
+
+test('reloading ?workspace=sql-studio-demo hydrates SQL Studio with schema browser and guided steps', async ({ page }) => {
+  await page.goto('/cloud-ide?workspace=sql-studio-demo');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const hydrated = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    return {
+      labId: ide?.labId,
+      title: ide?.title,
+      lang: ide?.lang,
+      sqlDialect: ide?.options?.sqlDialect || ide?.sqlDialect,
+      tableNames: (ide?.sqlSchema?.tables || ide?.options?.sqlSchema?.tables || []).map((t: any) => t.name),
+      stepIds: (ide?.steps || []).map((s: any) => s.id),
+      hasGuidedLab: Boolean(ide?.hasGuidedLab)
+    };
+  });
+
+  expect(hydrated.labId).toBe('sql-studio-demo');
+  expect(hydrated.title).toContain('SQL Studio');
+  expect(hydrated.lang).toBe('sql');
+  expect(hydrated.sqlDialect).toBe('sqlite');
+  expect(hydrated.tableNames).toEqual(['customers', 'orders']);
+  expect(hydrated.stepIds).toEqual(['paid-revenue-by-customer', 'enterprise-filter']);
+  expect(hydrated.hasGuidedLab).toBe(true);
+
+  // Guided steps pane should be rendered and populated.
+  await expect(page.locator('#cl-guide-pane')).toBeVisible();
+  await expect(page.locator('#cl-guide-pane')).toContainText('Guided Steps (2)');
+});
+
+test('repo:cloned event syncs SESSION_STORAGE_KEY and restores cloned workspace on reload', async ({ page }) => {
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  // Simulate an in-workbench repository clone saving files & emitting repo:cloned.
+  const clonedLabId = 'repo-acme-demo-app-test1';
+  await page.evaluate((labId) => {
+    const ide = (window as any).__codelabIde;
+    ide.labId = labId;
+    ide.storageKey = `sd-codelab-v1:${labId}`;
+    ide.repo = 'acme/demo-app';
+    ide.title = 'acme/demo-app';
+    ide.setFiles({ 'index.js': 'console.log("cloned repo");\n', 'README.md': '# Demo App\n' });
+    ide._saveState({ flushFiles: true });
+    ide._updateWorkspaceUrlParam(labId);
+    ide._emitEvent('repo:cloned', {
+      owner: 'acme',
+      repo: 'demo-app',
+      branch: 'main',
+      url: 'https://github.com/acme/demo-app',
+      targetDir: '/workspace',
+      labId,
+      count: 2,
+      fileCount: 2,
+      totalBytes: 42
+    });
+  }, clonedLabId);
+
+  const savedSession = await page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, SESSION_STORAGE_KEY);
+  expect(savedSession).not.toBeNull();
+  expect(savedSession.mode).toBe('repo');
+  expect(savedSession.repo).toBe('acme/demo-app');
+  expect(savedSession.labId).toBe(clonedLabId);
+
+  // Reloading root /cloud-ide without query params restores the cloned repo workspace via SESSION_STORAGE_KEY.
+  await page.goto('/cloud-ide');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect.poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId)).toBe(clonedLabId);
+  const restoredFile = await page.evaluate(() => (window as any).__codelabIde?.files?.['index.js']);
+  expect(restoredFile).toContain('cloned repo');
+});
+
+test('persistent Projects button reopens #landing-overlay and Escape/Close dismisses without losing editor state', async ({ page }) => {
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('#open-launcher-btn')).toBeVisible();
+
+  // Create and edit a file in the active workspace.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    ide.setFiles({ 'notes.js': 'export const answer = 42;\n' });
+    ide.openFile('notes.js');
+  });
+
+  // Reopen #landing-overlay using the persistent Projects button.
+  await page.click('#open-launcher-btn');
+  await expect(page.locator('#landing-overlay')).not.toHaveClass(/hidden/);
+  await expect(page.locator('#landing-overlay')).toBeVisible();
+
+  // Press Escape to dismiss without losing editor state.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+
+  const stateAfterEsc = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    return { activeFile: ide?.activeFile, content: ide?.files?.['notes.js'] };
+  });
+  expect(stateAfterEsc.activeFile).toBe('notes.js');
+  expect(stateAfterEsc.content).toBe('export const answer = 42;\n');
+
+  // Reopen again and dismiss with the Close button.
+  await page.click('#open-launcher-btn');
+  await expect(page.locator('#landing-overlay')).not.toHaveClass(/hidden/);
+  await page.click('#landing-close-btn');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+
+  const stateAfterClose = await page.evaluate(() => (window as any).__codelabIde?.files?.['notes.js']);
+  expect(stateAfterClose).toBe('export const answer = 42;\n');
+});
+
+test('Command Palette finds Welcome and opens the Welcome Tab', async ({ page }) => {
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as any).__codelabIde.openCommandPalette();
+  });
+  const paletteInput = page.locator('#cl-palette-input');
+  await expect(paletteInput).toBeVisible();
+  await paletteInput.fill('>Welcome');
+
+  const welcomeItem = page.locator('.codelab-palette__item', { hasText: 'Help: Welcome' }).first();
+  await expect(welcomeItem).toBeVisible();
+  await welcomeItem.click();
+
+  await expect(page.locator('#cl-welcome-host')).toBeVisible();
+  await expect(page.locator('#cl-welcome-host')).toContainText('CodeLab Studio');
+});
+
+test('deleting recent workspaces from modal and Welcome Tab requires confirmation, cleans storage, and avoids reviving deleted pinned workspace', async ({ page }) => {
+  await page.goto('/cloud-ide?demo=sql');
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  // Create two extra workspaces so we have multiple entries in Recent Workspaces.
+  const { wsA, wsB } = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    const a = ide._createIsolatedBlankWorkspace('Temp Alpha');
+    ide.setFiles({ 'alpha.js': 'console.log("alpha");\n' });
+    ide._saveState({ flushFiles: true });
+    const b = ide._createIsolatedBlankWorkspace('Temp Beta');
+    ide.setFiles({ 'beta.js': 'console.log("beta");\n' });
+    ide._saveState({ flushFiles: true });
+    return { wsA: a, wsB: b };
+  });
+
+  // 1. Open Recent Workspaces modal and verify delete buttons have accessible aria-labels.
+  await page.evaluate(() => (window as any).__codelabIde.showOpenRecentWorkspaceModal());
+  await expect(page.locator('[data-cl-modal="recent-workspaces"]')).toBeVisible();
+
+  const deleteAlphaBtn = page.locator(`[data-cl-delete-workspace="${wsA}"]`);
+  await expect(deleteAlphaBtn).toBeVisible();
+  await expect(deleteAlphaBtn).toHaveAttribute('aria-label', /Delete workspace Temp Alpha/);
+
+  // Click delete -> cancel first to verify confirmation guardrail preserves workspace.
+  await deleteAlphaBtn.click();
+  await expect(page.locator('[data-cl-modal="delete-workspace-confirm"]')).toBeVisible();
+  await page.click('[data-cl-action="cancel-delete-workspace"]');
+  await expect(page.locator('[data-cl-modal="recent-workspaces"]')).toBeVisible();
+  await expect(page.locator(`[data-cl-workspace="${wsA}"]`)).toBeVisible();
+
+  // Click delete again -> confirm deletion of Temp Alpha.
+  await page.locator(`[data-cl-delete-workspace="${wsA}"]`).click();
+  await expect(page.locator('[data-cl-modal="delete-workspace-confirm"]')).toBeVisible();
+  await page.click('[data-cl-action="confirm-delete-workspace"]');
+
+  // Modal updates in place without wsA, and storage + registry are cleaned.
+  await expect(page.locator('[data-cl-modal="recent-workspaces"]')).toBeVisible();
+  await expect(page.locator(`[data-cl-workspace="${wsA}"]`)).toHaveCount(0);
+
+  const alphaCleanup = await page.evaluate((id) => {
+    const ide = (window as any).__codelabIde;
+    const wsMod = ide._getWorkspaceStorageMod();
+    return {
+      inRegistry: wsMod.listWorkspaces().some((w: any) => w.labId === id),
+      inLocalStorage: localStorage.getItem(`sd-codelab-v1:${id}`)
+    };
+  }, wsA);
+  expect(alphaCleanup.inRegistry).toBe(false);
+  expect(alphaCleanup.inLocalStorage).toBeNull();
+
+  // Close modal.
+  await page.click('[data-cl-action="close-modal"]');
+
+  // 2. Open Welcome Tab and delete the currently active pinned workspace (wsB).
+  await page.evaluate(() => (window as any).__codelabIde.openWelcomeTab());
+  await expect(page.locator('#cl-welcome-host')).toBeVisible();
+
+  const deleteBetaBtn = page.locator(`#cl-welcome-host [data-cl-action="welcome-delete-recent"][data-workspace-id="${wsB}"]`);
+  await expect(deleteBetaBtn).toBeVisible();
+  await expect(deleteBetaBtn).toHaveAttribute('aria-label', /Delete workspace Temp Beta/);
+
+  await deleteBetaBtn.click();
+  await expect(page.locator('[data-cl-modal="delete-workspace-confirm"]')).toBeVisible();
+  await page.click('[data-cl-action="confirm-delete-workspace"]');
+
+  // Welcome Tab updates in place, wsB is gone, and workbench fell back to a new clean blank workspace.
+  await expect(page.locator(`#cl-welcome-host [data-workspace-id="${wsB}"]`)).toHaveCount(0);
+  const afterActiveDelete = await page.evaluate(({ deletedId, sessionKey }) => {
+    const ide = (window as any).__codelabIde;
+    const wsMod = ide._getWorkspaceStorageMod();
+    const rawSession = localStorage.getItem(sessionKey);
+    return {
+      activeLabId: ide.labId,
+      deletedInRegistry: wsMod.listWorkspaces().some((w: any) => w.labId === deletedId),
+      deletedInLocalStorage: localStorage.getItem(`sd-codelab-v1:${deletedId}`),
+      session: rawSession ? JSON.parse(rawSession) : null
+    };
+  }, { deletedId: wsB, sessionKey: SESSION_STORAGE_KEY });
+
+  expect(afterActiveDelete.activeLabId).not.toBe(wsB);
+  expect(afterActiveDelete.deletedInRegistry).toBe(false);
+  expect(afterActiveDelete.deletedInLocalStorage).toBeNull();
+  expect(afterActiveDelete.session?.labId).not.toBe(wsB);
+
+  // Reloading root /cloud-ide must NOT revive deleted workspace wsB.
+  await page.goto('/cloud-ide');
+  await expect.poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId)).not.toBe(wsB);
+});

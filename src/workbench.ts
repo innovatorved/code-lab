@@ -1025,6 +1025,22 @@ int main() {
     return false;
   }
 
+  function safeStorageRemove(key, logger = DEFAULT_LOGGER) {
+    _fallbackStorage.delete(key);
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage !== null) {
+        localStorage.removeItem(key);
+        return true;
+      }
+    } catch (err) {
+      logger.warn(
+        `localStorage.removeItem("${key}") failed.`,
+        err && err.message ? err.message : err
+      );
+    }
+    return false;
+  }
+
   // ── CodeLabWorkbench Instance Class ──────────────────────────────────────
   class CodeLabWorkbench {
     constructor(container, options = {}) {
@@ -11353,12 +11369,20 @@ int main() {
         `
         : '';
       const recentHtml = recentList.length > 0
-        ? recentList.map((ws) => `
-            <button type="button" class="codelab-welcome__link" data-cl-action="welcome-open-recent" data-workspace-id="${escapeHtml(ws.labId)}">
-              <span>${escapeHtml(ws.title || ws.labId)}</span>
-              <span class="codelab-welcome__link-meta">${escapeHtml(ws.repo || ws.labId)}</span>
-            </button>
-          `).join('')
+        ? recentList.map((ws) => {
+            const wsLabel = ws.title || ws.labId;
+            return `
+            <div class="codelab-welcome__recent-row">
+              <button type="button" class="codelab-welcome__link" data-cl-action="welcome-open-recent" data-workspace-id="${escapeHtml(ws.labId)}">
+                <span>${escapeHtml(wsLabel)}</span>
+                <span class="codelab-welcome__link-meta">${escapeHtml(ws.repo || ws.labId)}</span>
+              </button>
+              <button type="button" class="codelab-welcome__recent-delete" data-cl-action="welcome-delete-recent" data-workspace-id="${escapeHtml(ws.labId)}" data-workspace-title="${escapeHtml(wsLabel)}" aria-label="Delete workspace ${escapeHtml(wsLabel)}" title="Delete workspace ${escapeHtml(wsLabel)}">
+                ${CL_ICONS.trash || '✕'}
+              </button>
+            </div>
+          `;
+          }).join('')
         : '<div class="codelab-welcome__muted">No recent workspaces yet.</div>';
 
       welcomeHost.innerHTML = `
@@ -13459,6 +13483,12 @@ int main() {
               this.closeWelcomeTab();
               this.switchWorkspace(wid);
             }
+          } else if (action === 'welcome-delete-recent') {
+            const wid = actionBtn.dataset.workspaceId;
+            const wTitle = actionBtn.dataset.workspaceTitle || wid;
+            if (wid) {
+              this._confirmDeleteWorkspace(wid, wTitle, { refreshWelcome: true });
+            }
           } else if (action === 'welcome-load-template') {
             const demoId = actionBtn.dataset.demo || '';
             if (this.options && typeof this.options.onSelectWelcomeTemplate === 'function') {
@@ -13962,6 +13992,7 @@ int main() {
         { id: 'delete-active', label: 'File: Delete Active File', action: () => { if (this.activeFile) this._confirmDeletePath('file', this.activeFile); } },
         { id: 'new-blank-workspace', label: 'File: New Blank Workspace...', action: () => this.openBlankWorkspace() },
         { id: 'open-recent-workspace', label: 'File: Open Recent Workspace...', action: () => this.showOpenRecentWorkspaceModal() },
+        { id: 'help-welcome', label: 'Help: Welcome', action: () => this.openWelcomeTab() },
         { id: 'export-workspace', label: 'Workspace: Export Workspace as JSON', action: () => this.exportWorkspace({ download: true }) },
         { id: 'export-workspace-zip', label: 'Workspace: Export Project as ZIP Archive', action: () => this.exportProjectZip({ download: true }) },
         { id: 'reset-workspace', label: 'Workspace: Reset Workspace to Clean State', action: () => this.resetLab({ ui: true }) },
@@ -20195,15 +20226,23 @@ int main() {
       const list = (wsMod && typeof wsMod.listWorkspaces === 'function') ? wsMod.listWorkspaces() : [];
       this._captureModalReturnFocus();
       const rowsHtml = list.length > 0
-        ? list.map((ws) => `
-            <button type="button" class="codelab-recent-ws-item" data-cl-workspace="${escapeHtml(ws.labId)}">
-              <span>
-                <strong>${escapeHtml(ws.title || ws.labId)}</strong>
-                ${ws.labId === this.labId ? '<span class="cl-ui-meta-inline">(Current)</span>' : ''}
-              </span>
-              <code class="cl-ui-chip">${escapeHtml(ws.labId)}</code>
-            </button>
-          `).join('')
+        ? list.map((ws) => {
+            const wsLabel = ws.title || ws.labId;
+            return `
+            <div class="codelab-recent-ws-row">
+              <button type="button" class="codelab-recent-ws-item" data-cl-workspace="${escapeHtml(ws.labId)}">
+                <span>
+                  <strong>${escapeHtml(wsLabel)}</strong>
+                  ${ws.labId === this.labId ? '<span class="cl-ui-meta-inline">(Current)</span>' : ''}
+                </span>
+                <code class="cl-ui-chip">${escapeHtml(ws.labId)}</code>
+              </button>
+              <button type="button" class="codelab-recent-ws-delete" data-cl-delete-workspace="${escapeHtml(ws.labId)}" data-cl-workspace-title="${escapeHtml(wsLabel)}" aria-label="Delete workspace ${escapeHtml(wsLabel)}" title="Delete workspace ${escapeHtml(wsLabel)}">
+                ${CL_ICONS.trash || '✕'}
+              </button>
+            </div>
+          `;
+          }).join('')
         : '<p style="margin:0;color:var(--cl-fg-muted);">No saved workspaces found yet.</p>';
       slot.innerHTML = `
         <div class="codelab-modal-backdrop">
@@ -20227,12 +20266,184 @@ int main() {
           if (targetId) this.switchWorkspace(targetId);
         });
       });
+      slot.querySelectorAll('[data-cl-delete-workspace]').forEach((btn) => {
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const targetId = btn.getAttribute('data-cl-delete-workspace');
+          const targetTitle = btn.getAttribute('data-cl-workspace-title') || targetId;
+          if (targetId) {
+            this._confirmDeleteWorkspace(targetId, targetTitle, { reopenRecentModal: true });
+          }
+        });
+      });
+    }
+
+    _confirmDeleteWorkspace(targetLabId, workspaceTitle, opts = {}) {
+      const cleanId = String(targetLabId || '').trim();
+      if (!cleanId) return Promise.resolve(false);
+      const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+      const label = (typeof workspaceTitle === 'string' && workspaceTitle.trim()) ? workspaceTitle.trim() : cleanId;
+      const isCurrent = cleanId === this.labId;
+      if (!slot) {
+        return this.deleteWorkspace(cleanId, { preserveWelcomeTab: Boolean(opts && opts.refreshWelcome) }).then(() => true);
+      }
+      if (!opts.reopenRecentModal) {
+        this._captureModalReturnFocus();
+      }
+      const descText = isCurrent
+        ? `Are you sure you want to permanently delete the current workspace "${label}" (${cleanId}) and all of its saved files? You will be switched to a clean blank workspace.`
+        : `Are you sure you want to permanently delete workspace "${label}" (${cleanId}) and all of its saved files?`;
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = async (confirmed) => {
+          if (settled) return;
+          settled = true;
+          this._onModalClosedCallback = null;
+          if (confirmed) {
+            this.closeModal({ restoreFocus: false });
+            await this.deleteWorkspace(cleanId, { preserveWelcomeTab: Boolean(opts && opts.refreshWelcome) });
+            if (opts && opts.reopenRecentModal) {
+              this.showOpenRecentWorkspaceModal();
+            } else if (opts && opts.refreshWelcome) {
+              const welcomeHost = this.container ? this.container.querySelector('#cl-welcome-host') : null;
+              if (welcomeHost && this.welcomeTabOpen) {
+                this._renderWelcomeHost(welcomeHost);
+              }
+            }
+          } else {
+            if (opts && opts.reopenRecentModal) {
+              this.showOpenRecentWorkspaceModal();
+            } else {
+              this.closeModal({ restoreFocus: true });
+            }
+          }
+          resolve(Boolean(confirmed));
+        };
+        this._onModalClosedCallback = () => {
+          if (!settled) {
+            settled = true;
+            if (opts && opts.reopenRecentModal) {
+              this.showOpenRecentWorkspaceModal();
+            }
+            resolve(false);
+          }
+        };
+
+        slot.innerHTML = `
+          <div class="codelab-modal-backdrop" data-cl-backdrop="delete-workspace-confirm">
+            <div class="codelab-modal codelab-confirm-modal" id="delete-workspace-confirm-modal" data-cl-modal="delete-workspace-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-delete-ws-modal-title" aria-describedby="cl-delete-ws-modal-desc" style="max-width:440px;">
+              <div class="codelab-modal__header">
+                <h3 id="cl-delete-ws-modal-title" class="codelab-modal__title">Delete Workspace "${escapeHtml(label)}"?</h3>
+                <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-delete-ws-modal-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="cancel-delete-workspace" data-cl-confirm="cancel" autofocus>Cancel</button>
+                  <button type="button" class="codelab-btn codelab-btn--danger" data-cl-action="confirm-delete-workspace" data-cl-confirm="delete">Delete Workspace</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const backdrop = slot.querySelector('.codelab-modal-backdrop');
+        let pointerStartedOnBackdrop = false;
+        if (backdrop) {
+          backdrop.addEventListener('pointerdown', (ev) => {
+            pointerStartedOnBackdrop = ev.target === backdrop;
+          });
+          backdrop.addEventListener('click', (ev) => {
+            if (ev.target === backdrop && pointerStartedOnBackdrop) {
+              finish(false);
+            }
+            pointerStartedOnBackdrop = false;
+          });
+        }
+        const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete-workspace"]');
+        const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete-workspace"]');
+        const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+        if (cancelBtn) {
+          cancelBtn.addEventListener('click', () => finish(false));
+          if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
+        }
+        if (closeBtn) {
+          closeBtn.addEventListener('click', () => finish(false));
+        }
+        if (confirmBtn) {
+          confirmBtn.addEventListener('click', () => finish(true));
+        }
+      });
+    }
+
+    async deleteWorkspace(targetLabId, opts = {}) {
+      const cleanId = String(targetLabId || '').trim();
+      if (!cleanId) return false;
+      const wasActive = cleanId === this.labId;
+
+      if (wasActive) {
+        if (this._saveTimer) {
+          clearTimeout(this._saveTimer);
+          this._saveTimer = null;
+        }
+        if (this._idbSaveTimer) {
+          clearTimeout(this._idbSaveTimer);
+          this._idbSaveTimer = null;
+        }
+      }
+
+      const wsMod = this._getWorkspaceStorageMod();
+      if (wsMod && typeof wsMod.removeWorkspaceMeta === 'function') {
+        try {
+          wsMod.removeWorkspaceMeta(cleanId);
+        } catch (err) {
+          this.logger.warn('Failed to remove workspace metadata.', err);
+        }
+      }
+
+      if (wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
+        try {
+          if (!this._idbStorage) {
+            this._idbStorage = wsMod.createWorkspaceStorage();
+          }
+          if (this._idbStorage && typeof this._idbStorage.deleteProject === 'function') {
+            await this._idbStorage.deleteProject(cleanId);
+          }
+        } catch (err) {
+          this.logger.warn('Failed to delete workspace project from storage.', err);
+        }
+      }
+
+      safeStorageRemove(`${STORAGE_PREFIX}${cleanId}`, this.logger);
+      safeStorageRemove(`sd_codelab_${cleanId}`, this.logger);
+      safeStorageRemove(`codelab_${cleanId}`, this.logger);
+
+      this._emitEvent('workspace:deleted', { labId: cleanId, wasActive });
+
+      if (wasActive && !this._destroyed) {
+        const keepWelcome = Boolean(opts && opts.preserveWelcomeTab && this.welcomeTabOpen);
+        this._createIsolatedBlankWorkspace('Blank Workspace', { skipSavePrevious: true });
+        if (keepWelcome) {
+          this.openWelcomeTab();
+        }
+      } else {
+        this._showToast(`Deleted workspace (${cleanId})`, 'info');
+      }
+
+      return true;
     }
 
     _updateWorkspaceUrlParam(workspaceId) {
       if (typeof window !== 'undefined' && window.location && window.history && typeof window.history.replaceState === 'function') {
         try {
           const url = new URL(window.location.href);
+          url.searchParams.delete('demo');
+          url.searchParams.delete('repo');
+          url.searchParams.delete('blank');
+          url.searchParams.delete('empty');
+          url.searchParams.delete('labId');
           url.searchParams.set('workspace', workspaceId);
           window.history.replaceState(null, '', url.toString());
         } catch (err) {
@@ -20249,8 +20460,10 @@ int main() {
       }
     }
 
-    _createIsolatedBlankWorkspace(titleOverride) {
-      this._saveState({ flushFiles: true });
+    _createIsolatedBlankWorkspace(titleOverride, opts = {}) {
+      if (!(opts && opts.skipSavePrevious)) {
+        this._saveState({ flushFiles: true });
+      }
       const wsMod = this._getWorkspaceStorageMod();
       const nextId = (wsMod && typeof wsMod.createBlankWorkspaceId === 'function')
         ? wsMod.createBlankWorkspaceId()
@@ -20282,7 +20495,7 @@ int main() {
       this._updateTopbarBrandTitle();
       this._registerWorkspaceMetaInStorage({ kind: 'blank', title: this.title, fileCount: 0 });
       this._saveState({ flushFiles: true });
-      this._emitEvent('workspace:switched', { labId: nextId, kind: 'blank' });
+      this._emitEvent('workspace:switched', { labId: nextId, kind: 'blank', repo: null, title: this.title });
       this._showToast(`Created blank workspace (${nextId})`, 'info');
       return nextId;
     }
@@ -20314,10 +20527,11 @@ int main() {
       this.setFiles({}, { preserveBlankFlag: true });
       this._restoreSavedGitState({ initialized: false });
       this._renderScmSidebar();
+      this._updateWorkspaceUrlParam(this.labId);
       this._updateTopbarBrandTitle();
       this._registerWorkspaceMetaInStorage({ kind: 'blank', title: this.title || this.labId, fileCount: 0 });
       this._saveState({ flushFiles: true });
-      this._emitEvent('workspace:switched', { labId: this.labId, kind: 'blank', replaced: true });
+      this._emitEvent('workspace:switched', { labId: this.labId, kind: 'blank', repo: null, title: this.title || this.labId, replaced: true });
       this._showToast('Replaced workspace with empty workspace', 'info');
       return this.labId;
     }
@@ -20541,7 +20755,15 @@ int main() {
       } else {
         this._saveState({ flushSnapshotOnly: true });
       }
-      this._emitEvent('workspace:switched', { labId: cleanId });
+      const switchedKind = this._isBlankBase
+        ? 'blank'
+        : (this.repo ? 'repo' : ((meta && meta.kind) ? meta.kind : (this.lang === 'sql' ? 'sql' : 'lab')));
+      this._emitEvent('workspace:switched', {
+        labId: cleanId,
+        kind: switchedKind,
+        repo: this.repo || (meta && meta.repo) || null,
+        title: this.title || cleanId
+      });
       this._showToast(`Switched workspace to ${this.title || cleanId}`, 'info');
       return true;
     }
@@ -21650,6 +21872,7 @@ int main() {
             }
           }
 
+          this._updateWorkspaceUrlParam(this.labId);
           this._updateTopbarBrandTitle();
           this._registerWorkspaceMetaInStorage({
             kind: 'repo',
@@ -22186,6 +22409,7 @@ int main() {
       openBlankWorkspace(opts) { return this._instance ? this._instance.openBlankWorkspace(opts) : Promise.resolve(null); }
       newBlankWorkspace(title) { return this._instance ? this._instance.newBlankWorkspace(title) : null; }
       switchWorkspace(id, opts) { return this._instance ? this._instance.switchWorkspace(id, opts) : Promise.resolve(false); }
+      deleteWorkspace(id, opts) { return this._instance ? this._instance.deleteWorkspace(id, opts) : Promise.resolve(false); }
       openWelcomeTab() { if (this._instance) this._instance.openWelcomeTab(); }
       closeWelcomeTab() { if (this._instance) this._instance.closeWelcomeTab(); }
       openSettings(opts) { if (this._instance) this._instance.openSettings(opts); }
