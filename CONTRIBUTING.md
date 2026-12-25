@@ -50,6 +50,66 @@ bun run test:browser
 
 - [ ] `bun run build` succeeds, `bun run check:size` passes, and `bun run pack:check` passes.
 - [ ] `bun run lint`, `bun run check:boundaries`, `bun run typecheck`, and `bun run typecheck:strict` pass with zero errors.
-- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all 47 suites.
+- [ ] `bun run tests/run-all.js` and `node tests/run-all.js` pass all suites.
 - [ ] `bun run test:browser` passes all Playwright Chromium specs.
 - [ ] New features or bug fixes include regression tests in `tests/`.
+
+## Release Process
+
+Releases of `@innovatorved/code-lab` are published through the protected GitHub Actions workflow (`.github/workflows/release.yml`) using **npm Trusted Publishing (GitHub OIDC)** with cryptographic provenance attestations — no long-lived `NPM_TOKEN` secret is stored in GitHub.
+
+### One-Time Repository & npm Setup
+
+1. **GitHub Environment (`npm-release`)**:
+   - In GitHub repository **Settings → Environments**, create an environment named `npm-release`.
+   - Enable **Required reviewers** and add the repository maintainer(s) so every publish requires explicit manual approval.
+   - Restrict deployment branches to `main`.
+2. **npm Trusted Publishing**:
+   - On npmjs.com, open `@innovatorved/code-lab` → **Settings → Trusted Publisher** and link the GitHub Actions publisher:
+     - **Organization / user**: `innovatorved`
+     - **Repository**: `code-lab`
+     - **Workflow filename**: `release.yml`
+     - **Environment name**: `npm-release`
+   - Do **not** configure an `NPM_TOKEN` repository secret; the publish job exchanges a short-lived OIDC token (`id-token: write`) directly with npm (`npm publish --provenance --access public`).
+
+### Preparing a Release Commit on `main`
+
+Before triggering the release workflow, update the version consistently across all synced surfaces and add a `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`:
+
+- `package.json` (`version`)
+- All six private workspace manifests under `packages/*/package.json` (`@code-lab/commands`, `@code-lab/core`, `@code-lab/fs`, `@code-lab/settings`, `@code-lab/sql`, `@code-lab/ui`)
+- `src/index.ts` (line 2 banner comment) and `src/workbench.ts` (`CODELAB_VERSION`)
+- `examples/cloud-ide/package.json`, `examples/cloud-ide/src/pages/index.astro`, `examples/index.html`, `README.md`, and `ARCHITECTURE.md`
+
+Run the full local pre-release verification suite before pushing to `main`:
+
+```bash
+bun install --frozen-lockfile
+bun run typecheck
+bun run typecheck:strict
+bun run lint
+bun run check:boundaries
+bun audit
+bun run build
+bun run check:size
+bun run tests/run-all.js
+node tests/run-all.js
+bun run pack:check
+```
+
+### Triggering `.github/workflows/release.yml`
+
+1. Open **Actions → Release → Run workflow** on the `main` branch.
+2. Optionally run with **`dry_run: true`** first to execute all verification gates and inspect the generated `SHA256SUMS.txt` artifact without publishing.
+3. For a production release, leave `dry_run: false` (and leave `version` blank to use `package.json`, or enter the matching `0.x.y` semver string).
+4. After the `verify` job passes, review the summary and approve the `npm-release` environment gate.
+5. The `publish` job publishes `@innovatorved/code-lab` to npm with `--provenance --access public`, creates and pushes the `v<version>` git tag, and creates a GitHub Release with the `.tgz` tarball, `SHA256SUMS.txt`, and `CHANGELOG.md` notes.
+
+### Verifying a Published Release
+
+Consumers can verify both the npm provenance attestation and tarball checksum:
+
+```bash
+npm audit signatures
+sha256sum -c SHA256SUMS.txt
+```

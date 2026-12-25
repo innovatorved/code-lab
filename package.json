@@ -132,7 +132,7 @@
     "test:browser:all": "bunx playwright test",
     "test:browser:install": "bunx playwright install --with-deps chromium firefox webkit",
     "pack:check": "bun pm pack --dry-run",
-    "prepublishOnly": "bun run build && node tests/test-esm-exports.js && node tests/test-version-sync.js"
+    "prepublishOnly": "bun run lint && bun run typecheck:strict && bun run build && bun run check:size && bun run tests/run-all.js"
   },
   "dependencies": {
     "zod": "^4.6.7"
