@@ -42,8 +42,13 @@ console.log('   Accessibility Semantics, Live Regions, Landmarks & Reflow Regres
 console.log('════════════════════════════════════════════════════════════════════════════\n');
 
 test('A1: Markdown task checkboxes expose programmatic aria-label from task text', () => {
-  const html = CodeLab.renderMarkdown('- [ ] Write **unit** tests\n- [x] Run `npm test`\n- [ ] `onlycode`');
-  assert.match(html, /class="codelab-task-checkbox" data-cl-task-idx="0" aria-label="Write unit tests"/);
+  const html = CodeLab.renderMarkdown(
+    '- [ ] Write **unit** tests\n- [x] Run `npm test`\n- [ ] `onlycode`'
+  );
+  assert.match(
+    html,
+    /class="codelab-task-checkbox" data-cl-task-idx="0" aria-label="Write unit tests"/
+  );
   assert.match(html, /class="codelab-task-checkbox" data-cl-task-idx="1" checked aria-label="Run"/);
   assert.match(html, /class="codelab-task-checkbox" data-cl-task-idx="2" aria-label="Task 3"/);
 });
@@ -70,10 +75,18 @@ test('A2: Statusbar footer omits role="status"/aria-live and workbench mounts #c
 
 test('A3: Statusbar SCM and Problems buttons match visible text in aria-label', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
-  assert.ok(src.includes('data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control"'));
-  assert.ok(src.includes('data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems"'));
-  assert.ok(src.includes('scmBtn.setAttribute(\'aria-label\', `${gitBranch} — Source Control`)'));
-  assert.ok(src.includes('probsBtn.setAttribute(\'aria-label\', `${probsText} — Problems`)'));
+  assert.ok(
+    src.includes(
+      'data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control"'
+    )
+  );
+  assert.ok(
+    src.includes(
+      'data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems"'
+    )
+  );
+  assert.ok(src.includes("scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`)"));
+  assert.ok(src.includes("probsBtn.setAttribute('aria-label', `${probsText} — Problems`)"));
 });
 
 test('A4: Unnamed workbench and diff-editor controls have explicit accessible names', () => {
@@ -81,27 +94,39 @@ test('A4: Unnamed workbench and diff-editor controls have explicit accessible na
   const diffSrc = fs.readFileSync(path.join(ROOT, 'src', 'workbench', 'diff-editor.ts'), 'utf8');
 
   assert.ok(
-    wbSrc.includes('id="cl-split-run-trigger" title="More Execution Options" aria-label="More Execution Options"'),
+    wbSrc.includes(
+      'id="cl-split-run-trigger" title="More Execution Options" aria-label="More Execution Options"'
+    ),
     '#cl-split-run-trigger must have aria-label="More Execution Options"'
   );
   assert.ok(
-    wbSrc.includes('data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}"'),
+    wbSrc.includes(
+      'data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}"'
+    ),
     'Explorer new-file-folder button must have aria-label'
   );
   assert.ok(
-    wbSrc.includes('data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}"'),
+    wbSrc.includes(
+      'data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}"'
+    ),
     'Explorer new-folder-folder button must have aria-label'
   );
   assert.ok(
-    wbSrc.includes('data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}"'),
+    wbSrc.includes(
+      'data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}"'
+    ),
     'Explorer delete-folder button must have aria-label'
   );
   assert.ok(
-    wbSrc.includes('<label for="cl-stdin-textarea">Standard Input (std::cin / sys.stdin / process.stdin)</label>'),
+    wbSrc.includes(
+      '<label for="cl-stdin-textarea">Standard Input (std::cin / sys.stdin / process.stdin)</label>'
+    ),
     '#cl-stdin-textarea must have associated <label>'
   );
   assert.ok(
-    wbSrc.includes('id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package"'),
+    wbSrc.includes(
+      'id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package"'
+    ),
     '#cl-pkg-input must have aria-label'
   );
   assert.ok(
@@ -124,21 +149,48 @@ test('A5: xterm adapter enables screenReaderMode by default while keeping mirror
 
 test('A6: SQL diagnostics live region stays mounted without display: none', () => {
   const sqlStyles = fs.readFileSync(path.join(ROOT, 'packages', 'sql', 'src', 'styles.ts'), 'utf8');
-  const diagBlock = sqlStyles.slice(sqlStyles.indexOf('.cl-sql-diagnostics {'), sqlStyles.indexOf('.cl-sql-diag-row {'));
-  assert.ok(!diagBlock.includes('display: none'), '.cl-sql-diagnostics must not toggle display: none');
-  assert.ok(diagBlock.includes('.cl-sql-diagnostics:not([data-visible="true"])'), 'hidden state should use visually hidden CSS');
+  const diagBlock = sqlStyles.slice(
+    sqlStyles.indexOf('.cl-sql-diagnostics {'),
+    sqlStyles.indexOf('.cl-sql-diag-row {')
+  );
+  assert.ok(
+    !diagBlock.includes('display: none'),
+    '.cl-sql-diagnostics must not toggle display: none'
+  );
+  assert.ok(
+    diagBlock.includes('.cl-sql-diagnostics:not([data-visible="true"])'),
+    'hidden state should use visually hidden CSS'
+  );
 });
 
 test('A7: Cloud IDE landing overlay reflow CSS, skip link, and persistent log live region', () => {
-  const astro = fs.readFileSync(path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', 'index.astro'), 'utf8');
-  const overlayBlock = astro.slice(astro.indexOf('.landing-overlay {'), astro.indexOf('.landing-overlay.hidden {'));
-  assert.ok(overlayBlock.includes('align-items: flex-start;'), '.landing-overlay must use align-items: flex-start');
-  const cardBlock = astro.slice(astro.indexOf('.landing-card {'), astro.indexOf('.landing-topbar {'));
+  const astro = fs.readFileSync(
+    path.join(ROOT, 'examples', 'cloud-ide', 'src', 'pages', 'index.astro'),
+    'utf8'
+  );
+  const overlayBlock = astro.slice(
+    astro.indexOf('.landing-overlay {'),
+    astro.indexOf('.landing-overlay.hidden {')
+  );
+  assert.ok(
+    overlayBlock.includes('align-items: flex-start;'),
+    '.landing-overlay must use align-items: flex-start'
+  );
+  const cardBlock = astro.slice(
+    astro.indexOf('.landing-card {'),
+    astro.indexOf('.landing-topbar {')
+  );
   assert.ok(cardBlock.includes('margin: auto;'), '.landing-card must use margin: auto');
   assert.ok(astro.includes('<a class="skip-link" href="#main-content">Skip to main content</a>'));
   assert.ok(astro.includes('id="progress-box" role="log" aria-live="polite" aria-atomic="false"'));
-  const progressCss = astro.slice(astro.indexOf('.progress-box {'), astro.indexOf('.progress-line {'));
-  assert.ok(!progressCss.includes('display: none'), '.progress-box must remain mounted instead of display: none');
+  const progressCss = astro.slice(
+    astro.indexOf('.progress-box {'),
+    astro.indexOf('.progress-line {')
+  );
+  assert.ok(
+    !progressCss.includes('display: none'),
+    '.progress-box must remain mounted instead of display: none'
+  );
 });
 
 test('A8: All example host pages provide <main> landmarks and skip links', () => {
@@ -152,7 +204,10 @@ test('A8: All example host pages provide <main> landmarks and skip links', () =>
   for (const rel of exampleFiles) {
     const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(html.includes('<main '), `${rel} must define a <main> landmark`);
-    assert.ok(html.includes('Skip to main content</a>'), `${rel} must include a Skip to main content link`);
+    assert.ok(
+      html.includes('Skip to main content</a>'),
+      `${rel} must include a Skip to main content link`
+    );
   }
 });
 

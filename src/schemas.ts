@@ -75,7 +75,9 @@ export const GuidedLabExtensionOptionsSchema = z.object({
   shSolutionFiles: z.record(z.string(), z.string()).optional(),
   shFiles: z.record(z.string(), z.string()).optional(),
   summary: z.string().optional(),
-  onStepComplete: z.function({ input: [GuidedStepSchema, z.number()], output: z.void() }).optional(),
+  onStepComplete: z
+    .function({ input: [GuidedStepSchema, z.number()], output: z.void() })
+    .optional(),
   onLabComplete: z.function({ input: [z.string()], output: z.void() }).optional()
 });
 
@@ -193,11 +195,30 @@ export const CloneProgressPhaseSchema = z.enum([
 
 export type CloneProgressPhase = z.infer<typeof CloneProgressPhaseSchema>;
 
+export const CloneTruncationSummarySchema = z.object({
+  truncated: z.boolean(),
+  totalSkipped: z.number().int().nonnegative(),
+  skippedBinary: z.number().int().nonnegative(),
+  skippedTooLarge: z.number().int().nonnegative(),
+  skippedOverLimit: z.number().int().nonnegative(),
+  maxFiles: z.number().int().positive(),
+  maxFileSize: z.number().int().positive(),
+  samplePaths: z.object({
+    binary: z.array(z.string()),
+    tooLarge: z.array(z.string()),
+    overLimit: z.array(z.string())
+  })
+});
+
+export type CloneTruncationSummary = z.infer<typeof CloneTruncationSummarySchema>;
+
 export const CloneProgressEventSchema = z.object({
   phase: CloneProgressPhaseSchema,
   message: z.string(),
   loaded: z.number().optional(),
-  total: z.number().optional()
+  total: z.number().optional(),
+  code: z.string().optional(),
+  truncation: CloneTruncationSummarySchema.optional()
 });
 
 export type CloneProgressEvent = z.infer<typeof CloneProgressEventSchema>;
@@ -206,9 +227,15 @@ export const GitHubCloneOptionsSchema = z.object({
   intoRoot: z.boolean().default(true),
   targetDir: z.string().default('/workspace'),
   branch: z.string().optional(),
+  token: z.string().optional(),
+  signal: z.any().optional(),
   depth: z.number().int().positive().optional(),
   maxFiles: z.number().int().positive().default(2000),
-  maxFileSize: z.number().int().positive().default(5 * 1024 * 1024),
+  maxFileSize: z
+    .number()
+    .int()
+    .positive()
+    .default(5 * 1024 * 1024),
   concurrency: z.number().int().positive().default(8),
   clearExisting: z.boolean().default(false),
   onProgress: z.function({ input: [z.any()], output: z.void() }).optional(),
@@ -227,7 +254,10 @@ export const RuntimeExecuteOptionsSchema = z.object({
   printReplResult: z.boolean().optional(),
   testFilter: z.union([z.string(), z.array(z.string()), z.null()]).optional(),
   timeoutMs: z.number().positive().default(30000),
-  maxOutputBytes: z.number().positive().default(256 * 1024),
+  maxOutputBytes: z
+    .number()
+    .positive()
+    .default(256 * 1024),
   maxConsoleCalls: z.number().positive().default(5000),
   instanceId: z.string().optional(),
   concurrent: z.boolean().optional(),

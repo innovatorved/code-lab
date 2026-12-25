@@ -31,7 +31,9 @@ async function interceptCdnToLocalDist(page: import('@playwright/test').Page) {
 }
 
 test.describe('Workbench & Host Accessibility', () => {
-  test('standalone workbench exposes valid landmarks, skip link, statusbar semantics, and named controls', async ({ page }) => {
+  test('standalone workbench exposes valid landmarks, skip link, statusbar semantics, and named controls', async ({
+    page
+  }) => {
     await interceptCdnToLocalDist(page);
     await page.goto('/workbench?theme=dark&persist=0');
     await expect(page.locator('#cl-statusbar')).toBeVisible();
@@ -60,7 +62,10 @@ test.describe('Workbench & Host Accessibility', () => {
     expect(probsLabel || '').toContain(probsVisible);
 
     // Split run trigger & explorer folder action buttons have accessible names
-    await expect(page.locator('#cl-split-run-trigger')).toHaveAttribute('aria-label', 'More Execution Options');
+    await expect(page.locator('#cl-split-run-trigger')).toHaveAttribute(
+      'aria-label',
+      'More Execution Options'
+    );
     const folderActions = page.locator('.codelab-folder-item .codelab-node-action');
     const folderActionCount = await folderActions.count();
     expect(folderActionCount).toBeGreaterThan(0);
@@ -80,9 +85,16 @@ test.describe('Workbench & Host Accessibility', () => {
     expect(box && box.width > 40 && box.height > 15).toBeTruthy();
   });
 
-  test('host pages with <main> avoid duplicate main landmarks and expose focus-visible skip links', async ({ page }) => {
+  test('host pages with <main> avoid duplicate main landmarks and expose focus-visible skip links', async ({
+    page
+  }) => {
     await interceptCdnToLocalDist(page);
-    for (const url of ['/examples/index.html', '/examples/guided-lab-embed.html', '/examples/sql-playground-embed.html', '/cloud-ide']) {
+    for (const url of [
+      '/examples/index.html',
+      '/examples/guided-lab-embed.html',
+      '/examples/sql-playground-embed.html',
+      '/cloud-ide?blank=1'
+    ]) {
       await page.goto(url);
       await page.waitForSelector('main', { timeout: 15000 });
       await expect(page.locator('main, [role="main"]')).toHaveCount(1);
@@ -105,7 +117,9 @@ test.describe('Workbench & Host Accessibility', () => {
     }
   });
 
-  test('SQL diagnostics live region remains mounted in accessibility tree without display: none', async ({ page }) => {
+  test('SQL diagnostics live region remains mounted in accessibility tree without display: none', async ({
+    page
+  }) => {
     await interceptCdnToLocalDist(page);
     await page.goto('/examples/sql-playground-embed.html');
     const diag = page.locator('.cl-sql-diagnostics');
@@ -116,7 +130,9 @@ test.describe('Workbench & Host Accessibility', () => {
     expect(displayWhenEmpty).not.toBe('none');
   });
 
-  test('Cloud IDE landing overlay reflows at 320px width without clipping or horizontal overflow and keeps #progress-box mounted', async ({ page }) => {
+  test('Cloud IDE landing overlay reflows at 320px width without clipping or horizontal overflow and keeps #progress-box mounted', async ({
+    page
+  }) => {
     await interceptCdnToLocalDist(page);
     await page.setViewportSize({ width: 320, height: 568 });
     await page.goto('/cloud-ide');

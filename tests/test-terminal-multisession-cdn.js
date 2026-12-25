@@ -47,7 +47,9 @@ class MultiSessionTerminalManager {
     this._counter++;
     const id = `term-${this._counter}`;
     const sessionName = name || `Terminal ${this._counter}`;
-    const ptyEngine = terminal.createPTYTerminalEngine ? terminal.createPTYTerminalEngine(null) : null;
+    const ptyEngine = terminal.createPTYTerminalEngine
+      ? terminal.createPTYTerminalEngine(null)
+      : null;
 
     const session = {
       id,
@@ -117,7 +119,10 @@ class MultiSessionTerminalManager {
       return { stdout: '', stderr: '', exitCode: 0 };
     }
     if (cmd.startsWith('export ')) {
-      const match = cmd.slice(7).trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      const match = cmd
+        .slice(7)
+        .trim()
+        .match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
       if (match) {
         s.env[match[1]] = match[2];
         return { stdout: '', stderr: '', exitCode: 0 };
@@ -160,7 +165,9 @@ class MultiCdnResolver {
         // Verify hash integrity
         const actualHash = this.computeHash(cached.content);
         if (actualHash !== locked.integrity) {
-          throw new Error(`Integrity mismatch for ${lockKey}: expected ${locked.integrity}, got ${actualHash}`);
+          throw new Error(
+            `Integrity mismatch for ${lockKey}: expected ${locked.integrity}, got ${actualHash}`
+          );
         }
         return { source: 'cache', content: cached.content, integrity: actualHash, cdn: cached.cdn };
       }
@@ -198,7 +205,9 @@ class MultiCdnResolver {
       }
     }
 
-    throw new Error(`Failed to resolve ${spec} across all CDNs. Last error: ${lastError ? lastError.message : 'Not found'}`);
+    throw new Error(
+      `Failed to resolve ${spec} across all CDNs. Last error: ${lastError ? lastError.message : 'Not found'}`
+    );
   }
 
   parseSpec(spec) {
@@ -494,7 +503,9 @@ async function runSuite() {
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
-  console.log(`Multi-Session Terminal & Multi-CDN Suite Complete: ${passed} passed, ${failed} failed`);
+  console.log(
+    `Multi-Session Terminal & Multi-CDN Suite Complete: ${passed} passed, ${failed} failed`
+  );
   console.log('────────────────────────────────────────────────────────────────────────────\n');
 
   if (failed > 0) {
@@ -502,7 +513,7 @@ async function runSuite() {
   }
 }
 
-runSuite().catch(err => {
+runSuite().catch((err) => {
   console.error(err);
   process.exit(1);
 });

@@ -6,6 +6,8 @@
  * produced by nested `html\`...\`` calls.
  */
 
+import { escapeHtml as escapeHtmlCore } from '../packages/core/src/html';
+
 const SAFE_HTML_BRAND = Symbol.for('codelab.SafeHtml');
 
 export interface SafeHtml {
@@ -30,21 +32,16 @@ class SafeHtmlImpl implements SafeHtml {
 export function isSafeHtml(value: unknown): value is SafeHtml {
   return Boolean(
     value &&
-      typeof value === 'object' &&
-      (value as Record<symbol, unknown>)[SAFE_HTML_BRAND] === true &&
-      typeof (value as { __html?: unknown }).__html === 'string'
+    typeof value === 'object' &&
+    (value as Record<symbol, unknown>)[SAFE_HTML_BRAND] === true &&
+    typeof (value as { __html?: unknown }).__html === 'string'
   );
 }
 
 export function escapeHtml(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (isSafeHtml(value)) return value.__html;
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return escapeHtmlCore(value);
 }
 
 export function raw(trustedHtml: string): SafeHtml {
@@ -80,7 +77,8 @@ const _htmlNamespace = {
   html
 };
 
-const _globalRoot = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
+const _globalRoot =
+  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
 if (_globalRoot && !_globalRoot.CodeLabHtml) {
   _globalRoot.CodeLabHtml = _htmlNamespace;
 }

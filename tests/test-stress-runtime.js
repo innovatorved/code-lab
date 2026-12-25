@@ -36,8 +36,10 @@ async function main() {
   // ── Suite 1: Complex Generics ─────────────────────────────────────────────
   console.log('--- Suite 1: Complex TypeScript Generics ---');
 
-  await runTest('1.1 Deeply nested generic tree with multi-type parameter constraints', async () => {
-    const code = `
+  await runTest(
+    '1.1 Deeply nested generic tree with multi-type parameter constraints',
+    async () => {
+      const code = `
       interface Node<T> {
         value: T;
         children: Array<Node<T>>;
@@ -59,13 +61,14 @@ async function main() {
       const root = tree.getRoot();
       console.log('TREE_COUNT:' + (1 + root.children.length));
     `;
-    const res = await executeInVirtualRuntime({
-      entry: 'tree.ts',
-      files: { 'tree.ts': code }
-    });
-    assert.strictEqual(res.exitCode, 0, `Expected 0, got ${res.exitCode}: ${res.stderr}`);
-    assert.ok(res.stdout.includes('TREE_COUNT:2'));
-  });
+      const res = await executeInVirtualRuntime({
+        entry: 'tree.ts',
+        files: { 'tree.ts': code }
+      });
+      assert.strictEqual(res.exitCode, 0, `Expected 0, got ${res.exitCode}: ${res.stderr}`);
+      assert.ok(res.stdout.includes('TREE_COUNT:2'));
+    }
+  );
 
   await runTest('1.2 Generic arrow functions with keyof constraint', async () => {
     const code = `
@@ -106,8 +109,10 @@ async function main() {
     assert.ok(res.stdout.includes('BUILDER_LEN:10'));
   });
 
-  await runTest('1.4 Complex conditional and mapped type declarations stripped cleanly', async () => {
-    const code = `
+  await runTest(
+    '1.4 Complex conditional and mapped type declarations stripped cleanly',
+    async () => {
+      const code = `
       type DeepPartial<T> = {
         [P in keyof T]?: T[P] extends (infer U)[]
           ? DeepPartial<U>[]
@@ -124,13 +129,14 @@ async function main() {
       const c: DeepPartial<Config> = { network: { ports: [80, 443] } };
       console.log('CONFIG_PORTS:' + JSON.stringify(c.network.ports));
     `;
-    const res = await executeInVirtualRuntime({
-      entry: 'types.ts',
-      files: { 'types.ts': code }
-    });
-    assert.strictEqual(res.exitCode, 0, `Expected 0: ${res.stderr}`);
-    assert.ok(res.stdout.includes('CONFIG_PORTS:[80,443]'));
-  });
+      const res = await executeInVirtualRuntime({
+        entry: 'types.ts',
+        files: { 'types.ts': code }
+      });
+      assert.strictEqual(res.exitCode, 0, `Expected 0: ${res.stderr}`);
+      assert.ok(res.stdout.includes('CONFIG_PORTS:[80,443]'));
+    }
+  );
 
   // ── Suite 2: Async Iterators & Generators ─────────────────────────────────
   console.log('\n--- Suite 2: Async Iterators & Generators ---');
@@ -245,12 +251,16 @@ async function main() {
     assert.ok(typeof res.exitCode === 'number', 'Must return an exit code');
     assert.ok(res.exitCode === 0 || res.exitCode === 1, 'Must be 0 or 1');
     if (res.exitCode === 1) {
-      assert.ok(res.stderr.includes('SyntaxError') || res.stderr.includes('Invalid or unexpected token'));
+      assert.ok(
+        res.stderr.includes('SyntaxError') || res.stderr.includes('Invalid or unexpected token')
+      );
     }
   });
 
-  await runTest('3.2 Derived class constructor parameter properties and super(...) ordering', async () => {
-    const code = `
+  await runTest(
+    '3.2 Derived class constructor parameter properties and super(...) ordering',
+    async () => {
+      const code = `
       class Animal {
         constructor(public readonly species: string) {}
       }
@@ -269,13 +279,14 @@ async function main() {
       const d = new Dog('Canine', 'Rex', 4);
       console.log('DOG_INFO:' + d.getInfo());
     `;
-    const res = await executeInVirtualRuntime({
-      entry: 'classes.ts',
-      files: { 'classes.ts': code }
-    });
-    assert.strictEqual(res.exitCode, 0, `Expected 0: ${res.stderr}`);
-    assert.ok(res.stdout.includes('DOG_INFO:Rex (Canine, 4y)'));
-  });
+      const res = await executeInVirtualRuntime({
+        entry: 'classes.ts',
+        files: { 'classes.ts': code }
+      });
+      assert.strictEqual(res.exitCode, 0, `Expected 0: ${res.stderr}`);
+      assert.ok(res.stdout.includes('DOG_INFO:Rex (Canine, 4y)'));
+    }
+  );
 
   await runTest('3.3 Private class fields (#field) and static block execution', async () => {
     const code = `
@@ -368,7 +379,9 @@ async function main() {
       files: { 'rec.js': code }
     });
     assert.strictEqual(res.exitCode, 1);
-    assert.ok(res.stderr.includes('Maximum call stack size exceeded') || res.stderr.includes('RangeError'));
+    assert.ok(
+      res.stderr.includes('Maximum call stack size exceeded') || res.stderr.includes('RangeError')
+    );
   });
 
   await runTest('5.2 Output flood truncation under runaway console calls', async () => {
@@ -385,7 +398,9 @@ async function main() {
     });
     assert.strictEqual(res.exitCode, 0);
     assert.strictEqual(res.outputTruncated, true);
-    assert.ok(res.stdout.includes('[Output truncated: exceeded 256 KB limit]') || res.stdout.length <= 20000);
+    assert.ok(
+      res.stdout.includes('[Output truncated: exceeded 256 KB limit]') || res.stdout.length <= 20000
+    );
   });
 
   await runTest('5.3 process.exit(code) semantics with non-zero exit code', async () => {

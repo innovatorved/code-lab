@@ -4,18 +4,52 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CodeLab — Guided Lab Embed</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.9.0/dist/code-lab.css"
+    />
     <style>
-      html, body, #lab { margin: 0; padding: 0; width: 100%; height: 100vh; }
-      .codelab-skip-link { position: fixed; top: 8px; left: 8px; z-index: 10000; padding: 8px 14px; border-radius: 6px; background: #f4f4f5; color: #0f0f10; font-family: system-ui, sans-serif; font-size: 13px; font-weight: 600; text-decoration: none; }
-      .codelab-skip-link:not(:focus):not(:focus-visible) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+      html,
+      body,
+      #lab {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100vh;
+      }
+      .codelab-skip-link {
+        position: fixed;
+        top: 8px;
+        left: 8px;
+        z-index: 10000;
+        padding: 8px 14px;
+        border-radius: 6px;
+        background: #f4f4f5;
+        color: #0f0f10;
+        font-family: system-ui, sans-serif;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .codelab-skip-link:not(:focus):not(:focus-visible) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
     </style>
   </head>
   <body>
     <a class="codelab-skip-link" href="#lab">Skip to main content</a>
     <main id="lab" tabindex="-1"></main>
 
-    <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.8.2/dist/code-lab.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.9.0/dist/code-lab.js"></script>
     <script>
       window.CodeLab.mount('#lab', {
         id: 'guided-rate-limiter',
@@ -33,18 +67,23 @@
           {
             id: 'step-1',
             title: 'Implement allow()',
-            instructions: 'Return `true` when tokens remain and decrement the bucket; otherwise return `false`.',
+            instructions:
+              'Return `true` when tokens remain and decrement the bucket; otherwise return `false`.',
             hint: 'Initialize `this.tokens = capacity` in the constructor and decrement when `this.tokens > 0`.',
             targetFile: 'bucket.js'
           }
         ],
         starterFiles: {
-          'bucket.js': 'export class TokenBucket {\n  constructor(capacity) {\n    this.tokens = capacity;\n  }\n  allow() {\n    // TODO: decrement and return true if tokens > 0\n    return false;\n  }\n}\n',
-          'demo.js': 'import { TokenBucket } from "./bucket.js";\nconst b = new TokenBucket(2);\nconsole.log(b.allow(), b.allow(), b.allow());\n',
-          'test.js': 'import assert from "node:assert/strict";\nimport { TokenBucket } from "./bucket.js";\nconst b = new TokenBucket(2);\nassert.equal(b.allow(), true);\nassert.equal(b.allow(), true);\nassert.equal(b.allow(), false);\nconsole.log("All assertions passed!");\n'
+          'bucket.js':
+            'export class TokenBucket {\n  constructor(capacity) {\n    this.tokens = capacity;\n  }\n  allow() {\n    // TODO: decrement and return true if tokens > 0\n    return false;\n  }\n}\n',
+          'demo.js':
+            'import { TokenBucket } from "./bucket.js";\nconst b = new TokenBucket(2);\nconsole.log(b.allow(), b.allow(), b.allow());\n',
+          'test.js':
+            'import assert from "node:assert/strict";\nimport { TokenBucket } from "./bucket.js";\nconst b = new TokenBucket(2);\nassert.equal(b.allow(), true);\nassert.equal(b.allow(), true);\nassert.equal(b.allow(), false);\nconsole.log("All assertions passed!");\n'
         },
         solutionFiles: {
-          'bucket.js': 'export class TokenBucket {\n  constructor(capacity) {\n    this.tokens = capacity;\n  }\n  allow() {\n    if (this.tokens <= 0) return false;\n    this.tokens--;\n    return true;\n  }\n}\n'
+          'bucket.js':
+            'export class TokenBucket {\n  constructor(capacity) {\n    this.tokens = capacity;\n  }\n  allow() {\n    if (this.tokens <= 0) return false;\n    this.tokens--;\n    return true;\n  }\n}\n'
         }
       });
     </script>

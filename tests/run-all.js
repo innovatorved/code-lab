@@ -25,16 +25,22 @@ const SUITE_TIMEOUT_MS = 5 * 60 * 1000;
 const SUITES = [
   'tests/test-dist-only-imports.js',
   'tests/test-all-builds.js',
+  'tests/test-vfs-adjacency-index.js',
   'tests/test-runtime-advanced.js',
+  'tests/test-worker-vfs-deltas.js',
   'tests/test-option1-shell-bun-http.js',
   'tests/test-frameworks.js',
   'tests/test-esm-exports.js',
   'tests/test-installer-integrity.js',
+  'tests/test-installer-concurrency.js',
   'tests/test-coreutils-adversarial.js',
   'tests/test-stress-shell.js',
   'tests/test-workbench-ui.js',
+  'tests/test-theme-contrast.js',
   'tests/test-terminal-streaming.js',
+  'tests/test-terminal-line-controller.js',
   'tests/test-git-clone-streaming.js',
+  'tests/test-github-clone-ergonomics.js',
   'tests/test-streaming-clone.js',
   'tests/test-m1-adversarial-challenger.js',
   'tests/test-m1-adversarial-edge-cases.js',
@@ -53,6 +59,7 @@ const SUITES = [
   'tests/test-logger-save-errors.js',
   'tests/test-zip-engine.js',
   'tests/test-cascading-storage.js',
+  'tests/test-perf-persistence.js',
   'tests/test-search-replace.js',
   'tests/test-diagnostics-store.js',
   'tests/test-scm-engine.js',
@@ -62,17 +69,24 @@ const SUITES = [
   'tests/test-cpp-extension.js',
   'tests/test-python-extension.js',
   'tests/test-linux-extension.js',
+  'tests/test-lazy-bundles.js',
   'tests/test-ide-power-features.js',
   'tests/test-p0-audit-regressions.js',
   'tests/test-p1-audit-regressions.js',
   'tests/test-modular-packages.js',
+  'tests/test-keybindings-editor.js',
+  'tests/test-modal-dialog-controller.js',
   'tests/test-vscode-platform.js',
   'tests/test-sql-playground.js',
+  'tests/test-tab-escape.js',
   'tests/test-version-sync.js',
   'tests/test-typescript-consolidation.js',
   'tests/test-untracked-dist.js',
+  'tests/test-confirmation-dialogs.js',
   'tests/test-vscode-workbench.js',
   'tests/test-accessibility.js',
+  'tests/test-tablist-accessibility.js',
+  'tests/test-split-editor-groups.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
@@ -98,7 +112,7 @@ function formatDuration(ms) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const suites = opts.filter
-    ? SUITES.filter(s => s.toLowerCase().includes(opts.filter.toLowerCase()))
+    ? SUITES.filter((s) => s.toLowerCase().includes(opts.filter.toLowerCase()))
     : SUITES;
 
   if (opts.list) {
@@ -175,7 +189,7 @@ function main() {
     }
   }
 
-  const failed = results.filter(r => r.status !== 0);
+  const failed = results.filter((r) => r.status !== 0);
   const totalMs = Date.now() - startedAt;
 
   console.log('');
@@ -185,7 +199,9 @@ function main() {
   for (const r of results) {
     const mark = r.status === 0 ? '✔' : '✘';
     const reason = r.reason ? ` — ${r.reason}` : '';
-    console.log(`${mark} ${r.suite.padEnd(58)} ${formatDuration(r.durationMs).padStart(8)}${reason}`);
+    console.log(
+      `${mark} ${r.suite.padEnd(58)} ${formatDuration(r.durationMs).padStart(8)}${reason}`
+    );
   }
   console.log('-'.repeat(78));
   console.log(

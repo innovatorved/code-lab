@@ -1,4 +1,4 @@
-# `@innovatorved/code-lab` Architecture (v0.8.2)
+# `@innovatorved/code-lab` Architecture (v0.9.0)
 
 `@innovatorved/code-lab` is an embeddable, browser-native Node.js v22 + Bun v1.1 + WASI C++20 + Python 3.12 IDE, first-class SQL playground (`@innovatorved/code-lab/sql`), POSIX shell, PTY terminal, and virtual execution sandbox with self-contained browser bundles (zero runtime dependencies in `dist/*`; Zod schemas available under `@innovatorved/code-lab/schemas`; modular extensions under `@innovatorved/code-lab/extensions/{guided-lab,javascript,typescript,cpp,python,linux}`).
 
@@ -42,16 +42,19 @@ It is designed around two strictly decoupled layers that can be used together (`
 `CodeLabRuntime` is a self-contained browser execution engine that requires **zero server infrastructure** and **zero COOP/COEP headers**.
 
 ### 1.1 Web Worker Isolation & Preemption
+
 - **Warm Worker Pool**: `executeInWorker(options)` maintains a warm `Blob`-backed Web Worker for sub-millisecond cold starts and spawns isolated workers for concurrent runs.
 - **Hard Preemption**: Infinite `while(true)` loops or hung timers are terminated cleanly via `worker.terminate()` after `timeoutMs` (default `15000ms`) or immediately when `cancelWorkerExecution()` is invoked.
 - **Automatic Resource Cleanup**: All timers (`setTimeout`, `setInterval`, `setImmediate`), virtual sockets, and pending test promises are tracked in a `resourceTracker` and cleaned up on exit.
 
 ### 1.2 In-Memory POSIX Virtual File System (`createVirtualFs`)
+
 - Hierarchical inode tree pre-populated with `/workspace`, `/tmp`, `/etc`, `/home`, and `/home/user`.
 - Full `node:fs` and `node:fs/promises` APIs: `readFileSync`, `writeFileSync`, `appendFileSync`, `mkdirSync`, `readdirSync`, `statSync`, `unlinkSync`, `renameSync`, `copyFileSync`, `cpSync`, `symlinkSync`, `readlinkSync`, `openSync`, `writeSync`, `readSync`, `fsyncSync`, `closeSync`, `createReadStream`, and `createWriteStream`.
 - Real-time byte size, UTF-8 preview, and 16-byte hex dump snapshots (`vfs.getSnapshot()`) for inspecting binary WAL logs, SSTables, and SQLite tables.
 
 ### 1.3 Node.js v22 & Bun v1.1 Shims
+
 - **50 Built-in Node.js Modules**: `fs`, `fs/promises`, `path`, `crypto`, `events`, `stream`, `stream/promises`, `stream/web`, `stream/consumers`, `http`, `https`, `http2`, `net`, `tls`, `dgram`, `zlib`, `util`, `util/types`, `assert`, `assert/strict`, `buffer`, `url`, `querystring`, `timers`, `timers/promises`, `perf_hooks`, `string_decoder`, `dns`, `dns/promises`, `os`, `child_process`, `worker_threads`, `vm`, `readline`, `readline/promises`, `async_hooks`, `diagnostics_channel`, `v8`, `domain`, `cluster`, `repl`, `inspector`, `trace_events`, `wasi`, `tty`, `constants`, `console`, `module`, `process`, and `node:test`.
 - **Bun v1.1 API (`Bun`, `'bun'`, `'bun:test'`, `'bun:sqlite'`)**:
   - `Bun.serve({ port, fetch, error })` binds directly to the shared `VirtualPortTable`.
@@ -60,6 +63,7 @@ It is designed around two strictly decoupled layers that can be used together (`
   - `bun:test` provides Jest-compatible `expect()` matchers (`toBe`, `toEqual`, `toContain`, `toThrow`, `toHaveLength`, etc.) plus `describe`, `test`, `it`, `beforeAll`, `afterAll`, `beforeEach`, `afterEach`, and `mock()`.
 
 ### 1.4 Virtual Port Table & Loopback Networking (`createVirtualPortTable`)
+
 - `VirtualPortTable` coordinates active listeners across `http.createServer().listen(port)`, `net.createServer().listen(port)`, and `Bun.serve({ port })`.
 - Loopback requests from `fetch('http://localhost:PORT/...')`, `http.request()`, `curl`, and the Workbench's Mini HTTP Client are routed in-memory with zero network latency and recorded in the HTTP/TCP trace log.
 - Emits `listen` / `close` lifecycle events via `on(event, fn)`, `off(event, fn)`, and `emit(event, ...args)`, letting the Workbench react instantly when a script binds or releases a port.
@@ -70,6 +74,7 @@ It is designed around two strictly decoupled layers that can be used together (`
 ## 2. POSIX Shell & Coreutils (`src/shell.ts`)
 
 `createPosixShell` implements a complete POSIX shell interpreter inside the browser:
+
 - **Lexer & Recursive-Descent AST Parser**: Supports single/double quotes, escape sequences, pipelines (`cmd1 | cmd2 | cmd3`), logical operators (`&&`, `||`, `;`), background execution (`&`), I/O redirection (`>`, `>>`, `<`, `<<<`, `2>`, `2>&1`, `&>`), environment variable expansion (`$VAR`, `${VAR:-default}`, `${VAR:=default}`, `${#VAR}`, `$?`, `$$`), command substitution (`$(...)`), arithmetic expansion (`$((...))`), brace expansion (`{a,b,c}`, `{1..5}`), and globbing (`*`, `?`, `**`).
 - **73 Built-in Coreutils**:
   - File & Directory: `ls`, `cat`, `head`, `tail`, `wc`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`, `touch`, `ln`, `pwd`, `cd`, `find`, `tree`, `stat`, `file`, `du`, `df`, `chmod`, `chown`, `mktemp`, `basename`, `dirname`, `realpath`.
@@ -83,6 +88,7 @@ It is designed around two strictly decoupled layers that can be used together (`
 ## 3. PTY Terminal Engine (`src/terminal.ts`)
 
 `PTYTerminalEngine` provides an interactive terminal UI and ANSI/VT100 escape sequence parser:
+
 - **Foreground Command Execution Lock**: Tracks `isBusy` / `isCommandRunning()` across synchronous and asynchronous `onCommand` promises plus external `isRunning()` callbacks. While a foreground command is running, the active prompt line (`#cl-pty-active-line`) is hidden (`data-busy="true"`), the submitted command is echoed immediately before output streams, and new keystrokes/submissions are blocked until completion (while `Ctrl+C` remains active to dispatch `SIGINT`).
 - **Background Job Isolation (`&`)**: Background jobs spawned via `cmd &` in `PosixShell` receive an independent per-job `AbortController` linked to the job table (`jobs`, `fg`, `bg`, `kill %1`), ensuring foreground `Ctrl+C` interrupts only the foreground pipeline without killing background servers or jobs.
 - Supports SGR 16-color, 256-color (`38;5;n`), and 24-bit TrueColor (`38;2;r;g;b`) foreground/background attributes, bold, dim, italic, underline, and partial SGR resets (`22`, `23`, `24`, `39`, `49`).
@@ -93,6 +99,7 @@ It is designed around two strictly decoupled layers that can be used together (`
 ## 4. IDE Workbench (`src/workbench.ts`)
 
 `CodeLabWorkbench` and `<code-lab>` provide the full visual IDE experience:
+
 - **Guided Challenge & Reference Sandbox Modes**: Step-by-step verification (`Verify Step`), AST/symbol jump-to-TODO, hints, and unified/split diff comparison against starter or solution files.
 - **Monaco Editor + Zero-Dependency Fallback**: Automatic TypeScript/JavaScript IntelliSense with full ambient declarations for Node.js v22 and Bun v1.1 (`NODE_AMBIENT_DTS`).
 - **6-Tab Bottom Drawer**:
@@ -109,6 +116,7 @@ It is designed around two strictly decoupled layers that can be used together (`
 ## 5. Build & Distribution Pipeline (`tools/bundle.js`)
 
 Running `bun run build` (`bun run tools/bundle.js`) produces:
+
 - `dist/code-lab.js` & `dist/code-lab.esm.js` (complete runtime + shell + terminal + workbench bundle)
 - `dist/runtime.js` & `dist/runtime.esm.js` (headless virtual runtime)
 - `dist/shell.js` & `dist/shell.esm.js` (standalone POSIX shell & coreutils)
@@ -129,16 +137,16 @@ Running `bun run build` (`bun run tools/bundle.js`) produces:
 
 `@innovatorved/code-lab` includes five strict, zero-`@ts-nocheck` leaf modules (`tsconfig.strict.json`) that close key usability gaps compared to **StackBlitz WebContainers**, **CodeSandbox Sandpack**, and **VS Code for the Web (`vscode.dev`)** while preserving zero server dependencies and zero COOP/COEP header requirements:
 
-| Capability | StackBlitz / CodeSandbox / VS Code Web | `@innovatorved/code-lab` Implementation |
-| :--- | :--- | :--- |
-| **Project Archive Export / Import** | Download/upload project as `.zip` archive | `src/zip.ts` (`createZip`, `extractZip`, `computeCrc32`, `sanitizeZipPath`) — RFC-compliant PKZIP STORE (`0x04034b50`) encoder/decoder with zip-slip path traversal protection and workbench `exportProjectZip()` / `importProjectZip()` helpers |
-| **Durable Workspace Persistence** | IndexedDB workspace storage with fallback | `src/storage.ts` (`WorkspaceStorage`, `createWorkspaceStorage`) — Cascading 3-tier persistence (`IndexedDB` → `localStorage` → in-memory `Map`) with quota-exceeded self-healing fallback |
-| **Workspace Search & Replace** | Multi-file regex/glob search & replace (`Cmd+Shift+F`) | `src/search.ts` (`searchInFiles`, `replaceInFiles`, `matchesGlob`) — Cross-file search & replace supporting case sensitivity, whole-word matching, regular expressions, and include/exclude globs |
-| **Unified Diagnostics & Problems** | Problems panel aggregating compiler & test markers | `src/diagnostics.ts` (`DiagnosticsStore`, `createDiagnosticsStore`) — Structured diagnostic store (`error`, `warning`, `info`) with stack-trace parser (`parseRuntimeError`) and node:test failure ingestion |
-| **Visual Source Control (SCM)** | Staging, unstaging, diffing, and commit history | `src/scm.ts` (`createGitState`, `computeGitStatus`, `stageFile`, `unstageFile`, `commitChanges`, `computeShortCommitHash`) — Pure TypeScript SCM state machine synced with the POSIX shell `git` command |
-| **Live Preview & Error Overlay** | Hot/debounced reload, console bridge, runtime error overlay | `src/csp.ts` (`buildPreviewShims`) + `src/workbench.ts` — 300ms debounced VFS-synced auto-reload, `codelab:preview-console` forwarding to terminal logs, and `codelab:preview-error` in-frame overlay |
+| Capability                          | StackBlitz / CodeSandbox / VS Code Web                      | `@innovatorved/code-lab` Implementation                                                                                                                                                                                                          |
+| :---------------------------------- | :---------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Project Archive Export / Import** | Download/upload project as `.zip` archive                   | `src/zip.ts` (`createZip`, `extractZip`, `computeCrc32`, `sanitizeZipPath`) — RFC-compliant PKZIP STORE (`0x04034b50`) encoder/decoder with zip-slip path traversal protection and workbench `exportProjectZip()` / `importProjectZip()` helpers |
+| **Durable Workspace Persistence**   | IndexedDB workspace storage with fallback                   | `src/storage.ts` (`WorkspaceStorage`, `createWorkspaceStorage`) — Cascading 3-tier persistence (`IndexedDB` → `localStorage` → in-memory `Map`) with quota-exceeded self-healing fallback                                                        |
+| **Workspace Search & Replace**      | Multi-file regex/glob search & replace (`Cmd+Shift+F`)      | `src/search.ts` (`searchInFiles`, `replaceInFiles`, `matchesGlob`) — Cross-file search & replace supporting case sensitivity, whole-word matching, regular expressions, and include/exclude globs                                                |
+| **Unified Diagnostics & Problems**  | Problems panel aggregating compiler & test markers          | `src/diagnostics.ts` (`DiagnosticsStore`, `createDiagnosticsStore`) — Structured diagnostic store (`error`, `warning`, `info`) with stack-trace parser (`parseRuntimeError`) and node:test failure ingestion                                     |
+| **Visual Source Control (SCM)**     | Staging, unstaging, diffing, and commit history             | `src/scm.ts` (`createGitState`, `computeGitStatus`, `stageFile`, `unstageFile`, `commitChanges`, `computeShortCommitHash`) — Pure TypeScript SCM state machine synced with the POSIX shell `git` command                                         |
+| **Live Preview & Error Overlay**    | Hot/debounced reload, console bridge, runtime error overlay | `src/csp.ts` (`buildPreviewShims`) + `src/workbench.ts` — 300ms debounced VFS-synced auto-reload, `codelab:preview-console` forwarding to terminal logs, and `codelab:preview-error` in-frame overlay                                            |
 
-All 51 test suites (`bun run test:all` and `node tests/run-all.js`) and the Playwright Chromium E2E suite (`bun run test:browser`) verify these modules and end-to-end workbench flows against the built `dist/*` artifacts.
+All 65 test suites (`bun run test:all` and `node tests/run-all.js`) and the Playwright Chromium E2E suite (`bun run test:browser`) verify these modules and end-to-end workbench flows against the built `dist/*` artifacts.
 
 ---
 
@@ -168,5 +176,3 @@ The opt-in Linux extension runs a real Linux kernel compiled to WebAssembly ([un
 - **Reset**: `reset()` recreates the kernel from the step snapshot (or the fresh-boot snapshot) with `createKernel({ distro, restore })`, then reopens every pty. All guest-mutating operations go through one queue, so a reset never interleaves with a check.
 - **Teardown**: `workbench.destroy()` → `dispose()` closes ptys, runs `poweroff` and stops the workers.
 - **Hosting**: unkernel reads the distro image only through HTTP Range requests (it rejects any non-`206` response). Static hosts that ignore `Range`, such as Cloudflare Pages, can serve it through a small page-scoped service worker that downloads the image once into Cache Storage and answers each Range request from memory; [`examples/cloud-ide/public/linux-lab/sw.js`](./examples/cloud-ide/public/linux-lab/sw.js) is the reference. The page must wait until that worker controls it before mounting, because the kernel's Web Workers inherit the page's service worker. `node tools/fetch-unkernel.js --out public/linux` downloads the pinned SDK and image with sha512/sha256 verification for fully self-hosted, same-origin deployments.
-
-

@@ -11,55 +11,238 @@
 import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
+import { escapeHtml } from '../../packages/core/src/html';
+import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
+import {
+  createTabEscapeController,
+  updateAriaDescribedByTokens,
+  type TabEscapeChangeReason,
+  type TabEscapeController
+} from '@code-lab/core';
 
-interface XtermRuntimeClasses {
+let _xtermHintSeq = 0;
+
+export interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
   FitAddon: typeof FitAddon;
   WebLinksAddon: typeof WebLinksAddon;
 }
 
 let _cachedXtermClasses: XtermRuntimeClasses | null = null;
+let _xtermRuntimeUrl: string | null = null;
+let _xtermLoadPromise: Promise<XtermRuntimeClasses | null> | null = null;
+let _xtermLoadFailed = false;
 
-function getXtermRuntimeClasses(): XtermRuntimeClasses {
-  if (!_cachedXtermClasses) {
-    // Lazy-require ESM builds so esbuild wraps xterm in a deferred __esm/__commonJS factory
-    // (keeping Node/Bun headless imports free of xterm's MessageChannel queue and ~38 KB smaller gzipped)
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const xtermMod = require('@xterm/xterm/lib/xterm.mjs') as { Terminal: typeof Terminal };
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fitMod = require('@xterm/addon-fit/lib/addon-fit.mjs') as { FitAddon: typeof FitAddon };
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const linksMod = require('@xterm/addon-web-links/lib/addon-web-links.mjs') as {
-      WebLinksAddon: typeof WebLinksAddon;
-    };
-    _cachedXtermClasses = {
-      Terminal: xtermMod.Terminal,
-      FitAddon: fitMod.FitAddon,
-      WebLinksAddon: linksMod.WebLinksAddon
-    };
+const _capturedXtermScriptSrc: string | null = (() => {
+  try {
+    if (typeof document !== 'undefined') {
+      const cs = document.currentScript as HTMLScriptElement | null;
+      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
+        return cs.src;
+      }
+    }
+  } catch (_err) {
+    void _err;
   }
-  return _cachedXtermClasses;
+  return null;
+})();
+
+function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClasses {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<XtermRuntimeClasses>;
+  return (
+    typeof obj.Terminal === 'function' &&
+    typeof obj.FitAddon === 'function' &&
+    typeof obj.WebLinksAddon === 'function'
+  );
+}
+
+function readGlobalXtermRuntime(): XtermRuntimeClasses | null {
+  const g = globalThis as unknown as { CodeLabXtermRuntime?: unknown };
+  if (isValidXtermRuntime(g.CodeLabXtermRuntime)) {
+    _cachedXtermClasses = g.CodeLabXtermRuntime;
+    _xtermLoadFailed = false;
+    return _cachedXtermClasses;
+  }
+  return null;
+}
+
+export function registerXtermRuntime(classes: XtermRuntimeClasses | null): void {
+  _cachedXtermClasses = classes;
+  _xtermLoadFailed = false;
+  _xtermLoadPromise = null;
+}
+
+export function configureXtermRuntimeUrl(url: string | null): void {
+  _xtermRuntimeUrl = url;
+  _xtermLoadFailed = false;
+  _xtermLoadPromise = null;
+}
+
+export function getLoadedXtermRuntimeClasses(): XtermRuntimeClasses | null {
+  return _cachedXtermClasses || readGlobalXtermRuntime();
+}
+
+export function isXtermRuntimeLoaded(): boolean {
+  return getLoadedXtermRuntimeClasses() !== null;
+}
+
+export function hasXtermRuntimeLoadFailed(): boolean {
+  return _xtermLoadFailed;
+}
+
+function resolveXtermRuntimeUrl(explicitUrl?: string): string {
+  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
+    return explicitUrl.trim();
+  }
+  if (typeof _xtermRuntimeUrl === 'string' && _xtermRuntimeUrl.trim().length > 0) {
+    return _xtermRuntimeUrl.trim();
+  }
+  const g = globalThis as unknown as { __CODELAB_XTERM_RUNTIME_URL__?: unknown };
+  if (
+    typeof g.__CODELAB_XTERM_RUNTIME_URL__ === 'string' &&
+    g.__CODELAB_XTERM_RUNTIME_URL__.trim().length > 0
+  ) {
+    return g.__CODELAB_XTERM_RUNTIME_URL__.trim();
+  }
+  if (_capturedXtermScriptSrc) {
+    try {
+      return new URL('./chunks/xterm-runtime.js', _capturedXtermScriptSrc).href;
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    const scripts = document.querySelectorAll('script[src]');
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      const src = (scripts[i] as HTMLScriptElement).src;
+      if (src && /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
+        try {
+          return new URL('./chunks/xterm-runtime.js', src).href;
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  }
+  return '/dist/chunks/xterm-runtime.js';
+}
+
+export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRuntimeClasses | null> {
+  const existing = getLoadedXtermRuntimeClasses();
+  if (existing) return Promise.resolve(existing);
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return Promise.resolve(null);
+  }
+  if (_xtermLoadPromise && !explicitUrl) {
+    return _xtermLoadPromise;
+  }
+
+  const url = resolveXtermRuntimeUrl(explicitUrl);
+  const promise = new Promise<XtermRuntimeClasses | null>((resolve) => {
+    const alreadyLoaded = getLoadedXtermRuntimeClasses();
+    if (alreadyLoaded) {
+      resolve(alreadyLoaded);
+      return;
+    }
+
+    try {
+      const existingScript =
+        typeof document.querySelector === 'function'
+          ? (document.querySelector(
+              `script[data-codelab-xterm-runtime="${url}"]`
+            ) as HTMLScriptElement | null)
+          : null;
+      if (existingScript) {
+        if (existingScript.dataset.codelabLoaded === 'true') {
+          const rt = getLoadedXtermRuntimeClasses();
+          if (!rt) _xtermLoadFailed = true;
+          resolve(rt);
+          return;
+        }
+        if (existingScript.dataset.codelabLoaded === 'error') {
+          _xtermLoadFailed = true;
+          resolve(null);
+          return;
+        }
+        existingScript.addEventListener(
+          'load',
+          () => {
+            const rt = getLoadedXtermRuntimeClasses();
+            if (!rt) _xtermLoadFailed = true;
+            resolve(rt);
+          },
+          { once: true }
+        );
+        existingScript.addEventListener(
+          'error',
+          () => {
+            _xtermLoadFailed = true;
+            _xtermLoadPromise = null;
+            resolve(null);
+          },
+          { once: true }
+        );
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = url;
+      script.async = true;
+      script.dataset.codelabXtermRuntime = url;
+      script.addEventListener(
+        'load',
+        () => {
+          script.dataset.codelabLoaded = 'true';
+          const rt = getLoadedXtermRuntimeClasses();
+          if (!rt) {
+            _xtermLoadFailed = true;
+            _xtermLoadPromise = null;
+          }
+          resolve(rt);
+        },
+        { once: true }
+      );
+      script.addEventListener(
+        'error',
+        () => {
+          script.dataset.codelabLoaded = 'error';
+          _xtermLoadFailed = true;
+          _xtermLoadPromise = null;
+          resolve(null);
+        },
+        { once: true }
+      );
+      const parent = document.head || document.documentElement || document.body;
+      if (!parent) {
+        _xtermLoadFailed = true;
+        _xtermLoadPromise = null;
+        resolve(null);
+        return;
+      }
+      parent.appendChild(script);
+    } catch (_err) {
+      void _err;
+      _xtermLoadFailed = true;
+      _xtermLoadPromise = null;
+      resolve(null);
+    }
+  });
+
+  if (!explicitUrl) {
+    _xtermLoadPromise = promise;
+  }
+  return promise;
 }
 
 interface SharedTerminalHelpers {
   ansiToHtml?: (text: string) => string;
-  escapeHtml?: (str: string) => string;
   resolveAnsiControlCodes?: (text: string) => string;
 }
 
 function getTerminalHelpers(): SharedTerminalHelpers {
   const g = globalThis as unknown as { CodeLabTerminal?: SharedTerminalHelpers };
   return g.CodeLabTerminal || {};
-}
-
-function escapeHtml(str: string): string {
-  const fn = getTerminalHelpers().escapeHtml;
-  if (typeof fn === 'function') return fn(str);
-  return String(str == null ? '' : str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function ansiToHtml(text: string): string {
@@ -97,25 +280,17 @@ export interface XtermAdapterOptions {
   onResize?: (cols: number, rows: number) => void;
   onOpenFileLink?: (filePath: string, line: number, column: number) => void;
   onOpenUrl?: (url: string) => boolean | void;
+  onTabEscapeChange?: (
+    tabMovesFocus: boolean,
+    message: string,
+    reason: TabEscapeChangeReason
+  ) => void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
+  xtermRuntimeUrl?: string;
+  onXtermUnavailable?: () => void;
   /** Enable xterm.js screen reader accessibility tree (defaults to true). */
   screenReaderMode?: boolean;
-}
-
-const VALID_LOG_TYPES = new Set([
-  'stdout',
-  'stderr',
-  'system',
-  'info',
-  'warn',
-  'error',
-  'success'
-]);
-
-function sanitizeLogType(type?: string): string {
-  const t = String(type || 'stdout').trim();
-  return VALID_LOG_TYPES.has(t) ? t : 'stdout';
 }
 
 export function getXtermTheme(mode: string = 'dark'): ITheme {
@@ -129,14 +304,14 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
       black: '#171717',
       red: '#b42318',
       green: '#067647',
-      yellow: '#b54708',
+      yellow: '#9a3b04',
       blue: '#1d4ed8',
       magenta: '#7e22ce',
       cyan: '#0f766e',
       white: '#5c5c5c',
-      brightBlack: '#6b6b6b',
+      brightBlack: '#5e5e5e',
       brightRed: '#c2410c',
-      brightGreen: '#15803d',
+      brightGreen: '#0f6b32',
       brightYellow: '#854d0e',
       brightBlue: '#2563eb',
       brightMagenta: '#6b21a8',
@@ -151,7 +326,7 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
       cursor: '#ffffff',
       cursorAccent: '#000000',
       selectionBackground: 'rgba(255, 255, 255, 0.35)',
-      black: '#000000',
+      black: '#82828b',
       red: '#f87171',
       green: '#34d399',
       yellow: '#fbbf24',
@@ -175,7 +350,7 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
     cursor: '#f4f4f5',
     cursorAccent: '#0f0f10',
     selectionBackground: 'rgba(244, 244, 245, 0.22)',
-    black: '#18181a',
+    black: '#82828b',
     red: '#f87171',
     green: '#34d399',
     yellow: '#fbbf24',
@@ -197,26 +372,24 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
 export function canUseXtermInEnvironment(container?: unknown): boolean {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (typeof HTMLCanvasElement === 'undefined') return false;
-  if (container !== undefined && (!container || typeof (container as Element).appendChild !== 'function')) {
+  if (
+    container !== undefined &&
+    (!container || typeof (container as Element).appendChild !== 'function')
+  ) {
     return false;
   }
   // Detect lightweight Node mock-DOMs that do not implement real Element layout APIs
   const probe = document.createElement('div');
-  if (typeof probe.getBoundingClientRect !== 'function' || typeof window.getComputedStyle !== 'function') {
+  if (
+    typeof probe.getBoundingClientRect !== 'function' ||
+    typeof window.getComputedStyle !== 'function'
+  ) {
     return false;
   }
   if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
     return false;
   }
   return true;
-}
-
-interface ReadLineQueueItem {
-  promptText: string;
-  prevPrompt: string | null;
-  _activated: boolean;
-  cleanup: (() => void) | null;
-  resolve: (value: string | null) => void;
 }
 
 const FILE_LINK_RE =
@@ -249,24 +422,33 @@ export class XtermTerminalEngine {
   public xterm: Terminal | null = null;
   public fitAddon: FitAddon | null = null;
 
-  private _readLineQueue: ReadLineQueueItem[] = [];
+  private readonly _lineController: TerminalLineController;
   private _themeMode: string;
   private _resizeObserver: ResizeObserver | null = null;
   private _fitRaf = 0;
   private _disposed = false;
   private _promptVisibleInXterm = false;
+  private _promptRowCount = 1;
+  private _promptCursorRow = 0;
+  private _searchFailed = false;
+  private _pasteGeneration = 0;
   private _pendingMirrorLine = '';
   private _activeMirrorEl: HTMLElement | null = null;
   private _domListeners: Array<{ target: EventTarget; type: string; fn: EventListener }> = [];
   private _rawReplay = '';
   private _rawDecoder: TextDecoder | null = null;
   private static readonly RAW_REPLAY_MAX = 256 * 1024;
+  private readonly _hintId: string;
+  private readonly _statusId: string;
+  private readonly _tabEscape: TabEscapeController;
 
   constructor(container: HTMLElement | null, options: XtermAdapterOptions = {}) {
     this.container = container || null;
     this.options = options || {};
     this.maxScrollback =
-      typeof options.maxScrollback === 'number' && Number.isFinite(options.maxScrollback) && options.maxScrollback > 0
+      typeof options.maxScrollback === 'number' &&
+      Number.isFinite(options.maxScrollback) &&
+      options.maxScrollback > 0
         ? Math.floor(options.maxScrollback)
         : 3000;
     this.maxHistory = 1000;
@@ -293,13 +475,49 @@ export class XtermTerminalEngine {
     this.isBusy = false;
     this._themeMode = options.theme || 'dark';
     this.onCommand = typeof options.onCommand === 'function' ? options.onCommand : null;
-    this.getCompletions = typeof options.getCompletions === 'function' ? options.getCompletions : null;
+    this.getCompletions =
+      typeof options.getCompletions === 'function' ? options.getCompletions : null;
     this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
     this.mode = options.mode === 'raw' ? 'raw' : 'line';
     this.onData = typeof options.onData === 'function' ? options.onData : null;
+    this._lineController = new TerminalLineController(this);
+    const seq = ++_xtermHintSeq;
+    this._hintId = `cl-xterm-exit-hint-${seq}`;
+    this._statusId = `cl-xterm-a11y-status-${seq}`;
+    this._tabEscape = createTabEscapeController({
+      trigger: this.mode === 'raw' ? 'shift-escape' : 'escape',
+      onModeChange: (enabled, reason) => {
+        this._onTabEscapeModeChange(enabled, reason);
+      }
+    });
 
     if (this.container) {
       this.mount(this.container);
+    }
+  }
+
+  private _onTabEscapeModeChange(enabled: boolean, reason: TabEscapeChangeReason): void {
+    const surface = this.container?.querySelector('#cl-terminal-surface') as HTMLElement | null;
+    if (surface) {
+      surface.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+    }
+    const message = enabled
+      ? 'Tab moves focus. Press Tab or Shift+Tab to leave the terminal.'
+      : 'Tab sent to terminal.';
+    if (typeof this.options.onTabEscapeChange === 'function') {
+      this.options.onTabEscapeChange(enabled, message, reason);
+    } else if (reason === 'toggle' || reason === 'input') {
+      const statusEl = this.container?.querySelector(`#${this._statusId}`) as HTMLElement | null;
+      if (statusEl) {
+        statusEl.textContent = message;
+      }
+    }
+  }
+
+  private _syncExitHintText(): void {
+    const hintEl = this.container?.querySelector(`#${this._hintId}`) as HTMLElement | null;
+    if (hintEl) {
+      hintEl.textContent = this._tabEscape.instructionText;
     }
   }
 
@@ -311,14 +529,18 @@ export class XtermTerminalEngine {
     const next = mode === 'raw' ? 'raw' : 'line';
     if (next === this.mode) return;
     if (next === 'raw') {
+      this._pasteGeneration++;
       this._eraseXtermPromptIfVisible();
       this.buffer = '';
       this.cursor = 0;
       this.searchMode = false;
+      this._searchFailed = false;
       this.isBusy = false;
-      this._drainReadLineQueue(null);
+      this._lineController.drainReadLineQueue(null);
     }
     this.mode = next;
+    this._tabEscape.setTrigger(next === 'raw' ? 'shift-escape' : 'escape');
+    this._syncExitHintText();
     if (this.xterm) {
       this.xterm.options.convertEol = next !== 'raw';
     }
@@ -339,7 +561,9 @@ export class XtermTerminalEngine {
     if (this.xterm) this.xterm.write(text);
     this._rawReplay += text;
     if (this._rawReplay.length > XtermTerminalEngine.RAW_REPLAY_MAX) {
-      this._rawReplay = this._rawReplay.slice(this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX);
+      this._rawReplay = this._rawReplay.slice(
+        this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX
+      );
     }
     this._appendMirrorStream(text, 'stdout');
   }
@@ -357,7 +581,10 @@ export class XtermTerminalEngine {
 
   private _getColoredPrompt(): string {
     if (this.searchMode) {
-      return `\x1b[36m(reverse-i-search)\x1b[0m\`${this.searchQuery}': `;
+      const failed =
+        this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1);
+      const label = failed ? '(failed reverse-i-search)' : '(reverse-i-search)';
+      return `\x1b[36m${label}\x1b[0m\`${this.searchQuery}': `;
     }
     if (this.promptOverride !== null) {
       return this.promptOverride;
@@ -366,11 +593,12 @@ export class XtermTerminalEngine {
       return '\x1b[1;32m>\x1b[0m ';
     }
     const rawCwd = this.cwd || '/workspace';
-    const displayCwd = rawCwd === '/home/codelab'
-      ? '~'
-      : rawCwd.startsWith('/home/codelab/')
-        ? '~' + rawCwd.slice('/home/codelab'.length)
-        : rawCwd;
+    const displayCwd =
+      rawCwd === '/home/codelab'
+        ? '~'
+        : rawCwd.startsWith('/home/codelab/')
+          ? '~' + rawCwd.slice('/home/codelab'.length)
+          : rawCwd;
     return `\x1b[1;32mcodelab\x1b[0m:\x1b[1m${displayCwd}\x1b[0m$ `;
   }
 
@@ -438,12 +666,15 @@ export class XtermTerminalEngine {
     if (logEl.children.length !== this.logs.length) {
       const prevCount = logEl.children.length;
       logEl.innerHTML = this.logs
-        .map((item) => `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`)
+        .map(
+          (item) =>
+            `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`
+        )
         .join('');
       if (this.xterm) {
         if (this.logs.length === 0) {
           this.xterm.reset();
-          this._promptVisibleInXterm = false;
+          this._resetPromptTracking();
           this.updateActiveLine();
         } else if (this.logs.length > prevCount) {
           this._eraseXtermPromptIfVisible();
@@ -461,7 +692,7 @@ export class XtermTerminalEngine {
 
   public isCommandRunning(): boolean {
     if (this.mode === 'raw') return false;
-    return Boolean(this.isBusy && this._readLineQueue.length === 0);
+    return Boolean(this.isBusy && !this._lineController.hasPendingReadLine());
   }
 
   public fit(): void {
@@ -491,24 +722,66 @@ export class XtermTerminalEngine {
     return raw.replace(/\r?\n/g, '\r\n');
   }
 
+  private _resetPromptTracking(): void {
+    this._promptVisibleInXterm = false;
+    this._promptRowCount = 1;
+    this._promptCursorRow = 0;
+  }
+
   private _eraseXtermPromptIfVisible(): void {
     if (this.xterm && this._promptVisibleInXterm) {
-      this.xterm.write('\r\x1b[2K');
-      this._promptVisibleInXterm = false;
+      const moveUp = this._promptCursorRow > 0 ? `\x1b[${this._promptCursorRow}A` : '';
+      const clearCode = this._promptRowCount > 1 ? '\x1b[J' : '\x1b[2K';
+      this.xterm.write(`${moveUp}\r${clearCode}`);
+      this._resetPromptTracking();
     }
   }
 
   private _redrawXtermPromptLine(): void {
     if (!this.xterm || this.mode === 'raw') return;
     if (this.isCommandRunning()) {
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
       return;
     }
     const coloredPrompt = this._getColoredPrompt();
-    const afterLen = Math.max(0, this.buffer.length - this.cursor);
-    const moveBack = afterLen > 0 ? `\x1b[${afterLen}D` : '';
-    this.xterm.write(`\r\x1b[2K${coloredPrompt}${this.buffer}${moveBack}`);
+    const cols =
+      typeof this.xterm.cols === 'number' && Number.isFinite(this.xterm.cols) ? this.xterm.cols : 0;
+
+    if (cols <= 0) {
+      const afterLen = Math.max(0, this.buffer.length - this.cursor);
+      const moveBack = afterLen > 0 ? `\x1b[${afterLen}D` : '';
+      this.xterm.write(`\r\x1b[2K${coloredPrompt}${this.buffer}${moveBack}`);
+      this._promptVisibleInXterm = true;
+      this._promptRowCount = 1;
+      this._promptCursorRow = 0;
+      return;
+    }
+
+    const visiblePromptLen = coloredPrompt.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').length;
+    const clampedCursor = Math.max(0, Math.min(this.cursor, this.buffer.length));
+    const totalLen = visiblePromptLen + this.buffer.length;
+    const cursorOffset = visiblePromptLen + clampedCursor;
+    const endRow = totalLen > 0 ? Math.floor((totalLen - 1) / cols) : 0;
+    const clearCode = this._promptRowCount > 1 || endRow > 0 ? '\x1b[J' : '\x1b[2K';
+    const erasePrefix = this._promptVisibleInXterm
+      ? `${this._promptCursorRow > 0 ? `\x1b[${this._promptCursorRow}A` : ''}\r${clearCode}`
+      : `\r${clearCode}`;
+
+    let moveSeq = '';
+    let targetRow = endRow;
+    if (cursorOffset < totalLen) {
+      targetRow = Math.floor(cursorOffset / cols);
+      const targetCol = cursorOffset % cols;
+      const rowsUp = endRow - targetRow;
+      moveSeq = '\r';
+      if (rowsUp > 0) moveSeq += `\x1b[${rowsUp}A`;
+      if (targetCol > 0) moveSeq += `\x1b[${targetCol + 1}G`;
+    }
+
+    this.xterm.write(`${erasePrefix}${coloredPrompt}${this.buffer}${moveSeq}`);
     this._promptVisibleInXterm = true;
+    this._promptRowCount = endRow + 1;
+    this._promptCursorRow = targetRow;
   }
 
   private _pushMirrorLog(type: string, text: string): { type: string; text: string } {
@@ -542,7 +815,9 @@ export class XtermTerminalEngine {
     let working = combined;
     if (lastClear !== -1) {
       const skipLen = lastClear === clearRis ? 2 : 4;
-      working = combined.slice(lastClear + skipLen).replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
+      working = combined
+        .slice(lastClear + skipLen)
+        .replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
       this._clearMirrorDomOnly();
     }
 
@@ -605,19 +880,22 @@ export class XtermTerminalEngine {
         .slice(lastClear + skipLen)
         .replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
       this.xterm.reset();
+      this._resetPromptTracking();
       this._clearMirrorDomOnly();
       if (afterClear) {
-        const colored = type === 'stderr' && !afterClear.includes('\x1b[')
-          ? `\x1b[31m${this._toCrLf(afterClear)}\x1b[0m`
-          : this._toCrLf(afterClear);
+        const colored =
+          type === 'stderr' && !afterClear.includes('\x1b[')
+            ? `\x1b[31m${this._toCrLf(afterClear)}\x1b[0m`
+            : this._toCrLf(afterClear);
         this.xterm.write(colored);
         this._appendMirrorStream(afterClear, type);
       }
     } else {
       if (this.xterm) {
-        const formatted = type === 'stderr' && !str.includes('\x1b[')
-          ? `\x1b[31m${this._toCrLf(str)}\x1b[0m`
-          : this._toCrLf(str);
+        const formatted =
+          type === 'stderr' && !str.includes('\x1b[')
+            ? `\x1b[31m${this._toCrLf(str)}\x1b[0m`
+            : this._toCrLf(str);
         this.xterm.write(formatted);
       }
       this._appendMirrorStream(str, type);
@@ -644,7 +922,7 @@ export class XtermTerminalEngine {
 
   public clear(): void {
     this._clearMirrorDomOnly();
-    this._promptVisibleInXterm = false;
+    this._resetPromptTracking();
     if (this.mode === 'raw') {
       this._rawReplay = '';
       if (this.xterm) this.xterm.clear();
@@ -660,72 +938,11 @@ export class XtermTerminalEngine {
     return [...this.history];
   }
 
-  private _activateNextReadLine(): void {
-    if (this._readLineQueue.length === 0) return;
-    const head = this._readLineQueue[0];
-    if (head && !head._activated) {
-      head._activated = true;
-      head.prevPrompt = this.promptOverride;
-      this.promptOverride = head.promptText;
-    }
-  }
-
-  private _drainReadLineQueue(result: string | null = null): void {
-    if (this._readLineQueue.length === 0) return;
-    const queued = this._readLineQueue.splice(0, this._readLineQueue.length);
-    let restoredPrompt: string | null | undefined = undefined;
-    for (const entry of queued) {
-      if (entry._activated && restoredPrompt === undefined) {
-        restoredPrompt = entry.prevPrompt;
-      }
-      if (entry.cleanup) entry.cleanup();
-    }
-    if (restoredPrompt !== undefined) {
-      this.promptOverride = restoredPrompt;
-    }
-    for (const entry of queued) {
-      try {
-        entry.resolve(result);
-      } catch (_err) {
-        void _err;
-      }
-    }
-  }
-
-  public readLine(promptText: string = '', options: { signal?: AbortSignal } = {}): Promise<string | null> {
-    if (options.signal?.aborted) {
-      return Promise.resolve(null);
-    }
-    return new Promise((resolve) => {
-      const item: ReadLineQueueItem = {
-        promptText: String(promptText ?? ''),
-        prevPrompt: null,
-        _activated: false,
-        cleanup: null,
-        resolve
-      };
-      if (options.signal) {
-        const onAbort = () => {
-          const idx = this._readLineQueue.indexOf(item);
-          if (idx !== -1) {
-            this._readLineQueue.splice(idx, 1);
-            if (item._activated) {
-              this.promptOverride = item.prevPrompt;
-              this._activateNextReadLine();
-            }
-            this.updateActiveLine();
-            resolve(null);
-          }
-        };
-        options.signal.addEventListener('abort', onAbort, { once: true });
-        item.cleanup = () => {
-          options.signal?.removeEventListener('abort', onAbort);
-        };
-      }
-      this._readLineQueue.push(item);
-      this._activateNextReadLine();
-      this.updateActiveLine();
-    });
+  public readLine(
+    promptText: string = '',
+    options: { signal?: AbortSignal } = {}
+  ): Promise<string | null> {
+    return this._lineController.readLine(promptText, options);
   }
 
   public focus(): void {
@@ -763,12 +980,18 @@ export class XtermTerminalEngine {
     this.container = container;
 
     const initialLogsHtml = this.logs
-      .map((item) => `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`)
+      .map(
+        (item) =>
+          `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`
+      )
       .join('');
 
     const fontPx = this.options.fontSize || 13;
+    const hintText = escapeHtml(this._tabEscape.instructionText);
     this.container.innerHTML = `
-      <div class="codelab-terminal codelab-terminal--xterm" id="cl-terminal-surface" tabindex="0" style="font-size:${fontPx}px;">
+      <div class="codelab-terminal codelab-terminal--xterm" id="cl-terminal-surface" tabindex="-1" data-tab-moves-focus="false" style="font-size:${fontPx}px;">
+        <span class="codelab-sr-only" id="${this._hintId}" data-cl-preserve-id="true" data-role="terminal-exit-hint">${hintText}</span>
+        <span class="codelab-sr-only" id="${this._statusId}" data-cl-preserve-id="true" role="status" aria-live="polite"></span>
         <div class="codelab-xterm-mount" id="cl-xterm-mount"></div>
         <div class="codelab-terminal__mirror" aria-hidden="true">
           <div class="codelab-terminal__log" id="cl-terminal-log">${initialLogsHtml}</div>
@@ -777,7 +1000,7 @@ export class XtermTerminalEngine {
           </div>
         </div>
         <form class="codelab-repl" id="cl-repl-form" style="position:absolute;opacity:0;width:1px;height:1px;overflow:hidden;">
-          <input type="text" class="codelab-repl__input" id="cl-repl-input" autocomplete="off" spellcheck="false" aria-label="Terminal command input" value="${escapeHtml(this.buffer)}">
+          <input type="text" class="codelab-repl__input" id="cl-repl-input" autocomplete="off" spellcheck="false" aria-label="Terminal command input" aria-describedby="${this._hintId}" value="${escapeHtml(this.buffer)}">
         </form>
       </div>
     `;
@@ -788,152 +1011,20 @@ export class XtermTerminalEngine {
     const surface = this.container.querySelector('#cl-terminal-surface') as HTMLElement | null;
 
     if (xtermMount && canUseXtermInEnvironment(xtermMount)) {
-      const { Terminal: XtermTerminal, FitAddon: XtermFitAddon, WebLinksAddon: XtermWebLinksAddon } =
-        getXtermRuntimeClasses();
-      const computedMono =
-        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-          ? window.getComputedStyle(xtermMount).getPropertyValue('--cl-font-mono').trim()
-          : '';
-      const term = new XtermTerminal({
-        fontFamily:
-          this.options.fontFamily ||
-          computedMono ||
-          '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
-        fontSize: this.options.fontSize || 13,
-        lineHeight: 1.35,
-        cursorBlink: true,
-        cursorStyle: 'block',
-        convertEol: this.mode !== 'raw',
-        scrollback: this.maxScrollback,
-        allowProposedApi: true,
-        screenReaderMode: this.options.screenReaderMode !== false,
-        theme: getXtermTheme(this._themeMode)
-      });
-
-      const fitAddon = new XtermFitAddon();
-      term.loadAddon(fitAddon);
-
-      const webLinksAddon = new XtermWebLinksAddon((_event, uri) => {
-        if (this.options.onOpenUrl) {
-          const handled = this.options.onOpenUrl(uri);
-          if (handled === true) return;
-        }
-        if (typeof window !== 'undefined') {
-          window.open(uri, '_blank', 'noopener,noreferrer');
-        }
-      });
-      term.loadAddon(webLinksAddon);
-
-      // Register file:line:col clickable diagnostic links
-      term.registerLinkProvider({
-        provideLinks: (bufferLineNumber, callback) => {
-          const line = term.buffer.active.getLine(bufferLineNumber - 1);
-          if (!line) {
-            callback(undefined);
-            return;
-          }
-          const lineText = line.translateToString(true);
-          const links: Array<{
-            range: { start: { x: number; y: number }; end: { x: number; y: number } };
-            text: string;
-            activate: () => void;
-          }> = [];
-          FILE_LINK_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = FILE_LINK_RE.exec(lineText)) !== null) {
-            const fullMatch = m[0];
-            const relFile = m[1];
-            const lineNum = Number(m[2] || m[4] || 1);
-            const colNum = Number(m[3] || m[5] || 1);
-            const startX = m.index + 1;
-            const endX = m.index + fullMatch.length;
-            links.push({
-              range: {
-                start: { x: startX, y: bufferLineNumber },
-                end: { x: endX, y: bufferLineNumber }
-              },
-              text: fullMatch,
-              activate: () => {
-                if (this.options.onOpenFileLink) {
-                  this.options.onOpenFileLink(relFile, lineNum, colNum);
-                }
-              }
-            });
-          }
-          callback(links.length > 0 ? links : undefined);
-        }
-      });
-
-      term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
-        if (ev.type !== 'keydown') return true;
-        const isMetaOnly = ev.metaKey && !ev.ctrlKey;
-        const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
-        // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
-        if ((isMetaOnly && (ev.key === 'c' || ev.key === 'C')) || (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))) {
-          if (term.hasSelection() && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(term.getSelection()).catch((err) => {
-              if (typeof console !== 'undefined' && console.debug) {
-                console.debug('[xterm] clipboard write failed:', err);
-              }
-            });
-          }
-          return false;
-        }
-        // Cmd+K clears terminal on macOS
-        if (isMetaOnly && (ev.key === 'k' || ev.key === 'K')) {
-          ev.preventDefault();
-          this.clear();
-          return false;
-        }
-        // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
-        if (this.mode === 'raw') {
-          if (ev.ctrlKey && ev.key === '`') return false;
-          if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) return false;
-          return true;
-        }
-        // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
-        if (ev.ctrlKey && ev.key === '`') {
-          return false;
-        }
-        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) {
-          return false;
-        }
-        return true;
-      });
-
-      term.open(xtermMount);
-      this.xterm = term;
-      this.fitAddon = fitAddon;
-
-      if (this.mode === 'raw') {
-        if (this._rawReplay) term.write(this._rawReplay);
+      const loaded = getLoadedXtermRuntimeClasses();
+      if (loaded) {
+        this._attachXtermInstance(xtermMount, loaded);
       } else {
-        // Replay initial logs if session already had history before remount
-        for (const entry of this.logs) {
-          const txt = String(entry.text || '');
-          if (!txt) continue;
-          const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
-          term.write(this._toCrLf(withNewline));
-        }
-      }
-
-      term.onData((data) => {
-        if (this.mode === 'raw') {
-          if (this.onData) this.onData(data);
-          return;
-        }
-        this._handleXtermData(data);
-      });
-
-      if (typeof ResizeObserver !== 'undefined') {
-        this._resizeObserver = new ResizeObserver(() => {
-          this._scheduleFit();
+        this.updateActiveLine();
+        void loadXtermRuntimeClasses(this.options.xtermRuntimeUrl).then((classes) => {
+          if (this._disposed || this.container !== container || this.xterm) return;
+          if (classes) {
+            this._attachXtermInstance(xtermMount, classes);
+          } else if (typeof this.options.onXtermUnavailable === 'function') {
+            this.options.onXtermUnavailable();
+          }
         });
-        this._resizeObserver.observe(xtermMount);
       }
-
-      this._scheduleFit();
-      this.updateActiveLine();
     }
 
     if (surface) {
@@ -951,7 +1042,8 @@ export class XtermTerminalEngine {
           return;
         }
         const nextVal = replInput.value || '';
-        const nextPos = typeof replInput.selectionStart === 'number' ? replInput.selectionStart : nextVal.length;
+        const nextPos =
+          typeof replInput.selectionStart === 'number' ? replInput.selectionStart : nextVal.length;
         if (nextVal !== this.buffer || nextPos !== this.cursor) {
           this.buffer = nextVal;
           this.cursor = nextPos;
@@ -969,12 +1061,23 @@ export class XtermTerminalEngine {
           void this.pasteText(text);
         }
       });
-      this._addDomListener(replInput, 'input', syncFromReplInput);
+      this._addDomListener(replInput, 'input', () => {
+        this._tabEscape.handleInput();
+        syncFromReplInput();
+      });
+      this._addDomListener(replInput, 'blur', () => {
+        this._tabEscape.handleBlur();
+      });
       this._addDomListener(replInput, 'change', syncFromReplInput);
       this._addDomListener(replInput, 'click', syncFromReplInput);
       this._addDomListener(replInput, 'keyup', (e) => {
         const ke = e as KeyboardEvent;
-        if (ke.key === 'ArrowLeft' || ke.key === 'ArrowRight' || ke.key === 'Home' || ke.key === 'End') {
+        if (
+          ke.key === 'ArrowLeft' ||
+          ke.key === 'ArrowRight' ||
+          ke.key === 'Home' ||
+          ke.key === 'End'
+        ) {
           syncFromReplInput();
         }
       });
@@ -988,30 +1091,23 @@ export class XtermTerminalEngine {
     }
   }
 
-  private _findReverseSearchMatch(query: string, startIdx?: number): number {
-    if (!query || !this.history.length) return -1;
-    const from = typeof startIdx === 'number' ? Math.min(startIdx, this.history.length - 1) : this.history.length - 1;
-    for (let i = from; i >= 0; i--) {
-      if (this.history[i] && this.history[i].includes(query)) return i;
-    }
-    return -1;
-  }
-
   private _handleInterrupt(): void {
-    const wasBusy = this.isBusy || this._readLineQueue.length > 0;
+    const wasBusy = this.isBusy || this._lineController.hasPendingReadLine();
+    this._pasteGeneration++;
     this.isBusy = false;
     if (this.xterm) {
       this.xterm.write('^C\r\n');
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
     }
     this._pushMirrorLog('system', wasBusy ? '^C' : `${this.getPrompt()}${this.buffer}^C`);
     this.buffer = '';
     this.cursor = 0;
     this.historyIdx = -1;
     this.searchMode = false;
+    this._searchFailed = false;
     this.searchQuery = '';
     this.searchMatchIdx = -1;
-    this._drainReadLineQueue(null);
+    this._lineController.drainReadLineQueue(null);
     if (this.replMode) this.replMode = false;
     if (this.onInterrupt) {
       try {
@@ -1056,13 +1152,16 @@ export class XtermTerminalEngine {
     if (data === '\x12') {
       if (!this.searchMode) {
         this.searchMode = true;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
       } else if (this.searchQuery) {
-        const nextStart = this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, nextStart);
+        const nextStart =
+          this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
+        const mIdx = this._lineController.findReverseSearchMatch(this.searchQuery, nextStart);
+        this.searchMatchIdx = mIdx;
+        this._searchFailed = mIdx === -1;
         if (mIdx !== -1) {
-          this.searchMatchIdx = mIdx;
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
         }
@@ -1074,6 +1173,7 @@ export class XtermTerminalEngine {
     if (this.searchMode) {
       if (data === '\x1b' || data === '\x07') {
         this.searchMode = false;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
         this.updateActiveLine();
@@ -1081,8 +1181,12 @@ export class XtermTerminalEngine {
       }
       if (data === '\x7f' || data === '\b') {
         this.searchQuery = this.searchQuery.slice(0, -1);
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(
+          this.searchQuery,
+          this.history.length - 1
+        );
         this.searchMatchIdx = mIdx;
+        this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
@@ -1092,6 +1196,7 @@ export class XtermTerminalEngine {
       }
       if (data === '\r' || data === '\n') {
         this.searchMode = false;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
         this.submitLine();
@@ -1099,8 +1204,12 @@ export class XtermTerminalEngine {
       }
       if (data >= ' ' && !data.startsWith('\x1b')) {
         this.searchQuery += data;
-        const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+        const mIdx = this._lineController.findReverseSearchMatch(
+          this.searchQuery,
+          this.history.length - 1
+        );
         this.searchMatchIdx = mIdx;
+        this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
@@ -1109,6 +1218,7 @@ export class XtermTerminalEngine {
         return;
       }
       this.searchMode = false;
+      this._searchFailed = false;
       this.searchQuery = '';
       this.searchMatchIdx = -1;
     }
@@ -1122,12 +1232,12 @@ export class XtermTerminalEngine {
     // Ctrl+D (EOF on empty buffer)
     if (data === '\x04') {
       if (this.buffer === '') {
-        if (this._readLineQueue.length > 0) {
+        if (this._lineController.hasPendingReadLine()) {
           if (this.xterm) {
             this.xterm.write('\r\n');
-            this._promptVisibleInXterm = false;
+            this._resetPromptTracking();
           }
-          this._drainReadLineQueue(null);
+          this._lineController.drainReadLineQueue(null);
           this.updateActiveLine();
           return;
         }
@@ -1135,7 +1245,7 @@ export class XtermTerminalEngine {
           this.replMode = false;
           if (this.xterm) {
             this.xterm.write('\r\n');
-            this._promptVisibleInXterm = false;
+            this._resetPromptTracking();
           }
           this.updateActiveLine();
           return;
@@ -1281,7 +1391,26 @@ export class XtermTerminalEngine {
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
-    if (!e || this.mode === 'raw') return;
+    if (!e) return;
+    const tabAction = this._tabEscape.handleKeyDown(e);
+    if (tabAction === 'toggle') {
+      e.preventDefault?.();
+      return;
+    }
+    if (tabAction === 'allow-tab') {
+      return;
+    }
+    if (this.mode === 'raw') {
+      if (tabAction === 'intercept-tab') {
+        e.preventDefault?.();
+        this.onData?.(e.shiftKey ? '\x1b[Z' : '\t');
+        return;
+      }
+      if (e.key === 'Escape' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.onData?.('\x1b');
+      }
+      return;
+    }
     const key = e.key;
     const isCtrlOnly = Boolean(e.ctrlKey && !e.metaKey);
     const isMetaOnly = Boolean(e.metaKey && !e.ctrlKey);
@@ -1293,7 +1422,17 @@ export class XtermTerminalEngine {
       this.clear();
       return;
     }
-    if (isMetaOnly && (key === 'c' || key === 'C' || key === 'v' || key === 'V' || key === 'a' || key === 'A' || key === 'x' || key === 'X')) {
+    if (
+      isMetaOnly &&
+      (key === 'c' ||
+        key === 'C' ||
+        key === 'v' ||
+        key === 'V' ||
+        key === 'a' ||
+        key === 'A' ||
+        key === 'x' ||
+        key === 'X')
+    ) {
       return;
     }
     if (isCtrlOnly && (key === 'c' || key === 'C')) {
@@ -1316,7 +1455,7 @@ export class XtermTerminalEngine {
       this._handleXtermData('\r');
       return;
     }
-    if (key === 'Tab') {
+    if (tabAction === 'intercept-tab') {
       e.preventDefault?.();
       this._handleXtermData('\t');
       return;
@@ -1407,43 +1546,16 @@ export class XtermTerminalEngine {
   }
 
   public autoComplete(): void {
-    if (!this.getCompletions) return;
-    const res = this.getCompletions(this.buffer, this.cursor);
-    if (!res || !Array.isArray(res.matches) || res.matches.length === 0) return;
-
-    const matches = res.matches;
-    if (matches.length === 1) {
-      const match = matches[0];
-      const appendChar = match.endsWith('/') ? '' : ' ';
-      const before = this.buffer.slice(0, res.tokenStart);
-      const after = this.buffer.slice(this.cursor);
-      this.buffer = before + match + appendChar + after;
-      this.cursor = before.length + match.length + appendChar.length;
+    this._lineController.autoComplete((outcome) => {
+      const candidatesLine = outcome.candidatesLine ?? '';
+      if (this.xterm) {
+        this.xterm.write(`\r\n${candidatesLine}\r\n`);
+        this._resetPromptTracking();
+      }
+      this._pushMirrorLog('system', `${this.getPrompt()}${this.buffer}`);
+      this._pushMirrorLog('stdout', candidatesLine);
       this.updateActiveLine();
-      return;
-    }
-
-    let lcp = matches[0];
-    for (let i = 1; i < matches.length; i++) {
-      let j = 0;
-      while (j < lcp.length && j < matches[i].length && lcp[j] === matches[i][j]) j++;
-      lcp = lcp.slice(0, j);
-    }
-    if (lcp.length > res.token.length) {
-      const before = this.buffer.slice(0, res.tokenStart);
-      const after = this.buffer.slice(this.cursor);
-      this.buffer = before + lcp + after;
-      this.cursor = before.length + lcp.length;
-    }
-
-    const candidatesLine = matches.join('  ');
-    if (this.xterm) {
-      this.xterm.write(`\r\n${candidatesLine}\r\n`);
-      this._promptVisibleInXterm = false;
-    }
-    this._pushMirrorLog('system', `${this.getPrompt()}${this.buffer}`);
-    this._pushMirrorLog('stdout', candidatesLine);
-    this.updateActiveLine();
+    });
   }
 
   public async pasteText(rawText: string): Promise<void> {
@@ -1451,139 +1563,62 @@ export class XtermTerminalEngine {
       if (this.onData) this.onData(String(rawText).replace(/\r?\n/g, '\r'));
       return;
     }
-    if (!rawText || this.isCommandRunning()) return;
-    const normalized = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if (!normalized.includes('\n')) {
-      this.buffer = this.buffer.slice(0, this.cursor) + normalized + this.buffer.slice(this.cursor);
-      this.cursor += normalized.length;
-      this.updateActiveLine();
-      return;
-    }
-    const parts = normalized.split('\n');
-    for (let i = 0; i < parts.length; i++) {
-      const seg = parts[i];
-      if (i < parts.length - 1) {
-        this.buffer = this.buffer.slice(0, this.cursor) + seg + this.buffer.slice(this.cursor);
-        this.cursor = this.buffer.length;
-        this.updateActiveLine();
-        this.submitLine();
-        while (this.isCommandRunning()) {
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      } else if (seg.length > 0) {
-        this.buffer = seg;
-        this.cursor = seg.length;
-        this.updateActiveLine();
-      }
-    }
+    const pasteGen = ++this._pasteGeneration;
+    return this._lineController.pasteText(rawText, {
+      isAlive: () => !this._disposed && this._pasteGeneration === pasteGen,
+      beforeSubmit: () => this.updateActiveLine()
+    });
   }
 
   public submitLine(): void {
-    // 1. Resolve interactive stdin readLine request if one is waiting
-    if (this._readLineQueue.length > 0) {
-      const line = this.buffer;
-      const promptSnap = this.getPrompt();
-      if (this.xterm) {
-        this._redrawXtermPromptLine();
-        this.xterm.write('\r\n');
-        this._promptVisibleInXterm = false;
-      }
-      this._pushMirrorLog('system', `${promptSnap}${line}`);
-      this.buffer = '';
-      this.cursor = 0;
-      this.historyIdx = -1;
-      this.searchMode = false;
-      this.searchQuery = '';
-      this.searchMatchIdx = -1;
-
-      const entry = this._readLineQueue.shift();
-      if (entry) {
-        entry.cleanup?.();
-        this.promptOverride = entry.prevPrompt;
-        this._activateNextReadLine();
-        this.updateActiveLine();
-        entry.resolve(line);
-      }
-      return;
-    }
-
-    if (this.isBusy) return;
-
-    const line = this.buffer;
-    const promptSnap = this.getPrompt();
-    if (this.xterm) {
-      this._redrawXtermPromptLine();
-      this.xterm.write('\r\n');
-      this._promptVisibleInXterm = false;
-    }
-
-    this.buffer = '';
-    this.cursor = 0;
-    this.historyIdx = -1;
-    this.searchMode = false;
-    this.searchQuery = '';
-    this.searchMatchIdx = -1;
-    this._pendingMirrorLine = '';
-    this._activeMirrorEl = null;
-
-    this._pushMirrorLog('system', `${promptSnap}${line}`);
-
-    const trimmed = line.trim();
-    if (trimmed && this.history[this.history.length - 1] !== trimmed) {
-      this.history.push(trimmed);
-      if (this.history.length > this.maxHistory) {
-        this.history.splice(0, this.history.length - this.maxHistory);
-      }
-    }
-
-    if (!this.onCommand) {
-      this.updateActiveLine();
-      return;
-    }
-
-    if (!trimmed) {
-      this.updateActiveLine();
-      return;
-    }
-
-    this.isBusy = true;
-    this.updateActiveLine();
-
-    let cmdRes: unknown;
-    try {
-      cmdRes = this.onCommand(line);
-    } catch (err) {
-      this.isBusy = false;
-      this.updateActiveLine();
-      throw err;
-    }
-
-    if (cmdRes && typeof (cmdRes as Promise<unknown>).then === 'function') {
-      Promise.resolve(cmdRes)
-        .catch((err) => {
-          if (typeof console !== 'undefined' && console.debug) {
-            console.debug('[xterm] command execution rejected:', err);
-          }
-        })
-        .finally(() => {
-          if (this._disposed) return;
-          if (this.xterm && this._pendingMirrorLine.length > 0) {
-            this.xterm.write('\r\n');
+    this._lineController.submitLine({
+      onReadLineEcho: (promptSnap, line) => {
+        this._searchFailed = false;
+        if (this.xterm) {
+          this.cursor = this.buffer.length;
+          this._redrawXtermPromptLine();
+          this.xterm.write('\r\n');
+          this._resetPromptTracking();
+        }
+        this._pushMirrorLog('system', `${promptSnap}${line}`);
+      },
+      onBeforeCommandEcho: () => {
+        this._searchFailed = false;
+        if (this.xterm) {
+          this.cursor = this.buffer.length;
+          this._redrawXtermPromptLine();
+          this.xterm.write('\r\n');
+          this._resetPromptTracking();
+        }
+      },
+      onCommandEcho: (promptSnap, line) => {
+        this._pendingMirrorLine = '';
+        this._activeMirrorEl = null;
+        this._pushMirrorLog('system', `${promptSnap}${line}`);
+      },
+      onCommandError: (err) => {
+        if (typeof console !== 'undefined' && console.debug) {
+          console.debug('[xterm] command execution rejected:', err);
+        }
+        if (!this._disposed) {
+          const message = err instanceof Error ? err.message : String(err || 'Command failed');
+          if (this._pendingMirrorLine.length > 0) {
+            if (this.xterm) this.xterm.write('\r\n');
             this._pendingMirrorLine = '';
             this._activeMirrorEl = null;
           }
-          this.isBusy = false;
-          this.updateActiveLine();
-        });
-    } else {
-      if (this.xterm && this._pendingMirrorLine.length > 0) {
-        this.xterm.write('\r\n');
-        this._pendingMirrorLine = '';
-        this._activeMirrorEl = null;
+          this.writeln(message, 'stderr');
+        }
+      },
+      shouldFinalizeAsync: () => !this._disposed,
+      onCommandFinally: () => {
+        if (this.xterm && this._pendingMirrorLine.length > 0) {
+          this.xterm.write('\r\n');
+          this._pendingMirrorLine = '';
+          this._activeMirrorEl = null;
+        }
       }
-      this.isBusy = false;
-      this.updateActiveLine();
-    }
+    });
   }
 
   public updateActiveLine(): void {
@@ -1595,7 +1630,11 @@ export class XtermTerminalEngine {
       if (input.value !== this.buffer) {
         input.value = this.buffer;
       }
-      if (typeof document !== 'undefined' && document.activeElement === input && typeof input.setSelectionRange === 'function') {
+      if (
+        typeof document !== 'undefined' &&
+        document.activeElement === input &&
+        typeof input.setSelectionRange === 'function'
+      ) {
         try {
           input.setSelectionRange(this.cursor, this.cursor);
         } catch (_err) {
@@ -1623,8 +1662,11 @@ export class XtermTerminalEngine {
 
     lineEl.removeAttribute('data-busy');
     lineEl.style.display = '';
+    const failedSearch =
+      this.searchMode &&
+      (this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1));
     const prompt = this.searchMode
-      ? `(reverse-i-search)\`${this.searchQuery}\`: `
+      ? `${failedSearch ? '(failed reverse-i-search)' : '(reverse-i-search)'}\`${this.searchQuery}\`: `
       : this.getPrompt();
     const before = this.buffer.slice(0, this.cursor);
     const cursorChar = this.cursor < this.buffer.length ? this.buffer[this.cursor] : ' ';
@@ -1641,9 +1683,198 @@ export class XtermTerminalEngine {
     this._scheduleFit();
   }
 
+  private _attachXtermInstance(xtermMount: HTMLElement, classes: XtermRuntimeClasses): void {
+    if (this._disposed || this.xterm) return;
+    const {
+      Terminal: XtermTerminal,
+      FitAddon: XtermFitAddon,
+      WebLinksAddon: XtermWebLinksAddon
+    } = classes;
+    const computedMono =
+      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(xtermMount).getPropertyValue('--cl-font-mono').trim()
+        : '';
+    const term = new XtermTerminal({
+      fontFamily:
+        this.options.fontFamily ||
+        computedMono ||
+        '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+      fontSize: this.options.fontSize || 13,
+      lineHeight: 1.35,
+      cursorBlink: true,
+      cursorStyle: 'block',
+      convertEol: this.mode !== 'raw',
+      scrollback: this.maxScrollback,
+      allowProposedApi: true,
+      screenReaderMode: this.options.screenReaderMode !== false,
+      theme: getXtermTheme(this._themeMode)
+    });
+
+    const fitAddon = new XtermFitAddon();
+    term.loadAddon(fitAddon);
+
+    const webLinksAddon = new XtermWebLinksAddon((_event, uri) => {
+      if (this.options.onOpenUrl) {
+        const handled = this.options.onOpenUrl(uri);
+        if (handled === true) return;
+      }
+      if (typeof window !== 'undefined') {
+        window.open(uri, '_blank', 'noopener,noreferrer');
+      }
+    });
+    term.loadAddon(webLinksAddon);
+
+    // Register file:line:col clickable diagnostic links
+    term.registerLinkProvider({
+      provideLinks: (bufferLineNumber, callback) => {
+        const line = term.buffer.active.getLine(bufferLineNumber - 1);
+        if (!line) {
+          callback(undefined);
+          return;
+        }
+        const lineText = line.translateToString(true);
+        const links: Array<{
+          range: { start: { x: number; y: number }; end: { x: number; y: number } };
+          text: string;
+          activate: () => void;
+        }> = [];
+        FILE_LINK_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = FILE_LINK_RE.exec(lineText)) !== null) {
+          const fullMatch = m[0];
+          const relFile = m[1];
+          const lineNum = Number(m[2] || m[4] || 1);
+          const colNum = Number(m[3] || m[5] || 1);
+          const startX = m.index + 1;
+          const endX = m.index + fullMatch.length;
+          links.push({
+            range: {
+              start: { x: startX, y: bufferLineNumber },
+              end: { x: endX, y: bufferLineNumber }
+            },
+            text: fullMatch,
+            activate: () => {
+              if (this.options.onOpenFileLink) {
+                this.options.onOpenFileLink(relFile, lineNum, colNum);
+              }
+            }
+          });
+        }
+        callback(links.length > 0 ? links : undefined);
+      }
+    });
+
+    term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
+      if (ev.type !== 'keydown') return true;
+      const tabAction = this._tabEscape.handleKeyDown(ev);
+      if (tabAction === 'toggle') {
+        ev.preventDefault();
+        return false;
+      }
+      if (tabAction === 'allow-tab') {
+        return false;
+      }
+      const isMetaOnly = ev.metaKey && !ev.ctrlKey;
+      const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
+      // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
+      if (
+        (isMetaOnly && (ev.key === 'c' || ev.key === 'C')) ||
+        (isCtrlOnly && ev.shiftKey && (ev.key === 'c' || ev.key === 'C'))
+      ) {
+        if (
+          term.hasSelection() &&
+          typeof navigator !== 'undefined' &&
+          navigator.clipboard?.writeText
+        ) {
+          navigator.clipboard.writeText(term.getSelection()).catch((err) => {
+            if (typeof console !== 'undefined' && console.debug) {
+              console.debug('[xterm] clipboard write failed:', err);
+            }
+          });
+        }
+        return false;
+      }
+      // Cmd+K clears terminal on macOS
+      if (isMetaOnly && (ev.key === 'k' || ev.key === 'K')) {
+        ev.preventDefault();
+        this.clear();
+        return false;
+      }
+      // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
+      if (this.mode === 'raw') {
+        if (ev.ctrlKey && ev.key === '`') return false;
+        if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J'))
+          return false;
+        return true;
+      }
+      // Allow workbench toggle shortcuts (Ctrl+`, Cmd+J, Cmd+P, Cmd+Shift+P) to bubble to workbench
+      if (ev.ctrlKey && ev.key === '`') {
+        return false;
+      }
+      if (isMetaOnly && (ev.key === 'p' || ev.key === 'P' || ev.key === 'j' || ev.key === 'J')) {
+        return false;
+      }
+      return true;
+    });
+
+    term.open(xtermMount);
+    this.xterm = term;
+    this.fitAddon = fitAddon;
+
+    const helperTextarea = xtermMount.querySelector(
+      '.xterm-helper-textarea'
+    ) as HTMLTextAreaElement | null;
+    if (helperTextarea) {
+      helperTextarea.setAttribute(
+        'aria-describedby',
+        updateAriaDescribedByTokens(helperTextarea.getAttribute('aria-describedby'), [this._hintId])
+      );
+      this._addDomListener(helperTextarea, 'blur', () => {
+        this._tabEscape.handleBlur();
+      });
+    }
+    const replInput = this.container?.querySelector('#cl-repl-input') as HTMLInputElement | null;
+    if (replInput) {
+      // Keep hidden mirror input out of the Tab order when xterm owns focus so Escape->Tab exits the terminal pane
+      replInput.setAttribute('tabindex', '-1');
+    }
+
+    if (this.mode === 'raw') {
+      if (this._rawReplay) term.write(this._rawReplay);
+    } else {
+      // Replay initial logs if session already had history before remount
+      for (const entry of this.logs) {
+        const txt = String(entry.text || '');
+        if (!txt) continue;
+        const withNewline = txt.endsWith('\n') ? txt : txt + '\n';
+        term.write(this._toCrLf(withNewline));
+      }
+    }
+
+    term.onData((data) => {
+      if (this.mode === 'raw') {
+        if (this.onData) this.onData(data);
+        return;
+      }
+      this._handleXtermData(data);
+    });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver(() => {
+        this._scheduleFit();
+      });
+      this._resizeObserver.observe(xtermMount);
+    }
+
+    this._scheduleFit();
+    this.updateActiveLine();
+  }
+
   public destroy(): void {
     this._disposed = true;
-    this._drainReadLineQueue(null);
+    this._tabEscape.reset();
+    this._pasteGeneration++;
+    this._lineController.drainReadLineQueue(null);
     this._cleanupDomListeners();
     if (this._fitRaf && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._fitRaf);
@@ -1666,6 +1897,6 @@ export class XtermTerminalEngine {
       this.xterm = null;
     }
     this.fitAddon = null;
-    this._promptVisibleInXterm = false;
+    this._resetPromptTracking();
   }
 }
