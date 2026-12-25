@@ -11,6 +11,14 @@
 import type { Terminal, ITheme } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
+import {
+  createTabEscapeController,
+  updateAriaDescribedByTokens,
+  type TabEscapeChangeReason,
+  type TabEscapeController
+} from '@code-lab/core';
+
+let _xtermHintSeq = 0;
 
 interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
@@ -97,6 +105,7 @@ export interface XtermAdapterOptions {
   onResize?: (cols: number, rows: number) => void;
   onOpenFileLink?: (filePath: string, line: number, column: number) => void;
   onOpenUrl?: (url: string) => boolean | void;
+  onTabEscapeChange?: (tabMovesFocus: boolean, message: string, reason: TabEscapeChangeReason) => void;
   maxScrollback?: number;
   initialLogs?: Array<{ type: string; text: string }>;
 }
@@ -259,6 +268,9 @@ export class XtermTerminalEngine {
   private _rawReplay = '';
   private _rawDecoder: TextDecoder | null = null;
   private static readonly RAW_REPLAY_MAX = 256 * 1024;
+  private readonly _hintId: string;
+  private readonly _statusId: string;
+  private readonly _tabEscape: TabEscapeController;
 
   constructor(container: HTMLElement | null, options: XtermAdapterOptions = {}) {
     this.container = container || null;
@@ -295,9 +307,43 @@ export class XtermTerminalEngine {
     this.onInterrupt = typeof options.onInterrupt === 'function' ? options.onInterrupt : null;
     this.mode = options.mode === 'raw' ? 'raw' : 'line';
     this.onData = typeof options.onData === 'function' ? options.onData : null;
+    const seq = ++_xtermHintSeq;
+    this._hintId = `cl-xterm-exit-hint-${seq}`;
+    this._statusId = `cl-xterm-a11y-status-${seq}`;
+    this._tabEscape = createTabEscapeController({
+      trigger: this.mode === 'raw' ? 'shift-escape' : 'escape',
+      onModeChange: (enabled, reason) => {
+        this._onTabEscapeModeChange(enabled, reason);
+      }
+    });
 
     if (this.container) {
       this.mount(this.container);
+    }
+  }
+
+  private _onTabEscapeModeChange(enabled: boolean, reason: TabEscapeChangeReason): void {
+    const surface = this.container?.querySelector('#cl-terminal-surface') as HTMLElement | null;
+    if (surface) {
+      surface.setAttribute('data-tab-moves-focus', enabled ? 'true' : 'false');
+    }
+    const message = enabled
+      ? 'Tab moves focus. Press Tab or Shift+Tab to leave the terminal.'
+      : 'Tab sent to terminal.';
+    if (typeof this.options.onTabEscapeChange === 'function') {
+      this.options.onTabEscapeChange(enabled, message, reason);
+    } else if (reason === 'toggle' || reason === 'input') {
+      const statusEl = this.container?.querySelector(`#${this._statusId}`) as HTMLElement | null;
+      if (statusEl) {
+        statusEl.textContent = message;
+      }
+    }
+  }
+
+  private _syncExitHintText(): void {
+    const hintEl = this.container?.querySelector(`#${this._hintId}`) as HTMLElement | null;
+    if (hintEl) {
+      hintEl.textContent = this._tabEscape.instructionText;
     }
   }
 
@@ -317,6 +363,8 @@ export class XtermTerminalEngine {
       this._drainReadLineQueue(null);
     }
     this.mode = next;
+    this._tabEscape.setTrigger(next === 'raw' ? 'shift-escape' : 'escape');
+    this._syncExitHintText();
     if (this.xterm) {
       this.xterm.options.convertEol = next !== 'raw';
     }
@@ -765,8 +813,11 @@ export class XtermTerminalEngine {
       .join('');
 
     const fontPx = this.options.fontSize || 13;
+    const hintText = escapeHtml(this._tabEscape.instructionText);
     this.container.innerHTML = `
-      <div class="codelab-terminal codelab-terminal--xterm" id="cl-terminal-surface" tabindex="0" style="font-size:${fontPx}px;">
+      <div class="codelab-terminal codelab-terminal--xterm" id="cl-terminal-surface" tabindex="-1" data-tab-moves-focus="false" style="font-size:${fontPx}px;">
+        <span class="codelab-sr-only" id="${this._hintId}" data-cl-preserve-id="true" data-role="terminal-exit-hint">${hintText}</span>
+        <span class="codelab-sr-only" id="${this._statusId}" data-cl-preserve-id="true" role="status" aria-live="polite"></span>
         <div class="codelab-xterm-mount" id="cl-xterm-mount"></div>
         <div class="codelab-terminal__mirror" aria-hidden="true">
           <div class="codelab-terminal__log" id="cl-terminal-log">${initialLogsHtml}</div>
@@ -775,7 +826,7 @@ export class XtermTerminalEngine {
           </div>
         </div>
         <form class="codelab-repl" id="cl-repl-form" style="position:absolute;opacity:0;width:1px;height:1px;overflow:hidden;">
-          <input type="text" class="codelab-repl__input" id="cl-repl-input" autocomplete="off" spellcheck="false" aria-label="Terminal command input" value="${escapeHtml(this.buffer)}">
+          <input type="text" class="codelab-repl__input" id="cl-repl-input" autocomplete="off" spellcheck="false" aria-label="Terminal command input" aria-describedby="${this._hintId}" value="${escapeHtml(this.buffer)}">
         </form>
       </div>
     `;
@@ -863,6 +914,14 @@ export class XtermTerminalEngine {
 
       term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
         if (ev.type !== 'keydown') return true;
+        const tabAction = this._tabEscape.handleKeyDown(ev);
+        if (tabAction === 'toggle') {
+          ev.preventDefault();
+          return false;
+        }
+        if (tabAction === 'allow-tab') {
+          return false;
+        }
         const isMetaOnly = ev.metaKey && !ev.ctrlKey;
         const isCtrlOnly = ev.ctrlKey && !ev.metaKey;
         // Cmd+C (macOS) or Ctrl+Shift+C copies selection when present
@@ -901,6 +960,21 @@ export class XtermTerminalEngine {
       term.open(xtermMount);
       this.xterm = term;
       this.fitAddon = fitAddon;
+
+      const helperTextarea = xtermMount.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null;
+      if (helperTextarea) {
+        helperTextarea.setAttribute(
+          'aria-describedby',
+          updateAriaDescribedByTokens(helperTextarea.getAttribute('aria-describedby'), [this._hintId])
+        );
+        this._addDomListener(helperTextarea, 'blur', () => {
+          this._tabEscape.handleBlur();
+        });
+      }
+      if (replInput) {
+        // Keep hidden mirror input out of the Tab order when xterm owns focus so Escape->Tab exits the terminal pane
+        replInput.setAttribute('tabindex', '-1');
+      }
 
       if (this.mode === 'raw') {
         if (this._rawReplay) term.write(this._rawReplay);
@@ -966,7 +1040,13 @@ export class XtermTerminalEngine {
           void this.pasteText(text);
         }
       });
-      this._addDomListener(replInput, 'input', syncFromReplInput);
+      this._addDomListener(replInput, 'input', () => {
+        this._tabEscape.handleInput();
+        syncFromReplInput();
+      });
+      this._addDomListener(replInput, 'blur', () => {
+        this._tabEscape.handleBlur();
+      });
       this._addDomListener(replInput, 'change', syncFromReplInput);
       this._addDomListener(replInput, 'click', syncFromReplInput);
       this._addDomListener(replInput, 'keyup', (e) => {
@@ -1278,7 +1358,26 @@ export class XtermTerminalEngine {
   }
 
   public handleKeyDown(e: KeyboardEvent): void {
-    if (!e || this.mode === 'raw') return;
+    if (!e) return;
+    const tabAction = this._tabEscape.handleKeyDown(e);
+    if (tabAction === 'toggle') {
+      e.preventDefault?.();
+      return;
+    }
+    if (tabAction === 'allow-tab') {
+      return;
+    }
+    if (this.mode === 'raw') {
+      if (tabAction === 'intercept-tab') {
+        e.preventDefault?.();
+        this.onData?.(e.shiftKey ? '\x1b[Z' : '\t');
+        return;
+      }
+      if (e.key === 'Escape' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.onData?.('\x1b');
+      }
+      return;
+    }
     const key = e.key;
     const isCtrlOnly = Boolean(e.ctrlKey && !e.metaKey);
     const isMetaOnly = Boolean(e.metaKey && !e.ctrlKey);
@@ -1313,7 +1412,7 @@ export class XtermTerminalEngine {
       this._handleXtermData('\r');
       return;
     }
-    if (key === 'Tab') {
+    if (tabAction === 'intercept-tab') {
       e.preventDefault?.();
       this._handleXtermData('\t');
       return;
@@ -1640,6 +1739,7 @@ export class XtermTerminalEngine {
 
   public destroy(): void {
     this._disposed = true;
+    this._tabEscape.reset();
     this._drainReadLineQueue(null);
     this._cleanupDomListeners();
     if (this._fitRaf && typeof cancelAnimationFrame === 'function') {

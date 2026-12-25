@@ -47,3 +47,17 @@ export {
   type ContributionChangeEvent,
   ContributionRegistry
 } from './registry';
+
+export {
+  type TabEscapeKeyEventLike,
+  type TabEscapeTrigger,
+  type TabEscapeChangeReason,
+  type TabEscapeAction,
+  type TabEscapeKeyOptions,
+  type TabEscapeOptions,
+  type TabEscapeController,
+  getTabEscapeInstruction,
+  isImeComposingEvent,
+  updateAriaDescribedByTokens,
+  createTabEscapeController
+} from './tab-escape';

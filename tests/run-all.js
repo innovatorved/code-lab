@@ -68,6 +68,7 @@ const SUITES = [
   'tests/test-modular-packages.js',
   'tests/test-vscode-platform.js',
   'tests/test-sql-playground.js',
+  'tests/test-tab-escape.js',
   'tests/test-version-sync.js',
   'tests/test-typescript-consolidation.js',
   'tests/test-untracked-dist.js',
