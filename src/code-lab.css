@@ -19,7 +19,7 @@ dialog.codelab-dialog {
   --cl-chrome: var(--cl-bg-elevated);
   --cl-bg-panel: var(--ds-surface, var(--surface, #18181a));
   --cl-input-bg: var(--ds-canvas-subtle, var(--bg-alt, #141415));
-  --cl-input-border: var(--ds-border, var(--border, #27272a));
+  --cl-input-border: var(--ds-border, var(--border, #686870));
   --cl-bg-hover: var(--ds-surface-hover, var(--surface-hover, #1f1f22));
   --cl-bg-active: var(--ds-surface-active, var(--surface-active, #28282b));
   --cl-list-active: var(--ds-surface-active, var(--surface-active, #28282b));
@@ -28,10 +28,10 @@ dialog.codelab-dialog {
   /* Backwards-compatible surface alias */
   --cl-surface: var(--cl-bg-elevated);
 
-  /* Crisp 1px Charcoal Ink hairline borders */
+  /* Crisp 1px Charcoal Ink borders (WCAG 2.2 AA >= 3.0:1 against #0f0f10, #141415, #18181a) */
   --cl-border-subtle: var(--border-subtle, #1d1d20);
-  --cl-border: var(--ds-border, var(--border, #27272a));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #3a3a3e));
+  --cl-border: var(--ds-border, var(--border, #686870));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #82828c));
   --cl-focus-border: var(--border-focus, #a1a1aa);
 
   /* Foreground hierarchy (WCAG AAA >= 7:1 against #0f0f10 and #141415) */
@@ -58,6 +58,7 @@ dialog.codelab-dialog {
   --cl-green-muted: rgba(16, 185, 129, 0.12);
   --cl-amber: var(--ds-warning, var(--warning, #fbbf24));
   --cl-red: var(--ds-danger, var(--error, #f87171));
+  --cl-red-fg: #0f0f10;
   --cl-red-muted: rgba(239, 68, 68, 0.12);
 
   /* Git & Diagnostic Tokens */
@@ -146,24 +147,24 @@ dialog.codelab-dialog[data-cl-theme="light"] {
   --cl-chrome: var(--cl-bg-elevated);
   --cl-bg-panel: var(--ds-surface, var(--surface, #ffffff));
   --cl-input-bg: var(--ds-surface, var(--surface, #ffffff));
-  --cl-input-border: var(--ds-border-strong, var(--border-strong, #d4d4d4));
+  --cl-input-border: var(--ds-border-strong, var(--border-strong, #737373));
   --cl-bg-hover: var(--ds-surface-hover, var(--surface-hover, #efefef));
   --cl-bg-active: var(--ds-surface-active, var(--surface-active, #e6e6e6));
   --cl-list-active: var(--ds-surface-active, var(--surface-active, #e6e6e6));
-  --cl-list-active-fg: var(--ds-ink, var(--fg, #171717));
+  --cl-list-active-fg: var(--ds-ink, var(--fg, #0a0a0a));
 
   --cl-surface: var(--cl-bg-elevated);
 
   --cl-border-subtle: var(--border-subtle, #ededed);
-  --cl-border: var(--ds-border, var(--border, #e5e5e5));
-  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #d4d4d4));
+  --cl-border: var(--ds-border, var(--border, #8a8a8a));
+  --cl-border-strong: var(--ds-border-strong, var(--border-strong, #737373));
   --cl-focus-border: var(--border-focus, #404040);
 
   --cl-fg: var(--ds-ink, var(--fg, #171717));
   --cl-fg-active: #0a0a0a;
   --cl-fg-prose: var(--ds-ink-prose, var(--fg-prose, #2b2b2b));
   --cl-fg-muted: var(--ds-ink-muted, var(--fg-muted, #5c5c5c));
-  --cl-fg-faint: var(--ds-ink-faint, var(--fg-faint, #6b6b6b));
+  --cl-fg-faint: var(--ds-ink-faint, var(--fg-faint, #5e5e5e));
   --cl-fg-subtle: var(--cl-fg-faint);
 
   --cl-accent: var(--brand-accent, var(--accent, #171717));
@@ -179,16 +180,17 @@ dialog.codelab-dialog[data-cl-theme="light"] {
   --cl-blue-muted: rgba(23, 23, 23, 0.08);
   --cl-green: var(--ds-success, var(--success, #067647));
   --cl-green-muted: rgba(6, 118, 71, 0.09);
-  --cl-amber: var(--ds-warning, var(--warning, #b54708));
+  --cl-amber: var(--ds-warning, var(--warning, #9a3b04));
   --cl-red: var(--ds-danger, var(--error, #b42318));
+  --cl-red-fg: #ffffff;
   --cl-red-muted: rgba(180, 35, 24, 0.09);
 
   --cl-git-added: #067647;
-  --cl-git-modified: #b54708;
+  --cl-git-modified: #9a3b04;
   --cl-git-deleted: #b42318;
   --cl-git-untracked: #067647;
   --cl-diag-error: #b42318;
-  --cl-diag-warning: #b54708;
+  --cl-diag-warning: #9a3b04;
   --cl-diag-info: #171717;
 
   /* GFM Callout Alert Tokens */
@@ -198,15 +200,15 @@ dialog.codelab-dialog[data-cl-theme="light"] {
   --cl-callout-tip-bg: rgba(6, 118, 71, 0.06);
   --cl-callout-important: #7c3aed;
   --cl-callout-important-bg: rgba(124, 58, 237, 0.06);
-  --cl-callout-warning: var(--cl-amber, #b54708);
-  --cl-callout-warning-bg: rgba(181, 71, 8, 0.06);
+  --cl-callout-warning: var(--cl-amber, #9a3b04);
+  --cl-callout-warning-bg: rgba(154, 59, 4, 0.06);
   --cl-callout-caution: var(--cl-red, #b42318);
   --cl-callout-caution-bg: rgba(180, 35, 24, 0.06);
 
   /* Syntax Highlighting Tokens (Aligned with system-design-in-depth Light) */
-  --cl-tok-comment: var(--syn-comment, #6b6b6b);
+  --cl-tok-comment: var(--syn-comment, #5e5e5e);
   --cl-tok-keyword: var(--syn-keyword, #be123c);
-  --cl-tok-string: var(--syn-string, #15803d);
+  --cl-tok-string: var(--syn-string, #0f6b32);
   --cl-tok-number: var(--syn-number, #c2410c);
   --cl-tok-type: var(--syn-type, #7c3aed);
   --cl-tok-function: var(--syn-func, #9a3412);
@@ -518,7 +520,7 @@ code-lab {
 
 .codelab-btn--stop:hover {
   background: var(--cl-red);
-  color: #ffffff;
+  color: var(--cl-red-fg, #0f0f10);
 }
 
 .codelab-btn--ctrl-c {
@@ -4577,8 +4579,9 @@ code-lab {
 .codelab-select:focus,
 .codelab-input:focus,
 .codelab-textarea:focus {
-  outline: none;
-  border-color: var(--cl-border-strong);
+  border-color: var(--cl-focus-border);
+  outline: 2px solid var(--cl-focus-border);
+  outline-offset: 1px;
 }
 
 .codelab-http-editors {
@@ -5121,11 +5124,15 @@ code-lab {
   cursor: pointer;
   text-align: left;
 }
-.codelab-split-menu__item:hover,
+.codelab-split-menu__item:hover {
+  background: var(--cl-list-active);
+  color: var(--cl-list-active-fg);
+}
 .codelab-split-menu__item:focus-visible {
   background: var(--cl-list-active);
   color: var(--cl-list-active-fg);
-  outline: none;
+  outline: 2px solid var(--cl-focus-border);
+  outline-offset: -2px;
 }
 
 /* ── HUD Telemetry Pill ── */
@@ -5320,6 +5327,7 @@ code-lab {
   --cl-bg-active: #2c2c31;
   --cl-list-active: #2c2c31;
   --cl-list-active-fg: #ffffff;
+  --cl-input-border: #ffffff;
   --cl-border-subtle: #a1a1aa;
   --cl-border: #d4d4d8;
   --cl-border-strong: #ffffff;
@@ -5336,6 +5344,7 @@ code-lab {
   --cl-green: #6ee7b7;
   --cl-amber: #fde047;
   --cl-red: #fca5a5;
+  --cl-red-fg: #000000;
   --cl-tok-comment: #a1a1aa;
   --cl-tok-keyword: #fca5a5;
   --cl-tok-string: #86efac;

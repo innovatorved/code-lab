@@ -64,6 +64,9 @@ jobs:
       - name: Verify bundle size budgets (@innovatorved/code-lab/sql < 35 KB gzip)
         run: bun run check:size
 
+      - name: Verify WCAG 2.2 theme contrast
+        run: node tests/test-theme-contrast.js
+
       - name: Test (all suites)
         run: bun run tests/run-all.js
 
