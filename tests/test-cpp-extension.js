@@ -528,6 +528,262 @@ async function main() {
     assert.match(res.stderr, /no such file or directory/);
   });
 
+  await test('3.4 CppToolchainManager caches compiled WebAssembly.Module instances across multi-file builds', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/a.cpp', 'int a() { return 1; }\n');
+    vfs.writeFileSync('/workspace/src/b.cpp', 'int b() { return 2; }\n');
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const clangWasm = buildWasiPrintWasm('', 0);
+    const lldWasm = buildWasiPrintWasm('', 0);
+    const sysrootTar = cppExtMod.createTarArchive({});
+    const expectedOutput = buildWasiPrintWasm('linked-ok\n', 0);
+
+    const origCompile = WebAssembly.compile;
+    const origExecute = runtime.executeWasiModule;
+    let compileCalls = 0;
+    const receivedModules = [];
+
+    WebAssembly.compile = function (...args) {
+      compileCalls++;
+      return origCompile.apply(this, args);
+    };
+    runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
+      receivedModules.push({ tool: options.args[0], mod: wasmBytesOrModule });
+      const res = await origExecute.call(this, wasmBytesOrModule, options);
+      if (options.args[0] === 'wasm-ld') {
+        const outIdx = options.args.indexOf('-o');
+        if (outIdx !== -1) {
+          options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+        }
+      }
+      return res;
+    };
+
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        clangWasm,
+        lldWasm,
+        sysrootTar
+      });
+
+      const firstRes = await toolchain.compile({
+        sourceFiles: ['/workspace/src/a.cpp', '/workspace/src/b.cpp', '/workspace/src/main.cpp'],
+        outputPath: '/workspace/a.out',
+        vfs
+      });
+      assert.equal(firstRes.ok, true);
+      assert.equal(firstRes.exitCode, 0);
+
+      const secondRes = await toolchain.compile({
+        sourceFiles: ['/workspace/src/a.cpp', '/workspace/src/main.cpp'],
+        outputPath: '/workspace/b.out',
+        vfs
+      });
+      assert.equal(secondRes.ok, true);
+      assert.equal(secondRes.exitCode, 0);
+
+      // Compiled once for clang.wasm and once for lld.wasm across all 5 clang + 2 lld invocations
+      assert.equal(compileCalls, 2);
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+
+      const clangCalls = receivedModules.filter((entry) => entry.tool === 'clang++');
+      const lldCalls = receivedModules.filter((entry) => entry.tool === 'wasm-ld');
+      assert.equal(clangCalls.length, 5);
+      assert.equal(lldCalls.length, 2);
+      for (const entry of clangCalls) {
+        assert.ok(entry.mod instanceof WebAssembly.Module);
+        assert.equal(entry.mod, toolchain.clangModule);
+      }
+      for (const entry of lldCalls) {
+        assert.ok(entry.mod instanceof WebAssembly.Module);
+        assert.equal(entry.mod, toolchain.lldModule);
+      }
+    } finally {
+      WebAssembly.compile = origCompile;
+      runtime.executeWasiModule = origExecute;
+    }
+  });
+
+  await test('3.5 CppToolchainManager falls back to Uint8Array buffers when WebAssembly.compile fails or is unavailable', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const fakeClangBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+    const fakeLldBytes = new Uint8Array([0xca, 0xfe, 0xba, 0xbe]);
+    const sysrootTar = cppExtMod.createTarArchive({});
+    const expectedOutput = buildWasiPrintWasm('fallback-ok\n', 0);
+
+    const origCompile = WebAssembly.compile;
+    const origExecute = runtime.executeWasiModule;
+
+    try {
+      // Case A: WebAssembly.compile rejects/throws
+      let compileAttempts = 0;
+      const receivedArgsA = [];
+      WebAssembly.compile = async function () {
+        compileAttempts++;
+        throw new Error('simulated compile failure');
+      };
+      runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
+        receivedArgsA.push({ tool: options.args[0], arg: wasmBytesOrModule });
+        if (options.args[0] === 'wasm-ld') {
+          const outIdx = options.args.indexOf('-o');
+          if (outIdx !== -1) {
+            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+          }
+        }
+        return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
+      };
+
+      const toolchainA = new cppExtMod.CppToolchainManager({
+        clangWasm: fakeClangBytes,
+        lldWasm: fakeLldBytes,
+        sysrootTar
+      });
+
+      const resA1 = await toolchainA.compile({
+        entry: '/workspace/src/main.cpp',
+        outputPath: '/workspace/a.out',
+        vfs
+      });
+      assert.equal(resA1.ok, true);
+      assert.equal(toolchainA.nativeToolchainUnavailable, false);
+      assert.equal(toolchainA.clangModule, null);
+      assert.equal(toolchainA.lldModule, null);
+      assert.equal(compileAttempts, 2);
+
+      // Second compile should not retry WebAssembly.compile on the same failed bytes
+      const resA2 = await toolchainA.compile({
+        entry: '/workspace/src/main.cpp',
+        outputPath: '/workspace/a.out',
+        vfs
+      });
+      assert.equal(resA2.ok, true);
+      assert.equal(compileAttempts, 2);
+      assert.equal(receivedArgsA.filter((e) => e.tool === 'clang++')[0].arg, fakeClangBytes);
+      assert.equal(receivedArgsA.filter((e) => e.tool === 'wasm-ld')[0].arg, fakeLldBytes);
+
+      // Case B: WebAssembly.compile is unavailable
+      const receivedArgsB = [];
+      WebAssembly.compile = undefined;
+      runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
+        receivedArgsB.push({ tool: options.args[0], arg: wasmBytesOrModule });
+        if (options.args[0] === 'wasm-ld') {
+          const outIdx = options.args.indexOf('-o');
+          if (outIdx !== -1) {
+            options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+          }
+        }
+        return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
+      };
+
+      const toolchainB = new cppExtMod.CppToolchainManager({
+        clangWasm: fakeClangBytes,
+        lldWasm: fakeLldBytes,
+        sysrootTar
+      });
+      const resB = await toolchainB.compile({
+        entry: '/workspace/src/main.cpp',
+        outputPath: '/workspace/b.out',
+        vfs
+      });
+      assert.equal(resB.ok, true);
+      assert.equal(toolchainB.nativeToolchainUnavailable, false);
+      assert.equal(toolchainB.clangModule, null);
+      assert.equal(toolchainB.lldModule, null);
+      assert.equal(receivedArgsB[0].arg, fakeClangBytes);
+      assert.equal(receivedArgsB[1].arg, fakeLldBytes);
+    } finally {
+      WebAssembly.compile = origCompile;
+      runtime.executeWasiModule = origExecute;
+    }
+  });
+
+  await test('3.6 CppToolchainManager.compile seeds built-in C++ headers once across native, hook, and fallback paths', async () => {
+    const countHeaderWrites = async (runCompile) => {
+      const vfs = runtime.createVirtualFs();
+      vfs.mkdirSync('/workspace/src', { recursive: true });
+      vfs.writeFileSync('/workspace/src/main.cpp', '#include <iostream>\nint main() { std::cout << "hi\\n"; return 0; }\n');
+
+      let stdcWrites = 0;
+      let dsaWrites = 0;
+      const origWriteFileSync = vfs.writeFileSync.bind(vfs);
+      vfs.writeFileSync = function (filePath, content, ...rest) {
+        if (filePath === '/usr/include/bits/stdc++.h') stdcWrites++;
+        if (filePath === '/usr/include/codelab/dsa.hpp') dsaWrites++;
+        return origWriteFileSync(filePath, content, ...rest);
+      };
+
+      await runCompile(vfs);
+      return { stdcWrites, dsaWrites };
+    };
+
+    const expectedOutput = buildWasiPrintWasm('hi\n', 0);
+
+    // 1. Native path
+    const origExecute = runtime.executeWasiModule;
+    runtime.executeWasiModule = async function (wasmBytesOrModule, options) {
+      if (options.args[0] === 'wasm-ld') {
+        const outIdx = options.args.indexOf('-o');
+        if (outIdx !== -1) {
+          options.vfs.writeFileSync(options.args[outIdx + 1], expectedOutput);
+        }
+      }
+      return { ok: true, exitCode: 0, durationMs: 0, stdout: '', stderr: '', vfs: options.vfs };
+    };
+    try {
+      const nativeCounts = await countHeaderWrites(async (vfs) => {
+        const tc = new cppExtMod.CppToolchainManager({
+          clangWasm: buildWasiPrintWasm('', 0),
+          lldWasm: buildWasiPrintWasm('', 0),
+          sysrootTar: cppExtMod.createTarArchive({})
+        });
+        const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
+        assert.equal(res.ok, true);
+      });
+      assert.equal(nativeCounts.stdcWrites, 1);
+      assert.equal(nativeCounts.dsaWrites, 1);
+    } finally {
+      runtime.executeWasiModule = origExecute;
+    }
+
+    // 2. compilerHook path
+    const hookCounts = await countHeaderWrites(async (vfs) => {
+      const tc = new cppExtMod.CppToolchainManager({
+        compilerHook: async (req) => {
+          assert.ok(req.vfs.existsSync('/usr/include/bits/stdc++.h'));
+          req.vfs.writeFileSync(req.outputPath, expectedOutput);
+          return { ok: true, exitCode: 0, wasmBinary: expectedOutput, outputPath: req.outputPath, stdout: '', stderr: '' };
+        }
+      });
+      const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
+      assert.equal(res.ok, true);
+    });
+    assert.equal(hookCounts.stdcWrites, 1);
+    assert.equal(hookCounts.dsaWrites, 1);
+
+    // 3. Virtual fallback path
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new Error('offline');
+    };
+    try {
+      const fallbackCounts = await countHeaderWrites(async (vfs) => {
+        const tc = new cppExtMod.CppToolchainManager({ cacheInIndexedDB: false });
+        const res = await tc.compile({ entry: '/workspace/src/main.cpp', outputPath: '/workspace/a.out', vfs });
+        assert.equal(res.ok, true);
+      });
+      assert.equal(fallbackCounts.stdcWrites, 1);
+      assert.equal(fallbackCounts.dsaWrites, 1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   // ── 4. POSIX Shell g++ / clang++ / c++ & ./a.out Redirection ──────────────
   console.log('\n--- 4. POSIX Shell g++ / clang++ / c++ & ./a.out Execution ---');
 

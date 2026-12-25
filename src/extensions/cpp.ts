@@ -733,10 +733,14 @@ export class CppToolchainManager {
   options: CppExtensionOptions & ExtendedCppExtensionOptions;
   clangWasm: Uint8Array | null = null;
   lldWasm: Uint8Array | null = null;
+  clangModule: WebAssembly.Module | null = null;
+  lldModule: WebAssembly.Module | null = null;
   sysrootTar: Uint8Array | null = null;
   nativeToolchainUnavailable = false;
   loadError: any = null;
   private _loadingPromise: Promise<void> | null = null;
+  private _clangCompiledBytes: Uint8Array | null = null;
+  private _lldCompiledBytes: Uint8Array | null = null;
 
   constructor(options: ExtendedCppExtensionOptions = {}) {
     const parsed = CppExtensionOptionsSchema.parse(options);
@@ -823,8 +827,38 @@ export class CppToolchainManager {
     return data;
   }
 
+  private async _compileWasmModule(bytes: Uint8Array | null): Promise<WebAssembly.Module | null> {
+    if (!bytes || typeof WebAssembly === 'undefined' || typeof WebAssembly.compile !== 'function') {
+      return null;
+    }
+    try {
+      return await WebAssembly.compile(bytes as BufferSource);
+    } catch (err) {
+      void err;
+      return null;
+    }
+  }
+
+  private async _compileCachedModules(): Promise<void> {
+    if (this.clangWasm && this._clangCompiledBytes !== this.clangWasm) {
+      const bytes = this.clangWasm;
+      this.clangModule = await this._compileWasmModule(bytes);
+      this._clangCompiledBytes = bytes;
+    }
+    if (this.lldWasm && this._lldCompiledBytes !== this.lldWasm) {
+      const bytes = this.lldWasm;
+      this.lldModule = await this._compileWasmModule(bytes);
+      this._lldCompiledBytes = bytes;
+    }
+  }
+
   async ensureLoaded(): Promise<void> {
-    if (this.clangWasm && this.lldWasm && this.sysrootTar) {
+    const hasAllAssets = Boolean(this.clangWasm && this.lldWasm && this.sysrootTar);
+    const needsModuleCompile =
+      (Boolean(this.clangWasm) && this._clangCompiledBytes !== this.clangWasm) ||
+      (Boolean(this.lldWasm) && this._lldCompiledBytes !== this.lldWasm);
+
+    if (hasAllAssets && !needsModuleCompile) {
       return;
     }
     if (this._loadingPromise) {
@@ -833,48 +867,55 @@ export class CppToolchainManager {
 
     this._loadingPromise = (async () => {
       try {
-        const base = (this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang').replace(/\/+$/, '');
-        const clangUrl = this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
-        const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
-        const sysrootUrl = this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
+        const needsFetch = !hasAllAssets;
+        if (needsFetch) {
+          const base = (this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang').replace(/\/+$/, '');
+          const clangUrl = this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
+          const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
+          const sysrootUrl = this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
 
-        if (!this.sysrootTar) {
-          this.sysrootTar = await this._fetchAssetWithProgress(
-            sysrootUrl,
-            `sysroot:${sysrootUrl}`,
-            'WASI C++20 Sysroot (libc + libc++)'
-          );
+          if (!this.sysrootTar) {
+            this.sysrootTar = await this._fetchAssetWithProgress(
+              sysrootUrl,
+              `sysroot:${sysrootUrl}`,
+              'WASI C++20 Sysroot (libc + libc++)'
+            );
+          }
+          if (!this.clangWasm) {
+            this.clangWasm = await this._fetchAssetWithProgress(
+              clangUrl,
+              `clang:${clangUrl}`,
+              'Clang C++20 WebAssembly Compiler (clang.wasm)'
+            );
+          }
+          if (!this.lldWasm) {
+            this.lldWasm = await this._fetchAssetWithProgress(
+              lldUrl,
+              `lld:${lldUrl}`,
+              'LLD WebAssembly Linker (lld.wasm)'
+            );
+          }
         }
-        if (!this.clangWasm) {
-          this.clangWasm = await this._fetchAssetWithProgress(
-            clangUrl,
-            `clang:${clangUrl}`,
-            'Clang C++20 WebAssembly Compiler (clang.wasm)'
-          );
-        }
-        if (!this.lldWasm) {
-          this.lldWasm = await this._fetchAssetWithProgress(
-            lldUrl,
-            `lld:${lldUrl}`,
-            'LLD WebAssembly Linker (lld.wasm)'
-          );
-        }
+
+        await this._compileCachedModules();
 
         this.nativeToolchainUnavailable = false;
         this.loadError = null;
-        this._emitProgress({
-          stage: 'ready',
-          loadedBytes:
-            (this.clangWasm?.byteLength || 0) +
-            (this.lldWasm?.byteLength || 0) +
-            (this.sysrootTar?.byteLength || 0),
-          totalBytes:
-            (this.clangWasm?.byteLength || 0) +
-            (this.lldWasm?.byteLength || 0) +
-            (this.sysrootTar?.byteLength || 0),
-          percent: 100,
-          message: 'C++20 WebAssembly Toolchain Ready'
-        });
+        if (needsFetch) {
+          this._emitProgress({
+            stage: 'ready',
+            loadedBytes:
+              (this.clangWasm?.byteLength || 0) +
+              (this.lldWasm?.byteLength || 0) +
+              (this.sysrootTar?.byteLength || 0),
+            totalBytes:
+              (this.clangWasm?.byteLength || 0) +
+              (this.lldWasm?.byteLength || 0) +
+              (this.sysrootTar?.byteLength || 0),
+            percent: 100,
+            message: 'C++20 WebAssembly Toolchain Ready'
+          });
+        }
       } catch (err: any) {
         this.nativeToolchainUnavailable = true;
         this.loadError = err;
@@ -928,9 +969,8 @@ export class CppToolchainManager {
       }
     }
 
-    seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
-
     if (typeof this.options.compilerHook === 'function') {
+      seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
       return this.options.compilerHook({
         ...req,
         sourceFiles,
@@ -943,6 +983,7 @@ export class CppToolchainManager {
     await this.ensureLoaded();
 
     if (this.nativeToolchainUnavailable || !this.clangWasm || !this.lldWasm) {
+      seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
       return this._compileVirtualFallback(req, sourceFiles, outputPath);
     }
 
@@ -1021,7 +1062,7 @@ export class CppToolchainManager {
         srcPath
       ];
 
-      const compileStep = await runtime.executeWasiModule(this.clangWasm, {
+      const compileStep = await runtime.executeWasiModule(this.clangModule || this.clangWasm, {
         vfs,
         args: clangArgs,
         env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
@@ -1066,7 +1107,7 @@ export class CppToolchainManager {
       outputPath
     ];
 
-    const linkStep = await runtime.executeWasiModule(this.lldWasm, {
+    const linkStep = await runtime.executeWasiModule(this.lldModule || this.lldWasm, {
       vfs,
       args: lldArgs,
       env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
