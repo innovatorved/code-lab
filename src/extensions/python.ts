@@ -1,6 +1,16 @@
 import { PythonExtensionOptions, PythonExtensionOptionsSchema, PythonToolchainProgress } from '../schemas';
 import type { DiagnosticItem } from '../diagnostics';
 import { CodeLabTestParser, type TestResultItem } from '../runtime/test-harness';
+import {
+  attachMonacoLanguageService,
+  createLanguageExtensionFactory,
+  createLanguageLintHandler,
+  finalizeWorkbenchLanguageInstall,
+  mergeLanguageWorkbenchFiles,
+  preloadToolchainWithWarning,
+  registerMonacoLanguageService,
+  registerWorkbenchLanguage
+} from './_language-extension-base';
 
 export const DEFAULT_PYTHON_CDN_BASE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.2/full/';
 
@@ -435,7 +445,6 @@ export const PYTHON_COMPLETIONS_AND_HOVERS: Record<string, PythonSymbolDoc> = {
 };
 
 let _pyWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
-const _monacoPyInstances = new WeakSet<object>();
 
 function collectWorkspacePythonSymbols(currentModelValue: string, currentUriPath = 'main.py') {
   const files: Record<string, string> = _pyWorkspaceFilesGetter ? { ...(_pyWorkspaceFilesGetter() || {}) } : {};
@@ -523,141 +532,54 @@ export function registerMonacoPythonLanguageService(
   monacoInstance: any,
   getWorkspaceFiles?: () => Record<string, string>
 ): boolean {
-  if (typeof getWorkspaceFiles === 'function') {
-    _pyWorkspaceFilesGetter = getWorkspaceFiles;
-  }
-  if (!monacoInstance || !monacoInstance.languages) return false;
-  if (_monacoPyInstances.has(monacoInstance)) return true;
-  _monacoPyInstances.add(monacoInstance);
-
-  try {
-    const CIK = monacoInstance.languages.CompletionItemKind || {};
-    const CITR = monacoInstance.languages.CompletionItemInsertTextRule || {};
-
-    monacoInstance.languages.registerCompletionItemProvider('python', {
+  return registerMonacoLanguageService(
+    monacoInstance,
+    {
+      languageId: 'python',
+      displayName: 'Python',
+      defaultFilename: 'main.py',
       triggerCharacters: ['.', ' '],
-      provideCompletionItems(model: any, position: any) {
-        const wordInfo = model.getWordUntilPosition(position);
-        const range = {
-          startLineNumber: position.lineNumber,
-          endLineNumber: position.lineNumber,
-          startColumn: wordInfo.startColumn,
-          endColumn: wordInfo.endColumn
-        };
-        const fullSource = typeof model.getValue === 'function' ? model.getValue() : '';
-        const linePrefix = typeof model.getLineContent === 'function'
-          ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
-          : '';
-
+      builtins: PYTHON_COMPLETIONS_AND_HOVERS,
+      collectWorkspaceSymbols: collectWorkspacePythonSymbols,
+      resolveWorkspaceSymbolKind: (kind, CIK) =>
+        kind === 'class' ? (CIK.Class ?? 5) : kind === 'module' ? (CIK.Module ?? 8) : (CIK.Function ?? 1),
+      filterWorkspaceSymbol: (sym) => sym.kind !== 'module',
+      onWorkspaceFilesGetter: (getter) => {
+        _pyWorkspaceFilesGetter = getter;
+      },
+      provideMemberCompletions({ fullSource, linePrefix, range, CIK, CITR }) {
         // `self.` attribute & method completion inside classes
-        if (/self\.[A-Za-z0-9_]*$/.test(linePrefix)) {
-          const members = new Map<string, { kind: any; detail: string }>();
-          const attrRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=/g;
-          let m: RegExpExecArray | null;
-          while ((m = attrRe.exec(fullSource)) !== null) {
-            members.set(m[1], { kind: CIK.Field ?? 4, detail: 'instance attribute' });
-          }
-          const methodRe = /^\s+def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*self\b([^)]*)\)/gm;
-          while ((m = methodRe.exec(fullSource)) !== null) {
-            if (!m[1].startsWith('__')) {
-              members.set(m[1], { kind: CIK.Method ?? 0, detail: `method(${m[2].replace(/^\s*,\s*/, '').trim()})` });
-            }
-          }
-          return {
-            suggestions: Array.from(members.entries()).map(([name, info]) => ({
-              label: name,
-              kind: info.kind,
-              detail: info.detail,
-              insertText: info.kind === (CIK.Method ?? 0) ? `${name}($0)` : name,
-              insertTextRules: CITR.InsertAsSnippet,
-              range
-            }))
-          };
+        if (!/self\.[A-Za-z0-9_]*$/.test(linePrefix)) return null;
+        const members = new Map<string, { kind: any; detail: string }>();
+        const attrRe = /\bself\.([A-Za-z_][A-Za-z0-9_]*)\s*=/g;
+        let m: RegExpExecArray | null;
+        while ((m = attrRe.exec(fullSource)) !== null) {
+          members.set(m[1], { kind: CIK.Field ?? 4, detail: 'instance attribute' });
         }
-
-        const seen = new Set<string>();
-        const suggestions = Object.keys(PYTHON_COMPLETIONS_AND_HOVERS).map((key) => {
-          const item = PYTHON_COMPLETIONS_AND_HOVERS[key];
-          seen.add(item.label);
-          return {
-            label: item.label,
-            kind: CIK.Function ?? 1,
-            detail: item.detail,
-            documentation: { value: item.documentation },
-            insertText: item.insertText || item.label,
-            insertTextRules: CITR.InsertAsSnippet,
-            range
-          };
-        });
-
-        const wsDefs = collectWorkspacePythonSymbols(fullSource, model.uri?.path || 'main.py');
-        for (const def of wsDefs) {
-          if (seen.has(def.name)) continue;
-          seen.add(def.name);
-          suggestions.push({
-            label: def.name,
-            kind: def.kind === 'class' ? (CIK.Class ?? 5) : def.kind === 'module' ? (CIK.Module ?? 8) : (CIK.Function ?? 1),
-            detail: def.detail,
-            documentation: { value: def.doc },
-            insertText: def.kind === 'function' ? `${def.name}(${def.params.length ? '$1' : ''})` : def.name,
-            insertTextRules: CITR.InsertAsSnippet,
-            range
-          });
-        }
-
-        return { suggestions };
-      }
-    });
-
-    monacoInstance.languages.registerHoverProvider('python', {
-      provideHover(model: any, position: any) {
-        const word = model.getWordAtPosition(position);
-        if (!word) return null;
-
-        let item: PythonSymbolDoc | null = null;
-        for (const k of Object.keys(PYTHON_COMPLETIONS_AND_HOVERS)) {
-          if (k === word.word || k.endsWith('.' + word.word)) {
-            item = PYTHON_COMPLETIONS_AND_HOVERS[k];
-            break;
+        const methodRe = /^\s+def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*self\b([^)]*)\)/gm;
+        while ((m = methodRe.exec(fullSource)) !== null) {
+          if (!m[1].startsWith('__')) {
+            members.set(m[1], { kind: CIK.Method ?? 0, detail: `method(${m[2].replace(/^\s*,\s*/, '').trim()})` });
           }
         }
-        if (item) {
-          return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
-            contents: [
-              { value: `**${item.label}** — \`${item.detail}\`` },
-              { value: item.documentation }
-            ]
-          };
-        }
-
-        const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
-        const wsHit = wsDefs.find((d) => d.name === word.word && d.kind !== 'module');
-        if (wsHit) {
-          return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
-            contents: [
-              { value: `\`\`\`python\n${wsHit.detail}\n\`\`\`` },
-              { value: wsHit.doc }
-            ]
-          };
+        return Array.from(members.entries()).map(([name, info]) => ({
+          label: name,
+          kind: info.kind,
+          detail: info.detail,
+          insertText: info.kind === (CIK.Method ?? 0) ? `${name}($0)` : name,
+          insertTextRules: CITR.InsertAsSnippet,
+          range
+        }));
+      },
+      lookupBuiltinHover(word, builtins) {
+        for (const k of Object.keys(builtins)) {
+          if (k === word || k.endsWith('.' + word)) {
+            return builtins[k];
+          }
         }
         return null;
-      }
-    });
-
-    if (typeof monacoInstance.languages.registerSignatureHelpProvider === 'function') {
-      monacoInstance.languages.registerSignatureHelpProvider('python', {
+      },
+      signatureHelpProvider: {
         signatureHelpTriggerCharacters: ['(', ','],
         provideSignatureHelp(model: any, position: any) {
           const linePrefix = String(model.getLineContent?.(position.lineNumber) || '').slice(0, position.column - 1);
@@ -698,40 +620,10 @@ export function registerMonacoPythonLanguageService(
           }
           return null;
         }
-      });
-    }
-
-    if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
-      monacoInstance.languages.registerDefinitionProvider('python', {
-        provideDefinition(model: any, position: any) {
-          const word = model.getWordAtPosition(position);
-          if (!word) return null;
-          const wsDefs = collectWorkspacePythonSymbols(model.getValue?.() || '', model.uri?.path || 'main.py');
-          const hit = wsDefs.find((d) => d.name === word.word && d.kind !== 'module');
-          if (!hit) return null;
-          const uri = typeof monacoInstance.Uri.file === 'function'
-            ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
-            : model.uri;
-          return {
-            uri,
-            range: {
-              startLineNumber: hit.line,
-              startColumn: hit.col,
-              endLineNumber: hit.line,
-              endColumn: hit.col + hit.name.length
-            }
-          };
-        }
-      });
-    }
-
-    return true;
-  } catch (err) {
-    if (typeof console !== 'undefined' && console.warn) {
-      console.warn('[Python Monaco Intelligence Error]:', err);
-    }
-    return false;
-  }
+      }
+    },
+    getWorkspaceFiles
+  );
 }
 
 /**
@@ -1656,43 +1548,10 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
     workbench.shell.options.pythonToolchain = toolchain;
   }
 
-  const getWsFiles = () => (workbench && workbench.files ? workbench.files : {});
-  if (typeof window !== 'undefined' && (window as any).monaco) {
-    registerMonacoPythonLanguageService((window as any).monaco, getWsFiles);
-  }
-  if (!Array.isArray(workbench._monacoReadyHooks)) {
-    workbench._monacoReadyHooks = [];
-  }
-  workbench._monacoReadyHooks.push((monaco: any) => {
-    registerMonacoPythonLanguageService(monaco, getWsFiles);
-  });
+  attachMonacoLanguageService(workbench, registerMonacoPythonLanguageService);
 
-  if (!workbench.enabledLanguages || !(workbench.enabledLanguages instanceof Set)) {
-    workbench.enabledLanguages = new Set(['js', 'py']);
-  } else {
-    workbench.enabledLanguages.add('py');
-  }
-
-  if (options.files && typeof options.files === 'object') {
-    workbench.pyFiles = { ...(workbench.pyFiles || {}), ...options.files };
-    if (workbench.guidedConfig) {
-      workbench.guidedConfig.pyFiles = { ...(workbench.guidedConfig.pyFiles || {}), ...options.files };
-    }
-  }
-  if (options.starterFiles && typeof options.starterFiles === 'object') {
-    if (!workbench.guidedConfig) workbench.guidedConfig = {};
-    workbench.guidedConfig.pyStarterFiles = {
-      ...(workbench.guidedConfig.pyStarterFiles || {}),
-      ...options.starterFiles
-    };
-  }
-  if (options.solutionFiles && typeof options.solutionFiles === 'object') {
-    if (!workbench.guidedConfig) workbench.guidedConfig = {};
-    workbench.guidedConfig.pySolutionFiles = {
-      ...(workbench.guidedConfig.pySolutionFiles || {}),
-      ...options.solutionFiles
-    };
-  }
+  registerWorkbenchLanguage(workbench, 'py');
+  mergeLanguageWorkbenchFiles(workbench, 'py', options);
 
   if (workbench.vfs) {
     seedPythonModulesIntoVfs(workbench.vfs);
@@ -1701,86 +1560,34 @@ function installPythonExtension(workbench: any, options: ExtendedPythonExtension
   workbench.hasMultipleLanguages = workbench.enabledLanguages.size > 1;
 
   // Synchronous static syntax & traceback linter (resolves _diagnosticsStore dynamically)
-  workbench._pyLintHandler = (file: string, code: string) => {
-    if (!file || !/\.py$/i.test(file)) return;
-    const diags = analyzePythonSource(String(code ?? ''), file);
-    const store = workbench ? workbench._diagnosticsStore : null;
-    if (store && typeof store.setFileDiagnostics === 'function') {
-      store.setFileDiagnostics(file, 'python-linter', diags);
-    } else if (store && typeof store.clear === 'function' && typeof store.add === 'function') {
-      store.clear('python-linter');
-      for (const d of diags) {
-        store.add(d);
-      }
-    }
-    if (typeof window !== 'undefined' && (window as any).monaco) {
-      const model =
-        (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
-        (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
-      if (model) {
-        const markers = diags.map((d) => ({
-          startLineNumber: d.line,
-          startColumn: d.col || 1,
-          endLineNumber: d.endLine || d.line,
-          endColumn: d.endCol || (d.col || 1) + 20,
-          message: d.message,
-          severity:
-            d.severity === 'error'
-              ? (window as any).monaco.MarkerSeverity.Error
-              : (window as any).monaco.MarkerSeverity.Warning
-        }));
-        (window as any).monaco.editor.setModelMarkers(model, 'python-linter', markers);
-      }
-    }
-  };
+  workbench._pyLintHandler = createLanguageLintHandler(workbench, {
+    filePattern: /\.py$/i,
+    sourceKey: 'python-linter',
+    analyze: (code, file) => analyzePythonSource(code, file)
+  });
 
-  if (options.preload) {
-    toolchain.ensureLoaded().catch((err) => {
-      if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[Python Toolchain preload warning]: ${err.message || err}\n`);
-      }
-    });
-  }
-
-  if (options.activate && typeof workbench.setLanguage === 'function') {
-    workbench.setLanguage('py');
-  } else if (typeof workbench._refreshToolbarAndTabs === 'function') {
-    workbench._refreshToolbarAndTabs();
-  } else if (typeof workbench._renderShell === 'function' && workbench.container) {
-    workbench._renderShell();
-    if (typeof workbench._bindEvents === 'function') workbench._bindEvents();
-    if (typeof workbench._renderFileLists === 'function') workbench._renderFileLists();
-  }
+  preloadToolchainWithWarning(workbench, toolchain, options, 'Python');
+  finalizeWorkbenchLanguageInstall(workbench, 'py', options);
 
   return workbench;
 }
+
+const _pythonExtensionFactory = createLanguageExtensionFactory<ExtendedPythonExtensionOptions, PythonToolchainManager>({
+  extensionName: 'python',
+  languageId: 'py',
+  createHeadlessToolchain: (opts) => {
+    const toolchain = new PythonToolchainManager(opts);
+    registerPythonCompilerOnRuntime(toolchain);
+    return toolchain;
+  },
+  install: installPythonExtension
+});
 
 /**
  * Real Python 3.12 (CPython WebAssembly via Pyodide) Extension for CodeLab.
  */
 export function pythonExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedPythonExtensionOptions): any {
-  if (workbenchOrOptions === null) {
-    const toolchain = new PythonToolchainManager(maybeOptions || {});
-    registerPythonCompilerOnRuntime(toolchain);
-    return toolchain;
-  }
-  if (
-    workbenchOrOptions === undefined ||
-    (typeof workbenchOrOptions === 'object' &&
-      !('enabledLanguages' in workbenchOrOptions) &&
-      !('container' in workbenchOrOptions) &&
-      !('_renderShell' in workbenchOrOptions))
-  ) {
-    const opts = (workbenchOrOptions || {}) as ExtendedPythonExtensionOptions;
-    const plugin: any = (wb: any, runOpts: any = {}) => {
-      return installPythonExtension(wb, { ...opts, ...(runOpts || {}) });
-    };
-    plugin.extensionName = 'python';
-    plugin.languageId = 'py';
-    plugin.install = plugin;
-    return plugin;
-  }
-  return installPythonExtension(workbenchOrOptions, maybeOptions);
+  return _pythonExtensionFactory(workbenchOrOptions, maybeOptions);
 }
 
 export function createPythonExtension(options: ExtendedPythonExtensionOptions = {}) {

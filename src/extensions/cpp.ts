@@ -1,5 +1,15 @@
 import { CppExtensionOptions, CppExtensionOptionsSchema, CppToolchainProgress } from '../schemas';
 import type { DiagnosticItem } from '../diagnostics';
+import {
+  attachMonacoLanguageService,
+  createLanguageExtensionFactory,
+  createLanguageLintHandler,
+  finalizeWorkbenchLanguageInstall,
+  mergeLanguageWorkbenchFiles,
+  preloadToolchainWithWarning,
+  registerMonacoLanguageService,
+  registerWorkbenchLanguage
+} from './_language-extension-base';
 
 /**
  * Built-in competitive programming & DSA headers seeded into `/usr/include`
@@ -1600,7 +1610,6 @@ export const CPP_COMPLETIONS_AND_HOVERS: Record<string, CppSymbolDoc> = {
 };
 
 let _cppWorkspaceFilesGetter: (() => Record<string, string>) | null = null;
-const _monacoCppInstances = new WeakSet<object>();
 
 const CPP_STL_CONTAINER_MEMBERS: Record<string, Array<{ name: string; detail: string; insert?: string; doc: string }>> = {
   vector: [
@@ -1733,162 +1742,44 @@ export function registerMonacoCppLanguageService(
   monacoInstance: any,
   getWorkspaceFiles?: () => Record<string, string>
 ): boolean {
-  if (typeof getWorkspaceFiles === 'function') {
-    _cppWorkspaceFilesGetter = getWorkspaceFiles;
-  }
-  if (!monacoInstance || !monacoInstance.languages) return false;
-  if (_monacoCppInstances.has(monacoInstance)) return true;
-  _monacoCppInstances.add(monacoInstance);
-
-  try {
-    const CIK = monacoInstance.languages.CompletionItemKind || {};
-    const CITR = monacoInstance.languages.CompletionItemInsertTextRule || {};
-
-    monacoInstance.languages.registerCompletionItemProvider('cpp', {
+  return registerMonacoLanguageService(
+    monacoInstance,
+    {
+      languageId: 'cpp',
+      displayName: 'C++',
+      defaultFilename: 'main.cpp',
       triggerCharacters: ['.', ':', '>', '<'],
-      provideCompletionItems(model: any, position: any) {
-        const wordInfo = model.getWordUntilPosition(position);
-        const range = {
-          startLineNumber: position.lineNumber,
-          endLineNumber: position.lineNumber,
-          startColumn: wordInfo.startColumn,
-          endColumn: wordInfo.endColumn
-        };
-        const fullSource = typeof model.getValue === 'function' ? model.getValue() : '';
-        const linePrefix = typeof model.getLineContent === 'function'
-          ? String(model.getLineContent(position.lineNumber) || '').slice(0, position.column - 1)
-          : '';
-
+      builtins: CPP_COMPLETIONS_AND_HOVERS,
+      collectWorkspaceSymbols: collectWorkspaceCppSymbols,
+      resolveWorkspaceSymbolKind: (kind, CIK) => (kind === 'function' ? (CIK.Function ?? 1) : (CIK.Struct ?? 6)),
+      onWorkspaceFilesGetter: (getter) => {
+        _cppWorkspaceFilesGetter = getter;
+      },
+      provideMemberCompletions({ fullSource, linePrefix, range, CIK, CITR }) {
         // Member access `vec.` or `node->`
         const memberMatch = linePrefix.match(/([A-Za-z_][A-Za-z0-9_]*)\s*(?:\.|->)\s*[A-Za-z0-9_]*$/);
-        if (memberMatch) {
-          const containerKind = inferCppLocalContainerKind(fullSource, memberMatch[1]);
-          const members = containerKind ? CPP_STL_CONTAINER_MEMBERS[containerKind] : null;
-          if (members) {
-            return {
-              suggestions: members.map((m) => ({
-                label: m.name,
-                kind: m.insert?.includes('(') ? (CIK.Method ?? 0) : (CIK.Field ?? 4),
-                detail: m.detail,
-                documentation: { value: m.doc },
-                insertText: m.insert || m.name,
-                insertTextRules: CITR.InsertAsSnippet,
-                range
-              }))
-            };
-          }
-        }
-
-        const seen = new Set<string>();
-        const suggestions = Object.keys(CPP_COMPLETIONS_AND_HOVERS).map((key) => {
-          const item = CPP_COMPLETIONS_AND_HOVERS[key];
-          seen.add(item.label);
-          return {
-            label: item.label,
-            kind: CIK.Function ?? 1,
-            detail: item.detail,
-            documentation: { value: item.documentation },
-            insertText: item.insertText || item.label,
-            insertTextRules: CITR.InsertAsSnippet,
-            range
-          };
-        });
-
-        const wsSyms = collectWorkspaceCppSymbols(fullSource, model.uri?.path || 'main.cpp');
-        for (const sym of wsSyms) {
-          if (seen.has(sym.name)) continue;
-          seen.add(sym.name);
-          suggestions.push({
-            label: sym.name,
-            kind: sym.kind === 'function' ? (CIK.Function ?? 1) : (CIK.Struct ?? 6),
-            detail: sym.detail,
-            documentation: { value: `Defined in \`${sym.file}:${sym.line}\`` },
-            insertText: sym.kind === 'function' ? `${sym.name}(${sym.params.length ? '$1' : ''})` : sym.name,
-            insertTextRules: CITR.InsertAsSnippet,
-            range
-          });
-        }
-
-        return { suggestions };
+        if (!memberMatch) return null;
+        const containerKind = inferCppLocalContainerKind(fullSource, memberMatch[1]);
+        const members = containerKind ? CPP_STL_CONTAINER_MEMBERS[containerKind] : null;
+        if (!members) return null;
+        return members.map((m) => ({
+          label: m.name,
+          kind: m.insert?.includes('(') ? (CIK.Method ?? 0) : (CIK.Field ?? 4),
+          detail: m.detail,
+          documentation: { value: m.doc },
+          insertText: m.insert || m.name,
+          insertTextRules: CITR.InsertAsSnippet,
+          range
+        }));
+      },
+      lookupBuiltinHover(word, builtins) {
+        if (builtins[word]) return builtins[word];
+        const stdKey = 'std::' + word;
+        return builtins[stdKey] || null;
       }
-    });
-
-    monacoInstance.languages.registerHoverProvider('cpp', {
-      provideHover(model: any, position: any) {
-        const word = model.getWordAtPosition(position);
-        if (!word) return null;
-
-        const key = CPP_COMPLETIONS_AND_HOVERS[word.word]
-          ? word.word
-          : (CPP_COMPLETIONS_AND_HOVERS['std::' + word.word] ? 'std::' + word.word : null);
-
-        if (key) {
-          const item = CPP_COMPLETIONS_AND_HOVERS[key];
-          return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
-            contents: [
-              { value: `**${item.label}** — \`${item.detail}\`` },
-              { value: item.documentation }
-            ]
-          };
-        }
-
-        const wsSyms = collectWorkspaceCppSymbols(model.getValue?.() || '', model.uri?.path || 'main.cpp');
-        const wsHit = wsSyms.find((s) => s.name === word.word);
-        if (wsHit) {
-          return {
-            range: {
-              startLineNumber: position.lineNumber,
-              endLineNumber: position.lineNumber,
-              startColumn: word.startColumn,
-              endColumn: word.endColumn
-            },
-            contents: [
-              { value: `\`\`\`cpp\n${wsHit.detail}\n\`\`\`` },
-              { value: `Defined in \`${wsHit.file}:${wsHit.line}\`` }
-            ]
-          };
-        }
-        return null;
-      }
-    });
-
-    if (typeof monacoInstance.languages.registerDefinitionProvider === 'function' && monacoInstance.Uri) {
-      monacoInstance.languages.registerDefinitionProvider('cpp', {
-        provideDefinition(model: any, position: any) {
-          const word = model.getWordAtPosition(position);
-          if (!word) return null;
-          const wsSyms = collectWorkspaceCppSymbols(model.getValue?.() || '', model.uri?.path || 'main.cpp');
-          const hit = wsSyms.find((s) => s.name === word.word);
-          if (!hit) return null;
-          const uri = typeof monacoInstance.Uri.file === 'function'
-            ? monacoInstance.Uri.file('/workspace/' + hit.file.replace(/^\/+/, ''))
-            : model.uri;
-          return {
-            uri,
-            range: {
-              startLineNumber: hit.line,
-              startColumn: hit.col,
-              endLineNumber: hit.line,
-              endColumn: hit.col + hit.name.length
-            }
-          };
-        }
-      });
-    }
-
-    return true;
-  } catch (err) {
-    if (typeof console !== 'undefined' && console.warn) {
-      console.warn('[C++ Monaco Intelligence Error]:', err);
-    }
-    return false;
-  }
+    },
+    getWorkspaceFiles
+  );
 }
 
 /**
@@ -2236,43 +2127,10 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
   workbench.cppOptions = toolchain.options;
 
   // Register Monaco language service immediately and queue hook if Monaco loads asynchronously
-  const getWsFiles = () => (workbench && workbench.files ? workbench.files : {});
-  if (typeof window !== 'undefined' && (window as any).monaco) {
-    registerMonacoCppLanguageService((window as any).monaco, getWsFiles);
-  }
-  if (!Array.isArray(workbench._monacoReadyHooks)) {
-    workbench._monacoReadyHooks = [];
-  }
-  workbench._monacoReadyHooks.push((monaco: any) => {
-    registerMonacoCppLanguageService(monaco, getWsFiles);
-  });
+  attachMonacoLanguageService(workbench, registerMonacoCppLanguageService);
 
-  if (!workbench.enabledLanguages || !(workbench.enabledLanguages instanceof Set)) {
-    workbench.enabledLanguages = new Set(['js', 'cpp']);
-  } else {
-    workbench.enabledLanguages.add('cpp');
-  }
-
-  if (options.files && typeof options.files === 'object') {
-    workbench.cppFiles = { ...(workbench.cppFiles || {}), ...options.files };
-    if (workbench.guidedConfig) {
-      workbench.guidedConfig.cppFiles = { ...(workbench.guidedConfig.cppFiles || {}), ...options.files };
-    }
-  }
-  if (options.starterFiles && typeof options.starterFiles === 'object') {
-    if (!workbench.guidedConfig) workbench.guidedConfig = {};
-    workbench.guidedConfig.cppStarterFiles = {
-      ...(workbench.guidedConfig.cppStarterFiles || {}),
-      ...options.starterFiles
-    };
-  }
-  if (options.solutionFiles && typeof options.solutionFiles === 'object') {
-    if (!workbench.guidedConfig) workbench.guidedConfig = {};
-    workbench.guidedConfig.cppSolutionFiles = {
-      ...(workbench.guidedConfig.cppSolutionFiles || {}),
-      ...options.solutionFiles
-    };
-  }
+  registerWorkbenchLanguage(workbench, 'cpp');
+  mergeLanguageWorkbenchFiles(workbench, 'cpp', options);
 
   if (workbench.vfs) {
     seedCppHeadersIntoVfs(workbench.vfs, toolchain.options.extraHeaders);
@@ -2281,83 +2139,31 @@ export function installCppExtension(workbench: any, options: ExtendedCppExtensio
   workbench.hasMultipleLanguages = workbench.enabledLanguages.size > 1;
 
   // Synchronous static C++ linter (resolves _diagnosticsStore dynamically)
-  workbench._cppLintHandler = (file: string, code: string) => {
-    if (!file || !/\.(?:cpp|cc|cxx|hpp|h)$/i.test(file)) return;
-    const diags = analyzeCppSource(String(code ?? ''), file, workbench ? workbench.vfs : undefined);
-    const store = workbench ? workbench._diagnosticsStore : null;
-    if (store && typeof store.setFileDiagnostics === 'function') {
-      store.setFileDiagnostics(file, 'cpp-linter', diags);
-    } else if (store && typeof store.clear === 'function' && typeof store.add === 'function') {
-      store.clear('cpp-linter');
-      for (const d of diags) {
-        store.add(d);
-      }
-    }
-    if (typeof window !== 'undefined' && (window as any).monaco) {
-      const model =
-        (workbench.models && typeof workbench.models.get === 'function' && workbench.models.get(file)) ||
-        (workbench.activeFile === file && workbench.editor ? workbench.editor.getModel() : null);
-      if (model) {
-        const markers = diags.map((d) => ({
-          startLineNumber: d.line,
-          startColumn: d.col || 1,
-          endLineNumber: d.endLine || d.line,
-          endColumn: d.endCol || (d.col || 1) + 20,
-          message: d.message,
-          severity:
-            d.severity === 'error'
-              ? (window as any).monaco.MarkerSeverity.Error
-              : (window as any).monaco.MarkerSeverity.Warning
-        }));
-        (window as any).monaco.editor.setModelMarkers(model, 'cpp-linter', markers);
-      }
-    }
-  };
+  workbench._cppLintHandler = createLanguageLintHandler(workbench, {
+    filePattern: /\.(?:cpp|cc|cxx|hpp|h)$/i,
+    sourceKey: 'cpp-linter',
+    analyze: (code, file, wb) => analyzeCppSource(code, file, wb ? wb.vfs : undefined)
+  });
 
-  if (options.preload) {
-    toolchain.ensureLoaded().catch((err) => {
-      if (typeof workbench._appendTerminalOutput === 'function') {
-        workbench._appendTerminalOutput('stderr', `[C++ Toolchain preload warning]: ${err.message || err}\n`);
-      }
-    });
-  }
-
-  if (options.activate && typeof workbench.setLanguage === 'function') {
-    workbench.setLanguage('cpp');
-  } else if (typeof workbench._refreshToolbarAndTabs === 'function') {
-    workbench._refreshToolbarAndTabs();
-  } else if (typeof workbench._renderShell === 'function' && workbench.container) {
-    workbench._renderShell();
-    if (typeof workbench._bindEvents === 'function') workbench._bindEvents();
-    if (typeof workbench._renderFileLists === 'function') workbench._renderFileLists();
-  }
+  preloadToolchainWithWarning(workbench, toolchain, options, 'C++');
+  finalizeWorkbenchLanguageInstall(workbench, 'cpp', options);
 
   return workbench;
 }
 
-export function cppExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedCppExtensionOptions): any {
-  if (workbenchOrOptions === null) {
-    const toolchain = new CppToolchainManager(maybeOptions || {});
+const _cppExtensionFactory = createLanguageExtensionFactory<ExtendedCppExtensionOptions, CppToolchainManager>({
+  extensionName: 'cpp',
+  languageId: 'cpp',
+  createHeadlessToolchain: (opts) => {
+    const toolchain = new CppToolchainManager(opts);
     registerCppCompilerOnRuntime(toolchain);
     return toolchain;
-  }
-  if (
-    workbenchOrOptions === undefined ||
-    (typeof workbenchOrOptions === 'object' &&
-      !('enabledLanguages' in workbenchOrOptions) &&
-      !('container' in workbenchOrOptions) &&
-      !('_renderShell' in workbenchOrOptions))
-  ) {
-    const opts = (workbenchOrOptions || {}) as ExtendedCppExtensionOptions;
-    const plugin: any = (wb: any, runOpts: any = {}) => {
-      return installCppExtension(wb, { ...opts, ...(runOpts || {}) });
-    };
-    plugin.extensionName = 'cpp';
-    plugin.languageId = 'cpp' as const;
-    plugin.install = plugin;
-    return plugin;
-  }
-  return installCppExtension(workbenchOrOptions, maybeOptions);
+  },
+  install: installCppExtension
+});
+
+export function cppExtension(workbenchOrOptions?: any, maybeOptions?: ExtendedCppExtensionOptions): any {
+  return _cppExtensionFactory(workbenchOrOptions, maybeOptions);
 }
 
 export function createCppExtension(options: ExtendedCppExtensionOptions = {}) {

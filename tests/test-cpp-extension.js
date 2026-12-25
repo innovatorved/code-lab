@@ -661,6 +661,108 @@ async function main() {
     assert.equal(parsedCppOpts.optLevel, '-O2');
   });
 
+  await test('5.4 C++ Monaco service registers completion (STL members), hover (std:: fallback), definition, and WeakSet guard', () => {
+    const providers = { completion: 0, hover: 0, definition: 0 };
+    let completionProvider = null;
+    let hoverProvider = null;
+    let definitionProvider = null;
+    const mockMonaco = {
+      Uri: { file: (p) => ({ path: p }) },
+      languages: {
+        CompletionItemKind: { Method: 0, Function: 1, Field: 4, Struct: 6 },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider(lang, provider) {
+          assert.equal(lang, 'cpp');
+          providers.completion++;
+          completionProvider = provider;
+        },
+        registerHoverProvider(lang, provider) {
+          assert.equal(lang, 'cpp');
+          providers.hover++;
+          hoverProvider = provider;
+        },
+        registerDefinitionProvider(lang, provider) {
+          assert.equal(lang, 'cpp');
+          providers.definition++;
+          definitionProvider = provider;
+        }
+      }
+    };
+
+    const wsFiles = { 'helper.hpp': 'int computeSum(int a, int b) { return a + b; }' };
+    assert.equal(cppExtMod.registerMonacoCppLanguageService(mockMonaco, () => wsFiles), true);
+    // WeakSet guard prevents duplicate provider registration on same monaco instance
+    assert.equal(cppExtMod.registerMonacoCppLanguageService(mockMonaco), true);
+    assert.deepEqual(providers, { completion: 1, hover: 1, definition: 1 });
+
+    // STL container member completion (`vec.`)
+    const stlModel = {
+      uri: { path: '/workspace/main.cpp' },
+      getValue: () => 'std::vector<int> nums;\nnums.',
+      getLineContent: () => 'nums.',
+      getWordUntilPosition: () => ({ startColumn: 6, endColumn: 6 })
+    };
+    const stlRes = completionProvider.provideCompletionItems(stlModel, { lineNumber: 2, column: 6 });
+    assert.ok(stlRes.suggestions.some((s) => s.label === 'push_back'), 'expected vector push_back member suggestion');
+
+    // Hover std:: fallback (`vector` -> `std::vector`)
+    const hoverModel = {
+      uri: { path: '/workspace/main.cpp' },
+      getValue: () => 'vector<int> v;',
+      getWordAtPosition: () => ({ word: 'vector', startColumn: 1, endColumn: 7 })
+    };
+    const hoverRes = hoverProvider.provideHover(hoverModel, { lineNumber: 1, column: 2 });
+    assert.ok(hoverRes && hoverRes.contents.length >= 2, 'expected hover via std:: fallback');
+
+    // Workspace definition URI and range builder
+    const defModel = {
+      uri: { path: '/workspace/main.cpp' },
+      getValue: () => 'int main() { return computeSum(1, 2); }',
+      getWordAtPosition: () => ({ word: 'computeSum', startColumn: 21, endColumn: 31 })
+    };
+    const defRes = definitionProvider.provideDefinition(defModel, { lineNumber: 1, column: 25 });
+    assert.ok(defRes, 'expected definition hit for workspace symbol');
+    assert.equal(defRes.uri.path, '/workspace/helper.hpp');
+    assert.equal(defRes.range.startLineNumber, 1);
+  });
+
+  await test('5.5 installCppExtension lint handler, 3-mode factory, and public export remain intact', () => {
+    assert.equal(typeof cppExtMod.installCppExtension, 'function');
+
+    // Mode 1: headless toolchain
+    const headless = cppExtMod.cppExtension(null, { std: 'c++20' });
+    assert.ok(headless instanceof cppExtMod.CppToolchainManager);
+
+    // Mode 2: plugin factory metadata
+    const plugin = cppExtMod.cppExtension({ std: 'c++20' });
+    assert.equal(typeof plugin, 'function');
+    assert.equal(plugin.extensionName, 'cpp');
+    assert.equal(plugin.languageId, 'cpp');
+    assert.equal(plugin.install, plugin);
+
+    // Mode 3: direct workbench install + lint handler wiring
+    const stored = [];
+    const mockWb = {
+      enabledLanguages: new Set(['js']),
+      files: { 'main.cpp': 'int main() {' },
+      _diagnosticsStore: {
+        setFileDiagnostics(file, source, diags) {
+          stored.push({ file, source, diags });
+        }
+      },
+      _refreshToolbarAndTabs() {}
+    };
+    cppExtMod.cppExtension(mockWb, { files: { 'extra.cpp': 'int x = 1;' } });
+    assert.ok(mockWb.enabledLanguages.has('cpp'));
+    assert.equal(mockWb.cppFiles['extra.cpp'], 'int x = 1;');
+    assert.equal(typeof mockWb._cppLintHandler, 'function');
+
+    mockWb._cppLintHandler('main.cpp', 'int main() {');
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].source, 'cpp-linter');
+    assert.ok(stored[0].diags.length > 0, 'expected unclosed brace diagnostic');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

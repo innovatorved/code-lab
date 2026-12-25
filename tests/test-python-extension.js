@@ -311,6 +311,116 @@ NameError: name 'undefined_variable' is not defined
     const plugin = pyExtMod.createPythonExtension({ preloadPackages: ['pytest'] });
     assert.equal(typeof plugin, 'function', 'createPythonExtension must return plugin function');
     assert.equal(plugin.extensionName, 'python');
+    assert.equal(plugin.languageId, 'py');
+    assert.equal(plugin.install, plugin);
+  });
+
+  await test('Python Monaco service registers self. completion, hover (excluding modules), signature help, definition, and WeakSet guard', () => {
+    const providers = { completion: 0, hover: 0, signature: 0, definition: 0 };
+    let completionProvider = null;
+    let hoverProvider = null;
+    let signatureProvider = null;
+    let definitionProvider = null;
+    const mockMonaco = {
+      Uri: { file: (p) => ({ path: p }) },
+      languages: {
+        CompletionItemKind: { Method: 0, Function: 1, Field: 4, Class: 5, Module: 8 },
+        CompletionItemInsertTextRule: { InsertAsSnippet: 4 },
+        registerCompletionItemProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.completion++;
+          completionProvider = provider;
+        },
+        registerHoverProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.hover++;
+          hoverProvider = provider;
+        },
+        registerSignatureHelpProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.signature++;
+          signatureProvider = provider;
+        },
+        registerDefinitionProvider(lang, provider) {
+          assert.equal(lang, 'python');
+          providers.definition++;
+          definitionProvider = provider;
+        }
+      }
+    };
+
+    const wsFiles = { 'utils.py': 'def helper_fn(x, y):\n    """Adds x and y"""\n    return x + y\n' };
+    assert.equal(pyExtMod.registerMonacoPythonLanguageService(mockMonaco, () => wsFiles), true);
+    assert.equal(pyExtMod.registerMonacoPythonLanguageService(mockMonaco), true);
+    assert.deepEqual(providers, { completion: 1, hover: 1, signature: 1, definition: 1 });
+
+    // `self.` completion
+    const selfSrc = 'class Foo:\n    def __init__(self):\n        self.value = 1\n    def compute(self, a):\n        self.';
+    const selfModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => selfSrc,
+      getLineContent: () => '        self.',
+      getWordUntilPosition: () => ({ startColumn: 14, endColumn: 14 })
+    };
+    const selfRes = completionProvider.provideCompletionItems(selfModel, { lineNumber: 5, column: 14 });
+    assert.ok(selfRes.suggestions.some((s) => s.label === 'value'), 'expected self.value attribute suggestion');
+    assert.ok(selfRes.suggestions.some((s) => s.label === 'compute'), 'expected self.compute method suggestion');
+
+    // Hover excludes module symbols (`utils`) but resolves function (`helper_fn`)
+    const modHoverModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'import utils\nhelper_fn(1, 2)',
+      getWordAtPosition: () => ({ word: 'utils', startColumn: 8, endColumn: 13 })
+    };
+    assert.equal(hoverProvider.provideHover(modHoverModel, { lineNumber: 1, column: 9 }), null);
+
+    // Signature help on workspace function
+    const sigModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'helper_fn(1, ',
+      getLineContent: () => 'helper_fn(1, '
+    };
+    const sigRes = signatureProvider.provideSignatureHelp(sigModel, { lineNumber: 1, column: 14 });
+    assert.ok(sigRes && sigRes.value.signatures.length === 1);
+    assert.equal(sigRes.value.activeParameter, 1);
+
+    // Definition URI and range builder
+    const defModel = {
+      uri: { path: '/workspace/main.py' },
+      getValue: () => 'helper_fn(1, 2)',
+      getWordAtPosition: () => ({ word: 'helper_fn', startColumn: 1, endColumn: 10 })
+    };
+    const defRes = definitionProvider.provideDefinition(defModel, { lineNumber: 1, column: 3 });
+    assert.ok(defRes);
+    assert.equal(defRes.uri.path, '/workspace/utils.py');
+    assert.equal(defRes.range.startLineNumber, 1);
+  });
+
+  await test('pythonExtension wires shell.options and _pyLintHandler diagnostics store', () => {
+    const stored = [];
+    const mockWb = {
+      enabledLanguages: new Set(['js']),
+      shell: { options: {} },
+      files: { 'main.py': 'x = (1 + 2' },
+      _diagnosticsStore: {
+        setFileDiagnostics(file, source, diags) {
+          stored.push({ file, source, diags });
+        }
+      },
+      _refreshToolbarAndTabs() {}
+    };
+
+    pyExtMod.pythonExtension(mockWb, { files: { 'extra.py': 'y = 2' } });
+    assert.ok(mockWb.enabledLanguages.has('py'));
+    assert.equal(typeof mockWb.shell.options.pythonCompiler, 'function');
+    assert.ok(mockWb.shell.options.pythonToolchain instanceof pyExtMod.PythonToolchainManager);
+    assert.equal(mockWb.pyFiles['extra.py'], 'y = 2');
+    assert.equal(typeof mockWb._pyLintHandler, 'function');
+
+    mockWb._pyLintHandler('main.py', 'x = (1 + 2');
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].source, 'python-linter');
+    assert.ok(stored[0].diags.length > 0, 'expected unclosed parenthesis diagnostic');
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
