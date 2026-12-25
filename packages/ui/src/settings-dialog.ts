@@ -1,6 +1,7 @@
 import { DisposableStore, type IDisposable } from '@code-lab/core';
 import type { IConfigurationService, SettingCategory, SettingDescriptor } from '@code-lab/settings';
 import { escapeHtml } from './html';
+import { TablistController, syncTablistAria } from './tablist-controller';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -553,11 +554,11 @@ export class SettingsDialogController implements IDisposable {
       `</div>` +
       `<div class="cl-settings-toolbar">` +
       `<input type="search" class="cl-settings-search" data-role="settings-search" aria-label="Search settings" value="${escapeHtml(this.searchQuery)}" placeholder="Search settings…" />` +
-      `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes"></div>` +
+      `<div role="tablist" aria-label="Settings scope" class="cl-settings-scopes" data-role="settings-scopes" data-settings-mode="${mode}"></div>` +
       `</div>` +
       `<div class="cl-settings-body ${bodyModeClass}">` +
       `<nav class="cl-settings-categories" data-role="settings-categories" aria-label="Setting categories"></nav>` +
-      `<div class="cl-settings-list" data-role="settings-list"></div>` +
+      `<div id="cl-settings-${mode}-panel" role="tabpanel" class="cl-settings-list" data-role="settings-list"></div>` +
       `</div>`
     );
   }
@@ -622,6 +623,23 @@ export class SettingsDialogController implements IDisposable {
       };
       searchInput.addEventListener('input', onInput);
       store.addFn(() => searchInput.removeEventListener('input', onInput));
+    }
+
+    const scopesEl = surfaceEl.querySelector('[data-role="settings-scopes"]') as HTMLElement | null;
+    if (scopesEl) {
+      const scopeTablist = new TablistController({
+        container: scopesEl,
+        panel: () => surfaceEl.querySelector('[data-role="settings-list"]') as HTMLElement | null,
+        idPrefix: `cl-settings-${mode}-scope`,
+        onActivate: (tab) => {
+          const scopeAttr = tab.getAttribute('data-settings-scope');
+          if ((scopeAttr === 'user' || scopeAttr === 'workspace') && this.activeScope !== scopeAttr) {
+            this.activeScope = scopeAttr;
+            this.renderAllActiveSurfaces('all');
+          }
+        }
+      });
+      store.add(scopeTablist);
     }
 
     const onClick = (evt: Event): void => {
@@ -907,8 +925,10 @@ export class SettingsDialogController implements IDisposable {
   }
 
   private renderScopes(root: HTMLElement): void {
-    const scopesEl = root.querySelector('[data-role="settings-scopes"]');
+    const scopesEl = root.querySelector('[data-role="settings-scopes"]') as HTMLElement | null;
     if (!scopesEl) return;
+    const mode = scopesEl.getAttribute('data-settings-mode') === 'dialog' ? 'dialog' : 'inline';
+    const panelId = `cl-settings-${mode}-panel`;
     const tabs: ReadonlyArray<{ readonly id: SettingsScope; readonly label: string }> = [
       { id: 'user', label: 'User' },
       { id: 'workspace', label: 'Workspace (.codelab/settings.json)' }
@@ -917,12 +937,20 @@ export class SettingsDialogController implements IDisposable {
       .map((tab) => {
         const selected = this.activeScope === tab.id;
         return (
-          `<button type="button" role="tab" class="cl-settings-scope-tab" data-settings-scope="${tab.id}" aria-selected="${selected ? 'true' : 'false'}">` +
+          `<button type="button" role="tab" id="cl-settings-${mode}-scope-${tab.id}" tabindex="${selected ? '0' : '-1'}" class="cl-settings-scope-tab" data-settings-scope="${tab.id}" aria-selected="${selected ? 'true' : 'false'}" aria-controls="${panelId}">` +
           `${escapeHtml(tab.label)}` +
           `</button>`
         );
       })
       .join('');
+    const panelEl = root.querySelector('[data-role="settings-list"]') as HTMLElement | null;
+    const activeTabEl = scopesEl.querySelector(`[data-settings-scope="${this.activeScope}"]`) as HTMLElement | null;
+    syncTablistAria({
+      container: scopesEl,
+      activeTab: activeTabEl,
+      panel: panelEl,
+      idPrefix: `cl-settings-${mode}-scope`
+    });
   }
 
   private renderCategories(root: HTMLElement): void {

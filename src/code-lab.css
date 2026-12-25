@@ -1349,7 +1349,7 @@ code-lab {
 .codelab-folder-item {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
   min-height: 22px;
   padding: 2px 8px;
@@ -1364,6 +1364,28 @@ code-lab {
   cursor: pointer;
   transition: background 80ms ease;
   position: relative;
+}
+
+.codelab-folder-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.codelab-folder-toggle:focus-visible {
+  outline: 1px solid var(--cl-focus-border);
+  outline-offset: -1px;
+  border-radius: 2px;
 }
 
 .codelab-folder-item:hover {
@@ -1419,7 +1441,9 @@ code-lab {
 }
 
 .codelab-folder-item:hover .codelab-node-actions,
-.codelab-file-item:hover .codelab-node-actions {
+.codelab-folder-item:focus-within .codelab-node-actions,
+.codelab-file-item:hover .codelab-node-actions,
+.codelab-file-item:focus-within .codelab-node-actions {
   display: inline-flex;
 }
 
@@ -1538,12 +1562,24 @@ code-lab {
   display: none;
 }
 
+.codelab-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .codelab-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   height: 100%;
-  padding: 0 10px 0 12px;
+  padding: 0 6px 0 0;
   font-family: var(--cl-font-sans);
   font-size: 13px;
   font-weight: 400;
@@ -1556,6 +1592,27 @@ code-lab {
   position: relative;
   user-select: none;
   transition: background 80ms ease, color 80ms ease;
+}
+
+.codelab-tab__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 4px 0 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.codelab-tab__btn:focus-visible,
+.codelab-tab__close:focus-visible {
+  outline: 1px solid var(--cl-focus-border);
+  outline-offset: -2px;
+  border-radius: 2px;
 }
 
 .codelab-tab:hover {
@@ -5245,9 +5302,9 @@ code-lab {
 .codelab-session-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 4px 0 6px;
   font-size: var(--cl-text-2xs, 0.6875rem);
   font-family: var(--cl-font-mono);
   font-variant-numeric: tabular-nums;
@@ -5256,8 +5313,44 @@ code-lab {
   border: 1px solid var(--cl-border);
   background: var(--cl-bg);
   color: var(--cl-fg-muted);
-  cursor: pointer;
   transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+.codelab-session-pill__switch {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.codelab-session-pill__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  opacity: 0.75;
+  cursor: pointer;
+}
+.codelab-session-pill__close:hover {
+  opacity: 1;
+  background: var(--cl-bg-hover);
+}
+.codelab-session-pill__switch:focus-visible,
+.codelab-session-pill__close:focus-visible {
+  outline: 1px solid var(--cl-focus-border);
+  outline-offset: -1px;
+  border-radius: 2px;
 }
 .codelab-session-pill:hover {
   background: var(--cl-bg-hover);

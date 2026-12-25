@@ -595,24 +595,26 @@ test('ARIA tablist roles, keyboard tab close, Markdown source/preview toggle, fa
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  // 1. WAI-ARIA tablists (#cl-tabs & .codelab-drawer__tabs) only contain [role="tab"] direct children with roving tabindex
+  // 1. WAI-ARIA tablists (#cl-tabs & .codelab-drawer__tabs) expose [role="tab"] controls with roving tabindex, aria-controls, and zero nested interactive controls
   const ariaAudit = await page.evaluate(() => {
     const checkList = (sel: string) => {
       const list = document.querySelector(sel);
-      if (!list) return { exists: false, nonTabChildren: -1, zeroTabIndexCount: 0 };
-      const children = Array.from(list.children);
-      const nonTabChildren = children.filter((c) => c.getAttribute('role') !== 'tab').length;
-      const visibleTabs = children.filter((c) => (c as HTMLElement).style.display !== 'none' && !(c as HTMLElement).hidden);
+      if (!list) return { exists: false, hasTablistRole: false, nestedInteractive: -1, missingAriaControls: -1, zeroTabIndexCount: 0 };
+      const hasTablistRole = list.getAttribute('role') === 'tablist' || Boolean(list.querySelector('[role="tablist"]'));
+      const tabs = Array.from(list.querySelectorAll('[role="tab"]')) as HTMLElement[];
+      const visibleTabs = tabs.filter((c) => c.style.display !== 'none' && !c.hidden);
       const zeroTabIndexCount = visibleTabs.filter((c) => c.getAttribute('tabindex') === '0').length;
-      return { exists: true, nonTabChildren, zeroTabIndexCount };
+      const nestedInteractive = visibleTabs.filter((c) => c.querySelector('button, [role="button"], [tabindex]')).length;
+      const missingAriaControls = visibleTabs.filter((c) => !c.getAttribute('aria-controls')).length;
+      return { exists: true, hasTablistRole, nestedInteractive, missingAriaControls, zeroTabIndexCount };
     };
     return {
       editorTabs: checkList('#cl-tabs'),
       drawerTabs: checkList('.codelab-drawer__tabs')
     };
   });
-  expect(ariaAudit.editorTabs).toEqual({ exists: true, nonTabChildren: 0, zeroTabIndexCount: 1 });
-  expect(ariaAudit.drawerTabs).toEqual({ exists: true, nonTabChildren: 0, zeroTabIndexCount: 1 });
+  expect(ariaAudit.editorTabs).toEqual({ exists: true, hasTablistRole: true, nestedInteractive: 0, missingAriaControls: 0, zeroTabIndexCount: 1 });
+  expect(ariaAudit.drawerTabs).toEqual({ exists: true, hasTablistRole: true, nestedInteractive: 0, missingAriaControls: 0, zeroTabIndexCount: 1 });
 
   // 2. Markdown editable source by default + Preview toggle (C2b-C5) + fallback Undo/Redo & Go to Line (C1-C6)
   await page.evaluate(() => {

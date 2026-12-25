@@ -72,6 +72,7 @@ const SUITES = [
   'tests/test-typescript-consolidation.js',
   'tests/test-untracked-dist.js',
   'tests/test-vscode-workbench.js',
+  'tests/test-tablist-accessibility.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
