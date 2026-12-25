@@ -32,10 +32,14 @@ export interface ParsedSqlContext {
   readonly cteNames: ReadonlySet<string>;
 }
 
-export function extractTableAliases(sql: string, dialect: SqlDialect = 'postgres'): ParsedSqlContext {
-  const tokens = tokenizeSql(sql, dialect).filter(
-    (t) => t.type !== 'whitespace' && t.type !== 'comment'
-  );
+export function extractTableAliasesFromTokens(rawTokens: readonly SqlToken[]): ParsedSqlContext {
+  const tokens: SqlToken[] = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const t = rawTokens[i];
+    if (t.type !== 'whitespace' && t.type !== 'comment') {
+      tokens.push(t);
+    }
+  }
   const aliases = new Map<string, string>();
   const referencedTables = new Set<string>();
   const cteNames = new Set<string>();
@@ -121,6 +125,10 @@ export function extractTableAliases(sql: string, dialect: SqlDialect = 'postgres
   return { aliases, referencedTables, cteNames };
 }
 
+export function extractTableAliases(sql: string, dialect: SqlDialect = 'postgres'): ParsedSqlContext {
+  return extractTableAliasesFromTokens(tokenizeSql(sql, dialect));
+}
+
 function formatRowCount(rowCount: number | undefined): string | undefined {
   if (rowCount === undefined || !Number.isFinite(rowCount)) return undefined;
   return `${rowCount.toLocaleString('en-US')} rows`;
@@ -143,31 +151,148 @@ function findTableCaseInsensitive(
   return schema.tables.find((t) => t.name.toLowerCase() === target);
 }
 
-export function completeSql(
+function isIdentContCode(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 95 || // _
+    code === 36 // $
+  );
+}
+
+function isIdentStartCode(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 // _
+  );
+}
+
+function isWordStartCode(code: number): boolean {
+  return isIdentStartCode(code) || code === 36; // A-Z, a-z, _, $
+}
+
+function findTokenIndexAtCursor(tokens: readonly SqlToken[], safeCursor: number): number {
+  if (safeCursor <= 0 || tokens.length === 0) return -1;
+  let lo = 0;
+  let hi = tokens.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const tok = tokens[mid];
+    if (tok.start >= safeCursor) {
+      hi = mid - 1;
+    } else if (tok.end < safeCursor) {
+      lo = mid + 1;
+    } else {
+      return mid;
+    }
+  }
+  return -1;
+}
+
+function isCursorInCommentOrString(tok: SqlToken | undefined, safeCursor: number): boolean {
+  if (!tok) return false;
+  if (tok.type === 'comment') {
+    // Cursor between the two chars of `--` or `/*` is still an operator in prefix tokenization
+    return safeCursor > tok.start + 1;
+  }
+  if (tok.type === 'string') {
+    const first = tok.value.charCodeAt(0);
+    // Postgres E'...' or SQLite X'...' before the opening quote is an identifier in prefix tokenization
+    if (first !== 39 && first !== 36 && safeCursor === tok.start + 1) {
+      return false;
+    }
+    // Postgres dollar-quoted `$tag$...$tag$` before the closing `$` of the opening tag
+    if (first === 36) {
+      const secondDollar = tok.value.indexOf('$', 1);
+      if (secondDollar !== -1 && safeCursor <= tok.start + secondDollar) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function matchDotBeforeCursor(
+  sql: string,
+  safeCursor: number
+): { rawQualifier: string; partial: string } | null {
+  let partialStart = safeCursor;
+  while (partialStart > 0 && isIdentContCode(sql.charCodeAt(partialStart - 1))) {
+    partialStart--;
+  }
+  if (partialStart === 0 || sql.charCodeAt(partialStart - 1) !== 46 /* '.' */) {
+    return null;
+  }
+  const dotPos = partialStart - 1;
+  if (dotPos === 0) return null;
+
+  if (sql.charCodeAt(dotPos - 1) === 34 /* '"' */) {
+    let qStart = dotPos - 2;
+    while (qStart >= 0 && sql.charCodeAt(qStart) !== 34) {
+      qStart--;
+    }
+    if (qStart < 0 || qStart === dotPos - 2) return null;
+    return {
+      rawQualifier: sql.slice(qStart + 1, dotPos - 1),
+      partial: sql.slice(partialStart, safeCursor)
+    };
+  }
+
+  let idStart = dotPos;
+  while (idStart > 0 && isIdentContCode(sql.charCodeAt(idStart - 1))) {
+    idStart--;
+  }
+  while (idStart < dotPos && !isIdentStartCode(sql.charCodeAt(idStart))) {
+    idStart++;
+  }
+  if (idStart >= dotPos) return null;
+
+  return {
+    rawQualifier: sql.slice(idStart, dotPos),
+    partial: sql.slice(partialStart, safeCursor)
+  };
+}
+
+function matchWordBeforeCursor(sql: string, safeCursor: number): string {
+  let wordStart = safeCursor;
+  while (wordStart > 0 && isIdentContCode(sql.charCodeAt(wordStart - 1))) {
+    wordStart--;
+  }
+  while (wordStart < safeCursor && !isWordStartCode(sql.charCodeAt(wordStart))) {
+    wordStart++;
+  }
+  return wordStart < safeCursor ? sql.slice(wordStart, safeCursor) : '';
+}
+
+export function completeSqlFromTokens(
   sql: string,
   cursorOffset: number,
+  tokens: readonly SqlToken[],
   schema?: SqlSchema | null,
   dialectOverride?: SqlDialect,
   maxItems = 40
 ): SqlCompletionItem[] {
+  if (maxItems <= 0) return [];
   const dialect: SqlDialect = dialectOverride ?? schema?.dialect ?? 'postgres';
   const safeCursor = Math.max(0, Math.min(cursorOffset, sql.length));
-  const beforeCursor = sql.slice(0, safeCursor);
 
   // Do not trigger inside comments or string literals
-  const prefixTokens = tokenizeSql(beforeCursor, dialect);
-  const lastRaw = prefixTokens[prefixTokens.length - 1];
-  if (lastRaw && (lastRaw.type === 'comment' || lastRaw.type === 'string')) {
+  const lastTokenIdx = findTokenIndexAtCursor(tokens, safeCursor);
+  const lastRaw = lastTokenIdx >= 0 ? tokens[lastTokenIdx] : undefined;
+  if (isCursorInCommentOrString(lastRaw, safeCursor)) {
     return [];
   }
 
-  const parsedCtx = extractTableAliases(sql, dialect);
-
   // 1. Check for `qualifier.partial` (e.g., `o.` or `orders.tot`)
-  const dotMatch = /([A-Za-z_][A-Za-z0-9_$]*|"[^"]+")\.([A-Za-z0-9_$]*)$/.exec(beforeCursor);
+  const dotMatch = matchDotBeforeCursor(sql, safeCursor);
   if (dotMatch) {
-    const rawQualifier = stripIdentifierQuotes(dotMatch[1]);
-    const partial = dotMatch[2];
+    if (!schema) return [];
+    const parsedCtx = extractTableAliasesFromTokens(tokens);
+    const rawQualifier = dotMatch.rawQualifier;
+    const partial = dotMatch.partial;
     const partialLower = partial.toLowerCase();
     const replaceFrom = safeCursor - partial.length;
     const resolvedTableName =
@@ -177,6 +302,7 @@ export function completeSql(
 
     const items: SqlCompletionItem[] = [];
     for (const col of tableSchema.columns) {
+      if (items.length >= maxItems) break;
       if (!partial || col.name.toLowerCase().startsWith(partialLower)) {
         items.push({
           label: col.name,
@@ -191,22 +317,31 @@ export function completeSql(
         });
       }
     }
-    return items.slice(0, maxItems);
+    return items;
   }
 
   // Extract current word prefix before cursor
-  const wordMatch = /([A-Za-z_$][A-Za-z0-9_$]*)$/.exec(beforeCursor);
-  const prefix = wordMatch ? wordMatch[1] : '';
+  const prefix = matchWordBeforeCursor(sql, safeCursor);
   const prefixLower = prefix.toLowerCase();
   const replaceFrom = safeCursor - prefix.length;
 
-  // Determine active SQL clause before cursor
-  const nonWsTokens = prefixTokens.filter((t) => t.type !== 'whitespace' && t.type !== 'comment');
-  const searchEnd = prefix ? nonWsTokens.length - 2 : nonWsTokens.length - 1;
+  // Determine active SQL clause before cursor by walking backwards over non-ws/non-comment tokens
   let activeClause = '';
-  const prevWord = searchEnd >= 0 ? nonWsTokens[searchEnd]?.value.toUpperCase() : '';
-  for (let i = searchEnd; i >= 0; i--) {
-    const u = nonWsTokens[i].value.toUpperCase();
+  let prevWord = '';
+  let skipOne = Boolean(prefix);
+  let foundPrevWord = false;
+  for (let i = lastTokenIdx; i >= 0; i--) {
+    const tok = tokens[i];
+    if (tok.type === 'whitespace' || tok.type === 'comment') continue;
+    if (skipOne) {
+      skipOne = false;
+      continue;
+    }
+    const u = tok.value.toUpperCase();
+    if (!foundPrevWord) {
+      prevWord = u;
+      foundPrevWord = true;
+    }
     if (
       TABLE_CLAUSES.has(u) ||
       u === 'SELECT' || u === 'WHERE' || u === 'ON' || u === 'HAVING' ||
@@ -215,7 +350,16 @@ export function completeSql(
       activeClause = u;
       break;
     }
-    if (nonWsTokens[i].value === ';') break;
+    if (tok.value === ';') break;
+  }
+
+  const isTableClause =
+    TABLE_CLAUSES.has(prevWord) || (TABLE_CLAUSES.has(activeClause) && prevWord === ',');
+
+  // If no prefix typed and not right after `FROM`/`JOIN`/`.`, don't spam popup unprompted
+  // and skip extracting table aliases altogether.
+  if (!isTableClause && !prefix) {
+    return [];
   }
 
   const matchesPrefix = (candidate: string): boolean => {
@@ -225,18 +369,117 @@ export function completeSql(
 
   const results: SqlCompletionItem[] = [];
   const seen = new Set<string>();
-  const pushUnique = (item: SqlCompletionItem): void => {
+  const pushUnique = (item: SqlCompletionItem): boolean => {
+    if (results.length >= maxItems) return true;
     const key = `${item.kind}:${item.label.toLowerCase()}`;
-    if (seen.has(key)) return;
+    if (seen.has(key)) return false;
     seen.add(key);
     results.push(item);
+    return results.length >= maxItems;
   };
 
   // 2. Immediately after `FROM`, `JOIN`, `UPDATE`, `INTO`, `TABLE`: prioritize tables & CTEs
-  if (TABLE_CLAUSES.has(prevWord) || (TABLE_CLAUSES.has(activeClause) && prevWord === ',')) {
+  if (isTableClause) {
     if (schema) {
       for (const tbl of schema.tables) {
         if (matchesPrefix(tbl.name)) {
+          if (
+            pushUnique({
+              label: tbl.name,
+              insertText: tbl.name,
+              kind: 'table',
+              detail: 'table',
+              badge: formatRowCount(tbl.rowCount),
+              replaceFrom,
+              replaceTo: safeCursor
+            })
+          ) {
+            return results;
+          }
+        }
+      }
+    }
+    const parsedCtx = extractTableAliasesFromTokens(tokens);
+    for (const cte of parsedCtx.cteNames) {
+      if (matchesPrefix(cte)) {
+        if (
+          pushUnique({
+            label: cte,
+            insertText: cte,
+            kind: 'cte',
+            detail: 'CTE',
+            replaceFrom,
+            replaceTo: safeCursor
+          })
+        ) {
+          return results;
+        }
+      }
+    }
+    return results;
+  }
+
+  // 3. Expression clauses (`SELECT`, `WHERE`, `ON`, `GROUP`, `HAVING`, `ORDER`, `SET`, `RETURNING`, `FILTER`):
+  //    Suggest columns from referenced tables first, then other schema tables/columns, then functions, then keywords.
+  if (schema) {
+    const parsedCtx = extractTableAliasesFromTokens(tokens);
+    const refLower = new Set<string>();
+    for (const t of parsedCtx.referencedTables) {
+      refLower.add(t.toLowerCase());
+    }
+
+    const otherTables: SqlTableSchema[] = [];
+    for (const tbl of schema.tables) {
+      if (refLower.has(tbl.name.toLowerCase())) {
+        for (const col of tbl.columns) {
+          if (matchesPrefix(col.name)) {
+            if (
+              pushUnique({
+                label: col.name,
+                insertText: col.name,
+                kind: 'column',
+                detail: col.type,
+                badge: tbl.name,
+                secondaryBadge: columnSecondaryBadge(col),
+                description: col.comment,
+                replaceFrom,
+                replaceTo: safeCursor
+              })
+            ) {
+              return results;
+            }
+          }
+        }
+      } else {
+        otherTables.push(tbl);
+      }
+    }
+
+    for (const tbl of otherTables) {
+      for (const col of tbl.columns) {
+        if (matchesPrefix(col.name)) {
+          if (
+            pushUnique({
+              label: col.name,
+              insertText: col.name,
+              kind: 'column',
+              detail: col.type,
+              badge: tbl.name,
+              secondaryBadge: columnSecondaryBadge(col),
+              description: col.comment,
+              replaceFrom,
+              replaceTo: safeCursor
+            })
+          ) {
+            return results;
+          }
+        }
+      }
+    }
+
+    for (const tbl of schema.tables) {
+      if (matchesPrefix(tbl.name)) {
+        if (
           pushUnique({
             label: tbl.name,
             insertText: tbl.name,
@@ -245,83 +488,29 @@ export function completeSql(
             badge: formatRowCount(tbl.rowCount),
             replaceFrom,
             replaceTo: safeCursor
-          });
+          })
+        ) {
+          return results;
         }
-      }
-    }
-    for (const cte of parsedCtx.cteNames) {
-      if (matchesPrefix(cte)) {
-        pushUnique({
-          label: cte,
-          insertText: cte,
-          kind: 'cte',
-          detail: 'CTE',
-          replaceFrom,
-          replaceTo: safeCursor
-        });
-      }
-    }
-    return results.slice(0, maxItems);
-  }
-
-  // If no prefix typed and not right after `FROM`/`JOIN`/`.`, don't spam popup unprompted
-  if (!prefix) {
-    return [];
-  }
-
-  // 3. Expression clauses (`SELECT`, `WHERE`, `ON`, `GROUP`, `HAVING`, `ORDER`, `SET`, `RETURNING`, `FILTER`):
-  //    Suggest columns from referenced tables first, then other schema tables/columns, then functions, then keywords.
-  if (schema) {
-    const refLower = new Set(Array.from(parsedCtx.referencedTables, (t) => t.toLowerCase()));
-    const prioritizedTables = [
-      ...schema.tables.filter((t) => refLower.has(t.name.toLowerCase())),
-      ...schema.tables.filter((t) => !refLower.has(t.name.toLowerCase()))
-    ];
-
-    for (const tbl of prioritizedTables) {
-      for (const col of tbl.columns) {
-        if (matchesPrefix(col.name)) {
-          pushUnique({
-            label: col.name,
-            insertText: col.name,
-            kind: 'column',
-            detail: col.type,
-            badge: tbl.name,
-            secondaryBadge: columnSecondaryBadge(col),
-            description: col.comment,
-            replaceFrom,
-            replaceTo: safeCursor
-          });
-        }
-      }
-    }
-
-    for (const tbl of schema.tables) {
-      if (matchesPrefix(tbl.name)) {
-        pushUnique({
-          label: tbl.name,
-          insertText: tbl.name,
-          kind: 'table',
-          detail: 'table',
-          badge: formatRowCount(tbl.rowCount),
-          replaceFrom,
-          replaceTo: safeCursor
-        });
       }
     }
 
     if (schema.functions) {
       for (const fn of schema.functions) {
         if (matchesPrefix(fn.name)) {
-          pushUnique({
-            label: fn.name,
-            insertText: `${fn.name}(`,
-            kind: 'function',
-            detail: fn.signature,
-            description: fn.description,
-            replaceFrom,
-            replaceTo: safeCursor
-          });
+          if (
+            pushUnique({
+              label: fn.name,
+              insertText: `${fn.name}(`,
+              kind: 'function',
+              detail: fn.signature,
+              description: fn.description,
+              replaceFrom,
+              replaceTo: safeCursor
+            })
+          ) {
+            return results;
+          }
         }
       }
     }
@@ -330,30 +519,56 @@ export function completeSql(
   // 4. Built-in SQL functions
   for (const fnName of getSqlBuiltinFunctions()) {
     if (matchesPrefix(fnName)) {
-      pushUnique({
-        label: fnName,
-        insertText: `${fnName}(`,
-        kind: 'function',
-        detail: 'SQL function',
-        replaceFrom,
-        replaceTo: safeCursor
-      });
+      if (
+        pushUnique({
+          label: fnName,
+          insertText: `${fnName}(`,
+          kind: 'function',
+          detail: 'SQL function',
+          replaceFrom,
+          replaceTo: safeCursor
+        })
+      ) {
+        return results;
+      }
     }
   }
 
   // 5. Dialect keywords
   for (const kw of getDialectKeywords(dialect)) {
     if (matchesPrefix(kw)) {
-      pushUnique({
-        label: kw,
-        insertText: kw,
-        kind: 'keyword',
-        detail: dialect === 'postgres' ? 'PostgreSQL' : 'SQLite',
-        replaceFrom,
-        replaceTo: safeCursor
-      });
+      if (
+        pushUnique({
+          label: kw,
+          insertText: kw,
+          kind: 'keyword',
+          detail: dialect === 'postgres' ? 'PostgreSQL' : 'SQLite',
+          replaceFrom,
+          replaceTo: safeCursor
+        })
+      ) {
+        return results;
+      }
     }
   }
 
-  return results.slice(0, maxItems);
+  return results;
+}
+
+export function completeSql(
+  sql: string,
+  cursorOffset: number,
+  schema?: SqlSchema | null,
+  dialectOverride?: SqlDialect,
+  maxItems = 40
+): SqlCompletionItem[] {
+  const dialect: SqlDialect = dialectOverride ?? schema?.dialect ?? 'postgres';
+  return completeSqlFromTokens(
+    sql,
+    cursorOffset,
+    tokenizeSql(sql, dialect),
+    schema,
+    dialect,
+    maxItems
+  );
 }

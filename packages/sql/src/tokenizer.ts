@@ -380,24 +380,34 @@ interface NormalizedDiagRange {
   readonly from: number;
   readonly to: number;
   readonly severity: 'error' | 'warning' | 'info';
-  readonly message: string;
+  readonly escapedMessage: string;
+  readonly order: number;
 }
 
-function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): NormalizedDiagRange[] {
-  if (diagnostics.length === 0) return [];
+export function computeLineStarts(sql: string): number[] {
   const lineStarts: number[] = [0];
   for (let i = 0; i < sql.length; i++) {
-    if (sql[i] === '\n') lineStarts.push(i + 1);
+    if (sql.charCodeAt(i) === 10) lineStarts.push(i + 1);
   }
+  return lineStarts;
+}
+
+function resolveDiagRanges(
+  sql: string,
+  diagnostics: readonly SqlDiagnostic[],
+  providedLineStarts?: readonly number[]
+): NormalizedDiagRange[] {
+  if (diagnostics.length === 0) return [];
+  const lineStarts = providedLineStarts ?? computeLineStarts(sql);
   const ranges: NormalizedDiagRange[] = [];
-  for (const d of diagnostics) {
+  for (let idx = 0; idx < diagnostics.length; idx++) {
+    const d = diagnostics[idx];
     let from = d.fromOffset;
     let to = d.toOffset;
     if (from === undefined && d.line !== undefined && d.line >= 1) {
       const lineIdx = Math.min(d.line - 1, lineStarts.length - 1);
       const lineStart = lineStarts[lineIdx];
-      const nextNewline = sql.indexOf('\n', lineStart);
-      const lineEnd = nextNewline === -1 ? sql.length : nextNewline;
+      const lineEnd = lineIdx + 1 < lineStarts.length ? lineStarts[lineIdx + 1] - 1 : sql.length;
       if (d.column !== undefined && d.column >= 1) {
         from = Math.min(lineStart + d.column - 1, lineEnd);
         let tokEnd = from;
@@ -416,7 +426,8 @@ function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): 
           from: safeFrom,
           to: safeTo,
           severity: d.severity,
-          message: d.message
+          escapedMessage: escapeSqlHtml(d.message),
+          order: idx
         });
       }
     }
@@ -424,30 +435,91 @@ function resolveDiagRanges(sql: string, diagnostics: readonly SqlDiagnostic[]): 
   return ranges;
 }
 
-export function highlightSql(
+function heapPush(heap: NormalizedDiagRange[], item: NormalizedDiagRange): void {
+  heap.push(item);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if (heap[parent].order <= heap[i].order) break;
+    const tmp = heap[parent];
+    heap[parent] = heap[i];
+    heap[i] = tmp;
+    i = parent;
+  }
+}
+
+function heapPop(heap: NormalizedDiagRange[]): void {
+  const last = heap.pop();
+  if (!last || heap.length === 0) return;
+  heap[0] = last;
+  let i = 0;
+  const len = heap.length;
+  while (true) {
+    const left = (i << 1) + 1;
+    const right = left + 1;
+    let smallest = i;
+    if (left < len && heap[left].order < heap[smallest].order) smallest = left;
+    if (right < len && heap[right].order < heap[smallest].order) smallest = right;
+    if (smallest === i) break;
+    const tmp = heap[i];
+    heap[i] = heap[smallest];
+    heap[smallest] = tmp;
+    i = smallest;
+  }
+}
+
+export function highlightSqlFromTokens(
   sql: string,
-  dialect: SqlDialect = 'postgres',
-  diagnostics: readonly SqlDiagnostic[] = []
+  tokens: readonly SqlToken[],
+  diagnostics: readonly SqlDiagnostic[] = [],
+  lineStarts?: readonly number[]
 ): string {
-  const tokens = tokenizeSql(sql, dialect);
-  const diagRanges = resolveDiagRanges(sql, diagnostics);
+  const diagRanges = resolveDiagRanges(sql, diagnostics, lineStarts);
   const parts: string[] = [];
 
-  for (const tok of tokens) {
-    const cls = tokenCssClass(tok.type);
-    const overlapping = diagRanges.find((r) => tok.start < r.to && tok.end > r.from);
-    const escaped = escapeSqlHtml(tok.value);
-    let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
-    if (overlapping && tok.type !== 'whitespace') {
-      const diagCls =
-        overlapping.severity === 'error'
-          ? 'cl-sql-diag-error'
-          : overlapping.severity === 'warning'
-            ? 'cl-sql-diag-warning'
-            : 'cl-sql-diag-info';
-      rendered = `<span class="${diagCls}" title="${escapeSqlHtml(overlapping.message)}">${rendered}</span>`;
+  if (diagRanges.length === 0) {
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const cls = tokenCssClass(tok.type);
+      const escaped = escapeSqlHtml(tok.value);
+      parts.push(cls ? `<span class="${cls}">${escaped}</span>` : escaped);
     }
-    parts.push(rendered);
+  } else {
+    // Sort by range start ascending (tie-break by original order) and sweep with a min-heap
+    // keyed by original order to preserve exact first-match diagnostic precedence in O(T + D log D).
+    diagRanges.sort((a, b) => a.from - b.from || a.order - b.order);
+    const activeHeap: NormalizedDiagRange[] = [];
+    let diagIdx = 0;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const cls = tokenCssClass(tok.type);
+      const escaped = escapeSqlHtml(tok.value);
+      let rendered = cls ? `<span class="${cls}">${escaped}</span>` : escaped;
+
+      if (tok.type !== 'whitespace') {
+        while (diagIdx < diagRanges.length && diagRanges[diagIdx].from < tok.end) {
+          const candidate = diagRanges[diagIdx++];
+          if (candidate.to > tok.start) {
+            heapPush(activeHeap, candidate);
+          }
+        }
+        while (activeHeap.length > 0 && activeHeap[0].to <= tok.start) {
+          heapPop(activeHeap);
+        }
+        const overlapping = activeHeap.length > 0 ? activeHeap[0] : undefined;
+        if (overlapping) {
+          const diagCls =
+            overlapping.severity === 'error'
+              ? 'cl-sql-diag-error'
+              : overlapping.severity === 'warning'
+                ? 'cl-sql-diag-warning'
+                : 'cl-sql-diag-info';
+          rendered = `<span class="${diagCls}" title="${overlapping.escapedMessage}">${rendered}</span>`;
+        }
+      }
+      parts.push(rendered);
+    }
   }
 
   // Trailing newline keeps `<pre>` height matched with `<textarea>` when sql ends with `\n`
@@ -455,4 +527,12 @@ export function highlightSql(
     parts.push(' ');
   }
   return parts.join('');
+}
+
+export function highlightSql(
+  sql: string,
+  dialect: SqlDialect = 'postgres',
+  diagnostics: readonly SqlDiagnostic[] = []
+): string {
+  return highlightSqlFromTokens(sql, tokenizeSql(sql, dialect), diagnostics);
 }
