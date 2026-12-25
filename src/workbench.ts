@@ -5418,24 +5418,168 @@ int main() {
       `;
     }
 
+    _normalizeGlobPattern(globStr) {
+      let pat = String(globStr || '').trim().replace(/\\/g, '/');
+      while (pat.startsWith('./')) {
+        pat = pat.slice(2);
+      }
+      pat = pat.replace(/^\/+/, '');
+      if (!pat) return '';
+      const mod = getModular();
+      if (mod && typeof mod.normalizeGlobPattern === 'function') {
+        return mod.normalizeGlobPattern(pat);
+      }
+      return pat
+        .replace(/\*{3,}/g, '**')
+        .replace(/(?:\*\*\/)+/g, '**/')
+        .replace(/\*\*\/\*\*(?!\/)/g, '**');
+    }
+
+    _matchGlobLinear(targetPath, globPattern) {
+      const mod = getModular();
+      if (mod && typeof mod.matchGlobLinear === 'function') {
+        return mod.matchGlobLinear(targetPath, globPattern);
+      }
+      const maxLen = 2048;
+      if (globPattern.length > maxLen) return false;
+      const normalized = this._normalizeGlobPattern(globPattern);
+      if (normalized === targetPath || normalized === '**') return true;
+      const tokens = [];
+      let litBuf = '';
+      const flush = () => {
+        if (litBuf.length > 0) {
+          tokens.push({ kind: 'literal', value: litBuf });
+          litBuf = '';
+        }
+      };
+      let i = 0;
+      while (i < normalized.length) {
+        const ch = normalized[i];
+        if (ch === '*') {
+          flush();
+          if (normalized[i + 1] === '*') {
+            if (normalized[i + 2] === '/') {
+              tokens.push({ kind: 'globstar-dir' });
+              i += 3;
+            } else {
+              tokens.push({ kind: 'globstar' });
+              i += 2;
+            }
+          } else {
+            tokens.push({ kind: 'star' });
+            i += 1;
+          }
+        } else if (ch === '?') {
+          flush();
+          tokens.push({ kind: 'question' });
+          i += 1;
+        } else {
+          litBuf += ch;
+          i += 1;
+        }
+        if (tokens.length > 256) return false;
+      }
+      flush();
+      if (tokens.length > 256) return false;
+      const n = targetPath.length;
+      let prev = new Uint8Array(n + 1);
+      let next = new Uint8Array(n + 1);
+      prev[0] = 1;
+      for (let t = 0; t < tokens.length; t++) {
+        const tok = tokens[t];
+        next.fill(0);
+        let anyReachable = false;
+        if (tok.kind === 'globstar-dir') {
+          let seen = false;
+          for (let k = 0; k <= n; k++) {
+            if (k > 0 && targetPath[k - 1] === '/' && seen) {
+              next[k] = 1;
+              anyReachable = true;
+            }
+            if (prev[k] === 1) {
+              next[k] = 1;
+              seen = true;
+              anyReachable = true;
+            }
+          }
+        } else if (tok.kind === 'globstar') {
+          let seen = false;
+          for (let k = 0; k <= n; k++) {
+            if (prev[k] === 1) seen = true;
+            if (seen) {
+              next[k] = 1;
+              anyReachable = true;
+            }
+          }
+        } else if (tok.kind === 'star') {
+          let active = false;
+          for (let k = 0; k <= n; k++) {
+            if (k > 0 && targetPath[k - 1] === '/') active = false;
+            if (prev[k] === 1) active = true;
+            if (active) {
+              next[k] = 1;
+              anyReachable = true;
+            }
+          }
+        } else if (tok.kind === 'question') {
+          for (let k = 1; k <= n; k++) {
+            if (prev[k - 1] === 1 && targetPath[k - 1] !== '/') {
+              next[k] = 1;
+              anyReachable = true;
+            }
+          }
+        } else {
+          const lit = tok.value;
+          const litLen = lit.length;
+          const limit = n - litLen;
+          for (let k = 0; k <= limit; k++) {
+            if (prev[k] === 1 && targetPath.startsWith(lit, k)) {
+              next[k + litLen] = 1;
+              anyReachable = true;
+            }
+          }
+        }
+        if (!anyReachable) return false;
+        const tmp = prev;
+        prev = next;
+        next = tmp;
+      }
+      return prev[n] === 1;
+    }
+
     _globToRegExp(globStr) {
-      let pat = String(globStr || '').trim().replace(/^\/+/, '');
+      const pat = this._normalizeGlobPattern(globStr);
       if (!pat) return null;
+      const mod = getModular();
+      if (mod && typeof mod.globToRegExp === 'function') {
+        try {
+          return mod.globToRegExp(pat);
+        } catch (err) {
+          void err;
+          return null;
+        }
+      }
+      if (pat.length > 2048) return /(?!)/;
       let regex = '^';
+      let wildcards = 0;
       let i = 0;
       while (i < pat.length) {
         const c = pat[i];
-        if (c === '*' && pat[i + 1] === '*') {
-          if (pat[i + 2] === '/') {
-            regex += '(?:.+/)?';
-            i += 3;
+        if (c === '*') {
+          wildcards++;
+          if (wildcards > 8) return /(?!)/;
+          if (pat[i + 1] === '*') {
+            if (pat[i + 2] === '/') {
+              regex += '(?:.*/)?';
+              i += 3;
+            } else {
+              regex += '.*';
+              i += 2;
+            }
           } else {
-            regex += '.*';
-            i += 2;
+            regex += '[^/]*';
+            i++;
           }
-        } else if (c === '*') {
-          regex += '[^/]*';
-          i++;
         } else if (c === '?') {
           regex += '[^/]';
           i++;
@@ -5474,7 +5618,11 @@ int main() {
 
     _isPathExcluded(relPath) {
       if (!relPath) return false;
-      const clean = String(relPath).replace(/^\/+|\/+$/g, '');
+      let clean = String(relPath).replace(/\\/g, '/');
+      while (clean.startsWith('./')) {
+        clean = clean.slice(2);
+      }
+      clean = clean.replace(/^\/+|\/+$/g, '');
       if (!clean) return false;
       if (clean === '.git' || clean.startsWith('.git/')) return true;
       const patterns = this._getExcludePatterns();
@@ -5482,15 +5630,16 @@ int main() {
       const segments = clean.split('/');
       const baseName = segments[segments.length - 1] || clean;
       for (const pat of patterns) {
-        const re = this._globToRegExp(pat);
-        if (!re) continue;
-        if (re.test(clean) || re.test(clean + '/')) return true;
-        if (!pat.includes('/') && re.test(baseName)) return true;
+        const cleanPat = this._normalizeGlobPattern(pat);
+        if (!cleanPat) continue;
+        const hasSlash = cleanPat.includes('/');
+        if (this._matchGlobLinear(clean, cleanPat) || this._matchGlobLinear(clean + '/', cleanPat)) return true;
+        if (!hasSlash && this._matchGlobLinear(baseName, cleanPat)) return true;
         let prefix = '';
         for (let i = 0; i < segments.length - 1; i++) {
           prefix = prefix ? `${prefix}/${segments[i]}` : segments[i];
-          if (re.test(prefix) || re.test(prefix + '/')) return true;
-          if (!pat.includes('/') && re.test(segments[i])) return true;
+          if (this._matchGlobLinear(prefix, cleanPat) || this._matchGlobLinear(prefix + '/', cleanPat)) return true;
+          if (!hasSlash && this._matchGlobLinear(segments[i], cleanPat)) return true;
         }
       }
       return false;

@@ -14,6 +14,9 @@
  */
 
 const assert = require('node:assert/strict');
+const { performance } = require('node:perf_hooks');
+require('./helpers/mock-dom.js');
+const loader = require('./helpers/load.js');
 const { getSearchEngine } = require('./helpers/modules.js');
 
 let passed = 0;
@@ -268,6 +271,182 @@ async function run() {
       assert.ok(content.includes('modernApi'), `${filePath} must contain modernApi`);
       assert.ok(!content.includes('legacyApi'), `${filePath} must not contain legacyApi`);
     }
+  });
+
+  // ── Tier 5: Linear-Time Glob Matching & ReDoS Regressions ─────────────────
+  console.log('── Tier 5: Linear-Time Glob Matching & ReDoS Regressions ──');
+
+  const CodeLab = loader.loadCodeLab();
+  const Modular = loader.modular;
+  const WorkbenchClass = CodeLab.CodeLabWorkbench || CodeLab.Workbench;
+  const matchesGlob = engine.matchesGlob;
+
+  const makeFakeWorkbench = (excludePatterns) => {
+    const wb = Object.create(WorkbenchClass.prototype);
+    wb.configuration = {
+      get(key, fallback) {
+        if (key === 'files.exclude') return excludePatterns;
+        return fallback;
+      }
+    };
+    return wb;
+  };
+
+  const deepPath = 'a/'.repeat(24) + 'b';
+  const repeatedGlobstar = '**/'.repeat(12) + 'nomatch';
+  const nonAdjacentGlobstar = '**/a'.repeat(16) + '/nomatch';
+  const repeatedStars = '*a'.repeat(20) + 'b';
+  const longA = 'a'.repeat(40) + 'c';
+  const oversizedPattern = '**/'.repeat(1000) + 'nomatch';
+
+  await test('T5.1: matchesGlob handles pathological repeated **/ and * globs in <50ms', async () => {
+    const t0 = performance.now();
+    assert.equal(matchesGlob(deepPath, repeatedGlobstar), false);
+    assert.equal(matchesGlob(deepPath, nonAdjacentGlobstar), false);
+    assert.equal(matchesGlob(longA, repeatedStars), false);
+    assert.equal(matchesGlob(deepPath, oversizedPattern), false);
+    const dt = performance.now() - t0;
+    assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
+  });
+
+  await test('T5.2: searchInFiles with pathological repeated **/ exclude completes in <50ms', async () => {
+    const t0 = performance.now();
+    const res = searchInFiles(
+      { [deepPath]: 'hello\n' },
+      { query: 'hello', exclude: [repeatedGlobstar, nonAdjacentGlobstar, oversizedPattern] }
+    );
+    const dt = performance.now() - t0;
+    assert.equal(res.totalMatches, 1);
+    assert.equal(res.fileCount, 1);
+    assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
+  });
+
+  await test('T5.3: replaceInFiles with pathological repeated **/ exclude completes in <50ms', async () => {
+    const t0 = performance.now();
+    const res = replaceInFiles(
+      { [deepPath]: 'hello world\n' },
+      { query: 'hello', exclude: [repeatedGlobstar, nonAdjacentGlobstar] },
+      'hi'
+    );
+    const dt = performance.now() - t0;
+    assert.equal(res.replacedCount, 1);
+    assert.equal(res.updatedFiles[deepPath], 'hi world\n');
+    assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
+  });
+
+  await test('T5.4: workbench _isPathExcluded and _globToRegExp handle pathological globs in <50ms', async () => {
+    const wb = makeFakeWorkbench([repeatedGlobstar, nonAdjacentGlobstar, repeatedStars, oversizedPattern]);
+    const t0 = performance.now();
+    assert.equal(wb._isPathExcluded(deepPath), false);
+    assert.equal(wb._isPathExcluded(longA), false);
+
+    const reCollapsed = wb._globToRegExp(repeatedGlobstar);
+    assert.ok(reCollapsed instanceof RegExp);
+    assert.equal(reCollapsed.test(deepPath), false);
+
+    const reCapped = wb._globToRegExp(nonAdjacentGlobstar);
+    assert.ok(reCapped instanceof RegExp);
+    assert.equal(reCapped.test(deepPath), false);
+
+    const reOversized = wb._globToRegExp(oversizedPattern);
+    assert.ok(reOversized instanceof RegExp);
+    assert.equal(reOversized.test(deepPath), false);
+
+    const dt = performance.now() - t0;
+    assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
+  });
+
+  await test('T5.5: @code-lab/core matchesGlob, globToRegExp, and rankWorkspaceFiles handle pathological globs in <50ms', async () => {
+    const t0 = performance.now();
+    assert.equal(Modular.matchesGlob(deepPath, repeatedGlobstar), false);
+    assert.equal(Modular.matchesGlob(deepPath, nonAdjacentGlobstar), false);
+    assert.equal(Modular.matchesGlob(longA, repeatedStars), false);
+    assert.equal(Modular.matchesGlob(deepPath, oversizedPattern), false);
+
+    const reCollapsed = Modular.globToRegExp(repeatedGlobstar);
+    assert.ok(reCollapsed instanceof RegExp);
+    assert.equal(reCollapsed.test(deepPath), false);
+
+    const reCapped = Modular.globToRegExp(nonAdjacentGlobstar);
+    assert.ok(reCapped instanceof RegExp);
+    assert.equal(reCapped.test(deepPath), false);
+
+    const ranked = Modular.rankWorkspaceFiles(
+      [deepPath, 'src/index.ts'],
+      '',
+      [repeatedGlobstar, nonAdjacentGlobstar]
+    );
+    assert.deepEqual(ranked, [deepPath, 'src/index.ts']);
+
+    const dt = performance.now() - t0;
+    assert.ok(dt < 50, `Expected <50ms, took ${dt.toFixed(2)}ms`);
+  });
+
+  await test('T5.6: Standard globs, comma-separated patterns, basename and substring fallbacks keep identical semantics', async () => {
+    assert.equal(matchesGlob('src/app.ts', '*.ts'), true);
+    assert.equal(matchesGlob('src/app.js', '*.ts'), false);
+    assert.equal(matchesGlob('src/nested/app.js', '**/*.js'), true);
+    assert.equal(matchesGlob('app.js', '**/*.js'), true);
+    assert.equal(matchesGlob('a/b', 'a/**/b'), true);
+    assert.equal(matchesGlob('a/x/y/b', 'a/**/b'), true);
+    assert.equal(matchesGlob('a/x/y/c', 'a/**/b'), false);
+    assert.equal(matchesGlob('src/foo1.ts', 'src/foo?.ts'), true);
+    assert.equal(matchesGlob('src/foo/.ts', 'src/foo?.ts'), false);
+    assert.equal(matchesGlob('src/app.ts', '*.ts, *.js'), true);
+    assert.equal(matchesGlob('src/app.js', '*.ts, *.js'), true);
+    assert.equal(matchesGlob('src/app.py', '*.ts, *.js'), false);
+    assert.equal(matchesGlob('src/greet.js', 'greet.js'), true);
+    assert.equal(matchesGlob('src/app.ts', ''), true);
+
+    assert.equal(Modular.matchesGlob('app.ts', '*.ts'), true);
+    assert.equal(Modular.matchesGlob('src/app.ts', '*.ts'), false);
+    assert.equal(Modular.matchesGlob('src/nested/app.js', '**/*.js'), true);
+    assert.equal(Modular.matchesGlob('a/b', 'a/**/b'), true);
+    assert.equal(Modular.matchesGlob('a/x/y/b', 'a/**/b'), true);
+    assert.equal(Modular.matchesGlob('src/foo1.ts', 'src/foo?.ts'), true);
+    assert.equal(Modular.matchesGlob('src/foo/.ts', 'src/foo?.ts'), false);
+  });
+
+  await test('T5.7: Leading ./ and /, trailing slashes, empty patterns, and regex metacharacters', async () => {
+    assert.equal(matchesGlob('./src/app.ts', '/src/*.ts'), true);
+    assert.equal(matchesGlob('/src/app.ts', './src/*.ts'), true);
+    assert.equal(Modular.matchesGlob('./src/app.ts', '/src/*.ts'), true);
+    assert.equal(Modular.matchesGlob('/src/app.ts', './src/*.ts'), true);
+    assert.equal(Modular.matchesGlob('', ''), true);
+    assert.equal(Modular.matchesGlob('src/app.ts', ''), false);
+
+    const wb = makeFakeWorkbench(['./build/', '**/build-cache/**', '*.secret', 'src/file(1).ts', 'src/array[0].*']);
+    assert.equal(wb._isPathExcluded('build'), true);
+    assert.equal(wb._isPathExcluded('build/out.js'), true);
+    assert.equal(wb._isPathExcluded('./build/nested/out.js'), true);
+    assert.equal(wb._isPathExcluded('packages/a/build-cache/item.js'), true);
+    assert.equal(wb._isPathExcluded('src/config.secret'), true);
+    assert.equal(wb._isPathExcluded('src/index.ts'), false);
+    assert.equal(wb._isPathExcluded('.git/HEAD'), true);
+    assert.equal(wb._isPathExcluded('src/file(1).ts'), true);
+    assert.equal(wb._isPathExcluded('src/file1.ts'), false);
+    assert.equal(wb._isPathExcluded('src/array[0].js'), true);
+    assert.equal(wb._isPathExcluded('src/array0.js'), false);
+
+    const specialPaths = [
+      'src/app+v1.ts',
+      'src/file(1).ts',
+      'src/array[0].ts',
+      'src/price$100.ts',
+      'src/caret^top.ts',
+      'src/braces{a|b}.ts'
+    ];
+    for (const p of specialPaths) {
+      assert.equal(matchesGlob(p, 'src/*.ts'), true);
+      assert.equal(matchesGlob(p, p), true);
+      assert.equal(Modular.matchesGlob(p, p), true);
+      assert.equal(Modular.matchesGlob(p, `**/${p.split('/').pop()}`), true);
+    }
+    assert.equal(matchesGlob('src/appXv1.ts', 'src/app+v1*.ts'), false);
+    assert.equal(Modular.matchesGlob('src/appXv1.ts', 'src/app+v1*.ts'), false);
+    assert.equal(Modular.matchesGlob('src/file1.ts', 'src/file(1)*.ts'), false);
+    assert.equal(Modular.matchesGlob('src/array0.ts', 'src/array[0]*.ts'), false);
+    assert.equal(Modular.matchesGlob('src/price100.ts', 'src/price$100*.ts'), false);
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
