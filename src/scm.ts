@@ -107,8 +107,18 @@ export interface GitState {
   remotes?: Record<string, string>;
   headCommit: string;
   headFiles: Record<string, string>;
+  /**
+   * @deprecated Use `headFiles` instead. Kept as a synchronized alias for legacy callers.
+   */
   headSnapshot?: Record<string, string>;
+  /**
+   * Staged index map (`Map<string, string | null>`).
+   * @deprecated Assigning a `Set<string>` to `staged` is deprecated; use `Map<string, string | null>` (via `Map.set()` or `stageFile()`).
+   */
   staged: Map<string, string | null> | Set<string>;
+  /**
+   * @deprecated Use `staged` (`Map<string, string | null>`) instead. Kept as a synchronized alias for legacy callers.
+   */
   stagedFiles?: Map<string, string | null>;
   commits: GitCommitRecord[];
 }
@@ -134,9 +144,26 @@ export interface GitStatusResult {
   isClean: boolean;
 }
 
+export type StagedContentResolver = (
+  relPath: string,
+  repoRoot: string
+) => string | null | undefined;
+
 export interface CreateGitStateOptions {
   initialized?: boolean;
   repoRoot?: string;
+  /**
+   * Optional content resolver used by the `.staged` compatibility shim and
+   * legacy `Set` assignment conversion to read live file content (e.g. from VFS).
+   * Return `null` when a file does not exist (deleted), or `undefined` to skip
+   * staging the path (e.g. directories or unreadable paths).
+   */
+  resolveContent?: StagedContentResolver;
+  /**
+   * Optional dynamic initialization check invoked by the `initialized` getter
+   * when the state is not yet marked initialized (e.g. checking `.git` in VFS).
+   */
+  checkInitialized?: (repoRoot: string) => boolean;
 }
 
 export interface InitRepositoryOptions {
@@ -445,19 +472,21 @@ function pruneStagedMapInPlace(
   }
 }
 
-function attachSetCompatShim(
+export function attachSetCompatShim(
   map: Map<string, string | null>,
   gitState?: GitState,
-  resolveContent?: (relPath: string) => string | null
+  resolveContent?: StagedContentResolver,
+  override = false
 ): Map<string, string | null> {
   const mapObj = map as unknown as Record<string, unknown>;
-  if (typeof mapObj.add !== 'function') {
+  if (override || typeof mapObj.add !== 'function') {
     Object.defineProperty(map, 'add', {
       value: (rawPath: string) => {
         const repoRoot = gitState?.repoRoot || '/workspace';
         const rel = normalizeScmRelPath(rawPath, repoRoot);
         if (rel && !isIgnoredScmPath(rel)) {
-          const val = resolveContent ? resolveContent(rel) : null;
+          const val = resolveContent ? resolveContent(rel, repoRoot) : null;
+          if (val === undefined) return map;
           applyStagedEntry(gitState, map, rel, val);
         }
         return map;
@@ -603,16 +632,27 @@ export function createGitState(
     remotes: {} as Record<string, string>
   } as unknown as GitState;
 
-  const resolveFromHead = (rel: string): string | null =>
+  const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
     Object.prototype.hasOwnProperty.call(_headFiles, rel) ? _headFiles[rel] : null;
+  const contentResolver: StagedContentResolver = options?.resolveContent ?? resolveFromHead;
+  const hasCustomResolver = typeof options?.resolveContent === 'function';
+  const checkInitialized = options?.checkInitialized;
 
-  let _stagedMap = attachSetCompatShim(new Map<string, string | null>(), stateObj, resolveFromHead);
+  let _stagedMap = attachSetCompatShim(
+    new Map<string, string | null>(),
+    stateObj,
+    contentResolver,
+    hasCustomResolver
+  );
 
   Object.defineProperties(stateObj, {
     initialized: {
       enumerable: true,
       configurable: true,
       get(): boolean {
+        if (!_initialized && checkInitialized && checkInitialized(_repoRoot)) {
+          _initialized = true;
+        }
         return _initialized;
       },
       set(v: boolean) {
@@ -626,7 +666,7 @@ export function createGitState(
         return _repoRoot;
       },
       set(v: string) {
-        _repoRoot = String(v || '/workspace');
+        _repoRoot = String(v || repoRoot);
       }
     },
     headCommit: {
@@ -667,19 +707,32 @@ export function createGitState(
       },
       set(v: Map<string, string | null> | Set<string>) {
         if (v instanceof Map) {
-          _stagedMap = attachSetCompatShim(v, stateObj, resolveFromHead);
+          _stagedMap = attachSetCompatShim(v, stateObj, contentResolver, hasCustomResolver);
           pruneStagedMapInPlace(stateObj, _stagedMap);
         } else {
           const next = attachSetCompatShim(
             new Map<string, string | null>(),
             stateObj,
-            resolveFromHead
+            contentResolver,
+            hasCustomResolver
           );
-          if (v instanceof Set) {
-            for (const raw of v.values()) {
-              const rel = normalizeScmRelPath(raw, _repoRoot);
-              if (!rel || isIgnoredScmPath(rel)) continue;
-              applyStagedEntry(stateObj, next, rel, resolveFromHead(rel));
+          const iterable = v as unknown as Iterable<unknown> | null | undefined;
+          if (iterable && typeof iterable[Symbol.iterator] === 'function') {
+            for (const item of iterable) {
+              if (typeof item === 'string') {
+                const rel = normalizeScmRelPath(item, _repoRoot);
+                if (!rel || isIgnoredScmPath(rel)) continue;
+                const val = contentResolver(rel, _repoRoot);
+                if (val === undefined) continue;
+                applyStagedEntry(stateObj, next, rel, val);
+              } else if (Array.isArray(item) && item.length >= 2 && typeof item[0] === 'string') {
+                applyStagedEntry(
+                  stateObj,
+                  next,
+                  item[0],
+                  item[1] === null || item[1] === undefined ? null : String(item[1])
+                );
+              }
             }
           }
           _stagedMap = next;
@@ -694,7 +747,7 @@ export function createGitState(
       },
       set(v: Map<string, string | null>) {
         if (v instanceof Map) {
-          _stagedMap = attachSetCompatShim(v, stateObj, resolveFromHead);
+          _stagedMap = attachSetCompatShim(v, stateObj, contentResolver, hasCustomResolver);
           pruneStagedMapInPlace(stateObj, _stagedMap);
         }
       }
@@ -2423,6 +2476,7 @@ export default {
   normalizeScmRelPath,
   isUnbornGitHead,
   isEffectiveStagedChange,
+  attachSetCompatShim,
   syncGitHead,
   saveBranchTip,
   createGitState,
