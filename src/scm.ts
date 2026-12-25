@@ -9,21 +9,283 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
-import { Buffer as BrowserBuffer } from 'buffer';
-import {
-  init as isoInit,
-  add as isoAdd,
-  commit as isoCommit,
-  currentBranch as isoCurrentBranch,
-  listBranches as isoListBranches,
-  log as isoLog
-} from 'isomorphic-git';
+export interface IsoGitLogEntry {
+  oid: string;
+  commit: {
+    message: string;
+    author: {
+      name: string;
+      email: string;
+      timestamp: number;
+    };
+  };
+}
 
-if (typeof globalThis !== 'undefined') {
-  const g = globalThis as unknown as Record<string, unknown>;
-  if (typeof g.Buffer === 'undefined') {
-    g.Buffer = BrowserBuffer;
+export interface IsoGitRuntime {
+  init(
+    args: { fs: unknown; dir: string; defaultBranch?: string } & Record<string, unknown>
+  ): Promise<void>;
+  add(
+    args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>
+  ): Promise<void>;
+  commit(
+    args: {
+      fs: unknown;
+      dir: string;
+      message: string;
+      author: { name: string; email: string; timestamp?: number };
+    } & Record<string, unknown>
+  ): Promise<string>;
+  currentBranch(
+    args: { fs: unknown; dir: string; fullname?: boolean } & Record<string, unknown>
+  ): Promise<string | void>;
+  listBranches(args: { fs: unknown; dir: string } & Record<string, unknown>): Promise<string[]>;
+  log(
+    args: { fs: unknown; dir: string; depth?: number } & Record<string, unknown>
+  ): Promise<IsoGitLogEntry[]>;
+}
+
+let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
+let _isoGitRuntimeUrl: string | null = null;
+let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
+
+const _capturedScmScriptSrc: string | null = (() => {
+  try {
+    if (typeof document !== 'undefined') {
+      const cs = document.currentScript as HTMLScriptElement | null;
+      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
+        return cs.src;
+      }
+    }
+  } catch (_err) {
+    void _err;
   }
+  return null;
+})();
+
+function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Partial<IsoGitRuntime>;
+  return (
+    typeof obj.init === 'function' &&
+    typeof obj.add === 'function' &&
+    typeof obj.commit === 'function' &&
+    typeof obj.currentBranch === 'function' &&
+    typeof obj.listBranches === 'function' &&
+    typeof obj.log === 'function'
+  );
+}
+
+function readGlobalIsoGitRuntime(): IsoGitRuntime | null {
+  const g = globalThis as unknown as { CodeLabIsoGitRuntime?: unknown };
+  if (isValidIsoGitRuntime(g.CodeLabIsoGitRuntime)) {
+    _cachedIsoGitRuntime = g.CodeLabIsoGitRuntime;
+    return _cachedIsoGitRuntime;
+  }
+  return null;
+}
+
+export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
+  _cachedIsoGitRuntime = runtime;
+  _isoGitLoadPromise = null;
+}
+
+export function configureIsoGitRuntimeUrl(url: string | null): void {
+  _isoGitRuntimeUrl = url;
+  _isoGitLoadPromise = null;
+}
+
+function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
+  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
+    return explicitUrl.trim();
+  }
+  if (typeof _isoGitRuntimeUrl === 'string' && _isoGitRuntimeUrl.trim().length > 0) {
+    return _isoGitRuntimeUrl.trim();
+  }
+  const g = globalThis as unknown as { __CODELAB_ISOGIT_RUNTIME_URL__?: unknown };
+  if (
+    typeof g.__CODELAB_ISOGIT_RUNTIME_URL__ === 'string' &&
+    g.__CODELAB_ISOGIT_RUNTIME_URL__.trim().length > 0
+  ) {
+    return g.__CODELAB_ISOGIT_RUNTIME_URL__.trim();
+  }
+  if (_capturedScmScriptSrc) {
+    try {
+      return new URL('./chunks/isogit-runtime.js', _capturedScmScriptSrc).href;
+    } catch (_err) {
+      void _err;
+    }
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    const scripts = document.querySelectorAll('script[src]');
+    for (let i = scripts.length - 1; i >= 0; i--) {
+      const src = (scripts[i] as HTMLScriptElement).src;
+      if (src && /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
+        try {
+          return new URL('./chunks/isogit-runtime.js', src).href;
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+  }
+  return '/dist/chunks/isogit-runtime.js';
+}
+
+function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
+  if (isValidIsoGitRuntime(mod)) return mod;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    const def = (mod as { default?: unknown }).default;
+    if (isValidIsoGitRuntime(def)) return def;
+  }
+  return null;
+}
+
+async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
+  const candidates: string[] = [];
+  if (typeof __dirname === 'string' && __dirname.length > 0) {
+    candidates.push(`${__dirname}/chunks/isogit-runtime.js`);
+    candidates.push(`${__dirname}/../dist/chunks/isogit-runtime.js`);
+  }
+  if (typeof process !== 'undefined' && typeof process.cwd === 'function') {
+    candidates.push(`${process.cwd()}/dist/chunks/isogit-runtime.js`);
+  }
+
+  // Dynamic CJS require with non-literal specifier (prevents esbuild static bundling)
+  if (typeof require === 'function') {
+    const dynRequire: (id: string) => unknown = require;
+    for (const candidate of candidates) {
+      try {
+        const mod = dynRequire(candidate);
+        const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
+        if (rt) {
+          _cachedIsoGitRuntime = rt;
+          return rt;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+  }
+
+  // Fallback for Node/Bun ESM where `require` is unavailable
+  for (const candidate of candidates) {
+    try {
+      const fileUrl = candidate.startsWith('file://') ? candidate : `file://${candidate}`;
+      const mod: unknown = await import(/* @vite-ignore */ fileUrl);
+      const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
+      if (rt) {
+        _cachedIsoGitRuntime = rt;
+        return rt;
+      }
+    } catch (_err) {
+      void _err;
+    }
+  }
+
+  return null;
+}
+
+export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
+  const existing = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+  if (existing) return Promise.resolve(existing);
+
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    if (!_isoGitLoadPromise) {
+      _isoGitLoadPromise = loadIsoGitRuntimeInNode().then((rt) => {
+        if (!rt) _isoGitLoadPromise = null;
+        return rt;
+      });
+    }
+    return _isoGitLoadPromise;
+  }
+
+  if (_isoGitLoadPromise && !explicitUrl) {
+    return _isoGitLoadPromise;
+  }
+
+  const url = resolveIsoGitRuntimeUrl(explicitUrl);
+  const promise = new Promise<IsoGitRuntime | null>((resolve) => {
+    const alreadyLoaded = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+    if (alreadyLoaded) {
+      resolve(alreadyLoaded);
+      return;
+    }
+
+    try {
+      const existingScript =
+        typeof document.querySelector === 'function'
+          ? (document.querySelector(
+              `script[data-codelab-isogit-runtime="${url}"]`
+            ) as HTMLScriptElement | null)
+          : null;
+      if (existingScript) {
+        if (existingScript.dataset.codelabLoaded === 'true') {
+          resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime());
+          return;
+        }
+        if (existingScript.dataset.codelabLoaded === 'error') {
+          resolve(null);
+          return;
+        }
+        existingScript.addEventListener(
+          'load',
+          () => resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime()),
+          { once: true }
+        );
+        existingScript.addEventListener(
+          'error',
+          () => {
+            _isoGitLoadPromise = null;
+            resolve(null);
+          },
+          { once: true }
+        );
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = url;
+      script.async = true;
+      script.dataset.codelabIsoGitRuntime = url;
+      script.setAttribute('data-codelab-isogit-runtime', url);
+      script.addEventListener(
+        'load',
+        () => {
+          script.dataset.codelabLoaded = 'true';
+          const rt = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
+          if (!rt) _isoGitLoadPromise = null;
+          resolve(rt);
+        },
+        { once: true }
+      );
+      script.addEventListener(
+        'error',
+        () => {
+          script.dataset.codelabLoaded = 'error';
+          _isoGitLoadPromise = null;
+          resolve(null);
+        },
+        { once: true }
+      );
+      const parent = document.head || document.documentElement || document.body;
+      if (!parent) {
+        _isoGitLoadPromise = null;
+        resolve(null);
+        return;
+      }
+      parent.appendChild(script);
+    } catch (_err) {
+      void _err;
+      _isoGitLoadPromise = null;
+      resolve(null);
+    }
+  });
+
+  if (!explicitUrl) {
+    _isoGitLoadPromise = promise;
+  }
+  return promise;
 }
 
 export type GitFileChangeType = 'modified' | 'added' | 'deleted' | 'untracked';
@@ -81,6 +343,7 @@ export interface GitCommitRecord {
 export interface GitBranchTip {
   headCommit: string;
   headFiles: Record<string, string>;
+  headSnapshot?: Record<string, string>;
   commits: GitCommitRecord[];
 }
 
@@ -107,8 +370,18 @@ export interface GitState {
   remotes?: Record<string, string>;
   headCommit: string;
   headFiles: Record<string, string>;
+  /**
+   * @deprecated Use `headFiles` instead. Kept as a synchronized alias for legacy callers.
+   */
   headSnapshot?: Record<string, string>;
+  /**
+   * Staged index map (`Map<string, string | null>`).
+   * @deprecated Assigning a `Set<string>` to `staged` is deprecated; use `Map<string, string | null>` (via `Map.set()` or `stageFile()`).
+   */
   staged: Map<string, string | null> | Set<string>;
+  /**
+   * @deprecated Use `staged` (`Map<string, string | null>`) instead. Kept as a synchronized alias for legacy callers.
+   */
   stagedFiles?: Map<string, string | null>;
   commits: GitCommitRecord[];
 }
@@ -134,9 +407,26 @@ export interface GitStatusResult {
   isClean: boolean;
 }
 
+export type StagedContentResolver = (
+  relPath: string,
+  repoRoot: string
+) => string | null | undefined;
+
 export interface CreateGitStateOptions {
   initialized?: boolean;
   repoRoot?: string;
+  /**
+   * Optional content resolver used by the `.staged` compatibility shim and
+   * legacy `Set` assignment conversion to read live file content (e.g. from VFS).
+   * Return `null` when a file does not exist (deleted), or `undefined` to skip
+   * staging the path (e.g. directories or unreadable paths).
+   */
+  resolveContent?: StagedContentResolver;
+  /**
+   * Optional dynamic initialization check invoked by the `initialized` getter
+   * when the state is not yet marked initialized (e.g. checking `.git` in VFS).
+   */
+  checkInitialized?: (repoRoot: string) => boolean;
 }
 
 export interface InitRepositoryOptions {
@@ -363,7 +653,9 @@ function cleanFileMap(
   for (const [k, v] of Object.entries(rawFiles)) {
     const rel = normalizeScmRelPath(k, repoRoot);
     if (!rel || isIgnoredScmPath(rel)) continue;
-    const isTracked = Boolean(trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel));
+    const isTracked = Boolean(
+      trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel)
+    );
     if (!isTracked && gitignoreRules && isIgnoredScmPath(rel, gitignoreRules)) {
       continue;
     }
@@ -374,8 +666,7 @@ function cleanFileMap(
 
 export function isUnbornGitHead(gitState: GitState | null | undefined): boolean {
   return (
-    (!Array.isArray(gitState?.commits) || gitState.commits.length === 0) &&
-    !gitState?.headCommit
+    (!Array.isArray(gitState?.commits) || gitState.commits.length === 0) && !gitState?.headCommit
   );
 }
 
@@ -388,7 +679,8 @@ export function isEffectiveStagedChange(
   if (!relPath || isIgnoredScmPath(relPath)) return false;
   const repoRoot = gitState?.repoRoot || '/workspace';
   const headFiles =
-    resolvedHeadFiles ?? cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
+    resolvedHeadFiles ??
+    cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
   const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
@@ -426,7 +718,8 @@ function pruneStagedMapInPlace(
 ): void {
   const repoRoot = gitState?.repoRoot || '/workspace';
   const headFiles =
-    resolvedHeadFiles ?? cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
+    resolvedHeadFiles ??
+    cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
   for (const [rawK, rawV] of Array.from(map.entries())) {
     const rel = normalizeScmRelPath(rawK, repoRoot);
     if (rel !== rawK) {
@@ -445,19 +738,21 @@ function pruneStagedMapInPlace(
   }
 }
 
-function attachSetCompatShim(
+export function attachSetCompatShim(
   map: Map<string, string | null>,
   gitState?: GitState,
-  resolveContent?: (relPath: string) => string | null
+  resolveContent?: StagedContentResolver,
+  override = false
 ): Map<string, string | null> {
   const mapObj = map as unknown as Record<string, unknown>;
-  if (typeof mapObj.add !== 'function') {
+  if (override || typeof mapObj.add !== 'function') {
     Object.defineProperty(map, 'add', {
       value: (rawPath: string) => {
         const repoRoot = gitState?.repoRoot || '/workspace';
         const rel = normalizeScmRelPath(rawPath, repoRoot);
         if (rel && !isIgnoredScmPath(rel)) {
-          const val = resolveContent ? resolveContent(rel) : null;
+          const val = resolveContent ? resolveContent(rel, repoRoot) : null;
+          if (val === undefined) return map;
           applyStagedEntry(gitState, map, rel, val);
         }
         return map;
@@ -480,7 +775,7 @@ export function syncGitHead(
 ): Record<string, string> {
   const repoRoot = gitState.repoRoot || '/workspace';
   const source =
-    nextHead !== undefined ? nextHead : (gitState.headFiles || gitState.headSnapshot || {});
+    nextHead !== undefined ? nextHead : gitState.headFiles || gitState.headSnapshot || {};
   const synced = cleanFileMap(source, repoRoot);
   gitState.headFiles = synced;
   gitState.headSnapshot = synced;
@@ -603,16 +898,27 @@ export function createGitState(
     remotes: {} as Record<string, string>
   } as unknown as GitState;
 
-  const resolveFromHead = (rel: string): string | null =>
+  const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
     Object.prototype.hasOwnProperty.call(_headFiles, rel) ? _headFiles[rel] : null;
+  const contentResolver: StagedContentResolver = options?.resolveContent ?? resolveFromHead;
+  const hasCustomResolver = typeof options?.resolveContent === 'function';
+  const checkInitialized = options?.checkInitialized;
 
-  let _stagedMap = attachSetCompatShim(new Map<string, string | null>(), stateObj, resolveFromHead);
+  let _stagedMap = attachSetCompatShim(
+    new Map<string, string | null>(),
+    stateObj,
+    contentResolver,
+    hasCustomResolver
+  );
 
   Object.defineProperties(stateObj, {
     initialized: {
       enumerable: true,
       configurable: true,
       get(): boolean {
+        if (!_initialized && checkInitialized && checkInitialized(_repoRoot)) {
+          _initialized = true;
+        }
         return _initialized;
       },
       set(v: boolean) {
@@ -626,7 +932,7 @@ export function createGitState(
         return _repoRoot;
       },
       set(v: string) {
-        _repoRoot = String(v || '/workspace');
+        _repoRoot = String(v || repoRoot);
       }
     },
     headCommit: {
@@ -667,19 +973,32 @@ export function createGitState(
       },
       set(v: Map<string, string | null> | Set<string>) {
         if (v instanceof Map) {
-          _stagedMap = attachSetCompatShim(v, stateObj, resolveFromHead);
+          _stagedMap = attachSetCompatShim(v, stateObj, contentResolver, hasCustomResolver);
           pruneStagedMapInPlace(stateObj, _stagedMap);
         } else {
           const next = attachSetCompatShim(
             new Map<string, string | null>(),
             stateObj,
-            resolveFromHead
+            contentResolver,
+            hasCustomResolver
           );
-          if (v instanceof Set) {
-            for (const raw of v.values()) {
-              const rel = normalizeScmRelPath(raw, _repoRoot);
-              if (!rel || isIgnoredScmPath(rel)) continue;
-              applyStagedEntry(stateObj, next, rel, resolveFromHead(rel));
+          const iterable = v as unknown as Iterable<unknown> | null | undefined;
+          if (iterable && typeof iterable[Symbol.iterator] === 'function') {
+            for (const item of iterable) {
+              if (typeof item === 'string') {
+                const rel = normalizeScmRelPath(item, _repoRoot);
+                if (!rel || isIgnoredScmPath(rel)) continue;
+                const val = contentResolver(rel, _repoRoot);
+                if (val === undefined) continue;
+                applyStagedEntry(stateObj, next, rel, val);
+              } else if (Array.isArray(item) && item.length >= 2 && typeof item[0] === 'string') {
+                applyStagedEntry(
+                  stateObj,
+                  next,
+                  item[0],
+                  item[1] === null || item[1] === undefined ? null : String(item[1])
+                );
+              }
             }
           }
           _stagedMap = next;
@@ -694,7 +1013,7 @@ export function createGitState(
       },
       set(v: Map<string, string | null>) {
         if (v instanceof Map) {
-          _stagedMap = attachSetCompatShim(v, stateObj, resolveFromHead);
+          _stagedMap = attachSetCompatShim(v, stateObj, contentResolver, hasCustomResolver);
           pruneStagedMapInPlace(stateObj, _stagedMap);
         }
       }
@@ -994,10 +1313,7 @@ export function computeGitStatus(
   }
 
   for (const filePath of Object.keys(headFiles)) {
-    if (
-      !Object.prototype.hasOwnProperty.call(vfsFiles, filePath) &&
-      !currentStaged.has(filePath)
-    ) {
+    if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath) && !currentStaged.has(filePath)) {
       deleted.push({
         path: filePath,
         status: 'deleted',
@@ -1011,10 +1327,7 @@ export function computeGitStatus(
   const deletedPaths = new Set(deleted.map((d) => d.path));
   const stagedIndexByPath = new Map<string, string>();
   for (const s of staged) {
-    stagedIndexByPath.set(
-      s.path,
-      s.status === 'added' ? 'A' : s.status === 'deleted' ? 'D' : 'M'
-    );
+    stagedIndexByPath.set(s.path, s.status === 'added' ? 'A' : s.status === 'deleted' ? 'D' : 'M');
   }
 
   const unstaged: GitFileStatus[] = [...modified, ...deleted];
@@ -1054,10 +1367,7 @@ export function computeGitStatus(
   ];
 
   const isClean =
-    untracked.length === 0 &&
-    modified.length === 0 &&
-    deleted.length === 0 &&
-    staged.length === 0;
+    untracked.length === 0 && modified.length === 0 && deleted.length === 0 && staged.length === 0;
 
   return {
     branch: state.branch || 'main',
@@ -1245,11 +1555,7 @@ function writeVfsFileSafe(
   shell?._emitVfsMutation?.('change', absPath);
 }
 
-function deleteVfsFileSafe(
-  vfs: GitVfsLike | null,
-  absPath: string,
-  shell?: GitShellLike
-): void {
+function deleteVfsFileSafe(vfs: GitVfsLike | null, absPath: string, shell?: GitShellLike): void {
   if (!vfs) return;
   if (typeof vfs.rmSync === 'function') {
     vfs.rmSync(absPath, { force: true });
@@ -1321,7 +1627,9 @@ export function discardChanges(
     return true;
   }
 
-  const existsInVfs = Boolean(vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath));
+  const existsInVfs = Boolean(
+    vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath)
+  );
   const existsInMapVfs = Boolean(vfs && vfs.files instanceof Map && vfs.files.has(absPath));
   const existsInWs = Boolean(
     workspaceFiles && Object.prototype.hasOwnProperty.call(workspaceFiles, relPath)
@@ -1360,7 +1668,45 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
   const m = b.length;
   if (n === 0 && m === 0) return [];
 
-  const max = n + m;
+  let prefix = 0;
+  const minLen = Math.min(n, m);
+  while (prefix < minLen && a[prefix] === b[prefix]) {
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (suffix < n - prefix && suffix < m - prefix && a[n - 1 - suffix] === b[m - 1 - suffix]) {
+    suffix++;
+  }
+
+  const nMid = n - prefix - suffix;
+  const mMid = m - prefix - suffix;
+
+  if (nMid === 0 || mMid === 0) {
+    const ops: DiffLineOp[] = [];
+    for (let i = 0; i < prefix; i++) {
+      ops.push({ type: 'common', line: a[i], oldLineNumber: i + 1, newLineNumber: i + 1 });
+    }
+    for (let i = 0; i < nMid; i++) {
+      ops.push({ type: 'removed', line: a[prefix + i], oldLineNumber: prefix + i + 1 });
+    }
+    for (let j = 0; j < mMid; j++) {
+      ops.push({ type: 'added', line: b[prefix + j], newLineNumber: prefix + j + 1 });
+    }
+    for (let s = 0; s < suffix; s++) {
+      const oldIdx = n - suffix + s;
+      const newIdx = m - suffix + s;
+      ops.push({
+        type: 'common',
+        line: a[oldIdx],
+        oldLineNumber: oldIdx + 1,
+        newLineNumber: newIdx + 1
+      });
+    }
+    return ops;
+  }
+
+  const max = nMid + mMid;
   const offset = max;
   const v = new Int32Array(2 * max + 2);
   v.fill(-1);
@@ -1369,7 +1715,7 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
 
   let foundD = max;
   for (let d = 0; d <= max; d++) {
-    trace.push(new Int32Array(v));
+    trace.push(v.slice(offset - d, offset + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x: number;
       if (k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])) {
@@ -1378,12 +1724,12 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
         x = v[offset + k - 1] + 1;
       }
       let y = x - k;
-      while (x < n && y < m && a[x] === b[y]) {
+      while (x < nMid && y < mMid && a[prefix + x] === b[prefix + y]) {
         x++;
         y++;
       }
       v[offset + k] = x;
-      if (x >= n && y >= m) {
+      if (x >= nMid && y >= mMid) {
         foundD = d;
         d = max + 1;
         break;
@@ -1392,38 +1738,64 @@ export function computeMyersDiffOps(oldText: string, newText: string): DiffLineO
   }
 
   const ops: DiffLineOp[] = [];
-  let x = n;
-  let y = m;
+  for (let s = suffix - 1; s >= 0; s--) {
+    const oldIdx = n - suffix + s;
+    const newIdx = m - suffix + s;
+    ops.push({
+      type: 'common',
+      line: a[oldIdx],
+      oldLineNumber: oldIdx + 1,
+      newLineNumber: newIdx + 1
+    });
+  }
+
+  let x = nMid;
+  let y = mMid;
   for (let d = foundD; d > 0; d--) {
     const prevV = trace[d];
     const k = x - y;
     let prevK: number;
-    if (k === -d || (k !== d && prevV[offset + k - 1] < prevV[offset + k + 1])) {
+    if (k === -d || (k !== d && prevV[d + k - 1] < prevV[d + k + 1])) {
       prevK = k + 1;
     } else {
       prevK = k - 1;
     }
-    const prevX = prevV[offset + prevK];
+    const prevX = prevV[d + prevK];
     const prevY = prevX - prevK;
 
     while (x > prevX && y > prevY) {
       x--;
       y--;
-      ops.push({ type: 'common', line: a[x], oldLineNumber: x + 1, newLineNumber: y + 1 });
+      ops.push({
+        type: 'common',
+        line: a[prefix + x],
+        oldLineNumber: prefix + x + 1,
+        newLineNumber: prefix + y + 1
+      });
     }
     if (x === prevX) {
       y--;
-      ops.push({ type: 'added', line: b[y], newLineNumber: y + 1 });
+      ops.push({ type: 'added', line: b[prefix + y], newLineNumber: prefix + y + 1 });
     } else {
       x--;
-      ops.push({ type: 'removed', line: a[x], oldLineNumber: x + 1 });
+      ops.push({ type: 'removed', line: a[prefix + x], oldLineNumber: prefix + x + 1 });
     }
   }
   while (x > 0 && y > 0) {
     x--;
     y--;
-    ops.push({ type: 'common', line: a[x], oldLineNumber: x + 1, newLineNumber: y + 1 });
+    ops.push({
+      type: 'common',
+      line: a[prefix + x],
+      oldLineNumber: prefix + x + 1,
+      newLineNumber: prefix + y + 1
+    });
   }
+
+  for (let i = prefix - 1; i >= 0; i--) {
+    ops.push({ type: 'common', line: a[i], oldLineNumber: i + 1, newLineNumber: i + 1 });
+  }
+
   ops.reverse();
   return ops;
 }
@@ -1599,12 +1971,18 @@ export function checkoutBranch(
   }
 
   if (!hasBranch && !(gs.branchHeads && gs.branchHeads[trimmed])) {
-    return { ok: false, created: false, error: `pathspec '${trimmed}' did not match any file(s) known to git` };
+    return {
+      ok: false,
+      created: false,
+      error: `pathspec '${trimmed}' did not match any file(s) known to git`
+    };
   }
 
   const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
   const tip = gs.branchHeads?.[trimmed];
-  const nextHead = tip ? cleanFileMap(tip.headFiles, repoRoot) : { ...prevHead };
+  const nextHead = tip
+    ? cleanFileMap(tip.headFiles ?? tip.headSnapshot ?? {}, repoRoot)
+    : { ...prevHead };
   const stagedMap = ensureStagedMap(gs);
 
   // Sync clean tracked files in working tree to target branch's headFiles
@@ -1905,9 +2283,16 @@ export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
   workspaceFiles?: Record<string, string>
-): { ok: boolean; fastForward: boolean; conflicts: string[]; commitHash?: string; message: string } {
+): {
+  ok: boolean;
+  fastForward: boolean;
+  conflicts: string[];
+  commitHash?: string;
+  message: string;
+} {
   const gs = shell.gitState ?? null;
-  if (!gs) return { ok: false, fastForward: false, conflicts: [], message: 'fatal: not a git repository' };
+  if (!gs)
+    return { ok: false, fastForward: false, conflicts: [], message: 'fatal: not a git repository' };
   const srcName = sourceBranch.trim();
   const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
   const vfs = shell.vfs ?? null;
@@ -1934,7 +2319,7 @@ export function mergeBranch(
   // Fast-forward if sourceBranch contains our HEAD
   const srcHasOurs = !gs.headCommit || srcTip.commits.some((c) => c.hash === gs.headCommit);
   if (srcHasOurs) {
-    const nextHead = cleanFileMap(srcTip.headFiles, repoRoot);
+    const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
       if (!Object.prototype.hasOwnProperty.call(nextHead, rel)) {
@@ -1946,7 +2331,10 @@ export function mergeBranch(
       writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
       if (workspaceFiles) workspaceFiles[rel] = text;
     }
-    gs.commits = srcTip.commits.map((c) => ({ ...c, ...(c.files ? { files: { ...c.files } } : {}) }));
+    gs.commits = srcTip.commits.map((c) => ({
+      ...c,
+      ...(c.files ? { files: { ...c.files } } : {})
+    }));
     gs.headCommit = srcTip.headCommit;
     syncGitHead(gs, nextHead);
     saveBranchTip(gs, gs.branch);
@@ -1964,7 +2352,7 @@ export function mergeBranch(
   const baseCommit = srcTip.commits.find((c) => ourHashes.has(c.hash));
   const baseFiles = baseCommit?.files ? cleanFileMap(baseCommit.files, repoRoot) : {};
   const ourFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
-  const theirFiles = cleanFileMap(srcTip.headFiles, repoRoot);
+  const theirFiles = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
 
   const allPaths = new Set([
     ...Object.keys(baseFiles),
@@ -2157,12 +2545,13 @@ export function blameFile(
     content
   }));
 
-  const output = entries
-    .map((e) => {
-      const dateIso = new Date(e.timestamp).toISOString().slice(0, 10);
-      return `${e.hash.slice(0, 7)} (${e.author.padEnd(18).slice(0, 18)} ${dateIso} ${String(e.lineNumber).padStart(3)}) ${e.content}`;
-    })
-    .join('\n') + (entries.length > 0 ? '\n' : '');
+  const output =
+    entries
+      .map((e) => {
+        const dateIso = new Date(e.timestamp).toISOString().slice(0, 10);
+        return `${e.hash.slice(0, 7)} (${e.author.padEnd(18).slice(0, 18)} ${dateIso} ${String(e.lineNumber).padStart(3)}) ${e.content}`;
+      })
+      .join('\n') + (entries.length > 0 ? '\n' : '');
 
   return { ok: true, entries, output };
 }
@@ -2325,17 +2714,19 @@ export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Pro
   const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
-    await isoInit({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
+    const rt = await loadIsoGitRuntime();
+    if (!rt) return;
+    await rt.init({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
     if (gitState.commits.length > 0) {
       const latest = gitState.commits[0];
       const headFiles = gitState.headFiles || gitState.headSnapshot || {};
       for (const rel of Object.keys(headFiles)) {
         const abs = `${dir}/${rel}`;
         if (vfs.existsSync?.(abs)) {
-          await isoAdd({ fs: fsAdapter, dir, filepath: rel });
+          await rt.add({ fs: fsAdapter, dir, filepath: rel });
         }
       }
-      await isoCommit({
+      await rt.commit({
         fs: fsAdapter,
         dir,
         message: latest.message || 'commit',
@@ -2366,9 +2757,12 @@ export async function hydrateFromIsoGitRepo(
   if (!vfs || !vfs.existsSync?.(headPath)) return null;
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
-    const currentBranch = (await isoCurrentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
-    const branches = await isoListBranches({ fs: fsAdapter, dir });
-    const logEntries = await isoLog({ fs: fsAdapter, dir, depth: 50 }).catch(() => []);
+    const rt = await loadIsoGitRuntime();
+    if (!rt) return null;
+    const currentBranch =
+      (await rt.currentBranch({ fs: fsAdapter, dir, fullname: false })) || 'main';
+    const branches = await rt.listBranches({ fs: fsAdapter, dir });
+    const logEntries = await rt.log({ fs: fsAdapter, dir, depth: 50 }).catch(() => []);
     const commits: GitCommitRecord[] = [];
     for (const entry of logEntries) {
       commits.push({
@@ -2404,13 +2798,39 @@ export async function hydrateFromIsoGitRepo(
   }
 }
 
-const isoGit = {
-  init: isoInit,
-  add: isoAdd,
-  commit: isoCommit,
-  currentBranch: isoCurrentBranch,
-  listBranches: isoListBranches,
-  log: isoLog
+async function requireIsoGitRuntime(): Promise<IsoGitRuntime> {
+  const rt = await loadIsoGitRuntime();
+  if (!rt) {
+    throw new Error('isomorphic-git runtime chunk could not be loaded');
+  }
+  return rt;
+}
+
+const isoGit: IsoGitRuntime = {
+  async init(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.init(args);
+  },
+  async add(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.add(args);
+  },
+  async commit(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.commit(args);
+  },
+  async currentBranch(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.currentBranch(args);
+  },
+  async listBranches(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.listBranches(args);
+  },
+  async log(args) {
+    const rt = await requireIsoGitRuntime();
+    return rt.log(args);
+  }
 };
 
 export { isoGit };
@@ -2423,6 +2843,7 @@ export default {
   normalizeScmRelPath,
   isUnbornGitHead,
   isEffectiveStagedChange,
+  attachSetCompatShim,
   syncGitHead,
   saveBranchTip,
   createGitState,

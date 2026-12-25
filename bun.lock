@@ -17,41 +17,42 @@
         "esbuild": "^0.28.2",
         "isomorphic-git": "^1.44.14",
         "monaco-editor": "0.52.2",
+        "prettier": "^3.10.3",
         "typescript": "6.0.3",
       },
     },
     "packages/commands": {
       "name": "@code-lab/commands",
-      "version": "0.7.4",
+      "version": "0.8.0",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/core": {
       "name": "@code-lab/core",
-      "version": "0.7.4",
+      "version": "0.8.0",
     },
     "packages/fs": {
       "name": "@code-lab/fs",
-      "version": "0.7.4",
+      "version": "0.8.0",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/settings": {
       "name": "@code-lab/settings",
-      "version": "0.7.4",
+      "version": "0.8.0",
       "dependencies": {
         "@code-lab/core": "workspace:*",
       },
     },
     "packages/sql": {
       "name": "@code-lab/sql",
-      "version": "0.7.4",
+      "version": "0.8.0",
     },
     "packages/ui": {
       "name": "@code-lab/ui",
-      "version": "0.7.4",
+      "version": "0.8.0",
       "dependencies": {
         "@code-lab/commands": "workspace:*",
         "@code-lab/core": "workspace:*",
@@ -222,6 +223,8 @@
     "playwright-core": ["playwright-core@1.65.0", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-vNSKgH6YqtN7cdT/L334zo0a+YwkrpicyrHJlWWPIm/Q+Nn2SWInil01oT0mbu96U4GgoRtCYQD9CzJQgju+lA=="],
 
     "possible-typed-array-names": ["possible-typed-array-names@1.1.0", "", {}, "sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg=="],
+
+    "prettier": ["prettier@3.10.3", "", { "bin": { "prettier": "bin/prettier.cjs" } }, "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA=="],
 
     "safe-buffer": ["safe-buffer@5.2.1", "", {}, "sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ=="],
 

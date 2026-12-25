@@ -8,6 +8,8 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import { MAX_GLOB_PATTERN_LENGTH, matchGlobLinear } from '@code-lab/core';
+
 export interface SearchOptions {
   query?: string;
   replacement?: string;
@@ -83,17 +85,21 @@ export function normalizeSearchPath(filePath: string): string {
   return p;
 }
 
+const MAX_COMMA_SUBPATTERNS = 64;
+
 /**
  * Matches a file path against a glob or literal substring filter.
  * Supports comma-separated patterns (e.g. `*.ts, *.js`).
  */
 export function matchesGlob(filePath: string, pattern: string): boolean {
   if (!pattern || pattern === '*' || pattern === '**') return true;
+  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) return false;
   if (pattern.includes(',')) {
     const subPatterns = pattern
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    if (subPatterns.length > MAX_COMMA_SUBPATTERNS) return false;
     if (subPatterns.length > 1) {
       return subPatterns.some((sub) => matchesGlob(filePath, sub));
     }
@@ -109,55 +115,15 @@ export function matchesGlob(filePath: string, pattern: string): boolean {
     return normPath.includes(normPattern);
   }
 
-  // Convert glob pattern to regular expression
-  let regexStr = '^';
-  let i = 0;
-  while (i < normPattern.length) {
-    const c = normPattern[i];
-    if (c === '*') {
-      if (normPattern[i + 1] === '*') {
-        i += 2;
-        if (normPattern[i] === '/') {
-          // `/**/` or leading `**/` matches zero or more directory segments
-          regexStr += '(?:.*/)?';
-          i++;
-        } else {
-          regexStr += '.*';
-        }
-        continue;
-      } else {
-        regexStr += '[^/]*';
-        i++;
-        continue;
-      }
-    } else if (c === '?') {
-      regexStr += '[^/]';
-      i++;
-      continue;
-    } else if ('./+^$()|[]{}\\'.includes(c)) {
-      regexStr += '\\' + c;
-      i++;
-      continue;
-    } else {
-      regexStr += c;
-      i++;
-    }
-  }
-  regexStr += '$';
+  if (matchGlobLinear(normPath, normPattern)) return true;
 
-  try {
-    const re = new RegExp(regexStr);
-    if (re.test(normPath)) return true;
-    // Also allow basename match when pattern has no directory separator (e.g. `*.ts` matching `src/app.ts`)
-    if (!normPattern.includes('/')) {
-      const baseName = normPath.split('/').pop() || normPath;
-      if (re.test(baseName)) return true;
-    }
-    return false;
-  } catch (err) {
-    void err;
-    return normPath.includes(normPattern.replace(/[*?]/g, ''));
+  // Also allow basename match when pattern has no directory separator (e.g. `*.ts` matching `src/app.ts`)
+  if (!normPattern.includes('/')) {
+    const baseName = normPath.split('/').pop() || normPath;
+    if (matchGlobLinear(baseName, normPattern)) return true;
   }
+
+  return false;
 }
 
 function checkFilter(path: string, filter?: string | string[]): boolean {
@@ -302,7 +268,13 @@ export function searchInFiles(
     }
   }
 
-  return createSearchResult(matchedGroups, totalMatches, matchedGroups.length, query, Date.now() - startTime);
+  return createSearchResult(
+    matchedGroups,
+    totalMatches,
+    matchedGroups.length,
+    query,
+    Date.now() - startTime
+  );
 }
 
 /**

@@ -20,21 +20,14 @@ const ROOT_DIR = path.resolve(E2E_DIR, '../..');
 const CONFIG_PATH = path.join(ROOT_DIR, 'playwright.config.ts');
 
 const TIER_SPEC_MAP = {
-  '1': [
+  1: [
     'tier1-layout-menus-sidebar.spec.ts',
     'tier1-workspaces-clone-settings.spec.ts',
     'tier1-search-scm-problems-terminal.spec.ts'
   ],
-  '2': [
-    'tier2-boundary-layout-explorer.spec.ts',
-    'tier2-boundary-workflows-settings.spec.ts'
-  ],
-  '3': [
-    'tier3-cross-feature.spec.ts'
-  ],
-  '4': [
-    'tier4-real-world-and-parity-audit.spec.ts'
-  ]
+  2: ['tier2-boundary-layout-explorer.spec.ts', 'tier2-boundary-workflows-settings.spec.ts'],
+  3: ['tier3-cross-feature.spec.ts'],
+  4: ['tier4-real-world-and-parity-audit.spec.ts']
 };
 
 function resolveSpecsForTier(tier) {
@@ -56,9 +49,7 @@ function resolveSpecsForTier(tier) {
 
   const canonical = TIER_SPEC_MAP[tier];
   if (!canonical) {
-    console.error(
-      `Invalid --tier="${tier}". Expected one of: 1, 2, 3, 4, 5, all.`
-    );
+    console.error(`Invalid --tier="${tier}". Expected one of: 1, 2, 3, 4, 5, all.`);
     process.exit(2);
   }
 
@@ -117,7 +108,15 @@ function main() {
   const cmd = fs.existsSync(localPlaywrightBin) ? localPlaywrightBin : 'npx';
   const cmdArgs = fs.existsSync(localPlaywrightBin)
     ? ['test', '-c', CONFIG_PATH, '--project=vscode-e2e', ...specFiles, ...passthroughArgs]
-    : ['playwright', 'test', '-c', CONFIG_PATH, '--project=vscode-e2e', ...specFiles, ...passthroughArgs];
+    : [
+        'playwright',
+        'test',
+        '-c',
+        CONFIG_PATH,
+        '--project=vscode-e2e',
+        ...specFiles,
+        ...passthroughArgs
+      ];
 
   const res = spawnSync(cmd, cmdArgs, {
     cwd: ROOT_DIR,

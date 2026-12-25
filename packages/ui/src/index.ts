@@ -24,12 +24,42 @@ export {
 } from './plugin-registry';
 
 export {
+  type ModalDialogCloseReason,
+  type ModalDialogOptions,
+  type ModalDialogOpenOptions,
+  type ModalDialogCloseOptions,
+  getFocusableElements,
+  ModalDialogController
+} from './modal-dialog';
+
+export {
   type SettingsScope,
   type SettingsInlineMountOptions,
   type SettingsOpenOptions,
+  type SettingsResetAllConfirmationInfo,
   type SettingsDialogOptions,
   SettingsDialogController
 } from './settings-dialog';
+
+export {
+  type KeybindingRowSource,
+  type KeybindingRow,
+  type KeybindingConflict,
+  type ParsedKeybindingsFile,
+  type KeybindingsEditorOptions,
+  isLoneModifierKey,
+  formatPortableChord,
+  parseKeybindingsJsonc,
+  serializeKeybindingsJsonc,
+  doWhenClausesOverlap,
+  findKeybindingConflicts,
+  buildKeybindingRows,
+  filterKeybindingRows,
+  applyKeybindingRebind,
+  applyKeybindingUnbind,
+  applyKeybindingReset,
+  KeybindingsEditorController
+} from './keybindings-editor';
 
 export {
   type ObservabilitySnapshotInput,
@@ -39,11 +69,7 @@ export {
   WorkbenchErrorBoundary
 } from './observability';
 
-export {
-  type CodeLabKernelOptions,
-  type CodeLabKernel,
-  createCodeLabKernel
-} from './kernel';
+export { type CodeLabKernelOptions, type CodeLabKernel, createCodeLabKernel } from './kernel';
 
 export {
   type TablistOrientation,
@@ -53,4 +79,3 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
-

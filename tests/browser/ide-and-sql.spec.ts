@@ -90,7 +90,8 @@ test.describe('Modular IDE Workbench in Chromium', () => {
       const ide = (window as any).__codelabTest.ide;
       ide.createFile('utils.js', 'module.exports = { answer: 42 };\n');
       ide.renameFile('utils.js', 'math-utils.js');
-      ide.files['index.js'] = 'const { answer } = require("./math-utils.js");\nconsole.log("ANSWER=" + answer);\n';
+      ide.files['index.js'] =
+        'const { answer } = require("./math-utils.js");\nconsole.log("ANSWER=" + answer);\n';
       await ide.runDemo();
     });
 
@@ -177,7 +178,45 @@ test.describe('Modular IDE Workbench in Chromium', () => {
     await expect(page.locator('.codelab.is-sql-single-file')).toBeVisible();
     await expect(page.locator('.codelab-explorer')).toBeHidden();
 
+    // Guided SQL toolbar renders Run Query and Explain Plan, and guided sidebar renders Verify Step
+    await expect(page.locator('#cl-editor-actions [data-cl-action="run-demo"]')).toBeVisible();
+    await expect(page.locator('#cl-editor-actions [data-cl-action="explain-sql"]')).toBeVisible();
+    await expect(page.locator('.codelab-guide [data-cl-action="verify-step"]')).toBeVisible();
+
+    // Clicking Run Query and Explain Plan must not auto-complete Step 1
+    await page.evaluate(() => (window as any).__codelabTest.ide.runSql('run'));
+    const completedAfterRun = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
+    expect(completedAfterRun).toBe(false);
+    await page.locator('#cl-editor-actions [data-cl-action="explain-sql"]').click();
+    const completedAfterExplain = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
+    expect(completedAfterExplain).toBe(false);
+
+    // Pressing Ctrl+Shift+F inside SQL editor reaches workbench Search in Files without reformatting SQL
+    const sqlTa = page.locator('#cl-sql-editor-host .cl-sql-textarea');
+    const unformattedSql = 'select id, email from customers order by id;';
+    await page.evaluate(
+      (val) => (window as any).__codelabTest.ide._sqlWorkbenchEditor.setValue(val),
+      unformattedSql
+    );
+    await sqlTa.focus();
+    await page.keyboard.press('Control+Shift+F');
+    const searchCheck = await page.evaluate(() => ({
+      view: (window as any).__codelabTest.ide.activeSidebarView,
+      sql: (window as any).__codelabTest.ide._sqlWorkbenchEditor.getValue()
+    }));
+    expect(searchCheck.view).toBe('search');
+    expect(searchCheck.sql).toBe(unformattedSql);
+
+    // Explicit Verify Step marks Step 1 complete
     await page.evaluate(() => (window as any).__codelabTest.ide.runSql('verify'));
+    const completedAfterVerify = await page.evaluate(() =>
+      (window as any).__codelabTest.ide.completedSteps.has('s1')
+    );
+    expect(completedAfterVerify).toBe(true);
     await expect(page.locator('.cl-sql-results-table')).toBeVisible();
     await expect(page.locator('.cl-sql-results-table')).toContainText('grace@compiler.org');
     expect(pageErrors).toEqual([]);
@@ -195,9 +234,11 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
     const textarea = page.locator('.cl-sql-textarea');
     await expect(textarea).toBeVisible();
 
-    // 1. Typing `SELECT o.` with `FROM customers c JOIN orders o` opens alias completion popup
+    // 1. Typing `SELECT o.` with `FROM customers c JOIN orders o` opens alias completion popup in fixed portal
     await page.evaluate(() => {
-      (window as any).__sqlEditor.setValue('SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;');
+      (window as any).__sqlEditor.setValue(
+        'SELECT  FROM customers c JOIN orders o ON o.customer_id = c.id;'
+      );
     });
     await textarea.focus();
     await page.evaluate(() => {
@@ -211,6 +252,18 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
     await expect(listbox).toBeVisible();
     await expect(listbox).toContainText('total_cents');
     await expect(listbox).toContainText('PK');
+    const portalMetrics = await page.evaluate(() => {
+      const el = document.querySelector('.cl-sql-completions') as HTMLElement;
+      const surface = document.querySelector('.cl-sql-surface') as HTMLElement;
+      return {
+        position: window.getComputedStyle(el).position,
+        insideSurface: surface.contains(el),
+        rect: el.getBoundingClientRect()
+      };
+    });
+    expect(portalMetrics.position).toBe('fixed');
+    expect(portalMetrics.insideSurface).toBe(false);
+    expect(portalMetrics.rect.height).toBeGreaterThan(40);
 
     // Accept completion with Tab or Enter, or close with Escape
     await page.keyboard.press('Escape');
@@ -233,7 +286,7 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
     await page.keyboard.press('Control+Enter');
     await expect(page.locator('#run-log')).toHaveText('SELECT 2 AS second_q;');
 
-    // 4. Inline wavy error diagnostic + ARIA status banner
+    // 4. Inline wavy error diagnostic + ARIA status banner, cleared immediately on typing
     await page.evaluate(() => {
       const ed = (window as any).__sqlEditor;
       const sql = 'SELECT missing_col FROM orders;';
@@ -247,6 +300,11 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
     });
     await expect(page.locator('.cl-sql-diag-error')).toBeVisible();
     await expect(page.locator('.cl-sql-diagnostics')).toContainText('missing_col');
+    await expect(textarea).toHaveAttribute('aria-invalid', 'true');
+    await textarea.focus();
+    await page.keyboard.type(' ');
+    await expect(page.locator('.cl-sql-diag-error')).toHaveCount(0);
+    await expect(textarea).not.toHaveAttribute('aria-invalid', 'true');
 
     // 5. WCAG 2.1.2 No Keyboard Trap: Escape -> Tab moves focus cleanly out of editor
     await textarea.focus();
