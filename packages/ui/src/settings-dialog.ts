@@ -46,6 +46,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   --cl-ui-text-base: var(--cl-text-base, var(--ds-text-base, 0.9375rem));
   --cl-ui-dur-fast: var(--dur-fast, 120ms);
   --cl-ui-ease: var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  --cl-target-min: 24px;
   font-family: var(--cl-ui-sans);
   font-feature-settings: "calt", "kern", "liga";
   -webkit-font-smoothing: antialiased;
@@ -159,6 +160,8 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 
 .cl-settings-scope-tab {
   flex: none;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   padding: 6px 12px;
   border: none;
   border-bottom: 2px solid transparent;
@@ -378,6 +381,8 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
   height: 28px;
   padding: 0 10px;
   border-radius: var(--cl-radius-md, 6px);
@@ -466,10 +471,52 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-ui-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  min-width: var(--cl-target-min);
+  min-height: var(--cl-target-min);
+  width: var(--cl-target-min);
+  height: var(--cl-target-min);
+  border: none;
+  border-radius: var(--cl-radius-sm, 4px);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cl-ui-checkbox::before {
+  content: "";
   width: 16px;
   height: 16px;
-  accent-color: var(--cl-accent, #f4f4f5);
-  cursor: pointer;
+  box-sizing: border-box;
+  border-radius: var(--cl-radius-sm, 4px);
+  border: 1px solid var(--cl-border-strong, #3a3a3e);
+  background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
+  transition: background var(--cl-ui-dur-fast) var(--cl-ui-ease), border-color var(--cl-ui-dur-fast) var(--cl-ui-ease);
+}
+
+.cl-ui-checkbox:hover::before {
+  border-color: var(--cl-fg-muted, #a1a1aa);
+}
+
+.cl-ui-checkbox:checked::before {
+  background: var(--cl-accent, #f4f4f5);
+  border-color: var(--cl-accent, #f4f4f5);
+}
+
+.cl-ui-checkbox:checked::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--cl-accent-fg, #0f0f10);
+  border-bottom: 2px solid var(--cl-accent-fg, #0f0f10);
+  transform: rotate(-45deg) translate(0.5px, -1px);
 }
 
 .cl-ui-checkbox:focus-visible {
