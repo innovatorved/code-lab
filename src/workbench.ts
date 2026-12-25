@@ -7936,7 +7936,8 @@ int main() {
       if (filtered.length === 0) {
         return `
           <div class="codelab-problems-empty" style="color:var(--cl-fg-muted);padding:16px;text-align:center;">
-            No problems match the current filter.
+            <div>No problems match the current filter.</div>
+            <button type="button" class="codelab-btn codelab-btn--sm codelab-problems-clear-filters" data-cl-action="clear-problems-filters" style="margin-top:8px;">Clear filters</button>
           </div>
         `;
       }
@@ -7961,8 +7962,17 @@ int main() {
           const ln = Math.max(1, Number(p.line || 1));
           const col = Math.max(1, Number(p.col || p.column || 1));
           const srcTag = p.source ? `<span class="codelab-problem-item__source">[${escapeHtml(String(p.source))}]</span>` : '';
+          const filePath = String(p.file || '').trim();
+          const isInteractive = Boolean(filePath);
+          const staticCls = isInteractive ? '' : ' codelab-problem-item--static';
+          const interactiveAttrs = isInteractive
+            ? ` data-cl-problem-file="${escapeHtml(filePath)}" data-problem-file="${escapeHtml(filePath)}" data-cl-diag-file="${escapeHtml(filePath)}" data-cl-problem-line="${ln}" data-cl-problem-col="${col}" role="button" tabindex="0"`
+            : ` data-cl-diag-file=""`;
+          const ariaLabel = isInteractive
+            ? `${sevLabel} in ${filePath} at line ${ln}, column ${col}: ${p.message || ''}`
+            : `${sevLabel} in workspace: ${p.message || ''}`;
           return `
-            <div class="codelab-problem-item codelab-problem-row ${cls}" data-cl-problem-file="${escapeHtml(p.file || '')}" data-problem-file="${escapeHtml(p.file || '')}" data-cl-diag-file="${escapeHtml(p.file || '')}" data-cl-problem-line="${ln}" data-cl-problem-col="${col}" role="button" tabindex="0" aria-label="${escapeHtml(`${sevLabel} in ${p.file || 'workspace'} at line ${ln}, column ${col}: ${p.message || ''}`)}">
+            <div class="codelab-problem-item codelab-problem-row ${cls}${staticCls}"${interactiveAttrs} aria-label="${escapeHtml(ariaLabel)}">
               <span class="codelab-problem-item__icon" aria-hidden="true">${icon}</span>
               <span class="codelab-problem-item__msg">${escapeHtml(p.message || '')}</span>
               ${srcTag}
@@ -7986,7 +7996,7 @@ int main() {
 
     _bindProblemItemKeyboard(scopeEl) {
       if (!scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
-      scopeEl.querySelectorAll('.codelab-problem-item').forEach((item) => {
+      scopeEl.querySelectorAll('.codelab-problem-item[role="button"]').forEach((item) => {
         if (item._clKeyBound) return;
         item._clKeyBound = true;
         item.addEventListener('keydown', (e) => {
@@ -8076,7 +8086,21 @@ int main() {
       const line = Math.max(1, Math.floor(Number(rawLine) || 1));
       const col = Math.max(1, Math.floor(Number(rawCol) || 1));
       this.cursorPos = { lineNumber: line, column: col, ln: line, col };
-      if (this.editor && typeof this.editor.revealLineInCenter === 'function') {
+
+      const sqlHost = this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-sql-editor-host')
+        : null;
+      const sqlHostStyleAttr = sqlHost && typeof sqlHost.getAttribute === 'function'
+        ? String(sqlHost.getAttribute('style') || '')
+        : '';
+      const isSqlHostHidden = !sqlHost ||
+        (sqlHost.style && sqlHost.style.display === 'none') ||
+        (!(sqlHost.style && sqlHost.style.display) && /display\s*:\s*none/i.test(sqlHostStyleAttr));
+      const sqlTa = !isSqlHostHidden && typeof sqlHost.querySelector === 'function'
+        ? sqlHost.querySelector('.cl-sql-textarea')
+        : null;
+
+      if (!sqlTa && this.editor && typeof this.editor.revealLineInCenter === 'function') {
         try {
           this.editor.revealLineInCenter(line);
           if (typeof this.editor.setPosition === 'function') {
@@ -8089,10 +8113,6 @@ int main() {
           void err;
         }
       } else if (this.container && typeof this.container.querySelector === 'function') {
-        const sqlHost = this.container.querySelector('#cl-sql-editor-host');
-        const sqlTa = (sqlHost && (!sqlHost.style || sqlHost.style.display !== 'none'))
-          ? sqlHost.querySelector('.cl-sql-textarea')
-          : null;
         const targetTa = sqlTa || this.container.querySelector('#cl-fallback-editor');
         if (targetTa && typeof targetTa.value === 'string') {
           const lines = targetTa.value.split('\n');
@@ -8105,6 +8125,38 @@ int main() {
           offset += Math.min(Math.max(0, col - 1), lineLen);
           if (typeof targetTa.setSelectionRange === 'function') {
             try { targetTa.setSelectionRange(offset, offset); } catch (err) { void err; }
+          }
+          let lineHeightPx = 20;
+          if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+            try {
+              const cs = window.getComputedStyle(targetTa);
+              const parsedLh = cs ? parseFloat(cs.lineHeight) : NaN;
+              if (Number.isFinite(parsedLh) && parsedLh > 0) {
+                lineHeightPx = parsedLh;
+              } else {
+                const parsedFs = cs ? parseFloat(cs.fontSize) : NaN;
+                if (Number.isFinite(parsedFs) && parsedFs > 0) {
+                  lineHeightPx = parsedFs * 1.5;
+                }
+              }
+            } catch (err) {
+              void err;
+            }
+          }
+          const viewportH = typeof targetTa.clientHeight === 'number' && targetTa.clientHeight > 0
+            ? targetTa.clientHeight
+            : 0;
+          const rawScrollTop = clampedIdx * lineHeightPx;
+          targetTa.scrollTop = viewportH > lineHeightPx
+            ? Math.max(0, rawScrollTop - Math.floor((viewportH - lineHeightPx) / 2))
+            : rawScrollTop;
+          if (sqlTa && typeof targetTa.dispatchEvent === 'function') {
+            try {
+              const scrollEvt = typeof Event === 'function' ? new Event('scroll') : { type: 'scroll' };
+              targetTa.dispatchEvent(scrollEvt);
+            } catch (err) {
+              void err;
+            }
           }
           if (typeof targetTa.focus === 'function') {
             targetTa.focus();
@@ -8975,7 +9027,8 @@ int main() {
             return { tokenStart, token, matches };
           },
           onOpenFileLink: (relFile, lineNum, colNum) => {
-            const clean = String(relFile || '').replace(/^\/workspace\//, '').replace(/^\/+/, '');
+            const sessionCwd = session.cwd || (eng && eng.cwd) || this.cwd || '/workspace';
+            const clean = this._resolveTerminalFileLink(relFile, sessionCwd);
             if (clean && this.files && Object.prototype.hasOwnProperty.call(this.files, clean)) {
               this.openFile(clean);
               this._revealLineColInActiveEditor(lineNum || 1, colNum || 1);
@@ -8994,6 +9047,47 @@ int main() {
       }
       this._bindXtermEngineToLinux(eng);
       return eng;
+    }
+
+    _resolveTerminalFileLink(relFile, sessionCwd) {
+      const raw = String(relFile || '').trim().replace(/\\/g, '/');
+      if (!raw) return '';
+      const normalizeAgainst = (baseDir, targetPath) => {
+        const combined = targetPath.startsWith('/')
+          ? targetPath
+          : `${String(baseDir || '/workspace').replace(/\/+$/, '')}/${targetPath}`;
+        const parts = combined.split('/');
+        const stack = [];
+        for (const seg of parts) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') {
+            if (stack.length > 0) stack.pop();
+          } else {
+            stack.push(seg);
+          }
+        }
+        return '/' + stack.join('/');
+      };
+      const toWorkspaceRel = (absPath) => {
+        if (absPath.startsWith('/workspace/')) {
+          return absPath.slice('/workspace/'.length);
+        }
+        return '';
+      };
+
+      const baseCwd = String(sessionCwd || this.cwd || '/workspace').trim() || '/workspace';
+      const normalizedCwd = normalizeAgainst('/workspace', baseCwd);
+      const fromCwd = toWorkspaceRel(normalizeAgainst(normalizedCwd, raw));
+      if (fromCwd && this.files && Object.prototype.hasOwnProperty.call(this.files, fromCwd)) {
+        return fromCwd;
+      }
+
+      const fromRoot = toWorkspaceRel(normalizeAgainst('/workspace', raw));
+      if (fromRoot && this.files && Object.prototype.hasOwnProperty.call(this.files, fromRoot)) {
+        return fromRoot;
+      }
+
+      return fromCwd || fromRoot;
     }
 
     _bindXtermEngineToLinux(eng) {
@@ -13400,6 +13494,13 @@ int main() {
               if (bodyEl && this.drawerTab === 'problems') {
                 this._renderProblemsPanel(bodyEl);
               }
+            }
+          } else if (action === 'clear-problems-filters') {
+            this._problemsFilterQuery = '';
+            this._problemsSeverityFilter = 'all';
+            const bodyEl = this.container.querySelector('#cl-drawer-body');
+            if (bodyEl && this.drawerTab === 'problems') {
+              this._renderProblemsPanel(bodyEl);
             }
           } else if (action === 'search-replace-one') {
             this._executeSidebarReplaceOne();

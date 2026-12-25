@@ -5202,6 +5202,12 @@ code-lab {
 .codelab-problem-item:hover {
   background: var(--cl-bg-hover);
 }
+.codelab-problem-item--static {
+  cursor: default;
+}
+.codelab-problem-item--static:hover {
+  background: transparent;
+}
 .codelab-problem-item--error {
   color: var(--cl-diag-error);
 }

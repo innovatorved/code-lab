@@ -762,6 +762,179 @@ async function runTestSuite() {
   });
 
   // ───────────────────────────────────────────────────────────────────────────
+  // Tier 7: XtermTerminalEngine Line-Editing, Error Reporting & Interrupts
+  // ───────────────────────────────────────────────────────────────────────────
+  console.log('\n=== Tier 7: XtermTerminalEngine Prompt Redraw, Errors, Search & Paste Abort ===');
+
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const xtermTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codelab-xterm-stream-'));
+  const xtermBundleOut = path.join(xtermTmp, 'xterm-adapter.cjs');
+  const repoRoot = path.resolve(__dirname, '..');
+  execFileSync(
+    path.join(repoRoot, 'node_modules', '.bin', 'esbuild'),
+    ['src/workbench/xterm-adapter.ts', '--bundle', '--format=cjs', '--platform=node', `--outfile=${xtermBundleOut}`, '--log-level=warning'],
+    { cwd: repoRoot, stdio: 'inherit' }
+  );
+  const { XtermTerminalEngine } = require(xtermBundleOut);
+
+  function createMockXterm(cols = 10, rows = 24) {
+    const writes = [];
+    return {
+      cols,
+      rows,
+      writes,
+      options: { convertEol: true },
+      write(chunk) { writes.push(String(chunk)); },
+      reset() { writes.push('<RESET>'); },
+      clear() { writes.push('<CLEAR>'); },
+      focus() {},
+      dispose() {}
+    };
+  }
+
+  try {
+    await test('[T7.1] Wrapped prompt redraw tracks multi-row offsets, exact column boundary, and cols <= 0 guard', () => {
+      const eng = new XtermTerminalEngine(null, { cwd: '/workspace' });
+      eng.promptOverride = '$ ';
+      const mockXterm = createMockXterm(10, 24);
+      eng.xterm = mockXterm;
+
+      // Exact column boundary: prompt (2) + buffer (8) = 10 === cols
+      eng.buffer = '12345678';
+      eng.cursor = 8;
+      eng.updateActiveLine();
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // Wrap onto second row: prompt (2) + buffer (9) = 11 > cols
+      eng.buffer = '123456789';
+      eng.cursor = 9;
+      eng.updateActiveLine();
+      assert.equal(eng._promptRowCount, 2);
+      assert.equal(eng._promptCursorRow, 1);
+      assert.equal(mockXterm.writes[mockXterm.writes.length - 1].includes('\x1b[J'), true);
+
+      // Move cursor back onto row 0 (cursor=7 -> offset=9 -> row 0, col 9 -> CHA 10G)
+      eng.cursor = 7;
+      eng.updateActiveLine();
+      const midWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(midWrite.startsWith('\x1b[1A\r\x1b[J'), true, `Expected move-up and erase down, got: ${JSON.stringify(midWrite)}`);
+      assert.equal(midWrite.endsWith('\r\x1b[1A\x1b[10G'), true, `Expected row 0 col 10 cursor restore, got: ${JSON.stringify(midWrite)}`);
+      assert.equal(eng._promptCursorRow, 0);
+      assert.equal(eng._promptRowCount, 2);
+
+      // Shrink back to 1 row: should still clear down with \x1b[J to erase old row 1
+      eng.buffer = '12345678';
+      eng.cursor = 8;
+      eng.updateActiveLine();
+      const shrinkWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(shrinkWrite.startsWith('\r\x1b[J'), true, `Expected erase down when shrinking from 2 rows, got: ${JSON.stringify(shrinkWrite)}`);
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // Guard against cols <= 0 during hidden-container renders
+      mockXterm.cols = 0;
+      eng.buffer = 'abcdefghijklmno';
+      eng.cursor = 10;
+      eng.updateActiveLine();
+      const zeroColsWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(zeroColsWrite.includes('NaN'), false);
+      assert.equal(zeroColsWrite.includes('Infinity'), false);
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+
+      // clear() resets prompt tracking so redraw after xterm.reset() does not emit stale move-up
+      mockXterm.cols = 10;
+      eng.buffer = '';
+      eng.cursor = 0;
+      const writesBeforeClear = mockXterm.writes.length;
+      eng.clear();
+      const postClearWrites = mockXterm.writes.slice(writesBeforeClear);
+      assert.equal(postClearWrites[0], '<RESET>');
+      assert.equal(postClearWrites[1].includes('\x1b[1A'), false, 'Redraw after clear() must not move cursor up');
+      assert.equal(eng._promptRowCount, 1);
+      assert.equal(eng._promptCursorRow, 0);
+    });
+
+    await test('[T7.2] submitLine writes rejected async onCommand errors to terminal stderr before clearing isBusy', async () => {
+      const eng = new XtermTerminalEngine(null, {
+        onCommand: async () => {
+          throw new Error('simulated command failure');
+        }
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+      eng.buffer = 'explode';
+      eng.cursor = 7;
+
+      eng.submitLine();
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.equal(eng.isBusy, false, 'isBusy should reset after rejected promise');
+      assert.equal(
+        mockXterm.writes.some((w) => w.includes('\x1b[31m') && w.includes('simulated command failure')),
+        true,
+        'Expected red ANSI stderr error output in xterm writes'
+      );
+      assert.equal(
+        eng.logs.some((l) => l.type === 'stderr' && l.text.includes('simulated command failure')),
+        true,
+        'Expected stderr mirror log entry for rejected command'
+      );
+    });
+
+    await test('[T7.3] Ctrl+R reverse search displays (failed reverse-i-search) on unmatched non-empty query', () => {
+      const eng = new XtermTerminalEngine(null, {
+        history: ['echo hello', 'ls -la']
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+
+      // Enter reverse search
+      eng._handleXtermData('\x12');
+      eng._handleXtermData('z');
+      eng._handleXtermData('z');
+      const failedWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(failedWrite.includes('(failed reverse-i-search)'), true, `Expected failed indicator, got: ${JSON.stringify(failedWrite)}`);
+
+      // Backspace to empty and search for matching command
+      eng._handleXtermData('\x7f');
+      eng._handleXtermData('\x7f');
+      eng._handleXtermData('e');
+      eng._handleXtermData('c');
+      const matchedWrite = mockXterm.writes[mockXterm.writes.length - 1];
+      assert.equal(matchedWrite.includes('(failed reverse-i-search)'), false, 'Matched search should not show failed indicator');
+      assert.equal(matchedWrite.includes('(reverse-i-search)'), true);
+      assert.equal(eng.buffer, 'echo hello');
+    });
+
+    await test('[T7.4] Ctrl+C interrupt cancels remaining lines in multi-line pasteText', async () => {
+      const executed = [];
+      const eng = new XtermTerminalEngine(null, {
+        onCommand: async (line) => {
+          executed.push(line);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      });
+      const mockXterm = createMockXterm(80, 24);
+      eng.xterm = mockXterm;
+
+      const pastePromise = eng.pasteText('first\nsecond\nthird\ntrailing');
+      await new Promise((r) => setTimeout(r, 10));
+      eng._handleXtermData('\x03');
+      await pastePromise;
+
+      assert.deepEqual(executed, ['first'], 'Only the first command should have executed before Ctrl+C');
+      assert.equal(eng.buffer, '', 'Trailing pasted text should not be inserted after Ctrl+C abort');
+    });
+  } finally {
+    fs.rmSync(xtermTmp, { recursive: true, force: true });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
   // Summary
   // ───────────────────────────────────────────────────────────────────────────
   console.log('\n════════════════════════════════════════════════════════════════════════════');

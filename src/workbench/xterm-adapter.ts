@@ -253,6 +253,10 @@ export class XtermTerminalEngine {
   private _fitRaf = 0;
   private _disposed = false;
   private _promptVisibleInXterm = false;
+  private _promptRowCount = 1;
+  private _promptCursorRow = 0;
+  private _searchFailed = false;
+  private _pasteGeneration = 0;
   private _pendingMirrorLine = '';
   private _activeMirrorEl: HTMLElement | null = null;
   private _domListeners: Array<{ target: EventTarget; type: string; fn: EventListener }> = [];
@@ -309,10 +313,12 @@ export class XtermTerminalEngine {
     const next = mode === 'raw' ? 'raw' : 'line';
     if (next === this.mode) return;
     if (next === 'raw') {
+      this._pasteGeneration++;
       this._eraseXtermPromptIfVisible();
       this.buffer = '';
       this.cursor = 0;
       this.searchMode = false;
+      this._searchFailed = false;
       this.isBusy = false;
       this._drainReadLineQueue(null);
     }
@@ -355,7 +361,9 @@ export class XtermTerminalEngine {
 
   private _getColoredPrompt(): string {
     if (this.searchMode) {
-      return `\x1b[36m(reverse-i-search)\x1b[0m\`${this.searchQuery}': `;
+      const failed = this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1);
+      const label = failed ? '(failed reverse-i-search)' : '(reverse-i-search)';
+      return `\x1b[36m${label}\x1b[0m\`${this.searchQuery}': `;
     }
     if (this.promptOverride !== null) {
       return this.promptOverride;
@@ -441,7 +449,7 @@ export class XtermTerminalEngine {
       if (this.xterm) {
         if (this.logs.length === 0) {
           this.xterm.reset();
-          this._promptVisibleInXterm = false;
+          this._resetPromptTracking();
           this.updateActiveLine();
         } else if (this.logs.length > prevCount) {
           this._eraseXtermPromptIfVisible();
@@ -489,24 +497,65 @@ export class XtermTerminalEngine {
     return raw.replace(/\r?\n/g, '\r\n');
   }
 
+  private _resetPromptTracking(): void {
+    this._promptVisibleInXterm = false;
+    this._promptRowCount = 1;
+    this._promptCursorRow = 0;
+  }
+
   private _eraseXtermPromptIfVisible(): void {
     if (this.xterm && this._promptVisibleInXterm) {
-      this.xterm.write('\r\x1b[2K');
-      this._promptVisibleInXterm = false;
+      const moveUp = this._promptCursorRow > 0 ? `\x1b[${this._promptCursorRow}A` : '';
+      const clearCode = this._promptRowCount > 1 ? '\x1b[J' : '\x1b[2K';
+      this.xterm.write(`${moveUp}\r${clearCode}`);
+      this._resetPromptTracking();
     }
   }
 
   private _redrawXtermPromptLine(): void {
     if (!this.xterm || this.mode === 'raw') return;
     if (this.isCommandRunning()) {
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
       return;
     }
     const coloredPrompt = this._getColoredPrompt();
-    const afterLen = Math.max(0, this.buffer.length - this.cursor);
-    const moveBack = afterLen > 0 ? `\x1b[${afterLen}D` : '';
-    this.xterm.write(`\r\x1b[2K${coloredPrompt}${this.buffer}${moveBack}`);
+    const cols = typeof this.xterm.cols === 'number' && Number.isFinite(this.xterm.cols) ? this.xterm.cols : 0;
+
+    if (cols <= 0) {
+      const afterLen = Math.max(0, this.buffer.length - this.cursor);
+      const moveBack = afterLen > 0 ? `\x1b[${afterLen}D` : '';
+      this.xterm.write(`\r\x1b[2K${coloredPrompt}${this.buffer}${moveBack}`);
+      this._promptVisibleInXterm = true;
+      this._promptRowCount = 1;
+      this._promptCursorRow = 0;
+      return;
+    }
+
+    const visiblePromptLen = coloredPrompt.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').length;
+    const clampedCursor = Math.max(0, Math.min(this.cursor, this.buffer.length));
+    const totalLen = visiblePromptLen + this.buffer.length;
+    const cursorOffset = visiblePromptLen + clampedCursor;
+    const endRow = totalLen > 0 ? Math.floor((totalLen - 1) / cols) : 0;
+    const clearCode = this._promptRowCount > 1 || endRow > 0 ? '\x1b[J' : '\x1b[2K';
+    const erasePrefix = this._promptVisibleInXterm
+      ? `${this._promptCursorRow > 0 ? `\x1b[${this._promptCursorRow}A` : ''}\r${clearCode}`
+      : `\r${clearCode}`;
+
+    let moveSeq = '';
+    let targetRow = endRow;
+    if (cursorOffset < totalLen) {
+      targetRow = Math.floor(cursorOffset / cols);
+      const targetCol = cursorOffset % cols;
+      const rowsUp = endRow - targetRow;
+      moveSeq = '\r';
+      if (rowsUp > 0) moveSeq += `\x1b[${rowsUp}A`;
+      if (targetCol > 0) moveSeq += `\x1b[${targetCol + 1}G`;
+    }
+
+    this.xterm.write(`${erasePrefix}${coloredPrompt}${this.buffer}${moveSeq}`);
     this._promptVisibleInXterm = true;
+    this._promptRowCount = endRow + 1;
+    this._promptCursorRow = targetRow;
   }
 
   private _pushMirrorLog(type: string, text: string): { type: string; text: string } {
@@ -603,6 +652,7 @@ export class XtermTerminalEngine {
         .slice(lastClear + skipLen)
         .replace(/^(?:\x1b\[[23]J|\x1b\[(?:\d+;\d+)?H)+/, '');
       this.xterm.reset();
+      this._resetPromptTracking();
       this._clearMirrorDomOnly();
       if (afterClear) {
         const colored = type === 'stderr' && !afterClear.includes('\x1b[')
@@ -642,7 +692,7 @@ export class XtermTerminalEngine {
 
   public clear(): void {
     this._clearMirrorDomOnly();
-    this._promptVisibleInXterm = false;
+    this._resetPromptTracking();
     if (this.mode === 'raw') {
       this._rawReplay = '';
       if (this.xterm) this.xterm.clear();
@@ -996,16 +1046,18 @@ export class XtermTerminalEngine {
 
   private _handleInterrupt(): void {
     const wasBusy = this.isBusy || this._readLineQueue.length > 0;
+    this._pasteGeneration++;
     this.isBusy = false;
     if (this.xterm) {
       this.xterm.write('^C\r\n');
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
     }
     this._pushMirrorLog('system', wasBusy ? '^C' : `${this.getPrompt()}${this.buffer}^C`);
     this.buffer = '';
     this.cursor = 0;
     this.historyIdx = -1;
     this.searchMode = false;
+    this._searchFailed = false;
     this.searchQuery = '';
     this.searchMatchIdx = -1;
     this._drainReadLineQueue(null);
@@ -1053,13 +1105,15 @@ export class XtermTerminalEngine {
     if (data === '\x12') {
       if (!this.searchMode) {
         this.searchMode = true;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
       } else if (this.searchQuery) {
         const nextStart = this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
         const mIdx = this._findReverseSearchMatch(this.searchQuery, nextStart);
+        this.searchMatchIdx = mIdx;
+        this._searchFailed = mIdx === -1;
         if (mIdx !== -1) {
-          this.searchMatchIdx = mIdx;
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
         }
@@ -1071,6 +1125,7 @@ export class XtermTerminalEngine {
     if (this.searchMode) {
       if (data === '\x1b' || data === '\x07') {
         this.searchMode = false;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
         this.updateActiveLine();
@@ -1080,6 +1135,7 @@ export class XtermTerminalEngine {
         this.searchQuery = this.searchQuery.slice(0, -1);
         const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
         this.searchMatchIdx = mIdx;
+        this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
@@ -1089,6 +1145,7 @@ export class XtermTerminalEngine {
       }
       if (data === '\r' || data === '\n') {
         this.searchMode = false;
+        this._searchFailed = false;
         this.searchQuery = '';
         this.searchMatchIdx = -1;
         this.submitLine();
@@ -1098,6 +1155,7 @@ export class XtermTerminalEngine {
         this.searchQuery += data;
         const mIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
         this.searchMatchIdx = mIdx;
+        this._searchFailed = this.searchQuery.length > 0 && mIdx === -1;
         if (mIdx !== -1) {
           this.buffer = this.history[mIdx];
           this.cursor = this.buffer.length;
@@ -1106,6 +1164,7 @@ export class XtermTerminalEngine {
         return;
       }
       this.searchMode = false;
+      this._searchFailed = false;
       this.searchQuery = '';
       this.searchMatchIdx = -1;
     }
@@ -1122,7 +1181,7 @@ export class XtermTerminalEngine {
         if (this._readLineQueue.length > 0) {
           if (this.xterm) {
             this.xterm.write('\r\n');
-            this._promptVisibleInXterm = false;
+            this._resetPromptTracking();
           }
           this._drainReadLineQueue(null);
           this.updateActiveLine();
@@ -1132,7 +1191,7 @@ export class XtermTerminalEngine {
           this.replMode = false;
           if (this.xterm) {
             this.xterm.write('\r\n');
-            this._promptVisibleInXterm = false;
+            this._resetPromptTracking();
           }
           this.updateActiveLine();
           return;
@@ -1436,7 +1495,7 @@ export class XtermTerminalEngine {
     const candidatesLine = matches.join('  ');
     if (this.xterm) {
       this.xterm.write(`\r\n${candidatesLine}\r\n`);
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
     }
     this._pushMirrorLog('system', `${this.getPrompt()}${this.buffer}`);
     this._pushMirrorLog('stdout', candidatesLine);
@@ -1456,8 +1515,10 @@ export class XtermTerminalEngine {
       this.updateActiveLine();
       return;
     }
+    const pasteGen = ++this._pasteGeneration;
     const parts = normalized.split('\n');
     for (let i = 0; i < parts.length; i++) {
+      if (this._disposed || this._pasteGeneration !== pasteGen) return;
       const seg = parts[i];
       if (i < parts.length - 1) {
         this.buffer = this.buffer.slice(0, this.cursor) + seg + this.buffer.slice(this.cursor);
@@ -1465,8 +1526,10 @@ export class XtermTerminalEngine {
         this.updateActiveLine();
         this.submitLine();
         while (this.isCommandRunning()) {
+          if (this._disposed || this._pasteGeneration !== pasteGen) return;
           await new Promise((r) => setTimeout(r, 10));
         }
+        if (this._disposed || this._pasteGeneration !== pasteGen) return;
       } else if (seg.length > 0) {
         this.buffer = seg;
         this.cursor = seg.length;
@@ -1481,15 +1544,17 @@ export class XtermTerminalEngine {
       const line = this.buffer;
       const promptSnap = this.getPrompt();
       if (this.xterm) {
+        this.cursor = this.buffer.length;
         this._redrawXtermPromptLine();
         this.xterm.write('\r\n');
-        this._promptVisibleInXterm = false;
+        this._resetPromptTracking();
       }
       this._pushMirrorLog('system', `${promptSnap}${line}`);
       this.buffer = '';
       this.cursor = 0;
       this.historyIdx = -1;
       this.searchMode = false;
+      this._searchFailed = false;
       this.searchQuery = '';
       this.searchMatchIdx = -1;
 
@@ -1509,15 +1574,17 @@ export class XtermTerminalEngine {
     const line = this.buffer;
     const promptSnap = this.getPrompt();
     if (this.xterm) {
+      this.cursor = this.buffer.length;
       this._redrawXtermPromptLine();
       this.xterm.write('\r\n');
-      this._promptVisibleInXterm = false;
+      this._resetPromptTracking();
     }
 
     this.buffer = '';
     this.cursor = 0;
     this.historyIdx = -1;
     this.searchMode = false;
+    this._searchFailed = false;
     this.searchQuery = '';
     this.searchMatchIdx = -1;
     this._pendingMirrorLine = '';
@@ -1560,6 +1627,15 @@ export class XtermTerminalEngine {
         .catch((err) => {
           if (typeof console !== 'undefined' && console.debug) {
             console.debug('[xterm] command execution rejected:', err);
+          }
+          if (!this._disposed) {
+            const message = err instanceof Error ? err.message : String(err || 'Command failed');
+            if (this._pendingMirrorLine.length > 0) {
+              if (this.xterm) this.xterm.write('\r\n');
+              this._pendingMirrorLine = '';
+              this._activeMirrorEl = null;
+            }
+            this.writeln(message, 'stderr');
           }
         })
         .finally(() => {
@@ -1620,8 +1696,9 @@ export class XtermTerminalEngine {
 
     lineEl.removeAttribute('data-busy');
     lineEl.style.display = '';
+    const failedSearch = this.searchMode && (this._searchFailed || (this.searchQuery.length > 0 && this.searchMatchIdx === -1));
     const prompt = this.searchMode
-      ? `(reverse-i-search)\`${this.searchQuery}\`: `
+      ? `${failedSearch ? '(failed reverse-i-search)' : '(reverse-i-search)'}\`${this.searchQuery}\`: `
       : this.getPrompt();
     const before = this.buffer.slice(0, this.cursor);
     const cursorChar = this.cursor < this.buffer.length ? this.buffer[this.cursor] : ' ';
@@ -1640,6 +1717,7 @@ export class XtermTerminalEngine {
 
   public destroy(): void {
     this._disposed = true;
+    this._pasteGeneration++;
     this._drainReadLineQueue(null);
     this._cleanupDomListeners();
     if (this._fitRaf && typeof cancelAnimationFrame === 'function') {
@@ -1663,6 +1741,6 @@ export class XtermTerminalEngine {
       this.xterm = null;
     }
     this.fitAddon = null;
-    this._promptVisibleInXterm = false;
+    this._resetPromptTracking();
   }
 }
