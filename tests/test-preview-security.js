@@ -320,6 +320,119 @@ async function runSuite() {
     }
   });
 
+  console.log('\n--- Network panel method class allowlist & attribute escaping ---');
+
+  await test('P15 codelab:preview-fetch with crafted method cannot inject attributes into Network panel badges', async () => {
+    const wb = withServer(makeWorkbench());
+    const listeners = [];
+    const prevAdd = globalThis.window.addEventListener;
+    globalThis.window.addEventListener = (type, handler) => { if (type === 'message') listeners.push(handler); };
+    try {
+      await wb._openWebPreview(3000);
+      wb.lastHttpTrace = [];
+      const iframe = wb.container.querySelector('#cl-preview-iframe');
+      const fakeIframeWindow = { marker: 'preview-frame', postMessage() {} };
+      iframe.contentWindow = fakeIframeWindow;
+      const listener = listeners[0];
+      assert.ok(listener, 'preview message listener must be installed');
+
+      const markerMethod = 'GET" data-injected-marker="codelab-test';
+      listener({
+        type: 'message',
+        source: fakeIframeWindow,
+        data: {
+          type: 'codelab:preview-fetch',
+          reqId: 'verify-req-1',
+          port: 3000,
+          path: '/api/verify',
+          method: markerMethod
+        }
+      });
+
+      // Wait for async _dispatchPreviewRequest to record the trace in lastHttpTrace.
+      for (let i = 0; i < 20 && wb.lastHttpTrace.length === 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.equal(wb.lastHttpTrace.length, 1, 'expected one recorded HTTP trace');
+
+      // Select the recorded trace so both the table row and the detail header render badges.
+      wb.networkFilter.selectedTraceId = wb.lastHttpTrace[0].id;
+      const panelEl = doc.createElement('div');
+      wb._renderNetworkPanel(panelEl);
+
+      const badgesAfterRender = panelEl.querySelectorAll('.codelab-method-badge');
+      assert.equal(badgesAfterRender.length, 2, 'expected row and detail header method badges');
+      const injectedAfterRender = badgesAfterRender.filter((el) => el.getAttribute('data-injected-marker') !== null);
+      assert.equal(injectedAfterRender.length, 0, 'no badge may receive an injected attribute after _renderNetworkPanel');
+      for (const badge of badgesAfterRender) {
+        assert.ok(badge.classList.contains('codelab-method-other'), `expected codelab-method-other, got ${badge.className}`);
+        assert.ok(!badge.classList.contains('codelab-method-get'), `must not keep codelab-method-get for crafted method`);
+      }
+
+      wb._updateNetworkRowsInPlace(panelEl);
+      const badgesAfterInPlace = panelEl.querySelectorAll('.codelab-method-badge');
+      assert.equal(badgesAfterInPlace.length, 2, 'expected row and detail header method badges after in-place update');
+      const injectedAfterInPlace = badgesAfterInPlace.filter((el) => el.getAttribute('data-injected-marker') !== null);
+      assert.equal(injectedAfterInPlace.length, 0, 'no badge may receive an injected attribute after _updateNetworkRowsInPlace');
+      for (const badge of badgesAfterInPlace) {
+        assert.ok(badge.classList.contains('codelab-method-other'), `expected codelab-method-other after in-place update, got ${badge.className}`);
+      }
+    } finally {
+      globalThis.window.addEventListener = prevAdd;
+      wb.destroy();
+    }
+  });
+
+  await test('P16 Network panel allowlists standard method classes, falls back for custom/empty methods, and escapes detail fields', () => {
+    const wb = makeWorkbench();
+    wb.lastHttpTrace = [
+      { id: 't-get', method: 'GET', url: '/get', port: 3000, status: 200, statusText: 'OK', durationMs: 1.2, size: 10 },
+      { id: 't-post', method: 'POST', url: '/post', port: 3000, status: 201, statusText: 'Created', durationMs: 2.3, size: 20 },
+      { id: 't-put', method: 'PUT', url: '/put', port: 3000, status: 200, statusText: 'OK', durationMs: 1.5, size: 12 },
+      { id: 't-patch', method: 'PATCH', url: '/patch', port: 3000, status: 200, statusText: 'OK', durationMs: 1.1, size: 8 },
+      { id: 't-delete', method: 'DELETE', url: '/del', port: 3000, status: 204, statusText: 'No Content', durationMs: 0.9, size: 0 },
+      { id: 't-custom', method: 'PROPFIND', url: '/dav', port: 3000, status: 207, statusText: 'Multi-Status', durationMs: 3.0, size: 50 },
+      { id: 't-empty', method: '', url: '/empty', port: 3000, status: 200, statusText: 'OK', durationMs: 0.5, size: 0 },
+      {
+        id: 't-nonstring',
+        method: 42,
+        url: '/detail',
+        port: '3000<img src=x onerror=1>',
+        fromPort: '4000<svg onload=1>',
+        status: '200<b class="injected-status">x</b>',
+        statusText: 'OK',
+        durationMs: 1.0,
+        size: '12<span class="injected-size">x</span>'
+      }
+    ];
+    wb.networkFilter.selectedTraceId = 't-nonstring';
+
+    const panelEl = doc.createElement('div');
+    wb._renderNetworkPanel(panelEl);
+
+    const rowBadges = panelEl.querySelectorAll('#cl-net-tbody .codelab-method-badge');
+    assert.equal(rowBadges.length, 8);
+    assert.ok(rowBadges[0].classList.contains('codelab-method-get'));
+    assert.ok(rowBadges[1].classList.contains('codelab-method-post'));
+    assert.ok(rowBadges[2].classList.contains('codelab-method-put'));
+    assert.ok(rowBadges[3].classList.contains('codelab-method-patch'));
+    assert.ok(rowBadges[4].classList.contains('codelab-method-delete'));
+    assert.ok(rowBadges[5].classList.contains('codelab-method-other'));
+    assert.equal(rowBadges[5].textContent, 'PROPFIND');
+    assert.ok(rowBadges[6].classList.contains('codelab-method-get'));
+    assert.equal(rowBadges[6].textContent, 'GET');
+    assert.ok(rowBadges[7].classList.contains('codelab-method-get'));
+    assert.equal(rowBadges[7].textContent, 'GET');
+
+    // Numeric-expected detail fields must be HTML-escaped (no injected elements).
+    assert.equal(panelEl.querySelectorAll('img').length, 0, 'port must not inject <img>');
+    assert.equal(panelEl.querySelectorAll('svg').length, 0, 'fromPort must not inject <svg>');
+    assert.equal(panelEl.querySelectorAll('.injected-status').length, 0, 'status must not inject HTML');
+    assert.equal(panelEl.querySelectorAll('.injected-size').length, 0, 'size must not inject HTML');
+
+    wb.destroy();
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`P0-3 Preview Security Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
