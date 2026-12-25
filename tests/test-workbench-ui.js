@@ -2051,6 +2051,184 @@ async function runTier4() {
     assert.ok(workbench.folders.has('src'), 'Cloned folder hierarchy should be registered in workbench.folders');
     assert.ok(cloneEventDetail && cloneEventDetail.repo === 'starter-kit', 'repo-clone event should be emitted');
   });
+
+  await registerTest('tier4', 'T4.15', 'Blank Workspace: Auto-opens Welcome tab with starter templates without affecting file workspaces', () => {
+    const sixTemplates = [
+      { id: 'react', title: 'React 19 + TypeScript', description: 'Interactive counter & state app', badge: 'JSX / TS' },
+      { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & Guided Lab', badge: 'SQL' },
+      { id: 'python', title: 'Python 3 Data & Algorithms', description: 'Pyodide WASM + browser stdin/stdout', badge: 'PY' },
+      { id: 'cpp', title: 'C++20 Systems Playground', description: 'Clang/WASI compiler & binary execution', badge: 'C++20' },
+      { id: 'sd-cluster', title: 'Distributed Cluster Lab', description: 'Consistent hashing & node failover', badge: 'SYS' },
+      { id: 'sd-shortener', title: 'URL Shortener Architecture', description: 'Base62 encoding & rate-limiting', badge: 'SYS' }
+    ];
+    let selectedTemplateId = null;
+    const { container, workbench } = createTestLab({
+      labId: 'blank-welcome-auto-open',
+      blank: true,
+      files: {},
+      steps: [],
+      mode: 'sandbox',
+      entry: null,
+      welcomeTemplates: sixTemplates,
+      onSelectWelcomeTemplate: (demoId) => { selectedTemplateId = demoId; }
+    });
+
+    assert.equal(workbench.welcomeTabOpen, true, 'welcomeTabOpen must be true on blank mount with welcomeTemplates');
+    assert.equal(workbench.activeTab, '__welcome__', 'activeTab must be __welcome__ on blank mount');
+    const welcomeHost = container.querySelector('#cl-welcome-host');
+    assert.ok(welcomeHost, '#cl-welcome-host must exist');
+    assert.equal(welcomeHost.hidden, false, 'Welcome host must be visible');
+    const cards = welcomeHost.querySelectorAll('[data-cl-action="welcome-load-template"]');
+    assert.equal(cards.length, 6, 'All six starter template cards must render in Welcome tab');
+
+    // Clicking a template card invokes onSelectWelcomeTemplate
+    cards[1].click();
+    assert.equal(selectedTemplateId, 'sql', 'Clicking template card must invoke onSelectWelcomeTemplate with demo id');
+
+    // Workspaces with existing files must NOT force the Welcome tab
+    const { workbench: populatedWb } = createTestLab({
+      labId: 'populated-no-welcome',
+      welcomeTemplates: sixTemplates
+    });
+    assert.equal(populatedWb.welcomeTabOpen, false, 'Workspaces with files must not auto-open Welcome tab');
+    assert.notEqual(populatedWb.activeTab, '__welcome__', 'Workspaces with files must open default file tab');
+    assert.ok(populatedWb.activeFile, 'Workspaces with files must have an activeFile');
+  });
+
+  await registerTest('tier4', 'T4.16', 'Blank Workspace: Closing Welcome tab keeps compact template triggers in empty editor fallback', () => {
+    const sixTemplates = [
+      { id: 'react', title: 'React 19 + TypeScript', badge: 'JSX / TS' },
+      { id: 'sql', title: 'SQL Studio (SQLite WASM)', badge: 'SQL' },
+      { id: 'python', title: 'Python 3 Data & Algorithms', badge: 'PY' },
+      { id: 'cpp', title: 'C++20 Systems Playground', badge: 'C++20' },
+      { id: 'sd-cluster', title: 'Distributed Cluster Lab', badge: 'SYS' },
+      { id: 'sd-shortener', title: 'URL Shortener Architecture', badge: 'SYS' }
+    ];
+    let selectedTemplateId = null;
+    const { container, workbench } = createTestLab({
+      labId: 'blank-empty-fallback-templates',
+      blank: true,
+      files: {},
+      entry: null,
+      welcomeTemplates: sixTemplates,
+      onSelectWelcomeTemplate: (demoId) => { selectedTemplateId = demoId; }
+    });
+
+    workbench.closeWelcomeTab();
+    assert.equal(workbench.welcomeTabOpen, false, 'closeWelcomeTab must close the Welcome tab');
+    const emptyEl = container.querySelector('#cl-empty-editor');
+    assert.ok(emptyEl, '#cl-empty-editor must exist');
+    assert.notEqual(emptyEl.style.display, 'none', 'Empty editor fallback must be visible after closing Welcome tab');
+    const fallbackBtns = emptyEl.querySelectorAll('[data-cl-action="welcome-load-template"]');
+    assert.equal(fallbackBtns.length, 6, 'Empty editor fallback must render compact template buttons for all 6 templates');
+
+    fallbackBtns[2].click();
+    assert.equal(selectedTemplateId, 'python', 'Clicking fallback template button must invoke onSelectWelcomeTemplate');
+  });
+
+  await registerTest('tier4', 'T4.17', 'Terminal Welcome Banner: Adapts hints to workspace files', () => {
+    const { workbench: blankWb } = createTestLab({
+      labId: 'blank-terminal-hints',
+      blank: true,
+      files: {},
+      entry: null
+    });
+    const blankBannerText = blankWb.terminalLogs.map((l) => l.text).join('\n');
+    assert.ok(!blankBannerText.includes('node demo.js'), 'Blank workspace terminal banner must omit node demo.js');
+    assert.ok(!blankBannerText.includes('node test.js'), 'Blank workspace terminal banner must omit node test.js');
+    assert.ok(blankBannerText.includes('touch app.js'), 'Blank workspace terminal banner must include touch app.js hint');
+
+    const { workbench: populatedWb } = createTestLab({
+      labId: 'populated-terminal-hints'
+    });
+    const populatedBannerText = populatedWb.terminalLogs.map((l) => l.text).join('\n');
+    assert.ok(populatedBannerText.includes('node demo.js'), 'Workspace with demo.js must include node demo.js hint');
+    assert.ok(populatedBannerText.includes('node test.js'), 'Workspace with test.js must include node test.js hint');
+  });
+
+  await registerTest('tier4', 'T4.18', 'Command Palette: Context filtering (when predicates) and zero duplicate shortcuts', () => {
+    // 1. Blank workspace (sandbox, JS, activeFile === null)
+    const { workbench: blankWb } = createTestLab({
+      labId: 'blank-palette-filter',
+      blank: true,
+      files: {},
+      steps: [],
+      mode: 'sandbox',
+      entry: null
+    });
+    if (blankWb.commands && typeof blankWb.commands.registerCommand === 'function') {
+      blankWb.commands.registerCommand({
+        id: 'ext.customHello',
+        title: 'Custom Extension Command',
+        category: 'Extension',
+        handler: () => {}
+      });
+    }
+    const blankCmds = blankWb._getPaletteCommands();
+    const blankIds = new Set(blankCmds.map((c) => c.id));
+    for (const hiddenId of [
+      'sql-run', 'sql-explain', 'verify-step',
+      'compare-solution', 'compare-starter', 'apply-solution',
+      'run-active', 'format-document', 'rename-active', 'delete-active'
+    ]) {
+      assert.equal(blankIds.has(hiddenId), false, `Blank workspace palette must hide "${hiddenId}"`);
+    }
+    assert.ok(blankIds.has('run-code'), 'Blank workspace palette must keep run-code');
+    assert.ok(blankIds.has('run-tests'), 'Blank workspace palette must keep run-tests');
+    assert.ok(blankIds.has('run-demo'), 'Blank workspace palette must keep run-demo');
+    if (blankWb.commands) {
+      assert.ok(blankIds.has('ext.customHello'), 'Third-party command without when predicate must remain available');
+    }
+    const runCodeCmd = blankCmds.find((c) => c.id === 'run-code');
+    const runTestsCmd = blankCmds.find((c) => c.id === 'run-tests');
+    const runDemoCmd = blankCmds.find((c) => c.id === 'run-demo');
+    assert.equal(runCodeCmd.shortcut, '⌘↵');
+    assert.equal(runTestsCmd.shortcut, '⌥⌘T');
+    assert.ok(!runDemoCmd.shortcut, 'run-demo must not have a conflicting shortcut');
+
+    // Verify zero duplicate shortcuts in blank workspace
+    const checkUniqueShortcuts = (cmds, label) => {
+      const seen = new Map();
+      for (const c of cmds) {
+        if (!c.shortcut) continue;
+        assert.equal(seen.has(c.shortcut), false, `${label}: duplicate shortcut "${c.shortcut}" on "${c.id}" and "${seen.get(c.shortcut)}"`);
+        seen.set(c.shortcut, c.id);
+      }
+    };
+    checkUniqueShortcuts(blankCmds, 'Blank workspace');
+
+    // 2. Guided workspace with activeFile
+    const { workbench: guidedWb } = createTestLab({
+      labId: 'guided-palette-filter',
+      mode: 'guided'
+    });
+    const guidedCmds = guidedWb._getPaletteCommands();
+    const guidedIds = new Set(guidedCmds.map((c) => c.id));
+    assert.ok(guidedIds.has('verify-step'), 'Guided mode must include verify-step');
+    assert.ok(guidedIds.has('compare-solution'), 'Guided mode with activeFile must include compare-solution');
+    assert.ok(guidedIds.has('compare-starter'), 'Guided mode with activeFile must include compare-starter');
+    assert.ok(guidedIds.has('apply-solution'), 'Guided mode with activeFile must include apply-solution');
+    assert.ok(guidedIds.has('run-active'), 'Guided mode with activeFile must include run-active');
+    assert.equal(guidedIds.has('sql-run'), false, 'Non-SQL guided mode must hide sql-run');
+    assert.equal(guidedIds.has('sql-explain'), false, 'Non-SQL guided mode must hide sql-explain');
+    assert.equal(guidedCmds.find((c) => c.id === 'run-active').shortcut, '⇧⌘↵');
+    assert.ok(!guidedCmds.find((c) => c.id === 'verify-step').shortcut, 'verify-step must not have a conflicting shortcut');
+    checkUniqueShortcuts(guidedCmds, 'Guided workspace');
+
+    // 3. SQL mode
+    const { workbench: sqlWb } = createTestLab({
+      labId: 'sql-palette-filter',
+      language: 'sql',
+      files: { 'query.sql': 'SELECT 1;' },
+      entry: 'query.sql'
+    });
+    const sqlCmds = sqlWb._getPaletteCommands();
+    const sqlIds = new Set(sqlCmds.map((c) => c.id));
+    assert.ok(sqlIds.has('sql-run'), 'SQL mode must include sql-run');
+    assert.ok(sqlIds.has('sql-explain'), 'SQL mode must include sql-explain');
+    assert.ok(!sqlCmds.find((c) => c.id === 'sql-run').shortcut, 'sql-run must not have a conflicting shortcut');
+    checkUniqueShortcuts(sqlCmds, 'SQL workspace');
+  });
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────

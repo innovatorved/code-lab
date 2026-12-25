@@ -10,6 +10,7 @@ export interface CommandPaletteItem {
   category?: string;
   detail?: string;
   shortcut?: string;
+  when?: () => boolean;
   action: () => void;
 }
 

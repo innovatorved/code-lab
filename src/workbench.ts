@@ -1448,7 +1448,11 @@ int main() {
         this.activeFile = null;
       }
       this.settingsTabOpen = false;
-      this.activeTab = this.activeFile;
+      const hasWelcomeTemplates = Boolean(
+        options && Array.isArray(options.welcomeTemplates) && options.welcomeTemplates.length > 0
+      );
+      this.welcomeTabOpen = Boolean(this.openTabs.length === 0 && !this.activeFile && hasWelcomeTemplates);
+      this.activeTab = this.welcomeTabOpen ? '__welcome__' : this.activeFile;
 
       // Execution & shell state
       this.cwd = '/workspace';
@@ -1457,7 +1461,7 @@ int main() {
       this.lastTestResults = [];
       this.terminalLogs = [
         { type: 'system', text: `[CodeLab] Virtual Node.js v22 Runtime ready (${this.title}).` },
-        { type: 'system', text: `Type "help", "ls", "pwd", "cat <file>", "node demo.js", "node test.js", or any JS/TS expression.` }
+        { type: 'system', text: this._buildTerminalWelcomeHint() }
       ];
       this.lastFsSnapshot = [];
       this.lastFsFileCount = 0;
@@ -12854,8 +12858,38 @@ int main() {
       this._updateStatusBar();
     }
 
+    _buildTerminalWelcomeHint() {
+      const filesObj = this.files || {};
+      const fileKeys = Object.keys(filesObj);
+      if (fileKeys.length === 0) {
+        return `Type "help", "ls", "pwd", "touch app.js", or any JS/TS expression.`;
+      }
+      const hints = ['"help"', '"ls"', '"pwd"', '"cat <file>"'];
+      if (filesObj['demo.js'] !== undefined) hints.push('"node demo.js"');
+      if (filesObj['test.js'] !== undefined) hints.push('"node test.js"');
+      return `Type ${hints.join(', ')}, or any JS/TS expression.`;
+    }
+
     _renderEmptyEditorContent(emptyEl) {
       if (!emptyEl) return;
+      const templates = (this.options && Array.isArray(this.options.welcomeTemplates))
+        ? this.options.welcomeTemplates
+        : [];
+      const templatesHtml = templates.length > 0
+        ? `
+          <div class="codelab-empty-editor__templates" role="group" aria-label="Start with a template">
+            <div class="codelab-empty-editor__templates-label">Start with a template</div>
+            <div class="codelab-empty-editor__templates-grid">
+              ${templates.map((tpl) => `
+                <button type="button" class="codelab-empty-template" data-cl-action="welcome-load-template" data-demo="${escapeHtml(tpl.id || '')}">
+                  <span class="codelab-empty-template__badge">${escapeHtml(tpl.badge || 'Stack')}</span>
+                  <span class="codelab-empty-template__title">${escapeHtml(tpl.title || tpl.id || 'Template')}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `
+        : '';
       emptyEl.innerHTML = `
         <div class="codelab-empty-editor__inner">
           <div class="codelab-empty-editor__watermark" aria-hidden="true">code-lab</div>
@@ -12873,6 +12907,7 @@ int main() {
               <span>Show All Commands</span><kbd>⌘⇧P</kbd>
             </button>
           </div>
+          ${templatesHtml}
           <p class="codelab-empty-editor__subtitle">No editors open. Create a file, clone a repository, or select a file from the Explorer.</p>
         </div>
       `;
@@ -15080,15 +15115,19 @@ int main() {
 
     // ── VS Code Command Palette & Quick Open ────────────────────────────────
     _getPaletteCommands() {
+      const isSqlMode = () => Boolean(this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile)));
+      const isGuidedMode = () => Boolean(this.hasGuidedLab && this.mode === 'guided');
+      const hasActiveFile = () => Boolean(this.activeFile);
+
       const builtin = [
         { id: 'run-code', label: 'CodeLab: Run Code (Entry or Active File)', shortcut: '⌘↵', action: () => this.runCode() },
-        { id: 'run-active', label: 'CodeLab: Run Active File', shortcut: '⇧⌘↵', action: () => this.runActiveFile() },
-        { id: 'run-demo', label: 'CodeLab: Run Demo Script', shortcut: '⇧⌘↵', action: () => this.runDemo() },
-        { id: 'run-tests', label: 'CodeLab: Run Unit Tests', shortcut: '⌘↵', action: () => this.runTests() },
-        { id: 'verify-step', label: 'CodeLab: Verify Current Guided Step', shortcut: '⌘↵', action: () => this.verifyCurrentStep() },
-        { id: 'sql-run', label: 'SQL: Run Query', shortcut: '⌘↵', action: () => this.runSql('run') },
-        { id: 'sql-explain', label: 'SQL: Explain Query Plan', action: () => this.runSql('explain') },
-        { id: 'format-document', label: 'Editor: Format Document', shortcut: '⇧⌥F', action: () => this.formatActiveDocument() },
+        { id: 'run-active', label: 'CodeLab: Run Active File', shortcut: '⇧⌘↵', when: hasActiveFile, action: () => this.runActiveFile() },
+        { id: 'run-demo', label: 'CodeLab: Run Demo Script', action: () => this.runDemo() },
+        { id: 'run-tests', label: 'CodeLab: Run Unit Tests', shortcut: '⌥⌘T', action: () => this.runTests() },
+        { id: 'verify-step', label: 'CodeLab: Verify Current Guided Step', when: isGuidedMode, action: () => this.verifyCurrentStep() },
+        { id: 'sql-run', label: 'SQL: Run Query', when: isSqlMode, action: () => this.runSql('run') },
+        { id: 'sql-explain', label: 'SQL: Explain Query Plan', when: isSqlMode, action: () => this.runSql('explain') },
+        { id: 'format-document', label: 'Editor: Format Document', shortcut: '⇧⌥F', when: hasActiveFile, action: () => this.formatActiveDocument() },
         { id: 'open-settings', label: 'Preferences: Open Settings (UI)', shortcut: '⌘,', action: () => this.openSettings() },
         { id: 'open-settings-json', label: 'Preferences: Open Workspace Settings (.codelab/settings.json)', action: () => this.openWorkspaceSettingsJson() },
         { id: 'open-keybindings', label: 'Preferences: Open Keyboard Shortcuts', action: () => this.showKeyboardShortcutsReference() },
@@ -15100,13 +15139,13 @@ int main() {
         { id: 'share-snapshot', label: 'CodeLab: Share Snapshot Link', action: () => this.shareSnapshot() },
         { id: 'open-stdin', label: 'View: Open Stdin / Custom Input Panel', action: () => this.switchDrawerTab('stdin') },
         { id: 'view-problems-tab', label: 'View: Focus Problems Drawer Tab', action: () => this.switchDrawerTab('problems') },
-        { id: 'compare-solution', label: 'CodeLab: Compare Active File with Reference Solution (Diff)', action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution') },
-        { id: 'compare-starter', label: 'CodeLab: Compare Active File with Starter Template (Diff)', action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter') },
-        { id: 'apply-solution', label: 'CodeLab: Apply Reference Solution to Active File', action: () => this.applyReferenceSolution() },
+        { id: 'compare-solution', label: 'CodeLab: Compare Active File with Reference Solution (Diff)', when: () => isGuidedMode() && hasActiveFile(), action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution') },
+        { id: 'compare-starter', label: 'CodeLab: Compare Active File with Starter Template (Diff)', when: () => isGuidedMode() && hasActiveFile(), action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter') },
+        { id: 'apply-solution', label: 'CodeLab: Apply Reference Solution to Active File', when: () => isGuidedMode() && hasActiveFile(), action: () => this.applyReferenceSolution() },
         { id: 'new-file', label: 'File: New File...', action: () => this.startInlineCreate('file', '') },
         { id: 'new-folder', label: 'File: New Folder...', action: () => this.startInlineCreate('folder', '') },
-        { id: 'rename-active', label: 'File: Rename Active File...', shortcut: 'F2', action: () => { if (this.activeFile) this.startInlineRename('file', this.activeFile); } },
-        { id: 'delete-active', label: 'File: Delete Active File', action: () => { if (this.activeFile) this._confirmDeletePath('file', this.activeFile); } },
+        { id: 'rename-active', label: 'File: Rename Active File...', shortcut: 'F2', when: hasActiveFile, action: () => { if (this.activeFile) this.startInlineRename('file', this.activeFile); } },
+        { id: 'delete-active', label: 'File: Delete Active File', when: hasActiveFile, action: () => { if (this.activeFile) this._confirmDeletePath('file', this.activeFile); } },
         { id: 'new-blank-workspace', label: 'File: New Blank Workspace...', action: () => this.openBlankWorkspace() },
         { id: 'open-recent-workspace', label: 'File: Open Recent Workspace...', action: () => this.showOpenRecentWorkspaceModal() },
         { id: 'export-workspace', label: 'Workspace: Export Workspace as JSON', action: () => this.exportWorkspace({ download: true }) },
@@ -15159,6 +15198,14 @@ int main() {
           'workbench.action.quickOpen',
           'workbench.action.showCommands',
           'workbench.action.openObservability',
+          'workbench.action.toggleSidebarVisibility',
+          'workbench.action.togglePanel',
+          'workbench.action.terminal.toggleTerminal',
+          'workbench.view.search',
+          'workbench.view.scm',
+          'workbench.actions.view.problems',
+          'workbench.action.marker.next',
+          'workbench.action.marker.prev',
           'codeLab.runCode',
           'codeLab.runTests',
           'codeLab.runSql',
@@ -15187,7 +15234,14 @@ int main() {
         }
       }
 
-      return builtin;
+      return builtin.filter((cmd) => {
+        if (typeof cmd.when !== 'function') return true;
+        try {
+          return Boolean(cmd.when());
+        } catch (_err) {
+          return false;
+        }
+      });
     }
 
     toggleCommandPalette(open, mode = 'commands') {
