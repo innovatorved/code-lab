@@ -2693,6 +2693,7 @@ int main() {
           shellEl.classList.remove('is-switching-theme');
         }
       }
+      this._syncOpenDialogsTheme(resolved);
       if (this.monaco && this.monaco.editor && typeof this.monaco.editor.setTheme === 'function') {
         const monacoTheme = (_wbComponents && typeof _wbComponents.getMonacoThemeName === 'function')
           ? _wbComponents.getMonacoThemeName(resolved, this.monaco)
@@ -6625,11 +6626,11 @@ int main() {
         };
 
         slot.innerHTML = `
-          <div class="codelab-modal-backdrop" data-cl-backdrop="delete-confirm">
-            <div class="codelab-modal codelab-confirm-modal" id="delete-confirm-modal" data-cl-modal="delete-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-delete-modal-title" aria-describedby="cl-delete-modal-desc" style="max-width:440px;">
+          <dialog class="codelab-dialog" closedby="any" id="delete-confirm-modal" data-cl-modal="delete-confirm" data-cl-backdrop="delete-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-delete-modal-title" aria-describedby="cl-delete-modal-desc" style="max-width:440px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
               <div class="codelab-modal__header">
                 <h3 id="cl-delete-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
-                <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close dialog">×</button>
+                ${this._renderModalCloseButton()}
               </div>
               <div class="codelab-modal__body">
                 <p id="cl-delete-modal-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
@@ -6639,22 +6640,10 @@ int main() {
                 </div>
               </div>
             </div>
-          </div>
+          </dialog>
         `;
+        this._openModalDialog(slot);
 
-        const backdrop = slot.querySelector('.codelab-modal-backdrop');
-        let pointerStartedOnBackdrop = false;
-        if (backdrop) {
-          backdrop.addEventListener('pointerdown', (ev) => {
-            pointerStartedOnBackdrop = ev.target === backdrop;
-          });
-          backdrop.addEventListener('click', (ev) => {
-            if (ev.target === backdrop && pointerStartedOnBackdrop) {
-              finish(false);
-            }
-            pointerStartedOnBackdrop = false;
-          });
-        }
         const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete"]');
         const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete"]');
         const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
@@ -14059,17 +14048,18 @@ int main() {
       const initialVal = this.paletteMode === 'commands' ? '> ' : '';
 
       slot.innerHTML = `
-        <div class="codelab-palette-backdrop">
-          <div class="codelab-palette" role="dialog" aria-modal="true" aria-label="Command Palette">
+        <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
+          <div class="codelab-palette" role="document">
             <div class="codelab-palette__header">
               <span class="codelab-palette__icon">${CL_ICONS.search}</span>
               <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${this.paletteMode === 'commands' ? 'Type a command or remove > to search files…' : 'Search files by name (type > for commands)…'}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
-              <span class="codelab-palette__hint">ESC to close</span>
+              ${this._renderModalCloseButton()}
             </div>
             <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
 
       this._renderPaletteList(initialVal);
 
@@ -14435,8 +14425,8 @@ int main() {
       }
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal codelab-diff-modal" role="dialog" aria-modal="true" aria-label="Diff Viewer — ${escapeHtml(file)}">
+        <dialog class="codelab-dialog codelab-dialog--diff" closedby="any" aria-label="Diff Viewer — ${escapeHtml(file)}">
+          <div class="codelab-modal codelab-diff-modal" role="document">
             <div class="codelab-modal__header">
               <div style="display:flex;align-items:center;gap:10px;">
                 <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.diff}<span>Diff — ${escapeHtml(file)} (${isStarter ? 'vs Starter' : 'vs Solution'})</span></span>
@@ -14451,15 +14441,16 @@ int main() {
                   <button type="button" class="codelab-seg__btn ${viewMode === 'split' ? 'active' : ''}" data-cl-action="diff-mode" data-diff-mode="split" data-diff-file="${escapeHtml(file)}" data-diff-target="${escapeHtml(compareTarget)}">Split</button>
                 </div>
                 <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-diff-solution">Apply Reference Solution</button>
-                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+                ${this._renderModalCloseButton()}
               </div>
             </div>
             <div class="codelab-modal__body codelab-diff-body">
               ${diffBodyHtml}
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
     }
 
     _setShellCssVar(shell, prop, val) {
@@ -15228,11 +15219,11 @@ int main() {
         if (slot) {
           this._captureModalReturnFocus();
           slot.innerHTML = `
-            <div class="codelab-modal-backdrop" data-cl-backdrop="reset-confirm">
-              <div class="codelab-modal codelab-confirm-modal" id="reset-confirm-modal" data-cl-modal="reset-confirm" role="alertdialog" aria-modal="true" aria-labelledby="cl-reset-confirm-title" aria-describedby="cl-reset-confirm-desc" style="max-width:440px;">
+            <dialog class="codelab-dialog" closedby="any" role="alertdialog" data-cl-backdrop="reset-confirm" aria-labelledby="cl-reset-confirm-title" aria-describedby="cl-reset-confirm-desc" style="max-width:440px;">
+              <div class="codelab-modal codelab-confirm-modal" id="reset-confirm-modal" data-cl-modal="reset-confirm" role="document">
                 <div class="codelab-modal__header">
                   <span id="cl-reset-confirm-title">Reset Workspace</span>
-                  <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
+                  ${this._renderModalCloseButton()}
                 </div>
                 <div class="codelab-modal__body">
                   <p id="cl-reset-confirm-desc" style="margin:0 0 16px;color:var(--cl-fg);line-height:1.5;">
@@ -15244,8 +15235,9 @@ int main() {
                   </div>
                 </div>
               </div>
-            </div>
+            </dialog>
           `;
+          this._openModalDialog(slot);
           const confirmBtn = slot.querySelector('#cl-confirm-reset-btn');
           if (confirmBtn) {
             confirmBtn.addEventListener('click', (ev) => {
@@ -15328,13 +15320,13 @@ int main() {
       ];
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Packages & Node Runtime">
+        <dialog class="codelab-dialog" closedby="any" aria-label="Packages &amp; Node Runtime" style="max-width:640px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.box}<span>Packages &amp; Virtual Node Runtime</span></span>
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
                 <button type="button" class="codelab-btn" data-cl-action="open-package-json">Edit package.json</button>
-                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+                ${this._renderModalCloseButton()}
               </div>
             </div>
             <div class="codelab-modal__body">
@@ -15373,8 +15365,9 @@ int main() {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
 
       const input = slot.querySelector('#cl-pkg-input');
       if (input) {
@@ -15428,32 +15421,61 @@ int main() {
       const refCode = refFiles[targetFile] || '// Reference solution not found';
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Reference Solution">
+        <dialog class="codelab-dialog" closedby="any" aria-label="Reference Solution" style="max-width:640px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.lightbulb}<span>Reference Solution — ${escapeHtml(targetFile)}</span></span>
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
                 <button type="button" class="codelab-btn" data-cl-action="compare-diff" data-diff-target="solution" data-diff-file="${escapeHtml(targetFile)}">
                   ${CL_ICONS.diff}<span>Compare Diff</span>
                 </button>
                 <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-solution">
                   Apply Solution to Editor
                 </button>
-                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+                ${this._renderModalCloseButton()}
               </div>
             </div>
             <div class="codelab-modal__body">
               <pre style="margin:0;white-space:pre-wrap;color:var(--cl-fg);">${escapeHtml(refCode)}</pre>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
+    }
+
+    _renderModalCloseButton(extraAttrs = '') {
+      const attrs = extraAttrs ? ` ${String(extraAttrs).trim()}` : '';
+      return `<button type="button" class="codelab-btn codelab-btn--icon codelab-modal__close" data-cl-action="close-modal" aria-label="Close" title="Close (Esc)"${attrs}>${CL_ICONS.close}</button>`;
+    }
+
+    _syncOpenDialogsTheme(resolvedTheme = this._resolvedTheme()) {
+      const theme = resolvedTheme || 'dark';
+      if (this.container && typeof this.container.querySelectorAll === 'function') {
+        const dialogs = this.container.querySelectorAll('dialog.codelab-dialog');
+        for (const dlg of dialogs) {
+          if (dlg && typeof dlg.setAttribute === 'function') {
+            dlg.setAttribute('data-cl-theme', theme);
+          }
+        }
+      }
+      if (this._settingsDialog && typeof this._settingsDialog.syncTheme === 'function') {
+        try {
+          this._settingsDialog.syncTheme(theme);
+        } catch (err) {
+          this.logger.debug('settingsDialog.syncTheme failed.', err);
+        }
+      }
     }
 
     _openModalDialog(slot) {
       if (!slot || typeof slot.querySelector !== 'function') return null;
       const dlg = slot.querySelector('dialog.codelab-dialog');
       if (!dlg) return null;
+      const resolvedTheme = this._resolvedTheme();
+      if (typeof dlg.setAttribute === 'function') {
+        dlg.setAttribute('data-cl-theme', resolvedTheme);
+      }
       if (typeof dlg.showModal === 'function') {
         try {
           if (!dlg.open) dlg.showModal();
@@ -15466,11 +15488,25 @@ int main() {
       }
       dlg.addEventListener('cancel', (ev) => {
         ev.preventDefault();
+        if (this._cloneInFlight) return;
         this.closeModal();
       });
+      dlg.addEventListener('close', () => {
+        if (slot && typeof slot.contains === 'function' && slot.contains(dlg)) {
+          this.closeModal();
+        }
+      });
       if (typeof HTMLDialogElement === 'undefined' || !('closedBy' in HTMLDialogElement.prototype)) {
+        let pointerStartedOnBackdrop = false;
+        dlg.addEventListener('pointerdown', (ev) => {
+          pointerStartedOnBackdrop = Boolean(ev && ev.target === dlg);
+        });
         dlg.addEventListener('click', (ev) => {
-          if (!ev || typeof dlg.getBoundingClientRect !== 'function') return;
+          const startedOnBackdrop = pointerStartedOnBackdrop;
+          pointerStartedOnBackdrop = false;
+          if (!ev || ev.target !== dlg || !startedOnBackdrop) return;
+          if (this._cloneInFlight) return;
+          if (typeof dlg.getBoundingClientRect !== 'function') return;
           const rect = dlg.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return;
           const clickedInDialog = (
@@ -18623,7 +18659,7 @@ int main() {
           <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span id="cl-discard-modal-title">Discard Changes</span>
-              <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="close-modal" title="Close" aria-label="Close">&times;</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
               <p id="cl-discard-modal-desc" class="cl-ui-modal-desc">${escapeHtml(desc)}</p>
@@ -20135,11 +20171,11 @@ int main() {
         };
         this._onModalClosedCallback = () => finish('cancel');
         slot.innerHTML = `
-          <div class="codelab-modal-backdrop" data-cl-backdrop="workspace-confirm">
-            <div class="codelab-modal codelab-confirm-modal" id="workspace-confirm-modal" data-cl-modal="workspace-confirm" role="dialog" aria-modal="true" aria-labelledby="cl-ws-confirm-title" aria-describedby="cl-ws-confirm-desc" style="max-width:480px;">
+          <dialog class="codelab-dialog" closedby="any" data-cl-backdrop="workspace-confirm" aria-labelledby="cl-ws-confirm-title" aria-describedby="cl-ws-confirm-desc" style="max-width:480px;">
+            <div class="codelab-modal codelab-confirm-modal" id="workspace-confirm-modal" data-cl-modal="workspace-confirm" role="document">
               <div class="codelab-modal__header">
                 <span id="cl-ws-confirm-title">${escapeHtml(titleText)}</span>
-                <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
+                ${this._renderModalCloseButton()}
               </div>
               <div class="codelab-modal__body">
                 <p id="cl-ws-confirm-desc" style="margin:0 0 16px;color:var(--cl-fg);line-height:1.5;">
@@ -20152,8 +20188,9 @@ int main() {
                 </div>
               </div>
             </div>
-          </div>
+          </dialog>
         `;
+        this._openModalDialog(slot);
         const isoBtn = slot.querySelector('[data-cl-confirm="isolated"]');
         const repBtn = slot.querySelector('[data-cl-confirm="replace"]');
         const canBtn = slot.querySelector('[data-cl-confirm="cancel"]');
@@ -20206,18 +20243,19 @@ int main() {
           `).join('')
         : '<p style="margin:0;color:var(--cl-fg-muted);">No saved workspaces found yet.</p>';
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" data-cl-modal="recent-workspaces" role="dialog" aria-modal="true" aria-labelledby="cl-recent-ws-title" style="max-width:480px;">
+        <dialog class="codelab-dialog" closedby="any" aria-labelledby="cl-recent-ws-title" style="max-width:480px;">
+          <div class="codelab-modal" data-cl-modal="recent-workspaces" role="document">
             <div class="codelab-modal__header">
               <span id="cl-recent-ws-title">Open Recent Workspace</span>
-              <button type="button" class="codelab-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body" style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;">
               ${rowsHtml}
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
       slot.querySelectorAll('[data-cl-workspace]').forEach((btn) => {
         btn.addEventListener('click', (ev) => {
           ev.preventDefault();
@@ -20565,11 +20603,11 @@ int main() {
       const curLn = (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
       const curCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Go to Line and Column" style="max-width:380px;">
+        <dialog class="codelab-dialog" closedby="any" aria-label="Go to Line and Column" style="max-width:380px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>Go to Line/Column</span>
-              <button type="button" class="codelab-btn" data-cl-action="close-modal">Close</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
               <form id="cl-goto-line-form" style="display:flex;gap:8px;align-items:center;">
@@ -20578,8 +20616,9 @@ int main() {
               </form>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
       const form = slot.querySelector('#cl-goto-line-form');
       const input = slot.querySelector('#cl-goto-line-input');
       if (input && typeof input.focus === 'function') {
@@ -20659,11 +20698,11 @@ int main() {
         ['Run Code', '⌘↵']
       ];
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop">
-          <div class="codelab-modal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+        <dialog class="codelab-dialog" closedby="any" aria-label="Keyboard Shortcuts" style="max-width:520px;">
+          <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>Keyboard Shortcuts</span>
-              <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
               <div class="cl-ui-shortcuts-grid">
@@ -20671,8 +20710,9 @@ int main() {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      this._openModalDialog(slot);
       const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
       if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
     }
@@ -20686,7 +20726,7 @@ int main() {
           <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>About CodeLab</span>
-              <button type="button" class="codelab-btn" data-cl-action="close-modal">Close (Esc)</button>
+              ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
               <p class="cl-ui-body-p"><strong>@innovatorved/code-lab</strong> — Full-featured in-browser IDE &amp; runtime workbench.</p>
@@ -21208,11 +21248,11 @@ int main() {
       const presetBranch = (initialOpts && typeof initialOpts.branch === 'string') ? initialOpts.branch : '';
 
       slot.innerHTML = `
-        <div class="codelab-modal-backdrop" data-cl-backdrop="clone-repo">
-          <div class="codelab-modal codelab-clone-modal" data-cl-modal="clone-repo" role="dialog" aria-modal="true" aria-labelledby="cl-clone-modal-title" aria-describedby="cl-clone-modal-desc" style="max-width:520px;">
+        <dialog class="codelab-dialog" closedby="any" data-cl-backdrop="clone-repo" aria-labelledby="cl-clone-modal-title" aria-describedby="cl-clone-modal-desc" style="max-width:520px;">
+          <div class="codelab-modal codelab-clone-modal" data-cl-modal="clone-repo" role="document">
             <div class="codelab-modal__header">
               <span id="cl-clone-modal-title" style="display:inline-flex;align-items:center;gap:6px;">${CL_ICONS.gitBranch || CL_ICONS.terminal || CL_ICONS.folder}<span>Clone Public GitHub Repository</span></span>
-              <button type="button" class="codelab-btn" id="cl-clone-close-btn" data-cl-action="close-modal" aria-label="Close">✕</button>
+              ${this._renderModalCloseButton('id="cl-clone-close-btn"')}
             </div>
             <div class="codelab-modal__body">
               <p id="cl-clone-modal-desc" class="cl-ui-modal-desc">
@@ -21239,8 +21279,9 @@ int main() {
               </form>
             </div>
           </div>
-        </div>
+        </dialog>
       `;
+      const cloneDlg = this._openModalDialog(slot);
 
       const form = slot.querySelector('#cl-clone-repo-form');
       const repoInputEl = slot.querySelector('#cl-clone-repo-input');
@@ -21285,6 +21326,9 @@ int main() {
       };
 
       const setInFlightUi = (inFlight) => {
+        if (cloneDlg && typeof cloneDlg.setAttribute === 'function') {
+          cloneDlg.setAttribute('closedby', inFlight ? 'none' : 'any');
+        }
         if (repoInputEl) repoInputEl.disabled = inFlight;
         if (branchInputEl) branchInputEl.disabled = inFlight;
         if (submitBtn) {

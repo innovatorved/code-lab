@@ -386,6 +386,15 @@ async function main() {
     const dialogEl = host.querySelector('dialog.cl-settings-dialog');
     assert.ok(dialogEl, 'SettingsDialogController mounts native <dialog>');
     assert.equal(dialogEl.getAttribute('closedby'), 'any');
+    assert.ok(dialogEl.getAttribute('data-cl-theme'), 'SettingsDialogController sets data-cl-theme on dialog');
+    const closeBtn = dialogEl.querySelector('[data-settings-action="close"]');
+    assert.ok(closeBtn, 'SettingsDialogController renders close button');
+    assert.equal(closeBtn.getAttribute('aria-label'), 'Close');
+    assert.equal(closeBtn.getAttribute('title'), 'Close (Esc)');
+    kernel.configuration.setUserSetting('workbench.colorTheme', 'light');
+    assert.equal(dialogEl.getAttribute('data-cl-theme'), 'light', 'SettingsDialogController updates data-cl-theme live on config change');
+    dialogCtrl.syncTheme('high-contrast');
+    assert.equal(dialogEl.getAttribute('data-cl-theme'), 'high-contrast', 'SettingsDialogController.syncTheme updates data-cl-theme');
     dialogCtrl.close();
     dialogCtrl.dispose();
 

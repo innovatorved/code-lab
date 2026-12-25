@@ -1346,7 +1346,7 @@ test('M2.2 Iter2 Track 3 (Clone & Modals): traversal URL block, jsDelivr mid-str
   // 2. Backdrop drag-out guard: pointerdown inside input + click on backdrop MUST NOT dismiss Clone modal
   await page.evaluate(() => {
     const input = document.querySelector('#cl-clone-repo-input')!;
-    const backdrop = document.querySelector('.codelab-modal-backdrop')!;
+    const backdrop = document.querySelector('dialog.codelab-dialog, .codelab-modal-backdrop')!;
     input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
@@ -1586,5 +1586,127 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
 
     const nestedCount = await page.locator('button button, button [role="button"], a button').count();
     expect(nestedCount).toBe(0);
+  });
+
+  test('All 13 workbench dialogs use native <dialog class="codelab-dialog">, shared close icon button, and live data-cl-theme sync', async ({ page }) => {
+    const dialogCases: Array<{ name: string; open: () => void }> = [
+      {
+        name: 'delete-confirm',
+        open: () => {
+          const ide = (window as any).__codelabTest.ide;
+          ide.setFile('temp-delete.js', 'console.log(1);\n');
+          ide._confirmDeletePath('file', 'temp-delete.js');
+        }
+      },
+      { name: 'command-palette', open: () => (window as any).__codelabTest.ide.openCommandPalette('commands') },
+      { name: 'diff-viewer', open: () => (window as any).__codelabTest.ide.showDiffModal('index.js', 'starter', 'unified') },
+      {
+        name: 'reset-confirm',
+        open: () => {
+          const ide = (window as any).__codelabTest.ide;
+          ide.setFile('custom-dirty.js', 'export const x = 1;\n');
+          ide.resetLab({ ui: true });
+        }
+      },
+      { name: 'packages', open: () => (window as any).__codelabTest.ide.showPackagesModal() },
+      { name: 'solution', open: () => (window as any).__codelabTest.ide.showSolutionModal() },
+      {
+        name: 'discard-git-file',
+        open: () => {
+          const ide = (window as any).__codelabTest.ide;
+          ide.setFile('untracked.js', 'console.log("x");\n');
+          ide._confirmDiscardGitFile('untracked.js');
+        }
+      },
+      {
+        name: 'workspace-confirm',
+        open: () => {
+          (window as any).__codelabTest.ide._showWorkspaceConfirmModal({
+            title: 'Confirm Workspace',
+            message: 'Replace or isolate?'
+          });
+        }
+      },
+      { name: 'recent-workspaces', open: () => (window as any).__codelabTest.ide.showOpenRecentWorkspaceModal() },
+      {
+        name: 'goto-line',
+        open: () => {
+          const ide = (window as any).__codelabTest.ide;
+          const prevEditor = ide.editor;
+          ide.editor = null;
+          ide.promptGoToLine();
+          ide.editor = prevEditor;
+        }
+      },
+      { name: 'keyboard-shortcuts', open: () => (window as any).__codelabTest.ide.showKeyboardShortcutsReference() },
+      { name: 'about', open: () => (window as any).__codelabTest.ide.showAboutModal() },
+      { name: 'clone-repo', open: () => (window as any).__codelabTest.ide.showCloneRepoModal() }
+    ];
+
+    await page.evaluate(() => (window as any).__codelabTest.ide.setTheme('light'));
+
+    for (const item of dialogCases) {
+      await page.evaluate((fnSrc) => {
+        const fn = new Function(`return (${fnSrc})`)();
+        fn();
+      }, item.open.toString());
+
+      const info = await page.evaluate(() => {
+        const dlg = document.querySelector('#cl-modal-slot dialog.codelab-dialog') as HTMLDialogElement | null;
+        const legacyBackdrop = document.querySelector('#cl-modal-slot .codelab-modal-backdrop, #cl-modal-slot .codelab-palette-backdrop');
+        const closeBtn = dlg?.querySelector('button.codelab-modal__close[data-cl-action="close-modal"]') as HTMLButtonElement | null;
+        return {
+          hasDialog: Boolean(dlg),
+          isOpen: Boolean(dlg && dlg.open),
+          isModal: Boolean(dlg && dlg.matches(':modal')),
+          closedBy: dlg?.getAttribute('closedby'),
+          theme: dlg?.getAttribute('data-cl-theme'),
+          hasLegacyBackdrop: Boolean(legacyBackdrop),
+          closeAriaLabel: closeBtn?.getAttribute('aria-label'),
+          closeTitle: closeBtn?.getAttribute('title'),
+          closeHasSvg: Boolean(closeBtn?.querySelector('svg'))
+        };
+      });
+
+      expect(info.hasDialog, `${item.name}: should render native <dialog>`).toBe(true);
+      expect(info.isOpen, `${item.name}: dialog should be open`).toBe(true);
+      expect(info.isModal, `${item.name}: dialog should be in top layer (:modal)`).toBe(true);
+      expect(info.closedBy, `${item.name}: closedby="any"`).toBe('any');
+      expect(info.theme, `${item.name}: data-cl-theme should sync light`).toBe('light');
+      expect(info.hasLegacyBackdrop, `${item.name}: no legacy backdrop overlay`).toBe(false);
+      expect(info.closeAriaLabel, `${item.name}: close aria-label`).toBe('Close');
+      expect(info.closeTitle, `${item.name}: close title`).toBe('Close (Esc)');
+      expect(info.closeHasSvg, `${item.name}: close button renders SVG icon`).toBe(true);
+
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#cl-modal-slot dialog.codelab-dialog')).toHaveCount(0);
+    }
+
+    // Live theme switching updates an already-open dialog across dark, light, and high-contrast
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.setTheme('dark');
+      ide.showAboutModal();
+    });
+    const openDlg = page.locator('#cl-modal-slot dialog.codelab-dialog');
+    await expect(openDlg).toHaveAttribute('data-cl-theme', 'dark');
+
+    await page.evaluate(() => (window as any).__codelabTest.ide.setTheme('light'));
+    await expect(openDlg).toHaveAttribute('data-cl-theme', 'light');
+
+    await page.evaluate(() => (window as any).__codelabTest.ide.setTheme('high-contrast'));
+    await expect(openDlg).toHaveAttribute('data-cl-theme', 'high-contrast');
+
+    // Tab focus remains trapped inside the native modal dialog
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    const focusInsideDialog = await page.evaluate(() => {
+      const dlg = document.querySelector('#cl-modal-slot dialog.codelab-dialog');
+      return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+    });
+    expect(focusInsideDialog).toBe(true);
+
+    await page.keyboard.press('Escape');
+    await expect(openDlg).toHaveCount(0);
   });
 });
