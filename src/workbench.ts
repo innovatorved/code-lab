@@ -5054,7 +5054,7 @@ int main() {
                     <input type="text" class="codelab-sidebar-input" id="cl-search-replace-input" placeholder="Replace..." value="${escapeHtml(this._searchState?.replaceText || '')}" aria-label="Replace in workspace files" autocomplete="off" spellcheck="false" />
                     <div class="codelab-search-replace-actions" role="group" aria-label="Replace Actions">
                       <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-one" title="Replace" aria-label="Replace next match">Replace</button>
-                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-all" title="Replace All" aria-label="Replace All">Replace All</button>
+                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-all" title="Replace All" aria-label="Replace All"${this._searchState?.query ? '' : ' disabled'}>Replace All</button>
                     </div>
                   </div>
                   <div class="codelab-sidebar-field codelab-search-glob-fields">
@@ -14173,7 +14173,7 @@ int main() {
           }
           else if (action === 'apply-solution') this.applyReferenceSolution();
           else if (action === 'reset-lab') this.resetLab({ ui: true });
-          else if (action === 'linux-reset') this.resetLinuxMachine();
+          else if (action === 'linux-reset') this._confirmResetLinuxMachine(actionBtn);
           else if (action === 'toggle-fullscreen') this.toggleFullscreen();
           else if (action === 'close-lab') {
             if (typeof document !== 'undefined' && document.fullscreenElement && document.exitFullscreen) {
@@ -14248,7 +14248,7 @@ int main() {
           } else if (action === 'search-replace-one') {
             this._executeSidebarReplaceOne();
           } else if (action === 'search-replace-all') {
-            this._executeSidebarReplaceAll();
+            this._executeSidebarReplaceAll(actionBtn);
           } else if (action === 'replace-match') {
             e.stopPropagation();
             this._executeSidebarReplaceMatch(
@@ -19151,6 +19151,18 @@ int main() {
               });
             }
             this._showToast('Settings profile copied to clipboard', 'success');
+          },
+          onConfirmResetAll: (info) => {
+            this._openConfirmDialog({
+              title: info.title,
+              description: info.description,
+              confirmLabel: info.confirmLabel,
+              idPrefix: 'cl-settings-reset',
+              triggerEl: info.triggerEl,
+              onConfirm: () => {
+                info.confirm();
+              }
+            });
           }
         });
       }
@@ -20090,16 +20102,94 @@ int main() {
       return ok;
     }
 
+    _openConfirmDialog(options = {}) {
+      if (!this.container) return false;
+      const slot = this.container.querySelector('#cl-modal-slot');
+      if (!slot) return false;
+
+      const idPrefix = typeof options.idPrefix === 'string' && options.idPrefix.trim()
+        ? options.idPrefix.trim()
+        : 'cl-confirm';
+      const title = String(options.title || 'Confirm Action');
+      const description = String(options.description || 'Are you sure you want to continue?');
+      const confirmLabel = String(options.confirmLabel || 'Confirm');
+      const cancelLabel = String(options.cancelLabel || 'Cancel');
+      const danger = options.danger !== false;
+
+      this._captureModalReturnFocus();
+      if (options.triggerEl && typeof options.triggerEl.focus === 'function') {
+        this._modalReturnFocusEl = options.triggerEl;
+      }
+
+      slot.innerHTML = `
+        <dialog class="codelab-dialog" closedby="any" aria-labelledby="${escapeHtml(idPrefix)}-modal-title" aria-describedby="${escapeHtml(idPrefix)}-modal-desc" style="max-width:420px;">
+          <div class="codelab-modal" role="document">
+            <div class="codelab-modal__header">
+              <span id="${escapeHtml(idPrefix)}-modal-title">${escapeHtml(title)}</span>
+              ${this._renderModalCloseButton()}
+            </div>
+            <div class="codelab-modal__body">
+              <p id="${escapeHtml(idPrefix)}-modal-desc" class="cl-ui-modal-desc">${escapeHtml(description)}</p>
+              <div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="codelab-btn" id="${escapeHtml(idPrefix)}-cancel-btn" data-cl-action="close-modal">${escapeHtml(cancelLabel)}</button>
+                <button type="button" class="codelab-btn${danger ? ' codelab-btn--danger' : ''}" id="${escapeHtml(idPrefix)}-confirm-btn">${escapeHtml(confirmLabel)}</button>
+              </div>
+            </div>
+          </div>
+        </dialog>
+      `;
+      const dlg = this._openModalDialog(slot, { initialFocus: `#${idPrefix}-cancel-btn` });
+      if (dlg) {
+        dlg.addEventListener('keydown', (ev) => {
+          if (ev && ev.key === 'Escape') {
+            ev.preventDefault();
+            this.closeModal();
+          }
+        });
+      }
+      const cancelBtn = slot.querySelector(`#${idPrefix}-cancel-btn`);
+      const confirmBtn = slot.querySelector(`#${idPrefix}-confirm-btn`);
+      if (cancelBtn && typeof cancelBtn.focus === 'function') {
+        cancelBtn.focus();
+      }
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', () => {
+          const restoreFocus = options.restoreFocusOnConfirm !== false && typeof options.focusAfterConfirm !== 'function';
+          this.closeModal({ restoreFocus });
+          if (typeof options.onConfirm === 'function') {
+            options.onConfirm();
+          }
+          if (typeof options.focusAfterConfirm === 'function') {
+            options.focusAfterConfirm();
+          }
+        });
+      }
+      return true;
+    }
+
+    _confirmResetLinuxMachine(triggerEl) {
+      if (!this.linux) return false;
+      const fallbackTrigger = this.container
+        ? (this.container.querySelector('#cl-linux-reset-btn') || this.container.querySelector('#cl-status-linux'))
+        : null;
+      return this._openConfirmDialog({
+        title: 'Reset Linux Machine',
+        description: 'Resetting the Linux machine will terminate any running terminal processes and clear temporary machine state. Your workspace files will be re-synced afterward.',
+        confirmLabel: 'Reset Machine',
+        idPrefix: 'cl-linux-reset',
+        triggerEl: triggerEl || fallbackTrigger,
+        onConfirm: () => {
+          void this.resetLinuxMachine();
+        }
+      });
+    }
+
     _confirmDiscardGitFile(relPath, triggerEl) {
       if (!relPath || !this.container) return;
       const slot = this.container.querySelector('#cl-modal-slot');
       if (!slot) {
         this.discardGitFile(relPath);
         return;
-      }
-      this._captureModalReturnFocus();
-      if (triggerEl && typeof triggerEl.focus === 'function') {
-        this._modalReturnFocusEl = triggerEl;
       }
       const cleanRel = String(relPath).replace(/^\/+/, '');
       const gs = this._getGitState();
@@ -20109,39 +20199,23 @@ int main() {
         ? `Are you sure you want to delete untracked file "${cleanRel}"? This action cannot be undone.`
         : `Are you sure you want to discard all working-tree changes in "${cleanRel}" and restore HEAD?`;
 
-      slot.innerHTML = `
-        <dialog class="codelab-dialog" closedby="any" aria-labelledby="cl-discard-modal-title" aria-describedby="cl-discard-modal-desc" style="max-width:420px;">
-          <div class="codelab-modal" role="document">
-            <div class="codelab-modal__header">
-              <span id="cl-discard-modal-title">Discard Changes</span>
-              ${this._renderModalCloseButton()}
-            </div>
-            <div class="codelab-modal__body">
-              <p id="cl-discard-modal-desc" class="cl-ui-modal-desc">${escapeHtml(desc)}</p>
-              <div style="display:flex;justify-content:flex-end;gap:8px;">
-                <button type="button" class="codelab-btn" id="cl-discard-cancel-btn" data-cl-action="close-modal">Cancel</button>
-                <button type="button" class="codelab-btn codelab-btn--danger" id="cl-discard-confirm-btn">Discard Changes</button>
-              </div>
-            </div>
-          </div>
-        </dialog>
-      `;
-      this._openModalDialog(slot);
-      const cancelBtn = slot.querySelector('#cl-discard-cancel-btn');
-      const confirmBtn = slot.querySelector('#cl-discard-confirm-btn');
-      if (cancelBtn && typeof cancelBtn.focus === 'function') {
-        cancelBtn.focus();
-      }
-      if (confirmBtn) {
-        confirmBtn.addEventListener('click', () => {
+      this._openConfirmDialog({
+        title: 'Discard Changes',
+        description: desc,
+        confirmLabel: 'Discard Changes',
+        idPrefix: 'cl-discard',
+        triggerEl,
+        restoreFocusOnConfirm: false,
+        onConfirm: () => {
           this.discardGitFile(cleanRel);
-          this.closeModal();
+        },
+        focusAfterConfirm: () => {
           const scmRoot = this.container ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm') : null;
           if (scmRoot && typeof scmRoot.focus === 'function') {
             scmRoot.focus();
           }
-        });
-      }
+        }
+      });
     }
 
     commitGitChanges(message) {
@@ -20721,6 +20795,18 @@ int main() {
       }
     }
 
+    _setReplaceAllButtonEnabled(enabled) {
+      if (!this.container) return;
+      const btn = this.container.querySelector('[data-cl-action="search-replace-all"]');
+      if (!btn) return;
+      btn.disabled = !enabled;
+      if (enabled) {
+        btn.removeAttribute('disabled');
+      } else {
+        btn.setAttribute('disabled', '');
+      }
+    }
+
     _renderSearchSidebarResults() {
       if (!this.container) return;
       const resultsEl = this.container.querySelector('#cl-search-results');
@@ -20728,6 +20814,7 @@ int main() {
       const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
       const queryText = String(state.query || '');
       if (!queryText) {
+        this._setReplaceAllButtonEnabled(false);
         resultsEl.innerHTML = '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
         return;
       }
@@ -20742,15 +20829,18 @@ int main() {
           exclude: state.exclude ? String(state.exclude).trim() : undefined
         });
       } catch (err) {
+        this._setReplaceAllButtonEnabled(false);
         resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String((err && err.message) || err))}</div>`;
         return;
       }
       if (res && res.error) {
+        this._setReplaceAllButtonEnabled(false);
         resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(res.error))}</div>`;
         return;
       }
       const groups = (res && Array.isArray(res.matches)) ? res.matches : [];
       if (groups.length === 0) {
+        this._setReplaceAllButtonEnabled(false);
         resultsEl.innerHTML = '<div class="codelab-sidebar-empty">No results found.</div>';
         return;
       }
@@ -20758,6 +20848,7 @@ int main() {
       const filesCount = typeof res.filesMatched === 'number'
         ? res.filesMatched
         : (typeof res.fileCount === 'number' ? res.fileCount : groups.length);
+      this._setReplaceAllButtonEnabled(totalMatches > 0);
       const summaryHtml = `<div class="codelab-search-summary">${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</div>`;
 
       const groupsHtml = groups.map((group) => {
@@ -20804,21 +20895,67 @@ int main() {
       resultsEl.innerHTML = summaryHtml + groupsHtml;
     }
 
-    _executeSidebarReplaceAll() {
+    _executeSidebarReplaceAll(triggerEl) {
       const state = this._searchState || { query: '', replaceText: '', include: '', exclude: '', regex: false, caseSensitive: false, wholeWord: false };
       const q = String(state.query || '');
       if (!q) return null;
-      const res = this.replaceInWorkspace({
+      const searchOpts = {
         query: q,
-        replacement: String(state.replaceText || ''),
         isRegex: Boolean(state.regex),
         caseSensitive: Boolean(state.caseSensitive),
         wholeWord: Boolean(state.wholeWord),
         include: state.include ? String(state.include).trim() : undefined,
         exclude: state.exclude ? String(state.exclude).trim() : undefined
+      };
+      let preview;
+      try {
+        preview = this.searchWorkspace(searchOpts);
+      } catch (err) {
+        void err;
+        return null;
+      }
+      if (!preview || preview.error) return null;
+      const groups = Array.isArray(preview.matches) ? preview.matches : [];
+      const totalMatches = typeof preview.totalMatches === 'number'
+        ? preview.totalMatches
+        : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
+      const filesCount = typeof preview.filesMatched === 'number'
+        ? preview.filesMatched
+        : (typeof preview.fileCount === 'number' ? preview.fileCount : groups.length);
+      if (totalMatches <= 0 || filesCount <= 0) {
+        this._setReplaceAllButtonEnabled(false);
+        return null;
+      }
+
+      const fallbackTrigger = this.container
+        ? this.container.querySelector('[data-cl-action="search-replace-all"]')
+        : null;
+      const matchWord = totalMatches === 1 ? 'match' : 'matches';
+      const fileWord = filesCount === 1 ? 'file' : 'files';
+      const replacementText = String(state.replaceText || '');
+
+      return this._openConfirmDialog({
+        title: 'Replace All Matches',
+        description: `Replace ${totalMatches} ${matchWord} across ${filesCount} ${fileWord}? This action cannot be undone.`,
+        confirmLabel: 'Replace All',
+        idPrefix: 'cl-replace-all',
+        triggerEl: triggerEl || fallbackTrigger,
+        onConfirm: () => {
+          const res = this.replaceInWorkspace({
+            ...searchOpts,
+            replacement: replacementText
+          });
+          this._renderSearchSidebarResults();
+          const replacedMatches = res && typeof res.replacedCount === 'number' ? res.replacedCount : totalMatches;
+          const replacedFiles = res && typeof res.filesModified === 'number'
+            ? res.filesModified
+            : (res && Array.isArray(res.filesAffected) ? res.filesAffected.length : filesCount);
+          this._showToast(
+            `Replaced ${replacedMatches} ${replacedMatches === 1 ? 'match' : 'matches'} across ${replacedFiles} ${replacedFiles === 1 ? 'file' : 'files'}.`,
+            'info'
+          );
+        }
       });
-      this._renderSearchSidebarResults();
-      return res;
     }
 
     _executeSidebarReplaceFile(targetFile) {

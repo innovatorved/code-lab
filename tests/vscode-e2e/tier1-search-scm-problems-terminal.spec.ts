@@ -255,6 +255,9 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
     await withAutoAcceptDialog(page, async () => {
       await replaceAllBtn.click();
     });
+    const replaceAllConfirmBtn = page.locator('#cl-replace-all-confirm-btn');
+    await expect(replaceAllConfirmBtn).toBeVisible();
+    await replaceAllConfirmBtn.click();
 
     await expect
       .poll(async () => (await getPublicWorkbenchFiles(page))['src/m5.js'])

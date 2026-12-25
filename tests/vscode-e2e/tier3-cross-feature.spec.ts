@@ -308,6 +308,9 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
         .first()
         .click();
     });
+    const replaceAllConfirmBtn = page.locator('#cl-replace-all-confirm-btn');
+    await expect(replaceAllConfirmBtn).toBeVisible();
+    await replaceAllConfirmBtn.click();
 
     await expect
       .poll(async () => (await getPublicWorkbenchFiles(page))['src/modules/mod-05.ts'])
@@ -374,6 +377,9 @@ test.describe('Tier 3 — Pairwise 2-Way & 3-Way Cross-Feature Interactions', ()
         .first()
         .click();
     });
+    const replaceAllConfirmBtn = page.locator('#cl-replace-all-confirm-btn');
+    await expect(replaceAllConfirmBtn).toBeVisible();
+    await replaceAllConfirmBtn.click();
 
     await expect(workbenchLocators.activityItem(page, 'scm')).toContainText('3');
     const scmView = await openScmSidebar(page);

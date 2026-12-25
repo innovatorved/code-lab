@@ -36,6 +36,7 @@ export {
   type SettingsScope,
   type SettingsInlineMountOptions,
   type SettingsOpenOptions,
+  type SettingsResetAllConfirmationInfo,
   type SettingsDialogOptions,
   SettingsDialogController
 } from './settings-dialog';

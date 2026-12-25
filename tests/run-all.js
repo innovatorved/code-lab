@@ -81,6 +81,7 @@ const SUITES = [
   'tests/test-version-sync.js',
   'tests/test-typescript-consolidation.js',
   'tests/test-untracked-dist.js',
+  'tests/test-confirmation-dialogs.js',
   'tests/test-vscode-workbench.js',
   'tests/test-accessibility.js',
   'tests/test-tablist-accessibility.js',

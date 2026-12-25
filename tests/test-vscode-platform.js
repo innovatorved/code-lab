@@ -515,9 +515,23 @@ async function main() {
     assert.equal(openJsonCount, 1);
     assert.equal(ctrl.isInlineMounted, true);
 
-    // Switch back to User scope and click Reset All Settings -> clears user + workspace overrides
+    // Switch back to User scope and click Reset All Settings -> requires confirmation before clearing
     inlineHost.querySelector('[data-settings-scope="user"]').click();
     inlineHost.querySelector('[data-settings-action="reset-all"]').click();
+    // Before confirmation, settings remain intact and confirmation dialog is open
+    assert.equal(cfg.get('editor.fontSize'), 18);
+    const confirmDlg = doc.querySelector('dialog.codelab-dialog[aria-labelledby="cl-settings-reset-modal-title"]');
+    assert.ok(confirmDlg, 'clicking Reset All Settings must open a confirmation dialog');
+    assert.match(confirmDlg.textContent, /User and Workspace/);
+    // Cancel leaves settings unchanged
+    confirmDlg.querySelector('#cl-settings-reset-cancel-btn').click();
+    assert.equal(cfg.get('editor.fontSize'), 18);
+    assert.equal(doc.querySelector('dialog.codelab-dialog[aria-labelledby="cl-settings-reset-modal-title"]'), null);
+    // Re-open and confirm -> clears user + workspace overrides
+    inlineHost.querySelector('[data-settings-action="reset-all"]').click();
+    const confirmDlg2 = doc.querySelector('dialog.codelab-dialog[aria-labelledby="cl-settings-reset-modal-title"]');
+    assert.ok(confirmDlg2);
+    confirmDlg2.querySelector('#cl-settings-reset-confirm-btn').click();
     assert.equal(cfg.get('editor.fontSize'), 13);
     assert.equal(cfg.get('editor.minimap.enabled'), false);
     assert.deepEqual(cfg.getWorkspaceSettings(), {});

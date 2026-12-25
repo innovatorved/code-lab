@@ -15,6 +15,17 @@ export interface SettingsInlineMountOptions {
 
 export type SettingsOpenOptions = SettingsInlineMountOptions;
 
+export interface SettingsResetAllConfirmationInfo {
+  readonly scope: SettingsScope;
+  readonly scopeLabel: string;
+  readonly affectedCount: number;
+  readonly title: string;
+  readonly description: string;
+  readonly confirmLabel: string;
+  readonly triggerEl: HTMLElement | null;
+  readonly confirm: () => void;
+}
+
 export interface SettingsDialogOptions {
   readonly configuration: IConfigurationService;
   readonly scope?: SettingsScope;
@@ -22,6 +33,7 @@ export interface SettingsDialogOptions {
   readonly onOpenJson?: () => void;
   readonly onExportSettings?: (json: string) => void;
   readonly onWorkspaceSettingsMutated?: (nextWorkspaceSettings: Record<string, unknown>) => void;
+  readonly onConfirmResetAll?: (info: SettingsResetAllConfirmationInfo) => void;
 }
 
 const ALL_CATEGORIES: ReadonlyArray<'All' | SettingCategory> = [
@@ -422,6 +434,39 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   outline-offset: 2px;
 }
 
+.cl-settings-actions__sep {
+  width: 1px;
+  height: 16px;
+  background: var(--cl-border, #27272a);
+  margin: 0 2px;
+}
+
+.cl-ui-btn--danger-subtle {
+  border-color: rgba(185, 28, 28, 0.45);
+  color: #f8a4a8;
+}
+
+.cl-ui-btn--danger-subtle:hover {
+  background: rgba(185, 28, 28, 0.18);
+  border-color: rgba(220, 38, 38, 0.72);
+  color: #fecaca;
+}
+
+.cl-theme-light .cl-ui-btn--danger-subtle,
+[data-theme="light"] .cl-ui-btn--danger-subtle,
+[data-cl-theme="light"] .cl-ui-btn--danger-subtle {
+  border-color: rgba(185, 28, 28, 0.35);
+  color: #b91c1c;
+}
+
+.cl-theme-light .cl-ui-btn--danger-subtle:hover,
+[data-theme="light"] .cl-ui-btn--danger-subtle:hover,
+[data-cl-theme="light"] .cl-ui-btn--danger-subtle:hover {
+  background: rgba(185, 28, 28, 0.08);
+  border-color: rgba(185, 28, 28, 0.65);
+  color: #991b1b;
+}
+
 .cl-ui-control {
   height: 30px;
   padding: 0 9px;
@@ -605,12 +650,15 @@ function makeSettingElementIds(mode: 'dialog' | 'inline', key: string): SettingE
 export class SettingsDialogController implements IDisposable {
   private readonly dialogDisposables = new DisposableStore();
   private readonly inlineDisposables = new DisposableStore();
+  private readonly confirmDisposables = new DisposableStore();
   private readonly config: IConfigurationService;
   private readonly options: SettingsDialogOptions;
   private hostRoot: HTMLElement | null = null;
   private dialogEl: HTMLDialogElement | null = null;
   private modalController: ModalDialogController | null = null;
   private inlineRootEl: HTMLElement | null = null;
+  private confirmDialogEl: HTMLDialogElement | null = null;
+  private confirmReturnFocusEl: HTMLElement | null = null;
   private runtimeCallbacks: SettingsOpenOptions | undefined;
   private inlineCallbacks: SettingsInlineMountOptions | undefined;
   private activeScope: SettingsScope;
@@ -651,8 +699,9 @@ export class SettingsDialogController implements IDisposable {
       `<h2 id="${titleId}" class="cl-settings-title">Settings</h2>` +
       `<div class="cl-settings-actions">` +
       `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="open-json" aria-label="Open Settings (JSON)" title="Open .codelab/settings.json">Open Settings (JSON)</button>` +
-      `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="reset-all" aria-label="Reset All Settings" title="Reset all settings to defaults">Reset All Settings</button>` +
       `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="export" title="Export Settings JSON">Export</button>` +
+      `<span class="cl-settings-actions__sep" aria-hidden="true"></span>` +
+      `<button type="button" class="codelab-btn cl-ui-btn cl-ui-btn--danger-subtle" data-settings-action="reset-all" aria-label="Reset All Settings" title="Reset all settings to defaults">Reset All Settings</button>` +
       closeBtnHtml +
       `</div>` +
       `</div>` +
@@ -713,6 +762,187 @@ export class SettingsDialogController implements IDisposable {
           this.options.onOpenJson ??
           this.options.onOpenSettingsJson);
     cb?.();
+  }
+
+  private countOverriddenSettings(scope: SettingsScope): number {
+    const wsKeys = Object.keys(this.getWorkspaceSnapshot());
+    if (scope === 'workspace') {
+      return wsKeys.length;
+    }
+    const overridden = new Set<string>(wsKeys);
+    for (const desc of this.config.getDescriptors()) {
+      const insp = this.config.inspect(desc.key);
+      if (
+        insp.userValue !== undefined ||
+        insp.workspaceValue !== undefined ||
+        insp.overrideValue !== undefined ||
+        insp.effectiveSource !== 'default'
+      ) {
+        overridden.add(desc.key);
+      }
+    }
+    return overridden.size;
+  }
+
+  private performResetAll(mode: 'dialog' | 'inline'): void {
+    this.validationErrors.clear();
+    const hadWs = Object.keys(this.getWorkspaceSnapshot()).length > 0;
+    if (this.activeScope === 'workspace') {
+      void this.config.resetAllSettings('workspace');
+      this.notifyWorkspaceMutated(mode);
+    } else {
+      void this.config.resetAllSettings('all');
+      if (hadWs) {
+        this.notifyWorkspaceMutated(mode);
+      }
+    }
+    this.renderAllActiveSurfaces('items');
+  }
+
+  private closeConfirmDialog(restoreFocus = true): void {
+    this.confirmDisposables.clear();
+    const dlg = this.confirmDialogEl;
+    const prior = this.confirmReturnFocusEl;
+    this.confirmDialogEl = null;
+    this.confirmReturnFocusEl = null;
+    if (dlg) {
+      if (typeof dlg.close === 'function' && dlg.open) {
+        try {
+          dlg.close();
+        } catch (err) {
+          const _ignored = err;
+          void _ignored;
+        }
+      } else {
+        dlg.removeAttribute('open');
+      }
+      dlg.remove();
+    }
+    if (restoreFocus && prior && typeof prior.focus === 'function') {
+      try {
+        prior.focus();
+      } catch (err) {
+        const _ignored = err;
+        void _ignored;
+      }
+    }
+  }
+
+  private openResetAllConfirmDialog(mode: 'dialog' | 'inline', triggerEl: HTMLElement | null): void {
+    const scope = this.activeScope;
+    const scopeLabel = scope === 'workspace' ? 'Workspace' : 'User and Workspace';
+    const affectedCount = this.countOverriddenSettings(scope);
+    const settingWord = affectedCount === 1 ? 'setting' : 'settings';
+    const description =
+      scope === 'workspace'
+        ? `This will reset ${affectedCount} customized ${settingWord} in the Workspace scope to their default values. This action cannot be undone.`
+        : `This will reset ${affectedCount} customized ${settingWord} across User and Workspace scopes to their default values. This action cannot be undone.`;
+    const info: SettingsResetAllConfirmationInfo = {
+      scope,
+      scopeLabel,
+      affectedCount,
+      title: 'Reset All Settings',
+      description,
+      confirmLabel: 'Reset Settings',
+      triggerEl,
+      confirm: () => {
+        this.performResetAll(mode);
+      }
+    };
+
+    if (typeof this.options.onConfirmResetAll === 'function') {
+      this.options.onConfirmResetAll(info);
+      return;
+    }
+
+    this.closeConfirmDialog(false);
+    const surface = mode === 'dialog' ? this.dialogEl : this.inlineRootEl;
+    const doc = surface?.ownerDocument ?? this.hostRoot?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    if (!doc) return;
+    const host = this.hostRoot ?? surface?.parentElement ?? doc.body;
+    if (!host) return;
+
+    this.confirmReturnFocusEl = triggerEl;
+    const dlg = doc.createElement('dialog') as HTMLDialogElement;
+    dlg.className = 'codelab-dialog';
+    dlg.setAttribute('closedby', 'any');
+    dlg.setAttribute('data-cl-theme', this.resolveTheme());
+    dlg.setAttribute('aria-labelledby', 'cl-settings-reset-modal-title');
+    dlg.setAttribute('aria-describedby', 'cl-settings-reset-modal-desc');
+    dlg.setAttribute('style', 'max-width:420px;');
+    dlg.innerHTML =
+      `<div class="codelab-modal" role="document">` +
+      `<div class="codelab-modal__header">` +
+      `<span id="cl-settings-reset-modal-title">${escapeHtml(info.title)}</span>` +
+      `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-settings-reset-close-btn" data-cl-action="close-modal" title="Close" aria-label="Close">&times;</button>` +
+      `</div>` +
+      `<div class="codelab-modal__body">` +
+      `<p id="cl-settings-reset-modal-desc" class="cl-ui-modal-desc">${escapeHtml(info.description)}</p>` +
+      `<div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;">` +
+      `<button type="button" class="codelab-btn" id="cl-settings-reset-cancel-btn" data-cl-action="close-modal">Cancel</button>` +
+      `<button type="button" class="codelab-btn codelab-btn--danger" id="cl-settings-reset-confirm-btn">${escapeHtml(info.confirmLabel)}</button>` +
+      `</div>` +
+      `</div>` +
+      `</div>`;
+
+    host.appendChild(dlg);
+    this.confirmDialogEl = dlg;
+
+    const onCancelEvent = (ev: Event): void => {
+      ev.preventDefault();
+      this.closeConfirmDialog(true);
+    };
+    dlg.addEventListener('cancel', onCancelEvent);
+    this.confirmDisposables.addFn(() => dlg.removeEventListener('cancel', onCancelEvent));
+
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.closeConfirmDialog(true);
+      }
+    };
+    dlg.addEventListener('keydown', onKeyDown);
+    this.confirmDisposables.addFn(() => dlg.removeEventListener('keydown', onKeyDown));
+
+    const closeBtn = dlg.querySelector('#cl-settings-reset-close-btn') as HTMLButtonElement | null;
+    const cancelBtn = dlg.querySelector('#cl-settings-reset-cancel-btn') as HTMLButtonElement | null;
+    const confirmBtn = dlg.querySelector('#cl-settings-reset-confirm-btn') as HTMLButtonElement | null;
+
+    const onDismiss = (): void => {
+      this.closeConfirmDialog(true);
+    };
+    if (closeBtn) {
+      closeBtn.addEventListener('click', onDismiss);
+      this.confirmDisposables.addFn(() => closeBtn.removeEventListener('click', onDismiss));
+    }
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', onDismiss);
+      this.confirmDisposables.addFn(() => cancelBtn.removeEventListener('click', onDismiss));
+    }
+    if (confirmBtn) {
+      const onConfirmClick = (): void => {
+        this.closeConfirmDialog(true);
+        info.confirm();
+      };
+      confirmBtn.addEventListener('click', onConfirmClick);
+      this.confirmDisposables.addFn(() => confirmBtn.removeEventListener('click', onConfirmClick));
+    }
+
+    if (typeof dlg.showModal === 'function') {
+      try {
+        if (!dlg.open) dlg.showModal();
+      } catch (err) {
+        const _ignored = err;
+        void _ignored;
+        dlg.setAttribute('open', '');
+      }
+    } else {
+      dlg.setAttribute('open', '');
+    }
+
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+    }
   }
 
   private bindSurfaceEvents(
@@ -780,18 +1010,7 @@ export class SettingsDialogController implements IDisposable {
         return;
       }
       if (action === 'reset-all') {
-        this.validationErrors.clear();
-        const hadWs = Object.keys(this.getWorkspaceSnapshot()).length > 0;
-        if (this.activeScope === 'workspace') {
-          void this.config.resetAllSettings('workspace');
-          this.notifyWorkspaceMutated(mode);
-        } else {
-          void this.config.resetAllSettings('all');
-          if (hadWs) {
-            this.notifyWorkspaceMutated(mode);
-          }
-        }
-        this.renderAllActiveSurfaces('items');
+        this.openResetAllConfirmDialog(mode, target as HTMLElement);
         return;
       }
 
@@ -954,9 +1173,13 @@ export class SettingsDialogController implements IDisposable {
   }
 
   public syncTheme(theme?: string): void {
-    if (!this.dialogEl) return;
     const resolved = this.resolveTheme(theme);
-    this.dialogEl.setAttribute('data-cl-theme', resolved);
+    if (this.dialogEl) {
+      this.dialogEl.setAttribute('data-cl-theme', resolved);
+    }
+    if (this.confirmDialogEl) {
+      this.confirmDialogEl.setAttribute('data-cl-theme', resolved);
+    }
   }
 
   private mountDialog(hostRoot: HTMLElement): void {
@@ -1520,10 +1743,12 @@ export class SettingsDialogController implements IDisposable {
   }
 
   public dispose(): void {
+    this.closeConfirmDialog(false);
     this.close();
     this.unmountInline();
     this.modalController?.dispose();
     this.modalController = null;
+    this.confirmDisposables.dispose();
     this.dialogDisposables.dispose();
     this.inlineDisposables.dispose();
     this.dialogEl?.remove();

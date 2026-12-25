@@ -288,12 +288,21 @@ async function main() {
       assert.equal(wb._executeSidebarReplaceOne(), true);
       assert.match(wb.getFile('open.js'), /let alpha = 1;\nconst beta = 2;/);
 
-      // Replace All across remaining files must NOT open unopened files as tabs!
+      // Replace All requires confirmation modal with exact counts before mutating files, and must NOT open unopened files as tabs!
       wb._executeSidebarReplaceAll();
+      const replaceDlg = host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+      assert.ok(replaceDlg, 'Replace All must open confirmation dialog');
+      assert.match(replaceDlg.textContent, /3 matches across 3 files/);
+      // Unchanged before confirm
+      assert.equal(wb.getFile('src/a.js'), 'const gamma = 3;\n');
+      replaceDlg.querySelector('#cl-replace-all-confirm-btn').click();
       assert.deepEqual(wb.getOpenTabs(), ['open.js']);
       assert.equal(wb.getFile('src/a.js'), 'let gamma = 3;\n');
       assert.equal(wb.getFile('src/b.js'), 'let delta = 4;\n');
       assert.equal(wb.getFile('docs/notes.md'), 'const ignored = 5;\n');
+      const toastEl = host.querySelector('#cl-toast-container .codelab-toast');
+      assert.ok(toastEl, 'Replace All must display a completion toast after confirmation');
+      assert.match(toastEl.textContent, /Replaced 3 matches across 3 files/);
     } finally {
       cleanup();
     }
