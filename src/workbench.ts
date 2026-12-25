@@ -3797,6 +3797,70 @@ int main() {
       }
     }
 
+    _handleToolchainProgress(runtimeLabel, progress) {
+      if (!progress || typeof progress !== 'object') return;
+      const stage = String(progress.stage || 'downloading');
+      const percent = typeof progress.percent === 'number' && !Number.isNaN(progress.percent)
+        ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+        : null;
+      const loadedBytes = typeof progress.loadedBytes === 'number' && progress.loadedBytes > 0
+        ? progress.loadedBytes
+        : null;
+      const totalBytes = typeof progress.totalBytes === 'number' && progress.totalBytes > 0
+        ? progress.totalBytes
+        : null;
+
+      const dedupeKey = `${runtimeLabel}|${stage}|${percent}|${loadedBytes}|${progress.message || ''}`;
+      if (this._lastToolchainProgressKey === dedupeKey) return;
+
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const stageChanged = this._lastToolchainProgressStage !== `${runtimeLabel}:${stage}`;
+      const isTerminalStage = stage === 'ready' || stage === 'error' || percent === 100;
+      if (!stageChanged && !isTerminalStage && this._lastToolchainProgressAt && (now - this._lastToolchainProgressAt) < 100) {
+        return;
+      }
+
+      this._lastToolchainProgressKey = dedupeKey;
+      this._lastToolchainProgressStage = `${runtimeLabel}:${stage}`;
+      this._lastToolchainProgressAt = now;
+
+      const statusState =
+        stage === 'error'
+          ? 'error'
+          : stage === 'ready'
+            ? 'ready'
+            : (stage === 'compiling' || stage === 'linking')
+              ? 'running'
+              : 'fetching';
+
+      const pctText = percent !== null ? ` ${percent}%` : '';
+      let bytesText = '';
+      if (loadedBytes !== null && stage === 'downloading') {
+        const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+        if (totalBytes !== null && totalBytes >= loadedBytes) {
+          const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+          bytesText = ` (${loadedMb} / ${totalMb} MB)`;
+        } else {
+          bytesText = ` (${loadedMb} MB)`;
+        }
+      }
+
+      let statusText;
+      if (progress.message) {
+        const hasPercent = percent !== null && progress.message.includes('%');
+        const hasMb = /\bMB\b/i.test(progress.message);
+        statusText = `${progress.message}${!hasPercent ? pctText : ''}${!hasMb ? bytesText : ''}`;
+      } else {
+        statusText = `${runtimeLabel}: ${stage}${pctText}${bytesText}`;
+      }
+
+      this._setRuntimeStatus(statusState, statusText);
+
+      if (stageChanged && this.isRunning && typeof this._pushTerminalLog === 'function') {
+        this._pushTerminalLog({ type: 'system', text: `[${runtimeLabel}] ${statusText}` });
+      }
+    }
+
     _updateStatusBar() {
       if (!this.container) return;
       const dotEl = this.container.querySelector('#cl-status-dot');
@@ -3815,7 +3879,20 @@ int main() {
           (this.runtimeStatusState === 'running' || this.runtimeStatusState === 'fetching' ? ' is-running' :
            this.runtimeStatusState === 'error' ? ' is-error' : '');
       }
-      if (textEl) textEl.textContent = this.runtimeStatusText;
+      if (textEl) {
+        textEl.textContent = this.runtimeStatusText;
+        if (typeof textEl.setAttribute === 'function') {
+          textEl.setAttribute('title', this.runtimeStatusText);
+        }
+      }
+      const cancelEl = this.container.querySelector('#cl-status-cancel');
+      if (cancelEl) {
+        const canCancel = Boolean(
+          this.runtimeStatusState === 'fetching' &&
+          (this._activeCommandAbortController || this.isRunning)
+        );
+        cancelEl.style.display = canCancel ? 'inline-flex' : 'none';
+      }
       if (fileEl) {
         fileEl.textContent = this.activeTab === '__settings__'
           ? 'Settings'
@@ -3942,15 +4019,22 @@ int main() {
       }
       el.style.display = 'inline-flex';
       el.textContent = linux.label;
-      el.setAttribute('aria-label', `${linux.label}. Reset Linux machine`);
+      el.setAttribute(
+        'aria-label',
+        linux.status === 'error'
+          ? `${linux.label}. Retry starting Linux`
+          : linux.status === 'unsupported'
+            ? linux.label
+            : `${linux.label}. Reset Linux machine`
+      );
       el.setAttribute('data-linux-status', linux.status);
       el.setAttribute(
         'title',
         linux.status === 'unsupported'
-          ? `Real Linux needs WebAssembly JSPI (Chrome/Edge 137+, Firefox 153+, Safari 27+). ${(linux.problems || []).join('; ')}`
+          ? 'In-browser Linux requires a newer browser with full WebAssembly support (Chrome/Edge 137+, Firefox 153+, Safari 27+). Using the built-in simulated shell.'
           : linux.status === 'error'
-            ? `Linux failed to boot: ${linux.lastError || 'unknown error'}`
-            : 'Real Linux kernel running in your browser (unkernel). Click to reset the machine.'
+            ? `Linux failed to start: ${linux.lastError || 'unknown error'}. Click to retry.`
+            : 'In-browser Linux environment. Click to reset the machine.'
       );
     }
 
@@ -4159,13 +4243,22 @@ int main() {
 
     async resetLinuxMachine() {
       if (!this.linux) return false;
-      this._setRuntimeStatus('running', 'Resetting Linux machine...');
+      if (this.linux.status === 'unsupported') {
+        this._setRuntimeStatus('idle', 'Simulated shell · Linux unavailable in this browser');
+        this._updateLinuxStatusItem();
+        return false;
+      }
+      const isRetry = this.linux.status === 'error';
+      this._setRuntimeStatus('running', isRetry ? 'Retrying Linux boot...' : 'Resetting Linux machine...');
       const ok = await this.linux.reset();
       if (ok) {
         await this._linuxSyncWorkspace();
         await this._linuxPullWorkspace();
+        this._setRuntimeStatus('ready', isRetry ? `Ready · ${this.linux.options.distroName}` : 'Machine reset');
+      } else {
+        const reason = this.linux.lastError ? `: ${this.linux.lastError}` : '';
+        this._setRuntimeStatus('error', `Linux failed to start${reason} · Click Linux status to retry`);
       }
-      this._setRuntimeStatus(ok ? 'ready' : 'error', ok ? 'Machine reset' : 'Machine reset failed');
       this._updateLinuxStatusItem();
       return ok;
     }
@@ -5278,7 +5371,8 @@ int main() {
             <div class="codelab-statusbar__left">
               <span class="codelab-statusbar__item" id="cl-status-runtime">
                 <span class="codelab-statusbar__dot" id="cl-status-dot"></span>
-                <span id="cl-status-text">${escapeHtml(this.runtimeStatusText || 'Node.js v22 Worker · Idle')}</span>
+                <span id="cl-status-text" style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:bottom">${escapeHtml(this.runtimeStatusText || 'Node.js v22 Worker · Idle')}</span>
+                <button type="button" class="codelab-statusbar__btn" id="cl-status-cancel" data-cl-action="interrupt" title="Cancel runtime download" aria-label="Cancel runtime download" style="display:none">Cancel</button>
               </span>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control">

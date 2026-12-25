@@ -294,11 +294,11 @@ export class LinuxController {
       case 'ready':
         return `Linux · ${this.options.distroName} · ready`;
       case 'booting':
-        return `Linux · booting ${this.options.distroName}…`;
+        return `Linux · starting ${this.options.distroName}…`;
       case 'unsupported':
-        return 'Simulated shell (browser lacks JSPI)';
+        return 'Simulated shell (browser not supported)';
       case 'error':
-        return 'Linux failed to boot · simulated shell';
+        return 'Linux unavailable · Click to retry';
       default:
         return `Linux · ${this.options.distroName}`;
     }
@@ -351,12 +351,13 @@ export class LinuxController {
 
   private async _boot(): Promise<boolean> {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.lastError = null;
     this._setStatus('booting');
     try {
       const sdk = await this._loadSdk();
       const support = await sdk.checkSupport();
       if (!support || !support.ok) {
-        this.problems = (support && support.problems) || ['WebAssembly JSPI is not available'];
+        this.problems = (support && support.problems) || ['Browser lacks required WebAssembly features'];
         this._setStatus('unsupported', { problems: this.problems });
         this._resolveReady(false);
         return false;
@@ -374,9 +375,14 @@ export class LinuxController {
       this._resolveReady(true);
       return true;
     } catch (err) {
+      this._bootPromise = null;
+      this.vm = null;
       this.lastError = err instanceof Error ? err.message : String(err);
       this._setStatus('error', { error: this.lastError });
       this._resolveReady(false);
+      this.ready = new Promise<boolean>((resolve) => {
+        this._resolveReady = resolve;
+      });
       return false;
     }
   }
@@ -700,6 +706,13 @@ export class LinuxController {
   }
 
   private async _restore(snap?: unknown): Promise<boolean> {
+    if (this.status === 'unsupported') return false;
+    if (!snap && (!this.vm || this.status === 'error')) {
+      if (this.status === 'error') {
+        this._bootPromise = null;
+      }
+      return this.boot();
+    }
     if (!(await this.boot())) return false;
     const sdk = await this._loadSdk();
     const target = snap || this._stepSnapshot || this._baseSnapshot;
@@ -724,6 +737,8 @@ export class LinuxController {
       }
       return true;
     } catch (err) {
+      this._bootPromise = null;
+      this.vm = null;
       this.lastError = err instanceof Error ? err.message : String(err);
       this._setStatus('error', { error: this.lastError });
       return false;

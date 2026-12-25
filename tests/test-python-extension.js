@@ -423,6 +423,85 @@ NameError: name 'undefined_variable' is not defined
     assert.ok(stored[0].diags.length > 0, 'expected unclosed parenthesis diagnostic');
   });
 
+  await test('installPythonExtension forwards progress to #cl-status-text and preserves user onProgress', async () => {
+    const statusTextEl = { textContent: '' };
+    const statusDotEl = { className: '' };
+    const container = {
+      appendChild: () => {},
+      removeChild: () => {},
+      querySelector: (sel) => {
+        if (sel === '#cl-status-text') return statusTextEl;
+        if (sel === '#cl-status-dot') return statusDotEl;
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      style: {},
+      innerHTML: ''
+    };
+    const userEvents = [];
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'py-progress-test',
+      files: { 'main.py': 'print("ok")' }
+    });
+    wb.use(
+      pyExtMod.pythonExtension({
+        headlessMock: true,
+        onProgress: (evt) => userEvents.push(evt)
+      })
+    );
+    await wb.pythonToolchain.ensureLoaded();
+    assert.ok(userEvents.some((e) => e.stage === 'downloading'), 'user onProgress receives downloading stage');
+    assert.ok(userEvents.some((e) => e.stage === 'ready'), 'user onProgress receives ready stage');
+    assert.match(statusTextEl.textContent, /Python 3\.12/i);
+  });
+
+  await test('PythonToolchainManager.ensureLoaded and execute support AbortSignal cancellation', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager({
+      cdnBaseUrl: 'https://abort-test.invalid/pyodide/'
+    });
+
+    // Immediate pre-aborted signal
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () => mgr.ensureLoaded(preAborted.signal),
+      (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(mgr._loadingPromise, null, '_loadingPromise must remain null after abort');
+
+    // In-flight browser loadPyodide abort
+    const origWindow = globalThis.window;
+    const origDocument = globalThis.document;
+    globalThis.window = {
+      loadPyodide: () => new Promise(() => {}) // never resolves
+    };
+    globalThis.document = {
+      querySelector: () => null,
+      createElement: () => ({ setAttribute() {} }),
+      head: { appendChild() {} }
+    };
+    try {
+      const ctrl = new AbortController();
+      const loadP = mgr.ensureLoaded(ctrl.signal);
+      await new Promise((r) => setTimeout(r, 15));
+      ctrl.abort('cancelled');
+      await assert.rejects(() => loadP, (err) => err && err.name === 'AbortError');
+      assert.equal(mgr._loadingPromise, null, '_loadingPromise must be cleared on abort');
+      assert.equal(mgr.isLoaded(), false, 'pyodide must not be marked loaded on abort');
+
+      const execCtrl = new AbortController();
+      execCtrl.abort();
+      const execRes = await mgr.execute({ source: 'print(1)', signal: execCtrl.signal });
+      assert.equal(execRes.ok, false);
+      assert.equal(execRes.exitCode, 130);
+    } finally {
+      globalThis.window = origWindow;
+      globalThis.document = origDocument;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

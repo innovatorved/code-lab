@@ -1019,6 +1019,150 @@ async function main() {
     assert.ok(stored[0].diags.length > 0, 'expected unclosed brace diagnostic');
   });
 
+  await test('5.6 Failed clang/lld/sysroot download fails fast with exitCode 1 and no fabricated std::cout output', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync(
+      '/workspace/src/main.cpp',
+      '#include <iostream>\nint main() { std::cout << "FABRICATED_OUTPUT\\n"; return 0; }\n'
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      throw new Error(`Network blocked for ${url}`);
+    };
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://blocked.invalid/clang'
+      });
+      let streamedStderr = '';
+      const res = await toolchain.compile({
+        entry: '/workspace/src/main.cpp',
+        vfs,
+        onStderr: (chunk) => {
+          streamedStderr += chunk;
+        }
+      });
+      assert.equal(res.ok, false, 'compile must fail when native toolchain assets fail to load');
+      assert.equal(res.exitCode, 1, 'exitCode must be 1 on toolchain load failure');
+      assert.equal(res.wasmBinary, null);
+      assert.equal(res.stdout, '', 'must not fabricate std::cout output');
+      assert.ok(!res.stdout.includes('FABRICATED_OUTPUT'), 'must never emit regex-extracted std::cout');
+      assert.match(res.stderr, /failed to load/i);
+      assert.match(res.stderr, /Network blocked/i);
+      assert.match(res.stderr, /retry/i);
+      assert.equal(streamedStderr, res.stderr);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.7 installCppExtension wires status bar progress with user onProgress and supports AbortSignal cancellation', async () => {
+    const statusTextEl = { textContent: '' };
+    const statusDotEl = { className: '' };
+    const cancelEl = { style: { display: 'none' } };
+    const container = {
+      innerHTML: '',
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      querySelector(sel) {
+        if (sel === '#cl-status-text') return statusTextEl;
+        if (sel === '#cl-status-dot') return statusDotEl;
+        if (sel === '#cl-status-cancel') return cancelEl;
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+      appendChild() {}
+    };
+
+    const userEvents = [];
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'cpp-progress-abort-test',
+      files: { 'main.cpp': '#include <iostream>\nint main() { return 0; }\n' }
+    });
+    wb.use(
+      cppExtMod.cppExtension({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://progress.invalid/clang',
+        onProgress: (ev) => userEvents.push(ev)
+      })
+    );
+
+    const origFetch = globalThis.fetch;
+    let fetchAborted = false;
+    globalThis.fetch = async (_url, init) => {
+      const signal = init && init.signal;
+      let chunkCount = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(4 * 1024 * 1024) : null) },
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (signal && signal.aborted) {
+                  fetchAborted = true;
+                  const err = new Error('aborted');
+                  err.name = 'AbortError';
+                  throw err;
+                }
+                chunkCount++;
+                if (chunkCount === 1) {
+                  return { done: false, value: new Uint8Array(1024 * 1024) };
+                }
+                return new Promise((_resolve, reject) => {
+                  const onAbort = () => {
+                    fetchAborted = true;
+                    const err = new Error('aborted');
+                    err.name = 'AbortError';
+                    reject(err);
+                  };
+                  if (signal) {
+                    if (signal.aborted) onAbort();
+                    else signal.addEventListener('abort', onAbort, { once: true });
+                  }
+                });
+              },
+              async cancel() {
+                fetchAborted = true;
+              }
+            };
+          }
+        }
+      };
+    };
+
+    try {
+      const abortCtrl = new AbortController();
+      wb._activeCommandAbortController = abortCtrl;
+      wb.isRunning = true;
+
+      const loadPromise = wb.cppToolchain.ensureLoaded(abortCtrl.signal);
+      await new Promise((r) => setTimeout(r, 25));
+
+      assert.ok(userEvents.length >= 1, 'user onProgress callback must still receive events');
+      assert.equal(wb.runtimeStatusState, 'fetching');
+      assert.match(statusTextEl.textContent, /Downloading/i);
+      assert.match(statusTextEl.textContent, /%/);
+      assert.equal(cancelEl.style.display, 'inline-flex', 'cancel button should show while fetching');
+
+      abortCtrl.abort('user-cancelled');
+      await assert.rejects(() => loadPromise, (err) => err && err.name === 'AbortError');
+      assert.equal(fetchAborted, true, 'aborting signal must cancel active fetch/reader');
+      assert.equal(wb.cppToolchain._loadingPromise, null, '_loadingPromise must be cleared after abort');
+      assert.equal(wb.cppToolchain.nativeToolchainUnavailable, false, 'abort must not poison nativeToolchainUnavailable');
+
+      wb._setRuntimeStatus('idle', 'Ready · Node v22 VFS');
+      assert.equal(cancelEl.style.display, 'none', 'cancel button hides when idle');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
