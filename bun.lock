@@ -48,6 +48,9 @@
     "packages/sql": {
       "name": "@code-lab/sql",
       "version": "0.7.4",
+      "dependencies": {
+        "@code-lab/core": "workspace:*",
+      },
     },
     "packages/ui": {
       "name": "@code-lab/ui",

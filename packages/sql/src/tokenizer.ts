@@ -1,3 +1,4 @@
+import { escapeHtml } from '@code-lab/core';
 import type { SqlDiagnostic, SqlDialect } from './types';
 
 export type SqlTokenType =
@@ -343,11 +344,7 @@ export function tokenizeSql(sql: string, dialect: SqlDialect = 'postgres'): SqlT
 }
 
 export function escapeSqlHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return escapeHtml(raw);
 }
 
 function tokenCssClass(type: SqlTokenType): string | null {

@@ -729,6 +729,8 @@ export default CodeLabRuntime;
 const SHELL_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${htmlCode}
+  if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
 ${scmCode}
   if (typeof CodeLabScm !== 'undefined') root.CodeLabScm = CodeLabScm;
   (function () {
@@ -743,6 +745,8 @@ ${shellCode}
 
 const SHELL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${htmlCode}
+if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
 ${scmCode}
 if (typeof CodeLabScm !== 'undefined') _root.CodeLabScm = CodeLabScm;
 (function () {
@@ -780,6 +784,8 @@ export default CodeLabShell;
 const TERMINAL_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${htmlCode}
+  if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
   (function () {
 ${terminalCode}
   })();
@@ -792,6 +798,8 @@ ${terminalCode}
 
 const TERMINAL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${htmlCode}
+if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
 (function () {
 ${terminalCode}
 })();

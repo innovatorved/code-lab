@@ -106,13 +106,11 @@
   }
 
   function escapeHtml(str) {
-    if (str == null) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    const htmlHelper = _termRoot && _termRoot.CodeLabHtml;
+    if (htmlHelper && typeof htmlHelper.escapeHtml === 'function') {
+      return htmlHelper.escapeHtml(str);
+    }
+    throw new Error('CodeLabHtml.escapeHtml is not available on global root');
   }
 
   function resolveAnsiControlCodes(raw) {

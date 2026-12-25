@@ -3946,11 +3946,11 @@
         target = (!exists(rootIdx) && exists(pubIdx)) ? pubIdx : rootIdx; // SPA fallback
       }
       if (!exists(target)) {
-        const safePath = String(pathname)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;');
+        const htmlHelper = (root && root.CodeLabHtml)
+          || (typeof globalThis !== 'undefined' ? globalThis.CodeLabHtml : null);
+        const safePath = (htmlHelper && typeof htmlHelper.escapeHtml === 'function')
+          ? htmlHelper.escapeHtml(pathname)
+          : String(pathname);
         return new Response(
           `<!doctype html><meta charset="utf-8"><title>404</title><h1>404 Not Found</h1><p>${safePath}</p>`,
           { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } }
