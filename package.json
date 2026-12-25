@@ -125,6 +125,7 @@
     "typecheck": "bun x tsc --noEmit",
     "typecheck:strict": "bun x tsc -p tsconfig.strict.json",
     "test": "bun run tools/bundle.js && bun run tests/run-all.js",
+    "test:contrast": "node tests/test-theme-contrast.js",
     "test:all": "bun run test",
     "test:unit": "bun run tests/run-all.js --filter=test-",
     "test:e2e": "bun run tools/bundle.js && bun run tests/e2e/run-all-e2e.js",

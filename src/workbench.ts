@@ -672,7 +672,8 @@
             'editor.background': '#0f0f10',
             'editor.foreground': '#f4f4f5',
             'editorGutter.background': '#0f0f10',
-            'editorLineNumber.foreground': '#6e6e77',
+            'editorLineNumber.foreground': '#8e8e97',
+            'editorLineNumber.dimmedForeground': '#808089',
             'editorLineNumber.activeForeground': '#f4f4f5',
             'editor.lineHighlightBackground': '#18181a99',
             'editor.lineHighlightBorder': '#00000000',
@@ -682,9 +683,9 @@
             'editorIndentGuide.background1': '#27272a80',
             'editorIndentGuide.activeBackground1': '#3a3a3e',
             'editorWidget.background': '#18181a',
-            'editorWidget.border': '#27272a',
+            'editorWidget.border': '#686870',
             'editorHoverWidget.background': '#18181a',
-            'editorHoverWidget.border': '#27272a',
+            'editorHoverWidget.border': '#686870',
             'scrollbarSlider.background': '#3a3a3e66',
             'scrollbarSlider.hoverBackground': '#52525b99'
           }
@@ -705,7 +706,8 @@
             'editor.background': '#ffffff',
             'editor.foreground': '#171717',
             'editorGutter.background': '#ffffff',
-            'editorLineNumber.foreground': '#8c8c8c',
+            'editorLineNumber.foreground': '#666666',
+            'editorLineNumber.dimmedForeground': '#6e6e6e',
             'editorLineNumber.activeForeground': '#171717',
             'editor.lineHighlightBackground': '#f7f7f7',
             'editor.lineHighlightBorder': '#00000000',
@@ -715,9 +717,9 @@
             'editorIndentGuide.background1': '#e5e5e5',
             'editorIndentGuide.activeBackground1': '#d4d4d4',
             'editorWidget.background': '#ffffff',
-            'editorWidget.border': '#e5e5e5',
+            'editorWidget.border': '#8a8a8a',
             'editorHoverWidget.background': '#ffffff',
-            'editorHoverWidget.border': '#e5e5e5'
+            'editorHoverWidget.border': '#8a8a8a'
           }
         });
 

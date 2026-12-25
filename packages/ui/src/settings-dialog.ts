@@ -115,7 +115,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   height: 32px;
   padding: 0 10px;
   border-radius: var(--cl-radius-md, 6px);
-  border: 1px solid var(--cl-input-border, var(--cl-border, #27272a));
+  border: 1px solid var(--cl-input-border, var(--cl-border, #686870));
   background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
@@ -129,7 +129,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-settings-search:hover {
-  border-color: var(--cl-border-strong, #3a3a3e);
+  border-color: var(--cl-border-strong, #82828c);
 }
 
 .cl-settings-search:focus {
@@ -362,7 +362,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   height: 28px;
   padding: 0 10px;
   border-radius: var(--cl-radius-md, 6px);
-  border: 1px solid var(--cl-input-border, var(--cl-border, #27272a));
+  border: 1px solid var(--cl-input-border, var(--cl-border, #686870));
   background: var(--cl-widget-bg, var(--cl-input-bg, #18181a));
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
@@ -376,7 +376,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 
 .cl-ui-btn:hover {
   background: var(--cl-list-hover, var(--cl-bg-hover, #1f1f22));
-  border-color: var(--cl-border-strong, #3a3a3e);
+  border-color: var(--cl-border-strong, #82828c);
 }
 
 .cl-ui-btn--primary {
@@ -400,7 +400,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   height: 30px;
   padding: 0 9px;
   border-radius: var(--cl-radius-md, 6px);
-  border: 1px solid var(--cl-input-border, var(--cl-border, #27272a));
+  border: 1px solid var(--cl-input-border, var(--cl-border, #686870));
   background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
   color: var(--cl-fg, #f4f4f5);
   font-family: var(--cl-ui-sans);
@@ -410,7 +410,7 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
 }
 
 .cl-ui-control:hover {
-  border-color: var(--cl-border-strong, #3a3a3e);
+  border-color: var(--cl-border-strong, #82828c);
 }
 
 .cl-ui-control:focus {

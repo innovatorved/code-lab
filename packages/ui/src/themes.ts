@@ -35,16 +35,16 @@ export const DARK_THEME: ThemeDefinition = {
     '--cl-chrome-bg': '#141415',
     '--cl-widget-bg': '#18181a',
     '--cl-input-bg': '#141415',
-    '--cl-input-border': '#27272a',
+    '--cl-input-border': '#686870',
     '--cl-fg': '#f4f4f5',
     '--cl-fg-active': '#ffffff',
     '--cl-fg-prose': '#d4d4d8',
     '--cl-muted': '#a1a1aa',
     '--cl-fg-muted': '#a1a1aa',
     '--cl-fg-faint': '#8e8e97',
-    '--cl-border': '#27272a',
+    '--cl-border': '#686870',
     '--cl-border-subtle': '#1d1d20',
-    '--cl-border-strong': '#3a3a3e',
+    '--cl-border-strong': '#82828c',
     '--cl-accent': '#f4f4f5',
     '--cl-accent-hover': '#ffffff',
     '--cl-accent-fg': '#0f0f10',
@@ -74,7 +74,7 @@ export const DARK_THEME: ThemeDefinition = {
     '--cl-warning-border': 'rgba(251, 191, 36, 0.30)',
     '--cl-info': '#e4e4e7',
     '--cl-info-bg': '#1d1d20',
-    '--cl-info-border': '#323236'
+    '--cl-info-border': '#686870'
   }
 };
 
@@ -95,16 +95,16 @@ export const LIGHT_THEME: ThemeDefinition = {
     '--cl-chrome-bg': '#f7f7f7',
     '--cl-widget-bg': '#ffffff',
     '--cl-input-bg': '#ffffff',
-    '--cl-input-border': '#dcdcdc',
+    '--cl-input-border': '#737373',
     '--cl-fg': '#171717',
     '--cl-fg-active': '#0a0a0a',
     '--cl-fg-prose': '#2b2b2b',
     '--cl-muted': '#5c5c5c',
     '--cl-fg-muted': '#5c5c5c',
-    '--cl-fg-faint': '#6b6b6b',
-    '--cl-border': '#e5e5e5',
+    '--cl-fg-faint': '#5e5e5e',
+    '--cl-border': '#8a8a8a',
     '--cl-border-subtle': '#ededed',
-    '--cl-border-strong': '#d4d4d4',
+    '--cl-border-strong': '#737373',
     '--cl-accent': '#171717',
     '--cl-accent-hover': '#2b2b2b',
     '--cl-accent-fg': '#ffffff',
@@ -119,7 +119,7 @@ export const LIGHT_THEME: ThemeDefinition = {
     '--cl-list-active-fg': '#0a0a0a',
     '--cl-badge-bg': '#e6e6e6',
     '--cl-badge-fg': '#171717',
-    '--cl-git-modified': '#b54708',
+    '--cl-git-modified': '#9a3b04',
     '--cl-git-added': '#067647',
     '--cl-git-untracked': '#067647',
     '--cl-git-deleted': '#b42318',
@@ -129,12 +129,12 @@ export const LIGHT_THEME: ThemeDefinition = {
     '--cl-error': '#b42318',
     '--cl-error-bg': '#fef3f2',
     '--cl-error-border': '#fecdca',
-    '--cl-warning': '#b54708',
+    '--cl-warning': '#9a3b04',
     '--cl-warning-bg': '#fffaeb',
     '--cl-warning-border': '#fedf89',
     '--cl-info': '#171717',
     '--cl-info-bg': '#f3f3f3',
-    '--cl-info-border': '#dcdcdc'
+    '--cl-info-border': '#8a8a8a'
   }
 };
 

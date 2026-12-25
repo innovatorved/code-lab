@@ -1004,7 +1004,7 @@ async function runTier1() {
     const css = fs.readFileSync(cssPath, 'utf8');
     assert.match(css, /--cl-bg:\s*var\(--ds-canvas,\s*var\(--bg,\s*#0f0f10\)\)/i, 'Dark editor background must default to #0f0f10 with host fallback');
     assert.match(css, /#141415/i, 'Dark chrome surface must default to #141415');
-    assert.match(css, /#27272a/i, 'Dark border must default to #27272a');
+    assert.match(css, /#686870/i, 'Dark border must default to #686870');
     assert.match(css, /#f4f4f5/i, 'Dark foreground must default to #f4f4f5');
     assert.match(css, /"Geist"/, 'Sans font stack must prioritize Geist');
     assert.match(css, /"Geist Mono"/, 'Mono font stack must prioritize Geist Mono');
@@ -1015,7 +1015,7 @@ async function runTier1() {
     const css = fs.readFileSync(cssPath, 'utf8');
     assert.match(css, /#fff(?:fff)?\b/i, 'Light editor background must default to #ffffff');
     assert.match(css, /#f7f7f7/i, 'Light chrome surface must default to #f7f7f7');
-    assert.match(css, /#e5e5e5/i, 'Light border must default to #e5e5e5');
+    assert.match(css, /#8a8a8a/i, 'Light border must default to #8a8a8a');
     assert.match(css, /#171717/i, 'Light foreground must default to #171717');
   });
 
