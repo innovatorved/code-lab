@@ -1065,7 +1065,6 @@ int main() {
       CodeLabWorkbench._instances.add(this);
       this._syncingWorkspaceSettingsFile = false;
       this._applyingConfigTheme = false;
-      this._applyingConfigSidebar = false;
       this._userSwitchedDrawerTab = false;
       this.outputLogs = [];
       this.instanceId = options.instanceId || (`cl-${++_workbenchInstanceCounter}`);
@@ -1266,7 +1265,6 @@ int main() {
       this._initialLabId = this.labId;
       this._initialReferenceFiles = { ...this.referenceFiles };
       this._initialHasGuidedLab = this.hasGuidedLab;
-      this._initialMode = this.mode;
       this._initialLang = this.lang;
       this.sqlDialect = (
         options.sqlDialect === 'sqlite' ||
@@ -1311,7 +1309,6 @@ int main() {
         : 220;
       this.panelMaximized = Boolean(this.savedState?.panelMaximized);
       this._activeTopMenu = null;
-      this._activeSubmenu = null;
       this._topbarMenuOutsideHandler = null;
       this._searchState = {
         query: '',
@@ -1339,7 +1336,6 @@ int main() {
           ? 'sql-results'
           : ((this.hasGuidedLab && this.mode === 'guided') ? 'tests' : 'terminal')
       );
-      this.testSuiteVisible = Boolean(this.hasGuidedLab && this.mode === 'guided');
       this.lastDurationMs = null;
       this.lastPeakMemoryBytes = null;
       this.customStdin = (options && options.stdin) || '';
@@ -1373,13 +1369,8 @@ int main() {
       this.isFullscreen = false;
       this.isRunning = false;
       this.isCreatingFile = false;
-      this.contextMenuOpen = false;
-      this._contextMenuItems = [];
-      this.paletteOpen = false;
       this.paletteMode = 'commands';
       this.paletteSelectedIndex = 0;
-      this._paletteFilteredItems = [];
-      this._diffState = null;
       this._stepDecorations = [];
       this.cursorPos = { lineNumber: 1, column: 1 };
       this.lastRunDurationMs = null;
@@ -4733,7 +4724,6 @@ int main() {
       const brandLabel = (this.title && this.title !== 'custom-lab' && this.title !== this.labId) ? this.title : 'code-lab';
       const isGuideCollapsed = !this.hasGuidedLab || this.mode === 'sandbox' || !this.steps.length;
       const isSingleSql = this._isSingleFileSqlMode();
-      const showSqlTab = Boolean(this.lang === 'sql' || this.lastSqlResult);
       const sidebarRight = Boolean(
         this.configuration && this.configuration.get('workbench.sidebar.defaultLocation', 'left') === 'right'
       );
@@ -9844,7 +9834,6 @@ int main() {
         const scope = (this.options && this.options.previewSwScope) || ((explicitSwUrl || isDistPath) ? './' : '/');
         navigator.serviceWorker.register(url, { scope })
           .then((reg) => {
-            this._previewSwRegistration = reg;
             this._previewSwReady = true;
             this._pushPreviewCsp(reg);
           })
@@ -13956,8 +13945,6 @@ int main() {
               this.openFile(symFile);
               this._revealLineColInActiveEditor(symLine, symCol);
             }
-          } else if (action === 'open-welcome') {
-            this.openWelcomeTab();
           } else if (action === 'welcome-new-file') {
             this.closeWelcomeTab();
             this.setSidebarView('explorer', { ensureOpen: true, focus: false });
@@ -14100,7 +14087,6 @@ int main() {
           } else if (action === 'open-port-client') {
             const port = actionBtn.dataset.port || actionBtn.dataset.clPort;
             if (port) {
-              this.httpClientUrl = `http://localhost:${port}/`;
               if (this.httpClientState) {
                 this.httpClientState.url = `http://localhost:${port}/`;
               }
@@ -14122,28 +14108,23 @@ int main() {
             this._sendHttpClientRequest();
           } else if (action === 'http-tab') {
             const nextTab = actionBtn.dataset.tab || actionBtn.dataset.clHttpTab || actionBtn.dataset.httpTab || 'preview';
-            this.httpActiveTab = nextTab;
             if (this.httpClientState) {
               this.httpClientState.activeResponseTab = nextTab;
             }
             this._renderDrawerBody();
           } else if (action === 'clear-net-traces') {
             this.lastHttpTrace = [];
-            this.selectedNetTraceIdx = null;
             if (this.networkFilter) {
               this.networkFilter.selectedTraceId = null;
             }
             this._renderDrawerBody();
           } else if (action === 'select-net-trace') {
             const traceId = actionBtn.dataset.traceId || actionBtn.dataset.clTraceId || null;
-            const idx = Number(actionBtn.dataset.traceIdx);
-            this.selectedNetTraceIdx = Number.isNaN(idx) ? null : idx;
             if (this.networkFilter) {
               this.networkFilter.selectedTraceId = traceId;
             }
             this._renderDrawerBody();
           } else if (action === 'close-net-detail') {
-            this.selectedNetTraceIdx = null;
             if (this.networkFilter) {
               this.networkFilter.selectedTraceId = null;
             }
@@ -14404,7 +14385,6 @@ int main() {
       }
       const safeX = Math.max(8, Number(x) || 80);
       const safeY = Math.max(8, Number(y) || 80);
-      this._contextMenuItems = items;
 
       const itemsHtml = items.map(item => {
         if (item.divider) {
@@ -14435,7 +14415,6 @@ int main() {
       const prior = this._contextMenuReturnFocusEl || null;
       this._contextMenuReturnFocusEl = null;
       if (slot) slot.innerHTML = '';
-      this._contextMenuItems = null;
       if (hadMenu && (!opts || opts.restoreFocus !== false) && typeof document !== 'undefined') {
         const ae = document.activeElement;
         if (!ae || ae === document.body || ae === document.documentElement) {
@@ -16693,7 +16672,6 @@ int main() {
       }
 
       this.isRunning = true;
-      this.testSuiteVisible = true;
       this.drawerTab = 'tests';
       this._refreshDrawerTabs();
       this._updateRunStateUI();
@@ -16849,7 +16827,6 @@ int main() {
       if (this.isRunning) return null;
       const name = step.title || step.id || `Step ${stepIndex + 1}`;
       this.isRunning = true;
-      this.testSuiteVisible = true;
       this.drawerTab = 'tests';
       this._refreshDrawerTabs();
       this._updateRunStateUI();
@@ -18370,20 +18347,6 @@ int main() {
           }
         }
       };
-    }
-
-    _resolveShellPath(rawPath) {
-      if (!rawPath || rawPath === '.') return this.cwd || '/workspace';
-      if (rawPath === '~') return '/workspace';
-      let p = rawPath.startsWith('/') ? rawPath : `${this.cwd || '/workspace'}/${rawPath}`;
-      const parts = p.split('/');
-      const stack = [];
-      for (const part of parts) {
-        if (!part || part === '.') continue;
-        if (part === '..') stack.pop();
-        else stack.push(part);
-      }
-      return '/' + stack.join('/');
     }
 
     async _handleReplCommand(cmd, opts = null) {
