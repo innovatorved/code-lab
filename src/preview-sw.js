@@ -281,9 +281,20 @@ self.addEventListener('fetch', (event) => {
   // redirected back under `/__preview/:port/` so no preview document ever runs
   // at a non-`/__preview/` URL on the host origin.
   const referrer = event.request.referrer || '';
-  const refMatch = referrer.match(/\/__preview\/(\d+)/);
-  if (refMatch) {
-    const refPort = Number(refMatch[1]);
+  if (!referrer) return;
+
+  let refUrl;
+  try {
+    refUrl = new URL(referrer);
+  } catch {
+    // Opaque or malformed referrer; let the network handle the request.
+    return;
+  }
+  if (refUrl.origin !== self.location.origin) return;
+
+  const refPreview = parsePreviewPath(refUrl.pathname);
+  if (refPreview) {
+    const refPort = refPreview.port;
     if (event.request.mode === 'navigate') {
       const redirectUrl = `${url.origin}${PREVIEW_PREFIX}${refPort}${url.pathname}${url.search || ''}`;
       event.respondWith(Response.redirect(redirectUrl, 302));

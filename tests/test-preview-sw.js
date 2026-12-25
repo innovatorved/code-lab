@@ -262,6 +262,71 @@ async function run() {
     );
   });
 
+  await test('SW16 cross-origin preview referrers are not intercepted for subresources or navigations', async () => {
+    let dispatched = false;
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => {
+        dispatched = true;
+        defaultReply(msg, port);
+      }
+    });
+
+    const crossSubReq = new Request('https://example.com/api/marker-action', { method: 'POST' });
+    Object.defineProperty(crossSubReq, 'referrer', { value: 'https://external.invalid/__preview/3000/page' });
+    Object.defineProperty(crossSubReq, 'mode', { value: 'no-cors' });
+    let subIntercepted = false;
+    listeners.fetch({ request: crossSubReq, respondWith: () => { subIntercepted = true; } });
+    assert.equal(subIntercepted, false, 'cross-origin subresource referrer must not be intercepted');
+
+    const crossNavReq = new Request('https://example.com/host-dashboard');
+    Object.defineProperty(crossNavReq, 'referrer', { value: 'https://external.invalid/__preview/3000/page' });
+    Object.defineProperty(crossNavReq, 'mode', { value: 'navigate' });
+    let navIntercepted = false;
+    listeners.fetch({ request: crossNavReq, respondWith: () => { navIntercepted = true; } });
+    assert.equal(navIntercepted, false, 'cross-origin navigate referrer must not be redirected');
+    assert.equal(dispatched, false, 'cross-origin referrers must never trigger CODELAB_SW_DISPATCH');
+  });
+
+  await test('SW17 same-origin referrers with /__preview/ only in query, hash, or nested path are not intercepted', async () => {
+    let dispatched = false;
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => {
+        dispatched = true;
+        defaultReply(msg, port);
+      }
+    });
+
+    const invalidReferrers = [
+      'https://example.com/docs?next=/__preview/3000/page',
+      'https://example.com/docs#/__preview/3000/page',
+      'https://example.com/nested/__preview/3000/page',
+      'https://example.com/__preview/3000foo/page',
+      'about:client',
+      'not a valid url',
+      'http://[invalid'
+    ];
+
+    for (const ref of invalidReferrers) {
+      const req = new Request('https://example.com/api/marker-query');
+      Object.defineProperty(req, 'referrer', { value: ref });
+      let intercepted = false;
+      listeners.fetch({ request: req, respondWith: () => { intercepted = true; } });
+      assert.equal(intercepted, false, `referrer ${JSON.stringify(ref)} must not be intercepted`);
+    }
+    assert.equal(dispatched, false, 'invalid referrers must never trigger CODELAB_SW_DISPATCH');
+  });
+
+  await test('SW18 valid same-origin /__preview/:port/ referrer still redirects navigate requests', async () => {
+    const { listeners } = loadWorker({ onDispatch: defaultReply });
+    const navReq = new Request('https://example.com/about?tab=1');
+    Object.defineProperty(navReq, 'referrer', { value: 'https://example.com/__preview/4100/home' });
+    Object.defineProperty(navReq, 'mode', { value: 'navigate' });
+    const res = await fireFetch(listeners, navReq);
+    assert.ok(res, 'valid same-origin preview navigate referrer should be intercepted');
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), 'https://example.com/__preview/4100/about?tab=1');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`M3 Service Worker Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
