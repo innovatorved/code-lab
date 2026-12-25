@@ -3051,7 +3051,9 @@ function __initVirtualRuntime(rootScope) {
         }
         this.host = options.host || options.hostname || '127.0.0.1';
         this.port = Number(options.port) || 80;
-        this.method = String(options.method || 'GET').toUpperCase();
+        this.method = (typeof options.method === 'string' && options.method.trim())
+          ? options.method.trim().toUpperCase()
+          : 'GET';
         this.path = options.path || '/';
         this.headers = lowercaseHeaders(options.headers || {});
         if (!this.headers.host) {

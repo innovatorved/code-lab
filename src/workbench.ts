@@ -104,6 +104,17 @@
     return SAFE_LINK_SCHEMES.has(schemeMatch[1].toLowerCase()) ? trimmed : '#';
   }
 
+  const SAFE_HTTP_METHOD_CLASSES = new Set(['get', 'post', 'put', 'patch', 'delete']);
+
+  function normalizeMethodLabel(method) {
+    return typeof method === 'string' && method.trim() ? method : 'GET';
+  }
+
+  function safeMethodClass(method) {
+    const normalized = normalizeMethodLabel(method).trim().toLowerCase();
+    return SAFE_HTTP_METHOD_CLASSES.has(normalized) ? normalized : 'other';
+  }
+
   function formatErrorText(err) {
     if (!err) return '';
     if (typeof err === 'string') return err;
@@ -1963,7 +1974,8 @@ int main() {
           } catch (err) {
             this.logger.debug('Could not parse portTable dispatch URL.', err);
           }
-          const method = String((init && init.method) || 'GET').toUpperCase();
+          const rawMethod = init && init.method;
+          const method = (typeof rawMethod === 'string' && rawMethod.trim()) ? rawMethod.trim().toUpperCase() : 'GET';
           const fromPort = (init && init._fromPort) ? Number(init._fromPort) : null;
           try {
             const res = await origDispatch(url, init);
@@ -8512,7 +8524,7 @@ int main() {
       }
 
       const filtered = traces.filter(t => {
-        if (filter.method && filter.method !== 'ALL' && (t.method || 'GET').toUpperCase() !== filter.method) return false;
+        if (filter.method && filter.method !== 'ALL' && normalizeMethodLabel(t.method).trim().toUpperCase() !== filter.method) return false;
         if (filter.status && filter.status !== 'ALL') {
           const s = Number(t.status || 0);
           if (filter.status === '2xx' && (s < 200 || s >= 300)) return false;
@@ -8554,11 +8566,11 @@ int main() {
           return `
             <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
               <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
-              <td><span class="codelab-method-badge codelab-method-${(t.method || 'GET').toLowerCase()}">${escapeHtml(t.method || 'GET')}</span></td>
+              <td><span class="codelab-method-badge codelab-method-${safeMethodClass(t.method)}">${escapeHtml(normalizeMethodLabel(t.method))}</span></td>
               <td class="codelab-net-path" title="${escapeHtml(t.url || '/')}">${escapeHtml(t.url || '/')}</td>
               <td><code>${escapeHtml(hopLabel)}</code></td>
-              <td class="cl-ui-metric-cell">${(t.durationMs || 0).toFixed(1)} ms</td>
-              <td class="cl-ui-metric-cell">${t.size != null ? t.size : 0} B</td>
+              <td class="cl-ui-metric-cell">${(Number(t.durationMs) || 0).toFixed(1)} ms</td>
+              <td class="cl-ui-metric-cell">${escapeHtml(String(t.size != null ? t.size : 0))} B</td>
               <td class="codelab-waterfall-cell">
                 <div class="codelab-waterfall-track">
                   <div class="codelab-waterfall-bar" style="width:${widthPct}%;"></div>
@@ -8581,7 +8593,7 @@ int main() {
           <div class="codelab-net-detail">
             <div class="codelab-net-detail__head">
               <span style="font-weight:600;display:flex;align-items:center;gap:8px;">
-                <span class="codelab-method-badge codelab-method-${(selectedTrace.method || 'GET').toLowerCase()}">${escapeHtml(selectedTrace.method || 'GET')}</span>
+                <span class="codelab-method-badge codelab-method-${safeMethodClass(selectedTrace.method)}">${escapeHtml(normalizeMethodLabel(selectedTrace.method))}</span>
                 <span>${escapeHtml(selectedTrace.url || '/')}</span>
               </span>
               <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="close-net-detail">Close</button>
@@ -8589,12 +8601,12 @@ int main() {
             <div class="codelab-net-detail__body">
               <div class="codelab-net-detail__section">
                 <div class="codelab-detail-label">General</div>
-                <div class="codelab-detail-kv"><strong>URL:</strong> 127.0.0.1:${selectedTrace.port}${escapeHtml(selectedTrace.url || '/')}</div>
-                ${selectedTrace.fromPort ? `<div class="codelab-detail-kv"><strong>Caller Port:</strong> :${selectedTrace.fromPort}</div>` : ''}
+                <div class="codelab-detail-kv"><strong>URL:</strong> 127.0.0.1:${escapeHtml(String(selectedTrace.port ?? ''))}${escapeHtml(selectedTrace.url || '/')}</div>
+                ${selectedTrace.fromPort ? `<div class="codelab-detail-kv"><strong>Caller Port:</strong> :${escapeHtml(String(selectedTrace.fromPort))}</div>` : ''}
                 ${selectedTrace.chaosEffect ? `<div class="codelab-detail-kv"><strong>Chaos Fault:</strong> ${escapeHtml(String(selectedTrace.chaosEffect))}</div>` : ''}
-                <div class="codelab-detail-kv"><strong>Status:</strong> ${selectedTrace.status} ${escapeHtml(selectedTrace.statusText || '')}</div>
-                <div class="codelab-detail-kv"><strong>Duration:</strong> ${(selectedTrace.durationMs || 0).toFixed(2)} ms</div>
-                <div class="codelab-detail-kv"><strong>Size:</strong> ${selectedTrace.size || 0} bytes</div>
+                <div class="codelab-detail-kv"><strong>Status:</strong> ${escapeHtml(String(selectedTrace.status ?? ''))} ${escapeHtml(selectedTrace.statusText || '')}</div>
+                <div class="codelab-detail-kv"><strong>Duration:</strong> ${(Number(selectedTrace.durationMs) || 0).toFixed(2)} ms</div>
+                <div class="codelab-detail-kv"><strong>Size:</strong> ${escapeHtml(String(selectedTrace.size ?? 0))} bytes</div>
               </div>
               <div class="codelab-net-detail__section">
                 <div class="codelab-detail-label">Request Headers</div>
@@ -8710,7 +8722,7 @@ int main() {
       const traces = this.lastHttpTrace || [];
       const filter = this.networkFilter;
       const filtered = traces.filter(t => {
-        if (filter.method !== 'ALL' && (t.method || 'GET').toUpperCase() !== filter.method) return false;
+        if (filter.method !== 'ALL' && normalizeMethodLabel(t.method).trim().toUpperCase() !== filter.method) return false;
         if (filter.status !== 'ALL') {
           const s = Number(t.status || 0);
           if (filter.status === '2xx' && (s < 200 || s >= 300)) return false;
@@ -8752,11 +8764,11 @@ int main() {
           return `
             <tr class="codelab-net-row ${isSelected ? 'selected' : ''}" data-cl-action="select-net-trace" data-trace-id="${escapeHtml(t.id || '')}" data-cl-trace-id="${escapeHtml(t.id || '')}">
               <td><span class="codelab-status-badge ${statusClass}">${escapeHtml(statusLabel)}</span>${chaosChip}</td>
-              <td><span class="codelab-method-badge codelab-method-${(t.method || 'GET').toLowerCase()}">${escapeHtml(t.method || 'GET')}</span></td>
+              <td><span class="codelab-method-badge codelab-method-${safeMethodClass(t.method)}">${escapeHtml(normalizeMethodLabel(t.method))}</span></td>
               <td class="codelab-net-path" title="${escapeHtml(t.url || '/')}">${escapeHtml(t.url || '/')}</td>
               <td><code>${escapeHtml(hopLabel)}</code></td>
-              <td class="cl-ui-metric-cell">${(t.durationMs || 0).toFixed(1)} ms</td>
-              <td class="cl-ui-metric-cell">${t.size != null ? t.size : 0} B</td>
+              <td class="cl-ui-metric-cell">${(Number(t.durationMs) || 0).toFixed(1)} ms</td>
+              <td class="cl-ui-metric-cell">${escapeHtml(String(t.size != null ? t.size : 0))} B</td>
               <td class="codelab-waterfall-cell">
                 <div class="codelab-waterfall-track">
                   <div class="codelab-waterfall-bar" style="width:${widthPct}%;"></div>
