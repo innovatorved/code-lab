@@ -101,12 +101,124 @@ export type LinuxControllerOptions = LinuxExtensionOptions & {
 };
 
 const SKIP_SYNC_PREFIXES = ['.git/', '.codelab/', 'node_modules/'];
+const MAX_PULL_FILE_BYTES = 524288;
+const BASE64_LINE_WIDTH = 4096;
 
-/** Accepts `dir/file.sh`-style relative paths only: no absolute paths, `.`/`..` segments, NUL, or backslashes. */
+interface PullCacheEntry {
+  size: number;
+  fingerprint: string;
+  content: string;
+}
+
+interface ManifestDirEntry {
+  kind: 'D';
+  rel: string;
+}
+
+interface ManifestFileEntry {
+  kind: 'F';
+  rel: string;
+  size: number | null;
+  fingerprint: string | null;
+}
+
+type ManifestEntry = ManifestDirEntry | ManifestFileEntry;
+
+/** Accepts `dir/file.sh`-style relative paths only: no absolute paths, `.`/`..` segments, NUL, newlines, or backslashes. */
 export function isSafeWorkspacePath(rel: string): boolean {
   if (typeof rel !== 'string' || rel.length === 0 || rel.length > 1024) return false;
-  if (rel.startsWith('/') || rel.includes('\\') || rel.includes('\u0000')) return false;
+  if (rel.startsWith('/') || rel.includes('\\') || rel.includes('\u0000') || rel.includes('\n') || rel.includes('\r')) return false;
   return rel.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
+}
+
+function encodeBase64(data: string | Uint8Array): string {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  if (bytes.length === 0) return '';
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(clean, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function formatBatchWritePayload(entries: Array<{ path: string; data: string | Uint8Array }>): string {
+  const parts: string[] = [];
+  for (const entry of entries) {
+    parts.push(`${entry.path}\n`);
+    const b64 = encodeBase64(entry.data);
+    for (let i = 0; i < b64.length; i += BASE64_LINE_WIDTH) {
+      parts.push(`${b64.slice(i, i + BASE64_LINE_WIDTH)}\n`);
+    }
+    parts.push('.\n');
+  }
+  return parts.join('');
+}
+
+function parseManifestLine(rawLine: string): ManifestEntry | null {
+  const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+  if (!line) return null;
+  if (line.startsWith('D\t')) {
+    const rel = line.slice(2).replace(/^\.\//, '').replace(/\/+$/, '');
+    return { kind: 'D', rel };
+  }
+  if (line.startsWith('F\t')) {
+    const t1 = line.indexOf('\t', 2);
+    const t2 = t1 !== -1 ? line.indexOf('\t', t1 + 1) : -1;
+    if (t1 === -1 || t2 === -1) {
+      const rel = line.slice(2).replace(/^\.\//, '').replace(/\/+$/, '');
+      return { kind: 'F', rel, size: null, fingerprint: null };
+    }
+    const sizeRaw = line.slice(2, t1);
+    const fpRaw = line.slice(t1 + 1, t2);
+    const rel = line.slice(t2 + 1).replace(/^\.\//, '').replace(/\/+$/, '');
+    const size = /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : null;
+    const fingerprint = fpRaw.length > 0 ? fpRaw : null;
+    return { kind: 'F', rel, size, fingerprint };
+  }
+  return null;
+}
+
+function parseBatchReadOutput(stdout: string): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  let currentRel: string | null = null;
+  let chunks: string[] = [];
+  for (const rawLine of stdout.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (currentRel === null) {
+      if (line.startsWith('OK\t')) {
+        currentRel = line.slice(3);
+        chunks = [];
+      }
+      continue;
+    }
+    if (line === '.') {
+      out.set(currentRel, decodeBase64ToBytes(chunks.join('')));
+      currentRel = null;
+      chunks = [];
+    } else if (line.length > 0) {
+      chunks.push(line);
+    }
+  }
+  return out;
 }
 
 function joinGuestPath(dir: string, rel: string): string {
@@ -157,6 +269,7 @@ export class LinuxController {
   private _baseSnapshot: unknown = null;
   private _stepSnapshot: unknown = null;
   private _synced = new Map<string, string>();
+  private _pullCache = new Map<string, PullCacheEntry>();
   private _queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: LinuxControllerOptions) {
@@ -268,20 +381,46 @@ export class LinuxController {
     }
   }
 
+  private async _writeFilesBatch(
+    vm: UnkernelVm,
+    entries: Array<{ path: string; data: string | Uint8Array }>,
+    opts: { user?: string | number; chmodAllRead?: boolean } = {}
+  ): Promise<UnkernelExecResult> {
+    const chmodLine = opts.chmodAllRead ? '  chmod a+r "$p" || exit 1\n' : '';
+    const script = [
+      'while IFS= read -r p; do',
+      '  [ -n "$p" ] || continue',
+      '  mkdir -p "$(dirname "$p")" || exit 1',
+      '  {',
+      '    while IFS= read -r chunk; do',
+      '      [ "$chunk" = "." ] && break',
+      '      printf \'%s\\n\' "$chunk"',
+      '    done',
+      '  } | base64 -d > "$p" || exit 1',
+      chmodLine ? chmodLine.trimEnd() : '',
+      'done'
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const execOpts: { input: string; user?: string | number } = {
+      input: formatBatchWritePayload(entries)
+    };
+    if (opts.user !== undefined) execOpts.user = opts.user;
+    return vm.exec('sh', ['-c', script], execOpts);
+  }
+
   private async _prepareGuest(): Promise<void> {
     const vm = this._requireVm();
     const dir = this.options.workspaceDir;
     await vm.exec('sh', ['-c', 'mkdir -p "$1" && chown 1000:1000 "$1" 2>/dev/null; true', 'sh', dir], { user: 'root' });
     const mounts = this.options.lessonMounts || {};
+    const files: Array<{ path: string; data: string | Uint8Array }> = [];
     for (const [root, tree] of Object.entries(mounts)) {
-      const files: Array<{ path: string; data: string | Uint8Array }> = [];
       flattenMountTree(tree, root.replace(/\/+$/, ''), files);
-      for (const f of files) {
-        await vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1" && chmod a+r "$1"', 'sh', f.path], {
-          user: 'root',
-          input: f.data
-        });
-      }
+    }
+    if (files.length > 0) {
+      const r = await this._writeFilesBatch(vm, files, { user: 'root', chmodAllRead: true });
+      if (r.exitCode !== 0) throw new Error(`linux: could not write lesson mounts: ${r.stderr}`);
     }
   }
 
@@ -337,19 +476,26 @@ export class LinuxController {
     return this._enqueue(async () => {
       if (!(await this.boot())) return 0;
       const vm = this._requireVm();
-      let written = 0;
+      const pending: Array<{ rel: string; path: string; data: string }> = [];
       for (const [rel, content] of Object.entries(files || {})) {
         if (SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p))) continue;
         if (!isSafeWorkspacePath(rel)) throw new Error(`linux: refusing unsafe workspace path "${rel}"`);
         const text = String(content ?? '');
         if (this._synced.get(rel) === text) continue;
-        const target = joinGuestPath(this.options.workspaceDir, rel);
-        const r = await vm.exec('sh', ['-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', target], { input: text });
-        if (r.exitCode !== 0) throw new Error(`linux: could not write ${target}: ${r.stderr}`);
-        this._synced.set(rel, text);
-        written++;
+        pending.push({ rel, path: joinGuestPath(this.options.workspaceDir, rel), data: text });
       }
-      return written;
+      if (pending.length === 0) return 0;
+      const r = await this._writeFilesBatch(vm, pending);
+      for (const entry of pending) {
+        this._pullCache.delete(entry.rel);
+      }
+      if (r.exitCode !== 0) {
+        throw new Error(`linux: could not write workspace files: ${r.stderr}`);
+      }
+      for (const entry of pending) {
+        this._synced.set(entry.rel, entry.data);
+      }
+      return pending.length;
     });
   }
 
@@ -366,51 +512,104 @@ export class LinuxController {
       if (!this.isReady || !this.vm) return null;
       const vm = this.vm;
       const wsDir = this.options.workspaceDir.replace(/\/+$/, '') || '/workspace';
-      // POSIX-portable find (no GNU -mindepth) so BusyBox/toybox distros work reliably.
-      const listScript = [
-        `cd "$1" 2>/dev/null || exit 0`,
-        `find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune -o -print | while IFS= read -r p; do`,
-        `  [ "$p" = "." ] && continue`,
-        `  rel="\${p#./}"`,
-        `  if [ -d "$rel" ]; then`,
-        `    printf 'D\\t%s\\n' "$rel"`,
-        `  elif [ -f "$rel" ]; then`,
-        `    sz=$(wc -c < "$rel" 2>/dev/null || echo 0)`,
-        `    if [ "$sz" -le 524288 ] 2>/dev/null; then`,
-        `      printf 'F\\t%s\\n' "$rel"`,
-        `    fi`,
-        `  fi`,
-        `done`
+      // POSIX-portable find + batched stat (no GNU -mindepth, no per-file wc -c forks) so BusyBox/toybox distros work reliably.
+      const manifestScript = [
+        'cd "$1" 2>/dev/null || exit 0',
+        'if stat -c \'%s\t%i|%Y|%Z|%y\' . >/dev/null 2>&1; then',
+        '  fmt=\'F\t%s\t%i|%Y|%Z|%y\t%n\'',
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
+        '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
+        'elif stat -c \'%s\t%i|%Y|%Z\' . >/dev/null 2>&1; then',
+        '  fmt=\'F\t%s\t%i|%Y|%Z\t%n\'',
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
+        '    -o \\( -type f -exec stat -c "$fmt" {} + \\)',
+        'else',
+        '  find . \\( -name .git -o -name node_modules -o -name .codelab \\) -prune \\',
+        '    -o \\( -type d ! -name . -exec printf \'D\\t%s\\n\' {} + \\) \\',
+        '    -o \\( -type f -exec printf \'F\\t\\t\\t%s\\n\' {} + \\)',
+        'fi'
       ].join('\n');
-      const listRes = await vm.exec('sh', ['-c', listScript, 'sh', wsDir], { user: 'root' });
+      const listRes = await vm.exec('sh', ['-c', manifestScript, 'sh', wsDir], { user: 'root' });
       if (listRes.exitCode !== 0) return null;
 
       const folders: string[] = [];
-      const filePaths: string[] = [];
-      for (const line of String(listRes.stdout || '').split('\n')) {
-        if (!line) continue;
-        const tab = line.indexOf('\t');
-        if (tab <= 0) continue;
-        const kind = line.slice(0, tab);
-        const rel = line.slice(tab + 1).replace(/\/+$/, '');
-        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel)) continue;
-        if (kind === 'D') folders.push(rel);
-        else if (kind === 'F') filePaths.push(rel);
-      }
-
+      const seenFolders = new Set<string>();
       const files: Record<string, string> = {};
-      for (const rel of filePaths) {
-        const target = joinGuestPath(wsDir, rel);
-        const r = await vm.exec('cat', [target], { user: 'root' });
-        if (r.exitCode === 0) {
-          files[rel] = r.stdout;
-          this._synced.set(rel, r.stdout);
+      const toFetch: ManifestFileEntry[] = [];
+      const fetchMeta = new Map<string, ManifestFileEntry>();
+
+      for (const rawLine of String(listRes.stdout || '').split('\n')) {
+        const entry = parseManifestLine(rawLine);
+        if (!entry) continue;
+        const rel = entry.rel;
+        if (!rel || SKIP_SYNC_PREFIXES.some((p) => rel.startsWith(p)) || !isSafeWorkspacePath(rel)) continue;
+        if (entry.kind === 'D') {
+          if (!seenFolders.has(rel)) {
+            seenFolders.add(rel);
+            folders.push(rel);
+          }
+          continue;
+        }
+        if (entry.size !== null && entry.size > MAX_PULL_FILE_BYTES) continue;
+        const cached = this._pullCache.get(rel);
+        if (
+          cached &&
+          entry.size !== null &&
+          entry.fingerprint !== null &&
+          cached.size === entry.size &&
+          cached.fingerprint === entry.fingerprint
+        ) {
+          files[rel] = cached.content;
+          this._synced.set(rel, cached.content);
+        } else {
+          toFetch.push(entry);
+          fetchMeta.set(rel, entry);
         }
       }
-      // Prune deleted paths from _synced cache
+
+      if (toFetch.length > 0) {
+        const fetchScript = [
+          'cd "$1" 2>/dev/null || exit 0',
+          'while IFS= read -r rel; do',
+          '  [ -n "$rel" ] || continue',
+          '  [ -f "$rel" ] && [ -r "$rel" ] || continue',
+          '  printf \'OK\\t%s\\n\' "$rel"',
+          '  base64 < "$rel"',
+          '  printf \'\\n.\\n\'',
+          'done'
+        ].join('\n');
+        const fetchInput = `${toFetch.map((e) => e.rel).join('\n')}\n`;
+        const fetchRes = await vm.exec('sh', ['-c', fetchScript, 'sh', wsDir], { user: 'root', input: fetchInput });
+        if (fetchRes.exitCode !== 0) return null;
+
+        const decoder = new TextDecoder();
+        const fetchedBytes = parseBatchReadOutput(String(fetchRes.stdout || ''));
+        for (const [rel, bytes] of fetchedBytes.entries()) {
+          const meta = fetchMeta.get(rel);
+          if (!meta) continue;
+          if (bytes.byteLength > MAX_PULL_FILE_BYTES) continue;
+          const content = decoder.decode(bytes);
+          files[rel] = content;
+          this._synced.set(rel, content);
+          if (meta.size !== null && meta.fingerprint !== null) {
+            this._pullCache.set(rel, { size: meta.size, fingerprint: meta.fingerprint, content });
+          } else {
+            this._pullCache.delete(rel);
+          }
+        }
+      }
+
+      // Prune deleted paths from _synced and _pullCache
       for (const key of Array.from(this._synced.keys())) {
         if (!Object.prototype.hasOwnProperty.call(files, key)) {
           this._synced.delete(key);
+        }
+      }
+      for (const key of Array.from(this._pullCache.keys())) {
+        if (!Object.prototype.hasOwnProperty.call(files, key)) {
+          this._pullCache.delete(key);
         }
       }
       return { files, folders };
@@ -508,6 +707,7 @@ export class LinuxController {
     const old = this.vm;
     this.vm = null;
     this._synced.clear();
+    this._pullCache.clear();
     this._setStatus('booting');
     try {
       if (old) old.stop();
@@ -648,6 +848,8 @@ export class LinuxController {
     for (const id of [...this._sessions.keys()]) await this.detachTerminal(id);
     const vm = this.vm;
     this.vm = null;
+    this._synced.clear();
+    this._pullCache.clear();
     this._baseSnapshot = null;
     this._stepSnapshot = null;
     if (vm) {
