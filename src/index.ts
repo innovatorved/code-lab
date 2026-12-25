@@ -47,6 +47,7 @@ export {
   createPosixShell,
   cloneGitHubRepository,
   parseGitHubRepoUrl,
+  GitHubCloneError,
   CodeLabShell
 } from './shell';
 export * from './terminal';

@@ -193,11 +193,30 @@ export const CloneProgressPhaseSchema = z.enum([
 
 export type CloneProgressPhase = z.infer<typeof CloneProgressPhaseSchema>;
 
+export const CloneTruncationSummarySchema = z.object({
+  truncated: z.boolean(),
+  totalSkipped: z.number().int().nonnegative(),
+  skippedBinary: z.number().int().nonnegative(),
+  skippedTooLarge: z.number().int().nonnegative(),
+  skippedOverLimit: z.number().int().nonnegative(),
+  maxFiles: z.number().int().positive(),
+  maxFileSize: z.number().int().positive(),
+  samplePaths: z.object({
+    binary: z.array(z.string()),
+    tooLarge: z.array(z.string()),
+    overLimit: z.array(z.string())
+  })
+});
+
+export type CloneTruncationSummary = z.infer<typeof CloneTruncationSummarySchema>;
+
 export const CloneProgressEventSchema = z.object({
   phase: CloneProgressPhaseSchema,
   message: z.string(),
   loaded: z.number().optional(),
-  total: z.number().optional()
+  total: z.number().optional(),
+  code: z.string().optional(),
+  truncation: CloneTruncationSummarySchema.optional()
 });
 
 export type CloneProgressEvent = z.infer<typeof CloneProgressEventSchema>;
@@ -206,6 +225,8 @@ export const GitHubCloneOptionsSchema = z.object({
   intoRoot: z.boolean().default(true),
   targetDir: z.string().default('/workspace'),
   branch: z.string().optional(),
+  token: z.string().optional(),
+  signal: z.any().optional(),
   depth: z.number().int().positive().optional(),
   maxFiles: z.number().int().positive().default(2000),
   maxFileSize: z.number().int().positive().default(5 * 1024 * 1024),

@@ -391,6 +391,7 @@
       min-height: 0;
       position: relative;
       display: flex;
+      flex-direction: column;
       width: 100vw;
     }
 
@@ -681,6 +682,59 @@
       color: var(--fg);
     }
 
+    /* Streaming Clone Progress Wrapper & Cancel Control */
+    .progress-wrapper {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .progress-wrapper.active {
+      display: flex;
+    }
+
+    .progress-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .progress-header-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-faint);
+    }
+
+    .cancel-btn {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 10px;
+      background: var(--error-muted);
+      color: var(--error);
+      border: 1px solid var(--error-border);
+      border-radius: var(--r-sm);
+      font-size: 11.5px;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    }
+
+    .cancel-btn.active {
+      display: inline-flex;
+    }
+
+    .cancel-btn:hover {
+      background: var(--error);
+      color: var(--fg-inv);
+      border-color: var(--error);
+    }
+
     /* Streaming Clone Progress Box (kept mounted in accessibility tree when empty) */
     .progress-box {
       display: flex;
@@ -771,6 +825,179 @@
     .progress-line.mounting { color: var(--warning); }
     .progress-line.ready { color: var(--success); font-weight: 500; }
     .progress-line.error { color: var(--error); font-weight: 500; }
+    .progress-line.cancelled { color: var(--warning); font-weight: 500; }
+
+    /* Structured Clone Error Panel */
+    .clone-error-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--error-muted);
+      border: 1px solid var(--error-border);
+      border-radius: var(--r-md);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--fg);
+    }
+
+    .clone-error-panel.active {
+      display: flex;
+    }
+
+    .clone-error-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .clone-error-code {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: var(--r-sm);
+      background: var(--bg);
+      border: 1px solid var(--error-border);
+      color: var(--error);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+
+    .clone-error-countdown {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--warning);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clone-error-message {
+      color: var(--fg);
+      font-weight: 500;
+      word-break: break-word;
+    }
+
+    .clone-error-hint {
+      color: var(--fg-muted);
+      font-size: 11.5px;
+    }
+
+    .clone-token-row {
+      display: none;
+      gap: 8px;
+      align-items: center;
+      margin-top: 2px;
+    }
+
+    .clone-token-row.active {
+      display: flex;
+    }
+
+    .clone-token-input {
+      flex: 1;
+      height: 32px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r-sm);
+      padding: 0 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg);
+    }
+
+    .clone-token-input::placeholder {
+      color: var(--fg-faint);
+    }
+
+    .clone-retry-btn {
+      height: 32px;
+      padding: 0 12px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      border: 1px solid var(--accent);
+      border-radius: var(--r-sm);
+      font-size: 12px;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .clone-retry-btn:hover {
+      background: var(--accent-hover);
+    }
+
+    .clone-token-note {
+      display: none;
+      font-size: 10.5px;
+      color: var(--fg-faint);
+    }
+
+    .clone-token-note.active {
+      display: block;
+    }
+
+    /* Dismissible Truncation Banner */
+    .truncation-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      background: var(--warning-muted);
+      border-bottom: 1px solid var(--warning-border);
+      color: var(--fg);
+      font-size: 12px;
+      line-height: 1.4;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+
+    .truncation-banner.active {
+      display: flex;
+    }
+
+    .truncation-banner-body {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .truncation-banner-icon {
+      color: var(--warning);
+      flex-shrink: 0;
+    }
+
+    .truncation-banner-text {
+      color: var(--fg);
+    }
+
+    .truncation-banner-samples {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fg-muted);
+    }
+
+    .truncation-banner-dismiss {
+      flex-shrink: 0;
+      padding: 3px 9px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--warning-border);
+      background: var(--bg-alt);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+    }
+
+    .truncation-banner-dismiss:hover {
+      background: var(--surface-hover);
+    }
 
     .alt-actions {
       display: flex;
@@ -834,6 +1061,7 @@
       width: 100%;
       height: 100%;
       flex: 1;
+      min-height: 0;
     }
 
     #codelab-mount .codelab {
@@ -945,8 +1173,39 @@
             </div>
           </div>
 
-          <!-- Streaming Logs Box -->
-          <div class="progress-box" id="progress-box" role="log" aria-live="polite" aria-atomic="false" aria-label="Clone and workspace progress"></div>
+          <!-- Streaming Logs Box + Cancel Control -->
+          <div class="progress-wrapper" id="progress-wrapper">
+            <div class="progress-header">
+              <span class="progress-header-label">Clone Activity</span>
+              <button type="button" class="cancel-btn" id="landing-cancel-btn">Cancel</button>
+            </div>
+            <div class="progress-box" id="progress-box" role="log" aria-live="polite" aria-atomic="false" aria-label="Clone and workspace progress"></div>
+          </div>
+
+          <!-- Structured Clone Error & Recovery Panel -->
+          <div class="clone-error-panel" id="clone-error-panel" role="alert" aria-live="polite">
+            <div class="clone-error-header">
+              <span class="clone-error-code" id="clone-error-code">ERROR</span>
+              <span class="clone-error-countdown" id="clone-rate-limit-countdown"></span>
+            </div>
+            <div class="clone-error-message" id="clone-error-message"></div>
+            <div class="clone-error-hint" id="clone-error-hint"></div>
+            <div class="clone-token-row" id="clone-token-row">
+              <label for="landing-token-input" class="visually-hidden">GitHub personal access token (memory only)</label>
+              <input
+                type="password"
+                id="landing-token-input"
+                class="clone-token-input"
+                placeholder="ghp_... (optional GitHub token, kept in memory only)"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" class="clone-retry-btn" id="landing-retry-token-btn">Retry with token</button>
+            </div>
+            <div class="clone-token-note" id="clone-token-note">
+              Token is stored in page memory only and is never written to localStorage, URL parameters, or .git/config.
+            </div>
+          </div>
 
           <div class="alt-actions">
             <button type="button" class="alt-link" id="open-empty-btn">Open blank workspace &rarr;</button>
@@ -955,6 +1214,16 @@
         </form>
       </div>
     </dialog>
+
+    <!-- Dismissible Truncation Warning Banner -->
+    <div class="truncation-banner" id="truncation-banner" role="status" aria-live="polite">
+      <div class="truncation-banner-body">
+        <svg class="truncation-banner-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span class="truncation-banner-text" id="truncation-banner-text"></span>
+        <span class="truncation-banner-samples" id="truncation-banner-samples"></span>
+      </div>
+      <button type="button" class="truncation-banner-dismiss" id="truncation-banner-dismiss" aria-label="Dismiss truncation warning">Dismiss</button>
+    </div>
 
     <!-- Fullscreen CodeLab Workbench Mount -->
     <div id="codelab-mount"></div>
@@ -967,7 +1236,22 @@
       const landingForm = document.getElementById('landing-form');
       const repoInput = document.getElementById('landing-repo-input');
       const cloneBtn = document.getElementById('landing-clone-btn');
+      const progressWrapper = document.getElementById('progress-wrapper');
       const progressBox = document.getElementById('progress-box');
+      const cancelBtn = document.getElementById('landing-cancel-btn');
+      const errorPanel = document.getElementById('clone-error-panel');
+      const errorCodeEl = document.getElementById('clone-error-code');
+      const errorCountdownEl = document.getElementById('clone-rate-limit-countdown');
+      const errorMessageEl = document.getElementById('clone-error-message');
+      const errorHintEl = document.getElementById('clone-error-hint');
+      const tokenRowEl = document.getElementById('clone-token-row');
+      const tokenInputEl = document.getElementById('landing-token-input');
+      const retryTokenBtn = document.getElementById('landing-retry-token-btn');
+      const tokenNoteEl = document.getElementById('clone-token-note');
+      const truncationBanner = document.getElementById('truncation-banner');
+      const truncationBannerText = document.getElementById('truncation-banner-text');
+      const truncationBannerSamples = document.getElementById('truncation-banner-samples');
+      const truncationBannerDismiss = document.getElementById('truncation-banner-dismiss');
       const openEmptyBtn = document.getElementById('open-empty-btn');
       const openLauncherBtn = document.getElementById('open-launcher-btn');
       const openWelcomeBtn = document.getElementById('open-welcome-btn');
@@ -983,6 +1267,10 @@
       let pendingProgressEntry = null;
       let lastDownloadLogAt = 0;
       let launcherOpenedByButton = false;
+      let activeCloneController = null;
+      let sessionGitHubToken = '';
+      let rateLimitTimerId = null;
+      let lastAttemptedRepo = '';
 
       function updateTopbarWorkspaceLabel(label) {
         if (!topbarWorkspaceLabel) return;
@@ -1025,7 +1313,142 @@
         }
       }
 
+      function clearRateLimitTimer() {
+        if (rateLimitTimerId !== null) {
+          clearInterval(rateLimitTimerId);
+          rateLimitTimerId = null;
+        }
+      }
+
+      function formatCountdown(msRemaining) {
+        const totalSec = Math.max(0, Math.ceil(msRemaining / 1000));
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        if (mins > 0) {
+          return `Resets in ${mins}m ${String(secs).padStart(2, '0')}s`;
+        }
+        return `Resets in ${secs}s`;
+      }
+
+      function hideCloneError() {
+        clearRateLimitTimer();
+        if (errorPanel) errorPanel.classList.remove('active');
+        if (errorCountdownEl) errorCountdownEl.textContent = '';
+        if (tokenRowEl) tokenRowEl.classList.remove('active');
+        if (tokenNoteEl) tokenNoteEl.classList.remove('active');
+      }
+
+      function renderCloneError(err, targetRepo) {
+        clearRateLimitTimer();
+        lastAttemptedRepo = targetRepo || lastAttemptedRepo;
+        const code = (err && err.code) ? String(err.code) : 'CLONE_ERROR';
+        const message = (err && err.message) ? String(err.message) : String(err || 'Repository clone failed');
+        const defaultHints = {
+          INVALID_URL: 'Enter a valid GitHub URL or owner/repo shorthand (e.g. mdn/todo-react).',
+          RATE_LIMITED: 'GitHub unauthenticated API quota exhausted. Wait for reset or retry immediately with an in-memory GitHub token.',
+          PRIVATE_OR_UNAUTHORIZED: 'This repository may be private or require authentication. Provide an in-memory GitHub token to retry.',
+          NOT_FOUND: 'Check the repository owner/name spelling, or provide a GitHub token if the repository is private.',
+          BRANCH_NOT_FOUND: 'Verify that the branch, tag, or commit exists in this repository.',
+          NETWORK_OFFLINE: 'Check your network connection and retry.'
+        };
+        const hint = (err && err.hint) ? String(err.hint) : (defaultHints[code] || 'Verify the repository URL and try again.');
+
+        if (errorCodeEl) errorCodeEl.textContent = code;
+        if (errorMessageEl) errorMessageEl.textContent = message;
+        if (errorHintEl) errorHintEl.textContent = hint;
+
+        if (errorCountdownEl) {
+          if (code === 'RATE_LIMITED' && err && typeof err.resetAt === 'number' && err.resetAt > 0) {
+            const updateCountdown = () => {
+              const remaining = err.resetAt - Date.now();
+              if (remaining <= 0) {
+                errorCountdownEl.textContent = 'Quota reset — ready to retry';
+                clearRateLimitTimer();
+              } else {
+                errorCountdownEl.textContent = formatCountdown(remaining);
+              }
+            };
+            updateCountdown();
+            rateLimitTimerId = setInterval(updateCountdown, 1000);
+          } else {
+            errorCountdownEl.textContent = '';
+          }
+        }
+
+        const allowTokenRetry = code === 'RATE_LIMITED' || code === 'PRIVATE_OR_UNAUTHORIZED' || code === 'NOT_FOUND';
+        if (tokenRowEl) tokenRowEl.classList.toggle('active', allowTokenRetry);
+        if (tokenNoteEl) tokenNoteEl.classList.toggle('active', allowTokenRetry);
+        if (tokenInputEl && sessionGitHubToken && !tokenInputEl.value) {
+          tokenInputEl.value = sessionGitHubToken;
+        }
+        if (errorPanel) errorPanel.classList.add('active');
+      }
+
+      function hideTruncationBanner() {
+        if (truncationBanner) truncationBanner.classList.remove('active');
+      }
+
+      function showTruncationBanner(truncation, repoLabel) {
+        if (!truncationBanner || !truncation || !truncation.truncated || !truncation.totalSkipped) {
+          hideTruncationBanner();
+          return;
+        }
+        const reasons = [];
+        if (truncation.skippedBinary > 0) {
+          reasons.push(`${truncation.skippedBinary} binary`);
+        }
+        if (truncation.skippedTooLarge > 0) {
+          const maxKb = Math.round((truncation.maxFileSize || 512 * 1024) / 1024);
+          reasons.push(`${truncation.skippedTooLarge} over ${maxKb} KB`);
+        }
+        if (truncation.skippedOverLimit > 0) {
+          reasons.push(`${truncation.skippedOverLimit} over ${truncation.maxFiles || 250}-file limit`);
+        }
+        const label = repoLabel ? ` (${repoLabel})` : '';
+        if (truncationBannerText) {
+          truncationBannerText.textContent = `Partial import${label}: ${truncation.totalSkipped} file${truncation.totalSkipped === 1 ? '' : 's'} skipped (${reasons.join(', ')}).`;
+        }
+        const samples = [];
+        if (truncation.samplePaths) {
+          for (const bucket of [truncation.samplePaths.binary, truncation.samplePaths.tooLarge, truncation.samplePaths.overLimit]) {
+            if (Array.isArray(bucket)) {
+              for (const p of bucket) {
+                if (samples.length < 3 && p) samples.push(p);
+              }
+            }
+          }
+        }
+        if (truncationBannerSamples) {
+          truncationBannerSamples.textContent = samples.length > 0 ? `Examples: ${samples.join(', ')}` : '';
+        }
+        truncationBanner.classList.add('active');
+      }
+
+      if (truncationBannerDismiss) {
+        truncationBannerDismiss.addEventListener('click', hideTruncationBanner);
+      }
+
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => {
+          if (activeCloneController) {
+            activeCloneController.abort();
+          }
+        });
+      }
+
+      if (retryTokenBtn) {
+        retryTokenBtn.addEventListener('click', () => {
+          const enteredToken = tokenInputEl ? tokenInputEl.value.trim() : '';
+          sessionGitHubToken = enteredToken;
+          const repoToClone = (repoInput && repoInput.value.trim()) || lastAttemptedRepo;
+          if (repoToClone) {
+            executeClone(repoToClone, { forceClone: true, skipConfirm: true, token: sessionGitHubToken });
+          }
+        });
+      }
+
       function appendProgressLine(phase, message) {
+        if (progressWrapper) progressWrapper.classList.add('active');
         progressBox.classList.add('active');
         const line = document.createElement('div');
         line.className = 'progress-line ' + (phase || '');
@@ -1303,7 +1726,7 @@
         }
 
         let targetLabId = labId;
-        if (options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
+        if (!options.skipConfirm && options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
           const ide = ensureIde();
           if (ide && typeof ide._showWorkspaceConfirmModal === 'function') {
             hideLandingOverlay({ restoreFocus: false });
@@ -1319,23 +1742,38 @@
             if (choice === 'isolated') {
               targetLabId = `${labId}-${Date.now().toString(36)}`;
             }
+            landingOverlay.classList.remove('hidden');
           }
         }
 
         cloneBtn.disabled = true;
+        hideCloneError();
+        hideTruncationBanner();
+        lastAttemptedRepo = targetRepo;
         progressBox.innerHTML = '';
+        if (progressWrapper) progressWrapper.classList.add('active');
+        if (cancelBtn) cancelBtn.classList.add('active');
         logProgress('connecting', `Connecting to GitHub API for ${targetRepo}...`);
 
+        if (activeCloneController) {
+          try { activeCloneController.abort(); } catch (_) {}
+        }
+        const controller = new AbortController();
+        activeCloneController = controller;
+        const effectiveToken = typeof options.token === 'string' ? options.token.trim() : sessionGitHubToken;
+
         try {
-          const ide = ensureIde({ labId: targetLabId });
+          // If an IDE instance already exists, reuse it so transactional staging VFS
+          // rollback preserves the previous workspace if the clone is cancelled or fails.
+          const ide = ideInstance || ensureIde({ labId: targetLabId });
           if (!ide) {
             throw new Error('CodeLab SDK failed to initialize');
           }
 
           logProgress('metadata', 'Fetching repository tree and metadata...');
 
-          const cloneFn = (typeof ide.cloneRepo === 'function') 
-            ? ide.cloneRepo.bind(ide) 
+          const cloneFn = (typeof ide.cloneRepo === 'function')
+            ? ide.cloneRepo.bind(ide)
             : (window.CodeLab && typeof window.CodeLab.cloneRepo === 'function')
               ? ((r, opts) => window.CodeLab.cloneRepo(r, ide.shell ? ide.shell.vfs : null, opts))
               : null;
@@ -1346,9 +1784,18 @@
 
           logProgress('downloading', 'Downloading source files into virtual filesystem...');
 
+          let latestTruncation = null;
           const result = await cloneFn(targetRepo, {
             intoRoot: true,
+            signal: controller.signal,
+            token: effectiveToken || undefined,
             onProgress: (evt) => {
+              if (evt && evt.truncation) {
+                latestTruncation = evt.truncation;
+              }
+              if (evt && (evt.code === 'ABORTED' || controller.signal.aborted)) {
+                return;
+              }
               if (evt && evt.message) {
                 logProgress(evt.phase || 'downloading', evt.message);
               }
@@ -1359,9 +1806,16 @@
           logProgress('mounting', `Synchronizing ${count} files into Monaco editor & explorer...`);
           logProgress('ready', `✓ Cloned ${result.owner || ''}/${result.repo || targetRepo}@${result.branch || 'main'} successfully!`);
 
-          // Update URL without full reload
+          const truncationSummary = result.truncation || latestTruncation;
+          if (truncationSummary && truncationSummary.truncated) {
+            showTruncationBanner(truncationSummary, `${result.owner || ''}/${result.repo || targetRepo}`);
+          } else {
+            hideTruncationBanner();
+          }
+
+          // Update URL without full reload (never include auth tokens in URL or storage)
           replaceUrlParams({ repo: targetRepo });
-          saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: targetLabId });
+          saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: ide.labId || targetLabId });
           updateTopbarWorkspaceLabel(targetRepo);
 
           // Transition to full IDE (do not auto-run/preview cloned repos; let the user run explicitly)
@@ -1374,8 +1828,22 @@
           }, 350);
 
         } catch (err) {
-          logProgress('error', `Error: ${err.message || err}`);
+          const isCancelled = Boolean(
+            controller.signal.aborted ||
+            (err && (err.name === 'AbortError' || err.code === 'ABORTED'))
+          );
+          if (isCancelled) {
+            hideCloneError();
+            logProgress('cancelled', 'Clone cancelled. Previous workspace preserved.');
+          } else {
+            logProgress('error', `Error: ${err && err.message ? err.message : err}`);
+            renderCloneError(err, targetRepo);
+          }
         } finally {
+          if (activeCloneController === controller) {
+            activeCloneController = null;
+          }
+          if (cancelBtn) cancelBtn.classList.remove('active');
           cloneBtn.disabled = false;
         }
       }
