@@ -1053,12 +1053,28 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   // 5. VIRTUAL IN-MEMORY POSIX FILESYSTEM (node:fs)
   // =========================================================================
+  let _nextVfsIdCounter = 1;
+
   function createVirtualFs(initialFiles = {}, vfsOptions = {}) {
+    const vfsId = `vfs_${_nextVfsIdCounter++}_${Math.random().toString(36).slice(2, 8)}`;
     const dirs = new Set(['/', '/tmp', '/workspace', '/etc', '/home', '/home/user', '/home/codelab']);
+    if (vfsOptions && typeof vfsOptions === 'object' && vfsOptions.dirs) {
+      for (const d of vfsOptions.dirs) {
+        if (typeof d === 'string' && d) dirs.add(d);
+      }
+    }
     const files = new Map();       // normalizedPath -> { data: Uint8Array, mtimeMs, ctimeMs, ino }
     const deletedInspectorCache = new Map(); // normalizedPath -> { data: Uint8Array, mtimeMs, deletedAtMs }
     const MAX_DELETED_CACHE_ENTRIES = 50;
     const MAX_DELETED_CACHE_FILE_BYTES = 65536;
+    const MAX_MUTATION_LOG = 4096;
+    let revision = 0;
+    let logBaseRevision = 0;
+    const mutationLog = []; // { rev: number, kind: 'file' | 'dir', path: string }
+    let dirtyTracker = null; // { files: Map<string, { existedBefore: boolean }>, dirs: Map<string, { existedBefore: boolean }> }
+    let suppressTracking = false;
+    let suppressRevision = false;
+
     const customCwdGetter = typeof vfsOptions === 'function'
       ? vfsOptions
       : (vfsOptions && typeof vfsOptions.cwdGetter === 'function' ? vfsOptions.cwdGetter : null);
@@ -1066,6 +1082,29 @@ function __initVirtualRuntime(rootScope) {
     let nextFd = 10;
     let nextIno = 100;
     let mkdtempCounter = 1;
+
+    function markFileDirty(p) {
+      if (dirtyTracker && !suppressTracking && !dirtyTracker.files.has(p)) {
+        dirtyTracker.files.set(p, { existedBefore: files.has(p) });
+      }
+    }
+
+    function markDirDirty(d) {
+      if (dirtyTracker && !suppressTracking && !dirtyTracker.dirs.has(d)) {
+        dirtyTracker.dirs.set(d, { existedBefore: dirs.has(d) });
+      }
+    }
+
+    function pushMutation(kind, path) {
+      if (suppressRevision) return;
+      revision++;
+      mutationLog.push({ rev: revision, kind, path });
+      if (mutationLog.length > MAX_MUTATION_LOG) {
+        const dropCount = MAX_MUTATION_LOG >> 1;
+        mutationLog.splice(0, dropCount);
+        logBaseRevision = mutationLog[0].rev;
+      }
+    }
 
     function recordDeletedForInspector(p, data, mtimeMs) {
       if (!data || data.byteLength <= 0 || data.byteLength > MAX_DELETED_CACHE_FILE_BYTES) return;
@@ -1099,12 +1138,16 @@ function __initVirtualRuntime(rootScope) {
       return err;
     }
 
-    function ensureParentDirs(absPath) {
+    function ensureParentDirs(absPath, track = true) {
       const parts = absPath.split('/').filter(Boolean);
       let cur = '';
       for (let i = 0; i < parts.length - 1; i++) {
         cur += '/' + parts[i];
-        dirs.add(cur);
+        if (!dirs.has(cur)) {
+          if (track) markDirDirty(cur);
+          dirs.add(cur);
+          if (track) pushMutation('dir', cur);
+        }
       }
     }
 
@@ -1144,7 +1187,7 @@ function __initVirtualRuntime(rootScope) {
         const safeSub = cleanRel.split('/').filter((seg) => seg && seg !== '.' && seg !== '..').join('/');
         fullPath = normPath(`/workspace/${safeSub || 'file'}`);
       }
-      ensureParentDirs(fullPath);
+      ensureParentDirs(fullPath, false);
       const bytes = typeof content === 'string' ? utf8Encode(content) : new Uint8Array(content);
       files.set(fullPath, {
         data: bytes,
@@ -1183,9 +1226,11 @@ function __initVirtualRuntime(rootScope) {
         const parent = VirtualPath.dirname(np);
         if (!dirs.has(parent)) {
           if (!recursive) throw fsError('ENOENT', 'mkdir', p, 'no such file or directory');
-          ensureParentDirs(np + '/placeholder');
+          ensureParentDirs(np + '/placeholder', true);
         }
+        markDirDirty(np);
         dirs.add(np);
+        pushMutation('dir', np);
         return np;
       },
 
@@ -1193,8 +1238,10 @@ function __initVirtualRuntime(rootScope) {
         if (typeof prefix !== 'string') throw new TypeError('filename prefix is required');
         const id = String(mkdtempCounter++).padStart(4, '0') + Math.random().toString(36).slice(2, 4);
         const dirPath = normPath(`${prefix}${id}`);
-        ensureParentDirs(dirPath + '/placeholder');
+        ensureParentDirs(dirPath + '/placeholder', true);
+        markDirDirty(dirPath);
         dirs.add(dirPath);
+        pushMutation('dir', dirPath);
         return dirPath;
       },
 
@@ -1274,6 +1321,7 @@ function __initVirtualRuntime(rootScope) {
         } else if (flagStr.startsWith('w')) {
           const parent = VirtualPath.dirname(np);
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
+          markFileDirty(np);
           if (!inode) {
             inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
             files.set(np, inode);
@@ -1281,12 +1329,17 @@ function __initVirtualRuntime(rootScope) {
             inode.data = new Uint8Array(0);
             inode.mtimeMs = Date.now();
           }
+          deletedInspectorCache.delete(np);
+          pushMutation('file', np);
         } else if (flagStr.startsWith('a') || flagStr.includes('c')) {
           const parent = VirtualPath.dirname(np);
           if (!dirs.has(parent)) throw fsError('ENOENT', 'open', p, 'no such file or directory');
           if (!inode) {
+            markFileDirty(np);
             inode = { data: new Uint8Array(0), mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100000 | (Number(mode) & 0o777) };
             files.set(np, inode);
+            deletedInspectorCache.delete(np);
+            pushMutation('file', np);
           }
         }
 
@@ -1360,6 +1413,7 @@ function __initVirtualRuntime(rootScope) {
           : (explicitPos !== null ? explicitPos : entry.pos);
 
         const needed = writePos + chunk.byteLength;
+        markFileDirty(entry.path);
         if (needed > inode.data.byteLength) {
           const grown = new Uint8Array(needed);
           grown.set(inode.data, 0);
@@ -1368,6 +1422,7 @@ function __initVirtualRuntime(rootScope) {
         inode.data.set(chunk, writePos);
         inode.mtimeMs = Date.now();
         entry.pos = writePos + chunk.byteLength;
+        pushMutation('file', entry.path);
 
         return chunk.byteLength;
       },
@@ -1412,6 +1467,7 @@ function __initVirtualRuntime(rootScope) {
           ? utf8Encode(data)
           : (data instanceof Uint8Array ? data.slice() : new Uint8Array( VirtualBuffer.from(String(data), encoding) ));
         let inode = files.get(np);
+        markFileDirty(np);
         if (!inode) {
           const modeVal = (opts && typeof opts === 'object' && opts.mode !== undefined)
             ? (0o100000 | (Number(opts.mode) & 0o777))
@@ -1426,6 +1482,7 @@ function __initVirtualRuntime(rootScope) {
           }
         }
         deletedInspectorCache.delete(np);
+        pushMutation('file', np);
       },
 
       chmodSync(p, mode) {
@@ -1449,18 +1506,21 @@ function __initVirtualRuntime(rootScope) {
           fsShim.writeFileSync(np, chunk, opts);
           return;
         }
+        markFileDirty(np);
         const combined = new Uint8Array(inode.data.byteLength + chunk.byteLength);
         combined.set(inode.data, 0);
         combined.set(chunk, inode.data.byteLength);
         inode.data = combined;
         inode.mtimeMs = Date.now();
         deletedInspectorCache.delete(np);
+        pushMutation('file', np);
       },
 
       truncateSync(p, len = 0) {
         const np = normPath(p);
         const inode = files.get(np);
         if (!inode) throw fsError('ENOENT', 'truncate', p, 'no such file or directory');
+        markFileDirty(np);
         const nextLen = Math.max(0, Number(len) || 0);
         if (nextLen <= inode.data.byteLength) {
           inode.data = inode.data.slice(0, nextLen);
@@ -1470,6 +1530,7 @@ function __initVirtualRuntime(rootScope) {
           inode.data = grown;
         }
         inode.mtimeMs = Date.now();
+        pushMutation('file', np);
       },
 
       renameSync(oldP, newP) {
@@ -1489,11 +1550,16 @@ function __initVirtualRuntime(rootScope) {
             if (hasChildren) {
               throw fsError('ENOTEMPTY', 'rename', newP, 'directory not empty');
             }
+            markDirDirty(dst);
             dirs.delete(dst);
           }
-          ensureParentDirs(dst);
+          ensureParentDirs(dst, true);
+          markDirDirty(src);
+          markDirDirty(dst);
           dirs.delete(src);
           dirs.add(dst);
+          pushMutation('dir', src);
+          pushMutation('dir', dst);
 
           const srcPrefix = src + '/';
           const dstPrefix = dst + '/';
@@ -1502,8 +1568,13 @@ function __initVirtualRuntime(rootScope) {
             if (d.startsWith(srcPrefix)) dirsToRename.push(d);
           }
           for (const d of dirsToRename) {
+            const newDir = dstPrefix + d.slice(srcPrefix.length);
+            markDirDirty(d);
+            markDirDirty(newDir);
             dirs.delete(d);
-            dirs.add(dstPrefix + d.slice(srcPrefix.length));
+            dirs.add(newDir);
+            pushMutation('dir', d);
+            pushMutation('dir', newDir);
           }
 
           const filesToRename = [];
@@ -1511,19 +1582,25 @@ function __initVirtualRuntime(rootScope) {
             if (p.startsWith(srcPrefix)) filesToRename.push([p, fileNode]);
           }
           for (const [p, fileNode] of filesToRename) {
-            files.delete(p);
             const newPath = dstPrefix + p.slice(srcPrefix.length);
+            markFileDirty(p);
+            markFileDirty(newPath);
+            files.delete(p);
             files.set(newPath, fileNode);
             for (const fdEntry of fdTable.values()) {
               if (fdEntry.path === p) fdEntry.path = newPath;
             }
+            pushMutation('file', p);
+            pushMutation('file', newPath);
           }
           return;
         }
 
         const inode = files.get(src);
         if (!inode) throw fsError('ENOENT', 'rename', oldP, 'no such file or directory');
-        ensureParentDirs(dst);
+        ensureParentDirs(dst, true);
+        markFileDirty(src);
+        markFileDirty(dst);
         files.set(dst, inode);
         files.delete(src);
         for (const fdEntry of fdTable.values()) {
@@ -1531,14 +1608,18 @@ function __initVirtualRuntime(rootScope) {
         }
         deletedInspectorCache.delete(src);
         deletedInspectorCache.delete(dst);
+        pushMutation('file', src);
+        pushMutation('file', dst);
       },
 
       unlinkSync(p) {
         const np = normPath(p);
         const inode = files.get(np);
         if (!inode) throw fsError('ENOENT', 'unlink', p, 'no such file or directory');
+        markFileDirty(np);
         recordDeletedForInspector(np, inode.data, inode.mtimeMs);
         files.delete(np);
+        pushMutation('file', np);
       },
 
       rmSync(p, opts = {}) {
@@ -1551,17 +1632,25 @@ function __initVirtualRuntime(rootScope) {
         }
         if (dirs.has(np)) {
           const prefix = np === '/' ? '/' : np + '/';
-          for (const [fPath, inode] of Array.from(files.entries())) {
+          const matchingFiles = [];
+          for (const [fPath, inode] of files.entries()) {
             if (fPath.startsWith(prefix)) {
               if (!recursive) throw fsError('ENOTEMPTY', 'rm', p, 'directory not empty');
-              recordDeletedForInspector(fPath, inode.data, inode.mtimeMs);
-              files.delete(fPath);
+              matchingFiles.push([fPath, inode]);
             }
+          }
+          for (const [fPath, inode] of matchingFiles) {
+            markFileDirty(fPath);
+            recordDeletedForInspector(fPath, inode.data, inode.mtimeMs);
+            files.delete(fPath);
+            pushMutation('file', fPath);
           }
           for (const dPath of Array.from(dirs)) {
             if (dPath === np || dPath.startsWith(prefix)) {
               if (dPath !== '/' && dPath !== '/tmp' && dPath !== '/workspace') {
+                markDirDirty(dPath);
                 dirs.delete(dPath);
+                pushMutation('dir', dPath);
               }
             }
           }
@@ -1909,6 +1998,329 @@ function __initVirtualRuntime(rootScope) {
     };
 
     fsShim.promises = fsPromises;
+    fsShim._vfsId = vfsId;
+    fsShim._getVfsId = () => vfsId;
+    fsShim._getRevision = () => revision;
+    fsShim._getFileCount = () => {
+      let count = files.size;
+      for (const [fPath, cached] of deletedInspectorCache.entries()) {
+        if (!files.has(fPath) && !fPath.endsWith('.tmp') && cached.data.byteLength > 0) {
+          count++;
+        }
+      }
+      return count;
+    };
+    fsShim._getDeltaSince = (fromRevision) => {
+      if (typeof fromRevision !== 'number' || fromRevision < logBaseRevision || fromRevision > revision) {
+        return null;
+      }
+      if (fromRevision === revision) {
+        return {
+          fromRevision,
+          toRevision: revision,
+          modifiedFiles: {},
+          deletedFiles: [],
+          createdDirs: [],
+          deletedDirs: []
+        };
+      }
+      const touchedFiles = new Set();
+      const touchedDirs = new Set();
+      for (let i = mutationLog.length - 1; i >= 0; i--) {
+        const entry = mutationLog[i];
+        if (entry.rev <= fromRevision) break;
+        if (entry.kind === 'file') touchedFiles.add(entry.path);
+        else if (entry.kind === 'dir') touchedDirs.add(entry.path);
+      }
+      const modifiedFiles = {};
+      const deletedFiles = [];
+      const createdDirs = [];
+      const deletedDirs = [];
+      for (const fPath of touchedFiles) {
+        const inode = files.get(fPath);
+        if (inode) {
+          modifiedFiles[fPath] = inode.data instanceof Uint8Array ? inode.data.slice() : new Uint8Array(inode.data || 0);
+        } else {
+          deletedFiles.push(fPath);
+        }
+      }
+      for (const dPath of touchedDirs) {
+        if (dirs.has(dPath)) createdDirs.push(dPath);
+        else deletedDirs.push(dPath);
+      }
+      return {
+        fromRevision,
+        toRevision: revision,
+        modifiedFiles,
+        deletedFiles,
+        createdDirs,
+        deletedDirs
+      };
+    };
+    fsShim._applyDelta = (delta) => {
+      if (!delta || typeof delta !== 'object') return;
+      const prevTrack = suppressTracking;
+      const prevRev = suppressRevision;
+      suppressTracking = true;
+      suppressRevision = true;
+      try {
+        const { createdDirs = [], deletedDirs = [], modifiedFiles = {}, deletedFiles = [] } = delta;
+        for (const d of createdDirs) {
+          if (typeof d === 'string' && d) {
+            ensureParentDirs(d + '/placeholder', false);
+            dirs.add(d);
+          }
+        }
+        for (const [fPath, rawBytes] of Object.entries(modifiedFiles)) {
+          const np = normPath(fPath);
+          ensureParentDirs(np, false);
+          const bytes = typeof rawBytes === 'string'
+            ? utf8Encode(rawBytes)
+            : (rawBytes instanceof Uint8Array
+              ? rawBytes.slice()
+              : (ArrayBuffer.isView(rawBytes)
+                ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).slice()
+                : new Uint8Array(rawBytes || 0)));
+          let inode = files.get(np);
+          if (!inode) {
+            inode = { data: bytes, mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100644 };
+            files.set(np, inode);
+          } else {
+            inode.data = bytes;
+            inode.mtimeMs = Date.now();
+          }
+          deletedInspectorCache.delete(np);
+        }
+        for (const fPath of deletedFiles) {
+          const np = normPath(fPath);
+          files.delete(np);
+          deletedInspectorCache.delete(np);
+        }
+        for (const d of deletedDirs) {
+          if (d && d !== '/' && d !== '/tmp' && d !== '/workspace') {
+            dirs.delete(d);
+          }
+        }
+      } finally {
+        suppressTracking = prevTrack;
+        suppressRevision = prevRev;
+      }
+    };
+    fsShim._applySyncedChanges = (vfsChanges) => {
+      if (!vfsChanges || typeof vfsChanges !== 'object') return revision;
+      const { createdDirs = [], modifiedFiles = {}, deletedFiles = [] } = vfsChanges;
+      const modifiedEntries = modifiedFiles && typeof modifiedFiles === 'object' ? Object.entries(modifiedFiles) : [];
+      const hasAny =
+        (Array.isArray(createdDirs) && createdDirs.length > 0) ||
+        modifiedEntries.length > 0 ||
+        (Array.isArray(deletedFiles) && deletedFiles.length > 0);
+      if (!hasAny) return revision;
+      const prevRev = suppressRevision;
+      suppressRevision = true;
+      const batchLog = [];
+      try {
+        if (Array.isArray(createdDirs)) {
+          for (const d of createdDirs) {
+            if (typeof d === 'string' && d) {
+              ensureParentDirs(d + '/placeholder', false);
+              if (!dirs.has(d)) {
+                markDirDirty(d);
+                dirs.add(d);
+                batchLog.push({ kind: 'dir', path: d });
+              }
+            }
+          }
+        }
+        for (const [absPath, rawBytes] of modifiedEntries) {
+          const np = normPath(absPath);
+          ensureParentDirs(np, false);
+          markFileDirty(np);
+          const bytes = typeof rawBytes === 'string'
+            ? utf8Encode(rawBytes)
+            : (rawBytes instanceof Uint8Array
+              ? rawBytes.slice()
+              : (ArrayBuffer.isView(rawBytes)
+                ? new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).slice()
+                : new Uint8Array(rawBytes || 0)));
+          let inode = files.get(np);
+          if (!inode) {
+            inode = { data: bytes, mtimeMs: Date.now(), ctimeMs: Date.now(), ino: nextIno++, mode: 0o100644 };
+            files.set(np, inode);
+          } else {
+            inode.data = bytes;
+            inode.mtimeMs = Date.now();
+          }
+          deletedInspectorCache.delete(np);
+          batchLog.push({ kind: 'file', path: np });
+        }
+        if (Array.isArray(deletedFiles)) {
+          for (const absPath of deletedFiles) {
+            const np = normPath(absPath);
+            if (files.has(np)) {
+              const inode = files.get(np);
+              markFileDirty(np);
+              recordDeletedForInspector(np, inode.data, inode.mtimeMs);
+              files.delete(np);
+              batchLog.push({ kind: 'file', path: np });
+            }
+          }
+        }
+      } finally {
+        suppressRevision = prevRev;
+      }
+      revision++;
+      for (const item of batchLog) {
+        mutationLog.push({ rev: revision, kind: item.kind, path: item.path });
+      }
+      if (mutationLog.length > MAX_MUTATION_LOG) {
+        const dropCount = mutationLog.length - (MAX_MUTATION_LOG >> 1);
+        mutationLog.splice(0, dropCount);
+        logBaseRevision = mutationLog[0].rev;
+      }
+      return revision;
+    };
+    fsShim._beginDirtyTracking = () => {
+      dirtyTracker = { files: new Map(), dirs: new Map() };
+      return dirtyTracker;
+    };
+    fsShim._endDirtyTracking = () => {
+      const tracker = dirtyTracker;
+      dirtyTracker = null;
+      const modifiedFiles = {};
+      const deletedFiles = [];
+      const createdDirs = [];
+      if (!tracker) return { modifiedFiles, deletedFiles, createdDirs };
+      const isNodeModulesPath = (p) => p === '/workspace/node_modules' || p.startsWith('/workspace/node_modules/');
+      for (const [dPath, info] of tracker.dirs.entries()) {
+        if (!isNodeModulesPath(dPath) && !info.existedBefore && dirs.has(dPath)) {
+          createdDirs.push(dPath);
+        }
+      }
+      for (const [fPath, info] of tracker.files.entries()) {
+        if (isNodeModulesPath(fPath)) continue;
+        const inode = files.get(fPath);
+        if (inode) {
+          modifiedFiles[fPath] = inode.data instanceof Uint8Array ? inode.data.slice() : new Uint8Array(inode.data || 0);
+        } else if (info.existedBefore) {
+          deletedFiles.push(fPath);
+        }
+      }
+      return { modifiedFiles, deletedFiles, createdDirs };
+    };
+    fsShim._resetPerRunState = () => {
+      deletedInspectorCache.clear();
+      fdTable.clear();
+      nextFd = 10;
+      dirtyTracker = null;
+    };
+    fsShim._applyOverlayFiles = (overlayFiles) => {
+      if (!overlayFiles || typeof overlayFiles !== 'object') return null;
+      const entries = Object.entries(overlayFiles);
+      if (entries.length === 0) return null;
+      const saved = [];
+      const createdDirs = [];
+      const prevTrack = suppressTracking;
+      const prevRev = suppressRevision;
+      suppressTracking = true;
+      suppressRevision = true;
+      try {
+        for (const [fPath, content] of entries) {
+          const abs = normPath(fPath.startsWith('/') ? fPath : '/workspace/' + fPath);
+          const existing = files.get(abs);
+          saved.push({
+            path: abs,
+            existed: Boolean(existing),
+            data: existing ? existing.data.slice() : null,
+            mtimeMs: existing ? existing.mtimeMs : 0,
+            ctimeMs: existing ? existing.ctimeMs : 0,
+            mode: existing ? existing.mode : 0o100644,
+            isInitialProjectFile: existing ? existing.isInitialProjectFile : false
+          });
+          const parts = abs.split('/').filter(Boolean);
+          let cur = '';
+          for (let i = 0; i < parts.length - 1; i++) {
+            cur += '/' + parts[i];
+            if (!dirs.has(cur)) {
+              dirs.add(cur);
+              createdDirs.push(cur);
+            }
+          }
+          const bytes = typeof content === 'string'
+            ? utf8Encode(content)
+            : (content instanceof Uint8Array ? content.slice() : new Uint8Array(content || 0));
+          if (existing) {
+            existing.data = bytes;
+            existing.mtimeMs = Date.now();
+          } else {
+            files.set(abs, {
+              data: bytes,
+              mtimeMs: Date.now(),
+              ctimeMs: Date.now(),
+              ino: nextIno++,
+              mode: 0o100644
+            });
+          }
+          deletedInspectorCache.delete(abs);
+        }
+      } finally {
+        suppressTracking = prevTrack;
+        suppressRevision = prevRev;
+      }
+      return { saved, createdDirs };
+    };
+    fsShim._restoreOverlayFiles = (overlayBackup, vfsChanges) => {
+      if (!overlayBackup) return;
+      const modifiedSet = new Set(vfsChanges && vfsChanges.modifiedFiles ? Object.keys(vfsChanges.modifiedFiles) : []);
+      const deletedSet = new Set(vfsChanges && Array.isArray(vfsChanges.deletedFiles) ? vfsChanges.deletedFiles : []);
+      const createdDirSet = new Set(vfsChanges && Array.isArray(vfsChanges.createdDirs) ? vfsChanges.createdDirs : []);
+      const prevTrack = suppressTracking;
+      const prevRev = suppressRevision;
+      suppressTracking = true;
+      suppressRevision = true;
+      try {
+        for (const item of overlayBackup.saved) {
+          if (modifiedSet.has(item.path) || deletedSet.has(item.path)) continue;
+          if (item.existed) {
+            let inode = files.get(item.path);
+            if (!inode) {
+              files.set(item.path, {
+                data: item.data,
+                mtimeMs: item.mtimeMs,
+                ctimeMs: item.ctimeMs,
+                ino: nextIno++,
+                mode: item.mode,
+                isInitialProjectFile: item.isInitialProjectFile
+              });
+            } else {
+              inode.data = item.data;
+              inode.mtimeMs = item.mtimeMs;
+              inode.mode = item.mode;
+            }
+          } else {
+            files.delete(item.path);
+          }
+          deletedInspectorCache.delete(item.path);
+        }
+        for (let i = overlayBackup.createdDirs.length - 1; i >= 0; i--) {
+          const d = overlayBackup.createdDirs[i];
+          if (createdDirSet.has(d) || d === '/' || d === '/tmp' || d === '/workspace') continue;
+          const prefix = d + '/';
+          let hasChild = false;
+          for (const f of files.keys()) {
+            if (f.startsWith(prefix)) { hasChild = true; break; }
+          }
+          if (!hasChild) {
+            for (const sub of dirs) {
+              if (sub !== d && sub.startsWith(prefix)) { hasChild = true; break; }
+            }
+          }
+          if (!hasChild) dirs.delete(d);
+        }
+      } finally {
+        suppressTracking = prevTrack;
+        suppressRevision = prevRev;
+      }
+    };
     fsShim._exportRawState = () => {
       const clonedFiles = new Map();
       for (const [k, v] of files.entries()) {
@@ -6321,7 +6733,8 @@ function __initVirtualRuntime(rootScope) {
       pid = 1000,
       argv = null,
       isBackground = false,
-      signal = null
+      signal = null,
+      includeFsSnapshot = true
     } = options;
 
     const startTime = performance.now();
@@ -6576,7 +6989,13 @@ function __initVirtualRuntime(rootScope) {
       }
     }
 
-    const initialVfsState = (options && options._captureVfsDiff && typeof vfs._exportRawState === 'function')
+    const useDirtyTracker = Boolean(
+      options && options._captureVfsDiff && typeof vfs._beginDirtyTracking === 'function' && typeof vfs._endDirtyTracking === 'function'
+    );
+    if (useDirtyTracker) {
+      vfs._beginDirtyTracking();
+    }
+    const initialVfsState = (!useDirtyTracker && options && options._captureVfsDiff && typeof vfs._exportRawState === 'function')
       ? vfs._exportRawState()
       : null;
 
@@ -9116,7 +9535,9 @@ function __initVirtualRuntime(rootScope) {
     if (failedTests > 0 && exitCode === 0) exitCode = 1;
 
     let vfsChanges = undefined;
-    if (initialVfsState && typeof vfs._exportRawState === 'function') {
+    if (useDirtyTracker) {
+      vfsChanges = vfs._endDirtyTracking();
+    } else if (initialVfsState && typeof vfs._exportRawState === 'function') {
       const finalVfsState = vfs._exportRawState();
       const modifiedFiles = {};
       const deletedFiles = [];
@@ -9151,6 +9572,14 @@ function __initVirtualRuntime(rootScope) {
       vfsChanges = { modifiedFiles, deletedFiles, createdDirs };
     }
 
+    const shouldSnapshot = includeFsSnapshot !== false;
+    const fsSnapshot = (shouldSnapshot && typeof vfs.getSnapshot === 'function')
+      ? vfs.getSnapshot()
+      : [];
+    const fsFileCount = typeof vfs._getFileCount === 'function'
+      ? vfs._getFileCount()
+      : fsSnapshot.length;
+
     return {
       ok: exitCode === 0,
       exitCode,
@@ -9165,7 +9594,8 @@ function __initVirtualRuntime(rootScope) {
         passed: testResults.length - failedTests,
         failed: failedTests
       },
-      fsSnapshot: typeof vfs.getSnapshot === 'function' ? vfs.getSnapshot() : [],
+      fsSnapshot,
+      fsFileCount,
       ...(vfsChanges ? { vfsChanges } : {}),
       httpTrace: [...vhttp.getTrace(), ...vnet.getTrace()],
       replValue: replValue !== undefined ? formatConsoleArg(replValue) : undefined
@@ -9989,6 +10419,21 @@ function __workerMessageLoop(workerScope) {
   const runtime = workerScope.__virtualRuntime;
   const pendingStdinResolvers = new Map();
   let stdinReqSeq = 1;
+  let persistentVfs = null;
+  let persistentVfsId = null;
+  let persistentVfsRevision = -1;
+
+  function hasVfsChanges(vfsChanges) {
+    if (!vfsChanges || typeof vfsChanges !== 'object') return false;
+    if (Array.isArray(vfsChanges.createdDirs) && vfsChanges.createdDirs.length > 0) return true;
+    if (Array.isArray(vfsChanges.deletedFiles) && vfsChanges.deletedFiles.length > 0) return true;
+    if (vfsChanges.modifiedFiles && typeof vfsChanges.modifiedFiles === 'object') {
+      for (const _k in vfsChanges.modifiedFiles) {
+        if (Object.prototype.hasOwnProperty.call(vfsChanges.modifiedFiles, _k)) return true;
+      }
+    }
+    return false;
+  }
 
   workerScope.onmessage = async function (event) {
     const msg = event.data || {};
@@ -10008,10 +10453,58 @@ function __workerMessageLoop(workerScope) {
       return;
     }
     if (type !== 'execute') return;
+
+    const vfsSync = payload.vfsSync || null;
+    let usingPersistentVfs = false;
+    let overlayBackup = null;
+
+    if (vfsSync && typeof vfsSync === 'object') {
+      if (vfsSync.mode === 'bootstrap') {
+        persistentVfs = runtime.createVirtualFs(vfsSync.files || {}, { dirs: vfsSync.dirs });
+        persistentVfsId = vfsSync.vfsId;
+        persistentVfsRevision = typeof vfsSync.toRevision === 'number' ? vfsSync.toRevision : 0;
+        usingPersistentVfs = true;
+      } else if (vfsSync.mode === 'delta') {
+        if (
+          !persistentVfs ||
+          persistentVfsId !== vfsSync.vfsId ||
+          persistentVfsRevision !== vfsSync.fromRevision
+        ) {
+          persistentVfs = null;
+          persistentVfsId = null;
+          persistentVfsRevision = -1;
+          workerScope.postMessage({
+            requestId,
+            type: 'vfs-resync-required',
+            reason: 'revision-mismatch'
+          });
+          return;
+        }
+        if (vfsSync.delta && typeof persistentVfs._applyDelta === 'function') {
+          persistentVfs._applyDelta(vfsSync.delta);
+        }
+        persistentVfsRevision = typeof vfsSync.toRevision === 'number' ? vfsSync.toRevision : persistentVfsRevision;
+        usingPersistentVfs = true;
+      }
+    }
+
     workerScope.postMessage({ requestId, type: 'started' });
     try {
+      const execPayload = { ...payload };
+      delete execPayload.vfsSync;
+      if (usingPersistentVfs && persistentVfs) {
+        if (typeof persistentVfs._resetPerRunState === 'function') {
+          persistentVfs._resetPerRunState();
+        }
+        if (execPayload.files && typeof execPayload.files === 'object' && typeof persistentVfs._applyOverlayFiles === 'function') {
+          overlayBackup = persistentVfs._applyOverlayFiles(execPayload.files);
+        }
+        execPayload.vfs = persistentVfs;
+        execPayload.files = {};
+      }
+
       const result = await runtime.executeInVirtualRuntime({
-        ...payload,
+        ...execPayload,
         _captureVfsDiff: true,
         ...(payload.interactiveStdin
           ? {
@@ -10034,8 +10527,30 @@ function __workerMessageLoop(workerScope) {
           workerScope.postMessage({ requestId, type: 'test-result', testResult });
         }
       });
-      workerScope.postMessage({ requestId, type: 'complete', result });
+
+      let vfsSyncedRevision;
+      if (usingPersistentVfs && persistentVfs) {
+        if (overlayBackup && typeof persistentVfs._restoreOverlayFiles === 'function') {
+          persistentVfs._restoreOverlayFiles(overlayBackup, result && result.vfsChanges);
+        }
+        if (result && hasVfsChanges(result.vfsChanges)) {
+          persistentVfsRevision++;
+        }
+        vfsSyncedRevision = persistentVfsRevision;
+      }
+
+      workerScope.postMessage({
+        requestId,
+        type: 'complete',
+        result,
+        ...(vfsSyncedRevision !== undefined ? { vfsSyncedRevision } : {})
+      });
     } catch (err) {
+      if (usingPersistentVfs) {
+        persistentVfs = null;
+        persistentVfsId = null;
+        persistentVfsRevision = -1;
+      }
       workerScope.postMessage({
         requestId,
         type: 'error',
@@ -10064,6 +10579,7 @@ _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 let _cachedWorkerUrl = null;
 let _warmWorker = null;
 let _warmWorkerBusy = false;
+let _warmWorkerVfsSync = null; // { vfsId: string, revision: number } | null
 const _activeWorkerJobs = new Map();
 
 function _ensureWorkerUrl() {
@@ -10092,6 +10608,7 @@ function _destroyWarmWorker() {
     _warmWorker = null;
   }
   _warmWorkerBusy = false;
+  _warmWorkerVfsSync = null;
 }
 
 _hostRuntime.destroyWorkerPool = function destroyWorkerPool() {
@@ -10170,8 +10687,37 @@ function _extractWorkerFilesFromVfs(vfs) {
   return extracted;
 }
 
+function _extractWorkerBootstrapFromVfs(vfs) {
+  const files = {};
+  const dirs = [];
+  if (!vfs || typeof vfs !== 'object') return { files, dirs };
+  try {
+    if (typeof vfs._exportRawState === 'function') {
+      const st = vfs._exportRawState();
+      for (const [absPath, bytes] of st.files.entries()) {
+        files[absPath] = bytes;
+      }
+      if (st.dirs) {
+        for (const d of st.dirs) dirs.push(d);
+      }
+      return { files, dirs };
+    }
+  } catch (err) {
+    _hostLogger.debug('_extractWorkerBootstrapFromVfs failed', err);
+  }
+  return { files: _extractWorkerFilesFromVfs(vfs), dirs };
+}
+
 function _applyWorkerVfsChanges(vfs, vfsChanges) {
   if (!vfs || !vfsChanges || typeof vfsChanges !== 'object') return;
+  if (typeof vfs._applySyncedChanges === 'function') {
+    try {
+      vfs._applySyncedChanges(vfsChanges);
+      return;
+    } catch (err) {
+      _hostLogger.debug('_applyWorkerVfsChanges: _applySyncedChanges failed', err);
+    }
+  }
   const { createdDirs = [], modifiedFiles = {}, deletedFiles = [] } = vfsChanges;
   try {
     if (Array.isArray(createdDirs) && typeof vfs.mkdirSync === 'function') {
@@ -10246,10 +10792,6 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
     _hostRuntime.cancelWorkerExecution('Execution cancelled by new run', instanceId);
   }
 
-  const mergedFiles = options.vfs
-    ? Object.assign(_extractWorkerFilesFromVfs(options.vfs), options.files || {})
-    : options.files;
-
   return new Promise((resolve) => {
     let worker;
     let isWarmWorker = false;
@@ -10270,6 +10812,87 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
       resolve(_hostRuntime.executeInVirtualRuntime(options));
       return;
     }
+
+    const hostVfs = options.vfs || null;
+    const supportsDeltaSync = Boolean(
+      isWarmWorker &&
+      hostVfs &&
+      typeof hostVfs._getVfsId === 'function' &&
+      typeof hostVfs._getRevision === 'function' &&
+      typeof hostVfs._getDeltaSince === 'function'
+    );
+
+    const buildBasePayload = () => ({
+      entry: options.entry,
+      mode: options.mode,
+      replCode: options.replCode,
+      replSessionId: options.replSessionId,
+      interactiveStdin: typeof options.onRequestStdin === 'function',
+      includeFsSnapshot: options.includeFsSnapshot,
+      testFilter: options.testFilter,
+      timeoutMs: options.timeoutMs,
+      maxOutputBytes: options.maxOutputBytes,
+      maxConsoleCalls: options.maxConsoleCalls,
+      packages: options.packages,
+      npmModules: options.npmModules,
+      argv: options.argv,
+      pid: options.pid,
+      isBackground: options.isBackground,
+      printReplResult: options.printReplResult,
+      stdin: options.stdin,
+      wasmBinary: options.wasmBinary,
+      env: options.env,
+      cwd: options.cwd
+    });
+
+    let sentVfsId = null;
+    let sentToRevision = null;
+    let resyncAttempted = false;
+
+    const buildDispatchPayload = (forceBootstrap) => {
+      const payload = buildBasePayload();
+      if (supportsDeltaSync) {
+        const vfsId = hostVfs._getVfsId();
+        const currentRev = hostVfs._getRevision();
+        const delta = (!forceBootstrap && _warmWorkerVfsSync && _warmWorkerVfsSync.vfsId === vfsId)
+          ? hostVfs._getDeltaSince(_warmWorkerVfsSync.revision)
+          : null;
+        if (delta !== null) {
+          sentVfsId = vfsId;
+          sentToRevision = delta.toRevision;
+          payload.vfsSync = {
+            mode: 'delta',
+            vfsId,
+            fromRevision: delta.fromRevision,
+            toRevision: delta.toRevision,
+            delta
+          };
+          if (options.files && typeof options.files === 'object') {
+            payload.files = options.files;
+          }
+          return payload;
+        }
+        const bootstrap = _extractWorkerBootstrapFromVfs(hostVfs);
+        sentVfsId = vfsId;
+        sentToRevision = currentRev;
+        payload.vfsSync = {
+          mode: 'bootstrap',
+          vfsId,
+          toRevision: currentRev,
+          files: bootstrap.files,
+          dirs: bootstrap.dirs
+        };
+        if (options.files && typeof options.files === 'object') {
+          payload.files = options.files;
+        }
+        return payload;
+      }
+
+      payload.files = hostVfs
+        ? Object.assign(_extractWorkerFilesFromVfs(hostVfs), options.files || {})
+        : options.files;
+      return payload;
+    };
 
     const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const timeoutMs = options.timeoutMs || 15000;
@@ -10418,12 +11041,55 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
         userCodeStarted = true;
         if (msg.testResult) streamedTestResults.push(msg.testResult);
         if (typeof options.onTestResult === 'function') options.onTestResult(msg.testResult);
+      } else if (msg.type === 'vfs-resync-required') {
+        if (settled) return;
+        if (isWarmWorker) _warmWorkerVfsSync = null;
+        if (!resyncAttempted && supportsDeltaSync) {
+          resyncAttempted = true;
+          armWatchdog();
+          worker.postMessage({
+            requestId,
+            type: 'execute',
+            payload: buildDispatchPayload(true)
+          });
+        } else {
+          settled = true;
+          clearTimeout(timer);
+          releaseWorker(true);
+          const elapsed = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
+          resolve({
+            ok: false,
+            exitCode: 1,
+            durationMs: elapsed,
+            stdout: streamedStdoutChunks.join(''),
+            stderr: streamedStderrChunks.join('') + 'Worker VFS resync failed\n',
+            testResults: streamedTestResults.slice(),
+            testSummary: buildTestSummary(),
+            fsSnapshot: [],
+            fsFileCount: 0,
+            httpTrace: [],
+            error: { message: 'Worker VFS resync failed' }
+          });
+        }
       } else if (msg.type === 'complete') {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        const hostRevBeforeApply = (supportsDeltaSync && hostVfs) ? hostVfs._getRevision() : null;
         if (options.vfs && msg.result && msg.result.vfsChanges) {
           _applyWorkerVfsChanges(options.vfs, msg.result.vfsChanges);
+        }
+        if (supportsDeltaSync && sentVfsId !== null) {
+          const hostRevAfterApply = hostVfs._getRevision();
+          if (
+            typeof msg.vfsSyncedRevision === 'number' &&
+            hostRevBeforeApply === sentToRevision &&
+            hostRevAfterApply === msg.vfsSyncedRevision
+          ) {
+            _warmWorkerVfsSync = { vfsId: sentVfsId, revision: msg.vfsSyncedRevision };
+          } else {
+            _warmWorkerVfsSync = null;
+          }
         }
         // Release `_warmWorker` for instant reuse, or terminate ephemeral concurrent worker
         releaseWorker(false);
@@ -10432,6 +11098,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (isWarmWorker) _warmWorkerVfsSync = null;
         releaseWorker(false);
         const elapsed = Math.max(0, (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
         const errLine = (msg.error?.stack || msg.error?.message || 'Worker execution error') + '\n';
@@ -10482,28 +11149,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options = {}) {
     worker.postMessage({
       requestId,
       type: 'execute',
-      payload: {
-        files: mergedFiles,
-        entry: options.entry,
-        mode: options.mode,
-        replCode: options.replCode,
-        replSessionId: options.replSessionId,
-        interactiveStdin: typeof options.onRequestStdin === 'function',
-        testFilter: options.testFilter,
-        timeoutMs: options.timeoutMs,
-        maxOutputBytes: options.maxOutputBytes,
-        maxConsoleCalls: options.maxConsoleCalls,
-        packages: options.packages,
-        npmModules: options.npmModules,
-        argv: options.argv,
-        pid: options.pid,
-        isBackground: options.isBackground,
-        printReplResult: options.printReplResult,
-        stdin: options.stdin,
-        wasmBinary: options.wasmBinary,
-        env: options.env,
-        cwd: options.cwd
-      }
+      payload: buildDispatchPayload(false)
     });
   });
 };

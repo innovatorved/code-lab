@@ -26,6 +26,7 @@ const SUITES = [
   'tests/test-dist-only-imports.js',
   'tests/test-all-builds.js',
   'tests/test-runtime-advanced.js',
+  'tests/test-worker-vfs-deltas.js',
   'tests/test-option1-shell-bun-http.js',
   'tests/test-frameworks.js',
   'tests/test-esm-exports.js',
