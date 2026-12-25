@@ -102,6 +102,10 @@ const workbenchCode = `const CODELAB_VERSION = '${PKG_VERSION}';\n` + minifyClas
 const cspCode = bundleIife('src/csp.ts', 'CodeLabCsp');
 const loggerCode = bundleIife('src/logger.ts', 'CodeLabLogger');
 const pathCode = bundleIife('src/path.ts', 'CodeLabPath');
+const terminalLineControllerCode = bundleIife(
+  'src/terminal-line-controller.ts',
+  'CodeLabTerminalLineController'
+);
 const htmlCode = bundleIife('src/html.ts', 'CodeLabHtml');
 const zipCode = bundleIife('src/zip.ts', 'CodeLabZip');
 const storageCode = bundleIife('src/storage.ts', 'CodeLabStorage');
@@ -138,6 +142,7 @@ const IIFE_BUNDLE = `${BANNER}(function (root) {
 ${cspCode}
 ${loggerCode}
 ${pathCode}
+${terminalLineControllerCode}
 ${htmlCode}
 ${zipCode}
 ${storageCode}
@@ -343,6 +348,7 @@ const ESM_BUNDLE = `${BANNER}const _root = typeof globalThis !== 'undefined' ? g
 ${cspCode}
 ${loggerCode}
 ${pathCode}
+${terminalLineControllerCode}
 ${htmlCode}
 ${zipCode}
 ${storageCode}
@@ -795,6 +801,7 @@ const TERMINAL_IIFE = `${BANNER}(function (root) {
 ${loggerCode}
 ${htmlCode}
   if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
+${terminalLineControllerCode}
   (function () {
 ${terminalCode}
   })();
@@ -809,6 +816,7 @@ const TERMINAL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ?
 ${loggerCode}
 ${htmlCode}
 if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
+${terminalLineControllerCode}
 (function () {
 ${terminalCode}
 })();

@@ -42,6 +42,12 @@
         warn(...args) { if (typeof console !== 'undefined' && console.warn) console.warn('[code-lab]', ...args); },
         error(...args) { if (typeof console !== 'undefined' && console.error) console.error('[code-lab]', ...args); }
       };
+  const _lineControllerMod =
+    (typeof CodeLabTerminalLineController !== 'undefined' && CodeLabTerminalLineController) ||
+    (_termRoot && _termRoot.CodeLabTerminalLineController) ||
+    (typeof require === 'function' ? require('./terminal-line-controller') : null);
+  const sanitizeLogType = _lineControllerMod.sanitizeLogType;
+  const TerminalLineController = _lineControllerMod.TerminalLineController;
 
   const ANSI_CODE_MAP = {
     1: 'cl-ansi-bold',
@@ -332,12 +338,6 @@
   const parseAnsiToHtml = ansiToHtml;
 
   const MAX_SCROLLBACK = 2000;
-  const VALID_LOG_TYPES = new Set(['stdout', 'stderr', 'system', 'info', 'warn', 'error', 'success']);
-
-  function sanitizeLogType(type) {
-    const t = String(type || 'stdout').trim();
-    return VALID_LOG_TYPES.has(t) ? t : 'stdout';
-  }
 
   class PTYTerminalEngine {
     constructor(container, options = {}) {
@@ -375,7 +375,10 @@
       this.searchMode = false;
       this.searchQuery = '';
       this.searchMatchIdx = -1;
-      this._readLineQueue = [];
+      this._lineController = new TerminalLineController(this, {
+        onDebugError: (msg, err) => _terminalLogger.debug(msg, err)
+      });
+      this._readLineQueue = this._lineController.queue;
       this.isBusy = false;
       this.onCommand = typeof this.options.onCommand === 'function' ? this.options.onCommand : null;
       this.getCompletions = typeof this.options.getCompletions === 'function' ? this.options.getCompletions : null;
@@ -600,7 +603,7 @@
     }
 
     isCommandRunning() {
-      return Boolean(this.isBusy && (!this._readLineQueue || this._readLineQueue.length === 0));
+      return Boolean(this.isBusy && !this._lineController.hasPendingReadLine());
     }
 
     _pushLog(entry) {
@@ -942,76 +945,8 @@
       return [...this.history];
     }
 
-    _activateNextReadLine() {
-      if (!this._readLineQueue || this._readLineQueue.length === 0) return;
-      const head = this._readLineQueue[0];
-      if (head && typeof head === 'object' && !head._activated) {
-        head._activated = true;
-        head.prevPrompt = this.promptOverride;
-        if (head.promptText) {
-          this.promptOverride = head.promptText;
-        }
-      }
-    }
-
-    _drainReadLineQueue(result = null) {
-      if (!Array.isArray(this._readLineQueue) || this._readLineQueue.length === 0) return;
-      const queued = this._readLineQueue.splice(0, this._readLineQueue.length);
-      let restoredPrompt = undefined;
-      for (const entry of queued) {
-        if (entry && typeof entry === 'object' && entry._activated && restoredPrompt === undefined) {
-          restoredPrompt = entry.prevPrompt;
-        }
-        if (entry && typeof entry.cleanup === 'function') {
-          entry.cleanup();
-        }
-      }
-      if (restoredPrompt !== undefined) {
-        this.promptOverride = restoredPrompt;
-      }
-      for (const entry of queued) {
-        if (typeof entry === 'function') {
-          try { entry(result); } catch (err) { _terminalLogger.debug('readLine callback threw during drain.', err); }
-        } else if (entry && typeof entry.resolve === 'function') {
-          try { entry.resolve(result); } catch (err) { _terminalLogger.debug('readLine resolve threw during drain.', err); }
-        }
-      }
-    }
-
     readLine(promptText = '', options = {}) {
-      if (options && options.signal && options.signal.aborted) {
-        return Promise.resolve(null);
-      }
-      return new Promise((resolve) => {
-        const item = {
-          promptText: String(promptText || ''),
-          prevPrompt: null,
-          _activated: false,
-          cleanup: null,
-          resolve
-        };
-        if (options && options.signal && typeof options.signal.addEventListener === 'function') {
-          const onAbort = () => {
-            const idx = this._readLineQueue.indexOf(item);
-            if (idx !== -1) {
-              this._readLineQueue.splice(idx, 1);
-              if (item._activated) {
-                this.promptOverride = item.prevPrompt;
-                this._activateNextReadLine();
-              }
-              this.updateActiveLine();
-              resolve(null);
-            }
-          };
-          options.signal.addEventListener('abort', onAbort, { once: true });
-          item.cleanup = () => {
-            try { options.signal.removeEventListener('abort', onAbort); } catch (err) { _terminalLogger.debug('readLine abort listener cleanup failed.', err); }
-          };
-        }
-        this._readLineQueue.push(item);
-        this._activateNextReadLine();
-        this.updateActiveLine();
-      });
+      return this._lineController.readLine(promptText, options);
     }
 
     focus() {
@@ -1052,7 +987,7 @@
 
     destroy() {
       this._clearPendingDomUpdates();
-      this._drainReadLineQueue(null);
+      this._lineController.drainReadLineQueue(null);
       this._cleanupListeners();
       this._clearDomCache();
       this._mounted = false;
@@ -1111,17 +1046,6 @@
       }
     }
 
-    _findReverseSearchMatch(query, startIdx) {
-      if (!query || !this.history.length) return -1;
-      const from = typeof startIdx === 'number' ? Math.min(startIdx, this.history.length - 1) : this.history.length - 1;
-      for (let i = from; i >= 0; i--) {
-        if (this.history[i] && this.history[i].includes(query)) {
-          return i;
-        }
-      }
-      return -1;
-    }
-
     handleKeyDown(e) {
       if (!e) return;
       if (this.onKey) {
@@ -1161,7 +1085,7 @@
           String(window.getSelection()).length > 0;
         if (hasSelection) return;
         if (e.preventDefault) e.preventDefault();
-        const wasBusy = this.isBusy || (this._readLineQueue && this._readLineQueue.length > 0);
+        const wasBusy = this.isBusy || this._lineController.hasPendingReadLine();
         this.isBusy = false;
         this._flushDomUpdates();
         const sigLog = this._pushLog({ type: 'system', text: wasBusy ? '^C' : `${this.getPrompt()}${this.buffer}^C` });
@@ -1174,7 +1098,7 @@
         this.buffer = '';
         this.cursor = 0;
         this.historyIdx = -1;
-        this._drainReadLineQueue(null);
+        this._lineController.drainReadLineQueue(null);
         if (this.replMode) {
           this.replMode = false;
         }
@@ -1198,7 +1122,7 @@
           this.searchMatchIdx = -1;
         } else if (this.searchQuery) {
           const nextStart = this.searchMatchIdx > 0 ? this.searchMatchIdx - 1 : this.history.length - 1;
-          const matchIdx = this._findReverseSearchMatch(this.searchQuery, nextStart);
+          const matchIdx = this._lineController.findReverseSearchMatch(this.searchQuery, nextStart);
           if (matchIdx !== -1) {
             this.searchMatchIdx = matchIdx;
             this.buffer = this.history[matchIdx];
@@ -1221,7 +1145,7 @@
         if (key === 'Backspace') {
           if (e.preventDefault) e.preventDefault();
           this.searchQuery = this.searchQuery.slice(0, -1);
-          const matchIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+          const matchIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
           this.searchMatchIdx = matchIdx;
           if (matchIdx !== -1) {
             this.buffer = this.history[matchIdx];
@@ -1241,7 +1165,7 @@
         if (key && key.length === 1 && !isCtrl && !e.altKey) {
           if (e.preventDefault) e.preventDefault();
           this.searchQuery += key;
-          const matchIdx = this._findReverseSearchMatch(this.searchQuery, this.history.length - 1);
+          const matchIdx = this._lineController.findReverseSearchMatch(this.searchQuery, this.history.length - 1);
           this.searchMatchIdx = matchIdx;
           if (matchIdx !== -1) {
             this.buffer = this.history[matchIdx];
@@ -1357,8 +1281,8 @@
       if (isCtrl && (key === 'd' || key === 'D')) {
         if (this.buffer === '') {
           if (e.preventDefault) e.preventDefault();
-          if (this._readLineQueue && this._readLineQueue.length > 0) {
-            this._drainReadLineQueue(null);
+          if (this._lineController.hasPendingReadLine()) {
+            this._lineController.drainReadLineQueue(null);
             this.updateActiveLine();
             return;
           }
@@ -1424,69 +1348,16 @@
     }
 
     async pasteText(rawText) {
-      if (!rawText || this.isCommandRunning()) return;
-      const normalized = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      if (!normalized.includes('\n')) {
-        this.buffer = this.buffer.slice(0, this.cursor) + normalized + this.buffer.slice(this.cursor);
-        this.cursor += normalized.length;
-        this.updateActiveLine();
-        return;
-      }
-      const parts = normalized.split('\n');
-      for (let i = 0; i < parts.length; i++) {
-        const seg = parts[i];
-        if (i < parts.length - 1) {
-          this.buffer = this.buffer.slice(0, this.cursor) + seg + this.buffer.slice(this.cursor);
-          this.cursor = this.buffer.length;
-          this.submitLine();
-          while (this._mounted && this.isCommandRunning()) {
-            await new Promise((r) => setTimeout(r, 10));
-          }
-          if (!this._mounted) return;
-        } else if (seg.length > 0) {
-          this.buffer = seg;
-          this.cursor = seg.length;
-          this.updateActiveLine();
-        }
-      }
+      return this._lineController.pasteText(rawText, {
+        isAlive: () => Boolean(this._mounted)
+      });
     }
 
     autoComplete() {
-      if (!this.getCompletions) return;
-      const res = this.getCompletions(this.buffer, this.cursor);
-      if (!res || !Array.isArray(res.matches) || res.matches.length === 0) return;
-
-      const matches = res.matches;
-      if (matches.length === 1) {
-        const match = matches[0];
-        const isDir = match.endsWith('/');
-        const appendChar = isDir ? '' : ' ';
-        const before = this.buffer.slice(0, res.tokenStart);
-        const after = this.buffer.slice(this.cursor);
-        this.buffer = before + match + appendChar + after;
-        this.cursor = before.length + match.length + appendChar.length;
-        this.updateActiveLine();
-      } else {
-        // Find longest common prefix
-        let lcp = matches[0];
-        for (let i = 1; i < matches.length; i++) {
-          let j = 0;
-          while (j < lcp.length && j < matches[i].length && lcp[j] === matches[i][j]) {
-            j++;
-          }
-          lcp = lcp.slice(0, j);
-        }
-
-        if (lcp.length > res.token.length) {
-          const before = this.buffer.slice(0, res.tokenStart);
-          const after = this.buffer.slice(this.cursor);
-          this.buffer = before + lcp + after;
-          this.cursor = before.length + lcp.length;
-        }
-
+      this._lineController.autoComplete((outcome) => {
         // Print candidate matches
         const promptEntry = this._pushLog({ type: 'system', text: `${this.getPrompt()}${this.buffer}` });
-        const matchesEntry = this._pushLog({ type: 'stdout', text: matches.join('  ') });
+        const matchesEntry = this._pushLog({ type: 'stdout', text: outcome.candidatesLine });
         this._activeLineCommitted = true;
         this._cursorCol = 0;
         this._targetLineIdx = -1;
@@ -1497,100 +1368,27 @@
         this._pendingScroll = true;
         this._scheduleDomFlush();
         this.updateActiveLine();
-      }
+      });
     }
 
     submitLine() {
-      if (this._readLineQueue && this._readLineQueue.length > 0) {
-        const line = this.buffer;
-        this.buffer = '';
-        this.cursor = 0;
-        this.historyIdx = -1;
-        this.searchMode = false;
-        this.searchQuery = '';
-        this.searchMatchIdx = -1;
-
-        const entry = this._readLineQueue.shift();
-        if (entry && typeof entry.cleanup === 'function') {
-          entry.cleanup();
+      this._lineController.submitLine({
+        onCommandEcho: (promptSnap, line) => {
+          this._flushDomUpdates();
+          const echoed = this._pushLog({ type: 'system', text: `${promptSnap}${line}` });
+          this._activeLineCommitted = true;
+          this._cursorCol = 0;
+          this._targetLineIdx = -1;
+          this._needsRewrite = false;
+          this._activeLineEl = null;
+          this._queueDomLine(echoed);
+          this._pendingScroll = true;
+          this._flushDomUpdates();
+        },
+        onCommandError: (err) => {
+          _terminalLogger.debug('Terminal onCommand promise rejected.', err);
         }
-        if (typeof entry === 'function') {
-          this.updateActiveLine();
-          entry(line);
-        } else if (entry && typeof entry.resolve === 'function') {
-          this.promptOverride = entry.prevPrompt;
-          this._activateNextReadLine();
-          this.updateActiveLine();
-          entry.resolve(line);
-        }
-        return;
-      }
-
-      if (this.isBusy) {
-        return;
-      }
-
-      const line = this.buffer;
-      const promptSnap = this.getPrompt();
-      this.buffer = '';
-      this.cursor = 0;
-      this.historyIdx = -1;
-      this.searchMode = false;
-      this.searchQuery = '';
-      this.searchMatchIdx = -1;
-
-      this._flushDomUpdates();
-
-      const echoed = this._pushLog({ type: 'system', text: `${promptSnap}${line}` });
-      this._activeLineCommitted = true;
-      this._cursorCol = 0;
-      this._targetLineIdx = -1;
-      this._needsRewrite = false;
-      this._activeLineEl = null;
-      this._queueDomLine(echoed);
-      this._pendingScroll = true;
-      this._flushDomUpdates();
-
-      if (line.trim()) {
-        if (this.history[this.history.length - 1] !== line.trim()) {
-          this.history.push(line.trim());
-          const maxHist = typeof this.maxHistory === 'number' && this.maxHistory > 0 ? this.maxHistory : 1000;
-          if (this.history.length > maxHist) {
-            this.history.splice(0, this.history.length - maxHist);
-          }
-        }
-      }
-
-      if (!this.onCommand) {
-        this.updateActiveLine();
-        return;
-      }
-
-      this.isBusy = true;
-      this.updateActiveLine();
-
-      let cmdResult;
-      try {
-        cmdResult = this.onCommand(line);
-      } catch (err) {
-        this.isBusy = false;
-        this.updateActiveLine();
-        throw err;
-      }
-
-      if (cmdResult && typeof cmdResult.then === 'function') {
-        Promise.resolve(cmdResult)
-          .catch((err) => {
-            _terminalLogger.debug('Terminal onCommand promise rejected.', err);
-          })
-          .finally(() => {
-            this.isBusy = false;
-            this.updateActiveLine();
-          });
-      } else {
-        this.isBusy = false;
-        this.updateActiveLine();
-      }
+      });
     }
 
     updateActiveLine() {
