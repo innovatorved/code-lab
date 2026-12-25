@@ -96,10 +96,7 @@ test('Cloud IDE and standalone examples match package.json version', () => {
     read('examples/cloud-ide/src/pages/index.astro').includes(tag),
     `examples/cloud-ide/src/pages/index.astro is missing ${tag}`
   );
-  assert.ok(
-    read('examples/index.html').includes(tag),
-    `examples/index.html is missing ${tag}`
-  );
+  assert.ok(read('examples/index.html').includes(tag), `examples/index.html is missing ${tag}`);
 });
 
 test('no stale library versions remain in shipped source or docs', () => {
@@ -135,12 +132,12 @@ test('README and ARCHITECTURE capability counts match code', () => {
   assert.ok(builtinBlock, 'src/runtime.ts must declare const builtinModules = { ... }');
   const rawKeys = [
     ...builtinBlock[1].matchAll(/^\s{6}(?:['"]([^'"]+)['"]|([a-zA-Z0-9_]+))\s*:/gm)
-  ].map(m => m[1] || m[2]);
+  ].map((m) => m[1] || m[2]);
   const canonicalAll = new Set([
-    ...rawKeys.map(k => (k.startsWith('node:') ? k.slice(5) : k)),
+    ...rawKeys.map((k) => (k.startsWith('node:') ? k.slice(5) : k)),
     'module'
   ]);
-  const nodeBuiltinCount = [...canonicalAll].filter(k => !k.startsWith('bun')).length;
+  const nodeBuiltinCount = [...canonicalAll].filter((k) => !k.startsWith('bun')).length;
 
   const runAllSrc = read('tests/run-all.js');
   const suiteCount = [...runAllSrc.matchAll(/'(tests\/[^']+\.js)'/g)].length;
@@ -179,20 +176,87 @@ test('README and ARCHITECTURE capability counts match code', () => {
   );
 });
 
+test('src/index.ts banner carries the package version', () => {
+  const indexLines = read('src/index.ts').split(/\r?\n/);
+  const bannerLine = indexLines[1] || '';
+  assert.ok(
+    bannerLine.includes(`@innovatorved/code-lab ${tag}`),
+    `src/index.ts:2 banner drifted (expected "@innovatorved/code-lab ${tag}", got "${bannerLine.trim()}")`
+  );
+});
+
+test('all workspace packages/*/package.json match package.json version', () => {
+  const workspacePackages = [
+    { rel: 'packages/commands/package.json', name: '@code-lab/commands' },
+    { rel: 'packages/core/package.json', name: '@code-lab/core' },
+    { rel: 'packages/fs/package.json', name: '@code-lab/fs' },
+    { rel: 'packages/settings/package.json', name: '@code-lab/settings' },
+    { rel: 'packages/sql/package.json', name: '@code-lab/sql' },
+    { rel: 'packages/ui/package.json', name: '@code-lab/ui' }
+  ];
+  for (const { rel, name } of workspacePackages) {
+    const wsPkg = JSON.parse(read(rel));
+    assert.equal(
+      wsPkg.name,
+      name,
+      `${rel} package name drifted (expected ${name}, got ${wsPkg.name})`
+    );
+    assert.equal(
+      wsPkg.version,
+      version,
+      `${rel} version drifted (expected ${version}, got ${wsPkg.version})`
+    );
+  }
+});
+
 test('repository governance files exist and are non-empty', () => {
   for (const rel of [
     'SECURITY.md',
     'CHANGELOG.md',
     'CONTRIBUTING.md',
-    '.github/dependabot.yml'
+    '.github/dependabot.yml',
+    '.github/workflows/release.yml'
   ]) {
     const full = path.join(ROOT, rel);
     assert.ok(fs.existsSync(full), `missing ${rel}`);
     assert.ok(fs.statSync(full).size > 50, `${rel} is unexpectedly empty`);
   }
+});
+
+test('release workflow enforces least-privilege permissions and npm OIDC provenance', () => {
+  const releaseYml = read('.github/workflows/release.yml');
+
+  assert.match(
+    releaseYml,
+    /^permissions:\r?\n  contents: read\r?$/m,
+    '.github/workflows/release.yml must set top-level permissions to `contents: read`'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+environment:\s*npm-release\r?$/m,
+    '.github/workflows/release.yml must gate publishing behind the `npm-release` environment'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+contents:\s*write\r?$/m,
+    '.github/workflows/release.yml must grant `contents: write` on the publish job'
+  );
+  assert.match(
+    releaseYml,
+    /^\s+id-token:\s*write\r?$/m,
+    '.github/workflows/release.yml must grant `id-token: write` on the publish job for OIDC provenance'
+  );
   assert.ok(
-    !fs.existsSync(path.join(ROOT, '.github/workflows/release.yml')),
-    '.github/workflows/release.yml must not exist (releases are published locally with 2FA)'
+    releaseYml.includes('npm publish --provenance --access public'),
+    '.github/workflows/release.yml must publish with `npm publish --provenance --access public`'
+  );
+  assert.ok(
+    !releaseYml.includes('NPM_TOKEN'),
+    '.github/workflows/release.yml must not reference long-lived NPM_TOKEN secrets'
+  );
+  assert.ok(
+    !releaseYml.match(/^\s+run:.*?\$\{\{\s*inputs\./m),
+    '.github/workflows/release.yml must pass workflow_dispatch inputs through env variables, not direct interpolation in run scripts'
   );
 });
 

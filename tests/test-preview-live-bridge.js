@@ -56,7 +56,7 @@ class PreviewBridgeController {
 
     if (data.type === 'codelab:preview-console') {
       const level = ['log', 'warn', 'error', 'info'].includes(data.level) ? data.level : 'log';
-      const safeArgs = (Array.isArray(data.args) ? data.args : [data.args]).map(arg => {
+      const safeArgs = (Array.isArray(data.args) ? data.args : [data.args]).map((arg) => {
         try {
           if (typeof arg === 'object' && arg !== null) return JSON.stringify(arg);
           return String(arg);
@@ -168,11 +168,17 @@ async function runSuite() {
 
     const servers = pt.listServers();
     assert.equal(servers.length, 3);
-    assert.deepEqual(servers.map(s => s.port).sort((a, b) => a - b), [3000, 5173, 8080]);
+    assert.deepEqual(
+      servers.map((s) => s.port).sort((a, b) => a - b),
+      [3000, 5173, 8080]
+    );
   });
 
   await test('T1.2: Active port switching updates workbench preview state and URL', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'bridge-port-switch', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'bridge-port-switch',
+      files: { 'index.js': '' }
+    });
     wb.portTable.registerServer(3000, {
       name: 'web',
       fetch: () => new Response('<h1>Home 3000</h1>', { headers: { 'Content-Type': 'text/html' } })
@@ -192,7 +198,10 @@ async function runSuite() {
   });
 
   await test('T1.3: Console forwarding bridge routes log, warn, and error messages', () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'bridge-console', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'bridge-console',
+      files: { 'index.js': '' }
+    });
     const bridge = new PreviewBridgeController(wb);
 
     bridge.handleMessage({
@@ -219,9 +228,11 @@ async function runSuite() {
 
     // Terminal log verification
     const termLogs = wb.terminalLogs;
-    assert.ok(termLogs.some(l => l.text.includes('[Preview LOG] Server mounted on 3000')));
-    assert.ok(termLogs.some(l => l.text.includes('[Preview WARN] Deprecated prop')));
-    assert.ok(termLogs.some(l => l.text.includes('[Preview ERROR] Failed to fetch /api/items: 404')));
+    assert.ok(termLogs.some((l) => l.text.includes('[Preview LOG] Server mounted on 3000')));
+    assert.ok(termLogs.some((l) => l.text.includes('[Preview WARN] Deprecated prop')));
+    assert.ok(
+      termLogs.some((l) => l.text.includes('[Preview ERROR] Failed to fetch /api/items: 404'))
+    );
   });
 
   await test('T1.4: Error overlay protocol stores structured runtime error stack and location', () => {
@@ -305,11 +316,21 @@ async function runSuite() {
     const bridge = new PreviewBridgeController();
     let invocationCount = 0;
 
-    const p1 = bridge.scheduleReload(() => { invocationCount++; });
-    const p2 = bridge.scheduleReload(() => { invocationCount++; });
-    const p3 = bridge.scheduleReload(() => { invocationCount++; });
-    const p4 = bridge.scheduleReload(() => { invocationCount++; });
-    const p5 = bridge.scheduleReload(() => { invocationCount++; });
+    const p1 = bridge.scheduleReload(() => {
+      invocationCount++;
+    });
+    const p2 = bridge.scheduleReload(() => {
+      invocationCount++;
+    });
+    const p3 = bridge.scheduleReload(() => {
+      invocationCount++;
+    });
+    const p4 = bridge.scheduleReload(() => {
+      invocationCount++;
+    });
+    const p5 = bridge.scheduleReload(() => {
+      invocationCount++;
+    });
 
     await Promise.all([p1, p2, p3, p4, p5]);
     assert.equal(invocationCount, 1, 'Burst of 5 edits must collapse to 1 reload invocation');
@@ -320,7 +341,9 @@ async function runSuite() {
     const bridge = new PreviewBridgeController();
     let called = false;
 
-    bridge.scheduleReload(() => { called = true; });
+    bridge.scheduleReload(() => {
+      called = true;
+    });
     assert.ok(bridge._debounceTimer !== null);
 
     const res = await bridge.immediateReload(() => {
@@ -336,7 +359,10 @@ async function runSuite() {
   console.log('── Tier 3: Cross-Feature Interactions ──');
 
   await test('T3.1: Port table listen/close events synchronize server lifecycle with preview controls', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'bridge-lifecycle', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'bridge-lifecycle',
+      files: { 'index.js': '' }
+    });
     const events = [];
 
     wb.portTable.on('listen', (server) => events.push({ type: 'listen', port: server.port }));
@@ -356,7 +382,10 @@ async function runSuite() {
   console.log('── Tier 4: Real-World Scenarios ──');
 
   await test('T4.1: Developer edit -> runtime error -> overlay -> fix -> error clear workflow', async () => {
-    const wb = new CodeLabWorkbench(makeContainer(), { labId: 'dev-workflow', files: { 'index.js': '' } });
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'dev-workflow',
+      files: { 'index.js': '' }
+    });
     const bridge = new PreviewBridgeController(wb);
 
     // 1. Initial healthy server
@@ -397,7 +426,7 @@ async function runSuite() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-runSuite().catch(err => {
+runSuite().catch((err) => {
   console.error(err);
   process.exit(1);
 });

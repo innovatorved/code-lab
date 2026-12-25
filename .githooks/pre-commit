@@ -1,0 +1,36 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ ! -x "./node_modules/.bin/prettier" ]; then
+  echo "✗ Pre-commit failed: prettier is not installed." >&2
+  echo "  Fix with: bun install" >&2
+  exit 1
+fi
+
+# 1. Check formatting on staged files with Prettier
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -n "$STAGED_FILES" ]; then
+  if ! git diff --cached --name-only --diff-filter=ACMR -z \
+    | xargs -0 ./node_modules/.bin/prettier --check --ignore-unknown --; then
+    echo "" >&2
+    echo "✗ Pre-commit failed: formatting issues detected in staged files." >&2
+    echo "  Fix with: bun run format" >&2
+    exit 1
+  fi
+fi
+
+# 2. Run zero-dependency linter
+if ! bun run lint; then
+  echo "" >&2
+  echo "✗ Pre-commit failed: lint errors detected." >&2
+  echo "  Inspect with: bun run lint" >&2
+  exit 1
+fi
+
+# 3. Run strict typecheck
+if ! bun run typecheck:strict; then
+  echo "" >&2
+  echo "✗ Pre-commit failed: strict typecheck errors detected." >&2
+  echo "  Inspect with: bun run typecheck:strict" >&2
+  exit 1
+fi

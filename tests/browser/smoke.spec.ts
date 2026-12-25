@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test';
  */
 
 test.beforeEach(async ({ page }) => {
-  await page.route('https://cdn.jsdelivr.net/**', route => route.abort());
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.goto('/tests/browser/fixtures/');
 });
 

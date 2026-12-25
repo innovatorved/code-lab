@@ -27,16 +27,13 @@ declare global {
 }
 
 export async function mount(page: Page, options: Record<string, unknown> = {}) {
-  await page.evaluate(
-    (extra) => {
-      window.__codelabTest.mount({
-        files: { 'index.js': '' },
-        previewSwUrl: '/__no_preview_worker__.js',
-        ...extra
-      });
-    },
-    options
-  );
+  await page.evaluate((extra) => {
+    window.__codelabTest.mount({
+      files: { 'index.js': '' },
+      previewSwUrl: '/__no_preview_worker__.js',
+      ...extra
+    });
+  }, options);
 }
 
 /** Serve `html` on `port` from the in-browser runtime and open it in the pane. */
@@ -67,7 +64,11 @@ export async function openPreview(page: Page, html: string, port = 3000) {
   );
 }
 
-export async function mountPreview(page: Page, html: string, options: Record<string, unknown> = {}) {
+export async function mountPreview(
+  page: Page,
+  html: string,
+  options: Record<string, unknown> = {}
+) {
   await mount(page, options);
   await openPreview(page, html);
 }
