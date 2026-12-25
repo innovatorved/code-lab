@@ -1809,4 +1809,148 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     await page.keyboard.press('Escape');
     await expect(openDlg).toHaveCount(0);
   });
+
+  test('refined Settings UI: unclipped tab with 4+ files at 1280x800, plain enum labels, clean headings, plugin themes, and export clipboard error feedback', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Open 4+ code files alongside Settings
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.setFile('worker.js', 'console.log("worker");\n', { open: true });
+      ide.setFile('lb.js', 'console.log("lb");\n', { open: true });
+      ide.setFile('cluster.js', 'console.log("cluster");\n', { open: true });
+      ide.setFile('README.md', '# Cluster Demo\n', { open: true });
+      ide.openSettings();
+    });
+
+    await expect(page.locator('#cl-settings-host')).toBeVisible();
+
+    // 1. Settings tab keeps full unclipped label and is visible in .codelab-tabs
+    const tabMetrics = await page.evaluate(() => {
+      const tabs = document.querySelector('.codelab-tabs') as HTMLElement;
+      const settingsTab = document.querySelector('.codelab-tab[data-cl-tab="__settings__"]') as HTMLElement;
+      const labelEl = settingsTab?.querySelector('.codelab-tab__label') as HTMLElement;
+      const tabRect = settingsTab.getBoundingClientRect();
+      const tabsRect = tabs.getBoundingClientRect();
+      return {
+        flexShrink: getComputedStyle(settingsTab).flexShrink,
+        labelText: labelEl?.textContent?.trim(),
+        labelScrollWidth: labelEl?.scrollWidth ?? 0,
+        labelClientWidth: labelEl?.clientWidth ?? 0,
+        tabWidth: tabRect.width,
+        tabLeft: tabRect.left,
+        tabRight: tabRect.right,
+        tabsLeft: tabsRect.left,
+        tabsRight: tabsRect.right
+      };
+    });
+    expect(tabMetrics.flexShrink).toBe('0');
+    expect(tabMetrics.labelText).toBe('Settings');
+    expect(tabMetrics.labelScrollWidth).toBeLessThanOrEqual(tabMetrics.labelClientWidth + 1);
+    expect(tabMetrics.tabWidth).toBeGreaterThanOrEqual(90);
+    expect(tabMetrics.tabRight).toBeLessThanOrEqual(tabMetrics.tabsRight + 2);
+
+    // 2. Clean card headings: no category prefix spans and no raw key pills
+    await expect(page.locator('#cl-settings-host .cl-setting-item__cat')).toHaveCount(0);
+    await expect(page.locator('#cl-settings-host .cl-setting-item__key')).toHaveCount(0);
+    await expect(page.locator('#cl-settings-host [data-setting-row="editor.fontSize"] .cl-setting-item__title')).toHaveText('Font Size');
+
+    // 3. Plain-language enum dropdown labels while saving underlying schema values
+    const wordWrapLabels = await page
+      .locator('#cl-settings-host select[data-setting-key="editor.wordWrap"] option')
+      .allTextContents();
+    expect(wordWrapLabels).toEqual(['Off', 'On', 'Wrap at Column']);
+
+    const autoSaveLabels = await page
+      .locator('#cl-settings-host select[data-setting-key="files.autoSave"] option')
+      .allTextContents();
+    expect(autoSaveLabels).toEqual(['After Delay', 'On Focus Change', 'Off']);
+
+    const panelTabLabels = await page
+      .locator('#cl-settings-host select[data-setting-key="workbench.panel.defaultTab"] option')
+      .allTextContents();
+    expect(panelTabLabels).toContain('SQL Results');
+    expect(panelTabLabels).not.toContain('sql-results');
+
+    // 4. Register custom plugin theme -> appears in Color Theme selector and persists without validation failure
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.plugins.registerPlugin({
+        id: 'test.midnight-ocean',
+        name: 'Midnight Ocean',
+        version: '1.0.0',
+        contributes: {
+          themes: [
+            {
+              id: 'midnight-ocean',
+              label: 'Midnight Ocean',
+              kind: 'dark',
+              monacoBase: 'vs-dark',
+              colors: {
+                '--cl-bg': '#0b1020',
+                '--cl-fg': '#e2e8f0',
+                '--cl-accent': '#38bdf8'
+              }
+            }
+          ]
+        }
+      });
+    });
+
+    const themeSelect = page.locator('#cl-settings-host select[data-setting-key="workbench.colorTheme"]');
+    await expect(themeSelect.locator('option[value="midnight-ocean"]')).toHaveText('Midnight Ocean');
+    await themeSelect.selectOption('midnight-ocean');
+    const appliedThemeState = await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      return {
+        configVal: ide.configuration.get('workbench.colorTheme'),
+        activeThemeId: ide.themes.activeTheme.id
+      };
+    });
+    expect(appliedThemeState.configVal).toBe('midnight-ocean');
+    expect(appliedThemeState.activeThemeId).toBe('midnight-ocean');
+
+    // 5. Export clipboard failure shows error toast; success shows success toast
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      (window as any).__recordedToasts = [];
+      const origToast = ide._showToast.bind(ide);
+      ide._showToast = (msg: string, kind: string) => {
+        (window as any).__recordedToasts.push({ msg, kind });
+        return origToast(msg, kind);
+      };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: () => Promise.reject(new Error('Clipboard permission denied'))
+        }
+      });
+    });
+
+    await page.click('#cl-settings-host [data-settings-action="export"]');
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__recordedToasts.at(-1)))
+      .toMatchObject({ kind: 'error' });
+
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: () => Promise.resolve()
+        }
+      });
+    });
+
+    await page.click('#cl-settings-host [data-settings-action="export"]');
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__recordedToasts.at(-1)))
+      .toMatchObject({ kind: 'success', msg: 'Settings profile copied to clipboard' });
+
+    expect(pageErrors).toEqual([]);
+  });
 });

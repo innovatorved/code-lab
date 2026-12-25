@@ -1651,6 +1651,7 @@ code-lab {
   background: var(--cl-bg-elevated);
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   position: relative;
   user-select: none;
   transition: background 80ms ease, color 80ms ease;

@@ -136,9 +136,34 @@ export class PluginRegistry implements IPluginRegistry {
       }
     }
     if (contributes?.themes) {
+      const syncThemesToConfig = (): void => {
+        const existing = this.configuration.getDescriptors().find((d) => d.key === 'workbench.colorTheme');
+        if (!existing) return;
+        const registeredThemes = this.themes.getThemes();
+        const themeIds = registeredThemes.map((item) => item.id);
+        const enumLabels: Record<string, string> = {};
+        for (const item of registeredThemes) {
+          enumLabels[item.id] = existing.enumLabels?.[item.id] ?? item.label;
+        }
+        this.configuration.registerSetting({
+          ...existing,
+          schema: {
+            ...existing.schema,
+            enum: themeIds
+          },
+          enumLabels
+        });
+      };
       for (const t of contributes.themes) {
-        manifestDisposables.add(this.themes.registerTheme(t));
+        const disp = this.themes.registerTheme(t);
+        manifestDisposables.add({
+          dispose: () => {
+            disp.dispose();
+            syncThemesToConfig();
+          }
+        });
       }
+      syncThemesToConfig();
     }
     if (contributes?.commands) {
       for (const cmd of contributes.commands) {

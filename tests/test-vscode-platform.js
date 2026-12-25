@@ -85,9 +85,41 @@ async function main() {
 
     const colorTheme = byKey.get('workbench.colorTheme');
     assert.ok(colorTheme, 'workbench.colorTheme descriptor exists');
-    assert.equal(colorTheme.defaultValue, 'light');
+    assert.equal(colorTheme.defaultValue, 'dark');
     assert.equal(colorTheme.schema.type, 'string');
     assert.deepEqual(colorTheme.schema.enum, ['dark', 'light', 'high-contrast']);
+    assert.deepEqual(colorTheme.enumLabels, {
+      dark: 'Dark',
+      light: 'Light',
+      'high-contrast': 'High Contrast'
+    });
+
+    // Verify all 7 built-in enum settings provide plain-language enumLabels
+    const enumKeys = [
+      'editor.wordWrap',
+      'editor.lineNumbers',
+      'workbench.colorTheme',
+      'workbench.sidebar.defaultLocation',
+      'workbench.panel.defaultTab',
+      'files.autoSave',
+      'sql.defaultDialect'
+    ];
+    for (const k of enumKeys) {
+      const desc = byKey.get(k);
+      assert.ok(desc && desc.enumLabels, `${k} has enumLabels`);
+      for (const opt of desc.schema.enum) {
+        assert.ok(
+          typeof desc.enumLabels[String(opt)] === 'string' && desc.enumLabels[String(opt)].length > 0,
+          `${k} has plain-language label for ${String(opt)}`
+        );
+      }
+    }
+
+    // Verify internal jargon is removed from built-in descriptions/titles
+    const allCopy = BUILTIN_SETTINGS.map((d) => `${d.title} ${d.description}`).join('\n');
+    for (const jargon of ['dirty files', 'dirty file', 'glob patterns', 'PTY terminal', 'runaway sandbox workers']) {
+      assert.equal(allCopy.toLowerCase().includes(jargon.toLowerCase()), false, `No jargon: ${jargon}`);
+    }
 
     const defaultTab = byKey.get('workbench.panel.defaultTab');
     assert.ok(defaultTab, 'workbench.panel.defaultTab descriptor exists');
@@ -676,6 +708,102 @@ async function main() {
     inlineHost.remove();
     modalHost.remove();
     cfg.dispose();
+  });
+
+  await runTest('[D2.4] SettingsDialogController renders plain enum labels, omits redundant category prefixes and raw key pills, preserves key search, and supports plugin themes dynamically', () => {
+    const { createCodeLabKernel, SettingsDialogController } = Modular;
+    const kernel = createCodeLabKernel({ instanceId: 'settings-refine-test' });
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+
+    const ctrl = new SettingsDialogController({
+      configuration: kernel.configuration,
+      themes: kernel.themes
+    });
+    ctrl.mountInline(host);
+
+    // 1. Plain-language enum labels while saving underlying schema values
+    const wordWrapSelect = host.querySelector('select[data-setting-key="editor.wordWrap"]');
+    assert.ok(wordWrapSelect, 'editor.wordWrap renders as <select>');
+    const wordWrapHtml = wordWrapSelect.innerHTML;
+    assert.ok(wordWrapHtml.includes('>Wrap at Column</option>'), 'wordWrapColumn displays as Wrap at Column');
+    assert.ok(wordWrapHtml.includes('value="wordWrapColumn"'), 'underlying value remains wordWrapColumn');
+
+    const autoSaveSelect = host.querySelector('select[data-setting-key="files.autoSave"]');
+    assert.ok(autoSaveSelect, 'files.autoSave renders as <select>');
+    assert.ok(autoSaveSelect.innerHTML.includes('>After Delay</option>'), 'afterDelay displays as After Delay');
+    assert.ok(autoSaveSelect.innerHTML.includes('>On Focus Change</option>'), 'onFocusChange displays as On Focus Change');
+
+    const panelTabSelect = host.querySelector('select[data-setting-key="workbench.panel.defaultTab"]');
+    assert.ok(panelTabSelect, 'workbench.panel.defaultTab renders as <select>');
+    assert.ok(panelTabSelect.innerHTML.includes('>SQL Results</option>'), 'sql-results displays as SQL Results');
+
+    // 2. Clean card headings: no redundant category prefix or raw key pill in primary heading
+    assert.equal(host.querySelectorAll('.cl-setting-item__cat').length, 0, 'no category prefix spans on cards');
+    assert.equal(host.querySelectorAll('.cl-setting-item__key').length, 0, 'no raw key pills in primary heading');
+    assert.ok(host.querySelectorAll('[data-role="settings-group-heading"]').length > 0, 'All view groups by category');
+
+    const fontRow = host.querySelector('[data-setting-row="editor.fontSize"]');
+    assert.ok(fontRow, 'editor.fontSize row exists');
+    const fontTitle = fontRow.querySelector('.cl-setting-item__title');
+    assert.equal(fontTitle.textContent, 'Font Size');
+    assert.ok((fontTitle.getAttribute('title') || '').includes('editor.fontSize'), 'raw key exposed in title tooltip');
+
+    // 3. Search still matches raw JSON keys
+    const searchInput = host.querySelector('[data-role="settings-search"]');
+    searchInput.value = 'files.autoSave';
+    searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+    assert.ok(host.querySelector('[data-setting-row="files.autoSave"]'), 'searching by raw key finds files.autoSave');
+    assert.equal(host.querySelector('[data-setting-row="editor.fontSize"]'), null, 'non-matching settings filtered out');
+
+    // Clear search
+    searchInput.value = '';
+    searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+    // 4. Plugin theme registration dynamically adds option and passes validation
+    const pluginDisp = kernel.plugins.registerPlugin({
+      id: 'acme.solarized',
+      name: 'Solarized Pack',
+      version: '1.0.0',
+      contributes: {
+        themes: [
+          {
+            id: 'solarized-dark',
+            label: 'Solarized Dark',
+            kind: 'dark',
+            monacoBase: 'vs-dark',
+            colors: {
+              '--cl-bg': '#002b36',
+              '--cl-fg': '#839496',
+              '--cl-accent': '#268bd2'
+            }
+          }
+        ]
+      }
+    });
+
+    const themeSelect = host.querySelector('select[data-setting-key="workbench.colorTheme"]');
+    assert.ok(themeSelect, 'workbench.colorTheme renders as <select>');
+    assert.ok(themeSelect.innerHTML.includes('value="solarized-dark"'), 'plugin theme ID present in <select>');
+    assert.ok(themeSelect.innerHTML.includes('>Solarized Dark</option>'), 'plugin theme label present in <select>');
+
+    // Selecting plugin theme persists without validation failure and activates in ThemeService
+    themeSelect.value = 'solarized-dark';
+    themeSelect.dispatchEvent(new DOMEvent('change', { bubbles: true }));
+    assert.equal(kernel.configuration.get('workbench.colorTheme'), 'solarized-dark');
+    assert.equal(kernel.themes.activeTheme.id, 'solarized-dark');
+
+    // Invalid themes are still rejected
+    assert.equal(kernel.configuration.setUserSetting('workbench.colorTheme', 'nonexistent-theme'), false);
+
+    // Disposing plugin removes theme option and falls back to dark
+    pluginDisp.dispose();
+    const themeSelectAfter = host.querySelector('select[data-setting-key="workbench.colorTheme"]');
+    assert.equal(themeSelectAfter.innerHTML.includes('value="solarized-dark"'), false, 'disposed plugin theme removed');
+    assert.equal(kernel.themes.activeTheme.id, 'dark');
+
+    ctrl.dispose();
+    kernel.dispose();
   });
 
   // ── Deliverable 3: Workspace Storage Registry & Isolation ──────────────────

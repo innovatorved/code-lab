@@ -3,6 +3,7 @@ import type { IConfigurationService, SettingCategory, SettingDescriptor } from '
 import { escapeHtml } from './html';
 import { TablistController, syncTablistAria } from './tablist-controller';
 import { getFocusableElements, ModalDialogController } from './modal-dialog';
+import type { IThemeService } from './themes';
 
 export type SettingsScope = 'user' | 'workspace';
 
@@ -28,10 +29,11 @@ export interface SettingsResetAllConfirmationInfo {
 
 export interface SettingsDialogOptions {
   readonly configuration: IConfigurationService;
+  readonly themes?: IThemeService;
   readonly scope?: SettingsScope;
   readonly onOpenSettingsJson?: () => void;
   readonly onOpenJson?: () => void;
-  readonly onExportSettings?: (json: string) => void;
+  readonly onExportSettings?: (json: string) => void | Promise<void>;
   readonly onWorkspaceSettingsMutated?: (nextWorkspaceSettings: Record<string, unknown>) => void;
   readonly onConfirmResetAll?: (info: SettingsResetAllConfirmationInfo) => void;
 }
@@ -294,6 +296,19 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   padding: 16px 4px;
   color: var(--cl-fg-muted, #a1a1aa);
   font-size: var(--cl-ui-text-sm);
+}
+
+.cl-settings-group-heading {
+  font-size: var(--cl-ui-text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--cl-fg-muted, #a1a1aa);
+  padding: 8px 2px 2px 2px;
+}
+
+.cl-settings-group-heading:first-child {
+  padding-top: 0;
 }
 
 .cl-setting-item {
@@ -1133,6 +1148,18 @@ export class SettingsDialogController implements IDisposable {
         }
       })
     );
+
+    if (this.options.themes?.onDidChangeThemes) {
+      store.add(
+        this.options.themes.onDidChangeThemes(() => {
+          if (mode === 'dialog' && this.isOpen && this.dialogEl) {
+            this.renderItems(this.dialogEl);
+          } else if (mode === 'inline' && this.isInlineMounted && this.inlineRootEl) {
+            this.renderItems(this.inlineRootEl);
+          }
+        })
+      );
+    }
   }
 
   private resolveTheme(explicitTheme?: string): 'light' | 'dark' | 'high-contrast' {
@@ -1405,6 +1432,25 @@ export class SettingsDialogController implements IDisposable {
     }
   }
 
+  private getSelectOptions(desc: SettingDescriptor): Array<{ value: string; label: string }> {
+    if (desc.key === 'workbench.colorTheme' && this.options.themes) {
+      const registeredThemes = this.options.themes.getThemes();
+      if (registeredThemes.length > 0) {
+        return registeredThemes.map((theme) => ({
+          value: theme.id,
+          label: desc.enumLabels?.[theme.id] || theme.label || theme.id
+        }));
+      }
+    }
+    if (desc.schema.enum && desc.schema.enum.length > 0) {
+      return desc.schema.enum.map((opt) => {
+        const str = String(opt);
+        return { value: str, label: desc.enumLabels?.[str] ?? str };
+      });
+    }
+    return [];
+  }
+
   private createControlElement(
     doc: Document,
     desc: SettingDescriptor,
@@ -1412,17 +1458,17 @@ export class SettingsDialogController implements IDisposable {
     ids: SettingElementIds
   ): HTMLElement {
     let control: HTMLElement;
-    if (desc.schema.enum && desc.schema.enum.length > 0) {
+    const selectOptions = this.getSelectOptions(desc);
+    if (selectOptions.length > 0) {
       const select = doc.createElement('select');
       select.className = 'cl-ui-control';
       select.setAttribute('data-setting-key', desc.key);
       select.setAttribute('id', ids.controlId);
       select.setAttribute('aria-describedby', ids.descId);
-      for (const opt of desc.schema.enum) {
-        const str = String(opt);
+      for (const opt of selectOptions) {
         const optionEl = doc.createElement('option');
-        optionEl.setAttribute('value', str);
-        optionEl.textContent = str;
+        optionEl.setAttribute('value', opt.value);
+        optionEl.textContent = opt.label;
         select.appendChild(optionEl);
       }
       control = select;
@@ -1471,7 +1517,28 @@ export class SettingsDialogController implements IDisposable {
   }
 
   private syncControlValue(control: HTMLElement, desc: SettingDescriptor, currentVal: unknown): void {
-    if (desc.schema.enum && desc.schema.enum.length > 0) {
+    const selectOptions = this.getSelectOptions(desc);
+    if (selectOptions.length > 0) {
+      const doc = control.ownerDocument ?? document;
+      const existingOpts = Array.from(control.querySelectorAll('option'));
+      const needsRebuild =
+        existingOpts.length !== selectOptions.length ||
+        selectOptions.some(
+          (opt, idx) =>
+            (existingOpts[idx]?.getAttribute('value') ?? '') !== opt.value ||
+            existingOpts[idx]?.textContent !== opt.label
+        );
+      if (needsRebuild) {
+        for (const el of existingOpts) {
+          el.remove();
+        }
+        for (const opt of selectOptions) {
+          const optionEl = doc.createElement('option');
+          optionEl.setAttribute('value', opt.value);
+          optionEl.textContent = opt.label;
+          control.appendChild(optionEl);
+        }
+      }
       const str = String(currentVal ?? '');
       (control as HTMLSelectElement).value = str;
       const options = Array.from(control.querySelectorAll('option'));
@@ -1522,21 +1589,12 @@ export class SettingsDialogController implements IDisposable {
     const heading = doc.createElement('div');
     heading.className = 'cl-setting-item__heading';
 
-    const catEl = doc.createElement('span');
-    catEl.className = 'cl-setting-item__cat';
-    catEl.textContent = `${desc.category}:`;
-    heading.appendChild(catEl);
-
     const titleLabel = doc.createElement('label');
     titleLabel.className = 'cl-setting-item__title';
     titleLabel.setAttribute('for', ids.controlId);
+    titleLabel.setAttribute('title', `Setting key: ${desc.key}`);
     titleLabel.textContent = desc.title;
     heading.appendChild(titleLabel);
-
-    const keyEl = doc.createElement('code');
-    keyEl.className = 'cl-setting-item__key';
-    keyEl.textContent = desc.key;
-    heading.appendChild(keyEl);
 
     top.appendChild(heading);
     row.appendChild(top);
@@ -1697,9 +1755,18 @@ export class SettingsDialogController implements IDisposable {
       if (key) existingRows.set(key, row as HTMLElement);
     }
 
+    const existingHeadings = new Map<string, HTMLElement>();
+    for (const h of Array.from(listEl.querySelectorAll('[data-role="settings-group-heading"]'))) {
+      const cat = h.getAttribute('data-settings-group-cat') || h.textContent || '';
+      if (cat) existingHeadings.set(cat, h as HTMLElement);
+    }
+
     if (descriptors.length === 0) {
       for (const row of existingRows.values()) {
         row.remove();
+      }
+      for (const h of existingHeadings.values()) {
+        h.remove();
       }
       let emptyEl = listEl.querySelector('.cl-settings-empty');
       if (!emptyEl) {
@@ -1722,8 +1789,26 @@ export class SettingsDialogController implements IDisposable {
       }
     }
 
-    for (let i = 0; i < descriptors.length; i++) {
-      const desc = descriptors[i]!;
+    const showCategoryGroups = this.activeCategory === 'All';
+    const activeCategories = new Set<string>();
+    const desiredNodes: HTMLElement[] = [];
+    let lastCategory: string | null = null;
+
+    for (const desc of descriptors) {
+      if (showCategoryGroups && desc.category !== lastCategory) {
+        lastCategory = desc.category;
+        activeCategories.add(desc.category);
+        let groupEl = existingHeadings.get(desc.category);
+        if (!groupEl) {
+          groupEl = doc.createElement('div');
+          groupEl.className = 'cl-settings-group-heading';
+          groupEl.setAttribute('data-role', 'settings-group-heading');
+          groupEl.setAttribute('data-settings-group-cat', desc.category);
+          groupEl.textContent = desc.category;
+          existingHeadings.set(desc.category, groupEl);
+        }
+        desiredNodes.push(groupEl);
+      }
       const ids = makeSettingElementIds(mode, desc.key);
       let row = existingRows.get(desc.key);
       if (!row) {
@@ -1733,11 +1818,23 @@ export class SettingsDialogController implements IDisposable {
             ? (insp.workspaceValue !== undefined ? insp.workspaceValue : insp.effectiveValue)
             : insp.effectiveValue;
         row = this.createSettingRow(doc, desc, displayedVal, ids);
+        existingRows.set(desc.key, row);
       }
       this.updateSettingRow(doc, row, desc, ids);
+      desiredNodes.push(row);
+    }
+
+    for (const [cat, h] of existingHeadings) {
+      if (!activeCategories.has(cat)) {
+        h.remove();
+      }
+    }
+
+    for (let i = 0; i < desiredNodes.length; i++) {
+      const node = desiredNodes[i]!;
       const currentAtIndex = listEl.children[i] ?? null;
-      if (currentAtIndex !== row) {
-        listEl.insertBefore(row, currentAtIndex);
+      if (currentAtIndex !== node) {
+        listEl.insertBefore(node, currentAtIndex);
       }
     }
   }
