@@ -1444,6 +1444,8 @@ int main() {
         { type: 'system', text: `Type "help", "ls", "pwd", "cat <file>", "node demo.js", "node test.js", or any JS/TS expression.` }
       ];
       this.lastFsSnapshot = [];
+      this.lastFsFileCount = 0;
+      this._fsSnapshotDirty = false;
       this.lastHttpTrace = [];
 
       // Milestone 4: Ports, HTTP Client, Network Trace, PTY state
@@ -7168,8 +7170,15 @@ int main() {
         networkPill.textContent = `${netCount} reqs`;
         if (networkPill.style) networkPill.style.display = netCount > 0 ? 'inline-flex' : 'none';
       }
+      if (this.drawerTab === 'inspector' && this._fsSnapshotDirty && this.shell && this.shell.vfs && typeof this.shell.vfs.getSnapshot === 'function') {
+        this.lastFsSnapshot = this.shell.vfs.getSnapshot();
+        this.lastFsFileCount = this.lastFsSnapshot.length;
+        this._fsSnapshotDirty = false;
+      }
       if (vfsPill) {
-        const diskCount = this.lastFsSnapshot.length;
+        const diskCount = this.lastFsSnapshot.length > 0
+          ? this.lastFsSnapshot.length
+          : (typeof this.lastFsFileCount === 'number' ? this.lastFsFileCount : 0);
         const httpCount = this.lastHttpTrace.length;
         vfsPill.textContent = httpCount > 0 ? `${diskCount} files · ${httpCount} reqs` : `${diskCount} files`;
         if (vfsPill.style) vfsPill.style.display = (diskCount > 0 || httpCount > 0) ? 'inline-flex' : 'none';
@@ -16237,11 +16246,13 @@ int main() {
       let lastRes = null;
 
       try {
+        const wantFsSnapshot = this.drawerTab === 'inspector';
         const res = await this._executeRuntime({
           files: { ...this.files },
           entry,
           mode: 'run',
           stdin: this.customStdin || '',
+          includeFsSnapshot: wantFsSnapshot,
           signal: abortCtrl.signal,
           onStdout: (c) => {
             streamedStdout = true;
@@ -16266,7 +16277,16 @@ int main() {
           this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
         }
         if (!aborted) {
-          this.lastFsSnapshot = res.fsSnapshot || [];
+          if (wantFsSnapshot && Array.isArray(res.fsSnapshot)) {
+            this.lastFsSnapshot = res.fsSnapshot;
+            this._fsSnapshotDirty = false;
+          } else {
+            this.lastFsSnapshot = Array.isArray(res.fsSnapshot) ? res.fsSnapshot : [];
+            this._fsSnapshotDirty = true;
+          }
+          this.lastFsFileCount = typeof res.fsFileCount === 'number'
+            ? res.fsFileCount
+            : this.lastFsSnapshot.length;
           this.lastHttpTrace = res.httpTrace || [];
           if (res.durationMs !== undefined) this.lastDurationMs = res.durationMs;
           if (res.peakMemoryBytes !== undefined) this.lastPeakMemoryBytes = res.peakMemoryBytes;
@@ -16545,12 +16565,14 @@ int main() {
       let lastRes = null;
 
       try {
+        const wantFsSnapshot = this.drawerTab === 'inspector';
         const res = await this._executeRuntime({
           files: { ...this.files },
           entry,
           mode: 'test',
           stdin: this.customStdin || '',
           testFilter: filterTestNames,
+          includeFsSnapshot: wantFsSnapshot,
           signal: abortCtrl.signal,
           onStdout: (c) => {
             streamedStdout = true;
@@ -16567,7 +16589,16 @@ int main() {
 
         if (!aborted) {
           this.lastTestResults = res.testResults || [];
-          this.lastFsSnapshot = res.fsSnapshot || [];
+          if (wantFsSnapshot && Array.isArray(res.fsSnapshot)) {
+            this.lastFsSnapshot = res.fsSnapshot;
+            this._fsSnapshotDirty = false;
+          } else {
+            this.lastFsSnapshot = Array.isArray(res.fsSnapshot) ? res.fsSnapshot : [];
+            this._fsSnapshotDirty = true;
+          }
+          this.lastFsFileCount = typeof res.fsFileCount === 'number'
+            ? res.fsFileCount
+            : this.lastFsSnapshot.length;
           this.lastHttpTrace = res.httpTrace || [];
           if (res.durationMs !== undefined) this.lastDurationMs = res.durationMs;
           if (res.peakMemoryBytes !== undefined) this.lastPeakMemoryBytes = res.peakMemoryBytes;

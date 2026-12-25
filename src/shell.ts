@@ -169,6 +169,7 @@
       ...runOpts,
       ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
       concurrent: true,
+      includeFsSnapshot: false,
       npmModules: preloadedNpmModules,
       onRequestStdin
     };
@@ -2017,6 +2018,49 @@
           mtimeMs: Date.now(),
           mode: srcEntry.mode !== undefined ? srcEntry.mode : 0o100644
         });
+      },
+      _getFileCount() {
+        return files.size;
+      },
+      getSnapshot() {
+        const items = [];
+        const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+        const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
+        for (const [fPath, entry] of files.entries()) {
+          const bytes = entry.rawBytes instanceof Uint8Array
+            ? entry.rawBytes
+            : (encoder ? encoder.encode(String(entry.data || '')) : new Uint8Array(0));
+          const slice = bytes.subarray(0, 256);
+          let printable = 0;
+          for (let i = 0; i < slice.length; i++) {
+            const b = slice[i];
+            if ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13) printable++;
+          }
+          const isMostlyText = slice.length === 0 || (printable / slice.length) >= 0.75;
+          const preview = isMostlyText
+            ? (entry.rawBytes instanceof Uint8Array
+              ? (decoder ? decoder.decode(bytes.subarray(0, 512)) : '')
+              : String(entry.data || '').slice(0, 512))
+            : null;
+          const hexParts = [];
+          const hexLen = Math.min(bytes.length, 64);
+          for (let i = 0; i < hexLen; i++) {
+            hexParts.push(bytes[i].toString(16).padStart(2, '0'));
+          }
+          items.push({
+            path: fPath,
+            size: bytes.byteLength,
+            mtimeMs: entry.mtimeMs || Date.now(),
+            isDirectory: false,
+            deleted: false,
+            isInitialProjectFile: false,
+            isBinary: !isMostlyText,
+            preview,
+            hexPreview: hexParts.join(' ') + (bytes.length > 64 ? ' …' : '')
+          });
+        }
+        items.sort((a, b) => a.path.localeCompare(b.path));
+        return items;
       }
     };
   }
