@@ -266,6 +266,7 @@ ${umbrellaExtCode}
       createPosixShell: CodeLabShell ? CodeLabShell.createPosixShell : null,
       cloneGitHubRepository: CodeLabShell ? CodeLabShell.cloneGitHubRepository : null,
       parseGitHubRepoUrl: CodeLabShell ? CodeLabShell.parseGitHubRepoUrl : null,
+      GitHubCloneError: CodeLabShell ? CodeLabShell.GitHubCloneError : null,
       createTerminal: CodeLabTerminal ? CodeLabTerminal.createTerminal : null,
       createPTYTerminalEngine: CodeLabTerminal ? CodeLabTerminal.createPTYTerminalEngine : null,
       PTYTerminalEngine: CodeLabTerminal ? CodeLabTerminal.PTYTerminalEngine : null,
@@ -472,6 +473,7 @@ const createWorkerRuntimeSource = CodeLabRuntime.createWorkerRuntimeSource;
 const createPosixShell = CodeLabShell ? CodeLabShell.createPosixShell : null;
 const cloneGitHubRepository = CodeLabShell ? CodeLabShell.cloneGitHubRepository : null;
 const parseGitHubRepoUrl = CodeLabShell ? CodeLabShell.parseGitHubRepoUrl : null;
+const GitHubCloneError = CodeLabShell ? CodeLabShell.GitHubCloneError : null;
 const createTerminal = CodeLabTerminal ? CodeLabTerminal.createTerminal : null;
 const createPTYTerminalEngine = CodeLabTerminal ? CodeLabTerminal.createPTYTerminalEngine : null;
 const PTYTerminalEngine = CodeLabTerminal ? CodeLabTerminal.PTYTerminalEngine : null;
@@ -585,6 +587,7 @@ export {
   createPosixShell,
   cloneGitHubRepository,
   parseGitHubRepoUrl,
+  GitHubCloneError,
   createTerminal,
   createPTYTerminalEngine,
   PTYTerminalEngine,
@@ -760,6 +763,7 @@ const expandGlob = CodeLabShell.expandGlob;
 const createVirtualPortTable = CodeLabShell.createVirtualPortTable;
 const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
 const cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
+const GitHubCloneError = CodeLabShell.GitHubCloneError;
 
 export {
   CodeLabShell,
@@ -772,7 +776,8 @@ export {
   expandGlob,
   createVirtualPortTable,
   parseGitHubRepoUrl,
-  cloneGitHubRepository
+  cloneGitHubRepository,
+  GitHubCloneError
 };
 export default CodeLabShell;
 `;
@@ -1500,12 +1505,15 @@ export interface CodeLabShellAPI {
     owner: string;
     repo: string;
     branch: string | null;
-    subpath: string;
+    commitSha: string | null;
+    pullNumber: number | null;
+    subpath: string | null;
     fullName: string;
     httpsUrl: string;
     gitUrl: string;
   } | null;
   cloneGitHubRepository(repoInput: string, vfs: any, options?: CodeLabCloneOptions): Promise<any>;
+  GitHubCloneError: any;
 }
 
 export interface CodeLabTerminalAPI {
@@ -1521,6 +1529,7 @@ export declare const CodeLabTerminal: CodeLabTerminalAPI;
 export declare const createPosixShell: CodeLabShellAPI['createPosixShell'];
 export declare const parseGitHubRepoUrl: CodeLabShellAPI['parseGitHubRepoUrl'];
 export declare const cloneGitHubRepository: CodeLabShellAPI['cloneGitHubRepository'];
+export declare const GitHubCloneError: CodeLabShellAPI['GitHubCloneError'];
 export declare const createTerminal: CodeLabTerminalAPI['createTerminal'];
 export declare const createPTYTerminalEngine: CodeLabTerminalAPI['createPTYTerminalEngine'];
 export declare const PTYTerminalEngine: any;
@@ -1538,6 +1547,7 @@ export interface CodeLabStatic {
   unmount(container: HTMLElement | string): void;
   cloneRepo(vfsOrWorkbench: any, repoInput: string, options?: CodeLabCloneOptions): Promise<any>;
   parseGitHubRepoUrl: CodeLabShellAPI['parseGitHubRepoUrl'];
+  GitHubCloneError: CodeLabShellAPI['GitHubCloneError'];
   CodeLabError: typeof CodeLabError;
   isCodeLabError: typeof isCodeLabError;
   createLogger: typeof createLogger;

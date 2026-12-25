@@ -36,6 +36,7 @@
     root.createVirtualPortTable = exports.createVirtualPortTable;
     root.parseGitHubRepoUrl = exports.parseGitHubRepoUrl;
     root.cloneGitHubRepository = exports.cloneGitHubRepository;
+    root.GitHubCloneError = exports.GitHubCloneError;
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exports;
@@ -1990,6 +1991,47 @@
   // =========================================================================
   // 6b. GIT & PUBLIC GITHUB CLONE ENGINE (Zero-Auth CORS-Friendly API + CDN)
   // =========================================================================
+  const GITHUB_CLONE_ERROR_HINTS = {
+    INVALID_URL: 'Enter a valid GitHub repository URL or owner/repo shorthand (e.g. mdn/todo-react or https://github.com/owner/repo).',
+    RATE_LIMITED: 'GitHub unauthenticated API rate limit reached. Wait for reset or provide an in-memory GitHub personal access token to retry immediately.',
+    PRIVATE_OR_UNAUTHORIZED: 'This repository appears to be private or requires authentication. Provide an in-memory GitHub personal access token with repository read access.',
+    NOT_FOUND: 'Verify that the repository owner, name, and URL are spelled correctly. If the repository is private, provide a GitHub token.',
+    BRANCH_NOT_FOUND: 'The requested branch, tag, or commit was not found in this repository. Check the ref name or clone the default branch.',
+    NETWORK_OFFLINE: 'Unable to reach GitHub. Check your internet connection or network firewall and retry.',
+    ABORTED: 'Clone cancelled by user.'
+  };
+
+  class GitHubCloneError extends Error {
+    constructor(code, message, details = {}) {
+      super(message);
+      this.code = code || 'NOT_FOUND';
+      this.name = this.code === 'ABORTED' ? 'AbortError' : 'GitHubCloneError';
+      this.status = details.status !== undefined ? details.status : null;
+      this.resetAt = details.resetAt !== undefined ? details.resetAt : null;
+      this.rateLimitRemaining = details.rateLimitRemaining !== undefined ? details.rateLimitRemaining : null;
+      this.hint = details.hint || GITHUB_CLONE_ERROR_HINTS[this.code] || '';
+      this.repo = details.repo || null;
+      if (details.cause !== undefined) {
+        this.cause = details.cause;
+      }
+    }
+  }
+
+  function readResponseHeader(res, name) {
+    if (!res || !res.headers) return null;
+    if (typeof res.headers.get === 'function') {
+      return res.headers.get(name);
+    }
+    const target = String(name).toLowerCase();
+    for (const key of Object.keys(res.headers)) {
+      if (String(key).toLowerCase() === target) {
+        const val = res.headers[key];
+        return val === undefined || val === null ? null : String(val);
+      }
+    }
+    return null;
+  }
+
   function parseGitHubRepoUrl(input) {
     if (!input || typeof input !== 'string') return null;
     let raw = input.trim();
@@ -1998,25 +2040,24 @@
     let owner = null;
     let repo = null;
     let branch = null;
+    let commitSha = null;
+    let pullNumber = null;
     let subpath = null;
 
-    // Extract optional #branch fragment (e.g. https://github.com/owner/repo#branch or owner/repo#branch)
-    const hashIdx = raw.indexOf('#');
-    if (hashIdx !== -1) {
-      const hashBranch = raw.slice(hashIdx + 1).trim();
-      raw = raw.slice(0, hashIdx).trim();
-      if (hashBranch) branch = hashBranch;
-    }
-
-    // 1. SSH format: git@github.com:owner/repo(.git)
-    const sshMatch = raw.match(/^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+    // 1. SSH format: git@github.com:owner/repo(.git)(#branch)
+    const sshBase = raw.split('#')[0].trim();
+    const sshHashIdx = raw.indexOf('#');
+    const sshHashBranch = sshHashIdx !== -1 ? raw.slice(sshHashIdx + 1).trim() || null : null;
+    const sshMatch = sshBase.match(/^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
     if (sshMatch) {
       owner = sshMatch[1];
       repo = sshMatch[2];
       return {
         owner,
         repo,
-        branch,
+        branch: sshHashBranch,
+        commitSha: null,
+        pullNumber: null,
         subpath: null,
         fullName: `${owner}/${repo}`,
         httpsUrl: `https://github.com/${owner}/${repo}`,
@@ -2025,24 +2066,81 @@
       };
     }
 
-    // 2. HTTPS / HTTP / github.com format
-    const httpMatch = raw.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(tree|blob)\/([^/]+)(?:\/(.+?))?)?\/?$/);
-    if (httpMatch) {
-      owner = httpMatch[1];
-      repo = httpMatch[2];
-      const rawTail = httpMatch[4] ? (httpMatch[5] ? `${httpMatch[4]}/${httpMatch[5].replace(/^\/+|\/+$/g, '')}` : httpMatch[4]) : null;
-      const slashBranchPrefix = rawTail && /^(?:feature|feat|fix|bugfix|hotfix|release|chore|refactor|docs|test|ci|depend|dependabot)\/[^/]+$/.test(rawTail);
-      if (slashBranchPrefix && !branch) {
-        branch = rawTail;
-        subpath = null;
-      } else {
-        branch = httpMatch[4] || branch || null;
-        subpath = httpMatch[5] ? httpMatch[5].replace(/^\/+|\/+$/g, '') : null;
+    // 2. HTTPS / HTTP / www.github.com / github.com format using standard URL parser
+    const looksLikeUrl = /^(?:https?:\/\/|(?:www\.)?github\.com\/)/i.test(raw);
+    if (looksLikeUrl) {
+      let urlObj;
+      try {
+        const normalizedInput = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+        urlObj = new URL(normalizedInput);
+      } catch (_urlErr) {
+        return null;
       }
+
+      const host = urlObj.hostname.toLowerCase();
+      if (host !== 'github.com' && host !== 'www.github.com') {
+        return null;
+      }
+
+      // Preserve #branch fragment only when there is no query string (e.g. github.com/owner/repo#master)
+      const hashFragment = (!urlObj.search && urlObj.hash) ? urlObj.hash.slice(1).trim() : '';
+      const segments = urlObj.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+      if (segments.length < 2) return null;
+
+      owner = segments[0];
+      repo = segments[1].replace(/\.git$/i, '');
+      if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !repo || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+        return null;
+      }
+
+      let rawTail = null;
+      if (segments.length === 2) {
+        branch = hashFragment || null;
+      } else {
+        const kind = segments[2];
+        if (kind === 'tree' || kind === 'blob') {
+          if (segments.length < 4 || !segments[3]) return null;
+          const tailParts = segments.slice(3);
+          rawTail = tailParts.join('/');
+          const slashBranchPrefix = rawTail && /^(?:feature|feat|fix|bugfix|hotfix|release|chore|refactor|docs|test|ci|depend|dependabot)\/[^/]+$/.test(rawTail);
+          if (slashBranchPrefix && !hashFragment) {
+            branch = rawTail;
+            subpath = null;
+          } else {
+            branch = segments[3] || hashFragment || null;
+            subpath = segments.length > 4 ? segments.slice(4).join('/') : null;
+          }
+        } else if (kind === 'commit') {
+          if (segments.length !== 4 || !/^[0-9a-fA-F]{4,40}$/.test(segments[3])) {
+            return null;
+          }
+          commitSha = segments[3];
+          branch = null;
+          subpath = null;
+        } else if (kind === 'pull') {
+          if (segments.length < 4 || !/^\d+$/.test(segments[3])) {
+            return null;
+          }
+          const prNum = Number(segments[3]);
+          if (!Number.isSafeInteger(prNum) || prNum <= 0) return null;
+          // Allow /pull/<num> and standard PR tabs like /pull/<num>/files, /commits, /checks
+          if (segments.length > 5 || (segments.length === 5 && !/^(?:files|commits|checks)$/.test(segments[4]))) {
+            return null;
+          }
+          pullNumber = prNum;
+          branch = null;
+          subpath = null;
+        } else {
+          return null;
+        }
+      }
+
       return {
         owner,
         repo,
         branch,
+        commitSha,
+        pullNumber,
         subpath,
         rawTreeTail: rawTail,
         fullName: `${owner}/${repo}`,
@@ -2052,7 +2150,19 @@
       };
     }
 
-    // 3. Shorthand format: owner/repo or owner/repo@branch (where owner has no dots)
+    // Reject other URL schemes (e.g. invalid://, ftp://)
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
+      return null;
+    }
+
+    // 3. Shorthand format: owner/repo or owner/repo@branch (with optional #branch)
+    const hashIdx = raw.indexOf('#');
+    if (hashIdx !== -1) {
+      const hashBranch = raw.slice(hashIdx + 1).trim();
+      raw = raw.slice(0, hashIdx).trim();
+      if (hashBranch) branch = hashBranch;
+    }
+
     const shortMatch = raw.match(/^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:@([A-Za-z0-9_./-]+))?$/);
     if (shortMatch && !shortMatch[1].startsWith('-')) {
       owner = shortMatch[1];
@@ -2062,6 +2172,8 @@
         owner,
         repo,
         branch,
+        commitSha: null,
+        pullNumber: null,
         subpath: null,
         fullName: `${owner}/${repo}`,
         httpsUrl: `https://github.com/${owner}/${repo}`,
@@ -2542,7 +2654,11 @@
     }
     const parsed = parseGitHubRepoUrl(repoInput);
     if (!parsed) {
-      throw new Error(`fatal: repository '${repoInput}' does not exist or is not a valid GitHub repository URL`);
+      throw new GitHubCloneError(
+        'INVALID_URL',
+        `fatal: repository '${repoInput}' does not exist or is not a valid GitHub repository URL`,
+        { repo: String(repoInput || '') }
+      );
     }
     if (!vfs) {
       throw new Error('fatal: virtual filesystem (vfs) is required to clone repository');
@@ -2556,62 +2672,195 @@
     const targetDir = PosixPath.normalize(options.targetDir || '/workspace');
     const maxFiles = options.maxFiles || 250;
     const maxFileSize = options.maxFileSize || 512 * 1024;
-    const requestedBranch = options.branch || parsed.branch || null;
+    const authToken = typeof options.token === 'string' ? options.token.trim() : '';
+    const requestedBranch = options.branch || parsed.commitSha || parsed.branch || null;
     const { owner, repo } = parsed;
+    let cloneOwner = owner;
+    let cloneRepo = repo;
+
+    const apiHeaders = { Accept: 'application/vnd.github.v3+json' };
+    if (authToken) {
+      apiHeaders.Authorization = `Bearer ${authToken}`;
+    }
 
     const signal = options.signal || null;
+    const isAbortErr = (err) => Boolean(
+      (signal && signal.aborted) ||
+      (err && (err.name === 'AbortError' || err.code === 'ABORTED'))
+    );
     const throwIfAborted = () => {
       if (signal && signal.aborted) {
-        const abortErr = new Error('fatal: clone cancelled (SIGINT)');
-        abortErr.name = 'AbortError';
-        throw abortErr;
+        throw new GitHubCloneError('ABORTED', 'fatal: clone cancelled (SIGINT)', { repo: `${owner}/${repo}` });
       }
     };
     throwIfAborted();
 
+    const classifyGitHubResponse = (res, contextKind, refName) => {
+      const status = res ? res.status : null;
+      const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
+      const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
+      const remainingNum = remainingHeader !== null && remainingHeader !== '' && !Number.isNaN(Number(remainingHeader))
+        ? Number(remainingHeader)
+        : null;
+      const resetSec = resetHeader !== null && resetHeader !== '' && !Number.isNaN(Number(resetHeader))
+        ? Number(resetHeader)
+        : null;
+      const resetAt = resetSec !== null ? resetSec * 1000 : null;
+      const statusText = (res && res.statusText) ? String(res.statusText) : '';
+
+      if (status === 401) {
+        return new GitHubCloneError(
+          'PRIVATE_OR_UNAUTHORIZED',
+          authToken
+            ? `GitHub authentication failed (HTTP 401) for '${cloneOwner}/${cloneRepo}'. Check that your token is valid and has repository read access.`
+            : `Repository '${cloneOwner}/${cloneRepo}' requires authentication (HTTP 401). Provide a GitHub personal access token to access private repositories.`,
+          { status: 401, repo: `${cloneOwner}/${cloneRepo}` }
+        );
+      }
+
+      if (status === 429 || (status === 403 && (remainingNum === 0 || /rate limit/i.test(statusText)))) {
+        const resetMsg = resetAt
+          ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
+          : '';
+        return new GitHubCloneError(
+          'RATE_LIMITED',
+          `GitHub API rate limit exceeded (HTTP ${status}) for '${cloneOwner}/${cloneRepo}'.${resetMsg}`,
+          {
+            status,
+            resetAt,
+            rateLimitRemaining: remainingNum !== null ? remainingNum : 0,
+            repo: `${cloneOwner}/${cloneRepo}`
+          }
+        );
+      }
+
+      if (status === 403) {
+        return new GitHubCloneError(
+          'PRIVATE_OR_UNAUTHORIZED',
+          `Access to '${cloneOwner}/${cloneRepo}' was denied (HTTP 403). The repository may be private or require an authorized GitHub token.`,
+          { status: 403, rateLimitRemaining: remainingNum, resetAt, repo: `${cloneOwner}/${cloneRepo}` }
+        );
+      }
+
+      if (status === 404) {
+        if (contextKind === 'branch') {
+          return new GitHubCloneError(
+            'BRANCH_NOT_FOUND',
+            `Branch or ref '${refName}' was not found in repository '${cloneOwner}/${cloneRepo}' (HTTP 404).`,
+            { status: 404, repo: `${cloneOwner}/${cloneRepo}` }
+          );
+        }
+        if (contextKind === 'pull') {
+          return new GitHubCloneError(
+            'NOT_FOUND',
+            `Pull request #${parsed.pullNumber} in '${owner}/${repo}' was not found (HTTP 404).`,
+            { status: 404, repo: `${owner}/${repo}` }
+          );
+        }
+        return new GitHubCloneError(
+          'NOT_FOUND',
+          `fatal: repository '${parsed.url}' not found (HTTP 404). Check the URL or provide a GitHub token if it is private.`,
+          { status: 404, repo: `${cloneOwner}/${cloneRepo}` }
+        );
+      }
+
+      return null;
+    };
+
     let resolvedBranch = requestedBranch;
     let rawTreeEntries = null;
     let repoNotFound = false;
+    let repoConfirmedExists = false;
+    let apiError = null;
+    let networkError = null;
 
     if (onProgress) {
-      onProgress({ phase: 'metadata', message: `Fetching repository metadata for ${owner}/${repo}...` });
+      const targetDesc = parsed.pullNumber
+        ? `${owner}/${repo}#${parsed.pullNumber}`
+        : parsed.commitSha
+          ? `${owner}/${repo}@${parsed.commitSha.slice(0, 7)}`
+          : `${owner}/${repo}`;
+      onProgress({ phase: 'metadata', message: `Fetching repository metadata for ${targetDesc}...` });
     }
 
-    // Strategy A: GitHub REST API (with automatic fallback if rate-limited)
+    // Strategy A: GitHub REST API (inspect status & rate-limit headers before falling back to jsDelivr)
     try {
-      if (!resolvedBranch) {
-        const metaRes = await fetchFn(`https://api.github.com/repos/${owner}/${repo}`, {
-          headers: { Accept: 'application/vnd.github.v3+json' },
-          signal
-        });
-        if (metaRes.status === 404) {
-          repoNotFound = true;
-        } else if (metaRes.ok) {
-          const metaJson = await metaRes.json();
-          if (metaJson && metaJson.default_branch) {
-            resolvedBranch = metaJson.default_branch;
+      // Resolve Pull Request head repository and ref if a /pull/<num> URL was given
+      if (parsed.pullNumber) {
+        throwIfAborted();
+        const prRes = await fetchFn(
+          `https://api.github.com/repos/${owner}/${repo}/pulls/${parsed.pullNumber}`,
+          { headers: apiHeaders, signal }
+        );
+        if (prRes && prRes.ok) {
+          const prJson = await prRes.json();
+          const headRef = prJson && prJson.head && (prJson.head.ref || prJson.head.sha);
+          const headSha = prJson && prJson.head && prJson.head.sha;
+          const headRepoObj = prJson && prJson.head && prJson.head.repo;
+          if (headRepoObj) {
+            if (headRepoObj.owner && headRepoObj.owner.login) {
+              cloneOwner = headRepoObj.owner.login;
+            }
+            if (headRepoObj.name) {
+              cloneRepo = headRepoObj.name;
+            }
+          }
+          resolvedBranch = options.branch || headRef || headSha || resolvedBranch;
+          repoConfirmedExists = true;
+        } else if (prRes) {
+          const classified = classifyGitHubResponse(prRes, 'pull', `#${parsed.pullNumber}`);
+          if (classified) {
+            apiError = classified;
+            if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
+              repoNotFound = true;
+            }
           }
         }
       }
 
-      if (!repoNotFound) {
-        const branchCandidates = requestedBranch
+      if (!repoNotFound && !apiError && !resolvedBranch) {
+        const metaRes = await fetchFn(`https://api.github.com/repos/${cloneOwner}/${cloneRepo}`, {
+          headers: apiHeaders,
+          signal
+        });
+        if (metaRes && metaRes.ok) {
+          repoConfirmedExists = true;
+          const metaJson = await metaRes.json();
+          if (metaJson && metaJson.default_branch) {
+            resolvedBranch = metaJson.default_branch;
+          }
+        } else if (metaRes) {
+          const classified = classifyGitHubResponse(metaRes, 'repo', null);
+          if (classified) {
+            apiError = classified;
+            if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
+              repoNotFound = true;
+            }
+          }
+        }
+      }
+
+      if (!repoNotFound && !(apiError && apiError.code !== 'RATE_LIMITED')) {
+        const activeRef = resolvedBranch || requestedBranch;
+        const branchCandidates = activeRef
           ? Array.from(new Set([
-              requestedBranch,
-              (!options.branch && parsed.rawTreeTail && parsed.rawTreeTail !== requestedBranch) ? parsed.rawTreeTail : null
+              activeRef,
+              (!options.branch && parsed.rawTreeTail && parsed.rawTreeTail !== activeRef) ? parsed.rawTreeTail : null
             ].filter(Boolean)))
           : Array.from(new Set([resolvedBranch, 'main', 'master'].filter(Boolean)));
 
+        let lastTree404Ref = null;
         for (const cand of branchCandidates) {
           throwIfAborted();
           const treeRes = await fetchFn(
-            `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(cand)}?recursive=1`,
-            { headers: { Accept: 'application/vnd.github.v3+json' }, signal }
+            `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/git/trees/${encodeURIComponent(cand)}?recursive=1`,
+            { headers: apiHeaders, signal }
           );
-          if (treeRes.ok) {
+          if (treeRes && treeRes.ok) {
             const treeJson = await treeRes.json();
             if (treeJson && Array.isArray(treeJson.tree)) {
               resolvedBranch = cand;
+              apiError = null;
               if (parsed.rawTreeTail && cand === parsed.rawTreeTail) {
                 parsed.subpath = null;
               }
@@ -2620,31 +2869,82 @@
                 .map((item) => ({ path: item.path.replace(/^\/+/, ''), size: item.size || 0 }));
               break;
             }
+          } else if (treeRes) {
+            if (treeRes.status === 404) {
+              lastTree404Ref = cand;
+            } else {
+              const classified = classifyGitHubResponse(treeRes, 'branch', cand);
+              if (classified) {
+                apiError = classified;
+                if (classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
+                  repoNotFound = true;
+                  break;
+                }
+                if (classified.code === 'RATE_LIMITED') {
+                  break;
+                }
+              }
+            }
+          }
+        }
+
+        // If tree returned 404 for an explicit branch/commit, distinguish missing repo vs missing branch
+        if (!rawTreeEntries && !apiError && lastTree404Ref) {
+          if (repoConfirmedExists) {
+            apiError = classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
+            repoNotFound = true;
+          } else {
+            const checkRepoRes = await fetchFn(`https://api.github.com/repos/${cloneOwner}/${cloneRepo}`, {
+              headers: apiHeaders,
+              signal
+            });
+            if (checkRepoRes && checkRepoRes.ok) {
+              repoConfirmedExists = true;
+              apiError = classifyGitHubResponse({ status: 404 }, 'branch', lastTree404Ref);
+              repoNotFound = true;
+            } else if (checkRepoRes) {
+              const classified = classifyGitHubResponse(checkRepoRes, 'repo', null);
+              if (classified) {
+                apiError = classified;
+                if (classified.code === 'NOT_FOUND' || classified.code === 'PRIVATE_OR_UNAUTHORIZED') {
+                  repoNotFound = true;
+                }
+              }
+            }
           }
         }
       }
     } catch (err) {
-      // Network or rate limit error on api.github.com; proceed to Strategy B
+      if (isAbortErr(err)) {
+        throw new GitHubCloneError('ABORTED', 'fatal: clone cancelled (SIGINT)', { repo: `${cloneOwner}/${cloneRepo}`, cause: err });
+      }
+      networkError = err;
+      // Network error on api.github.com; proceed to Strategy B
       _shellLogger.debug('GitHub REST API tree fetch failed; falling back to jsDelivr.', err);
     }
 
     // Strategy B: jsDelivr Data API (Zero rate limits, fast global edge cache)
-    if (!rawTreeEntries && !repoNotFound) {
+    // Skip jsDelivr when repo/branch is definitively not found, unauthorized/private, or PR metadata failed to resolve.
+    const canTryJsDelivr = !rawTreeEntries && !repoNotFound && (!parsed.pullNumber || repoConfirmedExists);
+    if (canTryJsDelivr) {
       try {
-        const branchCandidates = requestedBranch
-          ? [requestedBranch]
+        const activeRef = resolvedBranch || requestedBranch;
+        const branchCandidates = activeRef
+          ? [activeRef]
           : Array.from(new Set([resolvedBranch, 'main', 'master'].filter(Boolean)));
 
         for (const cand of branchCandidates) {
           throwIfAborted();
           const flatRes = await fetchFn(
-            `https://data.jsdelivr.com/v1/package/gh/${owner}/${repo}@${encodeURIComponent(cand)}/flat`,
+            `https://data.jsdelivr.com/v1/package/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(cand)}/flat`,
             { signal }
           );
           if (flatRes && flatRes.ok) {
             const flatJson = await flatRes.json();
             if (flatJson && Array.isArray(flatJson.files) && flatJson.files.length > 0) {
               resolvedBranch = cand;
+              apiError = null;
+              networkError = null;
               rawTreeEntries = flatJson.files
                 .filter((f) => f && f.name)
                 .map((f) => ({ path: f.name.replace(/^\/+/, ''), size: f.size || 0 }));
@@ -2653,17 +2953,42 @@
           }
         }
       } catch (err) {
+        if (isAbortErr(err)) {
+          throw new GitHubCloneError('ABORTED', 'fatal: clone cancelled (SIGINT)', { repo: `${cloneOwner}/${cloneRepo}`, cause: err });
+        }
+        if (!networkError) networkError = err;
         _shellLogger.debug('jsDelivr flat tree fetch failed.', err);
       }
     }
 
     if (repoNotFound || !rawTreeEntries) {
-      throw new Error(`fatal: repository '${parsed.url}' not found or could not be fetched`);
+      if (apiError) {
+        throw apiError;
+      }
+      if (networkError || (typeof navigator !== 'undefined' && navigator && navigator.onLine === false)) {
+        const detailMsg = networkError && networkError.message ? ` (${networkError.message})` : '';
+        throw new GitHubCloneError(
+          'NETWORK_OFFLINE',
+          `Repository '${cloneOwner}/${cloneRepo}' not found or could not be fetched due to a network error${detailMsg}. Check your internet connection and retry.`,
+          { repo: `${cloneOwner}/${cloneRepo}`, cause: networkError }
+        );
+      }
+      throw new GitHubCloneError(
+        'NOT_FOUND',
+        `fatal: repository '${parsed.url}' not found or could not be fetched`,
+        { status: 404, repo: `${cloneOwner}/${cloneRepo}` }
+      );
     }
 
     // Filter subpath if specified (e.g. /tree/main/examples)
     const subPrefix = parsed.subpath ? parsed.subpath.replace(/^\/+|\/+$/g, '') + '/' : null;
     const filtered = [];
+    let skippedBinary = 0;
+    let skippedTooLarge = 0;
+    const sampleBinary = [];
+    const sampleTooLarge = [];
+    const MAX_SAMPLE_PATHS = 5;
+
     for (const item of rawTreeEntries) {
       let destPath = item.path;
       if (subPrefix) {
@@ -2679,9 +3004,13 @@
         continue;
       }
       if (BINARY_OR_HEAVY_EXT_RE.test(destPath)) {
+        skippedBinary++;
+        if (sampleBinary.length < MAX_SAMPLE_PATHS) sampleBinary.push(destPath);
         continue;
       }
       if (item.size && item.size > maxFileSize) {
+        skippedTooLarge++;
+        if (sampleTooLarge.length < MAX_SAMPLE_PATHS) sampleTooLarge.push(destPath);
         continue;
       }
       filtered.push({
@@ -2694,6 +3023,9 @@
 
     filtered.sort((a, b) => a.priority - b.priority || a.destPath.localeCompare(b.destPath));
     const selectedFiles = filtered.slice(0, maxFiles);
+    const overLimitFiles = filtered.slice(maxFiles);
+    const skippedOverLimit = overLimitFiles.length;
+    const sampleOverLimit = overLimitFiles.slice(0, MAX_SAMPLE_PATHS).map((f) => f.destPath);
     const totalToDownload = selectedFiles.length;
 
     if (onProgress) {
@@ -2708,6 +3040,9 @@
     let filesWritten = 0;
     let totalBytes = 0;
     const BATCH_SIZE = 12;
+    const rawFetchInit = authToken
+      ? { headers: { Authorization: `Bearer ${authToken}` }, signal }
+      : { signal };
 
     for (let i = 0; i < selectedFiles.length; i += BATCH_SIZE) {
       throwIfAborted();
@@ -2716,31 +3051,37 @@
         batch.map(async (entry) => {
           throwIfAborted();
           const encodedPath = entry.repoPath.split('/').map(encodeURIComponent).join('/');
-          const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
-          const cdnUrl = `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+          const rawUrl = `https://raw.githubusercontent.com/${cloneOwner}/${cloneRepo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+          const cdnUrl = `https://cdn.jsdelivr.net/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
 
           let text = null;
           try {
-            const r1 = await fetchFn(rawUrl, { signal });
+            const r1 = await fetchFn(rawUrl, rawFetchInit);
             if (r1 && r1.ok) {
               text = await r1.text();
             }
-          } catch (_) {
-            if (signal && signal.aborted) throw _;
+          } catch (err) {
+            if (isAbortErr(err)) throw err;
           }
 
-          if (text === null) {
+          if (text === null && !authToken) {
             try {
               const r2 = await fetchFn(cdnUrl, { signal });
               if (r2 && r2.ok) {
                 text = await r2.text();
               }
-            } catch (_) {
-              if (signal && signal.aborted) throw _;
+            } catch (err) {
+              if (isAbortErr(err)) throw err;
             }
           }
 
-          if (text !== null && text.length <= maxFileSize) {
+          if (text !== null && text.length > maxFileSize) {
+            skippedTooLarge++;
+            if (sampleTooLarge.length < MAX_SAMPLE_PATHS) sampleTooLarge.push(entry.destPath);
+            return;
+          }
+
+          if (text !== null) {
             const absPath = PosixPath.join(targetDir, entry.destPath);
             const parentDir = PosixPath.dirname(absPath);
             if (!vfs.existsSync(parentDir)) {
@@ -2767,7 +3108,7 @@
       onProgress({ phase: 'mounting', message: `Mounting files and writing Git metadata into ${targetDir}...`, loaded: filesWritten, total: totalToDownload });
     }
 
-    // Write .git metadata inside targetDir
+    // Write .git metadata inside targetDir (NEVER write auth tokens into .git/config)
     const gitDir = PosixPath.join(targetDir, '.git');
     if (!vfs.existsSync(gitDir)) {
       vfs.mkdirSync(gitDir, { recursive: true });
@@ -2782,15 +3123,15 @@
     let commits = [];
     try {
       const commitsRes = await fetchFn(
-        `https://api.github.com/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
-        { headers: { Accept: 'application/vnd.github.v3+json' }, signal }
+        `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
+        { headers: apiHeaders, signal }
       );
       if (commitsRes && commitsRes.ok) {
         const commitsJson = await commitsRes.json();
         if (Array.isArray(commitsJson) && commitsJson.length > 0) {
           commits = commitsJson.map((c, idx) => {
             const msgText = c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
-            const fallbackHash = computeGitShortHash(`${owner}/${repo}:${resolvedBranch}:${idx}:${msgText}`);
+            const fallbackHash = computeGitShortHash(`${cloneOwner}/${cloneRepo}:${resolvedBranch}:${idx}:${msgText}`);
             const ts = c.commit && c.commit.author && c.commit.author.date
               ? Date.parse(c.commit.author.date) || Date.now()
               : Date.now();
@@ -2798,8 +3139,8 @@
               hash: String(c.sha || fallbackHash).slice(0, 7),
               author:
                 c.commit && c.commit.author
-                  ? `${c.commit.author.name || owner} <${c.commit.author.email || `${owner}@users.noreply.github.com`}>`
-                  : `${owner} <${owner}@users.noreply.github.com>`,
+                  ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
+                  : `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
               date: new Date(ts).toUTCString(),
               timestamp: ts,
               message: msgText
@@ -2813,25 +3154,47 @@
 
     if (commits.length === 0) {
       const cloneTs = Date.now();
-      const cloneHash = computeGitShortHash(`${owner}/${repo}:${resolvedBranch}:${filesWritten}`);
+      const cloneHash = computeGitShortHash(`${cloneOwner}/${cloneRepo}:${resolvedBranch}:${filesWritten}`);
       commits = [
         {
           hash: cloneHash,
-          author: `${owner} <${owner}@users.noreply.github.com>`,
+          author: `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
           date: new Date(cloneTs).toUTCString(),
           timestamp: cloneTs,
-          message: `Clone ${owner}/${repo} (${resolvedBranch})`
+          message: `Clone ${cloneOwner}/${cloneRepo} (${resolvedBranch})`
         }
       ];
     }
 
+    const totalSkipped = skippedBinary + skippedTooLarge + skippedOverLimit;
+    const truncation = {
+      truncated: totalSkipped > 0,
+      totalSkipped,
+      skippedBinary,
+      skippedTooLarge,
+      skippedOverLimit,
+      maxFiles,
+      maxFileSize,
+      samplePaths: {
+        binary: sampleBinary,
+        tooLarge: sampleTooLarge,
+        overLimit: sampleOverLimit
+      }
+    };
+
     if (onProgress) {
-      onProgress({ phase: 'ready', message: `Repository cloned successfully (${filesWritten} files).`, loaded: filesWritten, total: totalToDownload });
+      onProgress({
+        phase: 'ready',
+        message: `Repository cloned successfully (${filesWritten} files).`,
+        loaded: filesWritten,
+        total: totalToDownload,
+        truncation
+      });
     }
 
     return {
-      owner,
-      repo,
+      owner: cloneOwner,
+      repo: cloneRepo,
       branch: resolvedBranch,
       url: parsed.url,
       targetDir,
@@ -2840,7 +3203,8 @@
       filesWritten,
       totalBytes,
       commits,
-      headSnapshot
+      headSnapshot,
+      truncation
     };
   }
 
@@ -2854,7 +3218,8 @@
       if (onProgress) {
         onProgress({
           phase: 'error',
-          message: err && err.message ? err.message : String(err)
+          message: err && err.message ? err.message : String(err),
+          ...(err && err.code ? { code: err.code } : {})
         });
       }
       throw err;
@@ -10917,7 +11282,8 @@
     expandGlob,
     createVirtualPortTable,
     parseGitHubRepoUrl,
-    cloneGitHubRepository
+    cloneGitHubRepository,
+    GitHubCloneError
   };
 });
 
@@ -10935,6 +11301,7 @@ export const expandGlob: (pattern: string, cwd: string, vfs: any) => string[] = 
 export const createVirtualPortTable: () => any = _hostShell.createVirtualPortTable;
 export const parseGitHubRepoUrl: (input: string) => any = _hostShell.parseGitHubRepoUrl;
 export const cloneGitHubRepository: (repoInput: string, vfs: any, options?: any) => Promise<any> = _hostShell.cloneGitHubRepository;
+export const GitHubCloneError: any = _hostShell.GitHubCloneError;
 export const CodeLabShell: any = _hostShell;
 
 export default _hostShell;

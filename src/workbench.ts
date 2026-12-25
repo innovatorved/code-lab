@@ -50,6 +50,7 @@
   const createPosixShell = CodeLabShell.createPosixShell || (root && root.createPosixShell);
   const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl || (root && root.parseGitHubRepoUrl);
   const cloneGitHubRepository = CodeLabShell.cloneGitHubRepository || (root && root.cloneGitHubRepository);
+  const GitHubCloneError = CodeLabShell.GitHubCloneError || (root && root.GitHubCloneError);
   const createVirtualPortTable = (root && root.createVirtualPortTable) ||
     (root && root.CodeLabRuntime && root.CodeLabRuntime.createVirtualPortTable) ||
     (shellModule && shellModule.createVirtualPortTable) ||
@@ -21193,6 +21194,12 @@ int main() {
       if (!isSafeRefOrSubpath(parsed.branch, true)) return null;
       if (!isSafeRefOrSubpath(parsed.subpath, false)) return null;
       if (!isSafeRefOrSubpath(branchOverride, true)) return null;
+      if (parsed.commitSha !== null && parsed.commitSha !== undefined) {
+        if (typeof parsed.commitSha !== 'string' || !/^[0-9a-fA-F]{4,40}$/.test(parsed.commitSha)) return null;
+      }
+      if (parsed.pullNumber !== null && parsed.pullNumber !== undefined) {
+        if (!Number.isSafeInteger(parsed.pullNumber) || parsed.pullNumber <= 0) return null;
+      }
       return parsed;
     }
 
@@ -21442,6 +21449,9 @@ int main() {
         const errMsg = `fatal: repository '${cleanInput}' does not exist or is not a valid GitHub repository URL`;
         this._pushTerminalLog({ type: 'stderr', text: errMsg });
         this._renderDrawerBody();
+        if (typeof GitHubCloneError === 'function') {
+          throw new GitHubCloneError('INVALID_URL', errMsg, { repo: cleanInput });
+        }
         throw new Error(errMsg);
       }
 
@@ -21562,6 +21572,7 @@ int main() {
         const result = await cloneGitHubRepository(cleanInput, stagingVfs, {
           targetDir,
           branch: options.branch || parsed.branch || null,
+          token: typeof options.token === 'string' ? options.token : undefined,
           maxFiles: options.maxFiles || 250,
           maxFileSize: options.maxFileSize || 512 * 1024,
           fetchImpl: wrappedFetch,
@@ -21573,6 +21584,9 @@ int main() {
           throw blobAbortError || new Error('Repository clone failed mid-transfer. Workspace rolled back cleanly.');
         }
         if (this._cloneCancelledByUser || abortCtrl.signal.aborted) {
+          if (typeof GitHubCloneError === 'function') {
+            throw new GitHubCloneError('ABORTED', 'Clone cancelled by user', { repo: `${parsed.owner}/${parsed.repo}` });
+          }
           const abortErr = new Error('Clone cancelled by user');
           abortErr.name = 'AbortError';
           throw abortErr;
@@ -21713,7 +21727,8 @@ int main() {
           labId: this.labId,
           count: result.filesWritten,
           fileCount: result.filesWritten,
-          totalBytes: result.totalBytes
+          totalBytes: result.totalBytes,
+          truncation: result.truncation
         };
         this._emitEvent('repo-clone', eventDetail);
         this._emitEvent('repo:cloned', eventDetail);
@@ -21724,10 +21739,16 @@ int main() {
           this._renderDrawerBody();
           throw blobAbortError;
         }
-        if (this._cloneCancelledByUser || abortCtrl.signal.aborted || (err && err.name === 'AbortError')) {
+        if (this._cloneCancelledByUser || abortCtrl.signal.aborted || (err && (err.name === 'AbortError' || err.code === 'ABORTED'))) {
           this._pushTerminalLog({ type: 'stderr', text: '^C Clone cancelled. Previous workspace preserved.' });
           this._renderDrawerBody();
-          const abortErr = err && err.name === 'AbortError' ? err : new Error('Clone cancelled by user');
+          if (err && (err.name === 'AbortError' || err.code === 'ABORTED')) {
+            throw err;
+          }
+          if (typeof GitHubCloneError === 'function') {
+            throw new GitHubCloneError('ABORTED', 'Clone cancelled by user', { repo: `${parsed.owner}/${parsed.repo}` });
+          }
+          const abortErr = new Error('Clone cancelled by user');
           abortErr.name = 'AbortError';
           throw abortErr;
         }
@@ -22283,6 +22304,7 @@ int main() {
     },
     parseGitHubRepoUrl,
     cloneRepo: cloneGitHubRepository,
+    GitHubCloneError,
     mount: mountCodeLab,
     create: mountCodeLab,
     unmount(container) {

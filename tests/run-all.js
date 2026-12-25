@@ -35,6 +35,7 @@ const SUITES = [
   'tests/test-workbench-ui.js',
   'tests/test-terminal-streaming.js',
   'tests/test-git-clone-streaming.js',
+  'tests/test-github-clone-ergonomics.js',
   'tests/test-streaming-clone.js',
   'tests/test-m1-adversarial-challenger.js',
   'tests/test-m1-adversarial-edge-cases.js',
