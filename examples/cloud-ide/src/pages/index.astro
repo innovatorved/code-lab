@@ -1551,7 +1551,7 @@
         try {
           localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...meta, updatedAt: Date.now() }));
         } catch (err) {
-          void err;
+          console.warn('[code-lab] Failed to save session metadata:', err);
         }
       }
 
@@ -1599,7 +1599,11 @@
         const targetLabId = options.labId || 'cloud-ide';
         if (ideInstance && ideInstance.labId !== targetLabId) {
           if (typeof ideInstance.saveWorkspace === 'function') {
-            try { ideInstance.saveWorkspace(); } catch (_) {}
+            try {
+              ideInstance.saveWorkspace();
+            } catch (err) {
+              console.warn('[code-lab] Failed to save workspace before switching lab:', err);
+            }
           }
           if (typeof ideInstance.destroy === 'function') ideInstance.destroy();
           mountEl.innerHTML = '';
