@@ -498,8 +498,16 @@ const _dynRequire = (spec: string): any => (typeof require === 'function' ? requ
         const taskIdx = globalTaskCounter.count++;
         const checkedAttr = item.isChecked ? ' checked' : '';
         const checkedCls = item.isChecked ? ' codelab-task-item--checked' : '';
+        const plainTaskText = String(item.text || '')
+          .replace(/\u0000[^\u0000]*\u0000/g, ' ')
+          .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+          .replace(/[`*_~]+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim() || `Task ${taskIdx + 1}`;
+        const taskAriaLabel = escapeHtml(plainTaskText);
         html += `<li class="codelab-task-item${checkedCls}">` +
-          `<input type="checkbox" class="codelab-task-checkbox" data-cl-task-idx="${taskIdx}"${checkedAttr}>` +
+          `<input type="checkbox" class="codelab-task-checkbox" data-cl-task-idx="${taskIdx}"${checkedAttr} aria-label="${taskAriaLabel}">` +
           `<span>${renderInlineFormatting(item.text)}</span>`;
       } else {
         html += `<li>${renderInlineFormatting(item.text)}`;
@@ -3693,10 +3701,29 @@ int main() {
       };
     }
 
+    _announceStatus(text) {
+      if (this._destroyed || !this.container) return;
+      const msg = String(text || '').trim();
+      if (!msg || msg === this._lastAnnouncedStatus) return;
+      if (this._statusAnnounceTimer) {
+        clearTimeout(this._statusAnnounceTimer);
+        this._statusAnnounceTimer = null;
+      }
+      this._statusAnnounceTimer = setTimeout(() => {
+        this._statusAnnounceTimer = null;
+        if (this._destroyed || !this.container) return;
+        const announcer = this.container.querySelector('#cl-status-announcer');
+        if (!announcer) return;
+        this._lastAnnouncedStatus = msg;
+        announcer.textContent = msg;
+      }, 150);
+    }
+
     _setRuntimeStatus(state, text) {
       this.runtimeStatusState = state || 'idle';
       this.runtimeStatusText = text || 'Node.js v22 Worker · Idle';
       this._updateStatusBar();
+      this._announceStatus(this.runtimeStatusText);
     }
 
     _createTabEscapeController(options = {}) {
@@ -3798,6 +3825,10 @@ int main() {
           ? (gs.branch || 'main')
           : 'git';
         scmTextEl.textContent = gitBranch;
+        const scmBtn = this.container.querySelector('[data-cl-action="statusbar-scm"]');
+        if (scmBtn && typeof scmBtn.setAttribute === 'function') {
+          scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`);
+        }
       }
       if (typeof this._updateScmActivityBadge === 'function') {
         this._updateScmActivityBadge();
@@ -3814,7 +3845,12 @@ int main() {
             else if (p) infos++;
           }
         }
-        probsTextEl.textContent = infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
+        const probsText = infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
+        probsTextEl.textContent = probsText;
+        const probsBtn = this.container.querySelector('[data-cl-action="statusbar-problems"]');
+        if (probsBtn && typeof probsBtn.setAttribute === 'function') {
+          probsBtn.setAttribute('aria-label', `${probsText} — Problems`);
+        }
       }
       const hasDirty = Boolean((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty');
       if (saveEl) {
@@ -4885,8 +4921,29 @@ int main() {
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
         : 2;
 
+      const hasAncestorMain = Boolean(
+        this.container && (
+          (typeof this.container.closest === 'function' && this.container.closest('main, [role="main"]')) ||
+          String(this.container.tagName || '').toLowerCase() === 'main' ||
+          (typeof this.container.getAttribute === 'function' && this.container.getAttribute('role') === 'main')
+        )
+      );
+      const hasHostSkipLink = Boolean(
+        typeof document !== 'undefined' &&
+        typeof document.querySelector === 'function' &&
+        document.querySelector('.codelab-skip-link, a.skip-link[href^="#"]')
+      );
+      const workbenchMainId = `cl-workbench-main-${escapeHtml(this.labId)}`;
+      const mainLandmarkAttrs = hasAncestorMain
+        ? `id="${workbenchMainId}" tabindex="-1"`
+        : `id="${workbenchMainId}" role="main" aria-label="Workspace" tabindex="-1"`;
+      const standaloneSkipLinkHtml = (!hasAncestorMain && !hasHostSkipLink)
+        ? `<a class="codelab-skip-link" href="#${workbenchMainId}">Skip to main content</a>`
+        : '';
+
       this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
+          ${standaloneSkipLinkHtml}
 
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
@@ -5021,7 +5078,7 @@ int main() {
             <div class="codelab-splitter-files" id="cl-splitter-files" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize primary side bar" aria-controls="cl-sidebar" aria-valuemin="150" aria-valuemax="520" aria-valuenow="${Math.round(this.explorerWidth || 260)}" aria-valuetext="${Math.round(this.explorerWidth || 260)}px" title="Drag or use arrow keys to resize side bar (double-click or Enter to reset)"></div>
 
             <!-- Region 4 + 5 Column: Editor Area on Top, Bottom Panel Strictly Beneath Editor -->
-            <div class="codelab-workbench-main codelab-main">
+            <div class="codelab-workbench-main codelab-main" ${mainLandmarkAttrs}>
               <div class="codelab-editor-row codelab-workspace">
                 <div class="codelab-editor-col">
                   <div class="codelab-tabs-bar">
@@ -5066,7 +5123,7 @@ int main() {
                     <span>${this.lang === 'sql' ? 'Run SQL' : 'Run Code'}</span>
                     <span class="codelab-btn__kbd">⌘↵</span>
                   </button>
-                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-haspopup="true">
+                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-label="More Execution Options" aria-haspopup="true">
                     ${CL_ICONS.chevronDown}
                   </button>
                   <div class="codelab-split-menu" id="cl-split-run-menu">
@@ -5202,7 +5259,7 @@ int main() {
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-kill-terminal-btn" data-cl-action="kill-terminal-session" title="Kill Terminal" aria-label="Kill Active Terminal">${CL_ICONS.trash}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon codelab-btn--ctrl-c" id="cl-ctrl-c-btn" data-cl-action="interrupt" title="Send Ctrl+C — interrupt a running command" aria-label="Send Ctrl+C interrupt">^C</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="Clear Terminal (⌘K)" aria-label="Clear Terminal">Clear</button>
-                      ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset Linux machine">Reset machine</button>` : ''}
+                      ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset machine (Linux)">Reset machine</button>` : ''}
                     </div>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-maximize-drawer-btn" data-cl-action="maximize-drawer" title="Maximize / Restore Panel Size" aria-label="Maximize or Restore Panel Size" aria-pressed="${this.panelMaximized ? 'true' : 'false'}">${this.panelMaximized ? CL_ICONS.chevronDown : CL_ICONS.chevronUp}</button>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="Close Panel (⌘J)" aria-label="Close Panel">${CL_ICONS.close}</button>
@@ -5214,18 +5271,18 @@ int main() {
           </div>
 
           <!-- Interactive 22px Status Bar Footer -->
-          <footer class="codelab-statusbar" id="cl-statusbar" role="status" aria-live="polite">
+          <footer class="codelab-statusbar" id="cl-statusbar">
             <div class="codelab-statusbar__left">
               <span class="codelab-statusbar__item" id="cl-status-runtime">
                 <span class="codelab-statusbar__dot" id="cl-status-dot"></span>
                 <span id="cl-status-text">${escapeHtml(this.runtimeStatusText || 'Node.js v22 Worker · Idle')}</span>
               </span>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="Source Control">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control">
                 ${CL_ICONS.gitBranch}
                 <span id="cl-status-scm-text">git</span>
               </button>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="Problems">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems">
                 <span id="cl-status-problems-text">⊗ 0 ⚠ 0</span>
               </button>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
@@ -5251,6 +5308,7 @@ int main() {
           <div id="cl-context-menu-slot"></div>
           <div id="cl-palette-slot"></div>
           <div class="codelab-toast-container" id="cl-toast-container" role="status" aria-live="polite"></div>
+          <div class="codelab-sr-only" id="cl-status-announcer" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
       `;
 
@@ -6018,10 +6076,10 @@ int main() {
                 <span class="codelab-folder-icon">${CL_ICONS.folder}</span>
                 <span class="codelab-folder-name" title="${escapeHtml(fNode.name)}">${escapeHtml(fNode.name)}</span>
                 <div class="codelab-node-actions">
-                  <button type="button" class="codelab-node-action" data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}">${CL_ICONS.plus}</button>
-                  <button type="button" class="codelab-node-action" data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}">${CL_ICONS.folder}</button>
+                  <button type="button" class="codelab-node-action" data-cl-action="new-file-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New File in ${escapeHtml(fNode.name)}" aria-label="New File in ${escapeHtml(fNode.name)}">${CL_ICONS.plus}</button>
+                  <button type="button" class="codelab-node-action" data-cl-action="new-folder-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="New Folder in ${escapeHtml(fNode.name)}" aria-label="New Folder in ${escapeHtml(fNode.name)}">${CL_ICONS.folder}</button>
                   <button type="button" class="codelab-node-action" data-cl-action="rename-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Rename Folder" aria-label="Rename Folder ${escapeHtml(fNode.name)}">✎</button>
-                  <button type="button" class="codelab-node-action" data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder">${CL_ICONS.trash}</button>
+                  <button type="button" class="codelab-node-action" data-cl-action="delete-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="Delete Folder" aria-label="Delete Folder ${escapeHtml(fNode.name)}">${CL_ICONS.trash}</button>
                 </div>
               </div>
             `;
@@ -7440,7 +7498,7 @@ int main() {
         bodyEl.innerHTML = `
           <div class="codelab-stdin-panel">
             <div class="codelab-stdin-panel__header">
-              <span>Standard Input (std::cin / sys.stdin / process.stdin)</span>
+              <label for="cl-stdin-textarea">Standard Input (std::cin / sys.stdin / process.stdin)</label>
               <button type="button" class="codelab-btn codelab-btn--sm" id="cl-stdin-clear-btn">Clear</button>
             </div>
             <textarea id="cl-stdin-textarea" class="codelab-stdin-textarea codelab-stdin-panel__textarea" placeholder="Enter or paste custom stdin here (used by std::cin, sys.stdin, fs.readFileSync(0))...">${escapeHtml(this.customStdin || '')}</textarea>
@@ -16439,7 +16497,7 @@ int main() {
             </div>
             <div class="codelab-modal__body">
               <div class="cl-ui-form-row">
-                <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" placeholder="Add npm package (e.g. zod, lru-cache, nanoid@5.0.0)..." />
+                <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package" placeholder="Add npm package (e.g. zod, lru-cache, nanoid@5.0.0)..." />
                 <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="add-package">+ Add Dependency</button>
               </div>
               <div style="margin-bottom:16px;">
@@ -23049,6 +23107,10 @@ int main() {
       if (this._gitGutterDebounceTimer) {
         clearTimeout(this._gitGutterDebounceTimer);
         this._gitGutterDebounceTimer = null;
+      }
+      if (this._statusAnnounceTimer) {
+        clearTimeout(this._statusAnnounceTimer);
+        this._statusAnnounceTimer = null;
       }
       if (this._breadcrumbRafId && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(this._breadcrumbRafId);

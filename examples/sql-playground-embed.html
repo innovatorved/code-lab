@@ -9,11 +9,16 @@
       body { font-family: system-ui, sans-serif; margin: 24px auto; max-width: 860px; padding: 0 16px; }
       #sql-editor { min-height: 240px; }
       .sql-result-pre { margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+      .skip-link { position: fixed; top: 8px; left: 8px; z-index: 10000; padding: 8px 14px; border-radius: 6px; background: #18181b; color: #ffffff; font-family: system-ui, sans-serif; font-size: 13px; font-weight: 600; text-decoration: none; }
+      .skip-link:not(:focus):not(:focus-visible) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
     </style>
   </head>
   <body>
-    <h2>Standalone SQL Editor (~16.5 KB gzipped)</h2>
-    <div id="sql-editor"></div>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <h1>Standalone SQL Editor (~16.5 KB gzipped)</h1>
+      <div id="sql-editor"></div>
+    </main>
 
     <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.9.0/dist/code-lab-sql.umd.js"></script>
     <script>

@@ -283,6 +283,8 @@ export interface XtermAdapterOptions {
   initialLogs?: Array<{ type: string; text: string }>;
   xtermRuntimeUrl?: string;
   onXtermUnavailable?: () => void;
+  /** Enable xterm.js screen reader accessibility tree (defaults to true). */
+  screenReaderMode?: boolean;
 }
 
 export function getXtermTheme(mode: string = 'dark'): ITheme {
@@ -1564,6 +1566,7 @@ export class XtermTerminalEngine {
       convertEol: this.mode !== 'raw',
       scrollback: this.maxScrollback,
       allowProposedApi: true,
+      screenReaderMode: this.options.screenReaderMode !== false,
       theme: getXtermTheme(this._themeMode)
     });
 

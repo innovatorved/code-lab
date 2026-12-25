@@ -425,7 +425,7 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
 }
 
 .cl-sql-diagnostics {
-  display: none;
+  display: block;
   padding: 8px 12px;
   border-top: 1px solid var(--cl-border);
   font-family: var(--cl-font-sans);
@@ -436,8 +436,28 @@ export const SQL_EDITOR_CSS = `/* @innovatorved/code-lab/sql — Lightweight SQL
   color: var(--cl-fg);
 }
 
+.cl-sql-diagnostics:not([data-visible="true"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .cl-sql-diagnostics[data-visible="true"] {
-  display: block;
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
 }
 
 .cl-sql-diag-row {

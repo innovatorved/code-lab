@@ -181,6 +181,34 @@
       white-space: nowrap !important;
     }
 
+    .skip-link {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      z-index: 10000;
+      padding: 8px 14px;
+      border-radius: var(--r-md);
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 600;
+      text-decoration: none;
+      box-shadow: var(--card-shadow);
+    }
+
+    .skip-link:not(:focus):not(:focus-visible) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
     :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
@@ -216,7 +244,7 @@
       background-size: 40px 40px;
       z-index: 1000;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: center;
       padding: 24px;
       transition: opacity var(--dur-normal) var(--ease-out), visibility var(--dur-normal) ease;
@@ -235,6 +263,7 @@
       z-index: 1;
       width: 100%;
       max-width: 560px;
+      margin: auto;
       background: var(--surface);
       border: 1px solid var(--border-strong);
       border-radius: 12px;
@@ -357,6 +386,7 @@
 
     .repo-input-wrapper {
       flex: 1;
+      min-width: 0;
       position: relative;
       display: flex;
       align-items: center;
@@ -442,6 +472,8 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      max-width: 100%;
+      text-align: left;
       font-size: 11.5px;
       font-family: var(--font-mono);
       padding: 4px 9px;
@@ -477,9 +509,9 @@
       color: var(--fg);
     }
 
-    /* Streaming Clone Progress Box */
+    /* Streaming Clone Progress Box (kept mounted in accessibility tree when empty) */
     .progress-box {
-      display: none;
+      display: flex;
       flex-direction: column;
       gap: 6px;
       padding: 12px;
@@ -495,6 +527,19 @@
       scrollbar-color: var(--border-strong) transparent;
     }
 
+    .progress-box:not(.active) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
     .progress-box::-webkit-scrollbar {
       width: 5px;
       height: 5px;
@@ -506,7 +551,32 @@
     }
 
     .progress-box.active {
-      display: flex;
+      position: static;
+      width: auto;
+      height: auto;
+      margin: 0;
+      clip: auto;
+      clip-path: none;
+      white-space: normal;
+    }
+
+    @media (max-width: 480px) {
+      .landing-overlay {
+        padding: 12px;
+      }
+      .landing-card {
+        padding: 16px;
+        gap: 16px;
+      }
+      .landing-topbar {
+        flex-wrap: wrap;
+      }
+      .input-row {
+        flex-direction: column;
+      }
+      .submit-btn {
+        justify-content: center;
+      }
     }
 
     .progress-line {
@@ -603,9 +673,10 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <!-- App Main Workspace -->
-  <main class="app-main">
+  <main class="app-main" id="main-content" tabindex="-1">
     <!-- Initial Landing View: Repo Input & Live Progress Box -->
     <div class="landing-overlay" id="landing-overlay">
       <div class="landing-card">
@@ -674,7 +745,7 @@
           </div>
 
           <!-- Streaming Logs Box -->
-          <div class="progress-box" id="progress-box"></div>
+          <div class="progress-box" id="progress-box" role="log" aria-live="polite" aria-atomic="false" aria-label="Clone and workspace progress"></div>
 
           <div class="alt-actions">
             <button type="button" class="alt-link" id="open-empty-btn">Open blank workspace &rarr;</button>
@@ -704,8 +775,11 @@
       }
 
       let ideInstance = null;
+      let pendingProgressTimer = null;
+      let pendingProgressEntry = null;
+      let lastDownloadLogAt = 0;
 
-      function logProgress(phase, message) {
+      function appendProgressLine(phase, message) {
         progressBox.classList.add('active');
         const line = document.createElement('div');
         line.className = 'progress-line ' + (phase || '');
@@ -719,6 +793,37 @@
         line.appendChild(msgSpan);
         progressBox.appendChild(line);
         progressBox.scrollTop = progressBox.scrollHeight;
+      }
+
+      function flushPendingProgress() {
+        if (pendingProgressTimer) {
+          clearTimeout(pendingProgressTimer);
+          pendingProgressTimer = null;
+        }
+        if (pendingProgressEntry) {
+          const entry = pendingProgressEntry;
+          pendingProgressEntry = null;
+          lastDownloadLogAt = Date.now();
+          appendProgressLine(entry.phase, entry.message);
+        }
+      }
+
+      function logProgress(phase, message) {
+        const normalizedPhase = phase || 'downloading';
+        if (normalizedPhase === 'downloading') {
+          const now = Date.now();
+          if (now - lastDownloadLogAt < 150) {
+            pendingProgressEntry = { phase: normalizedPhase, message };
+            if (!pendingProgressTimer) {
+              pendingProgressTimer = setTimeout(flushPendingProgress, 150);
+            }
+            return;
+          }
+          lastDownloadLogAt = now;
+        } else {
+          flushPendingProgress();
+        }
+        appendProgressLine(normalizedPhase, message);
       }
 
       const SESSION_STORAGE_KEY = 'codelab:cloud-ide:session';
