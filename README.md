@@ -13,11 +13,11 @@ Modular browser-native IDE workbench (`v0.9.0`), Web Worker runtime for Node.js,
 
 - **Layered Modular Core**: Four-layer workspace architecture with dependency injection, workspace settings and custom keybindings, a visual Settings dialog, Light (default), Dark, and High-Contrast themes, and lazy-loaded plugins.
 - **VS Code Compact Layout (new in 0.8)**: No top navbar. The File, Edit, View and Help menus open from the ☰ button at the top of the Activity Bar, and Run, Verify, Guided/Sandbox and the language switch sit beside the editor tabs. The Cursor Light theme uses cool neutral chrome around a white editor, and host pages that define `--ds-*` design tokens keep their own colors.
-- **SQL Editor & Playground (~16.5 KB gzipped)**: Standalone PostgreSQL 18 and SQLite 3 editor supporting inline lesson blocks, split-pane query studios, SQL formatting, schema-aware alias autocomplete, inline wavy diagnostics, and accessible keyboard navigation.
-- **Node.js, Bun & WebAssembly Toolchains**: Built-in JavaScript and JSX runtime with 50 built-in modules (50 Node.js built-ins) and native Bun APIs, plus opt-in TypeScript, Clang/LLVM C++20 WebAssembly, and Pyodide Python 3.12 extensions.
+- **SQL Editor & Playground (~22.7 KB gzipped)**: Standalone PostgreSQL 18 and SQLite 3 editor supporting inline lesson blocks, split-pane query studios, SQL formatting, schema-aware alias autocomplete, inline wavy diagnostics, and accessible keyboard navigation.
+- **Node.js, Bun & WebAssembly Toolchains**: Built-in JavaScript and JSX runtime with 50 Node.js built-in modules and native Bun APIs, plus opt-in TypeScript, Clang/LLVM C++20 WebAssembly, and Pyodide Python 3.12 extensions.
 - **POSIX Shell & 73 Coreutils**: Multi-session terminal with pipelines, stream redirection, background servers, public GitHub repository cloning, package installation, HTTP load testing, and 73 UNIX commands.
 - **Guided Labs & Headless Grading**: Step-by-step coding and SQL challenges with progressive hints, side-by-side solution diffs, and zero-UI headless worker execution.
-- **Real Linux Terminal (opt-in, new in 0.8)**: A real Linux kernel in WebAssembly ([unkernel](https://github.com/pithings/unkernel)) boots Alpine in the browser. Terminals become real ptys (`vi`, `top`, `Ctrl+C`), `language: 'sh'` guided steps are graded by `check` scripts, and Reset machine restores each step's snapshot. ~5 KB gzipped; the kernel loads lazily.
+- **Real Linux Terminal (opt-in, new in 0.8)**: A real Linux kernel in WebAssembly ([unkernel](https://github.com/pithings/unkernel)) boots Alpine in the browser. Terminals become real ptys (`vi`, `top`, `Ctrl+C`), `language: 'sh'` guided steps are graded by `check` scripts, and Reset machine restores each step's snapshot. ~6.5 KB gzipped; the kernel loads lazily.
 
 ## Install
 
@@ -37,7 +37,7 @@ Or load via CDN with zero build tools:
 />
 <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab.js"></script>
 
-<!-- Standalone SQL Pack (~16.5 KB gzipped JS + CSS) -->
+<!-- Standalone SQL Pack (~22.7 KB gzipped JS + CSS) -->
 <link
   rel="stylesheet"
   href="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab/dist/code-lab-sql.css"
@@ -122,7 +122,7 @@ const sql = createSqlEditor(document.getElementById('sql')!, {
 | :---------------------------------------- | :-------------------------------------------------------------------------------------------- |
 | `@innovatorved/code-lab`                  | Full multi-file IDE workbench, POSIX terminal, Settings UI, plugins, and Web Preview          |
 | `@innovatorved/code-lab/code-lab.css`     | Main workbench stylesheet                                                                     |
-| `@innovatorved/code-lab/sql`              | Zero-dependency PostgreSQL 18 and SQLite 3 inline and playground editor (~16.5 KB gzipped)    |
+| `@innovatorved/code-lab/sql`              | Zero-dependency PostgreSQL 18 and SQLite 3 inline and playground editor (~22.7 KB gzipped)    |
 | `@innovatorved/code-lab/sql.css`          | Standalone SQL editor stylesheet                                                              |
 | `@innovatorved/code-lab/runtime`          | Headless Web Worker runtime for programmatic code and test execution                          |
 | `@innovatorved/code-lab/shell`            | Pure-JavaScript POSIX shell interpreter and 73 UNIX utilities                                 |
@@ -141,7 +141,7 @@ Ready-to-copy starters live in `examples/`:
 - [`examples/vanilla-embed.html`](./examples/vanilla-embed.html) — Zero-build CDN embed with customizable `settings`, language switcher, and Bun/TS server.
 - [`examples/react-embed.tsx`](./examples/react-embed.tsx) — Reusable React / Next.js client component wrapper.
 - [`examples/guided-lab-embed.html`](./examples/guided-lab-embed.html) — Step-by-step Guided Lab with hints, starter/solution files, and tests.
-- [`examples/sql-playground-embed.html`](./examples/sql-playground-embed.html) — Standalone PostgreSQL / SQLite playground (~16.5 KB gzipped).
+- [`examples/sql-playground-embed.html`](./examples/sql-playground-embed.html) — Standalone PostgreSQL / SQLite playground (~22.7 KB gzipped).
 - [`examples/linux-lab-embed.html`](./examples/linux-lab-embed.html) — Real Linux shell lab with `setup` / `check` steps and Reset machine.
 
 ## Repository Layout
