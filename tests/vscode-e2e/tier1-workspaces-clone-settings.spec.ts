@@ -585,10 +585,7 @@ test.describe('Tier 1 — Non-Destructive Blank IDE, Clone Repo, Settings Tab & 
     await termFontInput.dispatchEvent('change');
 
     await workbenchLocators.drawerTab(page, 'terminal').click();
-    const termFontSize = await workbenchLocators
-      .terminalSurface(page)
-      .evaluate((el) => window.getComputedStyle(el).fontSize);
-    expect(termFontSize).toBe('16px');
+    await expect(workbenchLocators.terminalSurface(page)).toHaveCSS('font-size', '16px');
 
     const sqlDialectSelect = host.locator('[data-setting-key="sql.defaultDialect"]');
     await sqlDialectSelect.selectOption('sqlite');
