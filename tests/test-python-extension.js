@@ -531,6 +531,278 @@ NameError: name 'undefined_variable' is not defined
     }
   });
 
+  console.log('\n--- Suite 6: VFS Revision Delta Sync & Selective Write-Back ---');
+
+  await test('warm zero-mutation execute at 1,000 files performs 0 pyodide writes, 0 VFS writes, and 0 revision increments', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const initialFiles = { 'main.py': 'print("ok")\n' };
+    for (let i = 0; i < 999; i++) {
+      initialFiles[`pkg_${Math.floor(i / 50)}/mod_${i}.py`] = `VAL = ${i}\n`;
+    }
+    const vfs = runtimeMod.createVirtualFs(initialFiles);
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    let pyWriteCalls = 0;
+    let builtinWriteCalls = 0;
+    let vfsWriteCalls = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      pyWriteCalls++;
+      if (String(p).startsWith('/usr/lib/python/')) builtinWriteCalls++;
+      return origPyWrite(p, content);
+    };
+    const origVfsWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (p, content) => {
+      vfsWriteCalls++;
+      return origVfsWrite(p, content);
+    };
+
+    // Run 1: cold bootstrap syncs all 1,000 workspace files + built-in modules once
+    const revBefore1 = vfs._getRevision();
+    const res1 = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res1.ok, true);
+    assert.equal(pyWriteCalls, 1000 + Object.keys(pyExtMod.CODELAB_PYTHON_LIBS).length);
+    assert.equal(builtinWriteCalls, Object.keys(pyExtMod.CODELAB_PYTHON_LIBS).length);
+    assert.equal(vfsWriteCalls, 0, 'unchanged files must not be written back to VFS on run 1');
+    assert.equal(vfs._getRevision(), revBefore1, 'run 1 must emit 0 spurious VFS revisions');
+
+    // Run 2 & 3: warm zero-mutation runs perform 0 pyodide writes, 0 VFS writes, 0 revision increments
+    for (let run = 2; run <= 3; run++) {
+      pyWriteCalls = 0;
+      builtinWriteCalls = 0;
+      vfsWriteCalls = 0;
+      const revBefore = vfs._getRevision();
+      const res = await mgr.execute({ entry: 'main.py', vfs });
+      assert.equal(res.ok, true);
+      assert.equal(pyWriteCalls, 0, `warm run ${run} must execute 0 pyodide.FS.writeFile calls`);
+      assert.equal(builtinWriteCalls, 0, `warm run ${run} must not rewrite BUILTIN_PYTHON_MODULES`);
+      assert.equal(vfsWriteCalls, 0, `warm run ${run} must execute 0 vfs.writeFileSync calls`);
+      assert.equal(
+        vfs._getRevision(),
+        revBefore,
+        `warm run ${run} must emit 0 VFS revision increments`
+      );
+    }
+  });
+
+  await test('editing 1 file in host VFS writes only that 1 file into pyodide.FS and ignores non-workspace paths', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'print(1)\n',
+      'a.py': 'A = 1\n',
+      'b.py': 'B = 2\n',
+      'sub/delete_me.py': 'DEL = 1\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    await mgr.execute({ entry: 'main.py', vfs });
+
+    const writtenPaths = [];
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      writtenPaths.push(p);
+      return origPyWrite(p, content);
+    };
+
+    // Edit 1 workspace file, delete 1 workspace subdir, and write outside /workspace
+    vfs.writeFileSync('/workspace/a.py', 'A = 42\n');
+    vfs.writeFileSync('/tmp/outside.txt', 'ignore me');
+    vfs.rmSync('/workspace/sub', { recursive: true });
+
+    const revBeforeExec = vfs._getRevision();
+    const res = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res.ok, true);
+    assert.deepEqual(writtenPaths, ['/workspace/a.py']);
+    assert.equal(pyodide.FS.readFile('/workspace/a.py', { encoding: 'utf8' }), 'A = 42\n');
+    assert.equal(pyodide.FS.files.has('/tmp/outside.txt'), false);
+    assert.equal(pyodide.FS.files.has('/workspace/sub/delete_me.py'), false);
+    assert.equal(pyodide.FS.dirs.has('/workspace/sub'), false);
+    assert.equal(vfs._getRevision(), revBeforeExec, 'no spurious VFS revisions after delta run');
+  });
+
+  await test('Python-initiated create, binary update, empty dir, and deletion propagate selectively to VFS', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const origBytes = new Uint8Array([0, 1, 2, 3]);
+    const updatedBytes = new Uint8Array([0, 127, 128, 254, 255]);
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'pass\n',
+      'untouched.py': 'KEEP = True\n',
+      'data.bin': origBytes,
+      'temp.txt': 'remove me'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    // First run bootstraps cleanly
+    await mgr.execute({ entry: 'main.py', vfs });
+
+    const writtenToVfs = [];
+    const unlinkedFromVfs = [];
+    const origVfsWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (p, content) => {
+      writtenToVfs.push(p);
+      return origVfsWrite(p, content);
+    };
+    const origVfsUnlink = vfs.unlinkSync.bind(vfs);
+    vfs.unlinkSync = (p) => {
+      unlinkedFromVfs.push(p);
+      return origVfsUnlink(p);
+    };
+
+    // Simulate browser Pyodide run mutating files inside pyodide.FS
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    pyodide.setStdout = () => {};
+    pyodide.setStderr = () => {};
+    pyodide.runPythonAsync = async () => {
+      pyodide.FS.mkdirTree('/workspace/empty_dir');
+      pyodide.FS.writeFile('/workspace/out.csv', 'k,v\na,1\n');
+      pyodide.FS.writeFile('/workspace/data.bin', updatedBytes);
+      pyodide.FS.unlink('/workspace/temp.txt');
+    };
+    try {
+      const res = await mgr.execute({ entry: 'main.py', vfs });
+      assert.equal(res.ok, true);
+    } finally {
+      globalThis.window = origWindow;
+      delete pyodide.setStdout;
+      delete pyodide.setStderr;
+    }
+
+    assert.deepEqual(writtenToVfs.sort(), ['/workspace/data.bin', '/workspace/out.csv']);
+    assert.deepEqual(unlinkedFromVfs, ['/workspace/temp.txt']);
+    assert.equal(vfs.existsSync('/workspace/empty_dir'), true);
+    assert.equal(vfs.existsSync('/workspace/temp.txt'), false);
+    assert.equal(vfs.readFileSync('/workspace/out.csv', 'utf8'), 'k,v\na,1\n');
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/data.bin')), Array.from(updatedBytes));
+
+    // Next zero-mutation run must not echo Python-created files back into pyodide.FS
+    let nextPyWrites = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      nextPyWrites++;
+      return origPyWrite(p, content);
+    };
+    writtenToVfs.length = 0;
+    const res2 = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res2.ok, true);
+    assert.equal(nextPyWrites, 0, 'lastSyncedRevision must advance after post-run write-back');
+    assert.equal(writtenToVfs.length, 0);
+  });
+
+  await test('post-run write-back skips pyodide.FS.readFile when stat exposes unchanged size and older mtime', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'print("hi")\n',
+      'lib.py': 'X = 123\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    // Augment mock FS.stat with Emscripten-like size + mtime
+    const mtimes = new Map();
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      mtimes.set(p, new Date(Date.now() - 5000));
+      return origPyWrite(p, content);
+    };
+    const origStat = pyodide.FS.stat.bind(pyodide.FS);
+    pyodide.FS.stat = (p) => {
+      const base = origStat(p);
+      if (pyodide.FS.files.has(p)) {
+        return { ...base, size: pyodide.FS.files.get(p).byteLength, mtime: mtimes.get(p) };
+      }
+      return base;
+    };
+
+    let pyReadCalls = 0;
+    const origPyRead = pyodide.FS.readFile.bind(pyodide.FS);
+    pyodide.FS.readFile = (p, opts) => {
+      pyReadCalls++;
+      return origPyRead(p, opts);
+    };
+
+    await mgr.execute({ entry: 'main.py', vfs });
+    pyReadCalls = 0;
+    await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(
+      pyReadCalls,
+      0,
+      'unchanged files with size + mtime < execStartMs must skip pyodide.FS.readFile'
+    );
+  });
+
+  await test('switching VFS instances or exceeding MAX_MUTATION_LOG triggers clean fallback bootstrap and prunes stale files', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs1 = runtimeMod.createVirtualFs({
+      'main.py': 'print("vfs1")\n',
+      'only_in_vfs1.py': 'OLD = 1\n'
+    });
+    const vfs2 = runtimeMod.createVirtualFs({
+      'main.py': 'print("vfs2")\n',
+      'only_in_vfs2.py': 'NEW = 2\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    await mgr.execute({ entry: 'main.py', vfs: vfs1 });
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs1.py'), true);
+
+    // Switch to vfs2 -> must bootstrap and prune vfs1's stale file
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs1.py'), false);
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs2.py'), true);
+
+    // Exceed MAX_MUTATION_LOG (4096) on vfs2 so _getDeltaSince returns null
+    vfs2.writeFileSync('/workspace/stale_before_overflow.py', 'STALE = 1\n');
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/stale_before_overflow.py'), true);
+
+    vfs2.unlinkSync('/workspace/stale_before_overflow.py');
+    for (let i = 0; i < 4105; i++) {
+      vfs2.writeFileSync('/workspace/main.py', `print(${i})\n`);
+    }
+
+    let pyWrites = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      pyWrites++;
+      return origPyWrite(p, content);
+    };
+
+    // Overflow triggers fallback bootstrap + prune
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/stale_before_overflow.py'), false);
+    assert.equal(pyodide.FS.readFile('/workspace/main.py', { encoding: 'utf8' }), 'print(4104)\n');
+    assert.ok(pyWrites >= 2, 'overflow must trigger full bootstrap sync');
+
+    // Subsequent run resumes incremental delta sync with 0 writes
+    pyWrites = 0;
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyWrites, 0, 'incremental delta sync must resume after fallback bootstrap');
+  });
+
+  await test('legacy PythonVfsLike without delta API falls back safely and still skips unchanged write-backs', async () => {
+    const store = new Map([['/workspace/main.py', 'print("legacy")\n']]);
+    let legacyWrites = 0;
+    const legacyVfs = {
+      existsSync: (p) => p === '/workspace' || store.has(p),
+      readdirSync: (dir) => (dir === '/workspace' ? ['main.py'] : []),
+      statSync: (p) => ({ isDirectory: () => p === '/workspace' }),
+      readFileSync: (p) => store.get(p) || '',
+      writeFileSync: (p, content) => {
+        legacyWrites++;
+        store.set(p, content);
+      }
+    };
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const res = await mgr.execute({ entry: 'main.py', vfs: legacyVfs });
+    assert.equal(res.ok, true);
+    assert.equal(legacyWrites, 0, 'unchanged file must not be written back on legacy VFS');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
