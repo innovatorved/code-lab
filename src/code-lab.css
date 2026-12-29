@@ -2597,6 +2597,7 @@ code-lab {
 }
 
 .codelab-drawer__body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -8855,6 +8856,74 @@ dialog.codelab-dialog.codelab-dialog--palette .codelab-palette {
 .codelab-xterm-mount .xterm {
   height: 100%;
   padding: 2px 0;
+}
+
+/* Integrated Terminal Find Bar Overlay */
+.codelab-terminal-find {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px 6px;
+  border: 1px solid var(--cl-border);
+  border-radius: 5px;
+  background: var(--cl-bg-elevated, var(--cl-bg));
+  color: var(--cl-fg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  font-family: var(--cl-font-sans, system-ui, sans-serif);
+}
+
+.codelab-terminal-find[hidden] {
+  display: none;
+}
+
+.codelab-terminal-find__input {
+  width: 170px;
+  min-width: 96px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--cl-border);
+  border-radius: 3px;
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  font-family: var(--cl-font-mono);
+  font-size: 12px;
+}
+
+.codelab-terminal-find__input:focus {
+  border-color: var(--cl-focus-border);
+}
+
+.codelab-terminal-find__input.is-invalid,
+.codelab-terminal-find__input[aria-invalid='true'] {
+  border-color: var(--cl-red, #f44747);
+}
+
+.codelab-terminal-find__count {
+  min-width: 48px;
+  padding: 0 4px;
+  color: var(--cl-fg-muted);
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.codelab-terminal-find__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.codelab-terminal-find__btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
 }
 
 .codelab-terminal__mirror {

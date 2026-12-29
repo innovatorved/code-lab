@@ -8,8 +8,9 @@
  * consumers and E2E harnesses work seamlessly alongside interactive VT100 I/O.
  */
 
-import type { Terminal, ITheme } from '@xterm/xterm';
+import type { Terminal, ITheme, IDisposable } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
+import type { SearchAddon, ISearchOptions, ISearchResultChangeEvent } from '@xterm/addon-search';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
 import { escapeHtml } from '../../packages/core/src/html';
 import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
@@ -25,6 +26,7 @@ let _xtermHintSeq = 0;
 export interface XtermRuntimeClasses {
   Terminal: typeof Terminal;
   FitAddon: typeof FitAddon;
+  SearchAddon?: typeof SearchAddon;
   WebLinksAddon: typeof WebLinksAddon;
 }
 
@@ -53,7 +55,8 @@ function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClass
   return (
     typeof obj.Terminal === 'function' &&
     typeof obj.FitAddon === 'function' &&
-    typeof obj.WebLinksAddon === 'function'
+    typeof obj.WebLinksAddon === 'function' &&
+    (obj.SearchAddon === undefined || typeof obj.SearchAddon === 'function')
   );
 }
 
@@ -421,10 +424,13 @@ export class XtermTerminalEngine {
 
   public xterm: Terminal | null = null;
   public fitAddon: FitAddon | null = null;
+  public searchAddon: SearchAddon | null = null;
 
   private readonly _lineController: TerminalLineController;
   private _themeMode: string;
   private _resizeObserver: ResizeObserver | null = null;
+  private _searchResultsDisposable: IDisposable | null = null;
+  private _searchResultListeners: Set<(ev: ISearchResultChangeEvent) => void> = new Set();
   private _fitRaf = 0;
   private _disposed = false;
   private _promptVisibleInXterm = false;
@@ -921,6 +927,7 @@ export class XtermTerminalEngine {
   }
 
   public clear(): void {
+    this.clearDecorations();
     this._clearMirrorDomOnly();
     this._resetPromptTracking();
     if (this.mode === 'raw') {
@@ -932,6 +939,75 @@ export class XtermTerminalEngine {
       this.xterm.reset();
     }
     this.updateActiveLine();
+  }
+
+  private _getSearchDecorations(): NonNullable<ISearchOptions['decorations']> {
+    if (this._themeMode === 'light') {
+      return {
+        matchBackground: '#F6E199',
+        matchBorder: '#D4A72C',
+        matchOverviewRuler: '#D4A72C',
+        activeMatchBackground: '#F59E0B',
+        activeMatchBorder: '#B45309',
+        activeMatchColorOverviewRuler: '#B45309'
+      };
+    }
+    return {
+      matchBackground: '#515C6A',
+      matchBorder: '#74879F',
+      matchOverviewRuler: '#888888',
+      activeMatchBackground: '#A3661A',
+      activeMatchBorder: '#F59E0B',
+      activeMatchColorOverviewRuler: '#F59E0B'
+    };
+  }
+
+  public onDidChangeSearchResults(listener: (ev: ISearchResultChangeEvent) => void): () => void {
+    this._searchResultListeners.add(listener);
+    return () => {
+      this._searchResultListeners.delete(listener);
+    };
+  }
+
+  public findNext(query: string, options?: ISearchOptions): boolean {
+    if (!this.searchAddon || !query) {
+      if (!query) this.clearDecorations();
+      return false;
+    }
+    try {
+      return this.searchAddon.findNext(query, {
+        ...options,
+        decorations: options?.decorations ?? this._getSearchDecorations()
+      });
+    } catch (_err) {
+      void _err;
+      return false;
+    }
+  }
+
+  public findPrevious(query: string, options?: ISearchOptions): boolean {
+    if (!this.searchAddon || !query) {
+      if (!query) this.clearDecorations();
+      return false;
+    }
+    try {
+      return this.searchAddon.findPrevious(query, {
+        ...options,
+        decorations: options?.decorations ?? this._getSearchDecorations()
+      });
+    } catch (_err) {
+      void _err;
+      return false;
+    }
+  }
+
+  public clearDecorations(): void {
+    if (!this.searchAddon) return;
+    try {
+      this.searchAddon.clearDecorations();
+    } catch (_err) {
+      void _err;
+    }
   }
 
   public getHistory(): string[] {
@@ -1688,6 +1764,7 @@ export class XtermTerminalEngine {
     const {
       Terminal: XtermTerminal,
       FitAddon: XtermFitAddon,
+      SearchAddon: XtermSearchAddon,
       WebLinksAddon: XtermWebLinksAddon
     } = classes;
     const computedMono =
@@ -1712,6 +1789,23 @@ export class XtermTerminalEngine {
 
     const fitAddon = new XtermFitAddon();
     term.loadAddon(fitAddon);
+
+    let searchAddon: SearchAddon | null = null;
+    if (typeof XtermSearchAddon === 'function') {
+      searchAddon = new XtermSearchAddon();
+      term.loadAddon(searchAddon);
+      if (typeof searchAddon.onDidChangeResults === 'function') {
+        this._searchResultsDisposable = searchAddon.onDidChangeResults((ev) => {
+          for (const listener of this._searchResultListeners) {
+            try {
+              listener(ev);
+            } catch (_err) {
+              void _err;
+            }
+          }
+        });
+      }
+    }
 
     const webLinksAddon = new XtermWebLinksAddon((_event, uri) => {
       if (this.options.onOpenUrl) {
@@ -1800,6 +1894,15 @@ export class XtermTerminalEngine {
         this.clear();
         return false;
       }
+      // Ctrl+F / Cmd+F opens terminal Find bar via workbench handler
+      if (
+        (isMetaOnly || isCtrlOnly) &&
+        !ev.shiftKey &&
+        !ev.altKey &&
+        (ev.key === 'f' || ev.key === 'F')
+      ) {
+        return false;
+      }
       // Raw mode: Ctrl+C/L/R and friends belong to the guest pty, not the line editor.
       if (this.mode === 'raw') {
         if (ev.ctrlKey && ev.key === '`') return false;
@@ -1820,6 +1923,7 @@ export class XtermTerminalEngine {
     term.open(xtermMount);
     this.xterm = term;
     this.fitAddon = fitAddon;
+    this.searchAddon = searchAddon;
 
     const helperTextarea = xtermMount.querySelector(
       '.xterm-helper-textarea'
@@ -1887,6 +1991,23 @@ export class XtermTerminalEngine {
         void _err;
       }
       this._resizeObserver = null;
+    }
+    if (this._searchResultsDisposable) {
+      try {
+        this._searchResultsDisposable.dispose();
+      } catch (_err) {
+        void _err;
+      }
+      this._searchResultsDisposable = null;
+    }
+    this._searchResultListeners.clear();
+    if (this.searchAddon) {
+      try {
+        this.searchAddon.clearDecorations();
+      } catch (_err) {
+        void _err;
+      }
+      this.searchAddon = null;
     }
     if (this.xterm) {
       try {

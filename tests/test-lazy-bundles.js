@@ -62,8 +62,8 @@ async function test(name, fn) {
         `${label} must not bundle isomorphic-git`
       );
       assert.ok(
-        !/xterm-screen|BufferService|CoreBrowserService/.test(src),
-        `${label} must not bundle @xterm/xterm`
+        !/xterm-screen|BufferService|CoreBrowserService|SearchLineCache/.test(src),
+        `${label} must not bundle @xterm/xterm or @xterm/addon-search`
       );
     }
   });
@@ -84,6 +84,11 @@ async function test(name, fn) {
       );
       assert.ok(fs.existsSync(cloudChunk), `Missing synced Cloud IDE chunk ${cloudChunk}`);
     }
+    const xtermChunkSrc = fs.readFileSync(path.join(DIST, 'chunks', 'xterm-runtime.js'), 'utf8');
+    assert.ok(
+      /\bSearchAddon\b/.test(xtermChunkSrc),
+      'dist/chunks/xterm-runtime.js must export SearchAddon'
+    );
   });
 
   await test('Zod-free guided-lab parser preserves defaults and rejects invalid options', () => {
