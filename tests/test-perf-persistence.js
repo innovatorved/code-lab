@@ -666,6 +666,292 @@ function createMockIndexedDB({ initialStores = {}, omitSummaryStoreOnUpgrade = f
     }
   });
 
+  // ── Test 8: Cursor moves update #cl-status-cursor with 0 computeGitStatus calls ─
+  await test('R8: cursor moves in Monaco, primary fallback, and secondary fallback update #cl-status-cursor with 0 git status scans', () => {
+    const host = makeContainer('perf-cursor-root');
+    const wb = new CodeLabWorkbench(host, {
+      labId: 'perf-cursor-test',
+      persistState: false,
+      files: {
+        'main.js': 'const a = 1;\nconst b = 2;\nconst c = 3;\n',
+        'other.js': 'line1\nline2\nline3\n'
+      },
+      activeFile: 'main.js'
+    });
+
+    try {
+      wb._initGitRepoInScm();
+      wb.stageAllGitFiles();
+      wb.commitGitChanges('initial commit');
+
+      let gitStatusCalls = 0;
+      const origGetGitStatus = wb.getGitStatus.bind(wb);
+      wb.getGitStatus = function (...args) {
+        gitStatusCalls++;
+        return origGetGitStatus(...args);
+      };
+
+      const curEl = host.querySelector('#cl-status-cursor');
+      assert.ok(curEl, '#cl-status-cursor must exist');
+
+      // 1. Primary fallback cursor move
+      const primaryFb = host.querySelector('#cl-fallback-editor');
+      assert.ok(primaryFb, 'primary fallback editor must exist');
+      primaryFb.selectionStart = 15; // line 2, col 3 ("const a = 1;\nco")
+      primaryFb.selectionEnd = 15;
+      gitStatusCalls = 0;
+      primaryFb.dispatchEvent({ type: 'keyup', target: primaryFb });
+      assert.equal(curEl.textContent, 'Ln 2, Col 3');
+      assert.equal(curEl.style.display, 'inline-flex');
+      assert.equal(
+        gitStatusCalls,
+        0,
+        'primary fallback cursor move must not trigger computeGitStatus'
+      );
+
+      // 2. Secondary fallback cursor move (in split view)
+      wb.splitEditor('horizontal');
+      wb.focusEditorGroup('secondary', { focusEditor: false });
+      const secondaryFb = host.querySelector('#cl-fallback-editor-secondary');
+      assert.ok(secondaryFb, 'secondary fallback editor must exist');
+      secondaryFb.value = 'line1\nline2\nline3\n';
+      secondaryFb.selectionStart = 8; // line 2, col 3 ("line1\nli")
+      secondaryFb.selectionEnd = 8;
+      gitStatusCalls = 0;
+      secondaryFb.dispatchEvent({ type: 'keyup', target: secondaryFb });
+      assert.equal(curEl.textContent, 'Ln 2, Col 3');
+      assert.equal(
+        gitStatusCalls,
+        0,
+        'secondary fallback cursor move must not trigger computeGitStatus'
+      );
+
+      // 3. Monaco onDidChangeCursorPosition
+      wb.focusEditorGroup('primary', { focusEditor: false });
+      wb.monaco = { KeyMod: {}, KeyCode: {} };
+      let monacoCursorCb = null;
+      const mockEditor = {
+        onDidChangeCursorPosition(cb) {
+          monacoCursorCb = cb;
+        }
+      };
+      wb._attachMonacoEditorListeners(mockEditor, 'primary');
+      assert.equal(typeof monacoCursorCb, 'function', 'Monaco cursor handler must be bound');
+      gitStatusCalls = 0;
+      monacoCursorCb({ position: { lineNumber: 3, column: 7 } });
+      assert.equal(curEl.textContent, 'Ln 3, Col 7');
+      assert.equal(curEl.style.display, 'inline-flex');
+      assert.equal(gitStatusCalls, 0, 'Monaco cursor move must not trigger computeGitStatus');
+
+      // 4. Visibility predicate preserved for non-file tabs
+      wb.activeTab = '__settings__';
+      wb._updateCursorStatusBar();
+      assert.equal(curEl.style.display, 'none');
+      wb.activeTab = 'main.js';
+      wb._updateCursorStatusBar();
+      assert.equal(curEl.style.display, 'inline-flex');
+      assert.equal(gitStatusCalls, 0);
+    } finally {
+      wb.destroy();
+      host.remove();
+    }
+  });
+
+  // ── Test 9: _updateStatusBar deduplicates badge refresh and caches DOM nodes ──
+  await test('R9: _updateStatusBar invokes _updateScmActivityBadge once, caches DOM refs, and clears cache on re-render/destroy', () => {
+    const host = makeContainer('perf-statusbar-cache-root');
+    const wb = new CodeLabWorkbench(host, {
+      labId: 'perf-sb-cache-test',
+      persistState: false,
+      files: { 'a.js': 'const a = 1;\n' },
+      activeFile: 'a.js'
+    });
+
+    try {
+      wb._initGitRepoInScm();
+      wb.stageAllGitFiles();
+      wb.commitGitChanges('init');
+
+      // Prime cache
+      wb._updateStatusBar();
+
+      let badgeCalls = 0;
+      const origBadge = wb._updateScmActivityBadge.bind(wb);
+      wb._updateScmActivityBadge = function (...args) {
+        badgeCalls++;
+        return origBadge(...args);
+      };
+
+      let qsCalls = 0;
+      const origQS = host.querySelector.bind(host);
+      host.querySelector = function (...args) {
+        qsCalls++;
+        return origQS(...args);
+      };
+
+      wb._updateStatusBar();
+      assert.equal(
+        badgeCalls,
+        1,
+        '_updateStatusBar must invoke _updateScmActivityBadge exactly once (not twice)'
+      );
+      assert.equal(
+        qsCalls,
+        0,
+        '_updateStatusBar must reuse cached DOM references instead of querying container'
+      );
+
+      // Re-rendering shell clears cache and repopulates against new DOM nodes
+      const prevCache = wb._statusBarDomCache;
+      assert.ok(prevCache, 'status bar DOM cache must be populated');
+      host.querySelector = origQS;
+      wb._renderShell();
+      assert.notEqual(
+        wb._statusBarDomCache,
+        prevCache,
+        '_renderShell must invalidate and rebuild the status bar DOM cache'
+      );
+    } finally {
+      wb.destroy();
+      assert.equal(wb._statusBarDomCache, null, 'destroy() must clear status bar DOM cache');
+      host.remove();
+    }
+  });
+
+  // ── Test 10: Typing defers SCM badge refresh and destroy cancels pending timer ─
+  await test('R10: typing via Monaco or fallback editors triggers 0 synchronous git scans and refreshes SCM badge after debounce', async () => {
+    const host = makeContainer('perf-typing-badge-root');
+    const wb = new CodeLabWorkbench(host, {
+      labId: 'perf-typing-badge-test',
+      persistState: false,
+      files: {
+        'app.js': 'const v = 1;\n',
+        'sec.js': 'const s = 1;\n'
+      },
+      activeFile: 'app.js'
+    });
+
+    try {
+      wb._initGitRepoInScm();
+      wb.stageAllGitFiles();
+      wb.commitGitChanges('init');
+      wb._updateScmActivityBadge();
+
+      const badgeEl = host.querySelector('#cl-activity-scm-badge');
+      assert.ok(badgeEl, '#cl-activity-scm-badge must exist');
+      assert.equal(badgeEl.textContent, '0');
+      assert.equal(badgeEl.hidden, true);
+
+      // Mark files dirty beforehand to isolate steady-state typing from first-edit explorer re-render
+      wb._dirtyFiles.add('app.js');
+      wb._dirtyFiles.add('sec.js');
+
+      let gitStatusCalls = 0;
+      const origGetGitStatus = wb.getGitStatus.bind(wb);
+      wb.getGitStatus = function (...args) {
+        gitStatusCalls++;
+        return origGetGitStatus(...args);
+      };
+
+      // 1. Primary fallback input
+      const primaryFb = host.querySelector('#cl-fallback-editor');
+      primaryFb.value = 'const v = 2;\n';
+      primaryFb.selectionStart = 12;
+      primaryFb.selectionEnd = 12;
+      gitStatusCalls = 0;
+      primaryFb.dispatchEvent({ type: 'input', target: primaryFb });
+      assert.equal(
+        gitStatusCalls,
+        0,
+        'primary fallback input must run 0 synchronous computeGitStatus calls'
+      );
+      assert.ok(wb._scmBadgeDebounceTimer, 'SCM badge debounce timer must be scheduled');
+
+      // Wait for debounce window to elapse
+      await new Promise((r) => setTimeout(r, 220));
+      assert.equal(badgeEl.textContent, '1', 'SCM badge must update after debounce');
+      assert.equal(badgeEl.hidden, false);
+      assert.equal(badgeEl.style.display, 'inline-flex');
+
+      // 2. Secondary fallback input
+      wb.splitEditor('horizontal', 'sec.js');
+      wb.focusEditorGroup('secondary', { focusEditor: false });
+      wb._dirtyFiles.add('sec.js');
+      const secondaryFb = host.querySelector('#cl-fallback-editor-secondary');
+      secondaryFb.value = 'const s = 2;\n';
+      secondaryFb.selectionStart = 12;
+      secondaryFb.selectionEnd = 12;
+      gitStatusCalls = 0;
+      secondaryFb.dispatchEvent({ type: 'input', target: secondaryFb });
+      assert.equal(
+        gitStatusCalls,
+        0,
+        'secondary fallback input must run 0 synchronous computeGitStatus calls'
+      );
+      await new Promise((r) => setTimeout(r, 220));
+      assert.equal(badgeEl.textContent, '2', 'SCM badge must reflect both modified files');
+
+      // 3. Monaco model.onDidChangeContent
+      let contentCb = null;
+      let modelVal = 'const v = 2;\n';
+      wb.monaco = {
+        Uri: { parse: (s) => ({ toString: () => s }) },
+        editor: {
+          getModel: () => null,
+          createModel: () => ({
+            getValue: () => modelVal,
+            updateOptions: () => {},
+            dispose: () => {},
+            onDidChangeContent: (cb) => {
+              contentCb = cb;
+            }
+          })
+        }
+      };
+      wb._getOrCreateModel('app.js');
+      assert.equal(typeof contentCb, 'function', 'Monaco onDidChangeContent must be registered');
+      wb._dirtyFiles.add('app.js');
+      modelVal = 'const v = 3;\n';
+      gitStatusCalls = 0;
+      contentCb();
+      assert.equal(
+        gitStatusCalls,
+        0,
+        'Monaco model.onDidChangeContent must run 0 synchronous computeGitStatus calls'
+      );
+
+      // 4. Explicit Git operations still update SCM badge synchronously
+      wb.stageAllGitFiles();
+      wb.commitGitChanges('commit edits');
+      assert.equal(badgeEl.textContent, '0', 'explicit commit must update SCM badge synchronously');
+      assert.equal(badgeEl.hidden, true);
+      assert.equal(
+        wb._scmBadgeDebounceTimer,
+        null,
+        'synchronous badge update must cancel any pending debounce timer'
+      );
+
+      // 5. Pending debounce timer never executes after destroy()
+      wb._scheduleScmActivityBadge(40);
+      assert.ok(wb._scmBadgeDebounceTimer, 'debounce timer must be pending before destroy');
+      let postDestroyCalls = 0;
+      wb._updateScmActivityBadge = () => {
+        postDestroyCalls++;
+      };
+      wb.destroy();
+      assert.equal(wb._scmBadgeDebounceTimer, null, 'destroy() must clear debounce timer');
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(
+        postDestroyCalls,
+        0,
+        'debounced SCM badge callback must never execute after destroy()'
+      );
+    } finally {
+      if (!wb._destroyed) wb.destroy();
+      host.remove();
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(
     `Persistence & Storage Performance Suite Complete: ${passed} passed, ${failures.length} failed`

@@ -1821,6 +1821,8 @@ class CodeLabWorkbench {
     this._problemNavIdx = -1;
     this._lintDebounceTimer = null;
     this._gitGutterDebounceTimer = null;
+    this._scmBadgeDebounceTimer = null;
+    this._statusBarDomCache = null;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
     this._scmCreatingBranch = false;
@@ -2074,7 +2076,7 @@ class CodeLabWorkbench {
             ln: e.position.lineNumber,
             col: e.position.column
           };
-          this._updateStatusBar();
+          this._updateCursorStatusBar();
           this._scheduleBreadcrumbs();
         }
       });
@@ -2352,7 +2354,7 @@ class CodeLabWorkbench {
       const lineNumber = upTo.length;
       const column = upTo[upTo.length - 1].length + 1;
       this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
-      this._updateStatusBar();
+      this._updateCursorStatusBar();
       this._renderSecondaryBreadcrumbs();
     };
 
@@ -4732,7 +4734,7 @@ class CodeLabWorkbench {
             Number.isFinite(ssParsed.updatedAt)
               ? ssParsed.updatedAt
               : 0;
-          if (ssUpdatedAt > lsUpdatedAt) {
+          if (ssUpdatedAt > 0 && ssUpdatedAt >= lsUpdatedAt) {
             const mirrorRaw = safeStorageGet('sd_codelab_' + this.labId, this.logger);
             const mirrorObj = mirrorRaw ? JSON.parse(mirrorRaw) : null;
             const mirrorUpdatedAt =
@@ -4923,12 +4925,13 @@ class CodeLabWorkbench {
 
   _updateSaveWarningBanner() {
     if (!this.container) return;
-    const bannerEl = this.container.querySelector('#cl-save-banner');
+    const dom = this._getStatusBarDom();
+    const bannerEl = dom ? dom.saveBannerEl : null;
     if (!bannerEl) return;
     if (this.saveStatusState === 'failed') {
       bannerEl.removeAttribute('hidden');
       bannerEl.style.display = 'flex';
-      const reasonEl = bannerEl.querySelector('#cl-save-banner-reason');
+      const reasonEl = dom ? dom.saveBannerReasonEl : null;
       if (reasonEl) {
         const reason =
           this.saveStatusError && this.saveStatusError.message
@@ -5233,7 +5236,7 @@ class CodeLabWorkbench {
       this._buildSavedStateSnapshot({ flushFiles: true });
       this.saveStatusState = 'saved';
       this.saveStatusError = null;
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
       return;
     }
     const autoSaveMode = this.configuration
@@ -5241,7 +5244,7 @@ class CodeLabWorkbench {
       : 'afterDelay';
     if (autoSaveMode === 'off' || autoSaveMode === 'onFocusChange') {
       this.saveStatusState = 'dirty';
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
       return;
     }
     const configuredDelay = this.configuration
@@ -5269,7 +5272,7 @@ class CodeLabWorkbench {
     this._dirtyFiles.add(filename);
     if (!wasDirty) {
       this._renderFileLists();
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
     }
   }
 
@@ -6037,18 +6040,80 @@ class CodeLabWorkbench {
     }
   }
 
-  _updateStatusBar() {
+  _clearStatusBarDomCache() {
+    this._statusBarDomCache = null;
+  }
+
+  _getStatusBarDom() {
+    if (!this.container) {
+      this._statusBarDomCache = null;
+      return null;
+    }
+    if (this._statusBarDomCache && this._statusBarDomCache.container === this.container) {
+      return this._statusBarDomCache;
+    }
+    const c = this.container;
+    const saveBannerEl = c.querySelector('#cl-save-banner');
+    this._statusBarDomCache = {
+      container: c,
+      dotEl: c.querySelector('#cl-status-dot'),
+      textEl: c.querySelector('#cl-status-text'),
+      cancelEl: c.querySelector('#cl-status-cancel'),
+      fileEl: c.querySelector('#cl-status-file'),
+      saveEl: c.querySelector('#cl-status-save'),
+      durEl: c.querySelector('#cl-status-duration'),
+      curEl: c.querySelector('#cl-status-cursor'),
+      indentEl: c.querySelector('#cl-status-indent'),
+      langEl: c.querySelector('#cl-status-lang'),
+      scmTextEl: c.querySelector('#cl-status-scm-text'),
+      scmBtn: c.querySelector('[data-cl-action="statusbar-scm"]'),
+      scmBadgeEl: c.querySelector('#cl-activity-scm-badge'),
+      probsTextEl: c.querySelector('#cl-status-problems-text'),
+      probsBtn: c.querySelector('[data-cl-action="statusbar-problems"]'),
+      linuxEl: c.querySelector('#cl-status-linux'),
+      telemetryHudEl: c.querySelector('#cl-telemetry-hud'),
+      saveBannerEl,
+      saveBannerReasonEl: saveBannerEl ? saveBannerEl.querySelector('#cl-save-banner-reason') : null
+    };
+    return this._statusBarDomCache;
+  }
+
+  _updateCursorStatusBar() {
     if (!this.container) return;
-    const dotEl = this.container.querySelector('#cl-status-dot');
-    const textEl = this.container.querySelector('#cl-status-text');
-    const fileEl = this.container.querySelector('#cl-status-file');
-    const saveEl = this.container.querySelector('#cl-status-save');
-    const durEl = this.container.querySelector('#cl-status-duration');
-    const curEl = this.container.querySelector('#cl-status-cursor');
-    const indentEl = this.container.querySelector('#cl-status-indent');
-    const langEl = this.container.querySelector('#cl-status-lang');
-    const scmTextEl = this.container.querySelector('#cl-status-scm-text');
-    const probsTextEl = this.container.querySelector('#cl-status-problems-text');
+    const dom = this._getStatusBarDom();
+    const curEl = dom ? dom.curEl : null;
+    if (!curEl) return;
+    const showCursor = Boolean(
+      this.activeFile &&
+      this.openTabs &&
+      this.openTabs.length > 0 &&
+      this.activeTab !== '__settings__' &&
+      this.activeTab !== '__welcome__'
+    );
+    curEl.style.display = showCursor ? 'inline-flex' : 'none';
+    if (showCursor && this.cursorPos) {
+      curEl.textContent = `Ln ${this.cursorPos.lineNumber || 1}, Col ${this.cursorPos.column || 1}`;
+    }
+  }
+
+  _updateStatusBar(options: any = null) {
+    if (!this.container) return;
+    const dom = this._getStatusBarDom();
+    if (!dom) return;
+    const {
+      dotEl,
+      textEl,
+      cancelEl,
+      fileEl,
+      saveEl,
+      durEl,
+      indentEl,
+      langEl,
+      scmTextEl,
+      scmBtn,
+      probsTextEl,
+      probsBtn
+    } = dom;
 
     if (dotEl) {
       dotEl.className =
@@ -6065,7 +6130,6 @@ class CodeLabWorkbench {
         textEl.setAttribute('title', this.runtimeStatusText);
       }
     }
-    const cancelEl = this.container.querySelector('#cl-status-cancel');
     if (cancelEl) {
       const canCancel = Boolean(
         this.runtimeStatusState === 'fetching' &&
@@ -6084,12 +6148,15 @@ class CodeLabWorkbench {
           : this.shell && this.shell.gitState;
       const gitBranch = gs && gs.initialized ? gs.branch || 'main' : 'git';
       scmTextEl.textContent = gitBranch;
-      const scmBtn = this.container.querySelector('[data-cl-action="statusbar-scm"]');
       if (scmBtn && typeof scmBtn.setAttribute === 'function') {
         scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`);
       }
     }
-    if (typeof this._updateScmActivityBadge === 'function') {
+    if (options && options.deferScmBadge) {
+      if (typeof this._scheduleScmActivityBadge === 'function') {
+        this._scheduleScmActivityBadge();
+      }
+    } else if (typeof this._updateScmActivityBadge === 'function') {
       this._updateScmActivityBadge();
     }
     if (probsTextEl) {
@@ -6106,7 +6173,6 @@ class CodeLabWorkbench {
       }
       const probsText = infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
       probsTextEl.textContent = probsText;
-      const probsBtn = this.container.querySelector('[data-cl-action="statusbar-problems"]');
       if (probsBtn && typeof probsBtn.setAttribute === 'function') {
         probsBtn.setAttribute('aria-label', `${probsText} — Problems`);
       }
@@ -6158,19 +6224,7 @@ class CodeLabWorkbench {
         durEl.style.display = 'none';
       }
     }
-    if (curEl) {
-      const showCursor = Boolean(
-        this.activeFile &&
-        this.openTabs &&
-        this.openTabs.length > 0 &&
-        this.activeTab !== '__settings__' &&
-        this.activeTab !== '__welcome__'
-      );
-      curEl.style.display = showCursor ? 'inline-flex' : 'none';
-      if (showCursor && this.cursorPos) {
-        curEl.textContent = `Ln ${this.cursorPos.lineNumber || 1}, Col ${this.cursorPos.column || 1}`;
-      }
-    }
+    this._updateCursorStatusBar();
     if (indentEl) {
       const tabSize = this.configuration
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
@@ -6204,16 +6258,14 @@ class CodeLabWorkbench {
                 : 'JavaScript (CJS/ESM)';
       }
     }
-    if (typeof this._updateScmActivityBadge === 'function') {
-      this._updateScmActivityBadge();
-    }
     this._updateLinuxStatusItem();
     this._updateTelemetryHud();
   }
 
   _updateLinuxStatusItem() {
     if (!this.container) return;
-    const el = this.container.querySelector('#cl-status-linux');
+    const dom = this._getStatusBarDom();
+    const el = dom ? dom.linuxEl : null;
     if (!el) return;
     const linux = this.linux;
     if (!linux) {
@@ -7582,6 +7634,7 @@ class CodeLabWorkbench {
         ? `<a class="codelab-skip-link" href="#${workbenchMainId}">Skip to main content</a>`
         : '';
 
+    this._clearStatusBarDomCache();
     this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
           ${standaloneSkipLinkHtml}
@@ -11645,7 +11698,8 @@ class CodeLabWorkbench {
   }
 
   _updateTelemetryHud() {
-    const hud = this.container ? this.container.querySelector('#cl-telemetry-hud') : null;
+    const dom = this._getStatusBarDom();
+    const hud = dom ? dom.telemetryHudEl : null;
     if (!hud) return;
     if (this.lastDurationMs === null && this.lastPeakMemoryBytes === null) {
       hud.style.display = 'none';
@@ -15617,7 +15671,7 @@ class CodeLabWorkbench {
       const lineNumber = upToCursor.length;
       const column = upToCursor[upToCursor.length - 1].length + 1;
       this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
-      this._updateStatusBar();
+      this._updateCursorStatusBar();
       this._renderBreadcrumbs();
     };
 
@@ -16135,7 +16189,7 @@ class CodeLabWorkbench {
     const detail = { labId: this.labId, filename, path: filename, code, content: code };
     this._emitEvent('codelab:change', detail);
     this._emitEvent('codelab:code-change', detail);
-    this._updateStatusBar();
+    this._updateStatusBar({ deferScmBadge: true });
     this._renderBreadcrumbs();
   }
 
@@ -28096,9 +28150,27 @@ class CodeLabWorkbench {
     }
   }
 
+  _scheduleScmActivityBadge(delayMs = 150) {
+    if (this._destroyed) return;
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+    }
+    this._scmBadgeDebounceTimer = setTimeout(() => {
+      this._scmBadgeDebounceTimer = null;
+      if (!this._destroyed && typeof this._updateScmActivityBadge === 'function') {
+        this._updateScmActivityBadge();
+      }
+    }, delayMs);
+  }
+
   _updateScmActivityBadge() {
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+      this._scmBadgeDebounceTimer = null;
+    }
     if (!this.container) return;
-    const badgeEl = this.container.querySelector('#cl-activity-scm-badge');
+    const dom = this._getStatusBarDom();
+    const badgeEl = dom ? dom.scmBadgeEl : null;
     if (!badgeEl) return;
     const gs = this._getGitState();
     const isInit = Boolean(
@@ -31542,6 +31614,11 @@ class CodeLabWorkbench {
       clearTimeout(this._gitGutterDebounceTimer);
       this._gitGutterDebounceTimer = null;
     }
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+      this._scmBadgeDebounceTimer = null;
+    }
+    this._clearStatusBarDomCache();
     if (this._statusAnnounceTimer) {
       clearTimeout(this._statusAnnounceTimer);
       this._statusAnnounceTimer = null;
