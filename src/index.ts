@@ -21,6 +21,8 @@ export {
   type SearchResult,
   type ReplaceResult,
   escapeRegex,
+  applyPreserveCase,
+  computeMatchReplacement,
   normalizeSearchPath,
   matchesGlob,
   searchInFiles,

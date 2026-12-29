@@ -1519,16 +1519,8 @@ class CodeLabWorkbench {
     this.panelMaximized = Boolean(this.savedState?.panelMaximized);
     this._activeTopMenu = null;
     this._topbarMenuOutsideHandler = null;
-    this._searchState = {
-      query: '',
-      replaceText: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false,
-      includeGlob: '',
-      excludeGlob: '',
-      results: []
-    };
+    this._searchState = this._createDefaultSearchState();
+    this._replaceUndoStack = [];
     // 0 = use the default 44% track; otherwise a pixel width chosen by dragging
     // the preview splitter.
     this.previewSplitWidth =
@@ -1806,15 +1798,8 @@ class CodeLabWorkbench {
     this._fallbackHistory = new Map();
     this._activeCloneAbortController = null;
     this._cloneCancelledByUser = false;
-    this._searchState = {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    this._searchState = this._createDefaultSearchState();
+    this._replaceUndoStack = [];
     this._problemsFilterQuery = '';
     this._problemsSeverityFilter = 'all';
     this._collapsedProblemFiles = new Set();
@@ -3038,6 +3023,12 @@ class CodeLabWorkbench {
           title: 'View: Show Search',
           category: 'View',
           handler: () => this.openSearchView()
+        });
+        this.commands.registerCommand({
+          id: 'search.action.undoReplace',
+          title: 'Search: Undo Last Replace',
+          category: 'Search',
+          handler: () => this.undoLastReplace()
         });
         this.commands.registerCommand({
           id: 'workbench.view.scm',
@@ -7717,11 +7708,15 @@ class CodeLabWorkbench {
                     <button type="button" class="codelab-search-toggle ${this._searchState?.caseSensitive ? 'active' : ''}" data-cl-search-opt="caseSensitive" aria-pressed="${Boolean(this._searchState?.caseSensitive)}" title="Match Case" aria-label="Match Case">Aa</button>
                     <button type="button" class="codelab-search-toggle ${this._searchState?.wholeWord ? 'active' : ''}" data-cl-search-opt="wholeWord" aria-pressed="${Boolean(this._searchState?.wholeWord)}" title="Match Whole Word" aria-label="Match Whole Word">ab</button>
                     <button type="button" class="codelab-search-toggle ${this._searchState?.regex ? 'active' : ''}" data-cl-search-opt="regex" aria-pressed="${Boolean(this._searchState?.regex)}" title="Use Regular Expression" aria-label="Use Regular Expression">.*</button>
+                    <button type="button" class="codelab-search-toggle codelab-search-toggle--wide ${this._searchState?.openEditorsOnly ? 'active' : ''}" data-cl-search-opt="openEditorsOnly" aria-pressed="${Boolean(this._searchState?.openEditorsOnly)}" title="Search Only in Open Editors" aria-label="Search Only in Open Editors">Open</button>
                   </div>
                   <div class="codelab-sidebar-field codelab-search-replace-row">
-                    <input type="text" class="codelab-sidebar-input" id="cl-search-replace-input" placeholder="Replace..." value="${escapeHtml(this._searchState?.replaceText || '')}" aria-label="Replace in workspace files" autocomplete="off" spellcheck="false" />
+                    <div class="codelab-search-replace-input-wrap">
+                      <input type="text" class="codelab-sidebar-input" id="cl-search-replace-input" placeholder="Replace..." value="${escapeHtml(this._searchState?.replaceText || '')}" aria-label="Replace in workspace files" autocomplete="off" spellcheck="false" />
+                      <button type="button" class="codelab-search-toggle ${this._searchState?.preserveCase ? 'active' : ''}" data-cl-search-opt="preserveCase" aria-pressed="${Boolean(this._searchState?.preserveCase)}" title="Preserve Case" aria-label="Preserve Case">AB</button>
+                    </div>
                     <div class="codelab-search-replace-actions" role="group" aria-label="Replace Actions">
-                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-one" title="Replace" aria-label="Replace next match">Replace</button>
+                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-one" title="Replace" aria-label="Replace selected match">Replace</button>
                       <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-all" title="Replace All" aria-label="Replace All"${this._searchState?.query ? '' : ' disabled'}>Replace All</button>
                     </div>
                   </div>
@@ -13822,7 +13817,7 @@ class CodeLabWorkbench {
     this._portToasts.delete(p);
   }
 
-  _showToast(message, kind = 'info') {
+  _showToast(message, kind = 'info', opts: any = null) {
     const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
     if (!toastHost || typeof document === 'undefined') return;
     const normalizedKind =
@@ -13838,10 +13833,20 @@ class CodeLabWorkbench {
       error: CL_ICONS.x || '⚠'
     };
     const icon = iconByKind[normalizedKind];
+    const hasAction = Boolean(
+      opts &&
+      typeof opts.actionLabel === 'string' &&
+      opts.actionLabel.trim() &&
+      typeof opts.onAction === 'function'
+    );
+    const actionHtml = hasAction
+      ? `<div class="codelab-toast__actions"><button type="button" class="codelab-btn codelab-btn--subtle codelab-toast__action" data-cl-toast-action="true" aria-label="${escapeHtml(opts.actionLabel)}">${escapeHtml(opts.actionLabel)}</button></div>`
+      : '';
     toast.innerHTML = `
         <div class="codelab-toast__icon">${icon}</div>
         <div class="codelab-toast__body">
           <div class="codelab-toast__meta">${escapeHtml(message)}</div>
+          ${actionHtml}
         </div>
         <button type="button" class="codelab-toast__close" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
       `;
@@ -13851,8 +13856,23 @@ class CodeLabWorkbench {
       else if (toast.parentNode) toast.parentNode.removeChild(toast);
     };
     if (closeBtn) closeBtn.addEventListener('click', remove);
+    if (hasAction) {
+      const actionBtn = toast.querySelector('[data-cl-toast-action="true"]');
+      if (actionBtn) {
+        actionBtn.addEventListener('click', () => {
+          remove();
+          opts.onAction();
+        });
+      }
+    }
     toastHost.appendChild(toast);
-    setTimeout(remove, 5000);
+    const duration =
+      opts && typeof opts.durationMs === 'number' && opts.durationMs > 0
+        ? opts.durationMs
+        : hasAction
+          ? 8000
+          : 5000;
+    setTimeout(remove, duration);
   }
 
   _registerPreviewServiceWorker() {
@@ -17584,56 +17604,32 @@ class CodeLabWorkbench {
       if (!e || !e.target) return;
       const t = e.target;
       if (t.id === 'cl-search-input') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
+        const state = this._ensureSearchState();
+        const nextQuery = t.value || '';
+        if (state.query !== nextQuery) {
+          state.dismissedFiles.clear();
+          state.dismissedMatches.clear();
+          state.activeMatch = null;
         }
-        this._searchState.query = t.value || '';
+        state.query = nextQuery;
         this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-replace-input') {
-        if (this._searchState) {
-          this._searchState.replaceText = t.value || '';
-        }
+        const state = this._ensureSearchState();
+        state.replaceText = t.value || '';
+        this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-include') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
-        }
-        this._searchState.include = t.value || '';
+        const state = this._ensureSearchState();
+        state.include = t.value || '';
         this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-exclude') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
-        }
-        this._searchState.exclude = t.value || '';
+        const state = this._ensureSearchState();
+        state.exclude = t.value || '';
         this._renderSearchSidebarResults();
         return;
       }
@@ -18558,13 +18554,10 @@ class CodeLabWorkbench {
       const searchOptBtn = e.target.closest('[data-cl-search-opt]');
       if (searchOptBtn) {
         const opt = searchOptBtn.dataset.clSearchOpt;
-        if (
-          opt &&
-          this._searchState &&
-          Object.prototype.hasOwnProperty.call(this._searchState, opt)
-        ) {
-          this._searchState[opt] = !this._searchState[opt];
-          const active = Boolean(this._searchState[opt]);
+        const state = this._ensureSearchState();
+        if (opt && Object.prototype.hasOwnProperty.call(state, opt)) {
+          state[opt] = !state[opt];
+          const active = Boolean(state[opt]);
           searchOptBtn.classList.toggle('active', active);
           searchOptBtn.setAttribute('aria-pressed', String(active));
           this._renderSearchSidebarResults();
@@ -18604,6 +18597,11 @@ class CodeLabWorkbench {
         }
         const fromSidebarSearch = Boolean(searchMatch.closest('#cl-sidebar'));
         if (sFile) {
+          if (fromSidebarSearch) {
+            const state = this._ensureSearchState();
+            state.activeMatch = { file: sFile, line: sLine, col: sCol };
+            this._syncActiveSearchMatchHighlight();
+          }
           this.openFile(sFile);
           this._revealLineColInActiveEditor(sLine, sCol);
           if (this._isNarrowLayout && fromSidebarSearch) {
@@ -18971,6 +18969,50 @@ class CodeLabWorkbench {
         } else if (action === 'replace-file') {
           e.stopPropagation();
           this._executeSidebarReplaceFile(actionBtn.dataset.clSearchTargetFile);
+        } else if (action === 'search-toggle-group') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchGroupFile;
+          if (fKey) {
+            const state = this._ensureSearchState();
+            if (state.collapsedFiles.has(fKey)) state.collapsedFiles.delete(fKey);
+            else state.collapsedFiles.add(fKey);
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-dismiss-file') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchTargetFile;
+          if (fKey) {
+            const state = this._ensureSearchState();
+            state.dismissedFiles.add(fKey);
+            if (state.activeMatch && state.activeMatch.file === fKey) {
+              state.activeMatch = null;
+            }
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-dismiss-match') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchTargetFile;
+          const mLine = Math.max(1, Number(actionBtn.dataset.clSearchLine || 1));
+          const mCol = Math.max(1, Number(actionBtn.dataset.clSearchCol || 1));
+          if (fKey) {
+            const state = this._ensureSearchState();
+            state.dismissedMatches.add(`${fKey}\0${mLine}\0${mCol}`);
+            if (
+              state.activeMatch &&
+              state.activeMatch.file === fKey &&
+              state.activeMatch.line === mLine &&
+              state.activeMatch.col === mCol
+            ) {
+              state.activeMatch = null;
+            }
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-clear-dismissed') {
+          e.stopPropagation();
+          const state = this._ensureSearchState();
+          state.dismissedFiles.clear();
+          state.dismissedMatches.clear();
+          this._renderSearchSidebarResults();
         } else if (action === 'clear-terminal') {
           if (this.drawerTab === 'output' && Array.isArray(this.outputLogs)) {
             this.outputLogs.length = 0;
@@ -20077,6 +20119,11 @@ class CodeLabWorkbench {
         label: 'Search: Find & Replace Across Files...',
         shortcut: '⇧⌘F',
         action: () => this.openSearchView()
+      },
+      {
+        id: 'undo-replace',
+        label: 'Search: Undo Last Replace',
+        action: () => this.undoLastReplace()
       },
       {
         id: 'open-scm',
@@ -26995,7 +27042,21 @@ class CodeLabWorkbench {
         if (m && typeof m.getValue === 'function' && m.getValue() !== content) {
           this._syncingModelFromFiles = true;
           try {
-            m.setValue(content);
+            if (
+              typeof m.pushEditOperations === 'function' &&
+              typeof m.getFullModelRange === 'function'
+            ) {
+              if (typeof m.pushUndoStop === 'function') m.pushUndoStop();
+              const fullRange = m.getFullModelRange();
+              m.pushEditOperations(
+                [],
+                [{ range: fullRange, text: content, forceMoveMarkers: true }],
+                () => null
+              );
+              if (typeof m.pushUndoStop === 'function') m.pushUndoStop();
+            } else {
+              m.setValue(content);
+            }
           } finally {
             this._syncingModelFromFiles = false;
           }
@@ -27074,7 +27135,8 @@ class CodeLabWorkbench {
         : [];
       optObj.exclude = Array.from(new Set([...existingEx, ...cfgExclude]));
     }
-    const res = searchMod.replaceInFiles(this.files || {}, optObj, optObj.replacement);
+    const prevFiles = { ...(this.files || {}) };
+    const res = searchMod.replaceInFiles(prevFiles, optObj, optObj.replacement);
     const nextFiles = res && (res.updatedFiles || res.files);
     const modifiedCount =
       res &&
@@ -27084,9 +27146,235 @@ class CodeLabWorkbench {
           ? res.filesAffected.length
           : 0);
     if (nextFiles && modifiedCount > 0) {
-      this._applyInPlaceWorkspaceUpdates(nextFiles, res.filesAffected);
+      const affected = Array.isArray(res.filesAffected)
+        ? res.filesAffected
+        : Object.keys(nextFiles).filter((k) => nextFiles[k] !== prevFiles[k]);
+      this._applyInPlaceWorkspaceUpdates(nextFiles, affected);
+      if (optObj.recordUndo !== false) {
+        const tx = this._recordReplaceTransaction({
+          query: String(optObj.query || ''),
+          replacement: String(optObj.replacement ?? ''),
+          replacedCount:
+            typeof res.replacedCount === 'number' ? res.replacedCount : affected.length,
+          filesAffected: affected,
+          beforeFiles: prevFiles,
+          afterFiles: nextFiles
+        });
+        if (tx) {
+          res.transactionId = tx.id;
+        }
+      }
     }
     return res;
+  }
+
+  _recordReplaceTransaction(params: any) {
+    if (!params || !Array.isArray(params.filesAffected) || params.filesAffected.length === 0) {
+      return null;
+    }
+    if (!Array.isArray(this._replaceUndoStack)) {
+      this._replaceUndoStack = [];
+    }
+    const snapshots: Record<string, { before: string; after: string }> = {};
+    const changedFiles: string[] = [];
+    for (const relPath of params.filesAffected) {
+      const before = String(
+        params.beforeFiles && Object.prototype.hasOwnProperty.call(params.beforeFiles, relPath)
+          ? params.beforeFiles[relPath]
+          : ''
+      );
+      const after = String(
+        params.afterFiles && Object.prototype.hasOwnProperty.call(params.afterFiles, relPath)
+          ? params.afterFiles[relPath]
+          : ''
+      );
+      if (before !== after) {
+        snapshots[relPath] = { before, after };
+        changedFiles.push(relPath);
+      }
+    }
+    if (changedFiles.length === 0) return null;
+    const tx = {
+      id: `replace-tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: Date.now(),
+      query: String(params.query || ''),
+      replacement: String(params.replacement ?? ''),
+      replacedCount: Number(params.replacedCount || changedFiles.length),
+      filesAffected: changedFiles,
+      snapshots
+    };
+    this._replaceUndoStack.push(tx);
+    const MAX_TRANSACTIONS = 20;
+    while (this._replaceUndoStack.length > MAX_TRANSACTIONS) {
+      this._replaceUndoStack.shift();
+    }
+    return tx;
+  }
+
+  _getCurrentFileContentForUndo(relPath: string): string {
+    if (this.models && typeof this.models.has === 'function' && this.models.has(relPath)) {
+      const m = this.models.get(relPath);
+      if (m && typeof m.getValue === 'function') {
+        return String(m.getValue());
+      }
+    }
+    if (this.files && Object.prototype.hasOwnProperty.call(this.files, relPath)) {
+      return String(this.files[relPath] ?? '');
+    }
+    return '';
+  }
+
+  _applyUndoReplaceFiles(tx: any, filesToRestore: string[]) {
+    if (!tx || !Array.isArray(filesToRestore) || filesToRestore.length === 0) {
+      return [];
+    }
+    const nextFiles = { ...(this.files || {}) };
+    const restored: string[] = [];
+    for (const relPath of filesToRestore) {
+      const snap = tx.snapshots && tx.snapshots[relPath];
+      if (!snap) continue;
+      nextFiles[relPath] = snap.before;
+      restored.push(relPath);
+    }
+    if (restored.length > 0) {
+      this._applyInPlaceWorkspaceUpdates(nextFiles, restored);
+    }
+    if (Array.isArray(this._replaceUndoStack)) {
+      const idx = this._replaceUndoStack.findIndex((item) => item && item.id === tx.id);
+      if (idx !== -1) this._replaceUndoStack.splice(idx, 1);
+    }
+    if (this._searchState && this._searchState.query) {
+      this._renderSearchSidebarResults();
+    }
+    this._showToast(
+      `Undid replacement across ${restored.length} ${restored.length === 1 ? 'file' : 'files'}.`,
+      'info'
+    );
+    return restored;
+  }
+
+  _openUndoReplaceConflictDialog(
+    tx: any,
+    unchangedFiles: string[],
+    conflictedFiles: string[],
+    triggerEl?: any
+  ) {
+    if (!this.container) return false;
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return false;
+
+    const idPrefix = 'cl-undo-replace';
+    const conflictWord = conflictedFiles.length === 1 ? 'file has' : 'files have';
+    const listedFiles = conflictedFiles.slice(0, 5).join(', ');
+    const moreSuffix = conflictedFiles.length > 5 ? ` and ${conflictedFiles.length - 5} more` : '';
+    const desc = `${conflictedFiles.length} ${conflictWord} been modified since the replacement (${listedFiles}${moreSuffix}). Choose how to proceed to avoid losing manual edits.`;
+
+    this._captureModalReturnFocus();
+    if (triggerEl && typeof triggerEl.focus === 'function') {
+      this._modalReturnFocusEl = triggerEl;
+    }
+
+    const revertUnchangedBtnHtml =
+      unchangedFiles.length > 0
+        ? `<button type="button" class="codelab-btn" id="${idPrefix}-unchanged-btn">Revert Unchanged (${unchangedFiles.length})</button>`
+        : '';
+
+    slot.innerHTML = `
+        <dialog class="codelab-dialog" closedby="any" aria-labelledby="${idPrefix}-modal-title" aria-describedby="${idPrefix}-modal-desc" style="max-width:480px;">
+          <div class="codelab-modal" role="document">
+            <div class="codelab-modal__header">
+              <span id="${idPrefix}-modal-title">Undo Replace Conflict</span>
+              ${this._renderModalCloseButton()}
+            </div>
+            <div class="codelab-modal__body">
+              <p id="${idPrefix}-modal-desc" class="cl-ui-modal-desc">${escapeHtml(desc)}</p>
+              <div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="codelab-btn" id="${idPrefix}-cancel-btn" data-cl-action="close-modal">Cancel</button>
+                ${revertUnchangedBtnHtml}
+                <button type="button" class="codelab-btn codelab-btn--danger" id="${idPrefix}-force-btn">Force Restore All</button>
+              </div>
+            </div>
+          </div>
+        </dialog>
+      `;
+
+    const dlg = this._openModalDialog(slot, { initialFocus: `#${idPrefix}-cancel-btn` });
+    if (dlg) {
+      dlg.addEventListener('keydown', (ev) => {
+        if (ev && ev.key === 'Escape') {
+          ev.preventDefault();
+          this.closeModal();
+        }
+      });
+    }
+    const cancelBtn = slot.querySelector(`#${idPrefix}-cancel-btn`);
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+    }
+    const unchangedBtn = slot.querySelector(`#${idPrefix}-unchanged-btn`);
+    if (unchangedBtn) {
+      unchangedBtn.addEventListener('click', () => {
+        this.closeModal({ restoreFocus: true });
+        this._applyUndoReplaceFiles(tx, unchangedFiles);
+      });
+    }
+    const forceBtn = slot.querySelector(`#${idPrefix}-force-btn`);
+    if (forceBtn) {
+      forceBtn.addEventListener('click', () => {
+        this.closeModal({ restoreFocus: true });
+        this._applyUndoReplaceFiles(tx, tx.filesAffected);
+      });
+    }
+    return true;
+  }
+
+  undoLastReplace(options: any = {}) {
+    if (!Array.isArray(this._replaceUndoStack) || this._replaceUndoStack.length === 0) {
+      this._showToast('No workspace replacement to undo.', 'info');
+      return { undone: false, reason: 'empty', restoredFiles: [], conflictedFiles: [] };
+    }
+    let tx = null;
+    if (options && typeof options.transactionId === 'string' && options.transactionId) {
+      tx = this._replaceUndoStack.find((item) => item && item.id === options.transactionId) || null;
+    } else {
+      tx = this._replaceUndoStack[this._replaceUndoStack.length - 1];
+    }
+    if (!tx) {
+      this._showToast('That replacement has already been undone.', 'info');
+      return { undone: false, reason: 'not-found', restoredFiles: [], conflictedFiles: [] };
+    }
+
+    const conflictedFiles: string[] = [];
+    const unchangedFiles: string[] = [];
+    for (const relPath of tx.filesAffected) {
+      const snap = tx.snapshots[relPath];
+      if (!snap) continue;
+      const current = this._getCurrentFileContentForUndo(relPath);
+      if (current !== snap.after) {
+        conflictedFiles.push(relPath);
+      } else {
+        unchangedFiles.push(relPath);
+      }
+    }
+
+    if (conflictedFiles.length > 0 && !options.force) {
+      this._openUndoReplaceConflictDialog(tx, unchangedFiles, conflictedFiles, options.triggerEl);
+      return {
+        undone: false,
+        conflict: true,
+        restoredFiles: [],
+        unchangedFiles,
+        conflictedFiles
+      };
+    }
+
+    const restored = this._applyUndoReplaceFiles(tx, tx.filesAffected);
+    return {
+      undone: true,
+      conflict: false,
+      restoredFiles: restored,
+      conflictedFiles: []
+    };
   }
 
   _getGitState() {
@@ -28125,19 +28413,160 @@ class CodeLabWorkbench {
     }
   }
 
-  _renderSearchSidebarResults() {
-    if (!this.container) return;
-    const resultsEl = this.container.querySelector('#cl-search-results');
-    if (!resultsEl) return;
-    const state = this._searchState || {
+  _createDefaultSearchState() {
+    return {
       query: '',
       replaceText: '',
       include: '',
       exclude: '',
       regex: false,
       caseSensitive: false,
-      wholeWord: false
+      wholeWord: false,
+      preserveCase: false,
+      openEditorsOnly: false,
+      collapsedFiles: new Set(),
+      dismissedFiles: new Set(),
+      dismissedMatches: new Set(),
+      activeMatch: null
     };
+  }
+
+  _ensureSearchState() {
+    if (!this._searchState || typeof this._searchState !== 'object') {
+      this._searchState = this._createDefaultSearchState();
+      return this._searchState;
+    }
+    if (typeof this._searchState.preserveCase !== 'boolean') {
+      this._searchState.preserveCase = false;
+    }
+    if (typeof this._searchState.openEditorsOnly !== 'boolean') {
+      this._searchState.openEditorsOnly = false;
+    }
+    if (!(this._searchState.collapsedFiles instanceof Set)) {
+      this._searchState.collapsedFiles = new Set();
+    }
+    if (!(this._searchState.dismissedFiles instanceof Set)) {
+      this._searchState.dismissedFiles = new Set();
+    }
+    if (!(this._searchState.dismissedMatches instanceof Set)) {
+      this._searchState.dismissedMatches = new Set();
+    }
+    if (!Object.prototype.hasOwnProperty.call(this._searchState, 'activeMatch')) {
+      this._searchState.activeMatch = null;
+    }
+    return this._searchState;
+  }
+
+  _getSidebarSearchOptions(state: any) {
+    const opts: any = {
+      query: String(state.query || ''),
+      isRegex: Boolean(state.regex),
+      caseSensitive: Boolean(state.caseSensitive),
+      wholeWord: Boolean(state.wholeWord),
+      preserveCase: Boolean(state.preserveCase),
+      include: state.include ? String(state.include).trim() : undefined,
+      exclude: state.exclude ? String(state.exclude).trim() : undefined
+    };
+    if (state.openEditorsOnly) {
+      opts.targetFiles = Array.isArray(this.openTabs) ? [...this.openTabs] : [];
+    }
+    return opts;
+  }
+
+  _computeSidebarReplacementPreview(matchText: string, state: any): string {
+    const repStr = String(state.replaceText || '');
+    const searchMod = root.CodeLabSearch;
+    if (searchMod && typeof searchMod.computeMatchReplacement === 'function') {
+      return searchMod.computeMatchReplacement(matchText, String(state.query || ''), repStr, {
+        regex: Boolean(state.regex),
+        caseSensitive: Boolean(state.caseSensitive),
+        wholeWord: Boolean(state.wholeWord),
+        preserveCase: Boolean(state.preserveCase)
+      });
+    }
+    return repStr;
+  }
+
+  _getFilteredSidebarSearchResults(state: any) {
+    const searchOpts = this._getSidebarSearchOptions(state);
+    const res = this.searchWorkspace(searchOpts);
+    if (res && res.error) {
+      return { groups: [], totalMatches: 0, filesCount: 0, dismissedCount: 0, error: res.error };
+    }
+    const rawGroups = res && Array.isArray(res.matches) ? res.matches : [];
+    const groups: any[] = [];
+    let totalMatches = 0;
+    let dismissedCount = 0;
+    for (const group of rawGroups) {
+      const fileName = String(group.file || '');
+      const innerMatches = Array.isArray(group.matches)
+        ? group.matches
+        : [
+            {
+              line: group.line || 1,
+              col: group.col || group.column || 1,
+              length: group.length || 0,
+              lineText: group.lineText || ''
+            }
+          ];
+      if (state.dismissedFiles && state.dismissedFiles.has(fileName)) {
+        dismissedCount += innerMatches.length;
+        continue;
+      }
+      const visibleMatches = innerMatches.filter((m) => {
+        const ln = Number(m.line || 1);
+        const col = Number(m.col || m.column || 1);
+        const key = `${fileName}\0${ln}\0${col}`;
+        if (state.dismissedMatches && state.dismissedMatches.has(key)) {
+          dismissedCount++;
+          return false;
+        }
+        return true;
+      });
+      if (visibleMatches.length > 0) {
+        groups.push({ file: fileName, matches: visibleMatches });
+        totalMatches += visibleMatches.length;
+      }
+    }
+    return {
+      groups,
+      totalMatches,
+      filesCount: groups.length,
+      dismissedCount,
+      error: undefined
+    };
+  }
+
+  _syncActiveSearchMatchHighlight() {
+    if (!this.container) return;
+    const resultsEl = this.container.querySelector('#cl-search-results');
+    if (!resultsEl) return;
+    const state = this._ensureSearchState();
+    const active = state.activeMatch;
+    const rows = resultsEl.querySelectorAll('.codelab-search-match');
+    for (const row of rows) {
+      const jump = row.querySelector('[data-cl-search-file]');
+      if (!jump) continue;
+      const isMatch = Boolean(
+        active &&
+        jump.dataset.clSearchFile === active.file &&
+        Number(jump.dataset.clSearchLine || 1) === active.line &&
+        Number(jump.dataset.clSearchCol || 1) === active.col
+      );
+      row.classList.toggle('is-active', isMatch);
+      if (isMatch) {
+        jump.setAttribute('aria-current', 'true');
+      } else {
+        jump.removeAttribute('aria-current');
+      }
+    }
+  }
+
+  _renderSearchSidebarResults() {
+    if (!this.container) return;
+    const resultsEl = this.container.querySelector('#cl-search-results');
+    if (!resultsEl) return;
+    const state = this._ensureSearchState();
     const queryText = String(state.query || '');
     if (!queryText) {
       this._setReplaceAllButtonEnabled(false);
@@ -28145,58 +28574,46 @@ class CodeLabWorkbench {
         '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
       return;
     }
-    let res;
+    let filtered;
     try {
-      res = this.searchWorkspace({
-        query: queryText,
-        isRegex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        include: state.include ? String(state.include).trim() : undefined,
-        exclude: state.exclude ? String(state.exclude).trim() : undefined
-      });
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (err) {
       this._setReplaceAllButtonEnabled(false);
       resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String((err && err.message) || err))}</div>`;
       return;
     }
-    if (res && res.error) {
+    if (filtered && filtered.error) {
       this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(res.error))}</div>`;
+      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(filtered.error))}</div>`;
       return;
     }
-    const groups = res && Array.isArray(res.matches) ? res.matches : [];
+    const { groups, totalMatches, filesCount, dismissedCount } = filtered;
     if (groups.length === 0) {
       this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML = '<div class="codelab-sidebar-empty">No results found.</div>';
+      const clearDismissedHtml =
+        dismissedCount > 0
+          ? `<div class="codelab-search-summary"><span>All matches dismissed (${dismissedCount})</span><button type="button" class="codelab-search-clear-dismissed" data-cl-action="search-clear-dismissed" aria-label="Clear dismissed results">Restore</button></div>`
+          : '';
+      resultsEl.innerHTML =
+        clearDismissedHtml +
+        `<div class="codelab-sidebar-empty">${state.openEditorsOnly ? 'No results found in open editors.' : 'No results found.'}</div>`;
       return;
     }
-    const totalMatches =
-      typeof res.totalMatches === 'number'
-        ? res.totalMatches
-        : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
-    const filesCount =
-      typeof res.filesMatched === 'number'
-        ? res.filesMatched
-        : typeof res.fileCount === 'number'
-          ? res.fileCount
-          : groups.length;
+
+    const hasReplacePreview = String(state.replaceText || '').length > 0;
+    const active = state.activeMatch;
     this._setReplaceAllButtonEnabled(totalMatches > 0);
-    const summaryHtml = `<div class="codelab-search-summary">${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</div>`;
+    const dismissedActionHtml =
+      dismissedCount > 0
+        ? `<button type="button" class="codelab-search-clear-dismissed" data-cl-action="search-clear-dismissed" title="Restore ${dismissedCount} dismissed match${dismissedCount === 1 ? '' : 'es'}" aria-label="Restore dismissed results">Restore (${dismissedCount})</button>`
+        : '';
+    const summaryHtml = `<div class="codelab-search-summary"><span>${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</span>${dismissedActionHtml}</div>`;
 
     const groupsHtml = groups
       .map((group) => {
         const fileName = String(group.file || '');
-        const innerMatches = Array.isArray(group.matches)
-          ? group.matches
-          : [
-              {
-                line: group.line || 1,
-                col: group.col || group.column || 1,
-                length: group.length || 0,
-                lineText: group.lineText || ''
-              }
-            ];
+        const innerMatches = group.matches;
+        const isCollapsed = state.collapsedFiles.has(fileName);
         const rowsHtml = innerMatches
           .map((m) => {
             const ln = Number(m.line || 1);
@@ -28210,29 +28627,42 @@ class CodeLabWorkbench {
               const before = lineStr.slice(0, col - 1).trimStart();
               const mid = lineStr.slice(col - 1, col - 1 + matchLen);
               const after = lineStr.slice(col - 1 + matchLen).trimEnd();
-              snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
+              if (hasReplacePreview) {
+                const previewRep = this._computeSidebarReplacementPreview(mid, state);
+                snippetHtml = `${escapeHtml(before)}<del class="codelab-search-replace-old">${escapeHtml(mid)}</del><ins class="codelab-search-replace-new">${escapeHtml(previewRep)}</ins>${escapeHtml(after)}`;
+              } else {
+                snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
+              }
             }
+            const isActive = Boolean(
+              active && active.file === fileName && active.line === ln && active.col === col
+            );
             return `
-            <div class="codelab-search-match" role="listitem">
-              <button type="button" class="codelab-search-match__jump" data-cl-search-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" title="${escapeHtml(fileName)}:${ln}:${col}">
+            <div class="codelab-search-match${isActive ? ' is-active' : ''}" role="listitem">
+              <button type="button" class="codelab-search-match__jump" data-cl-search-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" data-cl-search-len="${matchLen}"${isActive ? ' aria-current="true"' : ''} title="${escapeHtml(fileName)}:${ln}:${col}">
                 <span class="codelab-search-match__loc">${ln}:${col}</span>
                 <span class="codelab-search-match__text">${snippetHtml}</span>
               </button>
               <button type="button" class="codelab-explorer__btn codelab-search-match__replace" data-cl-action="replace-match" data-cl-search-target-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" data-cl-search-len="${matchLen}" title="Replace Match" aria-label="Replace match in ${escapeHtml(fileName)} at line ${ln}">⇄</button>
+              <button type="button" class="codelab-explorer__btn codelab-search-match__dismiss" data-cl-action="search-dismiss-match" data-cl-search-target-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" title="Dismiss Match" aria-label="Dismiss match in ${escapeHtml(fileName)} at line ${ln}">×</button>
             </div>
           `;
           })
           .join('');
         return `
-          <div class="codelab-search-group" data-search-group-file="${escapeHtml(fileName)}">
+          <div class="codelab-search-group${isCollapsed ? ' is-collapsed' : ''}" data-search-group-file="${escapeHtml(fileName)}">
             <div class="codelab-search-group__header">
-              <span class="codelab-search-group__file">${escapeHtml(fileName)}</span>
+              <button type="button" class="codelab-search-group__toggle" data-cl-action="search-toggle-group" data-cl-search-group-file="${escapeHtml(fileName)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Expand' : 'Collapse'} results for ${escapeHtml(fileName)}">
+                <span class="codelab-search-group__chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+                <span class="codelab-search-group__file">${escapeHtml(fileName)}</span>
+              </button>
               <span class="codelab-search-group__actions">
                 <button type="button" class="codelab-explorer__btn codelab-search-group__replace" data-cl-action="replace-file" data-cl-search-target-file="${escapeHtml(fileName)}" title="Replace All in File" aria-label="Replace all matches in ${escapeHtml(fileName)}">⇄</button>
+                <button type="button" class="codelab-explorer__btn codelab-search-group__dismiss" data-cl-action="search-dismiss-file" data-cl-search-target-file="${escapeHtml(fileName)}" title="Dismiss File" aria-label="Dismiss ${escapeHtml(fileName)}">×</button>
                 <span class="codelab-badge">${innerMatches.length}</span>
               </span>
             </div>
-            <div class="codelab-search-group__items" role="list">${rowsHtml}</div>
+            <div class="codelab-search-group__items" role="list"${isCollapsed ? ' hidden' : ''}>${rowsHtml}</div>
           </div>
         `;
       })
@@ -28241,49 +28671,46 @@ class CodeLabWorkbench {
     resultsEl.innerHTML = summaryHtml + groupsHtml;
   }
 
+  _collectExcludedMatchesForState(state: any, fileFilter?: string) {
+    const excluded: Array<{ file: string; line: number; col: number }> = [];
+    if (!state || !(state.dismissedMatches instanceof Set) || state.dismissedMatches.size === 0) {
+      return excluded;
+    }
+    for (const key of state.dismissedMatches) {
+      const parts = String(key).split('\0');
+      if (parts.length !== 3) continue;
+      const [file, lineStr, colStr] = parts;
+      if (fileFilter && file !== fileFilter) continue;
+      excluded.push({ file, line: Number(lineStr), col: Number(colStr) });
+    }
+    return excluded;
+  }
+
   _executeSidebarReplaceAll(triggerEl?: any) {
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return null;
-    const searchOpts = {
-      query: q,
-      isRegex: Boolean(state.regex),
-      caseSensitive: Boolean(state.caseSensitive),
-      wholeWord: Boolean(state.wholeWord),
-      include: state.include ? String(state.include).trim() : undefined,
-      exclude: state.exclude ? String(state.exclude).trim() : undefined
-    };
-    let preview;
+    let filtered;
     try {
-      preview = this.searchWorkspace(searchOpts);
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (err) {
       void err;
       return null;
     }
-    if (!preview || preview.error) return null;
-    const groups = Array.isArray(preview.matches) ? preview.matches : [];
-    const totalMatches =
-      typeof preview.totalMatches === 'number'
-        ? preview.totalMatches
-        : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
-    const filesCount =
-      typeof preview.filesMatched === 'number'
-        ? preview.filesMatched
-        : typeof preview.fileCount === 'number'
-          ? preview.fileCount
-          : groups.length;
+    if (!filtered || filtered.error) return null;
+    const { groups, totalMatches, filesCount } = filtered;
     if (totalMatches <= 0 || filesCount <= 0) {
       this._setReplaceAllButtonEnabled(false);
       return null;
     }
+
+    const targetFiles = groups.map((g) => g.file);
+    const excludeMatches = this._collectExcludedMatchesForState(state);
+    const searchOpts = {
+      ...this._getSidebarSearchOptions(state),
+      targetFiles,
+      excludeMatches: excludeMatches.length > 0 ? excludeMatches : undefined
+    };
 
     const fallbackTrigger = this.container
       ? this.container.querySelector('[data-cl-action="search-replace-all"]')
@@ -28294,7 +28721,7 @@ class CodeLabWorkbench {
 
     return this._openConfirmDialog({
       title: 'Replace All Matches',
-      description: `Replace ${totalMatches} ${matchWord} across ${filesCount} ${fileWord}? This action cannot be undone.`,
+      description: `Replace ${totalMatches} ${matchWord} across ${filesCount} ${fileWord}? You can undo this replacement from the notification or Command Palette.`,
       confirmLabel: 'Replace All',
       idPrefix: 'cl-replace-all',
       triggerEl: triggerEl || fallbackTrigger,
@@ -28312,9 +28739,16 @@ class CodeLabWorkbench {
             : res && Array.isArray(res.filesAffected)
               ? res.filesAffected.length
               : filesCount;
+        const txId = res && res.transactionId ? res.transactionId : undefined;
         this._showToast(
           `Replaced ${replacedMatches} ${replacedMatches === 1 ? 'match' : 'matches'} across ${replacedFiles} ${replacedFiles === 1 ? 'file' : 'files'}.`,
-          'info'
+          'info',
+          txId
+            ? {
+                actionLabel: 'Undo Replace',
+                onAction: () => this.undoLastReplace({ transactionId: txId })
+              }
+            : null
         );
       }
     });
@@ -28322,26 +28756,34 @@ class CodeLabWorkbench {
 
   _executeSidebarReplaceFile(targetFile) {
     if (!targetFile) return null;
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return null;
+    const cleanTarget = String(targetFile);
+    if (state.dismissedFiles.has(cleanTarget)) return null;
+    const excludeMatches = this._collectExcludedMatchesForState(state, cleanTarget);
     const res = this.replaceInWorkspace({
       query: q,
       replacement: String(state.replaceText || ''),
       isRegex: Boolean(state.regex),
       caseSensitive: Boolean(state.caseSensitive),
       wholeWord: Boolean(state.wholeWord),
-      targetFiles: [String(targetFile)]
+      preserveCase: Boolean(state.preserveCase),
+      targetFiles: [cleanTarget],
+      excludeMatches: excludeMatches.length > 0 ? excludeMatches : undefined
     });
     this._renderSearchSidebarResults();
+    if (res && res.replacedCount > 0 && res.transactionId) {
+      const txId = res.transactionId;
+      this._showToast(
+        `Replaced ${res.replacedCount} ${res.replacedCount === 1 ? 'match' : 'matches'} in ${cleanTarget}.`,
+        'info',
+        {
+          actionLabel: 'Undo Replace',
+          onAction: () => this.undoLastReplace({ transactionId: txId })
+        }
+      );
+    }
     return res;
   }
 
@@ -28353,15 +28795,7 @@ class CodeLabWorkbench {
     ) {
       return false;
     }
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return false;
     const raw = String(this.files[targetFile] ?? '');
@@ -28373,71 +28807,101 @@ class CodeLabWorkbench {
     const sliceLen = Math.max(0, Number(matchLen || 0));
     if (startColIdx > lineStr.length) return false;
     const matchedSlice = lineStr.slice(startColIdx, startColIdx + sliceLen);
-    const repStr = String(state.replaceText || '');
-    let computedRep = repStr;
-    if (state.regex) {
-      try {
-        const searchMod = root.CodeLabSearch;
-        const escFn =
-          searchMod && typeof searchMod.escapeRegex === 'function'
-            ? searchMod.escapeRegex
-            : (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        void escFn;
-        const pat = state.wholeWord ? `\\b${q}\\b` : q;
-        const rx = new RegExp(pat, state.caseSensitive ? '' : 'i');
-        computedRep = matchedSlice.replace(rx, repStr);
-      } catch (_err) {
-        void _err;
-        return false;
-      }
-    }
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
     lines[lineIdx] =
       lineStr.slice(0, startColIdx) + computedRep + lineStr.slice(startColIdx + sliceLen);
     const nextContent = lines.join('\n');
-    this._applyInPlaceWorkspaceUpdates({ ...this.files, [targetFile]: nextContent }, [targetFile]);
+    const prevFiles = { ...this.files };
+    const nextFiles = { ...this.files, [targetFile]: nextContent };
+    this._applyInPlaceWorkspaceUpdates(nextFiles, [targetFile]);
+    this._recordReplaceTransaction({
+      query: q,
+      replacement: String(state.replaceText || ''),
+      replacedCount: 1,
+      filesAffected: [targetFile],
+      beforeFiles: prevFiles,
+      afterFiles: nextFiles
+    });
     this._renderSearchSidebarResults();
     return true;
   }
 
   _executeSidebarReplaceOne() {
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return false;
-    let res;
+    let filtered;
     try {
-      res = this.searchWorkspace({
-        query: q,
-        isRegex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        include: state.include ? String(state.include).trim() : undefined,
-        exclude: state.exclude ? String(state.exclude).trim() : undefined
-      });
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (_err) {
       void _err;
       return false;
     }
-    if (!res || res.error || !Array.isArray(res.matches) || res.matches.length === 0) {
+    if (!filtered || filtered.error || filtered.groups.length === 0) {
       return false;
     }
-    const firstGroup = res.matches[0];
-    const firstMatch =
-      firstGroup && Array.isArray(firstGroup.matches) ? firstGroup.matches[0] : null;
-    if (!firstGroup || !firstMatch) return false;
-    return this._executeSidebarReplaceMatch(
-      firstGroup.file,
-      firstMatch.line || 1,
-      firstMatch.col || firstMatch.column || 1,
-      firstMatch.length || 0
+    const flat: Array<{
+      file: string;
+      line: number;
+      col: number;
+      length: number;
+      lineText: string;
+    }> = [];
+    for (const group of filtered.groups) {
+      for (const m of group.matches) {
+        flat.push({
+          file: group.file,
+          line: Number(m.line || 1),
+          col: Number(m.col || m.column || 1),
+          length: Number(m.length || 0),
+          lineText: String(m.lineText || '')
+        });
+      }
+    }
+    if (flat.length === 0) return false;
+
+    const active = state.activeMatch;
+    let targetIdx = 0;
+    if (active) {
+      const foundIdx = flat.findIndex(
+        (item) => item.file === active.file && item.line === active.line && item.col === active.col
+      );
+      if (foundIdx !== -1) {
+        targetIdx = foundIdx;
+      }
+    }
+    const target = flat[targetIdx];
+    const matchedSlice = target.lineText.slice(target.col - 1, target.col - 1 + target.length);
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
+    const deltaCol = computedRep.length - target.length;
+
+    let nextActive: { file: string; line: number; col: number } | null = null;
+    if (flat.length > 1) {
+      const nextCandidate = flat[targetIdx + 1] || flat[0];
+      const adjustedCol =
+        nextCandidate.file === target.file &&
+        nextCandidate.line === target.line &&
+        nextCandidate.col > target.col
+          ? Math.max(1, nextCandidate.col + deltaCol)
+          : nextCandidate.col;
+      nextActive = {
+        file: nextCandidate.file,
+        line: nextCandidate.line,
+        col: adjustedCol
+      };
+    }
+
+    const ok = this._executeSidebarReplaceMatch(
+      target.file,
+      target.line,
+      target.col,
+      target.length
     );
+    if (ok) {
+      state.activeMatch = nextActive;
+      this._syncActiveSearchMatchHighlight();
+    }
+    return ok;
   }
 
   openSearchView(opts: any = {}) {
@@ -30445,6 +30909,16 @@ class CodeLabWorkbench {
     if (!filesMap || typeof filesMap !== 'object') return;
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     if (this._fallbackHistory) this._fallbackHistory.clear();
+    this._replaceUndoStack = [];
+    if (this._searchState) {
+      if (this._searchState.dismissedFiles instanceof Set) {
+        this._searchState.dismissedFiles.clear();
+      }
+      if (this._searchState.dismissedMatches instanceof Set) {
+        this._searchState.dismissedMatches.clear();
+      }
+      this._searchState.activeMatch = null;
+    }
     for (const model of this.models.values()) {
       try {
         model.dispose();

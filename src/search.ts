@@ -26,6 +26,8 @@ export interface SearchOptions {
   maxMatches?: number;
   maxMatchesPerFile?: number;
   targetFiles?: string[];
+  preserveCase?: boolean;
+  excludeMatches?: Array<{ file: string; line: number; col: number }>;
 }
 
 export interface SearchMatchItem {
@@ -69,6 +71,127 @@ export interface ReplaceResult {
  */
 export function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isUpperLetter(ch: string): boolean {
+  return ch >= 'A' && ch <= 'Z';
+}
+
+function isLowerLetter(ch: string): boolean {
+  return ch >= 'a' && ch <= 'z';
+}
+
+function isAsciiLetter(ch: string): boolean {
+  return isUpperLetter(ch) || isLowerLetter(ch);
+}
+
+function setFirstLetterCase(text: string, upper: boolean): string {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (isAsciiLetter(ch)) {
+      return text.slice(0, i) + (upper ? ch.toUpperCase() : ch.toLowerCase()) + text.slice(i + 1);
+    }
+  }
+  return text;
+}
+
+/**
+ * Adapts the letter casing of `replacement` to match the casing pattern of `matchText`.
+ * Pure and side-effect free: supports ALL UPPERCASE, all lowercase, Title Case,
+ * PascalCase, and camelCase patterns.
+ */
+export function applyPreserveCase(matchText: string, replacement: string): string {
+  if (!matchText || !replacement) return replacement;
+
+  let firstLetter = '';
+  let letterCount = 0;
+  let upperCount = 0;
+  let lowerCount = 0;
+  for (let i = 0; i < matchText.length; i++) {
+    const ch = matchText[i];
+    if (isAsciiLetter(ch)) {
+      if (!firstLetter) firstLetter = ch;
+      letterCount++;
+      if (isUpperLetter(ch)) upperCount++;
+      else lowerCount++;
+    }
+  }
+
+  if (letterCount === 0) return replacement;
+
+  if (lowerCount === 0 && (letterCount > 1 || replacement.length === 1)) {
+    return replacement.toUpperCase();
+  }
+
+  if (upperCount === 0) {
+    return replacement.toLowerCase();
+  }
+
+  let repHasUpper = false;
+  let repHasLower = false;
+  for (let i = 0; i < replacement.length; i++) {
+    const ch = replacement[i];
+    if (isUpperLetter(ch)) repHasUpper = true;
+    else if (isLowerLetter(ch)) repHasLower = true;
+  }
+  const repIsMixed = repHasUpper && repHasLower;
+  const firstIsUpper = isUpperLetter(firstLetter);
+
+  if (firstIsUpper && upperCount === 1) {
+    if (repIsMixed) {
+      return setFirstLetterCase(replacement, true);
+    }
+    return setFirstLetterCase(replacement.toLowerCase(), true);
+  }
+
+  if (!firstIsUpper) {
+    if (repIsMixed) {
+      return setFirstLetterCase(replacement, false);
+    }
+    return replacement.toLowerCase();
+  }
+
+  if (repIsMixed) {
+    return setFirstLetterCase(replacement, true);
+  }
+  if (/[_\-\s]/.test(replacement)) {
+    return replacement
+      .toLowerCase()
+      .replace(/(^|[_\-\s]+)([a-z])/g, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
+  }
+  return setFirstLetterCase(replacement.toLowerCase(), true);
+}
+
+/**
+ * Computes the exact replacement text for a single matched slice, supporting regex
+ * capture groups and Preserve Case. Pure and side-effect free so sidebar previews
+ * and `replaceInFiles` always produce identical text.
+ */
+export function computeMatchReplacement(
+  matchText: string,
+  query: string,
+  replacement: string,
+  options?: SearchOptions
+): string {
+  const opts = options || {};
+  const isRegex = Boolean(opts.regex || opts.isRegex);
+  const isCaseSensitive = Boolean(opts.caseSensitive);
+  const isWholeWord = Boolean(opts.wholeWord);
+  const preserveCase = Boolean(opts.preserveCase);
+
+  let rawReplacement = replacement;
+  if (isRegex && query) {
+    try {
+      const patternStr = isWholeWord ? `\\b${query}\\b` : query;
+      const singleRx = new RegExp(patternStr, isCaseSensitive ? '' : 'i');
+      rawReplacement = matchText.replace(singleRx, replacement);
+    } catch (err) {
+      void err;
+      rawReplacement = replacement;
+    }
+  }
+
+  return preserveCase ? applyPreserveCase(matchText, rawReplacement) : rawReplacement;
 }
 
 /**
@@ -326,6 +449,11 @@ export function replaceInFiles(
   const isCaseSensitive = Boolean(opts.caseSensitive);
   const isWholeWord = Boolean(opts.wholeWord);
   const isRegex = Boolean(opts.regex || opts.isRegex);
+  const preserveCase = Boolean(opts.preserveCase);
+  const excludeMatchSet =
+    Array.isArray(opts.excludeMatches) && opts.excludeMatches.length > 0
+      ? new Set(opts.excludeMatches.map((em) => `${em.file}\0${em.line}\0${em.col}`))
+      : null;
 
   const includeFilter = opts.include || opts.includeGlob || opts.includePattern;
   const excludeFilter = opts.exclude || opts.excludeGlob || opts.excludePattern;
@@ -366,25 +494,43 @@ export function replaceInFiles(
     for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
       const lineText = lines[lineIdx];
       regex.lastIndex = 0;
-      let lineMatches = 0;
       let m: RegExpExecArray | null;
+      let lastPos = 0;
+      let rebuilt = '';
+      let lineReplaced = 0;
+
       while ((m = regex.exec(lineText)) !== null) {
-        lineMatches++;
-        if (m[0].length === 0) {
+        const matchStart = m.index;
+        const matchText = m[0];
+        const matchEnd = matchStart + matchText.length;
+        const col = matchStart + 1;
+        const isExcluded =
+          excludeMatchSet !== null && excludeMatchSet.has(`${filePath}\0${lineIdx + 1}\0${col}`);
+
+        if (!isExcluded) {
+          const rep = computeMatchReplacement(matchText, query, replacement, {
+            regex: isRegex,
+            caseSensitive: isCaseSensitive,
+            wholeWord: isWholeWord,
+            preserveCase
+          });
+          rebuilt += lineText.slice(lastPos, matchStart) + rep;
+          lastPos = matchEnd;
+          lineReplaced++;
+        }
+
+        if (matchText.length === 0) {
           regex.lastIndex++;
           if (regex.lastIndex > lineText.length) {
             break;
           }
         }
       }
-      if (lineMatches > 0) {
-        countInFile += lineMatches;
-        regex.lastIndex = 0;
-        if (isRegex) {
-          newLines.push(lineText.replace(regex, replacement));
-        } else {
-          newLines.push(lineText.replace(regex, () => replacement));
-        }
+
+      if (lineReplaced > 0) {
+        rebuilt += lineText.slice(lastPos);
+        newLines.push(rebuilt);
+        countInFile += lineReplaced;
       } else {
         newLines.push(lineText);
       }

@@ -489,6 +489,401 @@ async function run() {
     assert.equal(Modular.matchesGlob('src/price100.ts', 'src/price$100*.ts'), false);
   });
 
+  // ── Tier 6: Transactional Multi-File Undo, Inline Previews & Sidebar UX ──
+  console.log('── Tier 6: Transactional Multi-File Undo, Inline Previews & Sidebar UX ──');
+
+  const { doc, DOMEvent } = require('./helpers/mock-dom.js');
+  const applyPreserveCase = engine.applyPreserveCase;
+  const computeMatchReplacement = engine.computeMatchReplacement;
+
+  function mountSearchWorkbench(files, extraOpts = {}) {
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const wb = CodeLab.create(host, {
+      labId: `search-tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      persistState: false,
+      files,
+      ...extraOpts
+    });
+    wb.setSidebarView('search');
+    return {
+      host,
+      wb,
+      cleanup() {
+        try {
+          wb.destroy();
+        } catch (_err) {
+          void _err;
+        }
+        if (host.parentNode) host.parentNode.removeChild(host);
+      }
+    };
+  }
+
+  await test('T6.1: applyPreserveCase and computeMatchReplacement handle UPPER, lower, Title, camelCase, PascalCase, and regex groups', async () => {
+    assert.equal(applyPreserveCase('FOO', 'bar'), 'BAR');
+    assert.equal(applyPreserveCase('USER_NAME', 'account_name'), 'ACCOUNT_NAME');
+    assert.equal(applyPreserveCase('foo', 'Bar'), 'bar');
+    assert.equal(applyPreserveCase('Foo', 'bar'), 'Bar');
+    assert.equal(applyPreserveCase('Foo', 'BAR'), 'Bar');
+    assert.equal(applyPreserveCase('userName', 'accountName'), 'accountName');
+    assert.equal(applyPreserveCase('userName', 'AccountName'), 'accountName');
+    assert.equal(applyPreserveCase('UserName', 'accountName'), 'AccountName');
+    assert.equal(applyPreserveCase('UserName', 'AccountName'), 'AccountName');
+    assert.equal(applyPreserveCase('UserName', 'account'), 'Account');
+
+    // Regex capture group + preserveCase consistency between preview and replaceInFiles
+    const preview1 = computeMatchReplacement('UserName', '(user)(name)', '$1Id', {
+      regex: true,
+      caseSensitive: false,
+      preserveCase: true
+    });
+    assert.equal(preview1, 'UserId');
+
+    const files = {
+      'a.js': 'const userName = 1;\nclass UserName {}\nconst USERNAME = 2;\n'
+    };
+    const replaced = replaceInFiles(
+      files,
+      { query: 'userName', caseSensitive: false, preserveCase: true },
+      'accountName'
+    );
+    assert.equal(
+      replaced.updatedFiles['a.js'],
+      'const accountName = 1;\nclass AccountName {}\nconst ACCOUNTNAME = 2;\n'
+    );
+  });
+
+  await test('T6.2: Typing in #cl-search-replace-input renders live inline diff previews respecting regex and Preserve Case without writing files', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const userName = 1;\nclass UserName {}\n'
+    });
+    try {
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      const preserveBtn = host.querySelector('[data-cl-search-opt="preserveCase"]');
+      assert.ok(searchInput && replaceInput && preserveBtn);
+
+      searchInput.value = 'userName';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(host.querySelectorAll('.codelab-search-replace-old').length, 0);
+      assert.equal(host.querySelectorAll('.codelab-search-highlight').length, 2);
+
+      // Typing replacement text immediately shows inline diff previews
+      replaceInput.value = 'accountName';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      const olds = host.querySelectorAll('.codelab-search-replace-old');
+      const news = host.querySelectorAll('.codelab-search-replace-new');
+      assert.equal(olds.length, 2);
+      assert.equal(news.length, 2);
+      assert.equal(olds[0].textContent, 'userName');
+      assert.equal(news[0].textContent, 'accountName');
+      assert.equal(olds[1].textContent, 'UserName');
+      assert.equal(news[1].textContent, 'accountName');
+
+      // Enabling Preserve Case adapts inline preview for UserName -> AccountName
+      preserveBtn.click();
+      const newsAfterPreserve = host.querySelectorAll('.codelab-search-replace-new');
+      assert.equal(newsAfterPreserve[0].textContent, 'accountName');
+      assert.equal(newsAfterPreserve[1].textContent, 'AccountName');
+
+      // Files must remain unmodified during preview
+      assert.equal(wb.getFile('a.js'), 'const userName = 1;\nclass UserName {}\n');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.3: Collapsible file groups and dismissing files/matches exclude them from Replace All and Replace File', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const token = 1;\nconst token = 2;\n',
+      'b.js': 'const token = 3;\n'
+    });
+    try {
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      searchInput.value = 'token';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      replaceInput.value = 'secret';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+      // Collapse a.js group
+      const toggleBtn = host.querySelector(
+        '[data-cl-action="search-toggle-group"][data-cl-search-group-file="a.js"]'
+      );
+      assert.ok(toggleBtn);
+      assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+      toggleBtn.click();
+      const collapsedGroup = host.querySelector(
+        '.codelab-search-group[data-search-group-file="a.js"]'
+      );
+      assert.ok(collapsedGroup.classList.contains('is-collapsed'));
+      assert.equal(
+        host
+          .querySelector('[data-cl-action="search-toggle-group"][data-cl-search-group-file="a.js"]')
+          .getAttribute('aria-expanded'),
+        'false'
+      );
+      // Expand again
+      host
+        .querySelector('[data-cl-action="search-toggle-group"][data-cl-search-group-file="a.js"]')
+        .click();
+
+      // Dismiss file b.js and dismiss line 1 match in a.js
+      host
+        .querySelector('[data-cl-action="search-dismiss-file"][data-cl-search-target-file="b.js"]')
+        .click();
+      host
+        .querySelector(
+          '[data-cl-action="search-dismiss-match"][data-cl-search-target-file="a.js"][data-cl-search-line="1"]'
+        )
+        .click();
+
+      assert.equal(host.querySelectorAll('.codelab-search-group').length, 1);
+      assert.equal(host.querySelectorAll('.codelab-search-match').length, 1);
+      assert.ok(host.querySelector('[data-cl-action="search-clear-dismissed"]'));
+
+      // Replace All should only replace the remaining match (a.js line 2)
+      host.querySelector('[data-cl-action="search-replace-all"]').click();
+      const dlg = host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+      assert.ok(dlg);
+      assert.match(dlg.textContent, /1 match across 1 file/);
+      assert.doesNotMatch(dlg.textContent, /cannot be undone/i);
+      host.querySelector('#cl-modal-slot #cl-replace-all-confirm-btn').click();
+
+      assert.equal(wb.getFile('a.js'), 'const token = 1;\nconst secret = 2;\n');
+      assert.equal(wb.getFile('b.js'), 'const token = 3;\n');
+
+      // Restore dismissed items
+      host.querySelector('[data-cl-action="search-clear-dismissed"]').click();
+      assert.equal(host.querySelectorAll('.codelab-search-group').length, 2);
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.4: Search Only in Open Editors restricts results and replacements to openTabs', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'open.js': 'const target = 1;\n',
+      'closed.js': 'const target = 2;\n'
+    });
+    try {
+      wb.openTabs = ['open.js'];
+      wb.activeFile = 'open.js';
+
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      const openEditorsBtn = host.querySelector('[data-cl-search-opt="openEditorsOnly"]');
+      assert.ok(openEditorsBtn);
+
+      searchInput.value = 'target';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(host.querySelectorAll('.codelab-search-group').length, 2);
+
+      openEditorsBtn.click();
+      assert.equal(host.querySelectorAll('.codelab-search-group').length, 1);
+      assert.ok(host.querySelector('.codelab-search-group[data-search-group-file="open.js"]'));
+
+      replaceInput.value = 'updated';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      host.querySelector('[data-cl-action="search-replace-all"]').click();
+      host.querySelector('#cl-modal-slot #cl-replace-all-confirm-btn').click();
+
+      assert.equal(wb.getFile('open.js'), 'const updated = 1;\n');
+      assert.equal(wb.getFile('closed.js'), 'const target = 2;\n');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.5: Clicking a match focuses it so Replace modifies the selected match and advances focus', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const foo = 1;\nconst foo = 2;\n',
+      'b.js': 'const foo = 3;\n'
+    });
+    try {
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      searchInput.value = 'foo';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      replaceInput.value = 'bar';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+
+      // Click the 2nd match (a.js line 2)
+      const secondJump = host.querySelector(
+        '[data-cl-search-file="a.js"][data-cl-search-line="2"]'
+      );
+      assert.ok(secondJump);
+      secondJump.click();
+      assert.equal(secondJump.getAttribute('aria-current'), 'true');
+
+      // Click Replace (search-replace-one) -> should replace a.js line 2, NOT line 1
+      host.querySelector('[data-cl-action="search-replace-one"]').click();
+      assert.equal(wb.getFile('a.js'), 'const foo = 1;\nconst bar = 2;\n');
+      assert.equal(wb.getFile('b.js'), 'const foo = 3;\n');
+
+      // Focus should advance to the next match (b.js line 1)
+      assert.deepEqual(wb._searchState.activeMatch, { file: 'b.js', line: 1, col: 7 });
+
+      // Clicking Replace again modifies b.js line 1
+      host.querySelector('[data-cl-action="search-replace-one"]').click();
+      assert.equal(wb.getFile('b.js'), 'const bar = 3;\n');
+      assert.equal(wb.getFile('a.js'), 'const foo = 1;\nconst bar = 2;\n');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.6: Open Monaco models use pushEditOperations + pushUndoStop (never setValue) and sync VFS/fallback editor', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'open.js': 'const alpha = 1;\n',
+      'closed.js': 'const alpha = 2;\n'
+    });
+    try {
+      let setValueCalls = 0;
+      let pushUndoStopCalls = 0;
+      const editOps = [];
+      let modelVal = 'const alpha = 1;\n';
+      const mockModel = {
+        getValue() {
+          return modelVal;
+        },
+        setValue(v) {
+          setValueCalls++;
+          modelVal = v;
+        },
+        getFullModelRange() {
+          return { startLineNumber: 1, startColumn: 1, endLineNumber: 2, endColumn: 1 };
+        },
+        pushUndoStop() {
+          pushUndoStopCalls++;
+        },
+        pushEditOperations(_sel, edits) {
+          editOps.push(...edits);
+          if (edits[0]) modelVal = edits[0].text;
+          return null;
+        }
+      };
+      wb.models.set('open.js', mockModel);
+
+      const res = wb.replaceInWorkspace({ query: 'alpha', replacement: 'beta' });
+      assert.equal(res.replacedCount, 2);
+      assert.equal(
+        setValueCalls,
+        0,
+        'm.setValue must NOT be called when pushEditOperations exists'
+      );
+      assert.ok(pushUndoStopCalls >= 2, 'pushUndoStop must bracket pushEditOperations');
+      assert.equal(editOps.length, 1);
+      assert.equal(modelVal, 'const beta = 1;\n');
+      assert.equal(wb.getFile('closed.js'), 'const beta = 2;\n');
+
+      // Undo via transaction also uses pushEditOperations (still 0 setValue calls)
+      const undoRes = wb.undoLastReplace();
+      assert.equal(undoRes.undone, true);
+      assert.equal(setValueCalls, 0);
+      assert.equal(editOps.length, 2);
+      assert.equal(modelVal, 'const alpha = 1;\n');
+      assert.equal(wb.getFile('open.js'), 'const alpha = 1;\n');
+      assert.equal(wb.getFile('closed.js'), 'const alpha = 2;\n');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.7: Transactional undo via toast button & Command Palette, stack cap at 20, and clear on setFiles', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const x = 1;\n',
+      'b.js': 'const x = 2;\n'
+    });
+    try {
+      wb._searchState.query = 'const x';
+      wb._searchState.replaceText = 'let y';
+      wb._renderSearchSidebarResults();
+
+      host.querySelector('[data-cl-action="search-replace-all"]').click();
+      host.querySelector('#cl-modal-slot #cl-replace-all-confirm-btn').click();
+      assert.equal(wb.getFile('a.js'), 'let y = 1;\n');
+      assert.equal(wb.getFile('b.js'), 'let y = 2;\n');
+
+      // Click Undo Replace inside the completion toast
+      const undoBtn = host.querySelector('#cl-toast-container [data-cl-toast-action="true"]');
+      assert.ok(undoBtn, 'Completion toast must render an Undo Replace action button');
+      assert.match(undoBtn.textContent, /Undo Replace/);
+      undoBtn.click();
+      assert.equal(wb.getFile('a.js'), 'const x = 1;\n');
+      assert.equal(wb.getFile('b.js'), 'const x = 2;\n');
+
+      // Command palette command also undoes replacement
+      wb.replaceInWorkspace({ query: 'const x', replacement: 'var z' });
+      assert.equal(wb.getFile('a.js'), 'var z = 1;\n');
+      if (wb.commands && typeof wb.commands.executeCommand === 'function') {
+        await wb.commands.executeCommand('search.action.undoReplace');
+      } else {
+        wb.undoLastReplace();
+      }
+      assert.equal(wb.getFile('a.js'), 'const x = 1;\n');
+      assert.equal(wb.getFile('b.js'), 'const x = 2;\n');
+
+      // Stack cap at 20
+      for (let i = 0; i < 25; i++) {
+        wb.replaceInWorkspace({
+          query: i === 0 ? 'const x' : `v${i - 1}`,
+          replacement: `v${i}`
+        });
+      }
+      assert.equal(wb._replaceUndoStack.length, 20, 'Undo stack must be capped at 20 transactions');
+
+      // Loading a new workspace clears the undo stack
+      wb.setFiles({ 'fresh.js': 'console.log("fresh");\n' });
+      assert.equal(wb._replaceUndoStack.length, 0, 'setFiles must clear stale undo transactions');
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T6.8: Manual edit conflict prompts user to revert unchanged only or force restore all', async () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const item = 1;\n',
+      'b.js': 'const item = 2;\n'
+    });
+    try {
+      // 1. Conflict -> Revert Unchanged Only preserves manual edit in a.js and restores b.js
+      wb.replaceInWorkspace({ query: 'item', replacement: 'entry' });
+      wb.files['a.js'] = 'const entry = 1; // manual edit\n';
+
+      const res1 = wb.undoLastReplace();
+      assert.equal(res1.conflict, true);
+      assert.deepEqual(res1.conflictedFiles, ['a.js']);
+      assert.deepEqual(res1.unchangedFiles, ['b.js']);
+
+      const dlg1 = host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+      assert.ok(dlg1, 'Conflict modal must open when a file was manually edited');
+      assert.match(dlg1.textContent, /a\.js/);
+      const revertUnchangedBtn = dlg1.querySelector('#cl-undo-replace-unchanged-btn');
+      assert.ok(revertUnchangedBtn);
+      revertUnchangedBtn.click();
+
+      assert.equal(wb.getFile('a.js'), 'const entry = 1; // manual edit\n');
+      assert.equal(wb.getFile('b.js'), 'const item = 2;\n');
+
+      // 2. Conflict -> Force Restore All overwrites manual edit when user explicitly chooses it
+      wb.replaceInWorkspace({ query: 'const', replacement: 'let' });
+      wb.files['a.js'] = 'let entry = 1; // another manual edit\n';
+
+      const res2 = wb.undoLastReplace();
+      assert.equal(res2.conflict, true);
+      const forceBtn = host.querySelector('#cl-modal-slot #cl-undo-replace-force-btn');
+      assert.ok(forceBtn);
+      forceBtn.click();
+
+      assert.equal(wb.getFile('a.js'), 'const entry = 1; // manual edit\n');
+      assert.equal(wb.getFile('b.js'), 'const item = 2;\n');
+    } finally {
+      cleanup();
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Search & Replace Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
