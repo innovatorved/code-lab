@@ -62,6 +62,31 @@ export interface PyodideFsLike {
   isDir?: (mode: number) => boolean;
 }
 
+export interface PythonPackageInfo {
+  name: string;
+  version: string;
+  source?: string;
+  summary?: string;
+  homePage?: string;
+  author?: string;
+  license?: string;
+  location?: string;
+  requires?: string[];
+}
+
+export interface PythonInstallPackagesOptions {
+  upgrade?: boolean;
+  noDeps?: boolean;
+}
+
+export interface PyodideMicropipMockLike {
+  install: (specs: string[], options?: PythonInstallPackagesOptions) => Promise<void>;
+  list: () => PythonPackageInfo[];
+  freeze: () => string;
+  show: (name: string) => PythonPackageInfo | null;
+  uninstall: (packages: string[]) => Promise<string[]>;
+}
+
 export interface PyodideInstanceLike {
   FS: PyodideFsLike;
   runPythonAsync: (code: string) => Promise<unknown>;
@@ -70,6 +95,7 @@ export interface PyodideInstanceLike {
   setStderr?: (options: { batched: (msg: string) => void }) => void;
   setStdin?: (options: { stdin: () => number | null }) => void;
   globals?: { get?: (name: string) => unknown };
+  _mockMicropip?: PyodideMicropipMockLike;
 }
 
 export interface PythonExecuteRequest {
@@ -1236,6 +1262,7 @@ export class PythonToolchainManager {
   public readonly options: ExtendedPythonExtensionOptions;
   public pyodide: PyodideInstanceLike | null = null;
   private _loadingPromise: Promise<PyodideInstanceLike> | null = null;
+  private _micropipLoadedFor: PyodideInstanceLike | null = null;
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = parsePythonOptions(options);
@@ -1466,6 +1493,126 @@ export class PythonToolchainManager {
               dirs.add(cur);
             }
           };
+
+          const normalizePkgName = (raw: string): string =>
+            raw
+              .trim()
+              .toLowerCase()
+              .replace(/[-_.]+/g, '-');
+
+          const parseRequirementSpec = (spec: string): { name: string; version?: string } => {
+            const cleaned = spec.trim().split(';')[0].trim();
+            const match =
+              /^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?(?:\s*(==|>=|<=|~=|!=|>|<)\s*([^\s,;]+))?/.exec(
+                cleaned
+              );
+            if (!match) {
+              return { name: cleaned };
+            }
+            const name = match[1];
+            const version = match[3] ? match[3].trim() : undefined;
+            return { name, version };
+          };
+
+          const prebuiltPackages: Record<string, { version: string; summary: string }> = {
+            micropip: { version: '0.6.0', summary: 'Package installer for Pyodide' },
+            numpy: {
+              version: '1.26.4',
+              summary: 'Fundamental package for array computing in Python'
+            },
+            scipy: {
+              version: '1.12.0',
+              summary: 'Fundamental algorithms for scientific computing in Python'
+            },
+            pandas: {
+              version: '2.2.0',
+              summary: 'Powerful data structures for data analysis, time series, and statistics'
+            },
+            matplotlib: { version: '3.8.3', summary: 'Python plotting package' },
+            pytest: { version: '8.3.4', summary: 'pytest: simple powerful testing with Python' },
+            sympy: { version: '1.12', summary: 'Computer algebra system (CAS) in Python' },
+            pillow: { version: '10.2.0', summary: 'Python Imaging Library (Fork)' },
+            'scikit-learn': {
+              version: '1.4.1',
+              summary: 'A set of python modules for machine learning and data mining'
+            },
+            pyyaml: { version: '6.0.1', summary: 'YAML parser and emitter for Python' },
+            packaging: { version: '24.0', summary: 'Core utilities for Python packages' }
+          };
+
+          const nativeOnlyPackages = new Set<string>([
+            'psycopg2',
+            'psycopg2-binary',
+            'uvloop',
+            'grpcio',
+            'cx-oracle',
+            'pywin32'
+          ]);
+
+          const installedRegistry = new Map<string, PythonPackageInfo>();
+
+          const registerMockPackage = (info: PythonPackageInfo) => {
+            installedRegistry.set(normalizePkgName(info.name), info);
+          };
+
+          const mockMicropip: PyodideMicropipMockLike = {
+            async install(specs: string[], _opts?: PythonInstallPackagesOptions) {
+              for (const spec of specs) {
+                const { name, version } = parseRequirementSpec(spec);
+                const norm = normalizePkgName(name);
+                if (!norm) continue;
+                if (nativeOnlyPackages.has(norm) || norm.startsWith('native-only-')) {
+                  throw new Error(
+                    `ValueError: Can't find a pure Python 3 wheel for '${name}'. See: https://pyodide.org/en/stable/usage/faq.html#why-can-t-micropip-find-a-pure-python-wheel-for-a-package`
+                  );
+                }
+                const prebuilt = prebuiltPackages[norm];
+                registerMockPackage({
+                  name,
+                  version: version || (prebuilt ? prebuilt.version : '1.0.0'),
+                  source: prebuilt ? 'pyodide' : 'pypi',
+                  summary: prebuilt ? prebuilt.summary : `${name} package installed via micropip`,
+                  homePage: `https://pypi.org/project/${norm}/`,
+                  author: 'PyPI',
+                  license: 'MIT',
+                  location: '/lib/python3.12/site-packages',
+                  requires: []
+                });
+              }
+            },
+            list(): PythonPackageInfo[] {
+              return Array.from(installedRegistry.values()).sort((a, b) =>
+                a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+              );
+            },
+            freeze(): string {
+              const packages: Record<string, { name: string; version: string }> = {};
+              for (const pkg of mockMicropip.list()) {
+                packages[normalizePkgName(pkg.name)] = {
+                  name: pkg.name,
+                  version: pkg.version
+                };
+              }
+              return JSON.stringify({ info: { arch: 'wasm32', platform: 'emscripten' }, packages });
+            },
+            show(name: string): PythonPackageInfo | null {
+              return installedRegistry.get(normalizePkgName(name)) || null;
+            },
+            async uninstall(packages: string[]): Promise<string[]> {
+              const removed: string[] = [];
+              for (const pkg of packages) {
+                const norm = normalizePkgName(pkg);
+                const existing = installedRegistry.get(norm);
+                if (!existing) {
+                  throw new Error(`ValueError: Package '${pkg}' is not installed`);
+                }
+                installedRegistry.delete(norm);
+                removed.push(existing.name);
+              }
+              return removed;
+            }
+          };
+
           this.pyodide = {
             FS: {
               files,
@@ -1527,6 +1674,25 @@ export class PythonToolchainManager {
                 return (mode & 0o170000) === 0o040000;
               }
             },
+            loadPackage: async (pkg: string) => {
+              const norm = normalizePkgName(pkg);
+              const prebuilt = prebuiltPackages[norm];
+              if (!prebuilt) {
+                throw new Error(`No known package with name '${pkg}'`);
+              }
+              registerMockPackage({
+                name: pkg,
+                version: prebuilt.version,
+                source: 'pyodide',
+                summary: prebuilt.summary,
+                homePage: `https://pypi.org/project/${norm}/`,
+                author: 'Pyodide',
+                license: 'BSD',
+                location: '/lib/python3.12/site-packages',
+                requires: []
+              });
+            },
+            _mockMicropip: mockMicropip,
             runPythonAsync: async (code: string) => {
               return `Execution mock: ${code.slice(0, 30)}`;
             }
@@ -1569,25 +1735,236 @@ export class PythonToolchainManager {
     return this._loadingPromise;
   }
 
+  private async _ensureMicropip(pyodide: PyodideInstanceLike): Promise<void> {
+    if (this._micropipLoadedFor === pyodide) return;
+    if (typeof pyodide.loadPackage === 'function') {
+      await pyodide.loadPackage('micropip');
+    }
+    this._micropipLoadedFor = pyodide;
+  }
+
+  private _isBarePackageName(spec: string): boolean {
+    return /^[A-Za-z0-9_.-]+$/.test(spec.trim());
+  }
+
+  private _extractPackageName(spec: string): string {
+    const trimmed = spec.trim();
+    const base = trimmed.split(/[\s[<>=!~;]/)[0];
+    return base || trimmed;
+  }
+
+  private _formatInstallError(spec: string, err: unknown): string {
+    const raw = getPythonErrorMessage(err);
+    const pkgName = this._extractPackageName(spec);
+    if (
+      /pure\s+python/i.test(raw) ||
+      /can't find a.*wheel/i.test(raw) ||
+      /not a supported wheel/i.test(raw)
+    ) {
+      return `Package '${pkgName}' cannot be installed in WebAssembly: no pure-Python wheel (py3-none-any) or Pyodide prebuilt package is available. Native C-extension wheels are not supported in browser Pyodide.`;
+    }
+    return raw;
+  }
+
   public async installPackages(
-    packages: string[]
+    packages: string[],
+    options: PythonInstallPackagesOptions = {}
   ): Promise<{ ok: boolean; installed: string[]; error?: string }> {
     const pyodide = await this.ensureLoaded();
+    const specs = packages
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && !p.startsWith('-'));
+    if (specs.length === 0) {
+      return { ok: true, installed: [] };
+    }
+
     const installed: string[] = [];
-    for (const pkg of packages) {
-      if (!pkg || pkg.startsWith('-')) continue;
-      try {
-        if (typeof pyodide.loadPackage === 'function') {
-          await pyodide.loadPackage(pkg);
-          installed.push(pkg);
-        } else if (pyodide.FS) {
-          installed.push(pkg);
+    const useMicropipDirectly = Boolean(options.noDeps || options.upgrade);
+
+    for (const spec of specs) {
+      const canTryLoadPackage =
+        !useMicropipDirectly &&
+        this._isBarePackageName(spec) &&
+        typeof pyodide.loadPackage === 'function';
+
+      if (canTryLoadPackage) {
+        try {
+          await pyodide.loadPackage!(spec);
+          installed.push(spec);
+          continue;
+        } catch (loadErr: unknown) {
+          void loadErr;
         }
+      }
+
+      try {
+        await this._ensureMicropip(pyodide);
+        if (pyodide._mockMicropip) {
+          await pyodide._mockMicropip.install([spec], options);
+        } else {
+          const depsFlag = options.noDeps ? 'False' : 'True';
+          const pyCode = [
+            'import micropip, json',
+            `await micropip.install(${JSON.stringify([spec])}, deps=${depsFlag})`
+          ].join('\n');
+          await pyodide.runPythonAsync(pyCode);
+        }
+        installed.push(spec);
       } catch (err: unknown) {
-        return { ok: false, installed, error: getPythonErrorMessage(err) };
+        return { ok: false, installed, error: this._formatInstallError(spec, err) };
       }
     }
+
     return { ok: true, installed };
+  }
+
+  public async listPackages(): Promise<{
+    ok: boolean;
+    packages: PythonPackageInfo[];
+    error?: string;
+  }> {
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        return { ok: true, packages: pyodide._mockMicropip.list() };
+      }
+      const pyCode = [
+        'import micropip, json',
+        '_pkgs = sorted(micropip.list().values(), key=lambda p: p.name.lower())',
+        'json.dumps([{"name": p.name, "version": str(p.version), "source": str(getattr(p, "source", ""))} for p in _pkgs])'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const parsed = JSON.parse(String(raw || '[]')) as PythonPackageInfo[];
+      return { ok: true, packages: Array.isArray(parsed) ? parsed : [] };
+    } catch (err: unknown) {
+      return { ok: false, packages: [], error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async freezePackages(): Promise<{ ok: boolean; lines: string[]; error?: string }> {
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      let rawFreeze: string;
+      if (pyodide._mockMicropip) {
+        rawFreeze = pyodide._mockMicropip.freeze();
+      } else {
+        const pyCode = [
+          'import micropip, json',
+          'try:',
+          '    _out = micropip.freeze()',
+          'except Exception:',
+          '    _pkgs = {p.name.lower(): {"name": p.name, "version": str(p.version)} for p in micropip.list().values()}',
+          '    _out = json.dumps({"packages": _pkgs})',
+          '_out'
+        ].join('\n');
+        rawFreeze = String((await pyodide.runPythonAsync(pyCode)) || '{}');
+      }
+      const parsed = JSON.parse(rawFreeze) as {
+        packages?: Record<string, { name?: string; version?: string }>;
+      };
+      const entries = Object.entries(parsed.packages || {})
+        .map(([key, meta]) => ({
+          name: (meta && meta.name) || key,
+          version: (meta && meta.version) || '0.0.0'
+        }))
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      return { ok: true, lines: entries.map((e) => `${e.name}==${e.version}`) };
+    } catch (err: unknown) {
+      return { ok: false, lines: [], error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async showPackage(
+    name: string
+  ): Promise<{ ok: boolean; info?: PythonPackageInfo; error?: string }> {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Package name is required' };
+    }
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        const info = pyodide._mockMicropip.show(trimmed);
+        if (!info) {
+          return { ok: false, error: `Package(s) not found: ${trimmed}` };
+        }
+        return { ok: true, info };
+      }
+      const pyCode = [
+        'import micropip, json, re',
+        'import importlib.metadata as _im',
+        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
+        `_target = _norm(${JSON.stringify(trimmed)})`,
+        '_found = None',
+        'for _p in micropip.list().values():',
+        '    if _norm(_p.name) == _target:',
+        '        _found = _p',
+        '        break',
+        'if _found is None:',
+        '    _res = json.dumps(None)',
+        'else:',
+        '    _info = {"name": _found.name, "version": str(_found.version), "source": str(getattr(_found, "source", "")), "summary": "", "homePage": "", "author": "", "license": "", "location": "/lib/python3.12/site-packages", "requires": []}',
+        '    try:',
+        '        _dist = _im.distribution(_found.name)',
+        '        _meta = _dist.metadata',
+        '        _info["summary"] = _meta.get("Summary", "") or ""',
+        '        _info["homePage"] = _meta.get("Home-page", "") or ""',
+        '        _info["author"] = _meta.get("Author", "") or ""',
+        '        _info["license"] = _meta.get("License", "") or ""',
+        '        _info["requires"] = list(_dist.requires or [])',
+        '    except Exception:',
+        '        pass',
+        '    _res = json.dumps(_info)',
+        '_res'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const parsed = JSON.parse(String(raw || 'null')) as PythonPackageInfo | null;
+      if (!parsed) {
+        return { ok: false, error: `Package(s) not found: ${trimmed}` };
+      }
+      return { ok: true, info: parsed };
+    } catch (err: unknown) {
+      return { ok: false, error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async uninstallPackages(
+    packages: string[]
+  ): Promise<{ ok: boolean; uninstalled: string[]; error?: string }> {
+    const names = packages
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && !p.startsWith('-'));
+    if (names.length === 0) {
+      return { ok: false, uninstalled: [], error: 'No packages specified to uninstall' };
+    }
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        const uninstalled = await pyodide._mockMicropip.uninstall(names);
+        return { ok: true, uninstalled };
+      }
+      const pyCode = [
+        'import micropip, json, re',
+        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
+        '_installed = {_norm(p.name): p.name for p in micropip.list().values()}',
+        `_targets = ${JSON.stringify(names)}`,
+        '_missing = [t for t in _targets if _norm(t) not in _installed]',
+        'if _missing:',
+        '    raise ValueError("Package(s) not installed: " + ", ".join(_missing))',
+        '_resolved = [_installed[_norm(t)] for t in _targets]',
+        'micropip.uninstall(_resolved)',
+        'json.dumps(_resolved)'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const uninstalled = JSON.parse(String(raw || '[]')) as string[];
+      return { ok: true, uninstalled: Array.isArray(uninstalled) ? uninstalled : names };
+    } catch (err: unknown) {
+      return { ok: false, uninstalled: [], error: getPythonErrorMessage(err) };
+    }
   }
 
   public async execute(req: PythonExecuteRequest): Promise<PythonCompileResult> {
