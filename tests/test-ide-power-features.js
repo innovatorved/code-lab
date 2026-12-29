@@ -830,6 +830,381 @@ function makeContainer() {
     }
   });
 
+  console.log('\n--- Suite 6: Serialized Boot Hydration & Snapshot Runtime Reconciliation ---');
+
+  await test('boot serializes _checkUrlSnapshot before _hydrateFromAsyncStorage and blocks late IndexedDB overwrites', async () => {
+    const prevWindow = global.window;
+    const prevStorage = globalThis.CodeLabStorage;
+    const prevWsStorage = globalThis.CodeLabWorkspaceStorage;
+    try {
+      const token = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'py',
+        activeFile: 'src/shared.py',
+        files: {
+          'src/shared.py': 'print("from shared snapshot")\n',
+          'src/utils/helper.py': 'def answer():\n    return 42\n'
+        },
+        stdin: '42\n'
+      });
+
+      let idbLoadCalls = 0;
+      const savedIdbProject = {
+        id: 'boot-race-lab',
+        updatedAt: Date.now() + 60000,
+        files: {
+          'local-stale.js': 'console.log("stale local idb");',
+          'index.js': 'console.log("local index");'
+        }
+      };
+      const mockStorageMod = {
+        createWorkspaceStorage: () => ({
+          loadProject: async () => {
+            idbLoadCalls++;
+            return savedIdbProject;
+          },
+          saveProject: async () => {}
+        })
+      };
+      globalThis.CodeLabStorage = mockStorageMod;
+      globalThis.CodeLabWorkspaceStorage = mockStorageMod;
+
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: `#codelab=${token}`
+        }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'boot-race-lab',
+        lang: 'js',
+        persistState: true,
+        files: {
+          'starter.js': 'console.log("starter template");'
+        }
+      });
+
+      await wb._bootHydrationPromise;
+
+      assert.equal(wb._restoredFromUrlSnapshot, true, '_restoredFromUrlSnapshot should be true');
+      assert.ok(wb._userEditSeq >= 1, '_userEditSeq should be incremented on snapshot restore');
+      assert.equal(idbLoadCalls, 0, 'Boot hydration must not run when URL snapshot restored');
+      assert.deepEqual(
+        Object.keys(wb.files).sort(),
+        ['src/shared.py', 'src/utils/helper.py'],
+        'Only snapshot files should remain in wb.files (no local IDB or template leakage)'
+      );
+      assert.equal(wb.activeFile, 'src/shared.py');
+      assert.ok(wb.folders.has('src'), 'Parent folder "src" should be rebuilt');
+      assert.ok(wb.folders.has('src/utils'), 'Nested folder "src/utils" should be rebuilt');
+      assert.equal(wb.customStdin, '42\n');
+
+      // Shell VFS must contain restored files and have pruned stale starter/template files
+      if (wb.shell && wb.shell.vfs && typeof wb.shell.vfs.existsSync === 'function') {
+        assert.equal(wb.shell.vfs.existsSync('/workspace/src/shared.py'), true);
+        assert.equal(
+          wb.shell.vfs.readFileSync('/workspace/src/shared.py', 'utf8'),
+          'print("from shared snapshot")\n'
+        );
+        assert.equal(wb.shell.vfs.existsSync('/workspace/starter.js'), false);
+        assert.equal(wb.shell.vfs.existsSync('/workspace/main.py'), false);
+      }
+
+      // Even a late direct _hydrateFromAsyncStorage() call must be blocked
+      const lateHydrated = await wb._hydrateFromAsyncStorage();
+      assert.equal(lateHydrated, false, 'Late non-forced hydration must be blocked');
+      assert.equal(idbLoadCalls, 0, 'Late hydration should exit before loading IDB');
+      assert.equal(wb.files['local-stale.js'], undefined);
+      assert.equal(wb.files['src/shared.py'], 'print("from shared snapshot")\n');
+    } finally {
+      if (prevStorage === undefined) delete globalThis.CodeLabStorage;
+      else globalThis.CodeLabStorage = prevStorage;
+      if (prevWsStorage === undefined) delete globalThis.CodeLabWorkspaceStorage;
+      else globalThis.CodeLabWorkspaceStorage = prevWsStorage;
+      global.window = prevWindow;
+    }
+  });
+
+  await test('corrupted #codelab= hash shows alert banner and falls back to IndexedDB hydration; no hash hydrates normally', async () => {
+    const prevWindow = global.window;
+    const prevStorage = globalThis.CodeLabStorage;
+    const prevWsStorage = globalThis.CodeLabWorkspaceStorage;
+    try {
+      let idbLoadCalls = 0;
+      const mockStorageMod = {
+        createWorkspaceStorage: () => ({
+          loadProject: async () => {
+            idbLoadCalls++;
+            return {
+              id: 'fallback-hydration-lab',
+              updatedAt: Date.now() + 60000,
+              files: {
+                'saved.js': 'console.log("preserved local work");'
+              }
+            };
+          },
+          saveProject: async () => {}
+        })
+      };
+      globalThis.CodeLabStorage = mockStorageMod;
+      globalThis.CodeLabWorkspaceStorage = mockStorageMod;
+
+      // Case 1: Corrupted #codelab= hash -> shows error banner and falls back to IDB hydration
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: '#codelab=corrupted_payload_xyz'
+        }
+      };
+
+      const container1 = makeContainer();
+      const wb1 = new CodeLab.CodeLabWorkbench(container1, {
+        labId: 'fallback-hydration-lab',
+        persistState: true,
+        files: { 'starter.js': '// starter' }
+      });
+
+      await wb1._bootHydrationPromise;
+
+      const bannerSlot = container1.querySelector('#cl-snapshot-banner-slot');
+      assert.ok(
+        bannerSlot.innerHTML.includes('role="alert"'),
+        'Corrupted hash must show alert banner'
+      );
+      assert.equal(wb1._restoredFromUrlSnapshot, false);
+      assert.equal(idbLoadCalls, 1, 'Corrupted hash must fall back to IndexedDB hydration');
+      assert.equal(wb1.files['saved.js'], 'console.log("preserved local work");');
+
+      // Case 2: No hash -> hydrates local IDB files normally
+      idbLoadCalls = 0;
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: ''
+        }
+      };
+
+      const container2 = makeContainer();
+      const wb2 = new CodeLab.CodeLabWorkbench(container2, {
+        labId: 'fallback-hydration-lab',
+        persistState: true,
+        files: { 'starter.js': '// starter' }
+      });
+
+      await wb2._bootHydrationPromise;
+      assert.equal(wb2._restoredFromUrlSnapshot, false);
+      assert.equal(idbLoadCalls, 1, 'Normal boot without hash must hydrate from IndexedDB');
+      assert.equal(wb2.files['saved.js'], 'console.log("preserved local work");');
+    } finally {
+      if (prevStorage === undefined) delete globalThis.CodeLabStorage;
+      else globalThis.CodeLabStorage = prevStorage;
+      if (prevWsStorage === undefined) delete globalThis.CodeLabWorkspaceStorage;
+      else globalThis.CodeLabWorkspaceStorage = prevWsStorage;
+      global.window = prevWindow;
+    }
+  });
+
+  await test('_checkUrlSnapshot reconciles setLanguage() for py and sql without leaking template files', async () => {
+    const prevWindow = global.window;
+    try {
+      const makeLangButton = (lang) => {
+        const attrs = {};
+        const classes = new Set();
+        return {
+          dataset: { clLang: lang },
+          classList: {
+            toggle(c, force) {
+              if (force) classes.add(c);
+              else classes.delete(c);
+            },
+            contains(c) {
+              return classes.has(c);
+            }
+          },
+          setAttribute(k, v) {
+            attrs[k] = v;
+          },
+          getAttribute(k) {
+            return attrs[k];
+          }
+        };
+      };
+
+      // 1) Python snapshot from default JS workbench
+      const pyToken = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'py',
+        files: {
+          'custom_script.py': 'print("hello py")\n'
+        }
+      });
+
+      const pyContainer = makeContainer();
+      const pyLangBtns = [makeLangButton('js'), makeLangButton('py'), makeLangButton('sql')];
+      pyContainer.querySelectorAll = (sel) => (sel === '[data-cl-lang]' ? pyLangBtns : []);
+
+      global.window = {
+        location: { origin: 'https://codelab.local', pathname: '/app', hash: '' }
+      };
+
+      const pyWb = new CodeLab.CodeLabWorkbench(pyContainer, {
+        labId: 'snapshot-py-reconcile',
+        lang: 'js',
+        persistState: false,
+        files: { 'index.js': 'console.log("js");' }
+      });
+
+      const pyActivationEvents = [];
+      if (pyWb.plugins && typeof pyWb.plugins.fireActivationEvent === 'function') {
+        const origFire = pyWb.plugins.fireActivationEvent.bind(pyWb.plugins);
+        pyWb.plugins.fireActivationEvent = (evt) => {
+          pyActivationEvents.push(evt);
+          return origFire(evt);
+        };
+      }
+
+      global.window.location.hash = `#codelab=${pyToken}`;
+      const pyRestored = await pyWb._checkUrlSnapshot();
+
+      assert.equal(pyRestored, true);
+      assert.equal(pyWb.lang, 'py');
+      assert.ok(pyWb.enabledLanguages.has('py'));
+      assert.equal(pyWb.contextKeys.getContext('editorLangId'), 'py');
+      assert.ok(
+        pyActivationEvents.includes('onLanguage:py'),
+        'onLanguage:py plugin activation event should fire'
+      );
+      assert.equal(pyLangBtns[1].classList.contains('active'), true);
+      assert.equal(pyLangBtns[1].getAttribute('aria-pressed'), 'true');
+      assert.equal(pyLangBtns[0].classList.contains('active'), false);
+      assert.deepEqual(
+        Object.keys(pyWb.files),
+        ['custom_script.py'],
+        'Template files from setLanguage("py") must not leak into snapshot workspace'
+      );
+      assert.equal(
+        pyWb.activeFile,
+        'custom_script.py',
+        'Missing snapshot.activeFile should fall back to available snapshot file'
+      );
+      if (pyWb.shell && pyWb.shell.vfs && typeof pyWb.shell.vfs.existsSync === 'function') {
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/custom_script.py'), true);
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/index.js'), false);
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/main.py'), false);
+      }
+
+      // 2) SQL snapshot from default JS workbench
+      const sqlToken = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'sql',
+        activeFile: 'report.sql',
+        files: {
+          'report.sql': 'SELECT 1 AS ok;\n'
+        }
+      });
+
+      const sqlContainer = makeContainer();
+      const origSqlQuery = sqlContainer.querySelector.bind(sqlContainer);
+      sqlContainer.querySelector = (sel) =>
+        sel === '#cl-sql-editor-host' ? null : origSqlQuery(sel);
+      const sqlLangBtns = [makeLangButton('js'), makeLangButton('py'), makeLangButton('sql')];
+      sqlContainer.querySelectorAll = (sel) => (sel === '[data-cl-lang]' ? sqlLangBtns : []);
+
+      global.window.location.hash = '';
+      const sqlWb = new CodeLab.CodeLabWorkbench(sqlContainer, {
+        labId: 'snapshot-sql-reconcile',
+        lang: 'js',
+        persistState: false,
+        files: { 'index.js': 'console.log("js");' }
+      });
+
+      const sqlActivationEvents = [];
+      if (sqlWb.plugins && typeof sqlWb.plugins.fireActivationEvent === 'function') {
+        const origFire = sqlWb.plugins.fireActivationEvent.bind(sqlWb.plugins);
+        sqlWb.plugins.fireActivationEvent = (evt) => {
+          sqlActivationEvents.push(evt);
+          return origFire(evt);
+        };
+      }
+
+      global.window.location.hash = `#codelab=${sqlToken}`;
+      const sqlRestored = await sqlWb._checkUrlSnapshot();
+
+      assert.equal(sqlRestored, true);
+      assert.equal(sqlWb.lang, 'sql');
+      assert.equal(sqlWb.contextKeys.getContext('editorLangId'), 'sql');
+      assert.equal(
+        sqlWb.drawerTab,
+        'sql-results',
+        'SQL snapshot should switch drawer to sql-results'
+      );
+      assert.ok(
+        sqlActivationEvents.includes('onLanguage:sql'),
+        'onLanguage:sql plugin activation event should fire'
+      );
+      assert.equal(sqlLangBtns[2].classList.contains('active'), true);
+      assert.equal(sqlLangBtns[2].getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(Object.keys(sqlWb.files), ['report.sql']);
+      assert.equal(sqlWb.activeFile, 'report.sql');
+      if (sqlWb.shell && sqlWb.shell.vfs && typeof sqlWb.shell.vfs.existsSync === 'function') {
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/report.sql'), true);
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/index.js'), false);
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/query.sql'), false);
+      }
+    } finally {
+      global.window = prevWindow;
+    }
+  });
+
+  await test('_checkUrlSnapshot aborts state mutation when workbench is destroyed during decompression', async () => {
+    const prevWindow = global.window;
+    const prevGlobalComponents = globalThis.CodeLabWorkbenchComponents;
+    try {
+      let resolveDecompress;
+      globalThis.CodeLabWorkbenchComponents = {
+        ...CodeLabWorkbenchComponents,
+        decompressWorkspaceSnapshotDetailed: () =>
+          new Promise((resolve) => {
+            resolveDecompress = resolve;
+          })
+      };
+      global.window = {
+        location: { origin: 'https://codelab.local', pathname: '/app', hash: '' }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'snapshot-destroyed-test',
+        persistState: false,
+        files: { 'original.js': '// keep' }
+      });
+
+      global.window.location.hash = '#codelab=deferred_token';
+      const pending = wb._checkUrlSnapshot();
+      wb._destroyed = true;
+      resolveDecompress({
+        ok: true,
+        payload: {
+          lang: 'py',
+          activeFile: 'late.py',
+          files: { 'late.py': 'print("should not apply")' }
+        }
+      });
+
+      const restored = await pending;
+      assert.equal(restored, false, 'Destroyed workbench must return false');
+      assert.equal(wb._restoredFromUrlSnapshot, false);
+      assert.equal(wb.lang, 'js');
+      assert.deepEqual(Object.keys(wb.files), ['original.js']);
+    } finally {
+      if (prevGlobalComponents === undefined) delete globalThis.CodeLabWorkbenchComponents;
+      else globalThis.CodeLabWorkbenchComponents = prevGlobalComponents;
+      global.window = prevWindow;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`IDE Power-Features Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
