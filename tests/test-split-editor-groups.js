@@ -38,7 +38,7 @@ async function runTest(name, fn) {
   }
 }
 
-function createMockMonaco() {
+function createMockMonaco(mockOpts = {}) {
   const models = new Map();
   const editors = [];
   let themeSet = null;
@@ -46,16 +46,35 @@ function createMockMonaco() {
   function makeModel(value, language, uri) {
     let text = String(value || '');
     const listeners = [];
+    const undoStack = [];
+    let setValueCalls = 0;
+    let pushEditCalls = 0;
+    let pushStackElementCalls = 0;
+
+    const getLines = () => text.split('\n');
+
     const model = {
       uri,
       _language: language,
       _disposed: false,
+      _getSetValueCalls: () => setValueCalls,
+      _getPushEditCalls: () => pushEditCalls,
+      _getPushStackElementCalls: () => pushStackElementCalls,
+      _getUndoDepth: () => undoStack.length,
+      _undo() {
+        if (!undoStack.length) return false;
+        text = undoStack.pop();
+        for (const cb of listeners) cb();
+        return true;
+      },
       getValue: () => text,
       setValue(v) {
+        setValueCalls++;
+        undoStack.length = 0;
         text = String(v || '');
         for (const cb of listeners) cb();
       },
-      getLineCount: () => text.split('\n').length,
+      getLineCount: () => getLines().length,
       onDidChangeContent(cb) {
         listeners.push(cb);
         return { dispose() {} };
@@ -64,6 +83,37 @@ function createMockMonaco() {
         model._disposed = true;
       }
     };
+
+    if (!mockOpts.minimalModel) {
+      model.getLineMaxColumn = (lineNumber) => {
+        const lines = getLines();
+        const idx = Math.max(0, Math.min(lines.length - 1, lineNumber - 1));
+        return (lines[idx] || '').length + 1;
+      };
+      model.getFullModelRange = () => {
+        const lines = getLines();
+        return {
+          startLineNumber: 1,
+          startColumn: 1,
+          endLineNumber: lines.length,
+          endColumn: (lines[lines.length - 1] || '').length + 1
+        };
+      };
+      model.pushStackElement = () => {
+        pushStackElementCalls++;
+      };
+      model.pushEditOperations = (beforeCursorState, edits, cursorStateComputer) => {
+        pushEditCalls++;
+        undoStack.push(text);
+        if (Array.isArray(edits) && edits.length > 0 && typeof edits[0].text === 'string') {
+          text = edits[0].text;
+        }
+        for (const cb of listeners) cb();
+        return typeof cursorStateComputer === 'function'
+          ? cursorStateComputer()
+          : beforeCursorState;
+      };
+    }
     return model;
   }
 
@@ -104,6 +154,19 @@ function createMockMonaco() {
         let currentOpts = { ...(opts || {}) };
         let disposed = false;
         let layoutCount = 0;
+        let position = { lineNumber: 1, column: 1 };
+        let selections = [
+          {
+            selectionStartLineNumber: 1,
+            selectionStartColumn: 1,
+            positionLineNumber: 1,
+            positionColumn: 1
+          }
+        ];
+        let scrollTop = 0;
+        let scrollLeft = 0;
+        let formatActionHandler = null;
+        let formatActionCalls = 0;
         const focusListeners = [];
         const changeListeners = [];
         const cursorListeners = [];
@@ -115,6 +178,10 @@ function createMockMonaco() {
           _isDisposed: () => disposed,
           _getLayoutCount: () => layoutCount,
           _getCommands: () => commands,
+          _setFormatActionHandler(fn) {
+            formatActionHandler = fn;
+          },
+          _getFormatActionCalls: () => formatActionCalls,
           _triggerFocus() {
             for (const cb of focusListeners) cb();
           },
@@ -134,17 +201,63 @@ function createMockMonaco() {
             layoutCount++;
           },
           focus() {},
-          saveViewState: () => ({ scrollTop: 0 }),
-          restoreViewState() {},
-          setPosition() {},
+          saveViewState: () => ({ scrollTop, scrollLeft }),
+          restoreViewState(vs) {
+            if (vs && typeof vs.scrollTop === 'number') scrollTop = vs.scrollTop;
+            if (vs && typeof vs.scrollLeft === 'number') scrollLeft = vs.scrollLeft;
+          },
+          setPosition(pos) {
+            if (pos) {
+              position = { lineNumber: pos.lineNumber, column: pos.column };
+              selections = [
+                {
+                  selectionStartLineNumber: pos.lineNumber,
+                  selectionStartColumn: pos.column,
+                  positionLineNumber: pos.lineNumber,
+                  positionColumn: pos.column
+                }
+              ];
+            }
+          },
           revealLineInCenter() {},
-          getPosition: () => ({ lineNumber: 1, column: 1 }),
-          getSelection: () => null,
+          getPosition: () => ({ ...position }),
+          getSelection: () => (selections[0] ? { ...selections[0] } : null),
+          getSelections: () => selections.map((s) => ({ ...s })),
+          setSelections(nextSels) {
+            if (Array.isArray(nextSels) && nextSels.length > 0) {
+              selections = nextSels.map((s) => ({ ...s }));
+              position = {
+                lineNumber: selections[0].positionLineNumber,
+                column: selections[0].positionColumn
+              };
+            }
+          },
+          getScrollTop: () => scrollTop,
+          setScrollTop(v) {
+            scrollTop = v;
+          },
+          getScrollLeft: () => scrollLeft,
+          setScrollLeft(v) {
+            scrollLeft = v;
+          },
           addCommand(binding, handler) {
             commands.push({ binding, handler });
           },
           trigger() {},
-          getAction: () => null,
+          getAction(id) {
+            if (
+              id === 'editor.action.formatDocument' &&
+              typeof formatActionHandler === 'function'
+            ) {
+              return {
+                async run() {
+                  formatActionCalls++;
+                  await formatActionHandler(instance);
+                }
+              };
+            }
+            return null;
+          },
           onDidChangeModelContent(cb) {
             changeListeners.push(cb);
             return { dispose() {} };
@@ -516,6 +629,334 @@ async function main() {
         m3.cleanup();
         localStorageMock.removeItem(storageKey);
         localStorageMock.removeItem(legacyKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[8] formatActiveDocument uses pushEditOperations (preserving undo stack) and keeps clamped cursor/scroll across split editors',
+    async () => {
+      const initialJson = '{\n\n\n\n  "b": 1,\n  "a": 2\n\n\n}';
+      const editedJson = '{\n\n\n\n  "b": 1,\n  "a": 42\n\n\n}';
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'config.json': initialJson },
+        activeFile: 'config.json'
+      });
+      try {
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('config.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // Split same file into secondary pane so both editors share `model`
+        wb.splitEditor('horizontal', 'config.json');
+        const secondaryEditor = wb._getSecondaryGroup().editor;
+        assert.strictEqual(primaryEditor.getModel(), secondaryEditor.getModel());
+
+        // Simulate a prior user edit via pushEditOperations (so undo stack has depth 1)
+        model.pushEditOperations(
+          null,
+          [{ range: model.getFullModelRange(), text: editedJson }],
+          () => null
+        );
+        assert.equal(model._getUndoDepth(), 1);
+
+        // Place cursors past the formatted line count & set distinct scroll offsets in both panes
+        primaryEditor.setPosition({ lineNumber: 8, column: 20 });
+        primaryEditor.setScrollTop(120);
+        primaryEditor.setScrollLeft(16);
+        secondaryEditor.setPosition({ lineNumber: 7, column: 12 });
+        secondaryEditor.setScrollTop(240);
+        secondaryEditor.setScrollLeft(8);
+
+        await wb.formatActiveDocument();
+
+        const expectedFormatted = '{\n  "b": 1,\n  "a": 42\n}\n';
+        assert.equal(wb.files['config.json'], expectedFormatted);
+        assert.equal(primaryEditor.getValue(), expectedFormatted);
+        assert.equal(secondaryEditor.getValue(), expectedFormatted);
+
+        // Must use pushEditOperations rather than destructive setValue
+        assert.equal(model._getSetValueCalls(), 0, 'format must not call model.setValue');
+        assert.equal(model._getPushEditCalls(), 2, '1 prior user edit + 1 format edit');
+        assert.ok(model._getPushStackElementCalls() >= 1, 'pushStackElement should bracket format');
+
+        // Cursor positions must be clamped to the shorter formatted model bounds
+        const maxLines = model.getLineCount();
+        assert.ok(primaryEditor.getPosition().lineNumber <= maxLines);
+        assert.ok(
+          primaryEditor.getPosition().column <=
+            model.getLineMaxColumn(primaryEditor.getPosition().lineNumber)
+        );
+        assert.ok(secondaryEditor.getPosition().lineNumber <= maxLines);
+        assert.ok(
+          secondaryEditor.getPosition().column <=
+            model.getLineMaxColumn(secondaryEditor.getPosition().lineNumber)
+        );
+
+        // Scroll offsets preserved across both primary and secondary split editors
+        assert.equal(primaryEditor.getScrollTop(), 120);
+        assert.equal(primaryEditor.getScrollLeft(), 16);
+        assert.equal(secondaryEditor.getScrollTop(), 240);
+        assert.equal(secondaryEditor.getScrollLeft(), 8);
+
+        // Undo stack preserved: first undo reverts format, second undo reverts prior user edit
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), editedJson);
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), initialJson);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[9] editor.formatOnSave preserves undo history and clears dirty state on saveActiveFile',
+    async () => {
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'settings.json': '{"x":1}' },
+        activeFile: 'settings.json'
+      });
+      try {
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.configuration.setUserSetting('editor.formatOnSave', true);
+
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('settings.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // User edit makes file dirty
+        model.pushEditOperations(
+          null,
+          [{ range: model.getFullModelRange(), text: '{"x":2,"y":3}' }],
+          () => null
+        );
+        assert.equal(wb._dirtyFiles.has('settings.json'), true);
+
+        wb.saveActiveFile({ manual: true });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.equal(wb.files['settings.json'], '{\n  "x": 2,\n  "y": 3\n}\n');
+        assert.equal(wb._dirtyFiles.has('settings.json'), false, 'dirty state cleared after save');
+        assert.equal(model._getSetValueCalls(), 0, 'formatOnSave must not wipe undo via setValue');
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), '{"x":2,"y":3}');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[10] formatActiveDocument falls back to setValue on minimal mocks without pushEditOperations',
+    async () => {
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'minimal.json': '{"a":1}' },
+        activeFile: 'minimal.json'
+      });
+      try {
+        const mockMonaco = createMockMonaco({ minimalModel: true });
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('minimal.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['minimal.json'], '{\n  "a": 1\n}\n');
+        assert.equal(model.getValue(), '{\n  "a": 1\n}\n');
+        assert.equal(model._getSetValueCalls(), 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[11] formatActiveDocument syncs both primary and secondary fallback textareas and preserves fallback undo',
+    async () => {
+      const raw = '{"k":1,"v":2}';
+      const { host, wb, cleanup } = mountWorkbench({
+        files: { 'split.json': raw },
+        activeFile: 'split.json'
+      });
+      try {
+        wb.splitEditor('horizontal', 'split.json');
+        const primaryFb = host.querySelector('#cl-fallback-editor');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        assert.ok(primaryFb && secFb);
+
+        primaryFb.selectionStart = 5;
+        primaryFb.selectionEnd = 5;
+        primaryFb.scrollTop = 40;
+        secFb.selectionStart = 9;
+        secFb.selectionEnd = 9;
+        secFb.scrollTop = 80;
+
+        await wb.formatActiveDocument();
+
+        const formatted = '{\n  "k": 1,\n  "v": 2\n}\n';
+        assert.equal(wb.files['split.json'], formatted);
+        assert.equal(primaryFb.value, formatted);
+        assert.equal(secFb.value, formatted);
+        assert.equal(primaryFb.scrollTop, 40);
+        assert.equal(secFb.scrollTop, 80);
+
+        // Fallback undo restores pre-format JSON
+        assert.equal(wb._applyFallbackHistoryStep('undo'), true);
+        assert.equal(wb.files['split.json'], raw);
+        assert.equal(primaryFb.value, raw);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[12] formatActiveDocument delegates HTML/CSS/SCSS/LESS (case-insensitive) to Monaco without redundant writes and falls back cleanly',
+    async () => {
+      const webFiles = {
+        'index.html': '<div>hi</div>   ',
+        'page.htm': '<p>hello</p>  ',
+        'UPPER.HTML': '<span>up</span> ',
+        'styles.css': 'body{color:red}  ',
+        'theme.scss': '$c: #fff;  ',
+        'vars.less': '@c: #000;  '
+      };
+      const { wb, cleanup } = mountWorkbench({
+        files: webFiles,
+        activeFile: 'index.html'
+      });
+      try {
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model: wb._getOrCreateModel('index.html')
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // Configure Monaco formatDocument action to apply an undo-preserving edit directly
+        primaryEditor._setFormatActionHandler((ed) => {
+          const m = ed.getModel();
+          const formatted = m.getValue().trim() + '\n/* formatted */\n';
+          m.pushEditOperations(
+            null,
+            [{ range: m.getFullModelRange(), text: formatted }],
+            () => null
+          );
+        });
+
+        let expectedActionCalls = 0;
+        for (const name of Object.keys(webFiles)) {
+          wb.openFile(name);
+          const model = wb._getOrCreateModel(name);
+          primaryEditor.setModel(model);
+          await wb.formatActiveDocument();
+          expectedActionCalls++;
+          assert.equal(primaryEditor._getFormatActionCalls(), expectedActionCalls);
+          assert.equal(
+            model._getSetValueCalls(),
+            0,
+            `${name}: must not call setValue after Monaco formatDocument`
+          );
+          assert.equal(
+            model._getPushEditCalls(),
+            1,
+            `${name}: syncFormattedToEditors must skip redundant model write`
+          );
+          assert.ok(wb.files[name].endsWith('\n/* formatted */\n'));
+        }
+
+        // When Monaco formatDocument action is unavailable, whitespace normalization fallback runs
+        primaryEditor._setFormatActionHandler(null);
+        wb.setFile('fallback.scss', '$gap: 8px;   \r\n.box { margin: $gap; }\t', { open: true });
+        const fbModel = wb._getOrCreateModel('fallback.scss');
+        primaryEditor.setModel(fbModel);
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['fallback.scss'], '$gap: 8px;\n.box { margin: $gap; }\n');
+        assert.equal(fbModel._getSetValueCalls(), 0);
+        assert.equal(fbModel._getPushEditCalls(), 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[13] formatActiveDocument formats Markdown and YAML files with line-ending normalization and trailing-whitespace rules',
+    async () => {
+      const mdRaw =
+        '# Heading   \r\n' +
+        'Keep two-space break  \r\n' +
+        'Normalize three spaces   \r\n' +
+        'Strip single space \r\n' +
+        '   \r\n' +
+        '```ts  \r\n' +
+        'const a = 1;  \r\n' +
+        '```  \r\n' +
+        '~~~\r\n' +
+        'code inside tilde   \r\n' +
+        '~~~\r\n' +
+        'After fence  \r\n\r\n';
+      const mdExpected =
+        '# Heading  \n' +
+        'Keep two-space break  \n' +
+        'Normalize three spaces  \n' +
+        'Strip single space\n' +
+        '\n' +
+        '```ts\n' +
+        'const a = 1;\n' +
+        '```\n' +
+        '~~~\n' +
+        'code inside tilde\n' +
+        '~~~\n' +
+        'After fence  \n';
+
+      const yamlRaw = 'service: api   \r\nports:\t\r\n  - 8080  \r\n\r\n\r\n';
+      const yamlExpected = 'service: api\nports:\n  - 8080\n';
+
+      const { wb, cleanup } = mountWorkbench({
+        files: {
+          'README.md': mdRaw,
+          'GUIDE.markdown': 'Hello  \r\nWorld ',
+          'config.yaml': yamlRaw,
+          'ci.yml': 'on: push   '
+        },
+        activeFile: 'README.md'
+      });
+      try {
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['README.md'], mdExpected);
+
+        wb.openFile('GUIDE.markdown');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['GUIDE.markdown'], 'Hello  \nWorld\n');
+
+        wb.openFile('config.yaml');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['config.yaml'], yamlExpected);
+
+        wb.openFile('ci.yml');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['ci.yml'], 'on: push\n');
+      } finally {
+        cleanup();
       }
     }
   );
