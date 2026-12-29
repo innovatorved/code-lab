@@ -1369,6 +1369,12 @@ export interface CodeLabOptions {
   backLabel?: string;
   /** Custom Monaco AMD loader base URL */
   monacoUrl?: string;
+  /** Optional Help menu link overrides (set any key to null or false to hide it) */
+  helpLinks?: {
+    documentation?: string | null | false;
+    releaseNotes?: string | null | false;
+    reportIssue?: string | null | false;
+  };
   /** Callback fired when the back/close button is clicked */
   onClose?: () => void;
   /** Callback fired when a guided step passes all its testNames */

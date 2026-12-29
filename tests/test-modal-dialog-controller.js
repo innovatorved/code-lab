@@ -385,6 +385,131 @@ async function main() {
     }
   );
 
+  await runTest(
+    'showAboutModal renders version, diagnostics, active plugins, and copies diagnostics with clipboard fallback',
+    async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLab.Workbench(container, {
+        labId: 'about-diagnostics-test',
+        persist: false,
+        files: { 'index.js': 'console.log(1);\n' }
+      });
+
+      const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const setNavigator = (navObj) => {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          writable: true,
+          value: navObj
+        });
+      };
+
+      try {
+        // Seed active plugin & preview SW readiness
+        wb._previewSwReady = true;
+        wb.plugins = {
+          getPlugins: () => [
+            { manifest: { id: 'codelab.demo-plugin', version: '1.0.0' }, active: true },
+            { manifest: { id: 'codelab.lazy-plugin', version: '1.0.0' }, active: false }
+          ]
+        };
+
+        const toasts = [];
+        wb._showToast = (msg, type) => toasts.push({ msg, type });
+
+        let copiedText = null;
+        setNavigator({
+          userAgent: 'TestAgent/1.0',
+          clipboard: {
+            writeText: async (txt) => {
+              copiedText = txt;
+            }
+          }
+        });
+
+        wb.showAboutModal();
+        const slot = container.querySelector('#cl-modal-slot');
+        const dlg = slot.querySelector('dialog.codelab-dialog');
+        assert.ok(dlg, 'About modal renders <dialog class="codelab-dialog">');
+        assert.ok(
+          dlg.innerHTML.includes(`v${CodeLab.version}`),
+          'About modal includes active CodeLab version'
+        );
+        const diagList = dlg.querySelector('[data-cl-about-diagnostics="true"]');
+        assert.ok(diagList, 'About modal renders diagnostics list');
+        assert.ok(diagList.innerHTML.includes('TestAgent/1.0'), 'renders userAgent');
+        assert.ok(diagList.innerHTML.includes('SharedArrayBuffer'), 'renders SharedArrayBuffer');
+        assert.ok(
+          diagList.innerHTML.includes('Cross-Origin Isolated'),
+          'renders Cross-Origin Isolated'
+        );
+        assert.ok(diagList.innerHTML.includes('WebAssembly JSPI'), 'renders WebAssembly JSPI');
+        assert.ok(diagList.innerHTML.includes('Ready'), 'renders Preview ServiceWorker Ready');
+        assert.ok(diagList.innerHTML.includes('codelab.demo-plugin'), 'renders active plugin ID');
+        assert.ok(!diagList.innerHTML.includes('codelab.lazy-plugin'), 'omits inactive plugin ID');
+
+        const footer = dlg.querySelector('.codelab-modal__footer');
+        assert.ok(footer, 'About modal renders .codelab-modal__footer');
+        const copyBtn = footer.querySelector('[data-cl-action="copy-about-diagnostics"]');
+        const closeFooterBtn = footer.querySelector('[data-cl-action="close-modal"]');
+        assert.ok(copyBtn, 'Footer renders Copy Diagnostics button');
+        assert.ok(closeFooterBtn, 'Footer renders Close button');
+
+        // Clipboard success path
+        copyBtn.click();
+        await new Promise((r) => setTimeout(r, 0));
+        assert.ok(
+          typeof copiedText === 'string' && copiedText.includes(`CodeLab: v${CodeLab.version}`),
+          'Copy Diagnostics writes formatted version to clipboard'
+        );
+        assert.ok(
+          copiedText.includes('Active Plugins: codelab.demo-plugin'),
+          'Copy Diagnostics includes active plugins'
+        );
+        assert.equal(toasts[toasts.length - 1].type, 'success');
+
+        // Clipboard rejection fallback
+        setNavigator({
+          userAgent: 'TestAgent/1.0',
+          clipboard: {
+            writeText: async () => {
+              throw new Error('Permission denied');
+            }
+          }
+        });
+        copyBtn.click();
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(toasts[toasts.length - 1].type, 'error');
+
+        // Missing navigator.clipboard fallback
+        setNavigator({ userAgent: 'TestAgent/1.0' });
+        copyBtn.click();
+        await new Promise((r) => setTimeout(r, 0));
+        assert.equal(toasts[toasts.length - 1].type, 'error');
+
+        wb.closeModal();
+
+        // Missing this.plugins should not throw
+        wb.plugins = null;
+        wb._previewSwReady = false;
+        assert.doesNotThrow(() => wb.showAboutModal());
+        const diagAfter = wb._getAboutDiagnostics();
+        assert.deepEqual(diagAfter.activePlugins, []);
+        assert.equal(diagAfter.previewServiceWorker, false);
+        wb.closeModal();
+      } finally {
+        if (origNavDesc) {
+          Object.defineProperty(globalThis, 'navigator', origNavDesc);
+        } else {
+          delete globalThis.navigator;
+        }
+        wb.destroy();
+        container.remove();
+      }
+    }
+  );
+
   console.log(`\nModalDialogController suite: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }
