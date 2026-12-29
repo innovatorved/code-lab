@@ -507,18 +507,27 @@ function openToolchainIdb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function getCachedAsset(key: string): Promise<Uint8Array | null> {
+function closeToolchainIdb(db: IDBDatabase | null): void {
+  if (!db) return;
+  try {
+    db.close();
+  } catch (err) {
+    void err;
+  }
+}
+
+async function getCachedAsset(
+  key: string,
+  sharedDb?: IDBDatabase | null
+): Promise<Uint8Array | null> {
   const mem = memoryAssetCache.get(key);
   if (mem) return mem;
-  const db = await openToolchainIdb();
+  const ownsDb = sharedDb === undefined;
+  const db = ownsDb ? await openToolchainIdb() : sharedDb;
   if (!db) return null;
   return new Promise((resolve) => {
     const closeDb = () => {
-      try {
-        db.close();
-      } catch (err) {
-        void err;
-      }
+      if (ownsDb) closeToolchainIdb(db);
     };
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
@@ -549,17 +558,18 @@ async function getCachedAsset(key: string): Promise<Uint8Array | null> {
   });
 }
 
-async function setCachedAsset(key: string, data: Uint8Array): Promise<void> {
+async function setCachedAsset(
+  key: string,
+  data: Uint8Array,
+  sharedDb?: IDBDatabase | null
+): Promise<void> {
   memoryAssetCache.set(key, data);
-  const db = await openToolchainIdb();
+  const ownsDb = sharedDb === undefined;
+  const db = ownsDb ? await openToolchainIdb() : sharedDb;
   if (!db) return;
   return new Promise((resolve) => {
     const closeDb = () => {
-      try {
-        db.close();
-      } catch (err) {
-        void err;
-      }
+      if (ownsDb) closeToolchainIdb(db);
     };
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
@@ -578,6 +588,129 @@ async function setCachedAsset(key: string, data: Uint8Array): Promise<void> {
       if (err) resolve();
     }
   });
+}
+
+type ToolchainAssetId = 'sysroot' | 'clang' | 'lld';
+
+interface ToolchainAssetProgressState {
+  loadedBytes: number;
+  totalBytes: number;
+  done: boolean;
+  fromCache: boolean;
+}
+
+interface ToolchainDownloadProgressAggregator {
+  setTotal(id: ToolchainAssetId, totalBytes: number): void;
+  update(id: ToolchainAssetId, loadedBytes: number): void;
+  completeDownload(id: ToolchainAssetId, byteLength: number): void;
+  completeFromCache(id: ToolchainAssetId, byteLength: number, label: string): void;
+}
+
+function createToolchainProgressAggregator(
+  assets: Array<{ id: ToolchainAssetId; estimatedBytes: number }>,
+  emitProgress: (progress: CppToolchainProgress) => void
+): ToolchainDownloadProgressAggregator {
+  const states = new Map<ToolchainAssetId, ToolchainAssetProgressState>();
+  for (const asset of assets) {
+    states.set(asset.id, {
+      loadedBytes: 0,
+      totalBytes: asset.estimatedBytes,
+      done: false,
+      fromCache: false
+    });
+  }
+
+  let maxPercent = 0;
+  let lastEmitAt = 0;
+  let hasNetworkDownload = false;
+  const THROTTLE_MS = 100;
+
+  const emitDownloading = (force: boolean) => {
+    let loadedBytes = 0;
+    let totalBytes = 0;
+    let allDone = true;
+    for (const s of states.values()) {
+      loadedBytes += s.loadedBytes;
+      totalBytes += Math.max(s.totalBytes, s.loadedBytes);
+      if (!s.done) allDone = false;
+    }
+    if (!force && !allDone && loadedBytes <= 0) return;
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && !allDone && lastEmitAt !== 0 && now - lastEmitAt < THROTTLE_MS) {
+      return;
+    }
+    lastEmitAt = now;
+
+    const safeTotal = Math.max(totalBytes, loadedBytes, 1);
+    const rawPercent = Math.round((loadedBytes / safeTotal) * 100);
+    const cappedPercent = allDone ? 100 : Math.min(99, rawPercent);
+    const percent = Math.max(maxPercent, cappedPercent);
+    maxPercent = percent;
+
+    emitProgress({
+      stage: 'downloading',
+      loadedBytes,
+      totalBytes: Math.max(totalBytes, loadedBytes),
+      percent,
+      message: allDone
+        ? `Downloaded C++20 WebAssembly toolchain (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)`
+        : `Downloading C++20 WebAssembly toolchain (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+    });
+  };
+
+  const areAllDone = (): boolean => {
+    for (const s of states.values()) {
+      if (!s.done) return false;
+    }
+    return true;
+  };
+
+  return {
+    setTotal(id, totalBytes) {
+      const s = states.get(id);
+      if (s && totalBytes > 0) {
+        s.totalBytes = Math.max(totalBytes, s.loadedBytes);
+      }
+    },
+    update(id, loadedBytes) {
+      const s = states.get(id);
+      if (!s) return;
+      hasNetworkDownload = true;
+      s.loadedBytes = loadedBytes;
+      s.totalBytes = Math.max(s.totalBytes, loadedBytes);
+      emitDownloading(false);
+    },
+    completeDownload(id, byteLength) {
+      const s = states.get(id);
+      if (!s) return;
+      hasNetworkDownload = true;
+      s.loadedBytes = byteLength;
+      s.totalBytes = byteLength;
+      s.done = true;
+      emitDownloading(areAllDone());
+    },
+    completeFromCache(id, byteLength, label) {
+      const s = states.get(id);
+      if (s) {
+        s.loadedBytes = byteLength;
+        s.totalBytes = byteLength;
+        s.done = true;
+        s.fromCache = true;
+      }
+      if (!hasNetworkDownload) {
+        emitProgress({
+          stage: 'caching',
+          loadedBytes: byteLength,
+          totalBytes: byteLength,
+          percent: 100,
+          message: `Loaded ${label} from IndexedDB cache`
+        });
+      } else if (areAllDone()) {
+        emitDownloading(true);
+      }
+    }
+  };
 }
 
 /**
@@ -998,25 +1131,43 @@ export class CppToolchainManager {
     url: string,
     cacheKey: string,
     label: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: {
+      sharedDb?: IDBDatabase | null;
+      assetId?: ToolchainAssetId;
+      progress?: ToolchainDownloadProgressAggregator;
+      onLoadedBytes?: (bytes: Uint8Array) => Promise<void> | void;
+    }
   ): Promise<Uint8Array> {
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
 
+    const sharedDb = options?.sharedDb;
+    const assetId = options?.assetId;
+    const progress = options?.progress;
+    const onLoadedBytes = options?.onLoadedBytes;
+
     if (this.options.cacheInIndexedDB !== false) {
-      const cached = await getCachedAsset(cacheKey);
+      const cached = await getCachedAsset(cacheKey, sharedDb);
       if (signal && signal.aborted) {
         throw this._createAbortError();
       }
       if (cached) {
-        this._emitProgress({
-          stage: 'caching',
-          loadedBytes: cached.byteLength,
-          totalBytes: cached.byteLength,
-          percent: 100,
-          message: `Loaded ${label} from IndexedDB cache`
-        });
+        if (progress && assetId) {
+          progress.completeFromCache(assetId, cached.byteLength, label);
+        } else {
+          this._emitProgress({
+            stage: 'caching',
+            loadedBytes: cached.byteLength,
+            totalBytes: cached.byteLength,
+            percent: 100,
+            message: `Loaded ${label} from IndexedDB cache`
+          });
+        }
+        if (onLoadedBytes) {
+          await onLoadedBytes(cached);
+        }
         return cached;
       }
     }
@@ -1033,7 +1184,12 @@ export class CppToolchainManager {
       throw new Error(`Failed to download ${label} from ${url} (HTTP ${res.status})`);
     }
 
-    const totalBytes = Number(res.headers.get('content-length') || 0) || 12 * 1024 * 1024;
+    const contentLength = Number(res.headers?.get?.('content-length') || 0);
+    const totalBytes = contentLength || 12 * 1024 * 1024;
+    if (progress && assetId && contentLength > 0) {
+      progress.setTotal(assetId, contentLength);
+    }
+
     let data: Uint8Array;
 
     if (res.body && typeof res.body.getReader === 'function') {
@@ -1067,24 +1223,30 @@ export class CppToolchainManager {
           if (value) {
             chunks.push(value);
             loadedBytes += value.byteLength;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
-              lastEmitAt = now;
-              const percent = Math.min(
-                99,
-                Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
-              );
-              this._emitProgress({
-                stage: 'downloading',
-                loadedBytes,
-                totalBytes: Math.max(totalBytes, loadedBytes),
-                percent,
-                message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
-              });
+            if (progress && assetId) {
+              progress.update(assetId, loadedBytes);
+            } else {
+              const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
+                lastEmitAt = now;
+                const percent = Math.min(
+                  99,
+                  Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
+                );
+                this._emitProgress({
+                  stage: 'downloading',
+                  loadedBytes,
+                  totalBytes: Math.max(totalBytes, loadedBytes),
+                  percent,
+                  message: `Downloading ${label} (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+                });
+              }
             }
           }
         }
-        if (loadedBytes > 0) {
+        if (progress && assetId) {
+          progress.completeDownload(assetId, loadedBytes);
+        } else if (loadedBytes > 0) {
           this._emitProgress({
             stage: 'downloading',
             loadedBytes,
@@ -1111,10 +1273,24 @@ export class CppToolchainManager {
         throw this._createAbortError();
       }
       data = new Uint8Array(buf);
+      if (progress && assetId) {
+        progress.completeDownload(assetId, data.byteLength);
+      }
     }
 
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+
+    const postTasks: Array<Promise<unknown>> = [];
     if (this.options.cacheInIndexedDB !== false) {
-      await setCachedAsset(cacheKey, data);
+      postTasks.push(setCachedAsset(cacheKey, data, sharedDb));
+    }
+    if (onLoadedBytes) {
+      postTasks.push(Promise.resolve(onLoadedBytes(data)));
+    }
+    if (postTasks.length > 0) {
+      await Promise.all(postTasks);
     }
 
     return data;
@@ -1132,17 +1308,24 @@ export class CppToolchainManager {
     }
   }
 
-  private async _compileCachedModules(): Promise<void> {
+  private async _compileClangIfNeeded(): Promise<void> {
     if (this.clangWasm && this._clangCompiledBytes !== this.clangWasm) {
       const bytes = this.clangWasm;
       this.clangModule = await this._compileWasmModule(bytes);
       this._clangCompiledBytes = bytes;
     }
+  }
+
+  private async _compileLldIfNeeded(): Promise<void> {
     if (this.lldWasm && this._lldCompiledBytes !== this.lldWasm) {
       const bytes = this.lldWasm;
       this.lldModule = await this._compileWasmModule(bytes);
       this._lldCompiledBytes = bytes;
     }
+  }
+
+  private async _compileCachedModules(): Promise<void> {
+    await Promise.all([this._compileClangIfNeeded(), this._compileLldIfNeeded()]);
   }
 
   async ensureLoaded(signal?: AbortSignal): Promise<void> {
@@ -1176,6 +1359,25 @@ export class CppToolchainManager {
     }
 
     this._loadingPromise = (async () => {
+      const internalAbortController =
+        typeof AbortController === 'function' ? new AbortController() : null;
+      const effectiveSignal = internalAbortController ? internalAbortController.signal : signal;
+      let firstNonAbortError: unknown = null;
+      let sharedDb: IDBDatabase | null = null;
+
+      const onCallerAbort = () => {
+        if (internalAbortController && !internalAbortController.signal.aborted) {
+          internalAbortController.abort(signal?.reason);
+        }
+      };
+      if (signal && internalAbortController) {
+        if (signal.aborted) {
+          internalAbortController.abort(signal.reason);
+        } else {
+          signal.addEventListener('abort', onCallerAbort, { once: true });
+        }
+      }
+
       try {
         const needsFetch = !hasAllAssets;
         if (needsFetch) {
@@ -1188,33 +1390,124 @@ export class CppToolchainManager {
           const sysrootUrl =
             this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
 
-          if (!this.sysrootTar) {
-            this.sysrootTar = await this._fetchAssetWithProgress(
-              sysrootUrl,
-              `sysroot:${sysrootUrl}`,
-              'WASI C++20 Sysroot (libc + libc++)',
-              signal
+          const sysrootKey = `sysroot:${sysrootUrl}`;
+          const clangKey = `clang:${clangUrl}`;
+          const lldKey = `lld:${lldUrl}`;
+
+          const needSysroot = !this.sysrootTar;
+          const needClang = !this.clangWasm;
+          const needLld = !this.lldWasm;
+
+          const cacheEnabled = this.options.cacheInIndexedDB !== false;
+          const needsIdbOpen =
+            cacheEnabled &&
+            ((needSysroot && !memoryAssetCache.has(sysrootKey)) ||
+              (needClang && !memoryAssetCache.has(clangKey)) ||
+              (needLld && !memoryAssetCache.has(lldKey)));
+
+          if (needsIdbOpen) {
+            sharedDb = await openToolchainIdb();
+            if (effectiveSignal && effectiveSignal.aborted) {
+              throw this._createAbortError();
+            }
+          }
+
+          const assetEstimates: Array<{ id: ToolchainAssetId; estimatedBytes: number }> = [];
+          if (needSysroot) assetEstimates.push({ id: 'sysroot', estimatedBytes: 8 * 1024 * 1024 });
+          if (needClang) assetEstimates.push({ id: 'clang', estimatedBytes: 24 * 1024 * 1024 });
+          if (needLld) assetEstimates.push({ id: 'lld', estimatedBytes: 12 * 1024 * 1024 });
+
+          const progressAggregator = createToolchainProgressAggregator(assetEstimates, (p) =>
+            this._emitProgress(p)
+          );
+
+          const runTask = <T>(fn: () => Promise<T>): Promise<T> =>
+            fn().catch((taskErr: unknown) => {
+              if (!this._isAbortError(taskErr, signal) && firstNonAbortError === null) {
+                firstNonAbortError = taskErr;
+              }
+              if (internalAbortController && !internalAbortController.signal.aborted) {
+                internalAbortController.abort(taskErr);
+              }
+              throw taskErr;
+            });
+
+          const tasks: Array<Promise<unknown>> = [];
+
+          if (needSysroot) {
+            tasks.push(
+              runTask(async () => {
+                this.sysrootTar = await this._fetchAssetWithProgress(
+                  sysrootUrl,
+                  sysrootKey,
+                  'WASI C++20 Sysroot (libc + libc++)',
+                  effectiveSignal,
+                  {
+                    sharedDb,
+                    assetId: 'sysroot',
+                    progress: progressAggregator
+                  }
+                );
+              })
             );
           }
-          if (!this.clangWasm) {
-            this.clangWasm = await this._fetchAssetWithProgress(
-              clangUrl,
-              `clang:${clangUrl}`,
-              'Clang C++20 WebAssembly Compiler (clang.wasm)',
-              signal
+
+          if (needClang) {
+            tasks.push(
+              runTask(async () => {
+                await this._fetchAssetWithProgress(
+                  clangUrl,
+                  clangKey,
+                  'Clang C++20 WebAssembly Compiler (clang.wasm)',
+                  effectiveSignal,
+                  {
+                    sharedDb,
+                    assetId: 'clang',
+                    progress: progressAggregator,
+                    onLoadedBytes: async (bytes) => {
+                      this.clangWasm = bytes;
+                      await this._compileClangIfNeeded();
+                    }
+                  }
+                );
+              })
             );
+          } else {
+            tasks.push(runTask(() => this._compileClangIfNeeded()));
           }
-          if (!this.lldWasm) {
-            this.lldWasm = await this._fetchAssetWithProgress(
-              lldUrl,
-              `lld:${lldUrl}`,
-              'LLD WebAssembly Linker (lld.wasm)',
-              signal
+
+          if (needLld) {
+            tasks.push(
+              runTask(async () => {
+                await this._fetchAssetWithProgress(
+                  lldUrl,
+                  lldKey,
+                  'LLD WebAssembly Linker (lld.wasm)',
+                  effectiveSignal,
+                  {
+                    sharedDb,
+                    assetId: 'lld',
+                    progress: progressAggregator,
+                    onLoadedBytes: async (bytes) => {
+                      this.lldWasm = bytes;
+                      await this._compileLldIfNeeded();
+                    }
+                  }
+                );
+              })
             );
+          } else {
+            tasks.push(runTask(() => this._compileLldIfNeeded()));
           }
+
+          await Promise.all(tasks);
+        } else {
+          await this._compileCachedModules();
         }
 
-        await this._compileCachedModules();
+        if (effectiveSignal && effectiveSignal.aborted) {
+          throw this._createAbortError();
+        }
 
         this.nativeToolchainUnavailable = false;
         this.loadError = null;
@@ -1234,19 +1527,25 @@ export class CppToolchainManager {
           });
         }
       } catch (err: unknown) {
-        if (this._isAbortError(err, signal)) {
-          throw err;
+        const resolvedErr =
+          firstNonAbortError !== null && !(signal && signal.aborted) ? firstNonAbortError : err;
+        if (this._isAbortError(resolvedErr, signal)) {
+          throw resolvedErr;
         }
         this.nativeToolchainUnavailable = true;
-        this.loadError = err;
+        this.loadError = resolvedErr;
         this._emitProgress({
           stage: 'error',
           loadedBytes: 0,
           totalBytes: 0,
           percent: 0,
-          message: `C++20 WebAssembly toolchain failed to load (${getCppErrorMessage(err)}). Run again to retry.`
+          message: `C++20 WebAssembly toolchain failed to load (${getCppErrorMessage(resolvedErr)}). Run again to retry.`
         });
       } finally {
+        if (signal && internalAbortController) {
+          signal.removeEventListener('abort', onCallerAbort);
+        }
+        closeToolchainIdb(sharedDb);
         this._loadingPromise = null;
       }
     })();

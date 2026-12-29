@@ -1324,6 +1324,390 @@ async function main() {
     }
   });
 
+  await test('5.8 Cold ensureLoaded fetches all 3 assets concurrently, opens IDB once, pipelines lld compile, and emits monotonic progress', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    const store = new Map();
+    let idbOpens = 0;
+    let idbCloses = 0;
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+        setTimeout(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() {},
+            close() {
+              idbCloses++;
+            },
+            transaction() {
+              const tx = { oncomplete: null, onerror: null };
+              tx.objectStore = () => ({
+                get(key) {
+                  const getReq = { result: undefined, onsuccess: null, onerror: null };
+                  setTimeout(() => {
+                    getReq.result = store.get(key);
+                    if (getReq.onsuccess) getReq.onsuccess();
+                  }, 5);
+                  return getReq;
+                },
+                put(val, key) {
+                  setTimeout(() => {
+                    store.set(key, val);
+                    if (tx.oncomplete) tx.oncomplete();
+                  }, 5);
+                }
+              });
+              return tx;
+            }
+          };
+          if (req.onsuccess) req.onsuccess();
+        }, 5);
+        return req;
+      }
+    };
+
+    const validWasm = buildWasiPrintWasm('', 0);
+    const lldWasmBytes = new Uint8Array(validWasm);
+    const clangWasmBytes = new Uint8Array(validWasm);
+    const sysrootBytes = cppExtMod.createTarArchive({});
+
+    let activeFetches = 0;
+    let maxFetchConcurrency = 0;
+    let clangDownloadFinished = false;
+    let lldCompileStartedBeforeClangFinished = false;
+
+    globalThis.fetch = async (url) => {
+      activeFetches++;
+      maxFetchConcurrency = Math.max(maxFetchConcurrency, activeFetches);
+
+      const isClang = url.includes('clang.wasm');
+      const isLld = url.includes('lld.wasm');
+      const payload = isClang ? clangWasmBytes : isLld ? lldWasmBytes : sysrootBytes;
+      const chunkDelay = isClang ? 35 : isLld ? 8 : 12;
+      const totalChunks = isClang ? 4 : 2;
+      let chunkIdx = 0;
+
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (k) => (k.toLowerCase() === 'content-length' ? String(payload.byteLength) : null)
+        },
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (chunkIdx >= totalChunks) {
+                  activeFetches--;
+                  if (isClang) clangDownloadFinished = true;
+                  return { done: true, value: undefined };
+                }
+                await new Promise((r) => setTimeout(r, chunkDelay));
+                const start = Math.floor((chunkIdx * payload.byteLength) / totalChunks);
+                const end = Math.floor(((chunkIdx + 1) * payload.byteLength) / totalChunks);
+                chunkIdx++;
+                return { done: false, value: payload.subarray(start, end) };
+              },
+              async cancel() {
+                activeFetches = Math.max(0, activeFetches - 1);
+              }
+            };
+          }
+        }
+      };
+    };
+
+    let compileCalls = 0;
+    WebAssembly.compile = async function (bytes) {
+      compileCalls++;
+      // lld arrives much earlier than clang; verify its compile begins before clang finishes downloading
+      if (!clangDownloadFinished) {
+        lldCompileStartedBeforeClangFinished = true;
+      }
+      return origCompile.call(this, bytes);
+    };
+
+    const downloadingPercents = [];
+    const stages = [];
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        toolchainUrl: `https://parallel-cold-${Date.now()}.invalid/clang`,
+        onProgress: (ev) => {
+          stages.push(ev.stage);
+          if (ev.stage === 'downloading') {
+            downloadingPercents.push(ev.percent);
+          }
+        }
+      });
+
+      await toolchain.ensureLoaded();
+
+      assert.equal(maxFetchConcurrency, 3, 'all 3 asset fetches must run concurrently');
+      assert.equal(idbOpens, 1, 'IndexedDB must be opened exactly once on cold start');
+      assert.equal(idbCloses, 1, 'IndexedDB connection must be closed once in finally');
+      assert.equal(
+        lldCompileStartedBeforeClangFinished,
+        true,
+        'lld.wasm compilation must start before clang.wasm finishes downloading'
+      );
+      assert.equal(compileCalls, 2);
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+      assert.ok(downloadingPercents.length >= 2, 'must emit downloading progress events');
+      for (let i = 1; i < downloadingPercents.length; i++) {
+        assert.ok(
+          downloadingPercents[i] >= downloadingPercents[i - 1],
+          `downloading percent must be monotonic (${downloadingPercents.join(', ')})`
+        );
+      }
+      assert.equal(
+        downloadingPercents[downloadingPercents.length - 1],
+        100,
+        'final downloading progress must reach 100%'
+      );
+      assert.equal(stages[stages.length - 1], 'ready');
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
+  await test('5.9 Warm IndexedDB ensureLoaded opens IDB once, skips fetch, and compiles clang + lld concurrently', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    const baseUrl = `https://parallel-warm-${Date.now()}.invalid/clang`;
+    const validWasm = buildWasiPrintWasm('', 0);
+    const store = new Map([
+      [`sysroot:${baseUrl}/sysroot.tar`, cppExtMod.createTarArchive({})],
+      [`clang:${baseUrl}/clang.wasm`, new Uint8Array(validWasm)],
+      [`lld:${baseUrl}/lld.wasm`, new Uint8Array(validWasm)]
+    ]);
+
+    let idbOpens = 0;
+    let idbCloses = 0;
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+        setTimeout(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() {},
+            close() {
+              idbCloses++;
+            },
+            transaction() {
+              const tx = { oncomplete: null, onerror: null };
+              tx.objectStore = () => ({
+                get(key) {
+                  const getReq = { result: undefined, onsuccess: null, onerror: null };
+                  setTimeout(() => {
+                    getReq.result = store.get(key);
+                    if (getReq.onsuccess) getReq.onsuccess();
+                  }, 5);
+                  return getReq;
+                },
+                put() {}
+              });
+              return tx;
+            }
+          };
+          if (req.onsuccess) req.onsuccess();
+        }, 5);
+        return req;
+      }
+    };
+
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      throw new Error('fetch must not be called on warm cache');
+    };
+
+    let activeCompiles = 0;
+    let maxCompileConcurrency = 0;
+    WebAssembly.compile = async function (bytes) {
+      activeCompiles++;
+      maxCompileConcurrency = Math.max(maxCompileConcurrency, activeCompiles);
+      await new Promise((r) => setTimeout(r, 25));
+      const mod = await origCompile.call(this, bytes);
+      activeCompiles--;
+      return mod;
+    };
+
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({ toolchainUrl: baseUrl });
+      await toolchain.ensureLoaded();
+
+      assert.equal(fetchCalls, 0, 'warm cache must not invoke fetch');
+      assert.equal(idbOpens, 1, 'warm cache must open IndexedDB exactly once');
+      assert.equal(idbCloses, 1, 'warm cache must close IndexedDB once');
+      assert.equal(
+        maxCompileConcurrency,
+        2,
+        'clang.wasm and lld.wasm must compile concurrently on warm start'
+      );
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
+  await test('5.10 Multi-fetch abort propagation cancels all sibling fetches on caller abort and on single-asset failure', async () => {
+    const origFetch = globalThis.fetch;
+
+    try {
+      // Case A: Caller AbortSignal cancels all 3 active fetches
+      let abortedCountA = 0;
+      let startedCountA = 0;
+      globalThis.fetch = async (_url, init) => {
+        startedCountA++;
+        const sig = init && init.signal;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => String(4 * 1024 * 1024) },
+          body: {
+            getReader() {
+              return {
+                async read() {
+                  return new Promise((_resolve, reject) => {
+                    const onAbort = () => {
+                      abortedCountA++;
+                      const err = new Error('aborted');
+                      err.name = 'AbortError';
+                      reject(err);
+                    };
+                    if (sig) {
+                      if (sig.aborted) onAbort();
+                      else sig.addEventListener('abort', onAbort, { once: true });
+                    }
+                  });
+                },
+                async cancel() {}
+              };
+            }
+          }
+        };
+      };
+
+      const toolchainA = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: `https://abort-all-${Date.now()}.invalid/clang`
+      });
+      const ctrl = new AbortController();
+      const promiseA = toolchainA.ensureLoaded(ctrl.signal);
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(startedCountA, 3, 'all 3 fetches should be in-flight');
+
+      ctrl.abort('cancelled');
+      await assert.rejects(
+        () => promiseA,
+        (err) => err && err.name === 'AbortError'
+      );
+      assert.equal(abortedCountA, 3, 'all 3 active fetches must receive abort');
+      assert.equal(toolchainA._loadingPromise, null);
+      assert.equal(toolchainA.nativeToolchainUnavailable, false);
+
+      // Case B: Single asset failure aborts sibling fetches and emits one error progress event
+      let siblingAbortsB = 0;
+      const errorEventsB = [];
+      globalThis.fetch = async (url, init) => {
+        const sig = init && init.signal;
+        if (url.includes('sysroot.tar')) {
+          await new Promise((r) => setTimeout(r, 10));
+          return { ok: false, status: 503, headers: { get: () => null } };
+        }
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            siblingAbortsB++;
+            const err = new Error('sibling aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (sig) {
+            if (sig.aborted) onAbort();
+            else sig.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      };
+
+      const toolchainB = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: `https://sibling-abort-${Date.now()}.invalid/clang`,
+        onProgress: (ev) => {
+          if (ev.stage === 'error') errorEventsB.push(ev);
+        }
+      });
+      await toolchainB.ensureLoaded();
+      assert.equal(siblingAbortsB, 2, 'both sibling fetches must be aborted when one asset fails');
+      assert.equal(toolchainB.nativeToolchainUnavailable, true);
+      assert.ok(toolchainB.loadError);
+      assert.equal(errorEventsB.length, 1, 'must emit exactly one error progress event');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.11 Pre-injected assets skip network and IndexedDB and compile both WASM modules concurrently', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    let fetchCalls = 0;
+    let idbOpens = 0;
+    let activeCompiles = 0;
+    let maxCompileConcurrency = 0;
+
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      throw new Error('fetch must not be called when assets are pre-injected');
+    };
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        throw new Error('indexedDB.open must not be called when assets are pre-injected');
+      }
+    };
+    WebAssembly.compile = async function (bytes) {
+      activeCompiles++;
+      maxCompileConcurrency = Math.max(maxCompileConcurrency, activeCompiles);
+      await new Promise((r) => setTimeout(r, 20));
+      const mod = await origCompile.call(this, bytes);
+      activeCompiles--;
+      return mod;
+    };
+
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        clangWasm: buildWasiPrintWasm('', 0),
+        lldWasm: buildWasiPrintWasm('', 0),
+        sysrootTar: cppExtMod.createTarArchive({})
+      });
+      await toolchain.ensureLoaded();
+
+      assert.equal(fetchCalls, 0);
+      assert.equal(idbOpens, 0);
+      assert.equal(maxCompileConcurrency, 2, 'pre-injected WASM modules must compile concurrently');
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`
