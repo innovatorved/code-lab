@@ -2734,6 +2734,13 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
   const targetDir = PosixPath.normalize(options.targetDir || '/workspace');
   const maxFiles = options.maxFiles || 250;
   const maxFileSize = options.maxFileSize || 512 * 1024;
+  const DEFAULT_CLONE_CONCURRENCY = 12;
+  const MAX_CLONE_CONCURRENCY = 64;
+  const rawConcurrency = options.concurrency;
+  const concurrency =
+    typeof rawConcurrency === 'number' && Number.isFinite(rawConcurrency) && rawConcurrency >= 1
+      ? Math.min(MAX_CLONE_CONCURRENCY, Math.floor(rawConcurrency))
+      : DEFAULT_CLONE_CONCURRENCY;
   const authToken = typeof options.token === 'string' ? options.token.trim() : '';
   const requestedBranch = options.branch || parsed.commitSha || parsed.branch || null;
   const { owner, repo } = parsed;
@@ -3102,6 +3109,52 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     );
   }
 
+  throwIfAborted();
+
+  // Start best-effort recent commits fetch immediately once resolvedBranch is known,
+  // overlapping it with file downloads instead of waiting for a serial round-trip.
+  const commitsPromise = (async () => {
+    try {
+      const commitsRes = await fetchFn(
+        `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
+        { headers: apiHeaders, signal }
+      );
+      if (commitsRes && commitsRes.ok) {
+        const commitsJson = await commitsRes.json();
+        if (Array.isArray(commitsJson) && commitsJson.length > 0) {
+          return commitsJson.map((c, idx) => {
+            const msgText =
+              c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
+            const fallbackHash = computeGitShortHash(
+              `${cloneOwner}/${cloneRepo}:${resolvedBranch}:${idx}:${msgText}`
+            );
+            const ts =
+              c.commit && c.commit.author && c.commit.author.date
+                ? Date.parse(c.commit.author.date) || Date.now()
+                : Date.now();
+            return {
+              hash: String(c.sha || fallbackHash).slice(0, 7),
+              author:
+                c.commit && c.commit.author
+                  ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
+                  : `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
+              date: new Date(ts).toUTCString(),
+              timestamp: ts,
+              message: msgText
+            };
+          });
+        }
+      }
+    } catch (err) {
+      _shellLogger.debug('Optional commit history fetch skipped.', err);
+    }
+    return [];
+  })();
+  // Attach rejection handler immediately so an early abort never triggers unhandledRejection.
+  commitsPromise.catch((err) => {
+    _shellLogger.debug('Overlapped commit history fetch failed.', err);
+  });
+
   // Filter subpath if specified (e.g. /tree/main/examples)
   const subPrefix = parsed.subpath ? parsed.subpath.replace(/^\/+|\/+$/g, '') + '/' : null;
   const filtered = [];
@@ -3168,78 +3221,100 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     vfs.mkdirSync(targetDir, { recursive: true });
   }
 
-  const headSnapshot = {};
+  const downloadedTexts: Array<string | null> = new Array(selectedFiles.length).fill(null);
+  const postDownloadTooLarge: boolean[] = new Array(selectedFiles.length).fill(false);
   let filesWritten = 0;
   let totalBytes = 0;
-  const BATCH_SIZE = 12;
   const rawFetchInit = authToken
     ? { headers: { Authorization: `Bearer ${authToken}` }, signal }
     : { signal };
 
-  for (let i = 0; i < selectedFiles.length; i += BATCH_SIZE) {
-    throwIfAborted();
-    const batch = selectedFiles.slice(i, i + BATCH_SIZE);
-    await Promise.all(
-      batch.map(async (entry) => {
-        throwIfAborted();
-        const encodedPath = entry.repoPath.split('/').map(encodeURIComponent).join('/');
-        const rawUrl = `https://raw.githubusercontent.com/${cloneOwner}/${cloneRepo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
-        const cdnUrl = `https://cdn.jsdelivr.net/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+  const downloadQueue = selectedFiles.map((entry, index) => ({ entry, index }));
+  try {
+    await drainDynamicQueue(downloadQueue, concurrency, async ({ entry, index }) => {
+      throwIfAborted();
+      const encodedPath = entry.repoPath.split('/').map(encodeURIComponent).join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${cloneOwner}/${cloneRepo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+      const cdnUrl = `https://cdn.jsdelivr.net/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
 
-        let text = null;
+      let text = null;
+      try {
+        const r1 = await fetchFn(rawUrl, rawFetchInit);
+        if (r1 && r1.ok) {
+          text = await r1.text();
+        }
+      } catch (err) {
+        if (isAbortErr(err)) throw err;
+      }
+
+      if (text === null && !authToken) {
+        throwIfAborted();
         try {
-          const r1 = await fetchFn(rawUrl, rawFetchInit);
-          if (r1 && r1.ok) {
-            text = await r1.text();
+          const r2 = await fetchFn(cdnUrl, { signal });
+          if (r2 && r2.ok) {
+            text = await r2.text();
           }
         } catch (err) {
           if (isAbortErr(err)) throw err;
         }
+      }
 
-        if (text === null && !authToken) {
-          try {
-            const r2 = await fetchFn(cdnUrl, { signal });
-            if (r2 && r2.ok) {
-              text = await r2.text();
-            }
-          } catch (err) {
-            if (isAbortErr(err)) throw err;
-          }
-        }
+      throwIfAborted();
 
-        if (text !== null && text.length > maxFileSize) {
-          skippedTooLarge++;
-          if (sampleTooLarge.length < MAX_SAMPLE_PATHS) sampleTooLarge.push(entry.destPath);
-          return;
-        }
+      if (text !== null && text.length > maxFileSize) {
+        skippedTooLarge++;
+        postDownloadTooLarge[index] = true;
+        return;
+      }
 
-        if (text !== null) {
-          const absPath = PosixPath.join(targetDir, entry.destPath);
-          const parentDir = PosixPath.dirname(absPath);
-          if (!vfs.existsSync(parentDir)) {
-            vfs.mkdirSync(parentDir, { recursive: true });
-          }
-          vfs.writeFileSync(absPath, text);
-          headSnapshot[entry.destPath] = text;
-          filesWritten++;
-          totalBytes += text.length;
-          if (onProgress) {
-            onProgress({
-              phase: 'downloading',
-              message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`,
-              loaded: filesWritten,
-              total: totalToDownload
-            });
-          }
-          if (typeof options.onFile === 'function') {
-            options.onFile(absPath, text, entry.destPath);
-          }
+      if (text !== null) {
+        const absPath = PosixPath.join(targetDir, entry.destPath);
+        const parentDir = PosixPath.dirname(absPath);
+        if (!vfs.existsSync(parentDir)) {
+          vfs.mkdirSync(parentDir, { recursive: true });
         }
-      })
-    );
+        vfs.writeFileSync(absPath, text);
+        downloadedTexts[index] = text;
+        filesWritten++;
+        totalBytes += text.length;
+        if (onProgress) {
+          onProgress({
+            phase: 'downloading',
+            message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`,
+            loaded: filesWritten,
+            total: totalToDownload
+          });
+        }
+        if (typeof options.onFile === 'function') {
+          options.onFile(absPath, text, entry.destPath);
+        }
+      }
+    });
+  } catch (err) {
+    if (isAbortErr(err)) {
+      throw err instanceof GitHubCloneError
+        ? err
+        : new GitHubCloneError('ABORTED', 'fatal: clone cancelled (SIGINT)', {
+            repo: `${cloneOwner}/${cloneRepo}`,
+            cause: err
+          });
+    }
+    throw err;
   }
 
   throwIfAborted();
+
+  // Reconstruct headSnapshot and post-download too-large samples in deterministic
+  // priority-sorted selectedFiles order regardless of worker completion order.
+  const headSnapshot: Record<string, string> = {};
+  for (let i = 0; i < selectedFiles.length; i++) {
+    const content = downloadedTexts[i];
+    if (content !== null) {
+      headSnapshot[selectedFiles[i].destPath] = content;
+    } else if (postDownloadTooLarge[i] && sampleTooLarge.length < MAX_SAMPLE_PATHS) {
+      sampleTooLarge.push(selectedFiles[i].destPath);
+    }
+  }
 
   if (onProgress) {
     onProgress({
@@ -3261,42 +3336,9 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = ${parsed.url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "${resolvedBranch}"]\n\tremote = origin\n\tmerge = refs/heads/${resolvedBranch}\n`
   );
 
-  // Fetch recent commits (best-effort)
-  let commits = [];
-  try {
-    const commitsRes = await fetchFn(
-      `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
-      { headers: apiHeaders, signal }
-    );
-    if (commitsRes && commitsRes.ok) {
-      const commitsJson = await commitsRes.json();
-      if (Array.isArray(commitsJson) && commitsJson.length > 0) {
-        commits = commitsJson.map((c, idx) => {
-          const msgText =
-            c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
-          const fallbackHash = computeGitShortHash(
-            `${cloneOwner}/${cloneRepo}:${resolvedBranch}:${idx}:${msgText}`
-          );
-          const ts =
-            c.commit && c.commit.author && c.commit.author.date
-              ? Date.parse(c.commit.author.date) || Date.now()
-              : Date.now();
-          return {
-            hash: String(c.sha || fallbackHash).slice(0, 7),
-            author:
-              c.commit && c.commit.author
-                ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
-                : `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
-            date: new Date(ts).toUTCString(),
-            timestamp: ts,
-            message: msgText
-          };
-        });
-      }
-    }
-  } catch (err) {
-    _shellLogger.debug('Optional commit history fetch skipped.', err);
-  }
+  // Await overlapped best-effort recent commits fetch
+  let commits = await commitsPromise;
+  throwIfAborted();
 
   if (commits.length === 0) {
     const cloneTs = Date.now();

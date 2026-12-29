@@ -31176,6 +31176,7 @@ class CodeLabWorkbench {
         token: typeof options.token === 'string' ? options.token : undefined,
         maxFiles: options.maxFiles || 250,
         maxFileSize: options.maxFileSize || 512 * 1024,
+        concurrency: options.concurrency,
         fetchImpl: wrappedFetch,
         signal: abortCtrl.signal,
         onProgress: options.onProgress
