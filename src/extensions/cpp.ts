@@ -28,6 +28,8 @@ export interface CppVfsLike {
   writeFileSync: (path: string, content: string | Uint8Array) => void;
   readFileSync(path: string, encoding: 'utf8' | 'utf-8'): string;
   readFileSync(path: string): Uint8Array | ArrayLike<number>;
+  readdirSync?: (path: string) => string[];
+  statSync?: (path: string) => { isDirectory?: () => boolean; isFile?: () => boolean };
   chmodSync?: (path: string, mode: number) => void;
   rmSync?: (path: string, options?: { recursive?: boolean; force?: boolean }) => void;
 }
@@ -392,6 +394,25 @@ inline int& failedCount() {
   return count;
 }
 
+#if !defined(__cpp_exceptions)
+inline bool& currentTestFailed() {
+  static bool failed = false;
+  return failed;
+}
+
+inline AssertionFailure& currentTestFailure() {
+  static AssertionFailure af("");
+  return af;
+}
+
+inline void reportFailure(AssertionFailure af) {
+  if (!currentTestFailed()) {
+    currentTestFailed() = true;
+    currentTestFailure() = std::move(af);
+  }
+}
+#endif
+
 inline void runTest(const std::string& name, const std::function<void()>& fn) {
   std::string fullName = name;
   const auto& stack = currentSuiteStack();
@@ -402,6 +423,7 @@ inline void runTest(const std::string& name, const std::function<void()>& fn) {
     fullName = oss.str();
   }
   auto t0 = std::chrono::steady_clock::now();
+#if defined(__cpp_exceptions)
   try {
     fn();
     auto t1 = std::chrono::steady_clock::now();
@@ -426,16 +448,39 @@ inline void runTest(const std::string& name, const std::function<void()>& fn) {
               << "\\",\\"passed\\":false,\\"durationMs\\":" << ms
               << ",\\"error\\":{\\"message\\":\\"" << escapeJson(ex.what()) << "\\"}}\\n";
   }
+#else
+  currentTestFailed() = false;
+  fn();
+  auto t1 = std::chrono::steady_clock::now();
+  double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+  if (!currentTestFailed()) {
+    std::cout << "__CODELAB_TEST__:{\\"name\\":\\"" << escapeJson(fullName)
+              << "\\",\\"passed\\":true,\\"durationMs\\":" << ms << "}\\n";
+  } else {
+    failedCount()++;
+    const auto& af = currentTestFailure();
+    std::cout << "__CODELAB_TEST__:{\\"name\\":\\"" << escapeJson(fullName)
+              << "\\",\\"passed\\":false,\\"durationMs\\":" << ms
+              << ",\\"error\\":{\\"message\\":\\"" << escapeJson(af.message)
+              << "\\",\\"actual\\":\\"" << escapeJson(af.actual)
+              << "\\",\\"expected\\":\\"" << escapeJson(af.expected)
+              << "\\",\\"operator\\":\\"" << escapeJson(af.op) << "\\"}}\\n";
+  }
+#endif
 }
 
 inline void runSuite(const std::string& suiteName, const std::function<void()>& fn) {
   currentSuiteStack().push_back(suiteName);
+#if defined(__cpp_exceptions)
   try {
     fn();
   } catch (...) {
     currentSuiteStack().pop_back();
     throw;
   }
+#else
+  fn();
+#endif
   currentSuiteStack().pop_back();
 }
 
@@ -446,7 +491,11 @@ inline void assertEq(const A& actual, const B& expected, const char* exprA, cons
     std::string eStr = formatVal(expected);
     std::ostringstream msg;
     msg << "Line " << line << ": Expected " << exprA << " == " << exprB << " (got " << aStr << ", expected " << eStr << ")";
+#if defined(__cpp_exceptions)
     throw AssertionFailure(msg.str(), aStr, eStr, "==");
+#else
+    reportFailure(AssertionFailure(msg.str(), aStr, eStr, "=="));
+#endif
   }
 }
 
@@ -457,7 +506,11 @@ inline void assertNe(const A& actual, const B& expected, const char* exprA, cons
     std::string eStr = formatVal(expected);
     std::ostringstream msg;
     msg << "Line " << line << ": Expected " << exprA << " != " << exprB << " (both were " << aStr << ")";
+#if defined(__cpp_exceptions)
     throw AssertionFailure(msg.str(), aStr, eStr, "!=");
+#else
+    reportFailure(AssertionFailure(msg.str(), aStr, eStr, "!="));
+#endif
   }
 }
 
@@ -465,7 +518,11 @@ inline void assertBool(bool cond, bool expected, const char* expr, int line) {
   if (cond != expected) {
     std::ostringstream msg;
     msg << "Line " << line << ": Expected " << expr << " to be " << (expected ? "true" : "false");
+#if defined(__cpp_exceptions)
     throw AssertionFailure(msg.str(), cond ? "true" : "false", expected ? "true" : "false", "bool");
+#else
+    reportFailure(AssertionFailure(msg.str(), cond ? "true" : "false", expected ? "true" : "false", "bool"));
+#endif
   }
 }
 
@@ -753,9 +810,340 @@ export interface CppCompileResult {
   stderr: string;
 }
 
-export const DEFAULT_CPP_CDN_BASE_URL = 'https://cdn.jsdelivr.net/npm/@yowasp/clang';
+export const DEFAULT_CPP_CDN_BASE_URL =
+  'https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20695-13';
 export type CppCompileOptions = CppCompileRequest;
 export type CppCompilerAdapter = CppToolchainManager;
+
+export type YoWaspTree = {
+  [name: string]: YoWaspTree | string | Uint8Array;
+};
+
+export interface YoWaspProgressEvent {
+  source?: object;
+  totalLength: number;
+  doneLength: number;
+}
+
+export interface YoWaspRunOptions {
+  stdin?: ((byteLength: number) => Uint8Array | null) | null;
+  stdout?: ((bytes: Uint8Array | null) => void) | null;
+  stderr?: ((bytes: Uint8Array | null) => void) | null;
+  decodeASCII?: boolean;
+  synchronously?: boolean;
+  fetchProgress?: (event: YoWaspProgressEvent) => void;
+}
+
+export type YoWaspCommand = (
+  args?: string[] | null,
+  files?: YoWaspTree,
+  options?: YoWaspRunOptions
+) => Promise<YoWaspTree | undefined> | YoWaspTree | undefined;
+
+export interface YoWaspExitError extends Error {
+  code: number;
+  files?: YoWaspTree;
+}
+
+export interface YoWaspClangModule {
+  commands?: {
+    'clang++'?: YoWaspCommand;
+    clang?: YoWaspCommand;
+    [key: string]: YoWaspCommand | undefined;
+  };
+  runClang?: YoWaspCommand;
+  Exit?: new (...args: unknown[]) => YoWaspExitError;
+  version?: string;
+}
+
+export type CppToolchainLoadErrorCategory = 'asset-missing' | 'invalid-module' | 'network';
+
+export interface CppToolchainLoadErrorInfo {
+  category: CppToolchainLoadErrorCategory;
+  message: string;
+  url?: string;
+  status?: number;
+}
+
+export class CppToolchainLoadError extends Error {
+  readonly category: CppToolchainLoadErrorCategory;
+  readonly url?: string;
+  readonly status?: number;
+
+  constructor(
+    category: CppToolchainLoadErrorCategory,
+    message: string,
+    options?: { url?: string; status?: number }
+  ) {
+    super(message);
+    this.name = 'CppToolchainLoadError';
+    this.category = category;
+    this.url = options?.url;
+    this.status = options?.status;
+  }
+}
+
+export function classifyCppToolchainLoadError(
+  err: unknown,
+  fallbackUrl?: string
+): CppToolchainLoadErrorInfo {
+  if (err instanceof CppToolchainLoadError) {
+    return {
+      category: err.category,
+      message: err.message,
+      url: err.url || fallbackUrl,
+      status: err.status
+    };
+  }
+
+  const errObj =
+    typeof err === 'object' && err !== null
+      ? (err as { category?: unknown; status?: unknown; url?: unknown; name?: unknown })
+      : null;
+
+  const message = getCppErrorMessage(err);
+  const urlMatch = message.match(/https?:\/\/[^\s)'"]+/);
+  const url =
+    (errObj && typeof errObj.url === 'string' ? errObj.url : undefined) ||
+    (urlMatch ? urlMatch[0] : undefined) ||
+    fallbackUrl;
+
+  if (
+    errObj &&
+    (errObj.category === 'asset-missing' ||
+      errObj.category === 'invalid-module' ||
+      errObj.category === 'network')
+  ) {
+    return {
+      category: errObj.category,
+      message,
+      url,
+      status: typeof errObj.status === 'number' ? errObj.status : undefined
+    };
+  }
+
+  const statusMatch =
+    message.match(/\bHTTP\s+(\d{3})\b/i) || message.match(/\bstatus\s+(\d{3})\b/i);
+  const status =
+    errObj && typeof errObj.status === 'number'
+      ? errObj.status
+      : statusMatch
+        ? parseInt(statusMatch[1], 10)
+        : undefined;
+
+  if (status === 404 || status === 403 || status === 410) {
+    return { category: 'asset-missing', message, url, status };
+  }
+  if (status !== undefined && (status >= 500 || status === 408 || status === 429)) {
+    return { category: 'network', message, url, status };
+  }
+  if (
+    err instanceof TypeError ||
+    /\b(?:failed to fetch|network|offline|econnrefused|enotfound|etimedout|timeout|load failed)\b/i.test(
+      message
+    )
+  ) {
+    return { category: 'network', message, url, status };
+  }
+  if (
+    /\b(?:invalid.*module|missing.*clang\+\+|unsupported mime|not an? .*module|compileerror|syntaxerror)\b/i.test(
+      message
+    )
+  ) {
+    return { category: 'invalid-module', message, url, status };
+  }
+
+  return { category: 'network', message, url, status };
+}
+
+function formatCppLoadProgressError(info: CppToolchainLoadErrorInfo): string {
+  const statusPart = info.status ? ` (HTTP ${info.status})` : '';
+  const urlPart = info.url ? `: ${info.url}` : '';
+  if (info.category === 'asset-missing') {
+    return `C++20 toolchain asset missing${statusPart}${urlPart}. Check toolchain configuration.`;
+  }
+  if (info.category === 'invalid-module') {
+    return `C++20 toolchain bundle is invalid${urlPart}. Check toolchain configuration.`;
+  }
+  return `C++20 WebAssembly toolchain failed to load (${info.message}). Run again to retry.`;
+}
+
+function formatCppLoadTerminalError(info: CppToolchainLoadErrorInfo): string {
+  const statusPart = info.status ? ` (HTTP ${info.status})` : '';
+  const urlPart = info.url ? `: ${info.url}` : '';
+  if (info.category === 'asset-missing') {
+    return `clang++: error: C++20 WebAssembly toolchain asset not found${statusPart}${urlPart} (${info.message}).\nVerify the configured toolchainUrl or pinned @yowasp/clang version.\n`;
+  }
+  if (info.category === 'invalid-module') {
+    return `clang++: error: C++20 WebAssembly toolchain bundle is invalid${urlPart} (${info.message}).\nVerify that toolchainUrl points to a valid @yowasp/clang ESM bundle.\n`;
+  }
+  return `clang++: error: C++20 WebAssembly toolchain failed to load (${info.message}).\nCheck your network connection and run again to retry.\n`;
+}
+
+function insertPathIntoYoWaspTree(
+  tree: YoWaspTree,
+  rawPath: string,
+  content: string | Uint8Array
+): void {
+  const segments = rawPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  if (segments.length === 0) return;
+  let cursor: YoWaspTree = tree;
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i];
+    const existing = cursor[seg];
+    if (!existing || typeof existing === 'string' || existing instanceof Uint8Array) {
+      cursor[seg] = {};
+    }
+    cursor = cursor[seg] as YoWaspTree;
+  }
+  cursor[segments[segments.length - 1]] = content;
+}
+
+function ensureDirInYoWaspTree(tree: YoWaspTree, dirPath: string): void {
+  const segments = dirPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  let cursor: YoWaspTree = tree;
+  for (const seg of segments) {
+    const existing = cursor[seg];
+    if (!existing || typeof existing === 'string' || existing instanceof Uint8Array) {
+      cursor[seg] = {};
+    }
+    cursor = cursor[seg] as YoWaspTree;
+  }
+}
+
+function readVfsFileBytes(vfs: CppVfsLike, filePath: string): Uint8Array | string {
+  const raw = vfs.readFileSync(filePath);
+  if (typeof raw === 'string') return raw;
+  if (raw instanceof Uint8Array) {
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  return new Uint8Array(raw);
+}
+
+/**
+ * Converts `VirtualFS` workspace files, explicit source files, `BUILTIN_CPP_HEADERS`,
+ * and `extraHeaders` into a YoWASP `Tree` suitable for `@yowasp/clang`.
+ *
+ * Built-in and custom headers are mounted under `/codelab-include` so YoWASP's
+ * internal `/usr` sysroot mount does not overwrite them.
+ */
+export function buildYoWaspTreeFromVfs(
+  vfs: CppVfsLike,
+  sourceFiles: string[],
+  extraHeaders?: Record<string, string>,
+  outputPath?: string
+): YoWaspTree {
+  const tree: YoWaspTree = {};
+  const normalizedOutput = outputPath
+    ? outputPath.startsWith('/')
+      ? outputPath
+      : `/workspace/${outputPath.replace(/^\/+/, '')}`
+    : '';
+
+  const walkDir = (dirPath: string, targetPrefix?: string) => {
+    if (!vfs.existsSync(dirPath) || typeof vfs.readdirSync !== 'function') return;
+    let entries: string[];
+    try {
+      entries = vfs.readdirSync(dirPath);
+    } catch (err) {
+      void err;
+      return;
+    }
+    for (const entry of entries) {
+      if (entry === '.git' || entry === 'node_modules' || entry === '.sysroot_extracted') {
+        continue;
+      }
+      const fullPath = dirPath === '/' ? `/${entry}` : `${dirPath}/${entry}`;
+      if (fullPath === normalizedOutput) continue;
+      let isDir = false;
+      if (typeof vfs.statSync === 'function') {
+        try {
+          const st = vfs.statSync(fullPath);
+          isDir = Boolean(st && typeof st.isDirectory === 'function' && st.isDirectory());
+        } catch (err) {
+          void err;
+          continue;
+        }
+      }
+      if (isDir) {
+        const nextPrefix = targetPrefix ? `${targetPrefix}/${entry}` : undefined;
+        walkDir(fullPath, nextPrefix);
+      } else {
+        try {
+          const destPath = targetPrefix ? `${targetPrefix}/${entry}` : fullPath;
+          insertPathIntoYoWaspTree(tree, destPath, readVfsFileBytes(vfs, fullPath));
+        } catch (err) {
+          void err;
+        }
+      }
+    }
+  };
+
+  // Mount workspace files & project headers
+  walkDir('/workspace');
+
+  // Ensure every explicitly requested source file is present (even outside /workspace or on minimal VFS mocks)
+  for (const src of sourceFiles) {
+    if (vfs.existsSync(src)) {
+      insertPathIntoYoWaspTree(tree, src, readVfsFileBytes(vfs, src));
+    }
+  }
+
+  // Mount built-in CodeLab headers and extraHeaders under /codelab-include
+  const allHeaders: Record<string, string> = {
+    ...BUILTIN_CPP_HEADERS,
+    ...(extraHeaders || {})
+  };
+  for (const [hPath, content] of Object.entries(allHeaders)) {
+    let destPath: string;
+    if (hPath.startsWith('/usr/include/')) {
+      destPath = `/codelab-include/${hPath.slice('/usr/include/'.length)}`;
+    } else if (hPath.startsWith('/')) {
+      destPath = hPath;
+    } else {
+      destPath = `/codelab-include/${hPath}`;
+    }
+    insertPathIntoYoWaspTree(tree, destPath, content);
+  }
+
+  // Also mirror any additional headers written directly into /usr/include in VFS
+  walkDir('/usr/include', '/codelab-include');
+
+  // Ensure output directory exists in the YoWASP tree
+  if (normalizedOutput) {
+    const outDir = normalizedOutput.slice(0, normalizedOutput.lastIndexOf('/')) || '/';
+    if (outDir !== '/') {
+      ensureDirInYoWaspTree(tree, outDir);
+    }
+  }
+
+  return tree;
+}
+
+/**
+ * Extracts a compiled file as a `Uint8Array` from a YoWASP output `Tree`.
+ */
+export function readFileFromYoWaspTree(
+  tree: YoWaspTree | null | undefined,
+  targetPath: string
+): Uint8Array | null {
+  if (!tree || typeof tree !== 'object') return null;
+  const segments = targetPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  let cursor: YoWaspTree | string | Uint8Array | undefined = tree;
+  for (const seg of segments) {
+    if (!cursor || typeof cursor === 'string' || cursor instanceof Uint8Array) {
+      return null;
+    }
+    cursor = cursor[seg];
+  }
+  if (cursor instanceof Uint8Array) {
+    return new Uint8Array(cursor.buffer, cursor.byteOffset, cursor.byteLength);
+  }
+  if (typeof cursor === 'string') {
+    return new TextEncoder().encode(cursor);
+  }
+  return null;
+}
 
 function _uleb128(val: number): number[] {
   const out: number[] = [];
@@ -930,17 +1318,25 @@ export function buildWasiPrintWasm(stdoutText: string, exitCode = 0, stderrText 
 
 export interface ExtendedCppExtensionOptions extends Partial<CppExtensionOptions> {
   /**
-   * Pre-loaded `clang.wasm` binary (optional; bypasses network download).
+   * Pre-loaded `clang.wasm` binary (optional; bypasses network download and uses legacy 2-stage WASI pipeline).
    */
   clangWasm?: Uint8Array;
   /**
-   * Pre-loaded `lld.wasm` binary (optional; bypasses network download).
+   * Pre-loaded `lld.wasm` binary (optional; bypasses network download and uses legacy 2-stage WASI pipeline).
    */
   lldWasm?: Uint8Array;
   /**
-   * Pre-loaded `sysroot.tar` archive (optional; bypasses network download).
+   * Pre-loaded `sysroot.tar` archive (optional; bypasses network download and uses legacy 2-stage WASI pipeline).
    */
   sysrootTar?: Uint8Array;
+  /**
+   * Pre-loaded `@yowasp/clang` ESM module (optional; bypasses CDN import).
+   */
+  yowaspModule?: YoWaspClangModule;
+  /**
+   * Optional custom loader for `@yowasp/clang` ESM bundles (useful for testing or custom bundlers).
+   */
+  yowaspLoader?: (bundleUrl: string, signal?: AbortSignal) => Promise<YoWaspClangModule>;
   /**
    * Optional custom compilation hook `(req: CppCompileRequest) => Promise<CppCompileResult>`.
    */
@@ -952,8 +1348,10 @@ export interface ExtendedCppExtensionOptions extends Partial<CppExtensionOptions
 }
 
 /**
- * Manages downloading, IndexedDB caching (`codelab_cpp_toolchain_v1`), sysroot extraction,
- * and 2-stage WASI Clang + LLD compilation (`clang.wasm` -> `lld.wasm` -> `.wasm` binary).
+ * Manages downloading and running the C++20 WebAssembly toolchain:
+ * - Default backend: pinned `@yowasp/clang` ESM bundle (`gen/bundle.js`) loaded lazily on demand.
+ * - Legacy 2-stage WASI Preview 1 backend (`clang.wasm` -> `lld.wasm` + `sysroot.tar`) preserved
+ *   whenever callers pass custom binary URLs or pre-loaded `Uint8Array` buffers.
  */
 export class CppToolchainManager {
   options: CppExtensionOptions & ExtendedCppExtensionOptions;
@@ -962,11 +1360,13 @@ export class CppToolchainManager {
   clangModule: WebAssembly.Module | null = null;
   lldModule: WebAssembly.Module | null = null;
   sysrootTar: Uint8Array | null = null;
+  yowaspModule: YoWaspClangModule | null = null;
   nativeToolchainUnavailable = false;
   loadError: unknown = null;
   private _loadingPromise: Promise<void> | null = null;
   private _clangCompiledBytes: Uint8Array | null = null;
   private _lldCompiledBytes: Uint8Array | null = null;
+  private _yowaspPrefetched = false;
 
   constructor(options: ExtendedCppExtensionOptions = {}) {
     const parsed = parseCppOptions(options);
@@ -974,6 +1374,43 @@ export class CppToolchainManager {
     if (options.clangWasm) this.clangWasm = options.clangWasm;
     if (options.lldWasm) this.lldWasm = options.lldWasm;
     if (options.sysrootTar) this.sysrootTar = options.sysrootTar;
+    if (options.yowaspModule) this.yowaspModule = options.yowaspModule;
+  }
+
+  private _usesLegacyWasiPipeline(): boolean {
+    return Boolean(
+      this.options.clangUrl ||
+      this.options.clangWasmUrl ||
+      this.options.lldUrl ||
+      this.options.lldWasmUrl ||
+      this.options.sysrootUrl ||
+      this.options.sysrootTarUrl ||
+      this.clangWasm ||
+      this.lldWasm ||
+      this.sysrootTar
+    );
+  }
+
+  private _resolveYoWaspBundleUrl(): string {
+    const rawBase = (this.options.toolchainUrl || DEFAULT_CPP_CDN_BASE_URL).trim();
+    if (/\.(?:m?js)(?:[?#].*)?$/i.test(rawBase)) {
+      return rawBase;
+    }
+    return `${rawBase.replace(/\/+$/, '')}/gen/bundle.js`;
+  }
+
+  private _resolveYoWaspCommand(mod: YoWaspClangModule | null): {
+    cmd: YoWaspCommand;
+    prependArg0: boolean;
+  } | null {
+    if (!mod || typeof mod !== 'object') return null;
+    if (mod.commands && typeof mod.commands['clang++'] === 'function') {
+      return { cmd: mod.commands['clang++'], prependArg0: false };
+    }
+    if (typeof mod.runClang === 'function') {
+      return { cmd: mod.runClang, prependArg0: true };
+    }
+    return null;
   }
 
   private _emitProgress(progress: CppToolchainProgress) {
@@ -992,6 +1429,132 @@ export class CppToolchainManager {
     if (signal && signal.aborted) return true;
     const errObj = err as { name?: string; code?: string } | null | undefined;
     return Boolean(errObj && (errObj.name === 'AbortError' || errObj.code === 'ABORT_ERR'));
+  }
+
+  private async _raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise;
+    if (signal.aborted) throw this._createAbortError();
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(this._createAbortError());
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (val) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  private async _preflightFetchBundle(bundleUrl: string, signal?: AbortSignal): Promise<void> {
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+    if (typeof fetch !== 'function') {
+      throw new CppToolchainLoadError(
+        'network',
+        `Cannot download @yowasp/clang bundle from ${bundleUrl}: global fetch is unavailable.`,
+        { url: bundleUrl }
+      );
+    }
+
+    const res = await fetch(bundleUrl, signal ? { signal } : undefined);
+    if (signal && signal.aborted) {
+      throw this._createAbortError();
+    }
+    if (!res.ok) {
+      const category: CppToolchainLoadErrorCategory =
+        res.status === 404 || res.status === 403 || res.status === 410
+          ? 'asset-missing'
+          : 'network';
+      throw new CppToolchainLoadError(
+        category,
+        `Failed to download @yowasp/clang bundle from ${bundleUrl} (HTTP ${res.status})`,
+        { url: bundleUrl, status: res.status }
+      );
+    }
+
+    const totalBytes = Number(res.headers.get('content-length') || 0) || 400 * 1024;
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      let loadedBytes = 0;
+      let lastEmitAt = 0;
+      const THROTTLE_MS = 100;
+
+      const onAbort = () => {
+        try {
+          void reader.cancel();
+        } catch (cancelErr) {
+          void cancelErr;
+        }
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
+      try {
+        while (true) {
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          const { done, value } = await reader.read();
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          if (done) break;
+          if (value) {
+            loadedBytes += value.byteLength;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
+              lastEmitAt = now;
+              const percent = Math.min(
+                99,
+                Math.round((loadedBytes / Math.max(totalBytes, loadedBytes)) * 100)
+              );
+              this._emitProgress({
+                stage: 'downloading',
+                loadedBytes,
+                totalBytes: Math.max(totalBytes, loadedBytes),
+                percent,
+                message: `Downloading @yowasp/clang bundle (${(loadedBytes / (1024 * 1024)).toFixed(1)} MB)...`
+              });
+            }
+          }
+        }
+      } finally {
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      }
+    } else if (typeof res.arrayBuffer === 'function') {
+      await res.arrayBuffer();
+      if (signal && signal.aborted) {
+        throw this._createAbortError();
+      }
+    }
+  }
+
+  private async _loadYoWaspModule(
+    bundleUrl: string,
+    signal?: AbortSignal
+  ): Promise<YoWaspClangModule> {
+    if (typeof this.options.yowaspLoader === 'function') {
+      return this._raceWithAbort(this.options.yowaspLoader(bundleUrl, signal), signal);
+    }
+    await this._preflightFetchBundle(bundleUrl, signal);
+    const resolved =
+      typeof document !== 'undefined' && document.baseURI
+        ? new URL(bundleUrl, document.baseURI).href
+        : bundleUrl;
+    const mod = (await this._raceWithAbort(
+      import(/* @vite-ignore */ /* webpackIgnore: true */ resolved),
+      signal
+    )) as YoWaspClangModule;
+    return mod;
   }
 
   private async _fetchAssetWithProgress(
@@ -1022,7 +1585,11 @@ export class CppToolchainManager {
     }
 
     if (typeof fetch !== 'function') {
-      throw new Error(`Cannot download ${label}: global fetch is unavailable.`);
+      throw new CppToolchainLoadError(
+        'network',
+        `Cannot download ${label}: global fetch is unavailable.`,
+        { url }
+      );
     }
 
     const res = await fetch(url, signal ? { signal } : undefined);
@@ -1030,7 +1597,15 @@ export class CppToolchainManager {
       throw this._createAbortError();
     }
     if (!res.ok) {
-      throw new Error(`Failed to download ${label} from ${url} (HTTP ${res.status})`);
+      const category: CppToolchainLoadErrorCategory =
+        res.status === 404 || res.status === 403 || res.status === 410
+          ? 'asset-missing'
+          : 'network';
+      throw new CppToolchainLoadError(
+        category,
+        `Failed to download ${label} from ${url} (HTTP ${res.status})`,
+        { url, status: res.status }
+      );
     }
 
     const totalBytes = Number(res.headers.get('content-length') || 0) || 12 * 1024 * 1024;
@@ -1146,105 +1721,179 @@ export class CppToolchainManager {
   }
 
   async ensureLoaded(signal?: AbortSignal): Promise<void> {
-    const hasAllAssets = Boolean(this.clangWasm && this.lldWasm && this.sysrootTar);
-    const needsModuleCompile =
-      (Boolean(this.clangWasm) && this._clangCompiledBytes !== this.clangWasm) ||
-      (Boolean(this.lldWasm) && this._lldCompiledBytes !== this.lldWasm);
+    const useLegacy = this._usesLegacyWasiPipeline();
 
-    if (hasAllAssets && !needsModuleCompile) {
+    if (useLegacy) {
+      const hasAllAssets = Boolean(this.clangWasm && this.lldWasm && this.sysrootTar);
+      const needsModuleCompile =
+        (Boolean(this.clangWasm) && this._clangCompiledBytes !== this.clangWasm) ||
+        (Boolean(this.lldWasm) && this._lldCompiledBytes !== this.lldWasm);
+      if (hasAllAssets && !needsModuleCompile) {
+        return;
+      }
+    } else if (this.yowaspModule && this._yowaspPrefetched) {
       return;
     }
+
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
     if (this._loadingPromise) {
-      if (!signal) return this._loadingPromise;
-      return new Promise<void>((resolve, reject) => {
-        const onAbort = () => reject(this._createAbortError());
-        signal.addEventListener('abort', onAbort, { once: true });
-        this._loadingPromise!.then(
-          () => {
-            signal.removeEventListener('abort', onAbort);
-            resolve();
-          },
-          (err) => {
-            signal.removeEventListener('abort', onAbort);
-            reject(err);
-          }
-        );
-      });
+      return this._raceWithAbort(this._loadingPromise, signal);
     }
+
+    const fallbackUrl = useLegacy
+      ? (this.options.toolchainUrl || DEFAULT_CPP_CDN_BASE_URL).replace(/\/+$/, '')
+      : this._resolveYoWaspBundleUrl();
 
     this._loadingPromise = (async () => {
       try {
-        const needsFetch = !hasAllAssets;
-        if (needsFetch) {
-          const base = (
-            this.options.toolchainUrl || 'https://cdn.jsdelivr.net/npm/@yowasp/clang'
-          ).replace(/\/+$/, '');
-          const clangUrl =
-            this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
-          const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
-          const sysrootUrl =
-            this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
+        if (useLegacy) {
+          const hasAllAssets = Boolean(this.clangWasm && this.lldWasm && this.sysrootTar);
+          const needsFetch = !hasAllAssets;
+          if (needsFetch) {
+            const base = (this.options.toolchainUrl || DEFAULT_CPP_CDN_BASE_URL).replace(
+              /\/+$/,
+              ''
+            );
+            const clangUrl =
+              this.options.clangUrl || this.options.clangWasmUrl || `${base}/clang.wasm`;
+            const lldUrl = this.options.lldUrl || this.options.lldWasmUrl || `${base}/lld.wasm`;
+            const sysrootUrl =
+              this.options.sysrootUrl || this.options.sysrootTarUrl || `${base}/sysroot.tar`;
 
-          if (!this.sysrootTar) {
-            this.sysrootTar = await this._fetchAssetWithProgress(
-              sysrootUrl,
-              `sysroot:${sysrootUrl}`,
-              'WASI C++20 Sysroot (libc + libc++)',
-              signal
-            );
+            if (!this.sysrootTar) {
+              this.sysrootTar = await this._fetchAssetWithProgress(
+                sysrootUrl,
+                `sysroot:${sysrootUrl}`,
+                'WASI C++20 Sysroot (libc + libc++)',
+                signal
+              );
+            }
+            if (!this.clangWasm) {
+              this.clangWasm = await this._fetchAssetWithProgress(
+                clangUrl,
+                `clang:${clangUrl}`,
+                'Clang C++20 WebAssembly Compiler (clang.wasm)',
+                signal
+              );
+            }
+            if (!this.lldWasm) {
+              this.lldWasm = await this._fetchAssetWithProgress(
+                lldUrl,
+                `lld:${lldUrl}`,
+                'LLD WebAssembly Linker (lld.wasm)',
+                signal
+              );
+            }
           }
-          if (!this.clangWasm) {
-            this.clangWasm = await this._fetchAssetWithProgress(
-              clangUrl,
-              `clang:${clangUrl}`,
-              'Clang C++20 WebAssembly Compiler (clang.wasm)',
-              signal
-            );
+
+          await this._compileCachedModules();
+
+          this.nativeToolchainUnavailable = false;
+          this.loadError = null;
+          if (needsFetch) {
+            const totalBytes =
+              (this.clangWasm?.byteLength || 0) +
+              (this.lldWasm?.byteLength || 0) +
+              (this.sysrootTar?.byteLength || 0);
+            this._emitProgress({
+              stage: 'ready',
+              loadedBytes: totalBytes,
+              totalBytes,
+              percent: 100,
+              message: 'C++20 WebAssembly Toolchain Ready'
+            });
           }
-          if (!this.lldWasm) {
-            this.lldWasm = await this._fetchAssetWithProgress(
-              lldUrl,
-              `lld:${lldUrl}`,
-              'LLD WebAssembly Linker (lld.wasm)',
-              signal
-            );
-          }
+          return;
         }
 
-        await this._compileCachedModules();
+        // Default @yowasp/clang ESM bundle path
+        const bundleUrl = this._resolveYoWaspBundleUrl();
+        if (!this.yowaspModule) {
+          this.yowaspModule = await this._loadYoWaspModule(bundleUrl, signal);
+        }
 
-        this.nativeToolchainUnavailable = false;
-        this.loadError = null;
-        if (needsFetch) {
+        const resolvedCmd = this._resolveYoWaspCommand(this.yowaspModule);
+        if (!resolvedCmd) {
+          this.yowaspModule = null;
+          throw new CppToolchainLoadError(
+            'invalid-module',
+            `Module loaded from ${bundleUrl} does not export commands['clang++'] or runClang`,
+            { url: bundleUrl }
+          );
+        }
+
+        if (!this._yowaspPrefetched) {
+          let lastEmitAt = 0;
+          let lastLoadedBytes = 0;
+          let lastTotalBytes = 0;
+          const THROTTLE_MS = 100;
+
+          const fetchProgress = (ev: YoWaspProgressEvent) => {
+            if (signal && signal.aborted) return;
+            const totalBytes = Math.max(ev.totalLength || 0, ev.doneLength || 0);
+            const loadedBytes = ev.doneLength || 0;
+            lastLoadedBytes = loadedBytes;
+            lastTotalBytes = totalBytes;
+            const percent =
+              totalBytes > 0
+                ? loadedBytes >= totalBytes
+                  ? 100
+                  : Math.min(99, Math.round((loadedBytes / totalBytes) * 100))
+                : 0;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (loadedBytes === 0 || loadedBytes >= totalBytes || now - lastEmitAt >= THROTTLE_MS) {
+              lastEmitAt = now;
+              const mbLoaded = (loadedBytes / (1024 * 1024)).toFixed(1);
+              const mbTotal = (totalBytes / (1024 * 1024)).toFixed(1);
+              this._emitProgress({
+                stage: 'downloading',
+                loadedBytes,
+                totalBytes,
+                percent,
+                message:
+                  totalBytes > 0
+                    ? `Downloading @yowasp/clang C++20 toolchain (${mbLoaded} / ${mbTotal} MB)...`
+                    : `Downloading @yowasp/clang C++20 toolchain (${mbLoaded} MB)...`
+              });
+            }
+          };
+
+          const prefetchResult = resolvedCmd.cmd(null, {}, { fetchProgress });
+          await this._raceWithAbort(Promise.resolve(prefetchResult), signal);
+          if (signal && signal.aborted) {
+            throw this._createAbortError();
+          }
+          this._yowaspPrefetched = true;
+
           this._emitProgress({
             stage: 'ready',
-            loadedBytes:
-              (this.clangWasm?.byteLength || 0) +
-              (this.lldWasm?.byteLength || 0) +
-              (this.sysrootTar?.byteLength || 0),
-            totalBytes:
-              (this.clangWasm?.byteLength || 0) +
-              (this.lldWasm?.byteLength || 0) +
-              (this.sysrootTar?.byteLength || 0),
+            loadedBytes: lastLoadedBytes || lastTotalBytes || 100,
+            totalBytes: lastTotalBytes || lastLoadedBytes || 100,
             percent: 100,
             message: 'C++20 WebAssembly Toolchain Ready'
           });
         }
+
+        this.nativeToolchainUnavailable = false;
+        this.loadError = null;
       } catch (err: unknown) {
         if (this._isAbortError(err, signal)) {
           throw err;
         }
+        const info = classifyCppToolchainLoadError(err, fallbackUrl);
         this.nativeToolchainUnavailable = true;
-        this.loadError = err;
+        this.loadError = new CppToolchainLoadError(info.category, info.message, {
+          url: info.url,
+          status: info.status
+        });
         this._emitProgress({
           stage: 'error',
           loadedBytes: 0,
           totalBytes: 0,
           percent: 0,
-          message: `C++20 WebAssembly toolchain failed to load (${getCppErrorMessage(err)}). Run again to retry.`
+          message: formatCppLoadProgressError(info)
         });
       } finally {
         this._loadingPromise = null;
@@ -1264,6 +1913,195 @@ export class CppToolchainManager {
       vfs.writeFileSync('/usr/include/.sysroot_extracted', '1');
     }
     seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
+  }
+
+  private async _compileWithYoWasp(
+    req: CppCompileRequest,
+    sourceFiles: string[],
+    outputPath: string,
+    std: 'c++17' | 'c++20' | 'c++23',
+    optLevel: '-O0' | '-O1' | '-O2' | '-O3'
+  ): Promise<CppCompileResult> {
+    const vfs = req.vfs;
+    const resolvedCmd = this._resolveYoWaspCommand(this.yowaspModule);
+    if (!resolvedCmd) {
+      const info = classifyCppToolchainLoadError(
+        new CppToolchainLoadError('invalid-module', 'YoWASP Clang module is not initialized', {
+          url: this._resolveYoWaspBundleUrl()
+        })
+      );
+      const msg = formatCppLoadTerminalError(info);
+      if (req.onStderr) req.onStderr(msg);
+      return { ok: false, exitCode: 1, wasmBinary: null, outputPath, stdout: '', stderr: msg };
+    }
+
+    seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
+
+    let stdoutAcc = '';
+    let stderrAcc = '';
+    const outDecoder = new TextDecoder('utf-8');
+    const errDecoder = new TextDecoder('utf-8');
+
+    const handleOut = (t: string) => {
+      if (!t) return;
+      stdoutAcc += t;
+      if (req.onStdout) req.onStdout(t);
+    };
+    const handleErr = (t: string) => {
+      if (!t) return;
+      stderrAcc += t;
+      if (req.onStderr) req.onStderr(t);
+    };
+
+    this._emitProgress({
+      stage: 'compiling',
+      loadedBytes: 100,
+      totalBytes: 100,
+      percent: 100,
+      message: `Compiling ${sourceFiles.map((s) => s.split('/').pop()).join(', ')} with Clang (${std}, ${optLevel})...`
+    });
+
+    const treeOutputPath = outputPath.startsWith('/')
+      ? outputPath
+      : `/workspace/${outputPath.replace(/^\/+/, '')}`;
+    const inputTree = buildYoWaspTreeFromVfs(
+      vfs,
+      sourceFiles,
+      this.options.extraHeaders,
+      treeOutputPath
+    );
+
+    const combinedExtraFlags = [...(this.options.flags || []), ...(req.extraFlags || [])];
+    const hasExceptionFlag = combinedExtraFlags.some(
+      (f) => f === '-fexceptions' || f === '-fno-exceptions' || f === '-fwasm-exceptions'
+    );
+    const baseArgs = [
+      `-std=${std}`,
+      optLevel,
+      ...(hasExceptionFlag ? [] : ['-fno-exceptions']),
+      '-isystem',
+      '/codelab-include',
+      '-I',
+      '/workspace',
+      '-I',
+      '/workspace/src',
+      ...combinedExtraFlags,
+      ...sourceFiles,
+      '-o',
+      treeOutputPath
+    ];
+    const args = resolvedCmd.prependArg0 ? ['clang++', ...baseArgs] : baseArgs;
+
+    let outTree: YoWaspTree | undefined;
+    try {
+      const runPromise = Promise.resolve(
+        resolvedCmd.cmd(args, inputTree, {
+          decodeASCII: false,
+          stdout: (bytes) => {
+            if (bytes === null) {
+              handleOut(outDecoder.decode());
+            } else if (bytes.byteLength > 0) {
+              handleOut(outDecoder.decode(bytes, { stream: true }));
+            }
+          },
+          stderr: (bytes) => {
+            if (bytes === null) {
+              handleErr(errDecoder.decode());
+            } else if (bytes.byteLength > 0) {
+              handleErr(errDecoder.decode(bytes, { stream: true }));
+            }
+          }
+        })
+      );
+      outTree = await this._raceWithAbort(runPromise, req.signal);
+    } catch (err: unknown) {
+      handleOut(outDecoder.decode());
+      handleErr(errDecoder.decode());
+
+      if (this._isAbortError(err, req.signal)) {
+        return {
+          ok: false,
+          exitCode: 130,
+          wasmBinary: null,
+          outputPath,
+          stdout: '',
+          stderr: ''
+        };
+      }
+
+      const exitCtor = this.yowaspModule?.Exit;
+      const isYoWaspExit =
+        (typeof exitCtor === 'function' && err instanceof exitCtor) ||
+        (typeof err === 'object' &&
+          err !== null &&
+          typeof (err as { code?: unknown }).code === 'number');
+
+      if (isYoWaspExit) {
+        const exitCode = (err as { code: number }).code || 1;
+        if (!stderrAcc) {
+          handleErr(`clang++: error: compilation failed with exit code ${exitCode}\n`);
+        }
+        return {
+          ok: false,
+          exitCode,
+          wasmBinary: null,
+          outputPath,
+          stdout: stdoutAcc,
+          stderr: stderrAcc
+        };
+      }
+
+      const errMsg = `clang++: error: ${getCppErrorMessage(err)}\n`;
+      handleErr(errMsg);
+      return {
+        ok: false,
+        exitCode: 1,
+        wasmBinary: null,
+        outputPath,
+        stdout: stdoutAcc,
+        stderr: stderrAcc
+      };
+    }
+
+    handleOut(outDecoder.decode());
+    handleErr(errDecoder.decode());
+
+    const wasmBinary = readFileFromYoWaspTree(outTree, treeOutputPath);
+    if (!wasmBinary || wasmBinary.byteLength === 0) {
+      const msg = stderrAcc || 'clang++: error: failed to produce output binary\n';
+      if (!stderrAcc && req.onStderr) req.onStderr(msg);
+      return {
+        ok: false,
+        exitCode: 1,
+        wasmBinary: null,
+        outputPath,
+        stdout: stdoutAcc,
+        stderr: msg
+      };
+    }
+
+    const parentDir = outputPath.slice(0, outputPath.lastIndexOf('/')) || '/';
+    if (parentDir !== '/' && !vfs.existsSync(parentDir)) {
+      vfs.mkdirSync(parentDir, { recursive: true });
+    }
+    vfs.writeFileSync(outputPath, wasmBinary);
+
+    this._emitProgress({
+      stage: 'ready',
+      loadedBytes: 100,
+      totalBytes: 100,
+      percent: 100,
+      message: 'C++20 WebAssembly Toolchain Ready'
+    });
+
+    return {
+      ok: true,
+      exitCode: 0,
+      wasmBinary,
+      outputPath,
+      stdout: stdoutAcc,
+      stderr: stderrAcc
+    };
   }
 
   async compile(req: CppCompileRequest): Promise<CppCompileResult> {
@@ -1319,11 +2157,28 @@ export class CppToolchainManager {
       this.loadError = err;
     }
 
-    if (this.nativeToolchainUnavailable || !this.clangWasm || !this.lldWasm || !this.sysrootTar) {
-      const reason = this.loadError
-        ? getCppErrorMessage(this.loadError)
-        : 'Failed to load C++20 WebAssembly compiler assets (clang.wasm, lld.wasm, sysroot.tar)';
-      const msg = `clang++: error: C++20 WebAssembly toolchain failed to load (${reason}).\nCheck your network connection and run again to retry.\n`;
+    const useLegacy = this._usesLegacyWasiPipeline();
+    const isToolchainReady = useLegacy
+      ? Boolean(
+          !this.nativeToolchainUnavailable && this.clangWasm && this.lldWasm && this.sysrootTar
+        )
+      : Boolean(!this.nativeToolchainUnavailable && this.yowaspModule && this._yowaspPrefetched);
+
+    if (!isToolchainReady) {
+      const fallbackUrl = useLegacy
+        ? (this.options.toolchainUrl || DEFAULT_CPP_CDN_BASE_URL).replace(/\/+$/, '')
+        : this._resolveYoWaspBundleUrl();
+      const info = this.loadError
+        ? classifyCppToolchainLoadError(this.loadError, fallbackUrl)
+        : classifyCppToolchainLoadError(
+            new Error(
+              useLegacy
+                ? 'Failed to load C++20 WebAssembly compiler assets (clang.wasm, lld.wasm, sysroot.tar)'
+                : `Failed to load @yowasp/clang ESM bundle from ${fallbackUrl}`
+            ),
+            fallbackUrl
+          );
+      const msg = formatCppLoadTerminalError(info);
       if (req.onStderr) req.onStderr(msg);
       return {
         ok: false,
@@ -1333,6 +2188,10 @@ export class CppToolchainManager {
         stdout: '',
         stderr: msg
       };
+    }
+
+    if (!useLegacy) {
+      return this._compileWithYoWasp(req, sourceFiles, outputPath, std, optLevel);
     }
 
     this.prepareVfs(vfs);
@@ -1405,19 +2264,23 @@ export class CppToolchainManager {
         '/workspace',
         '-I',
         '/workspace/src',
+        ...(this.options.flags || []),
         ...(req.extraFlags || []),
         '-o',
         objPath,
         srcPath
       ];
 
-      const compileStep = await runtime.executeWasiModule(this.clangModule || this.clangWasm, {
-        vfs,
-        args: clangArgs,
-        env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
-        onStdout: handleOut,
-        onStderr: handleErr
-      });
+      const compileStep = await runtime.executeWasiModule(
+        (this.clangModule || this.clangWasm) as Uint8Array | WebAssembly.Module,
+        {
+          vfs,
+          args: clangArgs,
+          env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
+          onStdout: handleOut,
+          onStderr: handleErr
+        }
+      );
 
       if (compileStep.exitCode !== 0) {
         cleanupBuildDir();
@@ -1456,13 +2319,16 @@ export class CppToolchainManager {
       outputPath
     ];
 
-    const linkStep = await runtime.executeWasiModule(this.lldModule || this.lldWasm, {
-      vfs,
-      args: lldArgs,
-      env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
-      onStdout: handleOut,
-      onStderr: handleErr
-    });
+    const linkStep = await runtime.executeWasiModule(
+      (this.lldModule || this.lldWasm) as Uint8Array | WebAssembly.Module,
+      {
+        vfs,
+        args: lldArgs,
+        env: { PATH: '/usr/bin:/bin', TMPDIR: '/tmp' },
+        onStdout: handleOut,
+        onStderr: handleErr
+      }
+    );
     cleanupBuildDir();
 
     if (linkStep.exitCode !== 0 || !vfs.existsSync(outputPath)) {

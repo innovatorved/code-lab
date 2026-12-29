@@ -1324,6 +1324,341 @@ async function main() {
     }
   });
 
+  await test('5.8 DEFAULT_CPP_CDN_BASE_URL is pinned to an exact @yowasp/clang version', () => {
+    assert.equal(
+      cppExtMod.DEFAULT_CPP_CDN_BASE_URL,
+      'https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20695-13'
+    );
+    assert.match(cppExtMod.DEFAULT_CPP_CDN_BASE_URL, /@yowasp\/clang@\d+\.\d+\.\d+/);
+  });
+
+  await test('5.9 @yowasp/clang adapter bridges VirtualFS to YoWASP Tree, forwards fetchProgress, streams output, and writes WASI binary', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync(
+      '/workspace/src/helper.hpp',
+      '#pragma once\ninline int square(int x) { return x * x; }\n'
+    );
+    vfs.writeFileSync(
+      '/workspace/src/main.cpp',
+      '#include <bits/stdc++.h>\n#include <codelab/dsa.hpp>\n#include <codelab/test.hpp>\n#include "helper.hpp"\nint main() { return 0; }\n'
+    );
+    vfs.writeFileSync('/workspace/src/extra.cpp', 'int extra_fn() { return 7; }\n');
+
+    const expectedWasm = buildWasiPrintWasm('YoWASP C++20 OK\n', 0);
+    const progressEvents = [];
+    let loadedBundleUrl = '';
+    let capturedArgs = null;
+    let capturedTree = null;
+    let prefetchCount = 0;
+
+    const fakeYoWaspModule = {
+      version: '22.0.0-git20695-13',
+      commands: {
+        'clang++': async (args, files, options) => {
+          if (args === null) {
+            prefetchCount++;
+            if (options && typeof options.fetchProgress === 'function') {
+              options.fetchProgress({ totalLength: 100 * 1024 * 1024, doneLength: 0 });
+              options.fetchProgress({
+                totalLength: 100 * 1024 * 1024,
+                doneLength: 50 * 1024 * 1024
+              });
+              options.fetchProgress({
+                totalLength: 100 * 1024 * 1024,
+                doneLength: 100 * 1024 * 1024
+              });
+            }
+            return undefined;
+          }
+          capturedArgs = args;
+          capturedTree = files;
+          if (options && typeof options.stdout === 'function') {
+            options.stdout(new TextEncoder().encode('clang-info\n'));
+            options.stdout(null);
+          }
+          if (options && typeof options.stderr === 'function') {
+            options.stderr(new TextEncoder().encode('note: compiled\n'));
+            options.stderr(null);
+          }
+          return {
+            workspace: {
+              bin: {
+                'app.wasm': expectedWasm
+              }
+            }
+          };
+        }
+      }
+    };
+
+    const toolchain = new cppExtMod.CppToolchainManager({
+      std: 'c++20',
+      optLevel: '-O2',
+      extraHeaders: {
+        'custom/util.hpp': '#pragma once\nint util_val();\n'
+      },
+      onProgress: (ev) => progressEvents.push(ev),
+      yowaspLoader: async (bundleUrl) => {
+        loadedBundleUrl = bundleUrl;
+        return fakeYoWaspModule;
+      }
+    });
+
+    let streamedOut = '';
+    let streamedErr = '';
+    const res = await toolchain.compile({
+      sourceFiles: ['/workspace/src/main.cpp', '/workspace/src/extra.cpp'],
+      outputPath: '/workspace/bin/app.wasm',
+      extraFlags: ['-Wall'],
+      vfs,
+      onStdout: (chunk) => {
+        streamedOut += chunk;
+      },
+      onStderr: (chunk) => {
+        streamedErr += chunk;
+      }
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.exitCode, 0);
+    assert.equal(
+      loadedBundleUrl,
+      'https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20695-13/gen/bundle.js'
+    );
+    assert.equal(prefetchCount, 1);
+    assert.ok(progressEvents.some((ev) => ev.stage === 'downloading' && ev.percent === 100));
+    assert.ok(progressEvents.some((ev) => ev.stage === 'compiling'));
+    assert.ok(progressEvents.some((ev) => ev.stage === 'ready'));
+    assert.equal(streamedOut, 'clang-info\n');
+    assert.equal(streamedErr, 'note: compiled\n');
+
+    // Verify compiler args
+    assert.ok(capturedArgs.includes('-std=c++20'));
+    assert.ok(capturedArgs.includes('-O2'));
+    assert.ok(capturedArgs.includes('-fno-exceptions'));
+    assert.ok(capturedArgs.includes('-isystem'));
+    assert.ok(capturedArgs.includes('/codelab-include'));
+    assert.ok(capturedArgs.includes('-Wall'));
+    assert.ok(capturedArgs.includes('/workspace/src/main.cpp'));
+    assert.ok(capturedArgs.includes('/workspace/src/extra.cpp'));
+    assert.ok(capturedArgs.includes('/workspace/bin/app.wasm'));
+
+    // Verify VirtualFS -> YoWASP Tree bridging (workspace + built-in headers + extraHeaders)
+    assert.ok(capturedTree.workspace.src['main.cpp'], 'main.cpp mounted in tree');
+    assert.ok(capturedTree.workspace.src['extra.cpp'], 'extra.cpp mounted in tree');
+    assert.ok(capturedTree.workspace.src['helper.hpp'], 'project header mounted in tree');
+    assert.ok(
+      capturedTree['codelab-include'].bits['stdc++.h'],
+      '<bits/stdc++.h> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].codelab['dsa.hpp'],
+      '<codelab/dsa.hpp> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].codelab['test.hpp'],
+      '<codelab/test.hpp> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].custom['util.hpp'],
+      'extraHeaders mounted under /codelab-include'
+    );
+
+    // Verify compiled WASI binary written back to VFS and runnable
+    assert.ok(vfs.existsSync('/workspace/bin/app.wasm'));
+    const runRes = await runtime.executeWasiModule(res.wasmBinary, {
+      vfs,
+      args: ['app.wasm']
+    });
+    assert.equal(runRes.exitCode, 0);
+    assert.equal(runRes.stdout, 'YoWASP C++20 OK\n');
+  });
+
+  await test('5.10 @yowasp/clang Exit errors translate to non-zero CppCompileResult with streamed diagnostics', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return undeclared_var; }\n');
+
+    class FakeYoWaspExit extends Error {
+      constructor(code) {
+        super(`Exited with status ${code}`);
+        this.code = code;
+      }
+    }
+
+    const toolchain = new cppExtMod.CppToolchainManager({
+      yowaspLoader: async () => ({
+        Exit: FakeYoWaspExit,
+        commands: {
+          'clang++': async (args, _files, options) => {
+            if (args === null) return undefined;
+            if (options && typeof options.stderr === 'function') {
+              options.stderr(
+                new TextEncoder().encode(
+                  "/workspace/src/main.cpp:1:21: error: use of undeclared identifier 'undeclared_var'\n"
+                )
+              );
+              options.stderr(null);
+            }
+            throw new FakeYoWaspExit(1);
+          }
+        }
+      })
+    });
+
+    let streamedErr = '';
+    const res = await toolchain.compile({
+      entry: '/workspace/src/main.cpp',
+      vfs,
+      onStderr: (chunk) => {
+        streamedErr += chunk;
+      }
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.wasmBinary, null);
+    assert.match(res.stderr, /use of undeclared identifier 'undeclared_var'/);
+    assert.equal(streamedErr, res.stderr);
+  });
+
+  await test('5.11 Simulated HTTP 404 emits asset-missing diagnostic naming URL and omits network retry prompt', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => ({
+      ok: false,
+      status: 404,
+      url,
+      headers: { get: () => null }
+    });
+
+    const progressEvents = [];
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://cdn.example.invalid/@yowasp/clang@0.0.0-missing',
+        onProgress: (ev) => progressEvents.push(ev)
+      });
+
+      const res = await toolchain.compile({
+        entry: '/workspace/src/main.cpp',
+        vfs
+      });
+
+      assert.equal(res.ok, false);
+      assert.equal(res.exitCode, 1);
+      assert.match(
+        res.stderr,
+        /https:\/\/cdn\.example\.invalid\/@yowasp\/clang@0\.0\.0-missing\/gen\/bundle\.js/
+      );
+      assert.match(res.stderr, /HTTP 404/);
+      assert.ok(
+        !res.stderr.includes('Check your network connection and run again to retry'),
+        'HTTP 404 must not blame the user network connection'
+      );
+
+      const errorProgress = progressEvents.find((ev) => ev.stage === 'error');
+      assert.ok(errorProgress, 'expected error progress event');
+      assert.match(errorProgress.message, /HTTP 404/);
+      assert.match(errorProgress.message, /toolchain configuration/i);
+      assert.ok(
+        !errorProgress.message.includes('Run again to retry'),
+        'HTTP 404 progress must not advise retrying endlessly'
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.12 Simulated offline TypeError and HTTP 503 emit network-specific retry messages', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const origFetch = globalThis.fetch;
+    try {
+      // Case A: Offline TypeError
+      globalThis.fetch = async () => {
+        throw new TypeError('Failed to fetch');
+      };
+      const tcOffline = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://offline.invalid/@yowasp/clang'
+      });
+      const offlineRes = await tcOffline.compile({ entry: '/workspace/src/main.cpp', vfs });
+      assert.equal(offlineRes.ok, false);
+      assert.match(offlineRes.stderr, /Failed to fetch/i);
+      assert.match(offlineRes.stderr, /Check your network connection and run again to retry/);
+
+      // Case B: HTTP 503 Service Unavailable
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 503,
+        headers: { get: () => null }
+      });
+      const tc503 = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://cdn-down.invalid/@yowasp/clang'
+      });
+      const res503 = await tc503.compile({ entry: '/workspace/src/main.cpp', vfs });
+      assert.equal(res503.ok, false);
+      assert.match(res503.stderr, /HTTP 503/);
+      assert.match(res503.stderr, /Check your network connection and run again to retry/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.13 Invalid @yowasp/clang bundle emits invalid-module diagnostic without network retry prompt', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const progressEvents = [];
+    const toolchain = new cppExtMod.CppToolchainManager({
+      toolchainUrl: 'https://bad-bundle.invalid/custom.js',
+      onProgress: (ev) => progressEvents.push(ev),
+      yowaspLoader: async () => ({})
+    });
+
+    const res = await toolchain.compile({ entry: '/workspace/src/main.cpp', vfs });
+    assert.equal(res.ok, false);
+    assert.equal(res.exitCode, 1);
+    assert.match(res.stderr, /bundle is invalid/i);
+    assert.match(res.stderr, /https:\/\/bad-bundle\.invalid\/custom\.js/);
+    assert.ok(!res.stderr.includes('Check your network connection and run again to retry'));
+
+    const errEv = progressEvents.find((ev) => ev.stage === 'error');
+    assert.ok(errEv);
+    assert.match(errEv.message, /toolchain configuration/i);
+  });
+
+  await test('5.14 AbortSignal cancels YoWASP resource prefetch cleanly without poisoning toolchain state', async () => {
+    const abortCtrl = new AbortController();
+    const toolchain = new cppExtMod.CppToolchainManager({
+      yowaspLoader: async () => ({
+        commands: {
+          'clang++': async () => new Promise(() => {})
+        }
+      })
+    });
+
+    const loadPromise = toolchain.ensureLoaded(abortCtrl.signal);
+    await new Promise((r) => setTimeout(r, 15));
+    abortCtrl.abort('cancelled-by-user');
+
+    await assert.rejects(
+      () => loadPromise,
+      (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(toolchain._loadingPromise, null);
+    assert.equal(toolchain.nativeToolchainUnavailable, false);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`
