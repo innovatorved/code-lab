@@ -160,6 +160,53 @@ NameError: name 'undefined_variable' is not defined
     assert.match(diags[0].message, /NameError: name 'undefined_variable' is not defined/);
   });
 
+  await test('applyPythonTracebackDiagnostics fires 1 notification via setMany and falls back for mock stores', () => {
+    const store = CodeLab.CodeLabDiagnostics.createDiagnosticsStore();
+    store.add({
+      id: 'python-stale',
+      file: 'main.py',
+      line: 1,
+      col: 1,
+      message: 'stale error',
+      severity: 'error',
+      source: 'python'
+    });
+
+    const stderr = `Traceback (most recent call last):
+  File "/workspace/app.py", line 12, in run
+    return 1 / 0
+ZeroDivisionError: division by zero
+`;
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount++;
+    });
+
+    const diags = pyExtMod.applyPythonTracebackDiagnostics(stderr, store);
+    unsub();
+
+    assert.equal(diags.length, 1);
+    assert.equal(notifyCount, 1, 'applyPythonTracebackDiagnostics must emit 1 notification');
+    assert.equal(store.getAll().length, 1);
+    assert.equal(store.getAll()[0].id, 'python-error-app.py-12');
+
+    // Fallback for mock store without setMany
+    const calls = [];
+    const mockStore = {
+      clear(src) {
+        calls.push(['clear', src]);
+      },
+      add(item) {
+        calls.push(['add', item.id]);
+      }
+    };
+    pyExtMod.applyPythonTracebackDiagnostics(stderr, mockStore);
+    assert.deepEqual(calls, [
+      ['clear', 'python'],
+      ['add', 'python-error-app.py-12']
+    ]);
+  });
+
   await test('formatPythonSource collapses empty lines and trims whitespace', () => {
     const raw = `def solve(n):   \n\n\n\n    return n * 2  \n\n\n\n`;
     const formatted = pyExtMod.formatPythonSource(raw);

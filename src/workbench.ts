@@ -6037,7 +6037,7 @@ class CodeLabWorkbench {
     }
   }
 
-  _updateStatusBar() {
+  _updateStatusBar(diagnosticsSnapshot?) {
     if (!this.container) return;
     const dotEl = this.container.querySelector('#cl-status-dot');
     const textEl = this.container.querySelector('#cl-status-text');
@@ -6096,7 +6096,13 @@ class CodeLabWorkbench {
       let errs = 0;
       let warns = 0;
       let infos = 0;
-      if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
+      if (Array.isArray(diagnosticsSnapshot)) {
+        for (const p of diagnosticsSnapshot) {
+          if (p && p.severity === 'error') errs++;
+          else if (p && p.severity === 'warning') warns++;
+          else if (p) infos++;
+        }
+      } else if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
         const storeItems = this._diagnosticsStore.getAll();
         for (const p of storeItems) {
           if (p && p.severity === 'error') errs++;
@@ -6203,9 +6209,6 @@ class CodeLabWorkbench {
                 ? 'TypeScript 5.x'
                 : 'JavaScript (CJS/ESM)';
       }
-    }
-    if (typeof this._updateScmActivityBadge === 'function') {
-      this._updateScmActivityBadge();
     }
     this._updateLinuxStatusItem();
     this._updateTelemetryHud();
@@ -10773,7 +10776,7 @@ class CodeLabWorkbench {
     this._layoutEditor();
   }
 
-  _renderDrawerBody() {
+  _renderDrawerBody(diagnosticsSnapshot?) {
     const bodyEl = this.container.querySelector('#cl-drawer-body');
     const testPill = this.container.querySelector('#cl-test-pill');
     const vfsPill = this.container.querySelector('#cl-vfs-pill');
@@ -10871,7 +10874,7 @@ class CodeLabWorkbench {
     }
 
     if (this.drawerTab === 'problems') {
-      this._renderProblemsPanel(bodyEl);
+      this._renderProblemsPanel(bodyEl, diagnosticsSnapshot);
       return;
     }
 
@@ -11998,10 +12001,14 @@ class CodeLabWorkbench {
     });
   }
 
-  _renderProblemsPanel(bodyEl) {
+  _renderProblemsPanel(bodyEl, diagnosticsSnapshot?) {
     if (!bodyEl) return;
     const store = this._ensureDiagnosticsStore();
-    const allProblems = store && typeof store.getAll === 'function' ? store.getAll() : [];
+    const allProblems = Array.isArray(diagnosticsSnapshot)
+      ? diagnosticsSnapshot
+      : store && typeof store.getAll === 'function'
+        ? store.getAll()
+        : [];
     let errCount = 0;
     let warnCount = 0;
     let infoCount = 0;
@@ -15824,10 +15831,17 @@ class CodeLabWorkbench {
           typeof this._diagnosticsStore.setFileDiagnostics === 'function' &&
           this.files
         ) {
-          for (const fn of Object.keys(this.files)) {
-            if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
-              this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+          const clearInitialDiagnostics = () => {
+            for (const fn of Object.keys(this.files)) {
+              if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
+                this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+              }
             }
+          };
+          if (typeof this._diagnosticsStore.batch === 'function') {
+            this._diagnosticsStore.batch(clearInitialDiagnostics);
+          } else {
+            clearInitialDiagnostics();
           }
         }
         const monacoHost = this.container.querySelector('#cl-monaco-host');
@@ -15950,8 +15964,8 @@ class CodeLabWorkbench {
         this._applyConfigurationChanges(null);
 
         if (m.editor && typeof m.editor.onDidChangeMarkers === 'function') {
-          this._markerDisposable = m.editor.onDidChangeMarkers(() => {
-            this._syncMonacoMarkersToDiagnostics();
+          this._markerDisposable = m.editor.onDidChangeMarkers((uris) => {
+            this._syncMonacoMarkersToDiagnostics(uris);
           });
         }
 
@@ -16153,7 +16167,7 @@ class CodeLabWorkbench {
     });
   }
 
-  _syncMonacoMarkersToDiagnostics() {
+  _syncMonacoMarkersToDiagnostics(changedUris?) {
     if (
       !this.monaco ||
       !this.monaco.editor ||
@@ -16165,42 +16179,92 @@ class CodeLabWorkbench {
       return;
     const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
     const prefix = `file://${wsPrefix}/`;
-    for (const [filename, model] of this.models.entries()) {
-      const uri = model && model.uri ? model.uri : null;
-      let markers = [];
-      try {
-        markers = uri
-          ? this.monaco.editor.getModelMarkers({ resource: uri })
-          : this.monaco.editor
-              .getModelMarkers({})
-              .filter(
-                (mk) =>
-                  String(mk.resource || '').startsWith(prefix) &&
-                  String(mk.resource || '').endsWith('/' + filename)
-              );
-      } catch (err) {
-        this.logger.debug('getModelMarkers failed during diagnostics sync.', err);
+    let targets;
+    if (Array.isArray(changedUris) && changedUris.length > 0) {
+      const matched = new Map();
+      const unmatched = new Set();
+      for (const rawUri of changedUris) {
+        const uriStr =
+          typeof rawUri === 'string'
+            ? rawUri
+            : rawUri && typeof rawUri.toString === 'function'
+              ? rawUri.toString()
+              : String(rawUri || '');
+        if (!uriStr) continue;
+        if (uriStr.startsWith(prefix)) {
+          const rel = uriStr.slice(prefix.length);
+          if (this.models.has(rel)) {
+            matched.set(rel, this.models.get(rel));
+            continue;
+          }
+          try {
+            const decodedRel = decodeURIComponent(rel);
+            if (this.models.has(decodedRel)) {
+              matched.set(decodedRel, this.models.get(decodedRel));
+              continue;
+            }
+          } catch (err) {
+            this.logger.debug('decodeURIComponent failed for marker URI.', err);
+          }
+        }
+        unmatched.add(uriStr);
       }
-      const mapped = (markers || []).map((mk) => ({
-        file: filename,
-        line: mk.startLineNumber || 1,
-        column: mk.startColumn || 1,
-        endLine: mk.endLineNumber || mk.startLineNumber || 1,
-        endColumn: mk.endColumn || mk.startColumn || 1,
-        severity: mk.severity === 8 ? 'error' : mk.severity === 4 ? 'warning' : 'info',
-        message: String(mk.message || ''),
-        source: String(mk.source || 'monaco')
-      }));
-      this._diagnosticsStore.setFileDiagnostics(filename, mapped, 'monaco');
+      if (unmatched.size > 0) {
+        for (const [filename, model] of this.models.entries()) {
+          if (matched.has(filename)) continue;
+          const modelUri = model && model.uri ? model.uri : null;
+          const modelUriStr =
+            typeof modelUri === 'string'
+              ? modelUri
+              : modelUri && typeof modelUri.toString === 'function'
+                ? modelUri.toString()
+                : String(modelUri || '');
+          if (modelUriStr && unmatched.has(modelUriStr)) {
+            matched.set(filename, model);
+          }
+        }
+      }
+      if (matched.size === 0) return;
+      targets = matched.entries();
+    } else {
+      targets = this.models.entries();
     }
-    const badgeEl = this.container ? this.container.querySelector('#cl-problems-count') : null;
-    if (badgeEl && typeof this._diagnosticsStore.getAll === 'function') {
-      const total = this._diagnosticsStore.getAll().length;
-      badgeEl.textContent = String(total);
-      badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
-    }
-    if (this.drawerTab === 'problems') {
-      this._renderDrawerBody();
+
+    const syncTargets = () => {
+      for (const [filename, model] of targets) {
+        const uri = model && model.uri ? model.uri : null;
+        let markers = [];
+        try {
+          markers = uri
+            ? this.monaco.editor.getModelMarkers({ resource: uri })
+            : this.monaco.editor
+                .getModelMarkers({})
+                .filter(
+                  (mk) =>
+                    String(mk.resource || '').startsWith(prefix) &&
+                    String(mk.resource || '').endsWith('/' + filename)
+                );
+        } catch (err) {
+          this.logger.debug('getModelMarkers failed during diagnostics sync.', err);
+        }
+        const mapped = (markers || []).map((mk) => ({
+          file: filename,
+          line: mk.startLineNumber || 1,
+          column: mk.startColumn || 1,
+          endLine: mk.endLineNumber || mk.startLineNumber || 1,
+          endColumn: mk.endColumn || mk.startColumn || 1,
+          severity: mk.severity === 8 ? 'error' : mk.severity === 4 ? 'warning' : 'info',
+          message: String(mk.message || ''),
+          source: String(mk.source || 'monaco')
+        }));
+        this._diagnosticsStore.setFileDiagnostics(filename, mapped, 'monaco');
+      }
+    };
+
+    if (typeof this._diagnosticsStore.batch === 'function') {
+      this._diagnosticsStore.batch(syncTargets);
+    } else {
+      syncTargets();
     }
   }
 
@@ -25519,18 +25583,23 @@ class CodeLabWorkbench {
     ) {
       this._diagnosticsStore = diagMod.createDiagnosticsStore();
       if (typeof this._diagnosticsStore.subscribe === 'function') {
-        this._diagnosticsUnsub = this._diagnosticsStore.subscribe(() => {
+        this._diagnosticsUnsub = this._diagnosticsStore.subscribe((items) => {
           if (this._destroyed || !this.container) return;
+          const snapshot = Array.isArray(items)
+            ? items
+            : typeof this._diagnosticsStore.getAll === 'function'
+              ? this._diagnosticsStore.getAll()
+              : [];
           const badgeEl = this.container.querySelector('#cl-problems-count');
-          if (badgeEl && typeof this._diagnosticsStore.getAll === 'function') {
-            const total = this._diagnosticsStore.getAll().length;
+          if (badgeEl) {
+            const total = snapshot.length;
             badgeEl.textContent = String(total);
             badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
           }
           if (this.drawerTab === 'problems') {
-            this._renderDrawerBody();
+            this._renderDrawerBody(snapshot);
           }
-          this._updateStatusBar();
+          this._updateStatusBar(snapshot);
         });
       }
     }

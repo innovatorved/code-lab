@@ -89,6 +89,8 @@ export interface PythonExecuteRequest {
 export interface PythonDiagnosticsStoreLike {
   clear?: (source?: string) => void;
   add?: (item: DiagnosticItem) => void;
+  setMany?: (items: ReadonlyArray<DiagnosticItem>, clearSource?: string) => void;
+  batch?: (fn: () => void) => void;
   setFileDiagnostics?: (file: string, source: string, items: DiagnosticItem[]) => void;
 }
 
@@ -1126,10 +1128,6 @@ export function applyPythonTracebackDiagnostics(
   const diagnostics: PythonDiagnosticItem[] = [];
   if (!stderrText || typeof stderrText !== 'string') return diagnostics;
 
-  if (diagnosticsStore && typeof diagnosticsStore.clear === 'function') {
-    diagnosticsStore.clear('python');
-  }
-
   // Regex matching Python File ".../workspace/<file>.py", line <N>
   const tbRegex =
     /File\s+["'](?:(?:\/workspace\/)?([^"']+))["'],\s+line\s+(\d+)(?:,\s+in\s+([A-Za-z0-9_<>]+))?/g;
@@ -1159,8 +1157,27 @@ export function applyPythonTracebackDiagnostics(
       source: 'python'
     };
     diagnostics.push(item);
-    if (diagnosticsStore && typeof diagnosticsStore.add === 'function') {
-      diagnosticsStore.add(item);
+  }
+
+  if (diagnosticsStore) {
+    if (typeof diagnosticsStore.setMany === 'function') {
+      diagnosticsStore.setMany(diagnostics, 'python');
+    } else {
+      const applyFallback = () => {
+        if (typeof diagnosticsStore.clear === 'function') {
+          diagnosticsStore.clear('python');
+        }
+        if (typeof diagnosticsStore.add === 'function') {
+          for (const item of diagnostics) {
+            diagnosticsStore.add(item);
+          }
+        }
+      };
+      if (typeof diagnosticsStore.batch === 'function') {
+        diagnosticsStore.batch(applyFallback);
+      } else {
+        applyFallback();
+      }
     }
   }
 
