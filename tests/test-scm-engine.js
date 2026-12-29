@@ -15,6 +15,7 @@
 
 const assert = require('node:assert/strict');
 const { getScmEngine } = require('./helpers/modules.js');
+const { runtime, shell: shellBundle } = require('./helpers/load.js');
 
 let passed = 0;
 let failed = 0;
@@ -719,6 +720,242 @@ async function run() {
       true,
       'Legacy headSnapshot fallback must not wipe HEAD or mark files untracked'
     );
+  });
+
+  // ── Tier 6: Typed SCM Contract, --no-ff, Line-Level 3-Way Merge & CLI Git ──
+  console.log('── Tier 6: Typed SCM Contract, 3-Way Merge & CLI Git ──');
+
+  await test('T6.1: CLI git merge fast-forward prints Updating <old>..<new> and Fast-forward', async () => {
+    const vfs = runtime.createVirtualFs({
+      '/workspace/app.js': 'const v = 1;\n'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+    const oldHead = sh.gitState.headCommit;
+
+    let res = await sh.execute('git checkout -b feature');
+    assert.equal(res.code, 0);
+
+    vfs.writeFileSync('/workspace/app.js', 'const v = 2;\n');
+    vfs.writeFileSync('/workspace/feature.js', 'export const f = true;\n');
+    assert.equal((await sh.execute('git add .')).code, 0);
+    assert.equal((await sh.execute('git commit -m "feat: add feature"')).code, 0);
+    const featureHead = sh.gitState.headCommit;
+    assert.notEqual(featureHead, oldHead);
+
+    assert.equal((await sh.execute('git checkout main')).code, 0);
+    assert.equal(sh.gitState.headCommit, oldHead);
+
+    const mergeRes = await sh.execute('git merge feature');
+    assert.equal(mergeRes.code, 0);
+    assert.ok(
+      !mergeRes.stdout.includes('Already up to date.'),
+      `Fast-forward merge must not print Already up to date, got: ${mergeRes.stdout}`
+    );
+    assert.ok(
+      mergeRes.stdout.includes(`Updating ${oldHead}..${featureHead}`),
+      `Expected Updating ${oldHead}..${featureHead}, got: ${mergeRes.stdout}`
+    );
+    assert.ok(
+      mergeRes.stdout.includes('Fast-forward'),
+      `Expected Fast-forward in output, got: ${mergeRes.stdout}`
+    );
+    assert.equal(sh.gitState.headCommit, featureHead);
+    assert.equal(vfs.readFileSync('/workspace/app.js', 'utf8'), 'const v = 2;\n');
+    assert.equal(vfs.readFileSync('/workspace/feature.js', 'utf8'), 'export const f = true;\n');
+
+    // Merging again when already up to date prints "Already up to date."
+    const upToDateRes = await sh.execute('git merge feature');
+    assert.equal(upToDateRes.code, 0);
+    assert.equal(upToDateRes.stdout.trim(), 'Already up to date.');
+  });
+
+  await test('T6.2: CLI git merge --no-ff creates two-parent merge commit and prints strategy summary', async () => {
+    const vfs = runtime.createVirtualFs({
+      '/workspace/index.ts': 'export const x = 1;\n'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+    const mainHead = sh.gitState.headCommit;
+
+    assert.equal((await sh.execute('git checkout -b feat-noff')).code, 0);
+    vfs.writeFileSync('/workspace/index.ts', 'export const x = 2;\n');
+    assert.equal((await sh.execute('git add index.ts')).code, 0);
+    assert.equal((await sh.execute('git commit -m "feat: bump x"')).code, 0);
+    const featHead = sh.gitState.headCommit;
+
+    assert.equal((await sh.execute('git checkout main')).code, 0);
+    const mergeRes = await sh.execute('git merge --no-ff feat-noff');
+    assert.equal(mergeRes.code, 0);
+    assert.ok(
+      mergeRes.stdout.includes("Merge made by the 'ort' strategy."),
+      `Expected ort strategy summary, got: ${mergeRes.stdout}`
+    );
+    const mergeCommit = sh.gitState.commits[0];
+    assert.notEqual(mergeCommit.hash, featHead, '--no-ff must create a new merge commit');
+    assert.deepEqual(
+      mergeCommit.parents,
+      [mainHead, featHead],
+      '--no-ff merge commit must record both parent hashes'
+    );
+    assert.ok(
+      mergeRes.stdout.includes(mergeCommit.hash),
+      `Expected merge commit hash in stdout, got: ${mergeRes.stdout}`
+    );
+    assert.ok(
+      mergeRes.stdout.includes(mergeCommit.message),
+      `Expected merge commit message in stdout, got: ${mergeRes.stdout}`
+    );
+    assert.equal(vfs.readFileSync('/workspace/index.ts', 'utf8'), 'export const x = 2;\n');
+  });
+
+  await test('T6.3: 3-way line-level merge cleanly combines non-overlapping edits in the same file', async () => {
+    const baseText = 'line 1\nline 2\nline 3\nline 4\nline 5\n';
+    const vfs = runtime.createVirtualFs({
+      '/workspace/shared.txt': baseText,
+      '/workspace/crlf.txt': 'a\r\nb\r\nc\r\nd'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+
+    // Create feature branch editing line 5 and last line of crlf.txt
+    assert.equal((await sh.execute('git checkout -b feature-lines')).code, 0);
+    vfs.writeFileSync('/workspace/shared.txt', 'line 1\nline 2\nline 3\nline 4\nLINE FIVE\n');
+    vfs.writeFileSync('/workspace/crlf.txt', 'a\r\nb\r\nc\r\nD');
+    assert.equal((await sh.execute('git add .')).code, 0);
+    assert.equal((await sh.execute('git commit -m "feat: edit bottom lines"')).code, 0);
+
+    // Switch back to main and edit line 1 and first line of crlf.txt
+    assert.equal((await sh.execute('git checkout main')).code, 0);
+    vfs.writeFileSync('/workspace/shared.txt', 'LINE ONE\nline 2\nline 3\nline 4\nline 5\n');
+    vfs.writeFileSync('/workspace/crlf.txt', 'A\r\nb\r\nc\r\nd');
+    assert.equal((await sh.execute('git add .')).code, 0);
+    assert.equal((await sh.execute('git commit -m "main: edit top lines"')).code, 0);
+
+    const mergeRes = await sh.execute('git merge feature-lines');
+    assert.equal(
+      mergeRes.code,
+      0,
+      `Expected clean 3-way merge, got: ${mergeRes.stdout} ${mergeRes.stderr}`
+    );
+    assert.ok(mergeRes.stdout.includes("Merge made by the 'ort' strategy."));
+
+    const mergedShared = vfs.readFileSync('/workspace/shared.txt', 'utf8');
+    assert.equal(mergedShared, 'LINE ONE\nline 2\nline 3\nline 4\nLINE FIVE\n');
+    assert.ok(!mergedShared.includes('<<<<<<<'), 'Clean merge must have zero conflict markers');
+
+    const mergedCrlf = vfs.readFileSync('/workspace/crlf.txt', 'utf8');
+    assert.equal(mergedCrlf, 'A\nb\nc\nD', 'CRLF normalized and no-trailing-newline preserved');
+  });
+
+  await test('T6.4: 3-way line-level merge emits hunk-level conflict markers only around overlapping lines', async () => {
+    const baseText = 'header\nkeep-a\ntarget-line\nkeep-b\nfooter\n';
+    const vfs = runtime.createVirtualFs({
+      '/workspace/conflict.txt': baseText
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+
+    assert.equal((await sh.execute('git checkout -b branch-b')).code, 0);
+    vfs.writeFileSync('/workspace/conflict.txt', 'header\nkeep-a\ntheirs-change\nkeep-b\nfooter\n');
+    assert.equal((await sh.execute('git add conflict.txt')).code, 0);
+    assert.equal((await sh.execute('git commit -m "branch-b: edit line 3"')).code, 0);
+
+    assert.equal((await sh.execute('git checkout main')).code, 0);
+    vfs.writeFileSync('/workspace/conflict.txt', 'header\nkeep-a\nours-change\nkeep-b\nfooter\n');
+    assert.equal((await sh.execute('git add conflict.txt')).code, 0);
+    assert.equal((await sh.execute('git commit -m "main: edit line 3"')).code, 0);
+
+    const mergeRes = await sh.execute('git merge branch-b');
+    assert.equal(mergeRes.code, 1, 'Conflicting merge must exit with code 1');
+    assert.ok(
+      mergeRes.stdout.includes('CONFLICT (content): Merge conflict in conflict.txt'),
+      `Expected conflicted file listing, got: ${mergeRes.stdout}`
+    );
+
+    const conflicted = vfs.readFileSync('/workspace/conflict.txt', 'utf8');
+    assert.equal(
+      conflicted,
+      'header\nkeep-a\n<<<<<<< HEAD\nours-change\n=======\ntheirs-change\n>>>>>>> branch-b\nkeep-b\nfooter\n',
+      'Only the conflicting hunk should be wrapped in conflict markers'
+    );
+  });
+
+  await test('T6.5: CLI git reset --hard <ref> prints HEAD confirmation and git reset <file> unstages cleanly', async () => {
+    const vfs = runtime.createVirtualFs({
+      '/workspace/src/app.ts': 'export const v = 1;\n',
+      '/workspace/src/other.ts': 'export const o = 1;\n'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+    const firstCommit = sh.gitState.commits[0];
+
+    // Stage two files and test single-file unstage with `git reset src/app.ts`
+    vfs.writeFileSync('/workspace/src/app.ts', 'export const v = 2;\n');
+    vfs.writeFileSync('/workspace/src/other.ts', 'export const o = 2;\n');
+    assert.equal((await sh.execute('git add src/app.ts src/other.ts')).code, 0);
+    assert.equal(sh.gitState.staged.has('src/app.ts'), true);
+    assert.equal(sh.gitState.staged.has('src/other.ts'), true);
+
+    const unstageRes = await sh.execute('git reset src/app.ts');
+    assert.equal(unstageRes.code, 0, `git reset <file> must exit 0, stderr: ${unstageRes.stderr}`);
+    assert.equal(sh.gitState.staged.has('src/app.ts'), false, 'src/app.ts must be unstaged');
+    assert.equal(sh.gitState.staged.has('src/other.ts'), true, 'src/other.ts must remain staged');
+
+    // Commit and then `git reset --hard HEAD~1`
+    assert.equal((await sh.execute('git add src/app.ts')).code, 0);
+    assert.equal((await sh.execute('git commit -m "feat: v2"')).code, 0);
+    assert.equal(sh.gitState.commits.length, 2);
+
+    const hardRes = await sh.execute('git reset --hard HEAD~1');
+    assert.equal(hardRes.code, 0);
+    assert.equal(
+      hardRes.stdout.trim(),
+      `HEAD is now at ${firstCommit.hash} ${firstCommit.message}`,
+      `Expected HEAD confirmation message, got: ${hardRes.stdout}`
+    );
+    assert.equal(vfs.readFileSync('/workspace/src/app.ts', 'utf8'), 'export const v = 1;\n');
+  });
+
+  await test('T6.6: CLI git show, git blame, and git checkout -f honor typed SCM contracts', async () => {
+    const vfs = runtime.createVirtualFs({
+      '/workspace/file.ts': 'const a = 1;\n'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+
+    // Create branch and switch back
+    assert.equal((await sh.execute('git checkout -b other')).code, 0);
+    vfs.writeFileSync('/workspace/file.ts', 'const a = 1;\nconst b = 2;\n');
+    assert.equal((await sh.execute('git add file.ts')).code, 0);
+    assert.equal((await sh.execute('git commit -m "feat: add b"')).code, 0);
+
+    // git show HEAD returns formatted commit string (not [object Object])
+    const showRes = await sh.execute('git show HEAD');
+    assert.equal(showRes.code, 0);
+    assert.equal(typeof showRes.stdout, 'string');
+    assert.ok(
+      showRes.stdout.includes('feat: add b'),
+      `Expected commit message in git show, got: ${showRes.stdout}`
+    );
+    assert.ok(
+      showRes.stdout.includes('+const b = 2;'),
+      `Expected diff line in git show, got: ${showRes.stdout}`
+    );
+
+    // git show bad-ref fails with exit code 128
+    const badShow = await sh.execute('git show nonexistent-ref');
+    assert.equal(badShow.code, 128);
+    assert.ok(badShow.stderr.includes('bad object'));
+
+    // git blame file.ts returns formatted blame string (not [object Object])
+    const blameRes = await sh.execute('git blame file.ts');
+    assert.equal(blameRes.code, 0);
+    assert.equal(typeof blameRes.stdout, 'string');
+    assert.ok(
+      blameRes.stdout.includes('const b = 2;'),
+      `Expected file line in git blame, got: ${blameRes.stdout}`
+    );
+
+    // Dirty edit + `git checkout -f main` overwrites dirty file (proving { force: true } reaches checkoutBranch)
+    vfs.writeFileSync('/workspace/file.ts', 'DIRTY UNSTAGED\n');
+    const forceCheckoutRes = await sh.execute('git checkout -f main');
+    assert.equal(forceCheckoutRes.code, 0);
+    assert.equal(vfs.readFileSync('/workspace/file.ts', 'utf8'), 'const a = 1;\n');
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');
