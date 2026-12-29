@@ -1743,6 +1743,7 @@ code-lab {
   border-bottom: 1px solid var(--cl-border);
   flex-shrink: 0;
   min-width: 0;
+  overflow: visible;
 }
 
 .codelab-tabs,
@@ -1751,10 +1752,40 @@ code-lab {
   align-items: center;
   height: 100%;
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: min(160px, 45%);
   background: var(--cl-bg-elevated);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.codelab-tabs.has-overflow-left,
+.codelab-file-tabs.has-overflow-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
+}
+
+.codelab-tabs.has-overflow-right,
+.codelab-file-tabs.has-overflow-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+
+.codelab-tabs.has-overflow-left.has-overflow-right,
+.codelab-file-tabs.has-overflow-left.has-overflow-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 20px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 20px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
 }
 
 .codelab-tabs-actions {
@@ -3997,42 +4028,6 @@ code-lab {
   }
   .codelab-mobile-drawer-close {
     display: inline-flex;
-  }
-  .codelab-tabs-bar {
-    overflow: visible;
-  }
-  .codelab-tabs,
-  .codelab-file-tabs {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .codelab-tabs-actions .codelab-pkg-btn,
-  .codelab-tabs-actions .codelab-tab-add {
-    display: none;
-  }
-  .codelab-editor-actions {
-    gap: 4px;
-    padding: 0 6px;
-  }
-  .codelab-editor-actions__lab,
-  .codelab-editor-actions__run > #cloud-ide-launcher-btn,
-  .codelab-editor-actions__run > .cl-launcher-btn,
-  .codelab-editor-actions__run > [data-cl-action='share-snapshot'],
-  .codelab-editor-actions__run > [data-cl-action='run-demo'],
-  .codelab-editor-actions__run > [data-cl-action='explain-sql'],
-  .codelab-editor-actions__run > [data-cl-action='preview-app'],
-  .codelab-editor-actions__run > [data-cl-action='close-lab'] {
-    display: none !important;
-  }
-  .codelab-toolbar-overflow {
-    display: inline-flex;
-  }
-  .codelab-editor-actions #cl-primary-exec-btn > span:not(.codelab-btn__kbd) {
-    display: inline;
-  }
-  .codelab-editor-actions #cl-primary-exec-btn {
-    padding: 0 8px;
-    font-size: 11.5px;
   }
   .codelab-statusbar__left {
     flex: 1 1 auto;
@@ -9859,15 +9854,7 @@ dialog.codelab-dialog::backdrop {
 
 .codelab-editor-col {
   container-type: inline-size;
-}
-
-@container (max-width: 760px) {
-  .codelab-editor-actions .codelab-mode-btn span,
-  .codelab-editor-actions .codelab-btn--run span,
-  .codelab-editor-actions .codelab-btn--test span,
-  .codelab-editor-actions .codelab-btn--stop span {
-    display: none;
-  }
+  container-name: codelab-editor;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -10142,10 +10129,42 @@ dialog.codelab-dialog::backdrop {
   color: var(--cl-fg-muted);
 }
 
-@media (max-width: 680px) {
+/* Stage 1 (< 860px editor column): compact toolbar buttons to icons */
+@container codelab-editor (max-width: 860px) {
+  .codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages'] > span,
+  .codelab-editor-actions__lab .codelab-mode-btn span,
+  .codelab-editor-actions__run .codelab-btn--run span,
+  .codelab-editor-actions__run .codelab-btn--test span,
+  .codelab-editor-actions__run .codelab-btn--stop span,
+  .codelab-editor-actions__run > [data-cl-action='explain-sql'] span,
+  .codelab-editor-actions__run > .codelab-btn--exit-lab span {
+    display: none;
+  }
+  .codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages'] {
+    padding: 0 6px;
+    gap: 0;
+  }
+  .codelab-editor-actions__run .codelab-btn--run,
+  .codelab-editor-actions__run .codelab-btn--test,
+  .codelab-editor-actions__run .codelab-btn--stop,
+  .codelab-editor-actions__run > [data-cl-action='explain-sql'],
+  .codelab-editor-actions__run > .codelab-btn--exit-lab {
+    padding: 0 7px;
+  }
+}
+
+/* Stage 2 (< 640px editor column): fold secondary controls into overflow menu */
+@container codelab-editor (max-width: 640px) {
   .codelab-tabs-bar {
     min-width: 0;
     max-width: 100%;
+    overflow: visible;
+  }
+  .codelab-tabs-actions {
+    padding: 0 4px;
+  }
+  .codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages'] {
+    display: none !important;
   }
   .codelab-editor-actions {
     gap: 4px;
@@ -10165,13 +10184,9 @@ dialog.codelab-dialog::backdrop {
   .codelab-toolbar-overflow {
     display: inline-flex;
   }
-  .codelab-editor-actions #cl-primary-exec-btn > span:not(.codelab-btn__kbd) {
-    display: inline;
-  }
-  .codelab-editor-actions #cl-primary-exec-btn {
-    padding: 0 8px;
-    font-size: 11.5px;
-  }
+}
+
+@media (max-width: 680px) {
   .codelab-breadcrumbs .codelab-guide__expand-btn,
   .codelab-breadcrumbs .codelab-breadcrumbs__actions,
   .codelab-breadcrumbs [data-cl-action='compare-diff'],

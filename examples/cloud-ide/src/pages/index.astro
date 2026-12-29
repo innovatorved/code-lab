@@ -1527,43 +1527,13 @@
       }
 
       function openLauncherOverlay() {
-        const launcherBtn = mountEl.querySelector('#cloud-ide-launcher-btn');
         const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        const returnFocusEl =
-          launcherBtn && launcherBtn.offsetParent !== null
-            ? launcherBtn
-            : activeEl || openLauncherBtn || undefined;
+        const returnFocusEl = activeEl || openLauncherBtn || undefined;
         launcherOpenedByButton = true;
         showLandingOverlay({
           initialFocus: repoInput,
           returnFocusEl
         });
-      }
-
-      function mountLauncherButton() {
-        const actionsBar = mountEl.querySelector('.codelab-editor-actions__run');
-        if (!actionsBar) return;
-        if (actionsBar.querySelector('#cloud-ide-launcher-btn')) return;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'cloud-ide-launcher-btn';
-        btn.className = 'codelab-btn cl-launcher-btn';
-        btn.setAttribute('title', 'Open Launcher');
-        btn.setAttribute('aria-label', 'Open Launcher');
-        btn.innerHTML =
-          '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor">' +
-          '<rect x="2" y="2" width="5" height="5" rx="1"/>' +
-          '<rect x="9" y="2" width="5" height="5" rx="1"/>' +
-          '<rect x="2" y="9" width="5" height="5" rx="1"/>' +
-          '<rect x="9" y="9" width="5" height="5" rx="1"/>' +
-          '</svg><span>Launcher</span>';
-        btn.addEventListener('click', openLauncherOverlay);
-        const stopBtn = actionsBar.querySelector('#cl-stop-btn');
-        if (stopBtn) {
-          actionsBar.insertBefore(btn, stopBtn);
-        } else {
-          actionsBar.prepend(btn);
-        }
       }
 
       function saveSessionMeta(meta) {
@@ -1725,7 +1695,6 @@
               }
             });
           }
-          mountLauncherButton();
         }
         updateTopbarWorkspaceLabel(options.title || (ideInstance && ideInstance.title) || targetLabId);
         // Exposed for the demo console and for end-to-end tests that need the

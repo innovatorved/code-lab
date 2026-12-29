@@ -2466,6 +2466,10 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-tab-action" data-cl-action="close-editor-group" data-editor-group="secondary" title="Close Editor Group" aria-label="Close Editor Group">${CL_ICONS.close || '×'}</button>
         `;
     }
+
+    this._scrollActiveTabIntoView(tabsEl);
+    this._bindTabStripOverflowMask(tabsEl);
+    this._updateTabStripOverflowMask(tabsEl);
   }
 
   _renderSecondaryBreadcrumbs() {
@@ -7207,13 +7211,31 @@ class CodeLabWorkbench {
     }
   }
 
+  _isInlineToolbarControlHidden(selector) {
+    if (!this.container) return true;
+    const el = this.container.querySelector(selector);
+    if (!el) return true;
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return true;
+    }
+    try {
+      const computed = window.getComputedStyle(el);
+      if (!computed || !computed.display) return true;
+      return computed.display === 'none' || computed.visibility === 'hidden';
+    } catch (_err) {
+      void _err;
+      return true;
+    }
+  }
+
   _syncToolbarOverflowMenu() {
     if (!this.container) return;
     const menu = this.container.querySelector('#cl-toolbar-overflow-menu');
     if (!menu) return;
     const sections = [];
+    const labGroupHidden = this._isInlineToolbarControlHidden('.codelab-editor-actions__lab');
 
-    if (this.hasGuidedLab) {
+    if (this.hasGuidedLab && labGroupHidden) {
       sections.push(`
           <div class="codelab-toolbar-overflow__section">
             <div class="codelab-toolbar-overflow__heading">Lab Mode</div>
@@ -7232,7 +7254,7 @@ class CodeLabWorkbench {
     }
 
     const langHtml = this._renderLanguageSwitcherHtml().trim();
-    if (langHtml) {
+    if (langHtml && labGroupHidden) {
       sections.push(`
           <div class="codelab-toolbar-overflow__section">
             <div class="codelab-toolbar-overflow__heading">Language</div>
@@ -7245,7 +7267,12 @@ class CodeLabWorkbench {
     const launcherBtn = this.container.querySelector(
       '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
     );
-    if (launcherBtn) {
+    if (
+      launcherBtn &&
+      this._isInlineToolbarControlHidden(
+        '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
+      )
+    ) {
       const launcherLabel = (launcherBtn.textContent || '').trim() || 'Launcher';
       const launcherSvg = launcherBtn.querySelector('svg');
       const launcherIconHtml = launcherSvg
@@ -7258,23 +7285,41 @@ class CodeLabWorkbench {
           </button>
         `);
     }
-    if (this.hasGuidedLab && this.mode === 'guided') {
+    if (
+      this.hasGuidedLab &&
+      this.mode === 'guided' &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='run-demo']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-demo">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.play || ''}</span>
             <span class="codelab-toolbar-overflow__label">${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
           </button>
         `);
-      if (this.lang === 'sql') {
-        actionItems.push(`
-            <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
-              <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
-              <span class="codelab-toolbar-overflow__label">Explain Plan</span>
-            </button>
-          `);
-      }
     }
-    if (this._hasWebContent()) {
+    if (
+      this.hasGuidedLab &&
+      this.mode === 'guided' &&
+      this.lang === 'sql' &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='explain-sql']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Explain Plan</span>
+          </button>
+        `);
+    }
+    if (
+      this._hasWebContent() &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='preview-app']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="preview-app">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.globe || ''}</span>
@@ -7285,7 +7330,12 @@ class CodeLabWorkbench {
     const hasJsTsFiles = Object.keys(this.files || {}).some(
       (f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f)
     );
-    if (hasJsTsFiles) {
+    if (
+      hasJsTsFiles &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages']"
+      )
+    ) {
       const { npmPackages, builtinModules } = this._detectPackages();
       const pkgBadge =
         npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
@@ -7297,19 +7347,34 @@ class CodeLabWorkbench {
           </button>
         `);
     }
-    actionItems.push(`
-        <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="export-workspace">
-          <span class="codelab-toolbar-overflow__icon">${CL_ICONS.download || ''}</span>
-          <span class="codelab-toolbar-overflow__label">Export</span>
-        </button>
-      `);
-    actionItems.push(`
-        <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="share-snapshot">
-          <span class="codelab-toolbar-overflow__icon">${CL_ICONS.share || ''}</span>
-          <span class="codelab-toolbar-overflow__label">Share</span>
-        </button>
-      `);
-    if (this.onClose) {
+    if (
+      this._isInlineToolbarControlHidden(".codelab-breadcrumbs [data-cl-action='export-workspace']")
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="export-workspace">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.download || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Export</span>
+          </button>
+        `);
+    }
+    if (
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='share-snapshot']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="share-snapshot">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.share || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Share</span>
+          </button>
+        `);
+    }
+    if (
+      this.onClose &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='close-lab']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="close-lab">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.close || ''}</span>
@@ -7318,7 +7383,9 @@ class CodeLabWorkbench {
         `);
     }
 
-    sections.push(`<div class="codelab-toolbar-overflow__actions">${actionItems.join('')}</div>`);
+    if (actionItems.length > 0) {
+      sections.push(`<div class="codelab-toolbar-overflow__actions">${actionItems.join('')}</div>`);
+    }
     menu.innerHTML = sections.join(
       '<div class="codelab-toolbar-overflow__divider" role="separator"></div>'
     );
@@ -9803,7 +9870,7 @@ class CodeLabWorkbench {
       const pkgBadge =
         npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
       pkgBtnHtml = `
-          <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins">
+          <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins" aria-label="Packages">
             ${CL_ICONS.package}
             <span>Packages</span>
             <span class="codelab-drawer__pill">${pkgBadge}</span>
@@ -9831,6 +9898,9 @@ class CodeLabWorkbench {
       idPrefix: `${tabIdPrefix}-editor`,
       syncAriaOwns: true
     });
+    this._scrollActiveTabIntoView(tabsEl);
+    this._bindTabStripOverflowMask(tabsEl);
+    this._updateTabStripOverflowMask(tabsEl);
     this._renderExplorerOutlineAndTimeline();
     const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
     if (tabsActionsEl) {
@@ -9871,6 +9941,70 @@ class CodeLabWorkbench {
             this._renderFileLists();
           }
         });
+      }
+    }
+  }
+
+  _scrollActiveTabIntoView(tabsEl) {
+    if (!tabsEl || typeof tabsEl.querySelector !== 'function') return;
+    const activeTabEl = tabsEl.querySelector('.codelab-tab.active');
+    if (activeTabEl && typeof activeTabEl.scrollIntoView === 'function') {
+      try {
+        activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch (_err) {
+        void _err;
+        activeTabEl.scrollIntoView();
+      }
+    }
+  }
+
+  _updateTabStripOverflowMask(tabsEl) {
+    if (!tabsEl || !tabsEl.classList || typeof tabsEl.classList.toggle !== 'function') return;
+    const scrollWidth = Number(tabsEl.scrollWidth || 0);
+    const clientWidth = Number(tabsEl.clientWidth || 0);
+    const scrollLeft = Number(tabsEl.scrollLeft || 0);
+    const maxScroll = Math.max(0, scrollWidth - clientWidth);
+    const hasLeft = scrollLeft > 2;
+    const hasRight = maxScroll > 2 && scrollLeft < maxScroll - 2;
+    tabsEl.classList.toggle('has-overflow-left', hasLeft);
+    tabsEl.classList.toggle('has-overflow-right', hasRight);
+  }
+
+  _bindTabStripOverflowMask(tabsEl) {
+    if (!tabsEl) return;
+    const alreadyBound =
+      (tabsEl.dataset && tabsEl.dataset.clOverflowMaskBound === '1') ||
+      (typeof tabsEl.getAttribute === 'function' &&
+        tabsEl.getAttribute('data-cl-overflow-mask-bound') === '1');
+    if (alreadyBound) return;
+    if (tabsEl.dataset) {
+      tabsEl.dataset.clOverflowMaskBound = '1';
+    } else if (typeof tabsEl.setAttribute === 'function') {
+      tabsEl.setAttribute('data-cl-overflow-mask-bound', '1');
+    }
+    if (typeof tabsEl.addEventListener === 'function') {
+      tabsEl.addEventListener(
+        'scroll',
+        () => {
+          this._updateTabStripOverflowMask(tabsEl);
+        },
+        { passive: true }
+      );
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      if (!this._tabsResizeObserver) {
+        this._tabsResizeObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry && entry.target) {
+              this._updateTabStripOverflowMask(entry.target);
+            }
+          }
+        });
+      }
+      try {
+        this._tabsResizeObserver.observe(tabsEl);
+      } catch (_err) {
+        void _err;
       }
     }
   }
@@ -31650,6 +31784,10 @@ class CodeLabWorkbench {
     if (this._splitterResizeObserver) {
       this._splitterResizeObserver.disconnect();
       this._splitterResizeObserver = null;
+    }
+    if (this._tabsResizeObserver) {
+      this._tabsResizeObserver.disconnect();
+      this._tabsResizeObserver = null;
     }
     if (
       this._swMessageHandler &&
