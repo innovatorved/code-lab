@@ -316,6 +316,7 @@ export interface KeybindingRule {
 
 export interface KeyboardEventLike {
   readonly key: string;
+  readonly code?: string;
   readonly ctrlKey?: boolean;
   readonly metaKey?: boolean;
   readonly shiftKey?: boolean;
@@ -360,6 +361,8 @@ export function normalizeKeyChord(raw: string): string {
       key = 'escape';
     } else if (p === 'space') {
       key = ' ';
+    } else if (p === '~' || p === 'backquote') {
+      key = '`';
     } else {
       key = p;
     }
@@ -377,7 +380,8 @@ export function eventToChord(event: KeyboardEventLike): string {
   const alt = Boolean(event.altKey);
   const shift = Boolean(event.shiftKey);
   const rawKey = (event.key || '').toLowerCase();
-  const key = rawKey === 'esc' ? 'escape' : rawKey;
+  const key =
+    rawKey === 'esc' ? 'escape' : rawKey === '~' || event.code === 'Backquote' ? '`' : rawKey;
   const mods: string[] = [];
   if (mod) mods.push('mod');
   if (alt) mods.push('alt');

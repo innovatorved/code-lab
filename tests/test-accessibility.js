@@ -77,12 +77,12 @@ test('A3: Statusbar SCM and Problems buttons match visible text in aria-label', 
   const src = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
   assert.ok(
     src.includes(
-      'data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control"'
+      'data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut(\'Source Control\', \'workbench.view.scm\'))}" aria-label="git — Source Control"'
     )
   );
   assert.ok(
     src.includes(
-      'data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems"'
+      'data-cl-action="statusbar-problems" title="${escapeHtml(this._formatTitleWithShortcut(\'Problems\', \'workbench.actions.view.problems\'))}" aria-label="⊗ 0 ⚠ 0 — Problems"'
     )
   );
   assert.ok(src.includes("scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`)"));

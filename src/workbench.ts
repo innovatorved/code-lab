@@ -2027,44 +2027,6 @@ class CodeLabWorkbench {
       });
     }
 
-    if (m.KeyMod && m.KeyCode && typeof editorInstance.addCommand === 'function') {
-      editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
-        if (this.mode === 'guided') {
-          this.verifyCurrentStep();
-        } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
-          this.runSql('run');
-        } else {
-          this.runTests();
-        }
-      });
-      editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => {
-        this.runDemo();
-      });
-      if (m.KeyCode.Comma) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Comma, () => {
-          this.openSettings();
-        });
-      }
-      if (m.KeyCode.Backslash) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Backslash, () => {
-          this.splitEditor('horizontal');
-        });
-      }
-      if (m.KeyCode.KeyP) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.KeyP, () => {
-          this.openCommandPalette('commands');
-        });
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyP, () => {
-          this.openCommandPalette('files');
-        });
-      }
-      if (m.KeyCode.F1) {
-        editorInstance.addCommand(m.KeyCode.F1, () => {
-          this.openCommandPalette('commands');
-        });
-      }
-    }
-
     if (typeof editorInstance.onDidChangeCursorPosition === 'function') {
       editorInstance.onDidChangeCursorPosition((e) => {
         if (e && e.position && this.activeGroupId === groupId) {
@@ -2481,7 +2443,7 @@ class CodeLabWorkbench {
     }
     host.hidden = false;
     if (host.style) host.style.display = '';
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
     const segments = sec.activeFile.split('/');
     for (let i = 0; i < segments.length - 1; i++) {
       const folderPath = segments.slice(0, i + 1).join('/');
@@ -3025,7 +2987,21 @@ class CodeLabWorkbench {
           id: 'workbench.action.terminal.new',
           title: 'Terminal: Create New Terminal',
           category: 'Terminal',
-          handler: () => this.createTerminalSession()
+          handler: () => {
+            this.setPanelVisible(true, { skipRender: true });
+            const id = this.createTerminalSession();
+            this.switchDrawerTab('terminal', { ensureVisible: true });
+            const activeXt = this._getActiveXtermEngine();
+            if (activeXt && typeof activeXt.focus === 'function') {
+              activeXt.focus();
+            } else {
+              const termInp = this.container
+                ? this.container.querySelector('#cl-repl-input')
+                : null;
+              if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            }
+            return id;
+          }
         });
         this.commands.registerCommand({
           id: 'workbench.view.explorer',
@@ -3109,7 +3085,13 @@ class CodeLabWorkbench {
           id: 'codeLab.runCode',
           title: 'CodeLab: Run Code',
           category: 'CodeLab',
-          handler: () => this.runCode()
+          handler: () => (this.mode === 'guided' ? this.verifyCurrentStep() : this.runCode())
+        });
+        this.commands.registerCommand({
+          id: 'codeLab.runActiveFile',
+          title: 'CodeLab: Run Active File',
+          category: 'CodeLab',
+          handler: () => (this.mode === 'guided' ? this.runDemo() : this.runActiveFile())
         });
         this.commands.registerCommand({
           id: 'codeLab.runTests',
@@ -3195,7 +3177,13 @@ class CodeLabWorkbench {
           { key: 'Ctrl+Shift+g', command: 'workbench.view.scm' },
           { key: 'Mod+Shift+m', command: 'workbench.actions.view.problems' },
           { key: 'F8', command: 'workbench.action.marker.next' },
-          { key: 'Shift+F8', command: 'workbench.action.marker.prev' }
+          { key: 'Shift+F8', command: 'workbench.action.marker.prev' },
+          { key: 'F1', command: 'workbench.action.showCommands' },
+          { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
+          { key: 'Mod+p', command: 'workbench.action.quickOpen' },
+          { key: 'Mod+Enter', command: 'codeLab.runCode' },
+          { key: 'Mod+Shift+Enter', command: 'codeLab.runActiveFile' },
+          { key: 'Alt+Shift+f', command: 'codeLab.formatDocument' }
         ];
         for (const kb of defaultBindings) {
           this.keybindings.registerKeybinding(kb);
@@ -7611,13 +7599,13 @@ class CodeLabWorkbench {
               <div class="codelab-menubar codelab-menubar--compact" id="cl-menubar" role="menubar" aria-orientation="vertical" aria-label="Application Menu">
                 ${menubarHtml}
               </div>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'explorer' ? 'active' : ''}" data-cl-activity="explorer" title="Explorer (⇧⌘E)" aria-label="Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'explorer'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'explorer' ? 'active' : ''}" data-cl-activity="explorer" title="${escapeHtml(this._formatTitleWithShortcut('Explorer', 'workbench.view.explorer'))}" aria-label="Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'explorer'}">
                   ${CL_ICONS.activityExplorer || CL_ICONS.files}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'search' ? 'active' : ''}" data-cl-activity="search" title="Search (⇧⌘F)" aria-label="Search" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'search'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'search' ? 'active' : ''}" data-cl-activity="search" title="${escapeHtml(this._formatTitleWithShortcut('Search', 'workbench.view.search'))}" aria-label="Search" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'search'}">
                   ${CL_ICONS.activitySearch || CL_ICONS.search}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'scm' ? 'active' : ''}" data-cl-activity="scm" title="Source Control (⌃⇧G)" aria-label="Source Control" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'scm'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'scm' ? 'active' : ''}" data-cl-activity="scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="Source Control" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'scm'}">
                   ${CL_ICONS.activityScm || CL_ICONS.gitBranch}
                   <span class="codelab-activitybar__badge" id="cl-activity-scm-badge" hidden>0</span>
                 </button>
@@ -7636,7 +7624,7 @@ class CodeLabWorkbench {
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item" id="cl-fullscreen-btn" data-cl-action="toggle-fullscreen" title="Toggle Fullscreen IDE (Esc to exit)" aria-label="Toggle Fullscreen IDE">
                   ${CL_ICONS.activityFullscreen || CL_ICONS.maximize}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.activeTab === '__settings__' ? 'active' : ''}" data-cl-activity="settings" data-cl-action="open-settings" title="Settings (⌘,)" aria-label="Settings" aria-pressed="${this.activeTab === '__settings__'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.activeTab === '__settings__' ? 'active' : ''}" data-cl-activity="settings" data-cl-action="open-settings" title="${escapeHtml(this._formatTitleWithShortcut('Settings', 'workbench.action.openSettings'))}" aria-label="Settings" aria-pressed="${this.activeTab === '__settings__'}">
                   ${CL_ICONS.activitySettings || CL_ICONS.settings}
                 </button>
               </div>
@@ -7785,10 +7773,10 @@ class CodeLabWorkbench {
               ${
                 this.hasGuidedLab && this.mode === 'guided'
                   ? `
-                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${this.lang === 'sql' ? 'Run Query (⌘+Shift+Enter)' : 'Run demo.js (⌘+Shift+Enter)'}">
+                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run Query' : 'Run demo.js', 'codeLab.runActiveFile'))}">
                   ${CL_ICONS.play}
                   <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
-                  <span class="codelab-btn__kbd">⇧⌘↵</span>
+                  ${this.formatCommandShortcut('codeLab.runActiveFile') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runActiveFile'))}</span>` : ''}
                 </button>
                 ${
                   this.lang === 'sql'
@@ -7800,28 +7788,28 @@ class CodeLabWorkbench {
                 `
                     : ''
                 }
-                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="Verify Current Step (⌘+Enter)">
+                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="${escapeHtml(this._formatTitleWithShortcut('Verify Current Step', 'codeLab.runCode'))}">
                   ${CL_ICONS.check}
                   <span>Verify Step</span>
-                  <span class="codelab-btn__kbd">⌘↵</span>
+                  ${this.formatCommandShortcut('codeLab.runCode') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</span>` : ''}
                 </button>
               `
                   : `
                 <div class="codelab-btn-split">
-                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${this.lang === 'sql' ? 'Run SQL Query (⌘↵)' : 'Run Code (⌘↵)'}">
+                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run SQL Query' : 'Run Code', 'codeLab.runCode'))}">
                     ${CL_ICONS.play}
                     <span>${this.lang === 'sql' ? 'Run SQL' : 'Run Code'}</span>
-                    <span class="codelab-btn__kbd">⌘↵</span>
+                    ${this.formatCommandShortcut('codeLab.runCode') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</span>` : ''}
                   </button>
                   <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-label="More Execution Options" aria-haspopup="true">
                     ${CL_ICONS.chevronDown}
                   </button>
                   <div class="codelab-split-menu" id="cl-split-run-menu">
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-demo">
-                      <span>▶ Run Entry / Demo</span> <kbd style="opacity:0.75">⌘↵</kbd>
+                      <span>▶ Run Entry / Demo</span>${this.formatCommandShortcut('codeLab.runCode') ? ` <kbd style="opacity:0.75">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</kbd>` : ''}
                     </button>
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-active-file">
-                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span> <kbd style="opacity:0.75">⇧⌘↵</kbd>
+                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span>${this.formatCommandShortcut('codeLab.runActiveFile') ? ` <kbd style="opacity:0.75">${escapeHtml(this.formatCommandShortcut('codeLab.runActiveFile'))}</kbd>` : ''}
                     </button>
                     ${
                       this.lang === 'sql'
@@ -7968,15 +7956,15 @@ class CodeLabWorkbench {
                   <div class="codelab-drawer__actions">
                     <div class="codelab-drawer__term-actions" id="cl-drawer-term-actions" style="display:${isTermDrawer ? 'inline-flex' : 'none'}">
                       <div class="codelab-terminal-sessions" id="cl-terminal-sessions"></div>
-                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-new-terminal-btn" data-cl-action="new-terminal-session" title="New Terminal (⌃⇧\`)" aria-label="New Terminal Session">${CL_ICONS.plus}</button>
-                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-split-terminal-btn" data-cl-action="split-terminal-session" title="Split Terminal (⌘\\)" aria-label="Split Terminal">${CL_ICONS.splitHorizontal}</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-new-terminal-btn" data-cl-action="new-terminal-session" title="${escapeHtml(this._formatTitleWithShortcut('New Terminal', 'workbench.action.terminal.new'))}" aria-label="New Terminal Session">${CL_ICONS.plus}</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-split-terminal-btn" data-cl-action="split-terminal-session" title="${escapeHtml(this._formatTitleWithShortcut('Split Terminal', null, 'Mod+\\'))}" aria-label="Split Terminal">${CL_ICONS.splitHorizontal}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-kill-terminal-btn" data-cl-action="kill-terminal-session" title="Kill Terminal" aria-label="Kill Active Terminal">${CL_ICONS.trash}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon codelab-btn--ctrl-c" id="cl-ctrl-c-btn" data-cl-action="interrupt" title="Send Ctrl+C — interrupt a running command" aria-label="Send Ctrl+C interrupt">^C</button>
-                      <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="Clear Terminal (⌘K)" aria-label="Clear Terminal">Clear</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="${escapeHtml(this._formatTitleWithShortcut('Clear Terminal', null, 'Mod+k'))}" aria-label="Clear Terminal">Clear</button>
                       ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset machine (Linux)">Reset machine</button>` : ''}
                     </div>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-maximize-drawer-btn" data-cl-action="maximize-drawer" title="Maximize / Restore Panel Size" aria-label="Maximize or Restore Panel Size" aria-pressed="${this.panelMaximized ? 'true' : 'false'}">${this.panelMaximized ? CL_ICONS.chevronDown : CL_ICONS.chevronUp}</button>
-                    <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="Close Panel (⌘J)" aria-label="Close Panel">${CL_ICONS.close}</button>
+                    <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Close Panel', 'workbench.action.togglePanel'))}" aria-label="Close Panel">${CL_ICONS.close}</button>
                   </div>
                 </div>
                 <div class="codelab-drawer__body" id="cl-drawer-body" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-${escapeHtml(this.drawerTab || 'terminal')}"></div>
@@ -7993,11 +7981,11 @@ class CodeLabWorkbench {
                 <button type="button" class="codelab-statusbar__btn" id="cl-status-cancel" data-cl-action="interrupt" title="Cancel runtime download" aria-label="Cancel runtime download" style="display:none">Cancel</button>
               </span>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="git — Source Control">
                 ${CL_ICONS.gitBranch}
                 <span id="cl-status-scm-text">git</span>
               </button>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="${escapeHtml(this._formatTitleWithShortcut('Problems', 'workbench.actions.view.problems'))}" aria-label="⊗ 0 ⚠ 0 — Problems">
                 <span id="cl-status-problems-text">⊗ 0 ⚠ 0</span>
               </button>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
@@ -8013,7 +8001,7 @@ class CodeLabWorkbench {
               <span class="codelab-statusbar__item">UTF-8</span>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-linux" data-cl-action="linux-reset" title="Reset Linux machine" aria-label="${this.linux ? `${escapeHtml(this.linux.label)}. ` : ''}Reset Linux machine" data-linux-status="${this.linux ? escapeHtml(this.linux.status) : ''}" style="${this.linux ? 'display:inline-flex' : 'display:none'}">${this.linux ? escapeHtml(this.linux.label) : ''}</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="open-settings" title="Select Language Mode">${this.lang === 'sh' ? 'Shell Script' : this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
-              <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="Toggle Panel (⌘J)" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Toggle Panel', 'workbench.action.togglePanel'))}" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
             </div>
           </footer>
 
@@ -8253,7 +8241,7 @@ class CodeLabWorkbench {
       `
       : '';
 
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
 
     if (primaryFile) {
       const segments = primaryFile.split('/');
@@ -8650,7 +8638,7 @@ class CodeLabWorkbench {
       contentEl.innerHTML = `<div class="codelab-guide-prose">${renderSimpleMarkdown(readmeContent)}</div>`;
       footerEl.innerHTML = `
           <div class="codelab-guide__footer-row codelab-guide__footer-row--secondary">
-            <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="Run full test suite (⌘+Enter)">
+            <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="${escapeHtml(this._formatTitleWithShortcut('Run full test suite', 'codeLab.runCode'))}">
               ${CL_ICONS.check}
               <span>All Tests</span>
             </button>
@@ -8782,7 +8770,7 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-btn" data-cl-step="${this.activeStepIndex + 1}" ${!hasNext ? 'disabled' : ''}>Next →</button>
         </div>
         <div class="codelab-guide__footer-row codelab-guide__footer-row--secondary">
-          <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="Run full test suite across all steps (⌘+Enter)">
+          <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="${escapeHtml(this._formatTitleWithShortcut('Run full test suite across all steps', 'codeLab.runCode'))}">
             ${CL_ICONS.check}
             <span>All Tests</span>
           </button>
@@ -9821,7 +9809,7 @@ class CodeLabWorkbench {
           </button>`
         : '';
 
-    const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="Split Editor Right (⌘\\)" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
+    const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="${escapeHtml(this._formatTitleWithShortcut('Split Editor Right', 'workbench.action.splitEditorRight'))}" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
 
     tabsEl.innerHTML = tablistOwnerHtml + welcomeTabHtml + tabsHtml + settingsTabHtml;
     this._syncTablistAria({
@@ -10903,9 +10891,10 @@ class CodeLabWorkbench {
 
     if (this.drawerTab === 'tests') {
       if (!this.lastTestResults.length) {
+        const runTestsShortcut = this.formatCommandShortcut('codeLab.runCode');
         bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:12px 4px;">
-              Click <strong>Run Tests</strong> (<kbd>⌘+Enter</kbd>) or <strong>Verify Step</strong> to execute the unit test suite in the Virtual Node Worker.
+              Click <strong>Run Tests</strong>${runTestsShortcut ? ` (<kbd>${escapeHtml(runTestsShortcut)}</kbd>)` : ''} or <strong>Verify Step</strong> to execute the unit test suite in the Virtual Node Worker.
             </div>
           `;
         return;
@@ -11251,9 +11240,10 @@ class CodeLabWorkbench {
     if (this.drawerTab === 'sql-results') {
       const res = this.lastSqlResult;
       if (!res) {
+        const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
         bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:16px;">
-              Run Query (<strong>⌘+Enter</strong>) to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
+              Run Query${runQueryShortcut ? ` (<strong>${escapeHtml(runQueryShortcut)}</strong>)` : ''} to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
             </div>
           `;
         return;
@@ -16486,16 +16476,16 @@ class CodeLabWorkbench {
                 <h3 class="codelab-welcome__heading">Start</h3>
                 <div class="codelab-welcome__actions">
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-new-file">
-                    ${CL_ICONS.newFile || ''}<span>New File...</span><kbd>⌘N</kbd>
+                    ${CL_ICONS.newFile || ''}<span>New File...</span><kbd>${escapeHtml(this._formatShortcutKey('Mod+n'))}</kbd>
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-clone-repo">
-                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span><kbd>⌘⇧G</kbd>
+                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span>${this.formatCommandShortcut('workbench.view.scm') ? `<kbd>${escapeHtml(this.formatCommandShortcut('workbench.view.scm'))}</kbd>` : ''}
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="new-blank-workspace">
                     ${CL_ICONS.newFolder || ''}<span>New Blank Workspace...</span>
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="command-palette">
-                    ${CL_ICONS.search || ''}<span>Show All Commands...</span><kbd>⌘⇧P</kbd>
+                    ${CL_ICONS.search || ''}<span>Show All Commands...</span>${this.formatCommandShortcut('workbench.action.showCommands') ? `<kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.showCommands'))}</kbd>` : ''}
                   </button>
                 </div>
               </div>
@@ -16524,7 +16514,16 @@ class CodeLabWorkbench {
                     </div>
                     <div class="codelab-welcome__walkthrough">
                       <strong>Integrated xterm.js &amp; POSIX Shell</strong>
-                      <span>Press <kbd>⌃\`</kbd> or <kbd>⌘J</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.</span>
+                      <span>${
+                        this.formatCommandShortcut('workbench.action.terminal.toggleTerminal') &&
+                        this.formatCommandShortcut('workbench.action.togglePanel')
+                          ? `Press <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'))}</kbd> or <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.togglePanel'))}</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                          : this.formatCommandShortcut(
+                                'workbench.action.terminal.toggleTerminal'
+                              ) || this.formatCommandShortcut('workbench.action.togglePanel')
+                            ? `Press <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.terminal.toggleTerminal') || this.formatCommandShortcut('workbench.action.togglePanel'))}</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                            : `Toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                      }</span>
                     </div>
                     <div class="codelab-welcome__walkthrough">
                       <strong>Real Git &amp; Side-by-Side Diffs</strong>
@@ -16936,16 +16935,16 @@ class CodeLabWorkbench {
           <div class="codelab-empty-editor__watermark" aria-hidden="true">code-lab</div>
           <div class="codelab-empty-editor__shortcuts" role="group" aria-label="Quick actions">
             <button type="button" class="codelab-empty-shortcut" data-cl-action="new-file-root">
-              <span>New File</span><kbd>⌘N</kbd>
+              <span>New File</span><kbd>${escapeHtml(this._formatShortcutKey('Mod+n'))}</kbd>
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="open-clone-modal">
-              <span>Clone Repository</span><kbd>⌘⇧G</kbd>
+              <span>Clone Repository</span>${this.formatCommandShortcut('workbench.view.scm') ? `<kbd>${escapeHtml(this.formatCommandShortcut('workbench.view.scm'))}</kbd>` : ''}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette-files">
-              <span>Go to File</span><kbd>⌘P</kbd>
+              <span>Go to File</span>${this.formatCommandShortcut('workbench.action.quickOpen') ? `<kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.quickOpen'))}</kbd>` : ''}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette">
-              <span>Show All Commands</span><kbd>⌘⇧P</kbd>
+              <span>Show All Commands</span>${this.formatCommandShortcut('workbench.action.showCommands') ? `<kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.showCommands'))}</kbd>` : ''}
             </button>
           </div>
           ${templatesHtml}
@@ -17219,6 +17218,15 @@ class CodeLabWorkbench {
         this.splitActiveTerminalSession();
         return;
       }
+      if (
+        mod &&
+        e.key === 'Enter' &&
+        tgt &&
+        typeof tgt.closest === 'function' &&
+        tgt.closest('#cl-sql-editor-host')
+      ) {
+        return;
+      }
       if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
         const kbRule = this.keybindings.resolve(e);
         if (kbRule && this.commands.hasCommand(kbRule.command)) {
@@ -17294,46 +17302,49 @@ class CodeLabWorkbench {
           this.openProblemsPanel();
           return;
         }
-      }
-      if (
-        e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        ((e.shiftKey && (e.key === '~' || e.code === 'Backquote')) ||
-          (!this.keybindings && (e.key === '`' || e.code === 'Backquote')))
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.shiftKey) {
-          this.setPanelVisible(true, { skipRender: true });
-          this.createTerminalSession();
-          this.switchDrawerTab('terminal', { ensureVisible: true });
-          const activeXt = this._getActiveXtermEngine();
-          if (activeXt && typeof activeXt.focus === 'function') {
-            activeXt.focus();
+        if (
+          e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          ((e.shiftKey && (e.key === '~' || e.code === 'Backquote')) ||
+            e.key === '`' ||
+            e.code === 'Backquote')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) {
+            this.setPanelVisible(true, { skipRender: true });
+            this.createTerminalSession();
+            this.switchDrawerTab('terminal', { ensureVisible: true });
+            const activeXt = this._getActiveXtermEngine();
+            if (activeXt && typeof activeXt.focus === 'function') {
+              activeXt.focus();
+            } else {
+              const termInp = this.container
+                ? this.container.querySelector('#cl-repl-input')
+                : null;
+              if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            }
           } else {
-            const termInp = this.container ? this.container.querySelector('#cl-repl-input') : null;
-            if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            this.toggleTerminal();
           }
-        } else {
-          this.toggleTerminal();
+          return;
         }
-        return;
-      }
-      if (
-        (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
-        (mod && e.shiftKey && !e.altKey && keyLower === 'p')
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openCommandPalette('commands');
-        return;
-      }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openCommandPalette('files');
-        return;
+        if (
+          (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
+          (mod && e.shiftKey && !e.altKey && keyLower === 'p')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openCommandPalette('commands');
+          return;
+        }
+        if (mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openCommandPalette('files');
+          return;
+        }
       }
     };
     onContainer('keydown', this._captureKeydownHandler, true);
@@ -18057,7 +18068,10 @@ class CodeLabWorkbench {
         this._renderBreadcrumbs();
         return;
       }
-      if (e.key === 'F1' || ((e.metaKey || e.ctrlKey) && e.shiftKey && keyLower === 'p')) {
+      if (
+        !this.keybindings &&
+        (e.key === 'F1' || ((e.metaKey || e.ctrlKey) && e.shiftKey && keyLower === 'p'))
+      ) {
         e.preventDefault();
         this.openCommandPalette('commands');
         return;
@@ -18117,17 +18131,17 @@ class CodeLabWorkbench {
           }
         }
       }
-      if ((e.metaKey || e.ctrlKey) && keyLower === 'k') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && keyLower === 'k') {
         e.preventDefault();
         this.openCommandPalette('commands');
         return;
       }
-      if (e.altKey && e.shiftKey && keyLower === 'f') {
+      if (!this.keybindings && e.altKey && e.shiftKey && keyLower === 'f') {
         e.preventDefault();
         this.formatActiveDocument();
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && keyLower === 'p') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && !e.shiftKey && keyLower === 'p') {
         e.preventDefault();
         this.openCommandPalette('files');
         return;
@@ -18165,7 +18179,7 @@ class CodeLabWorkbench {
           }
         }
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         if (
           e.defaultPrevented ||
           (e.target &&
@@ -19583,11 +19597,21 @@ class CodeLabWorkbench {
         pos.x,
         pos.y,
         [
-          { label: 'Close', shortcut: '⌘W', action: 'close-tab', target: fname },
+          {
+            label: 'Close',
+            shortcut: this._formatShortcutKey('Mod+w'),
+            action: 'close-tab',
+            target: fname
+          },
           { label: 'Close Others', action: 'close-other-tabs', target: fname },
           { label: 'Close All', action: 'close-all-tabs', target: fname },
           { divider: true },
-          { label: 'Split Right', shortcut: '⌘\\', action: 'split-tab-right', target: fname },
+          {
+            label: 'Split Right',
+            shortcut: this.formatCommandShortcut('workbench.action.splitEditorRight'),
+            action: 'split-tab-right',
+            target: fname
+          },
           { label: 'Split Down', action: 'split-tab-down', target: fname },
           { divider: true },
           { label: 'Compare with Solution', action: 'compare-solution', target: fname },
@@ -19813,13 +19837,13 @@ class CodeLabWorkbench {
       {
         id: 'run-code',
         label: 'CodeLab: Run Code (Entry or Active File)',
-        shortcut: '⌘↵',
+        shortcut: this.formatCommandShortcut('codeLab.runCode'),
         action: () => this.runCode()
       },
       {
         id: 'run-active',
         label: 'CodeLab: Run Active File',
-        shortcut: '⇧⌘↵',
+        shortcut: this.formatCommandShortcut('codeLab.runActiveFile'),
         when: hasActiveFile,
         action: () => this.runActiveFile()
       },
@@ -19827,7 +19851,7 @@ class CodeLabWorkbench {
       {
         id: 'run-tests',
         label: 'CodeLab: Run Unit Tests',
-        shortcut: '⌥⌘T',
+        shortcut: this.formatCommandShortcut('codeLab.runTests'),
         action: () => this.runTests()
       },
       {
@@ -19846,14 +19870,14 @@ class CodeLabWorkbench {
       {
         id: 'format-document',
         label: 'Editor: Format Document',
-        shortcut: '⇧⌥F',
+        shortcut: this.formatCommandShortcut('codeLab.formatDocument'),
         when: hasActiveFile,
         action: () => this.formatActiveDocument()
       },
       {
         id: 'open-settings',
         label: 'Preferences: Open Settings (UI)',
-        shortcut: '⌘,',
+        shortcut: this.formatCommandShortcut('workbench.action.openSettings'),
         action: () => this.openSettings()
       },
       {
@@ -20019,20 +20043,20 @@ class CodeLabWorkbench {
       {
         id: 'toggle-sidebar',
         label: 'View: Toggle Primary Side Bar Visibility',
-        shortcut: '⌘B',
+        shortcut: this.formatCommandShortcut('workbench.action.toggleSidebarVisibility'),
         action: () => this.toggleSidebar()
       },
       { id: 'toggle-guide', label: 'View: Toggle Guide Sidebar', action: () => this.toggleGuide() },
       {
         id: 'toggle-drawer',
         label: 'View: Toggle Panel Visibility',
-        shortcut: '⌘J',
+        shortcut: this.formatCommandShortcut('workbench.action.togglePanel'),
         action: () => this.togglePanel()
       },
       {
         id: 'toggle-terminal',
         label: 'View: Toggle Terminal',
-        shortcut: '⌃`',
+        shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
         action: () => this.toggleTerminal()
       },
       { id: 'toggle-zen-mode', label: 'View: Toggle Zen Mode', action: () => this.toggleZenMode() },
@@ -20044,7 +20068,7 @@ class CodeLabWorkbench {
       {
         id: 'split-editor-right',
         label: 'View: Split Editor Right',
-        shortcut: '⌘\\',
+        shortcut: this.formatCommandShortcut('workbench.action.splitEditorRight'),
         action: () => this.splitEditor('horizontal')
       },
       {
@@ -20075,31 +20099,31 @@ class CodeLabWorkbench {
       {
         id: 'search-workspace',
         label: 'Search: Find & Replace Across Files...',
-        shortcut: '⇧⌘F',
+        shortcut: this.formatCommandShortcut('workbench.view.search'),
         action: () => this.openSearchView()
       },
       {
         id: 'open-scm',
         label: 'Git: Source Control (Status, Stage & Commit)...',
-        shortcut: '⌃⇧G',
+        shortcut: this.formatCommandShortcut('workbench.view.scm'),
         action: () => this.openScmView()
       },
       {
         id: 'open-problems',
         label: 'View: Show Problems & Diagnostics...',
-        shortcut: '⇧⌘M',
+        shortcut: this.formatCommandShortcut('workbench.actions.view.problems'),
         action: () => this.openProblemsPanel()
       },
       {
         id: 'next-problem',
         label: 'Go: Next Problem (Error, Warning, Info)',
-        shortcut: 'F8',
+        shortcut: this.formatCommandShortcut('workbench.action.marker.next'),
         action: () => this.goToNextProblem(false)
       },
       {
         id: 'prev-problem',
         label: 'Go: Previous Problem (Error, Warning, Info)',
-        shortcut: '⇧F8',
+        shortcut: this.formatCommandShortcut('workbench.action.marker.prev'),
         action: () => this.goToNextProblem(true)
       },
       {
@@ -20144,6 +20168,7 @@ class CodeLabWorkbench {
         'workbench.action.marker.next',
         'workbench.action.marker.prev',
         'codeLab.runCode',
+        'codeLab.runActiveFile',
         'codeLab.runTests',
         'codeLab.runSql',
         'codeLab.explainSql',
@@ -20157,14 +20182,9 @@ class CodeLabWorkbench {
         'workbench.action.closeEditorGroup'
       ]);
       const contributed = this.commands.getCommands(this.contextKeys || undefined);
-      const mod = getModular();
       for (const cmd of contributed) {
         if (builtinIds.has(cmd.id)) continue;
-        const kbRaw = this.keybindings ? this.keybindings.lookupKeybinding(cmd.id) : undefined;
-        const shortcut =
-          kbRaw && mod && typeof mod.formatShortcutBadge === 'function'
-            ? mod.formatShortcutBadge(kbRaw, true)
-            : kbRaw || '';
+        const shortcut = this.formatCommandShortcut(cmd.id);
         builtin.push({
           id: cmd.id,
           label: cmd.category ? `${cmd.category}: ${cmd.title}` : cmd.title,
@@ -21503,18 +21523,31 @@ class CodeLabWorkbench {
 
     const primaryBtn = this.container.querySelector('#cl-primary-exec-btn');
     if (primaryBtn) {
+      const runCodeShortcut = this.formatCommandShortcut('codeLab.runCode');
+      const kbdHtml = runCodeShortcut
+        ? `<span class="codelab-btn__kbd">${escapeHtml(runCodeShortcut)}</span>`
+        : '';
       if (this.mode === 'guided') {
         primaryBtn.setAttribute('data-cl-action', 'verify-step');
-        primaryBtn.setAttribute('title', 'Verify Current Step (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Verify Step</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Verify Current Step', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Verify Step</span>${kbdHtml}`;
       } else if (this.lang === 'sql') {
         primaryBtn.setAttribute('data-cl-action', 'run-code');
-        primaryBtn.setAttribute('title', 'Run SQL Query (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.play}<span>Run Query</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Run SQL Query', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.play}<span>Run Query</span>${kbdHtml}`;
       } else {
         primaryBtn.setAttribute('data-cl-action', 'run-tests');
-        primaryBtn.setAttribute('title', 'Run Test Suite (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Run Tests</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Run Test Suite', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Run Tests</span>${kbdHtml}`;
       }
     }
 
@@ -28631,7 +28664,7 @@ class CodeLabWorkbench {
         </div>
         ${newBranchFormHtml}
         <div class="codelab-sidebar-field codelab-scm-commit-box">
-          <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (⌘Enter to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
+          <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (${escapeHtml(this._formatShortcutKey('Mod+Enter'))} to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
           <button type="button" id="cl-scm-commit-btn" class="codelab-btn codelab-btn--primary" data-cl-action="scm-commit" ${stagedEntries.length > 0 && draftMsg.trim().length > 0 ? '' : 'disabled'} style="width:100%;justify-content:center;">
             Commit
           </button>
@@ -28753,14 +28786,22 @@ class CodeLabWorkbench {
         { label: 'Clone Repository...', cmd: 'file:clone-repo' },
         { label: 'Open Recent Workspace...', submenu: recentSubmenu },
         { divider: true },
-        { label: 'Save', shortcut: '⌘S', cmd: 'file:save' },
+        {
+          label: 'Save',
+          shortcut: this.formatCommandShortcut('workbench.action.files.save'),
+          cmd: 'file:save'
+        },
         { label: 'Save All', cmd: 'file:save-all' },
         { label: `${autoSaveOn ? '✓ ' : ''}Auto Save`, cmd: 'file:toggle-autosave' },
         { divider: true },
         {
           label: 'Preferences',
           submenu: [
-            { label: 'Settings', shortcut: '⌘,', cmd: 'file:settings' },
+            {
+              label: 'Settings',
+              shortcut: this.formatCommandShortcut('workbench.action.openSettings'),
+              cmd: 'file:settings'
+            },
             { label: 'Open Workspace Settings (JSON)', cmd: 'file:settings-json' },
             { label: 'Color Theme: Dark', cmd: 'view:theme-dark' },
             { label: 'Color Theme: Light', cmd: 'view:theme-light' },
@@ -28774,29 +28815,75 @@ class CodeLabWorkbench {
         { label: 'Reset Workspace...', cmd: 'file:reset-workspace' }
       ],
       edit: [
-        { label: 'Undo', shortcut: '⌘Z', cmd: 'edit:undo' },
-        { label: 'Redo', shortcut: '⇧⌘Z', cmd: 'edit:redo' },
+        { label: 'Undo', shortcut: this._formatShortcutKey('Mod+z'), cmd: 'edit:undo' },
+        { label: 'Redo', shortcut: this._formatShortcutKey('Mod+Shift+z'), cmd: 'edit:redo' },
         { divider: true },
-        { label: 'Find', shortcut: '⌘F', cmd: 'edit:find' },
-        { label: 'Replace', shortcut: '⌥⌘F', cmd: 'edit:replace' },
+        { label: 'Find', shortcut: this._formatShortcutKey('Mod+f'), cmd: 'edit:find' },
+        { label: 'Replace', shortcut: this._formatShortcutKey('Alt+Mod+f'), cmd: 'edit:replace' },
         { divider: true },
-        { label: 'Find in Files', shortcut: '⇧⌘F', cmd: 'edit:find-in-files' },
-        { label: 'Format Document', shortcut: '⇧⌥F', cmd: 'edit:format' }
+        {
+          label: 'Find in Files',
+          shortcut: this.formatCommandShortcut('workbench.view.search'),
+          cmd: 'edit:find-in-files'
+        },
+        {
+          label: 'Format Document',
+          shortcut: this.formatCommandShortcut('codeLab.formatDocument'),
+          cmd: 'edit:format'
+        }
       ],
-      selection: [{ label: 'Select All', shortcut: '⌘A', cmd: 'selection:select-all' }],
+      selection: [
+        {
+          label: 'Select All',
+          shortcut: this._formatShortcutKey('Mod+a'),
+          cmd: 'selection:select-all'
+        }
+      ],
       view: [
-        { label: 'Command Palette...', shortcut: '⇧⌘P', cmd: 'view:command-palette' },
+        {
+          label: 'Command Palette...',
+          shortcut: this.formatCommandShortcut('workbench.action.showCommands'),
+          cmd: 'view:command-palette'
+        },
         { divider: true },
-        { label: 'Explorer', shortcut: '⇧⌘E', cmd: 'view:explorer' },
-        { label: 'Search', shortcut: '⇧⌘F', cmd: 'view:search' },
-        { label: 'Source Control', shortcut: '⌃⇧G', cmd: 'view:scm' },
+        {
+          label: 'Explorer',
+          shortcut: this.formatCommandShortcut('workbench.view.explorer'),
+          cmd: 'view:explorer'
+        },
+        {
+          label: 'Search',
+          shortcut: this.formatCommandShortcut('workbench.view.search'),
+          cmd: 'view:search'
+        },
+        {
+          label: 'Source Control',
+          shortcut: this.formatCommandShortcut('workbench.view.scm'),
+          cmd: 'view:scm'
+        },
         { divider: true },
-        { label: 'Problems', shortcut: '⇧⌘M', cmd: 'view:problems' },
+        {
+          label: 'Problems',
+          shortcut: this.formatCommandShortcut('workbench.actions.view.problems'),
+          cmd: 'view:problems'
+        },
         { label: 'Output', cmd: 'view:output' },
-        { label: 'Terminal', shortcut: '⌃`', cmd: 'view:terminal' },
+        {
+          label: 'Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
+          cmd: 'view:terminal'
+        },
         { divider: true },
-        { label: 'Toggle Primary Side Bar', shortcut: '⌘B', cmd: 'view:toggle-sidebar' },
-        { label: 'Toggle Panel', shortcut: '⌘J', cmd: 'view:toggle-panel' },
+        {
+          label: 'Toggle Primary Side Bar',
+          shortcut: this.formatCommandShortcut('workbench.action.toggleSidebarVisibility'),
+          cmd: 'view:toggle-sidebar'
+        },
+        {
+          label: 'Toggle Panel',
+          shortcut: this.formatCommandShortcut('workbench.action.togglePanel'),
+          cmd: 'view:toggle-panel'
+        },
         {
           label: 'Appearance',
           submenu: [
@@ -28812,21 +28899,55 @@ class CodeLabWorkbench {
         }
       ],
       go: [
-        { label: 'Go to File...', shortcut: '⌘P', cmd: 'go:file' },
-        { label: 'Go to Line/Column...', shortcut: '⌃G', cmd: 'go:line' },
+        {
+          label: 'Go to File...',
+          shortcut: this.formatCommandShortcut('workbench.action.quickOpen'),
+          cmd: 'go:file'
+        },
+        {
+          label: 'Go to Line/Column...',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.gotoLine') ||
+            this._formatShortcutKey('Ctrl+g'),
+          cmd: 'go:line'
+        },
         { divider: true },
-        { label: 'Next Problem', shortcut: 'F8', cmd: 'go:next-problem' },
-        { label: 'Previous Problem', shortcut: '⇧F8', cmd: 'go:prev-problem' }
+        {
+          label: 'Next Problem',
+          shortcut: this.formatCommandShortcut('workbench.action.marker.next'),
+          cmd: 'go:next-problem'
+        },
+        {
+          label: 'Previous Problem',
+          shortcut: this.formatCommandShortcut('workbench.action.marker.prev'),
+          cmd: 'go:prev-problem'
+        }
       ],
       run: [
-        { label: 'Run Code', shortcut: '⌘↵', cmd: 'run:code' },
-        { label: 'Run Active File', shortcut: '⇧⌘↵', cmd: 'run:active' },
+        {
+          label: 'Run Code',
+          shortcut: this.formatCommandShortcut('codeLab.runCode'),
+          cmd: 'run:code'
+        },
+        {
+          label: 'Run Active File',
+          shortcut: this.formatCommandShortcut('codeLab.runActiveFile'),
+          cmd: 'run:active'
+        },
         { label: 'Run Tests', cmd: 'run:tests' },
         { label: 'Stop Execution', cmd: 'run:stop' }
       ],
       terminal: [
-        { label: 'New Terminal', shortcut: '⌃⇧`', cmd: 'terminal:new' },
-        { label: 'Focus Terminal', shortcut: '⌃`', cmd: 'terminal:focus' },
+        {
+          label: 'New Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.new'),
+          cmd: 'terminal:new'
+        },
+        {
+          label: 'Focus Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
+          cmd: 'terminal:focus'
+        },
         { divider: true },
         { label: 'Clear Terminal', cmd: 'terminal:clear' },
         { label: 'Kill Terminal', cmd: 'terminal:kill' }
@@ -30048,6 +30169,45 @@ class CodeLabWorkbench {
     }
   }
 
+  _isMacPlatform() {
+    if (typeof this._cachedIsMac === 'boolean') return this._cachedIsMac;
+    this._cachedIsMac =
+      typeof navigator !== 'undefined' &&
+      /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
+    return this._cachedIsMac;
+  }
+
+  _formatShortcutKey(rawKey) {
+    if (!rawKey) return '';
+    const mod = getModular();
+    if (mod && typeof mod.formatShortcutBadge === 'function') {
+      return mod.formatShortcutBadge(rawKey, this._isMacPlatform());
+    }
+    return rawKey;
+  }
+
+  formatCommandShortcut(commandId) {
+    if (
+      !commandId ||
+      !this.keybindings ||
+      typeof this.keybindings.lookupKeybinding !== 'function'
+    ) {
+      return '';
+    }
+    const rawKey = this.keybindings.lookupKeybinding(commandId);
+    if (!rawKey) return '';
+    return this._formatShortcutKey(rawKey);
+  }
+
+  _formatTitleWithShortcut(label, commandId, fallbackKey?) {
+    const badge = commandId
+      ? this.formatCommandShortcut(commandId)
+      : fallbackKey
+        ? this._formatShortcutKey(fallbackKey)
+        : '';
+    return badge ? `${label} (${badge})` : label;
+  }
+
   showKeyboardShortcutsReference() {
     const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     if (!slot) return;
@@ -30068,9 +30228,7 @@ class CodeLabWorkbench {
       this.keybindings &&
       this.commands
     ) {
-      const isMac =
-        typeof navigator !== 'undefined' &&
-        /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
+      const isMac = this._isMacPlatform();
       const controller = new mod.KeybindingsEditorController({
         keybindings: this.keybindings,
         commands: this.commands,

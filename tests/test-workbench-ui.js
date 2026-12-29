@@ -3395,8 +3395,9 @@ async function runTier4() {
       const runCodeCmd = blankCmds.find((c) => c.id === 'run-code');
       const runTestsCmd = blankCmds.find((c) => c.id === 'run-tests');
       const runDemoCmd = blankCmds.find((c) => c.id === 'run-demo');
-      assert.equal(runCodeCmd.shortcut, '⌘↵');
-      assert.equal(runTestsCmd.shortcut, '⌥⌘T');
+      assert.equal(runCodeCmd.shortcut, blankWb.formatCommandShortcut('codeLab.runCode'));
+      assert.equal(runCodeCmd.shortcut, 'Ctrl+↵');
+      assert.equal(runTestsCmd.shortcut, '');
       assert.ok(!runDemoCmd.shortcut, 'run-demo must not have a conflicting shortcut');
 
       // Verify zero duplicate shortcuts in blank workspace
@@ -3441,7 +3442,11 @@ async function runTier4() {
         false,
         'Non-SQL guided mode must hide sql-explain'
       );
-      assert.equal(guidedCmds.find((c) => c.id === 'run-active').shortcut, '⇧⌘↵');
+      assert.equal(
+        guidedCmds.find((c) => c.id === 'run-active').shortcut,
+        guidedWb.formatCommandShortcut('codeLab.runActiveFile')
+      );
+      assert.equal(guidedCmds.find((c) => c.id === 'run-active').shortcut, 'Ctrl+Shift+↵');
       assert.ok(
         !guidedCmds.find((c) => c.id === 'verify-step').shortcut,
         'verify-step must not have a conflicting shortcut'
