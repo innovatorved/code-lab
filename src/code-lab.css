@@ -7799,6 +7799,193 @@ dialog.cl-settings-dialog {
   color: #ffffff;
 }
 
+.codelab-scm-auth-bar,
+.codelab-scm-auth-actions,
+.codelab-scm-remote-actions,
+.codelab-scm-pr-branches,
+.codelab-scm-commit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codelab-scm-auth-bar {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.codelab-scm-auth-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cl-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codelab-scm-auth-badge::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cl-git-added, #22c55e);
+  flex-shrink: 0;
+}
+
+.codelab-scm-auth-form,
+.codelab-scm-pr-form,
+.codelab-scm-remote-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.codelab-scm-auth-form,
+.codelab-scm-pr-form {
+  padding: 8px;
+  border-radius: var(--cl-radius-sm, 4px);
+  border: 1px solid var(--cl-border);
+  background: var(--cl-surface, var(--cl-bg-elevated, transparent));
+}
+
+.codelab-scm-auth-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-scm-mini-btn {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  line-height: 1;
+  justify-content: center;
+}
+
+.codelab-scm-remote-actions {
+  gap: 4px;
+}
+
+.codelab-scm-remote-actions .codelab-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.codelab-scm-pr-trigger {
+  width: 100%;
+  justify-content: center;
+}
+
+.codelab-scm-tracking-pill {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cl-fg-muted);
+  padding: 2px 6px;
+  border-radius: var(--cl-radius-sm, 4px);
+  background: var(--cl-bg-hover);
+  align-self: flex-start;
+}
+
+.codelab-scm-pr-form__header {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cl-fg);
+}
+
+.codelab-scm-pr-branches {
+  font-size: 11.5px;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-scm-pr-branch-tag {
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codelab-scm-pr-base-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.codelab-scm-pr-form textarea.codelab-sidebar-input {
+  height: auto;
+  min-height: 58px;
+  padding: 6px 8px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.codelab-scm-status-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: var(--cl-radius-sm, 4px);
+  font-size: 11.5px;
+  line-height: 1.4;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-bg-hover);
+  color: var(--cl-fg);
+  word-break: break-word;
+}
+
+.codelab-scm-status-banner__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.codelab-scm-status-banner--error {
+  background: #450a0a;
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+[data-theme='light'] .codelab-scm-status-banner--error,
+[data-cl-theme='light'] .codelab-scm-status-banner--error,
+.codelab[data-theme='light'] .codelab-scm-status-banner--error {
+  background: #fef2f2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+[data-theme='high-contrast'] .codelab-scm-status-banner--error,
+[data-cl-theme='high-contrast'] .codelab-scm-status-banner--error,
+.codelab[data-theme='high-contrast'] .codelab-scm-status-banner--error {
+  background: #000000;
+  border: 2px solid #ff6b6b;
+  color: #ffffff;
+}
+
+.codelab-scm-status-banner--success {
+  border-color: var(--cl-git-added, #22c55e);
+}
+
+.codelab-scm-pr-link {
+  color: var(--cl-accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
 .codelab-scm-commit-box {
   display: flex;
   flex-direction: column;
@@ -7806,8 +7993,14 @@ dialog.cl-settings-dialog {
   width: 100%;
 }
 
-.codelab-scm-commit-box .codelab-btn {
+.codelab-scm-commit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
+}
+
+.codelab-scm-commit-box .codelab-btn--primary {
   justify-content: center;
   height: 28px;
   background: var(--cl-btn-primary-bg);
@@ -7816,9 +8009,15 @@ dialog.cl-settings-dialog {
   font-weight: 500;
 }
 
-.codelab-scm-commit-box .codelab-btn:hover:not(:disabled) {
+.codelab-scm-commit-box .codelab-btn--primary:hover:not(:disabled) {
   background: var(--cl-btn-primary-hover);
   border-color: var(--cl-btn-primary-hover);
+}
+
+.codelab-scm-commit-actions .codelab-btn {
+  height: 28px;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .codelab-scm-commit-textarea {

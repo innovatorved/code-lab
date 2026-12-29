@@ -338,6 +338,17 @@ export interface GitCommitRecord {
   date?: string;
   files?: Record<string, string>;
   parents?: string[];
+  remoteSha?: string;
+}
+
+export interface GitRemoteTrackingInfo {
+  branch: string;
+  ahead: number;
+  behind: number;
+  remoteSha: string | null;
+  unpublished?: boolean;
+  status?: string;
+  fetchedAt?: number;
 }
 
 export interface GitBranchTip {
@@ -345,6 +356,9 @@ export interface GitBranchTip {
   headFiles: Record<string, string>;
   headSnapshot?: Record<string, string>;
   commits: GitCommitRecord[];
+  remoteBaseCommitSha?: string | null;
+  remoteBaseTreeSha?: string | null;
+  remoteBaseFiles?: Record<string, string>;
 }
 
 export interface GitStashEntry {
@@ -368,6 +382,13 @@ export interface GitState {
   stashes?: GitStashEntry[];
   remoteUrl?: string | null;
   remotes?: Record<string, string>;
+  remoteBaseCommitSha?: string | null;
+  remoteBaseTreeSha?: string | null;
+  remoteDefaultBranch?: string | null;
+  remoteBranchTips?: Record<string, string>;
+  remoteBranchTrees?: Record<string, string>;
+  remoteBaseFiles?: Record<string, string>;
+  remoteTracking?: GitRemoteTrackingInfo | null;
   headCommit: string;
   headFiles: Record<string, string>;
   /**
@@ -812,7 +833,14 @@ export function saveBranchTip(gitState: GitState, branchName = gitState.branch):
   gitState.branchHeads[branchName] = {
     headCommit: gitState.headCommit || '',
     headFiles: headCopy,
-    commits: commitsCopy
+    commits: commitsCopy,
+    ...(gitState.remoteBaseCommitSha !== undefined
+      ? { remoteBaseCommitSha: gitState.remoteBaseCommitSha }
+      : {}),
+    ...(gitState.remoteBaseTreeSha !== undefined
+      ? { remoteBaseTreeSha: gitState.remoteBaseTreeSha }
+      : {}),
+    ...(gitState.remoteBaseFiles ? { remoteBaseFiles: { ...gitState.remoteBaseFiles } } : {})
   };
 }
 
@@ -895,7 +923,14 @@ export function createGitState(
     tags: {} as Record<string, string>,
     stashes: [] as GitStashEntry[],
     remoteUrl: null as string | null,
-    remotes: {} as Record<string, string>
+    remotes: {} as Record<string, string>,
+    remoteBaseCommitSha: null as string | null,
+    remoteBaseTreeSha: null as string | null,
+    remoteDefaultBranch: null as string | null,
+    remoteBranchTips: {} as Record<string, string>,
+    remoteBranchTrees: {} as Record<string, string>,
+    remoteBaseFiles: {} as Record<string, string>,
+    remoteTracking: null as GitRemoteTrackingInfo | null
   } as unknown as GitState;
 
   const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
@@ -2029,6 +2064,15 @@ export function checkoutBranch(
     }));
     gs.headCommit = tip.headCommit;
     syncGitHead(gs, nextHead);
+    if (tip.remoteBaseCommitSha !== undefined) {
+      gs.remoteBaseCommitSha = tip.remoteBaseCommitSha;
+    }
+    if (tip.remoteBaseTreeSha !== undefined) {
+      gs.remoteBaseTreeSha = tip.remoteBaseTreeSha;
+    }
+    if (tip.remoteBaseFiles) {
+      gs.remoteBaseFiles = { ...tip.remoteBaseFiles };
+    }
   }
   pruneStagedMapInPlace(gs, stagedMap, nextHead);
 
