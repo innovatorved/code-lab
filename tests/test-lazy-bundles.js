@@ -68,8 +68,40 @@ async function test(name, fn) {
     }
   });
 
-  await test('lazy runtime chunks are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
-    for (const chunk of ['xterm-runtime.js', 'isogit-runtime.js']) {
+  await test('dist/code-lab.js and dist/code-lab.esm.js do not inline C++, Python, SQL, SettingsDialog, or KeybindingsEditor', () => {
+    const mainSrc = fs.readFileSync(path.join(DIST, 'code-lab.js'), 'utf8');
+    const esmSrc = fs.readFileSync(path.join(DIST, 'code-lab.esm.js'), 'utf8');
+    for (const [label, src] of [
+      ['dist/code-lab.js', mainSrc],
+      ['dist/code-lab.esm.js', esmSrc]
+    ]) {
+      assert.ok(
+        !/CppToolchainManager|STANDARD_CPP20_HEADERS|BUILTIN_CPP_HEADERS/.test(src),
+        `${label} must not inline src/extensions/cpp.ts`
+      );
+      assert.ok(
+        !/PythonToolchainManager|BUILTIN_PYTHON_MODULES|PYTHON_COMPLETIONS_AND_HOVERS/.test(src),
+        `${label} must not inline src/extensions/python.ts`
+      );
+      assert.ok(
+        !/codelab-sql-styles|cl-sql-completions|cl-sql-gutter-fg|POSTGRES_KEYWORDS|SQLITE_KEYWORDS/.test(
+          src
+        ),
+        `${label} must not inline packages/sql/src/*`
+      );
+      assert.ok(
+        !/codelab-ui-settings-styles|cl-settings-reset-btn|cl-settings-category-tabs/.test(src),
+        `${label} must not inline packages/ui/src/settings-dialog.ts`
+      );
+      assert.ok(
+        !/cl-kb-recording|Press desired key combination|data-cl-kb-action="record"/.test(src),
+        `${label} must not inline packages/ui/src/keybindings-editor.ts`
+      );
+    }
+  });
+
+  await test('lazy runtime chunks (xterm, isogit, ui-dialogs) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+    for (const chunk of ['xterm-runtime.js', 'isogit-runtime.js', 'ui-dialogs.js']) {
       const distChunk = path.join(DIST, 'chunks', chunk);
       assert.ok(fs.existsSync(distChunk), `Missing ${distChunk}`);
       assert.ok(fs.statSync(distChunk).size > 1024, `${chunk} unexpectedly small`);
@@ -84,6 +116,77 @@ async function test(name, fn) {
       );
       assert.ok(fs.existsSync(cloudChunk), `Missing synced Cloud IDE chunk ${cloudChunk}`);
     }
+    const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
+    assert.equal(
+      typeof uiDialogsMod.SettingsDialogController,
+      'function',
+      'dist/chunks/ui-dialogs.js must export SettingsDialogController'
+    );
+    assert.equal(
+      typeof uiDialogsMod.KeybindingsEditorController,
+      'function',
+      'dist/chunks/ui-dialogs.js must export KeybindingsEditorController'
+    );
+  });
+
+  await test('built SQL_EDITOR_CSS and SETTINGS_COMPONENT_CSS are minified and shrink by >= 4.30 KB raw', () => {
+    const sqlSrc = fs.readFileSync(path.join(ROOT, 'packages/sql/src/styles.ts'), 'utf8');
+    const settingsSrc = fs.readFileSync(
+      path.join(ROOT, 'packages/ui/src/settings-dialog.ts'),
+      'utf8'
+    );
+    const sqlMatch = /export const SQL_EDITOR_CSS\s*=\s*`([\s\S]*?)`;/.exec(sqlSrc);
+    const settingsMatch = /export const SETTINGS_COMPONENT_CSS\s*=\s*`([\s\S]*?)`;/.exec(
+      settingsSrc
+    );
+    assert.ok(sqlMatch, 'Expected SQL_EDITOR_CSS template literal in source');
+    assert.ok(settingsMatch, 'Expected SETTINGS_COMPONENT_CSS template literal in source');
+
+    const sqlMod = require(path.join(DIST, 'code-lab-sql.umd.js'));
+    const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
+    assert.equal(typeof sqlMod.SQL_EDITOR_CSS, 'string');
+    assert.equal(typeof uiDialogsMod.SETTINGS_COMPONENT_CSS, 'string');
+    assert.ok(sqlMod.SQL_EDITOR_CSS.length > 0 && !sqlMod.SQL_EDITOR_CSS.includes('\n  '));
+    assert.ok(
+      uiDialogsMod.SETTINGS_COMPONENT_CSS.length > 0 &&
+        !uiDialogsMod.SETTINGS_COMPONENT_CSS.includes('\n  ')
+    );
+
+    const rawSourceBytes =
+      Buffer.byteLength(sqlMatch[1], 'utf8') + Buffer.byteLength(settingsMatch[1], 'utf8');
+    const builtBytes =
+      Buffer.byteLength(sqlMod.SQL_EDITOR_CSS, 'utf8') +
+      Buffer.byteLength(uiDialogsMod.SETTINGS_COMPONENT_CSS, 'utf8');
+    const savedKb = (rawSourceBytes - builtBytes) / 1024;
+    assert.ok(
+      savedKb >= 4.3,
+      `Expected >= 4.30 KB raw savings from minifying inline CSS, got ${savedKb.toFixed(2)} KB`
+    );
+  });
+
+  await test('lazy loaders for C++, Python, SQL, Settings, and Keybindings work in Node', async () => {
+    const sdk = loadCodeLab();
+    assert.equal(typeof sdk.extensions.cpp, 'function');
+    assert.equal(typeof sdk.extensions.python, 'function');
+    assert.equal(typeof sdk.extensions.cpp.load, 'function');
+    assert.equal(typeof sdk.extensions.python.load, 'function');
+    assert.equal(typeof sdk.ensureSqlPack, 'function');
+    assert.equal(typeof sdk.ensureUiDialogs, 'function');
+
+    const cppLoaded = await sdk.extensions.cpp.load();
+    assert.ok(cppLoaded && typeof cppLoaded.cppExtension === 'function');
+    const pyLoaded = await sdk.extensions.python.load();
+    assert.ok(pyLoaded && typeof pyLoaded.pythonExtension === 'function');
+    const sqlLoaded = await sdk.ensureSqlPack();
+    assert.ok(sqlLoaded && typeof sqlLoaded.createSqlEditor === 'function');
+    assert.equal(
+      typeof sdk.sql.formatSql('select 1'),
+      'string',
+      'CodeLab.sql.formatSql should delegate to lazy-loaded SQL pack'
+    );
+    const dialogsLoaded = await sdk.ensureUiDialogs();
+    assert.ok(dialogsLoaded && typeof dialogsLoaded.SettingsDialogController === 'function');
+    assert.ok(typeof dialogsLoaded.KeybindingsEditorController === 'function');
   });
 
   await test('Zod-free guided-lab parser preserves defaults and rejects invalid options', () => {

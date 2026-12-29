@@ -19,6 +19,7 @@ import {
   type TabEscapeChangeReason,
   type TabEscapeController
 } from '@code-lab/core';
+import { captureCurrentScriptSrc, loadBrowserScriptChunk, resolveChunkUrl } from '../chunk-loader';
 
 let _xtermHintSeq = 0;
 
@@ -33,19 +34,7 @@ let _xtermRuntimeUrl: string | null = null;
 let _xtermLoadPromise: Promise<XtermRuntimeClasses | null> | null = null;
 let _xtermLoadFailed = false;
 
-const _capturedXtermScriptSrc: string | null = (() => {
-  try {
-    if (typeof document !== 'undefined') {
-      const cs = document.currentScript as HTMLScriptElement | null;
-      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
-        return cs.src;
-      }
-    }
-  } catch (_err) {
-    void _err;
-  }
-  return null;
-})();
+const _capturedXtermScriptSrc: string | null = captureCurrentScriptSrc();
 
 function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClasses {
   if (!candidate || typeof candidate !== 'object') return false;
@@ -92,40 +81,13 @@ export function hasXtermRuntimeLoadFailed(): boolean {
 }
 
 function resolveXtermRuntimeUrl(explicitUrl?: string): string {
-  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
-    return explicitUrl.trim();
-  }
-  if (typeof _xtermRuntimeUrl === 'string' && _xtermRuntimeUrl.trim().length > 0) {
-    return _xtermRuntimeUrl.trim();
-  }
-  const g = globalThis as unknown as { __CODELAB_XTERM_RUNTIME_URL__?: unknown };
-  if (
-    typeof g.__CODELAB_XTERM_RUNTIME_URL__ === 'string' &&
-    g.__CODELAB_XTERM_RUNTIME_URL__.trim().length > 0
-  ) {
-    return g.__CODELAB_XTERM_RUNTIME_URL__.trim();
-  }
-  if (_capturedXtermScriptSrc) {
-    try {
-      return new URL('./chunks/xterm-runtime.js', _capturedXtermScriptSrc).href;
-    } catch (_err) {
-      void _err;
-    }
-  }
-  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-    const scripts = document.querySelectorAll('script[src]');
-    for (let i = scripts.length - 1; i >= 0; i--) {
-      const src = (scripts[i] as HTMLScriptElement).src;
-      if (src && /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
-        try {
-          return new URL('./chunks/xterm-runtime.js', src).href;
-        } catch (_err) {
-          void _err;
-        }
-      }
-    }
-  }
-  return '/dist/chunks/xterm-runtime.js';
+  return resolveChunkUrl('./chunks/xterm-runtime.js', {
+    explicitUrl,
+    configuredUrl: _xtermRuntimeUrl,
+    globalOverrideKey: '__CODELAB_XTERM_RUNTIME_URL__',
+    capturedScriptSrc: _capturedXtermScriptSrc,
+    defaultFallbackPath: '/dist/chunks/xterm-runtime.js'
+  });
 }
 
 export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRuntimeClasses | null> {
@@ -139,94 +101,15 @@ export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRunt
   }
 
   const url = resolveXtermRuntimeUrl(explicitUrl);
-  const promise = new Promise<XtermRuntimeClasses | null>((resolve) => {
-    const alreadyLoaded = getLoadedXtermRuntimeClasses();
-    if (alreadyLoaded) {
-      resolve(alreadyLoaded);
-      return;
-    }
-
-    try {
-      const existingScript =
-        typeof document.querySelector === 'function'
-          ? (document.querySelector(
-              `script[data-codelab-xterm-runtime="${url}"]`
-            ) as HTMLScriptElement | null)
-          : null;
-      if (existingScript) {
-        if (existingScript.dataset.codelabLoaded === 'true') {
-          const rt = getLoadedXtermRuntimeClasses();
-          if (!rt) _xtermLoadFailed = true;
-          resolve(rt);
-          return;
-        }
-        if (existingScript.dataset.codelabLoaded === 'error') {
-          _xtermLoadFailed = true;
-          resolve(null);
-          return;
-        }
-        existingScript.addEventListener(
-          'load',
-          () => {
-            const rt = getLoadedXtermRuntimeClasses();
-            if (!rt) _xtermLoadFailed = true;
-            resolve(rt);
-          },
-          { once: true }
-        );
-        existingScript.addEventListener(
-          'error',
-          () => {
-            _xtermLoadFailed = true;
-            _xtermLoadPromise = null;
-            resolve(null);
-          },
-          { once: true }
-        );
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = url;
-      script.async = true;
-      script.dataset.codelabXtermRuntime = url;
-      script.addEventListener(
-        'load',
-        () => {
-          script.dataset.codelabLoaded = 'true';
-          const rt = getLoadedXtermRuntimeClasses();
-          if (!rt) {
-            _xtermLoadFailed = true;
-            _xtermLoadPromise = null;
-          }
-          resolve(rt);
-        },
-        { once: true }
-      );
-      script.addEventListener(
-        'error',
-        () => {
-          script.dataset.codelabLoaded = 'error';
-          _xtermLoadFailed = true;
-          _xtermLoadPromise = null;
-          resolve(null);
-        },
-        { once: true }
-      );
-      const parent = document.head || document.documentElement || document.body;
-      if (!parent) {
-        _xtermLoadFailed = true;
-        _xtermLoadPromise = null;
-        resolve(null);
-        return;
-      }
-      parent.appendChild(script);
-    } catch (_err) {
-      void _err;
+  const promise = loadBrowserScriptChunk<XtermRuntimeClasses>(url, {
+    dataAttr: 'data-codelab-xterm-runtime',
+    readGlobal: getLoadedXtermRuntimeClasses
+  }).then((rt) => {
+    if (!rt) {
       _xtermLoadFailed = true;
-      _xtermLoadPromise = null;
-      resolve(null);
+      if (!explicitUrl) _xtermLoadPromise = null;
     }
+    return rt;
   });
 
   if (!explicitUrl) {

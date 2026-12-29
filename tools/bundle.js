@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const esbuild = require('esbuild');
 
 const PKG_DIR = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(PKG_DIR, 'src');
@@ -39,6 +40,82 @@ function localBin(name) {
     process.platform === 'win32' ? `${name}.cmd` : name
   );
   return fs.existsSync(file) ? file : name;
+}
+
+function minifyCss(cssText) {
+  return esbuild
+    .transformSync(cssText, { loader: 'css', minify: true })
+    .code.trim()
+    .replace(/\[data-cl-theme=(light|dark|high-contrast)\]/g, '[data-cl-theme="$1"]')
+    .replace(/\[data-cl-sql-theme=(light|dark)\]/g, '[data-cl-sql-theme="$1"]');
+}
+
+const INLINE_CSS_TARGETS = [
+  {
+    relPath: path.join('packages', 'sql', 'src', 'styles.ts'),
+    constName: 'SQL_EDITOR_CSS'
+  },
+  {
+    relPath: path.join('packages', 'ui', 'src', 'settings-dialog.ts'),
+    constName: 'SETTINGS_COMPONENT_CSS'
+  }
+];
+
+function extractInlineCssLiteral(relPath, constName) {
+  const fullPath = path.join(PKG_DIR, relPath);
+  const source = fs.readFileSync(fullPath, 'utf8');
+  const pattern = new RegExp(`export const ${constName}\\s*=\\s*\`([\\s\\S]*?)\`;`);
+  const match = pattern.exec(source);
+  if (!match) {
+    throw new Error(`Failed to locate inline CSS template literal ${constName} in ${relPath}`);
+  }
+  return match[1];
+}
+
+const MINIFIED_INLINE_CSS_MAP = INLINE_CSS_TARGETS.map((target) => {
+  const raw = extractInlineCssLiteral(target.relPath, target.constName);
+  const minified = minifyCss(raw);
+  const emittedLiteral = esbuild
+    .transformSync('var _=`' + raw + '`;', { loader: 'js', minify: true })
+    .code.trim()
+    .replace(/^var _=/, '')
+    .replace(/;$/, '');
+  if (emittedLiteral.length < 100) {
+    throw new Error(`Unexpectedly short emitted CSS literal for ${target.constName}`);
+  }
+  return { ...target, raw, minified, emittedLiteral };
+});
+
+function replaceInlineCssInBundle(bundleCode, targetNames) {
+  let out = bundleCode;
+  for (const name of targetNames) {
+    const entry = MINIFIED_INLINE_CSS_MAP.find((item) => item.constName === name);
+    if (!entry) {
+      throw new Error(`Unknown inline CSS target: ${name}`);
+    }
+    if (out.includes(entry.emittedLiteral)) {
+      out = out.split(entry.emittedLiteral).join(JSON.stringify(entry.minified));
+    } else if (out.includes('`' + entry.raw + '`')) {
+      out = out.split('`' + entry.raw + '`').join(JSON.stringify(entry.minified));
+    } else {
+      throw new Error(`Expected built bundle to contain inline CSS literal for ${name}`);
+    }
+  }
+  return out;
+}
+
+function bundleIifeWithMinifiedCss(entry, globalName, cssTargetNames, extraOpts = {}) {
+  const result = esbuild.buildSync({
+    entryPoints: [path.join(PKG_DIR, entry)],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    globalName,
+    write: false,
+    absWorkingDir: PKG_DIR,
+    ...extraOpts
+  });
+  return replaceInlineCssInBundle(result.outputFiles[0].text, cssTargetNames);
 }
 
 function bundleIife(entry, globalName, extraArgs = []) {
@@ -93,7 +170,80 @@ const scmCode = bundleIife('src/scm.ts', 'CodeLabScm');
 const workbenchComponentsCode = bundleIife('src/workbench/index.ts', 'CodeLabWorkbenchComponents');
 const umbrellaExtCode = bundleIife('src/extensions/umbrella.ts', 'CodeLabUmbrellaExt');
 const modularKernelCode = bundleIife('src/modular-kernel.ts', 'CodeLabModular');
-const sqlIifeMinCode = bundleIife('packages/sql/src/index.ts', 'CodeLabSqlCore');
+const sqlIifeMinCode = bundleIifeWithMinifiedCss('packages/sql/src/index.ts', 'CodeLabSqlCore', [
+  'SQL_EDITOR_CSS'
+]);
+
+const LAZY_BRIDGES_SNIPPET = `
+  const _UI_DIALOG_EXPORTS = [
+    'SettingsDialogController',
+    'KeybindingsEditorController',
+    'SETTINGS_COMPONENT_CSS',
+    'isLoneModifierKey',
+    'formatPortableChord',
+    'parseKeybindingsJsonc',
+    'serializeKeybindingsJsonc',
+    'doWhenClausesOverlap',
+    'findKeybindingConflicts',
+    'buildKeybindingRows',
+    'filterKeybindingRows',
+    'applyKeybindingRebind',
+    'applyKeybindingUnbind',
+    'applyKeybindingReset'
+  ];
+  for (let _i = 0; _i < _UI_DIALOG_EXPORTS.length; _i++) {
+    const _key = _UI_DIALOG_EXPORTS[_i];
+    if (!Object.prototype.hasOwnProperty.call(CodeLabModular, _key)) {
+      Object.defineProperty(CodeLabModular, _key, {
+        enumerable: true,
+        configurable: true,
+        get: function () {
+          const _dialogs = CodeLabModular.getUiDialogsSync();
+          return _dialogs ? _dialogs[_key] : undefined;
+        }
+      });
+    }
+  }
+  const _makeLazySqlMethod = function (_method) {
+    return function () {
+      const _pack = CodeLabModular.getSqlPackSync();
+      if (_pack && typeof _pack[_method] === 'function') {
+        return _pack[_method].apply(_pack, arguments);
+      }
+      throw new Error(
+        '[CodeLab] CodeLab.sql.' +
+          _method +
+          '() is lazy-loaded in browsers. Call await CodeLab.ensureSqlPack() or import "@innovatorved/code-lab/sql" first.'
+      );
+    };
+  };
+  const CodeLabSql = {
+    createSqlEditor: _makeLazySqlMethod('createSqlEditor'),
+    formatSql: _makeLazySqlMethod('formatSql'),
+    tokenizeSql: _makeLazySqlMethod('tokenizeSql'),
+    highlightSql: _makeLazySqlMethod('highlightSql'),
+    escapeSqlHtml: _makeLazySqlMethod('escapeSqlHtml'),
+    getDialectKeywords: _makeLazySqlMethod('getDialectKeywords'),
+    getSqlBuiltinFunctions: _makeLazySqlMethod('getSqlBuiltinFunctions'),
+    extractTableAliases: _makeLazySqlMethod('extractTableAliases'),
+    completeSql: _makeLazySqlMethod('completeSql'),
+    parseSqlEngineError: _makeLazySqlMethod('parseSqlEngineError'),
+    ensureSqlStylesInjected: _makeLazySqlMethod('ensureSqlStylesInjected'),
+    ensureSqlPack: CodeLabModular.ensureSqlPack
+  };
+  Object.defineProperty(CodeLabSql, '__codelabSqlLazy', {
+    value: true,
+    enumerable: false,
+    configurable: true
+  });
+  Object.defineProperty(CodeLabSql, 'SQL_EDITOR_CSS', {
+    enumerable: true,
+    configurable: true,
+    get: function () {
+      const _pack = CodeLabModular.getSqlPackSync();
+      return _pack ? _pack.SQL_EDITOR_CSS : '';
+    }
+  });`;
 
 const BANNER = `/**
  * ============================================================
@@ -162,22 +312,9 @@ ${terminalCode}
   root.ansiToHtml = CodeLabTerminal.ansiToHtml;
   root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-  // --- Module 3.5: Modular Packages (@code-lab/*) & SQL Pack ---
+  // --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
 ${modularKernelCode}
-  const CodeLabSql = {
-    createSqlEditor: CodeLabModular.createSqlEditor,
-    formatSql: CodeLabModular.formatSql,
-    tokenizeSql: CodeLabModular.tokenizeSql,
-    highlightSql: CodeLabModular.highlightSql,
-    escapeSqlHtml: CodeLabModular.escapeSqlHtml,
-    getDialectKeywords: CodeLabModular.getDialectKeywords,
-    getSqlBuiltinFunctions: CodeLabModular.getSqlBuiltinFunctions,
-    extractTableAliases: CodeLabModular.extractTableAliases,
-    completeSql: CodeLabModular.completeSql,
-    parseSqlEngineError: CodeLabModular.parseSqlEngineError,
-    SQL_EDITOR_CSS: CodeLabModular.SQL_EDITOR_CSS,
-    ensureSqlStylesInjected: CodeLabModular.ensureSqlStylesInjected
-  };
+${LAZY_BRIDGES_SNIPPET}
   root.CodeLabModular = CodeLabModular;
   root.CodeLabSql = CodeLabSql;
 
@@ -205,6 +342,8 @@ ${umbrellaExtCode}
   if (CodeLab) {
     CodeLab.sql = CodeLabSql;
     CodeLab.CodeLabSql = CodeLabSql;
+    CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+    CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
     CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
     CodeLab.formatSql = CodeLabSql.formatSql;
     CodeLab.parseSqlEngineError = CodeLabSql.parseSqlEngineError;
@@ -235,6 +374,8 @@ ${umbrellaExtCode}
       CodeLabModular: CodeLabModular,
       sql: CodeLabSql,
       modular: CodeLabModular,
+      ensureSqlPack: CodeLabModular.ensureSqlPack,
+      ensureUiDialogs: CodeLabModular.ensureUiDialogs,
       createSqlEditor: CodeLabSql.createSqlEditor,
       formatSql: CodeLabSql.formatSql,
       tokenizeSql: CodeLabSql.tokenizeSql,
@@ -381,22 +522,9 @@ _root.createTerminal = CodeLabTerminal.createTerminal;
 _root.ansiToHtml = CodeLabTerminal.ansiToHtml;
 _root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 
-// --- Module 3.5: Modular Packages (@code-lab/*) & SQL Pack ---
+// --- Module 3.5: Modular Packages (@code-lab/*) & Lazy SQL/UI Bridges ---
 ${modularKernelCode}
-const CodeLabSql = {
-  createSqlEditor: CodeLabModular.createSqlEditor,
-  formatSql: CodeLabModular.formatSql,
-  tokenizeSql: CodeLabModular.tokenizeSql,
-  highlightSql: CodeLabModular.highlightSql,
-  escapeSqlHtml: CodeLabModular.escapeSqlHtml,
-  getDialectKeywords: CodeLabModular.getDialectKeywords,
-  getSqlBuiltinFunctions: CodeLabModular.getSqlBuiltinFunctions,
-  extractTableAliases: CodeLabModular.extractTableAliases,
-  completeSql: CodeLabModular.completeSql,
-  parseSqlEngineError: CodeLabModular.parseSqlEngineError,
-  SQL_EDITOR_CSS: CodeLabModular.SQL_EDITOR_CSS,
-  ensureSqlStylesInjected: CodeLabModular.ensureSqlStylesInjected
-};
+${LAZY_BRIDGES_SNIPPET}
 _root.CodeLabModular = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
 
@@ -424,6 +552,8 @@ if (CodeLab && CodeLab.extensions) {
 if (CodeLab) {
   CodeLab.sql = CodeLabSql;
   CodeLab.CodeLabSql = CodeLabSql;
+  CodeLab.ensureSqlPack = CodeLabModular.ensureSqlPack;
+  CodeLab.ensureUiDialogs = CodeLabModular.ensureUiDialogs;
   CodeLab.createSqlEditor = CodeLabSql.createSqlEditor;
   CodeLab.formatSql = CodeLabSql.formatSql;
   CodeLab.parseSqlEngineError = CodeLabSql.parseSqlEngineError;
@@ -442,6 +572,8 @@ if (CodeLab) {
 }
 const sql = CodeLabSql;
 const modular = CodeLabModular;
+const ensureSqlPack = CodeLabModular.ensureSqlPack;
+const ensureUiDialogs = CodeLabModular.ensureUiDialogs;
 const createSqlEditor = CodeLabSql.createSqlEditor;
 const formatSql = CodeLabSql.formatSql;
 const tokenizeSql = CodeLabSql.tokenizeSql;
@@ -634,6 +766,8 @@ export {
   CodeLabModular as Modular,
   sql,
   modular,
+  ensureSqlPack,
+  ensureUiDialogs,
   createSqlEditor,
   formatSql,
   tokenizeSql,
@@ -1680,6 +1814,8 @@ export interface CodeLabStatic {
   };
   sql: typeof CodeLabSql;
   CodeLabSql: typeof CodeLabSql;
+  ensureSqlPack: typeof ensureSqlPack;
+  ensureUiDialogs: typeof ensureUiDialogs;
   createSqlEditor: typeof createSqlEditor;
   formatSql: typeof formatSql;
   parseSqlEngineError: typeof parseSqlEngineError;
@@ -1687,6 +1823,8 @@ export interface CodeLabStatic {
   createCodeLabKernel: (options?: any) => any;
 }
 
+export declare function ensureSqlPack(explicitUrl?: string): Promise<typeof CodeLabSql | null>;
+export declare function ensureUiDialogs(explicitUrl?: string): Promise<Record<string, any> | null>;
 export declare function createSqlEditor(containerEl: HTMLElement, options?: Record<string, any>): any;
 export declare function formatSql(sql: string, options?: { dialect?: 'postgres' | 'sqlite'; indent?: number; keywordCase?: 'upper' | 'lower' | 'preserve' }): string;
 export declare function tokenizeSql(sql: string, dialect?: 'postgres' | 'sqlite'): any[];
@@ -1845,7 +1983,7 @@ try {
     { cwd: PKG_DIR }
   );
   const stylesMod = require(tmpSqlStylesPath);
-  sqlCssContent = (stylesMod && stylesMod.SQL_EDITOR_CSS) || '';
+  sqlCssContent = minifyCss((stylesMod && stylesMod.SQL_EDITOR_CSS) || '');
 } catch (err) {
   throw new Error(`Failed to extract SQL_EDITOR_CSS: ${err.message}`);
 } finally {
@@ -1969,32 +2107,40 @@ try {
   process.exit(1);
 }
 
-// 3c. Build lazy runtime chunks (@xterm/xterm + addons, isomorphic-git + buffer)
+// 3c. Build lazy runtime chunks (@xterm/xterm + addons, isomorphic-git + buffer, UI dialogs)
 const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
 fs.mkdirSync(CHUNKS_DIR, { recursive: true });
 try {
-  const chunkFooter = (globalName) =>
-    `--footer:js=if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
+  const chunkFooterJs = (globalName) =>
+    `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
   const CHUNKS = [
-    ['xterm-runtime', 'CodeLabXtermRuntime'],
-    ['isogit-runtime', 'CodeLabIsoGitRuntime']
+    ['xterm-runtime', 'CodeLabXtermRuntime', null],
+    ['isogit-runtime', 'CodeLabIsoGitRuntime', null],
+    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS']]
   ];
-  for (const [chunkName, globalName] of CHUNKS) {
-    execFileSync(
-      localBin('esbuild'),
-      [
-        `src/chunks/${chunkName}.ts`,
-        '--bundle',
-        '--minify',
-        '--format=iife',
-        `--global-name=${globalName}`,
-        chunkFooter(globalName),
-        `--outfile=dist/chunks/${chunkName}.js`
-      ],
-      { stdio: 'inherit', cwd: PKG_DIR }
-    );
+  for (const [chunkName, globalName, cssTargets] of CHUNKS) {
+    if (cssTargets) {
+      const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
+        footer: { js: chunkFooterJs(globalName) }
+      });
+      fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
+    } else {
+      execFileSync(
+        localBin('esbuild'),
+        [
+          `src/chunks/${chunkName}.ts`,
+          '--bundle',
+          '--minify',
+          '--format=iife',
+          `--global-name=${globalName}`,
+          `--footer:js=${chunkFooterJs(globalName)}`,
+          `--outfile=dist/chunks/${chunkName}.js`
+        ],
+        { stdio: 'inherit', cwd: PKG_DIR }
+      );
+    }
   }
-  console.log('✓ Built dist/chunks/{xterm-runtime,isogit-runtime}.js');
+  console.log('✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs}.js');
 } catch (e) {
   console.error('Failed to bundle lazy runtime chunks:', e.message);
   process.exit(1);
@@ -2050,20 +2196,28 @@ const CLOUD_IDE_PUBLIC_DIST = path.join(CLOUD_IDE_PUBLIC_ROOT, 'dist');
 if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
   fs.rmSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true, force: true });
   fs.mkdirSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true });
-  const cloudIdeAssets = ['code-lab.js', 'code-lab.css', 'code-lab-sql.css', 'preview-sw.js'];
+  const cloudIdeAssets = [
+    'code-lab.js',
+    'code-lab.css',
+    'code-lab-sql.umd.js',
+    'code-lab-sql.css',
+    'preview-sw.js'
+  ];
   for (const asset of cloudIdeAssets) {
     const srcAsset = path.join(DIST_DIR, asset);
     if (fs.existsSync(srcAsset)) {
       fs.copyFileSync(srcAsset, path.join(CLOUD_IDE_PUBLIC_DIST, asset));
     }
   }
-  // The opt-in Linux extension is served from /dist/extensions/linux.js by the /linux-lab/ page.
-  const srcLinux = path.join(DIST_DIR, 'extensions', 'linux.js');
-  if (fs.existsSync(srcLinux)) {
-    fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
-    fs.copyFileSync(srcLinux, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', 'linux.js'));
+  // Sync lazy/opt-in extensions (cpp, python, linux) into /dist/extensions/
+  fs.mkdirSync(path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions'), { recursive: true });
+  for (const extFile of ['cpp.js', 'python.js', 'linux.js']) {
+    const srcExt = path.join(DIST_DIR, 'extensions', extFile);
+    if (fs.existsSync(srcExt)) {
+      fs.copyFileSync(srcExt, path.join(CLOUD_IDE_PUBLIC_DIST, 'extensions', extFile));
+    }
   }
-  // Sync lazy runtime chunks (@xterm/xterm, isomorphic-git) into /dist/chunks/
+  // Sync lazy runtime chunks (@xterm/xterm, isomorphic-git, ui-dialogs) into /dist/chunks/
   const srcChunksDir = path.join(DIST_DIR, 'chunks');
   if (fs.existsSync(srcChunksDir)) {
     const dstChunksDir = path.join(CLOUD_IDE_PUBLIC_DIST, 'chunks');
