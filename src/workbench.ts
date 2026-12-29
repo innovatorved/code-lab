@@ -1850,6 +1850,7 @@ class CodeLabWorkbench {
     this._runInitialFolderOpenTasks();
     this._checkUrlSnapshot();
     this._hydrateFromAsyncStorage();
+    this._restorePersistedLocalFolder();
     if (this.persistState && (this._isBlankBase || Object.keys(this.files || {}).length > 0)) {
       this._registerWorkspaceMetaInStorage();
     }
@@ -5257,6 +5258,9 @@ class CodeLabWorkbench {
     this._saveDebounceTimer = setTimeout(() => {
       this._saveDebounceTimer = null;
       if (!this._destroyed) {
+        if (this._localFolderBackend && this._dirtyFiles && this._dirtyFiles.size > 0) {
+          this._syncAllDirtyFilesToLocalDisk(false);
+        }
         this._saveState({ flushFiles: true });
       }
     }, effectiveDelay);
@@ -5310,8 +5314,14 @@ class CodeLabWorkbench {
       if (targetFile && this.files[targetFile] !== undefined) {
         this._syncDotCodelabConfig();
         this._vfsWriteFile(targetFile, this.files[targetFile]);
+        if (this._localFolderBackend) {
+          void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
+        }
       } else {
         this._syncFilesToShellVfs();
+        if (this._localFolderBackend) {
+          this._syncAllDirtyFilesToLocalDisk(saveAll);
+        }
       }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       const autoSaveMode = this.configuration
@@ -5352,6 +5362,9 @@ class CodeLabWorkbench {
     if (!clean) return this.saveActiveFile({ manual: true });
     if (this.files[clean] !== undefined) {
       this._vfsWriteFile(clean, this.files[clean]);
+      if (this._localFolderBackend) {
+        void this._syncFileToLocalDisk(clean, this.files[clean]);
+      }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       this._savedSnapshot[clean] = this.files[clean];
     }
@@ -6146,6 +6159,7 @@ class CodeLabWorkbench {
       }
     }
     this._updateSaveWarningBanner();
+    this._updateLocalFolderStatusUi();
     if (durEl) {
       const ms =
         typeof this.lastDurationMs === 'number' && !Number.isNaN(this.lastDurationMs)
@@ -7600,6 +7614,18 @@ class CodeLabWorkbench {
             </div>
           </div>
 
+          <!-- Non-blocking Local Folder Reconnect Banner -->
+          <div class="codelab-save-banner codelab-local-banner" id="cl-local-folder-banner" role="status" hidden style="display:none">
+            <div class="codelab-save-banner__msg">
+              <span class="codelab-local-banner__icon" aria-hidden="true">📁</span>
+              <span class="codelab-save-banner__text" id="cl-local-folder-banner-text">Reconnect local folder to resume live disk sync.</span>
+            </div>
+            <div class="codelab-save-banner__actions">
+              <button type="button" class="codelab-save-banner__btn codelab-save-banner__btn--primary" data-cl-action="local-folder-reconnect">Reconnect Folder</button>
+              <button type="button" class="codelab-save-banner__btn" data-cl-action="local-folder-disconnect">Disconnect</button>
+            </div>
+          </div>
+
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
             <!-- Region 2: 48px Vertical Activity Bar -->
@@ -8003,6 +8029,7 @@ class CodeLabWorkbench {
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <span class="codelab-statusbar__item" id="cl-status-file">${escapeHtml(this.activeFile || 'workspace')}</span>
               <button type="button" class="codelab-statusbar__btn codelab-statusbar__save" id="cl-status-save" data-cl-action="statusbar-save" data-save-state="saved" aria-label="Save status" aria-haspopup="dialog" aria-expanded="false" style="display:none"></button>
+              <button type="button" class="codelab-statusbar__btn codelab-statusbar__local-folder" id="cl-status-local-folder" data-cl-action="statusbar-local-folder" data-local-sync="idle" aria-label="Local folder sync status" style="display:none"></button>
               <span class="codelab-statusbar__item codelab-statusbar__tab-mode" id="cl-status-tab-mode" style="display:none"></span>
               <span class="codelab-sr-only" id="cl-status-a11y"></span>
             </div>
@@ -10001,6 +10028,7 @@ class CodeLabWorkbench {
       this.folders.add(cur);
     }
     this._vfsEnsureFolder(clean);
+    this._mirrorLocalFolderCreate(clean);
     this._saveState({ flushSnapshotOnly: true });
     this._renderFileLists();
     return true;
@@ -10080,6 +10108,7 @@ class CodeLabWorkbench {
     }
 
     this._vfsRenamePath(cleanSrc, targetPath, false);
+    this._mirrorLocalFileRename(cleanSrc, targetPath, content);
     this._clearDiagnosticsForPath(cleanSrc, false);
 
     const oldModel = this.models.get(cleanSrc);
@@ -10330,6 +10359,7 @@ class CodeLabWorkbench {
     }
 
     this._vfsRenamePath(oldPrefix, newPrefix, true);
+    this._mirrorLocalFolderRename(oldPrefix, newPrefix);
     this._clearDiagnosticsForPath(oldPrefix, true);
     for (const { newPath } of fileRenames) {
       this._lintFile(newPath);
@@ -10484,6 +10514,7 @@ class CodeLabWorkbench {
     }
 
     this._vfsDeleteFolder(clean);
+    this._mirrorLocalFolderDelete(clean);
 
     for (const grp of this.editorGroups) {
       if (grp.activeFile && grp.activeFile.startsWith(clean + '/')) {
@@ -10548,6 +10579,7 @@ class CodeLabWorkbench {
     if (!this._savedSnapshot) this._savedSnapshot = {};
     this._savedSnapshot[clean] = this.files[clean];
     this._vfsWriteFile(clean, this.files[clean]);
+    this._mirrorLocalFileCreate(clean, this.files[clean]);
     this._saveState({ flushSnapshotOnly: true });
     this._getOrCreateModel(clean);
     this._lintFile(clean);
@@ -10726,6 +10758,7 @@ class CodeLabWorkbench {
       this._collapseSecondaryGroup();
     }
     this._vfsDeleteFile(clean);
+    this._mirrorLocalFileDelete(clean);
     if (clean.startsWith('.codelab/')) {
       this._syncDotCodelabConfig();
     }
@@ -18936,6 +18969,16 @@ class CodeLabWorkbench {
           this._handleSaveRecoveryExport();
         } else if (action === 'save-recovery-clear-old') {
           void this._handleSaveRecoveryClearOld();
+        } else if (action === 'local-folder-reconnect') {
+          void this.reconnectLocalFolder();
+        } else if (action === 'local-folder-disconnect') {
+          void this.closeLocalFolder();
+        } else if (action === 'statusbar-local-folder') {
+          if (this._pendingLocalFolderHandle && !this._localFolderBackend) {
+            void this.reconnectLocalFolder();
+          } else if (this._localFolderBackend) {
+            void this.refreshLocalFolder();
+          }
         } else if (action === 'go-to-line') {
           this.promptGoToLine();
         } else if (action === 'toggle-problem-group') {
@@ -19962,6 +20005,31 @@ class CodeLabWorkbench {
         action: () => this.showOpenRecentWorkspaceModal()
       },
       { id: 'help-welcome', label: 'Help: Welcome', action: () => this.openWelcomeTab() },
+      {
+        id: 'open-local-folder',
+        label: 'File: Open Local Folder...',
+        action: () => {
+          void this.openLocalFolder();
+        }
+      },
+      ...(this._localFolderBackend
+        ? [
+            {
+              id: 'refresh-local-folder',
+              label: 'File: Refresh from Disk',
+              action: () => {
+                void this.refreshLocalFolder();
+              }
+            },
+            {
+              id: 'close-local-folder',
+              label: 'File: Close Local Folder',
+              action: () => {
+                void this.closeLocalFolder();
+              }
+            }
+          ]
+        : []),
       {
         id: 'import-workspace-zip',
         label: 'File: Import Workspace from ZIP...',
@@ -21828,6 +21896,706 @@ class CodeLabWorkbench {
     input.value = '';
     if (typeof input.click === 'function') input.click();
     return true;
+  }
+
+  isLocalFolderSupported() {
+    const mod = getModular();
+    const win = typeof window !== 'undefined' ? window : globalThis;
+    if (mod && typeof mod.isFileSystemAccessSupported === 'function') {
+      return mod.isFileSystemAccessSupported(win);
+    }
+    if (!win) return false;
+    if ((win as any).isSecureContext === false) return false;
+    return typeof (win as any).showDirectoryPicker === 'function';
+  }
+
+  getLocalFolderState() {
+    return {
+      mounted: Boolean(this._localFolderBackend),
+      folderName: this._localFolderBackend
+        ? this._localFolderName || this._localFolderBackend.folderName
+        : this._pendingLocalFolderName || '',
+      syncState: this._localFolderSyncState || 'idle',
+      pendingReconnect: Boolean(this._pendingLocalFolderHandle && !this._localFolderBackend),
+      lastError: this._localFolderLastError || null
+    };
+  }
+
+  _setLocalFolderSyncState(state, errMsg = null) {
+    this._localFolderSyncState = state;
+    this._localFolderLastError = errMsg;
+    this._updateLocalFolderStatusUi();
+  }
+
+  _updateLocalFolderStatusUi() {
+    if (!this.container) return;
+    const statusEl = this.container.querySelector('#cl-status-local-folder');
+    const bannerEl = this.container.querySelector('#cl-local-folder-banner');
+    const bannerTextEl = this.container.querySelector('#cl-local-folder-banner-text');
+    const hasMounted = Boolean(this._localFolderBackend);
+    const hasPending = Boolean(this._pendingLocalFolderHandle && !hasMounted);
+    const folderName = hasMounted
+      ? this._localFolderName || this._localFolderBackend.folderName || 'local-folder'
+      : this._pendingLocalFolderName || '';
+    const syncState = this._localFolderSyncState || (hasPending ? 'reconnect' : 'idle');
+
+    if (bannerEl) {
+      if (hasPending) {
+        bannerEl.removeAttribute('hidden');
+        bannerEl.style.display = 'flex';
+        if (bannerTextEl) {
+          bannerTextEl.textContent = `Local folder "${folderName || 'workspace'}" needs permission to resume live disk sync.`;
+        }
+      } else {
+        bannerEl.setAttribute('hidden', '');
+        bannerEl.style.display = 'none';
+      }
+    }
+
+    if (statusEl) {
+      if (hasMounted) {
+        statusEl.style.display = 'inline-flex';
+        statusEl.setAttribute('data-local-sync', syncState);
+        const stateLabel =
+          syncState === 'syncing' ? 'Syncing…' : syncState === 'error' ? 'Sync Error' : 'Synced';
+        statusEl.textContent = `📁 ${folderName} · ${stateLabel}`;
+        const title =
+          syncState === 'error' && this._localFolderLastError
+            ? `Local folder "${folderName}" — ${this._localFolderLastError}. Click to refresh from disk.`
+            : `Mounted local folder "${folderName}" (${stateLabel}). Click to refresh from disk.`;
+        statusEl.setAttribute('title', title);
+        statusEl.setAttribute('aria-label', `Local folder ${folderName}: ${stateLabel}`);
+        statusEl.className =
+          'codelab-statusbar__btn codelab-statusbar__local-folder' +
+          (syncState === 'error'
+            ? ' is-error'
+            : syncState === 'syncing'
+              ? ' is-syncing'
+              : ' is-synced');
+      } else if (hasPending) {
+        statusEl.style.display = 'inline-flex';
+        statusEl.setAttribute('data-local-sync', 'reconnect');
+        statusEl.textContent = `📁 ${folderName || 'Local Folder'} · Reconnect`;
+        statusEl.setAttribute(
+          'title',
+          `Click to reconnect local folder "${folderName || 'workspace'}"`
+        );
+        statusEl.setAttribute('aria-label', `Reconnect local folder ${folderName || 'workspace'}`);
+        statusEl.className = 'codelab-statusbar__btn codelab-statusbar__local-folder is-reconnect';
+      } else {
+        statusEl.style.display = 'none';
+        statusEl.setAttribute('data-local-sync', 'idle');
+        statusEl.textContent = '';
+        statusEl.removeAttribute('title');
+      }
+    }
+  }
+
+  _showLocalFolderUnsupportedModal() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    const message =
+      'Live local folder mounting requires a Chromium browser (Chrome or Edge) in a secure context (HTTPS or localhost). You can still import a local folder as a one-shot copy.';
+    if (!slot) {
+      if (typeof this._showToast === 'function') {
+        this._showToast(message, 'warning');
+      }
+      return Promise.resolve(false);
+    }
+    this._captureModalReturnFocus();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (useFallback) => {
+        if (settled) return;
+        settled = true;
+        this._onModalClosedCallback = null;
+        this.closeModal();
+        if (useFallback) {
+          this.promptImportFolder();
+        }
+        resolve(Boolean(useFallback));
+      };
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      };
+      slot.innerHTML = `
+          <dialog class="codelab-dialog" id="local-folder-unsupported-modal" data-cl-modal="local-folder-unsupported" data-cl-backdrop="local-folder-unsupported" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-local-unsupported-title" aria-describedby="cl-local-unsupported-desc" style="max-width:460px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
+              <div class="codelab-modal__header">
+                <h3 id="cl-local-unsupported-title" class="codelab-modal__title">Live Disk Sync Unavailable</h3>
+                ${this._renderModalCloseButton()}
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-local-unsupported-desc" class="codelab-confirm-modal__desc">${escapeHtml(message)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="cancel-local-fallback">Cancel</button>
+                  <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="use-import-folder-fallback" autofocus>Import Local Folder (One-Shot)</button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        `;
+      this._openModalDialog(slot, {
+        initialFocus: '[data-cl-action="use-import-folder-fallback"]'
+      });
+      const cancelBtn = slot.querySelector('[data-cl-action="cancel-local-fallback"]');
+      const importBtn = slot.querySelector('[data-cl-action="use-import-folder-fallback"]');
+      const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+      if (cancelBtn) cancelBtn.addEventListener('click', () => finish(false));
+      if (closeBtn) closeBtn.addEventListener('click', () => finish(false));
+      if (importBtn) importBtn.addEventListener('click', () => finish(true));
+    });
+  }
+
+  _promptLocalFileConflict(relPath, conflictInfo) {
+    if (!this._activeLocalConflictPrompts) {
+      this._activeLocalConflictPrompts = new Map();
+    }
+    const existingPrompt = this._activeLocalConflictPrompts.get(relPath);
+    if (existingPrompt) return existingPrompt;
+
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) {
+      return Promise.resolve('cancel');
+    }
+
+    this._captureModalReturnFocus();
+    const isDeleted = conflictInfo && conflictInfo.reason === 'deleted';
+    const titleText = isDeleted
+      ? `File Deleted on Disk: "${relPath}"`
+      : `External Change Detected: "${relPath}"`;
+    const descText = isDeleted
+      ? `"${relPath}" was removed from the local folder by another program. Choose whether to recreate it with your editor content or cancel the save.`
+      : `"${relPath}" was modified on disk outside CodeLab. Overwriting will replace the disk version with your editor content, or you can reload the disk version.`;
+
+    const promptPromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice) => {
+        if (settled) return;
+        settled = true;
+        this._activeLocalConflictPrompts.delete(relPath);
+        this._onModalClosedCallback = null;
+        this.closeModal();
+        resolve(choice);
+      };
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          this._activeLocalConflictPrompts.delete(relPath);
+          resolve('cancel');
+        }
+      };
+
+      slot.innerHTML = `
+          <dialog class="codelab-dialog" id="local-conflict-modal" data-cl-modal="local-conflict" data-cl-backdrop="local-conflict" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-local-conflict-title" aria-describedby="cl-local-conflict-desc" style="max-width:480px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
+              <div class="codelab-modal__header">
+                <h3 id="cl-local-conflict-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
+                ${this._renderModalCloseButton()}
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-local-conflict-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="local-conflict-cancel" autofocus>Cancel</button>
+                  ${isDeleted ? '' : '<button type="button" class="codelab-btn" data-cl-action="local-conflict-reload">Reload from Disk</button>'}
+                  <button type="button" class="codelab-btn codelab-btn--danger" data-cl-action="local-conflict-overwrite">Overwrite Disk</button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        `;
+      this._openModalDialog(slot, { initialFocus: '[data-cl-action="local-conflict-cancel"]' });
+      const cancelBtn = slot.querySelector('[data-cl-action="local-conflict-cancel"]');
+      const reloadBtn = slot.querySelector('[data-cl-action="local-conflict-reload"]');
+      const overwriteBtn = slot.querySelector('[data-cl-action="local-conflict-overwrite"]');
+      const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+      if (cancelBtn) cancelBtn.addEventListener('click', () => finish('cancel'));
+      if (closeBtn) closeBtn.addEventListener('click', () => finish('cancel'));
+      if (reloadBtn) reloadBtn.addEventListener('click', () => finish('reload'));
+      if (overwriteBtn) overwriteBtn.addEventListener('click', () => finish('overwrite'));
+    });
+
+    this._activeLocalConflictPrompts.set(relPath, promptPromise);
+    return promptPromise;
+  }
+
+  _getOrCreateIdbStorage() {
+    if (this._idbStorage) return this._idbStorage;
+    const wsMod = this._getWorkspaceStorageMod();
+    if (wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
+      this._idbStorage = wsMod.createWorkspaceStorage();
+    }
+    return this._idbStorage || null;
+  }
+
+  async _restorePersistedLocalFolder() {
+    if (this._destroyed) return false;
+    const storage = this._getOrCreateIdbStorage();
+    if (!storage || typeof storage.loadDirectoryHandle !== 'function') return false;
+    try {
+      const rec = await storage.loadDirectoryHandle(this.labId);
+      if (this._destroyed || !rec || !rec.handle) return false;
+      const handle = rec.handle as any;
+      if (handle.kind !== 'directory') return false;
+      let perm = 'prompt';
+      if (typeof handle.queryPermission === 'function') {
+        try {
+          perm = await handle.queryPermission({ mode: 'readwrite' });
+        } catch (err) {
+          this.logger.debug('Local folder queryPermission failed.', err);
+          perm = 'prompt';
+        }
+      } else {
+        perm = 'granted';
+      }
+      if (this._destroyed) return false;
+      if (perm === 'granted') {
+        return await this._mountLocalDirectoryHandle(handle, { persist: false, silent: true });
+      }
+      if (perm === 'prompt') {
+        this._pendingLocalFolderHandle = handle;
+        this._pendingLocalFolderName = rec.name || handle.name || 'local-folder';
+        this._setLocalFolderSyncState('reconnect', null);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.logger.debug('Restoring persisted local folder skipped.', err);
+      return false;
+    }
+  }
+
+  async openLocalFolder(options: any = {}) {
+    let handle = options && options.handle ? options.handle : null;
+    if (!handle) {
+      if (!this.isLocalFolderSupported()) {
+        await this._showLocalFolderUnsupportedModal();
+        return false;
+      }
+      const win = (typeof window !== 'undefined' ? window : globalThis) as any;
+      try {
+        handle = await win.showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err: any) {
+        if (err && err.name === 'AbortError') {
+          return false;
+        }
+        const msg = err && err.message ? err.message : String(err);
+        this.logger.warn('showDirectoryPicker failed.', msg);
+        if (typeof this._showToast === 'function') {
+          this._showToast(
+            `Could not open local folder: ${msg}. You can use Import Local Folder for a one-shot copy.`,
+            'error'
+          );
+        }
+        return false;
+      }
+    }
+    if (!handle) return false;
+    return this._mountLocalDirectoryHandle(handle, {
+      persist: options.persist !== false,
+      silent: Boolean(options.silent),
+      maxFiles: options.maxFiles
+    });
+  }
+
+  async reconnectLocalFolder() {
+    const handle = this._pendingLocalFolderHandle;
+    if (!handle) {
+      return this.openLocalFolder();
+    }
+    try {
+      let perm = 'granted';
+      if (typeof handle.requestPermission === 'function') {
+        perm = await handle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm !== 'granted') {
+        if (typeof this._showToast === 'function') {
+          this._showToast(
+            'Permission was not granted for the local folder. Use Import Local Folder for a one-shot copy.',
+            'warning'
+          );
+        }
+        return false;
+      }
+      return await this._mountLocalDirectoryHandle(handle, { persist: true, silent: false });
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this.logger.error('Failed to reconnect local folder.', msg);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Failed to reconnect local folder: ${msg}`, 'error');
+      }
+      return false;
+    }
+  }
+
+  async _mountLocalDirectoryHandle(handle, opts: any = {}) {
+    const mod = getModular();
+    if (!mod || typeof mod.LocalDirectoryBackend !== 'function') {
+      if (typeof this._showToast === 'function') {
+        this._showToast('Local filesystem backend is unavailable.', 'error');
+      }
+      return false;
+    }
+    try {
+      const backendOpts: any = {};
+      if (typeof opts.maxFiles === 'number' && opts.maxFiles > 0) {
+        backendOpts.maxFiles = opts.maxFiles;
+      }
+      const backend = new mod.LocalDirectoryBackend(handle, backendOpts);
+      this._setLocalFolderSyncState('syncing', null);
+      const scan = await backend.scanWorkspace();
+      if (this._destroyed) return false;
+
+      this._localFolderBackend = backend;
+      this._localFolderName = backend.folderName;
+      this._pendingLocalFolderHandle = null;
+      this._pendingLocalFolderName = '';
+      this._applyLocalWorkspaceScan(scan);
+      this._setLocalFolderSyncState('synced', null);
+
+      if (opts.persist !== false) {
+        const storage = this._getOrCreateIdbStorage();
+        if (storage && typeof storage.saveDirectoryHandle === 'function') {
+          await storage.saveDirectoryHandle(this.labId, handle, backend.folderName);
+        }
+      }
+
+      if (scan.truncatedByFileLimit && typeof this._showToast === 'function') {
+        this._showToast(
+          `Mounted "${backend.folderName}" (limited to ${scan.maxFiles} files; some files were skipped).`,
+          'warning'
+        );
+      } else if (!opts.silent && typeof this._showToast === 'function') {
+        const count = Object.keys(scan.textFiles || {}).length;
+        this._showToast(
+          `Mounted local folder "${backend.folderName}" (${count} file${count === 1 ? '' : 's'})`,
+          'success'
+        );
+      }
+      this._emitEvent('codelab:local-folder-mounted', {
+        labId: this.labId,
+        folderName: backend.folderName,
+        fileCount: Object.keys(scan.textFiles || {}).length,
+        truncatedByFileLimit: Boolean(scan.truncatedByFileLimit)
+      });
+      return true;
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this.logger.error('Failed to mount local folder.', msg);
+      this._setLocalFolderSyncState('error', msg);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Failed to mount local folder: ${msg}`, 'error');
+      }
+      return false;
+    }
+  }
+
+  _applyLocalWorkspaceScan(scan) {
+    const nextFiles = { ...(scan.textFiles || {}) };
+    const nextFolders = new Set(scan.folders || []);
+    for (const rel of Object.keys(nextFiles)) {
+      const parts = rel.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        nextFolders.add(parts.slice(0, i).join('/'));
+      }
+    }
+
+    // Dispose models for removed files
+    if (this.models) {
+      for (const [f, model] of Array.from(this.models.entries()) as [string, any][]) {
+        if (nextFiles[f] === undefined) {
+          try {
+            model.dispose();
+          } catch (err) {
+            void err;
+          }
+          this.models.delete(f);
+        }
+      }
+    }
+
+    this._isBlankBase = false;
+    this.files = nextFiles;
+    this.folders = nextFolders;
+    this._savedSnapshot = { ...nextFiles };
+    if (this._dirtyFiles) this._dirtyFiles.clear();
+
+    const fileList = Object.keys(nextFiles).sort();
+    const keepActive =
+      this.activeFile && nextFiles[this.activeFile] !== undefined
+        ? this.activeFile
+        : fileList.length > 0 && typeof this._pickPrimaryCloneFile === 'function'
+          ? this._pickPrimaryCloneFile(fileList) || fileList[0]
+          : fileList[0] || null;
+
+    for (const grp of this.editorGroups || []) {
+      if (Array.isArray(grp.openTabs)) {
+        grp.openTabs = grp.openTabs.filter((t) => nextFiles[t] !== undefined);
+      }
+      if (grp.activeFile && nextFiles[grp.activeFile] === undefined) {
+        grp.activeFile = grp.openTabs && grp.openTabs.length > 0 ? grp.openTabs[0] : null;
+      }
+    }
+
+    const primary = this._getPrimaryGroup();
+    if (primary && keepActive) {
+      if (!primary.openTabs.includes(keepActive)) {
+        primary.openTabs.push(keepActive);
+      }
+      primary.activeFile = keepActive;
+      this.activeFile = keepActive;
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = keepActive;
+      }
+    } else if (primary && !keepActive) {
+      primary.activeFile = null;
+      this.activeFile = null;
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = null;
+      }
+    }
+
+    this._syncFilesToShellVfs({ pruneExtraneous: true });
+    if (this.kernel && this.kernel.fs && typeof this.kernel.fs.loadRecord === 'function') {
+      try {
+        this.kernel.fs.loadRecord(nextFiles);
+      } catch (err) {
+        void err;
+      }
+    }
+    this._syncAllModels();
+    this._renderFileLists();
+    this._syncActiveFileToView();
+    this._lintAllWorkspaceFiles();
+    this._saveState({ flushFiles: true });
+    this._updateStatusBar();
+  }
+
+  async refreshLocalFolder() {
+    if (!this._localFolderBackend) return false;
+    try {
+      this._setLocalFolderSyncState('syncing', null);
+      const scan = await this._localFolderBackend.scanWorkspace();
+      if (this._destroyed) return false;
+      this._applyLocalWorkspaceScan(scan);
+      this._setLocalFolderSyncState('synced', null);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Refreshed "${this._localFolderName}" from disk`, 'info');
+      }
+      return true;
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this._reportLocalDiskError('refresh', this._localFolderName, err);
+      this._setLocalFolderSyncState('error', msg);
+      return false;
+    }
+  }
+
+  async closeLocalFolder() {
+    const prevName = this._localFolderName || this._pendingLocalFolderName || '';
+    if (this._localFolderBackend && typeof this._localFolderBackend.flush === 'function') {
+      try {
+        await this._localFolderBackend.flush();
+      } catch (err) {
+        this.logger.debug('Flush before closing local folder failed.', err);
+      }
+    }
+    this._localFolderBackend = null;
+    this._localFolderName = '';
+    this._pendingLocalFolderHandle = null;
+    this._pendingLocalFolderName = '';
+    this._setLocalFolderSyncState('idle', null);
+
+    const storage = this._getOrCreateIdbStorage();
+    if (storage && typeof storage.deleteDirectoryHandle === 'function') {
+      try {
+        await storage.deleteDirectoryHandle(this.labId);
+      } catch (err) {
+        this.logger.debug('Removing persisted directory handle failed.', err);
+      }
+    }
+    if (prevName && typeof this._showToast === 'function') {
+      this._showToast(`Closed local folder "${prevName}"`, 'info');
+    }
+    this._emitEvent('codelab:local-folder-closed', { labId: this.labId, folderName: prevName });
+    return true;
+  }
+
+  async flushLocalFolderWrites() {
+    if (this._pendingLocalSyncPromises && this._pendingLocalSyncPromises.size > 0) {
+      await Promise.allSettled(Array.from(this._pendingLocalSyncPromises));
+    }
+    if (this._localFolderBackend && typeof this._localFolderBackend.flush === 'function') {
+      await this._localFolderBackend.flush();
+    }
+  }
+
+  _reportLocalDiskError(actionLabel, relPath, err) {
+    const msg = err && err.message ? err.message : String(err);
+    this.logger.error(`Local disk ${actionLabel} failed for "${relPath}".`, msg);
+    this._setLocalFolderSyncState('error', `${actionLabel} failed for ${relPath}: ${msg}`);
+    if (typeof this._showToast === 'function') {
+      this._showToast(
+        `Disk ${actionLabel} failed for "${relPath}": ${msg}. In-memory edits were preserved.`,
+        'error'
+      );
+    }
+  }
+
+  _syncFileToLocalDisk(relPath, content, opts: any = {}) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return Promise.resolve(false);
+    const clean = this._normalizeWorkspaceRelPath(relPath);
+    if (!clean) return Promise.resolve(false);
+    if (!this._pendingLocalSyncPromises) {
+      this._pendingLocalSyncPromises = new Set();
+    }
+
+    const run = (async () => {
+      try {
+        this._setLocalFolderSyncState('syncing', null);
+        if (!opts.force && typeof backend.checkConflict === 'function') {
+          const conflict = await backend.checkConflict(clean);
+          if (conflict && conflict.conflict) {
+            const decision =
+              typeof opts.onConflict === 'function'
+                ? await opts.onConflict(clean, conflict)
+                : await this._promptLocalFileConflict(clean, conflict);
+            if (decision === 'reload') {
+              const { content: diskContent } = await backend.readTextFile(clean);
+              this.files[clean] = diskContent;
+              if (!this._savedSnapshot) this._savedSnapshot = {};
+              this._savedSnapshot[clean] = diskContent;
+              this._vfsWriteFile(clean, diskContent);
+              const model = this.models ? this.models.get(clean) : null;
+              if (
+                model &&
+                typeof model.setValue === 'function' &&
+                model.getValue() !== diskContent
+              ) {
+                model.setValue(diskContent);
+              }
+              if (this.activeFile === clean && typeof this._syncActiveFileToView === 'function') {
+                this._syncActiveFileToView();
+              }
+              this._clearFileDirty(clean);
+              this._setLocalFolderSyncState('synced', null);
+              if (typeof this._showToast === 'function') {
+                this._showToast(`Reloaded "${clean}" from disk`, 'info');
+              }
+              return true;
+            }
+            if (decision !== 'overwrite') {
+              this._markFileDirty(clean);
+              this._setLocalFolderSyncState('synced', null);
+              return false;
+            }
+          }
+        }
+
+        await backend.writeTextFile(clean, String(content ?? ''));
+        if (!this._destroyed) {
+          this._setLocalFolderSyncState('synced', null);
+        }
+        return true;
+      } catch (err) {
+        this._markFileDirty(clean);
+        this._reportLocalDiskError('write', clean, err);
+        return false;
+      }
+    })();
+
+    this._pendingLocalSyncPromises.add(run);
+    run.finally(() => {
+      this._pendingLocalSyncPromises.delete(run);
+    });
+    return run;
+  }
+
+  _syncAllDirtyFilesToLocalDisk(includeAll = false) {
+    if (!this._localFolderBackend) return;
+    const targets: string[] = includeAll
+      ? Object.keys(this.files || {})
+      : (Array.from(this._dirtyFiles || []) as string[]);
+    for (const rel of targets) {
+      if (rel && this.files[rel] !== undefined) {
+        void this._syncFileToLocalDisk(rel, this.files[rel]);
+      }
+    }
+  }
+
+  _mirrorLocalFileCreate(relPath, content) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .writeTextFile(relPath, String(content ?? ''))
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('create', relPath, err));
+  }
+
+  _mirrorLocalFolderCreate(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .createDirectory(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('mkdir', relPath, err));
+  }
+
+  _mirrorLocalFileRename(oldRel, newRel, content) {
+    const backend = this._localFolderBackend;
+    if (!backend || !oldRel || !newRel) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .renameFile(oldRel, newRel, String(content ?? ''))
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('rename', `${oldRel} → ${newRel}`, err));
+  }
+
+  _mirrorLocalFolderRename(oldRel, newRel) {
+    const backend = this._localFolderBackend;
+    if (!backend || !oldRel || !newRel) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .renameDirectory(oldRel, newRel)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('rename folder', `${oldRel} → ${newRel}`, err));
+  }
+
+  _mirrorLocalFileDelete(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .deleteEntry(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('delete', relPath, err));
+  }
+
+  _mirrorLocalFolderDelete(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .deleteDirectory(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('delete folder', relPath, err));
   }
 
   async importZipFile(file, options: any = {}) {
@@ -28768,6 +29536,14 @@ class CodeLabWorkbench {
           ]
         },
         { divider: true },
+        { label: 'Open Local Folder...', cmd: 'file:open-local-folder' },
+        ...(this._localFolderBackend
+          ? [
+              { label: 'Refresh from Disk', cmd: 'file:refresh-local-folder' },
+              { label: 'Close Local Folder', cmd: 'file:close-local-folder' }
+            ]
+          : []),
+        { divider: true },
         { label: 'Import Workspace from ZIP...', cmd: 'file:import-zip' },
         { label: 'Import Local Folder...', cmd: 'file:import-folder' },
         { label: 'Export Workspace as ZIP', cmd: 'file:export-zip' },
@@ -29032,6 +29808,12 @@ class CodeLabWorkbench {
       this.openSettings();
     } else if (cmd === 'file:settings-json') {
       this.openWorkspaceSettingsJson();
+    } else if (cmd === 'file:open-local-folder') {
+      void this.openLocalFolder();
+    } else if (cmd === 'file:refresh-local-folder') {
+      void this.refreshLocalFolder();
+    } else if (cmd === 'file:close-local-folder') {
+      void this.closeLocalFolder();
     } else if (cmd === 'file:import-zip') {
       this.promptImportZip();
     } else if (cmd === 'file:import-folder') {

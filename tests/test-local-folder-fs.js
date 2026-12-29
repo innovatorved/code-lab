@@ -1,0 +1,784 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * ═══════════════════════════════════════════════════════════════════════════════
+ * Local Folder File System Access API Suite
+ *
+ * Covers:
+ *   1. LocalDirectoryBackend (IFsBackend): recursive scan, ignored dirs, file limit,
+ *      serialized write queue, native & fallback rename, folder rename, conflict detection.
+ *   2. WorkspaceStorage IndexedDB v3 `directory_handles` store (save/load/delete).
+ *   3. Workbench live mount, save/autoSave write-through, create/rename/delete mirroring,
+ *      VFS + kernel.fs sync, reload reconnect banner, external conflict modal, disk error
+ *      recovery, and unsupported-browser fallback.
+ * ═══════════════════════════════════════════════════════════════════════════════
+ */
+
+const assert = require('node:assert/strict');
+const { doc, localStorageMock } = require('./helpers/mock-dom.js');
+const loader = require('./helpers/load.js');
+const { getStorageEngine } = require('./helpers/modules.js');
+
+const CodeLab = loader.loadCodeLab();
+const Modular = loader.modular;
+const StorageMod = getStorageEngine();
+
+let passed = 0;
+let failed = 0;
+
+async function runTest(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  \x1b[32m✓\x1b[0m ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  \x1b[31m✗\x1b[0m ${name}`);
+    console.error(`    ${err && err.stack ? err.stack : err}`);
+  }
+}
+
+function makeDomError(name, message) {
+  const err = new Error(message || name);
+  err.name = name;
+  return err;
+}
+
+/**
+ * Full in-memory FileSystemDirectoryHandle / FileSystemFileHandle mock.
+ * Tracks concurrent writable streams and supports toggling `.move()`,
+ * permission states, write failures, and external disk mutations.
+ */
+function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder('utf-8');
+  let clock = 1700000000000;
+  let activeWritables = 0;
+  let maxConcurrentWritables = 0;
+  const opLog = [];
+  let permissionState = opts.permission || 'granted';
+  let requestResult = opts.requestResult || 'granted';
+  let failNextWrite = null;
+
+  function makeDirNode(name) {
+    return { kind: 'directory', name, children: new Map() };
+  }
+
+  function makeFileNode(name, bytes) {
+    clock += 1000;
+    return {
+      kind: 'file',
+      name,
+      bytes: bytes instanceof Uint8Array ? new Uint8Array(bytes) : encoder.encode(String(bytes)),
+      lastModified: clock
+    };
+  }
+
+  const rootNode = makeDirNode(rootName);
+
+  function setInitialFile(relPath, content) {
+    const parts = relPath.split('/').filter(Boolean);
+    let cur = rootNode;
+    for (let i = 0; i < parts.length - 1; i++) {
+      let next = cur.children.get(parts[i]);
+      if (!next) {
+        next = makeDirNode(parts[i]);
+        cur.children.set(parts[i], next);
+      }
+      cur = next;
+    }
+    const name = parts[parts.length - 1];
+    cur.children.set(name, makeFileNode(name, content));
+  }
+
+  for (const [k, v] of Object.entries(initialFiles)) {
+    setInitialFile(k, v);
+  }
+
+  function readDiskText(relPath) {
+    const parts = relPath.split('/').filter(Boolean);
+    let cur = rootNode;
+    for (const seg of parts) {
+      if (!cur || cur.kind !== 'directory') return undefined;
+      cur = cur.children.get(seg);
+    }
+    if (!cur || cur.kind !== 'file') return undefined;
+    return decoder.decode(cur.bytes);
+  }
+
+  function existsOnDisk(relPath) {
+    const parts = relPath.split('/').filter(Boolean);
+    let cur = rootNode;
+    for (const seg of parts) {
+      if (!cur || cur.kind !== 'directory') return false;
+      cur = cur.children.get(seg);
+    }
+    return Boolean(cur);
+  }
+
+  function externalModify(relPath, newText) {
+    const parts = relPath.split('/').filter(Boolean);
+    let cur = rootNode;
+    for (const seg of parts) {
+      cur = cur.children.get(seg);
+      if (!cur) throw new Error(`Missing mock file: ${relPath}`);
+    }
+    clock += 5000;
+    cur.bytes = encoder.encode(String(newText));
+    cur.lastModified = clock;
+  }
+
+  function externalDelete(relPath) {
+    const parts = relPath.split('/').filter(Boolean);
+    let cur = rootNode;
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur.children.get(parts[i]);
+      if (!cur) return;
+    }
+    cur.children.delete(parts[parts.length - 1]);
+  }
+
+  function wrapFileHandle(node, parentNode) {
+    const handle = {
+      kind: 'file',
+      get name() {
+        return node.name;
+      },
+      async getFile() {
+        const snapshot = new Uint8Array(node.bytes);
+        const lm = node.lastModified;
+        return {
+          size: snapshot.byteLength,
+          lastModified: lm,
+          async arrayBuffer() {
+            return snapshot.buffer.slice(
+              snapshot.byteOffset,
+              snapshot.byteOffset + snapshot.byteLength
+            );
+          },
+          async text() {
+            return decoder.decode(snapshot);
+          }
+        };
+      },
+      async createWritable() {
+        if (failNextWrite) {
+          const err = failNextWrite;
+          failNextWrite = null;
+          throw err;
+        }
+        activeWritables++;
+        if (activeWritables > maxConcurrentWritables) {
+          maxConcurrentWritables = activeWritables;
+        }
+        let staged = new Uint8Array(0);
+        let closed = false;
+        opLog.push(`open:${node.name}`);
+        return {
+          async write(data) {
+            if (opts.writeDelayMs) {
+              await new Promise((r) => setTimeout(r, opts.writeDelayMs));
+            }
+            if (data instanceof Uint8Array) {
+              staged = new Uint8Array(data);
+            } else if (data instanceof ArrayBuffer) {
+              staged = new Uint8Array(data);
+            } else {
+              staged = encoder.encode(String(data));
+            }
+            opLog.push(`write:${node.name}:${decoder.decode(staged)}`);
+          },
+          async close() {
+            if (closed) return;
+            closed = true;
+            activeWritables--;
+            clock += 1000;
+            node.bytes = staged;
+            node.lastModified = clock;
+            opLog.push(`close:${node.name}`);
+          },
+          async abort() {
+            if (!closed) {
+              closed = true;
+              activeWritables--;
+            }
+            opLog.push(`abort:${node.name}`);
+          }
+        };
+      }
+    };
+
+    if (opts.supportMove !== false) {
+      handle.move = async (targetOrName, maybeName) => {
+        if (typeof targetOrName === 'string') {
+          parentNode.children.delete(node.name);
+          node.name = targetOrName;
+          parentNode.children.set(targetOrName, node);
+          opLog.push(`move:${targetOrName}`);
+        } else if (targetOrName && targetOrName._node && typeof maybeName === 'string') {
+          parentNode.children.delete(node.name);
+          node.name = maybeName;
+          targetOrName._node.children.set(maybeName, node);
+          opLog.push(`move:${maybeName}`);
+        }
+      };
+    }
+
+    return handle;
+  }
+
+  function wrapDirHandle(dirNode) {
+    return {
+      kind: 'directory',
+      _node: dirNode,
+      get name() {
+        return dirNode.name;
+      },
+      async queryPermission() {
+        return permissionState;
+      },
+      async requestPermission() {
+        permissionState = requestResult;
+        return permissionState;
+      },
+      async getDirectoryHandle(name, options = {}) {
+        let child = dirNode.children.get(name);
+        if (!child) {
+          if (options.create) {
+            child = makeDirNode(name);
+            dirNode.children.set(name, child);
+            opLog.push(`mkdir:${name}`);
+          } else {
+            throw makeDomError('NotFoundError', `Directory not found: ${name}`);
+          }
+        }
+        if (child.kind !== 'directory') {
+          throw makeDomError('TypeMismatchError', `Expected directory: ${name}`);
+        }
+        return wrapDirHandle(child);
+      },
+      async getFileHandle(name, options = {}) {
+        let child = dirNode.children.get(name);
+        if (!child) {
+          if (options.create) {
+            child = makeFileNode(name, new Uint8Array(0));
+            dirNode.children.set(name, child);
+          } else {
+            throw makeDomError('NotFoundError', `File not found: ${name}`);
+          }
+        }
+        if (child.kind !== 'file') {
+          throw makeDomError('TypeMismatchError', `Expected file: ${name}`);
+        }
+        return wrapFileHandle(child, dirNode);
+      },
+      async removeEntry(name, options = {}) {
+        const child = dirNode.children.get(name);
+        if (!child) {
+          throw makeDomError('NotFoundError', `Entry not found: ${name}`);
+        }
+        if (child.kind === 'directory' && child.children.size > 0 && !options.recursive) {
+          throw makeDomError('InvalidModificationError', `Directory not empty: ${name}`);
+        }
+        dirNode.children.delete(name);
+        opLog.push(`remove:${name}`);
+      },
+      async *entries() {
+        for (const [entryName, child] of dirNode.children.entries()) {
+          if (child.kind === 'directory') {
+            yield [entryName, wrapDirHandle(child)];
+          } else {
+            yield [entryName, wrapFileHandle(child, dirNode)];
+          }
+        }
+      }
+    };
+  }
+
+  return {
+    handle: wrapDirHandle(rootNode),
+    readDiskText,
+    existsOnDisk,
+    externalModify,
+    externalDelete,
+    opLog,
+    getMaxConcurrentWritables: () => maxConcurrentWritables,
+    setPermission: (p) => {
+      permissionState = p;
+    },
+    setRequestResult: (p) => {
+      requestResult = p;
+    },
+    failNextWriteWith: (err) => {
+      failNextWrite = err;
+    }
+  };
+}
+
+function mountWorkbench(options = {}) {
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const wb = CodeLab.create(host, {
+    labId: options.labId || `localfs-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    persistState: false,
+    ...options
+  });
+  return {
+    host,
+    wb,
+    cleanup() {
+      try {
+        wb.destroy();
+      } catch (_err) {
+        void _err;
+      }
+      if (host.parentNode) {
+        host.parentNode.removeChild(host);
+      }
+    }
+  };
+}
+
+async function main() {
+  console.log('\n════════════════════════════════════════════════════════════════════════════');
+  console.log('   Local Folder File System Access API Suite');
+  console.log('════════════════════════════════════════════════════════════════════════════\n');
+
+  await runTest(
+    '[L1] isFileSystemAccessSupported enforces secure context & showDirectoryPicker',
+    () => {
+      assert.equal(
+        Modular.isFileSystemAccessSupported({
+          isSecureContext: true,
+          showDirectoryPicker: () => {}
+        }),
+        true
+      );
+      assert.equal(
+        Modular.isFileSystemAccessSupported({
+          isSecureContext: false,
+          showDirectoryPicker: () => {}
+        }),
+        false
+      );
+      assert.equal(Modular.isFileSystemAccessSupported({ isSecureContext: true }), false);
+      assert.equal(Modular.isFileSystemAccessSupported(null), false);
+    }
+  );
+
+  await runTest(
+    '[L2] LocalDirectoryBackend scans recursively, skips ignored dirs, and enforces file limit',
+    async () => {
+      const mock = createMockFs('demo-app', {
+        'src/index.ts': 'export const x = 1;\n',
+        'README.md': '# Demo\n',
+        'node_modules/pkg/index.js': 'module.exports = 1;',
+        '.git/HEAD': 'ref: refs/heads/main\n',
+        'assets/logo.bin': new Uint8Array([0, 1, 2, 3, 255])
+      });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+      assert.equal(backend.name, 'local-fs');
+      const scan = await backend.scanWorkspace();
+      assert.equal(scan.textFiles['src/index.ts'], 'export const x = 1;\n');
+      assert.equal(scan.textFiles['README.md'], '# Demo\n');
+      assert.equal(scan.textFiles['node_modules/pkg/index.js'], undefined);
+      assert.equal(scan.textFiles['.git/HEAD'], undefined);
+      assert.equal(scan.textFiles['assets/logo.bin'], undefined);
+      assert.ok(scan.skippedIgnored >= 2, 'should skip node_modules and .git');
+      assert.equal(scan.skippedBinary, 1, 'should skip binary file');
+      assert.equal(scan.truncatedByFileLimit, false);
+
+      // Enforce safe file count limit
+      const limitedBackend = new Modular.LocalDirectoryBackend(mock.handle, { maxFiles: 1 });
+      const limitedScan = await limitedBackend.scanWorkspace();
+      assert.equal(limitedScan.truncatedByFileLimit, true);
+      assert.equal(Object.keys(limitedScan.textFiles).length, 1);
+    }
+  );
+
+  await runTest(
+    '[L3] LocalDirectoryBackend serializes concurrent writes through FIFO write queue',
+    async () => {
+      const mock = createMockFs('queue-test', { 'app.js': 'v0' }, { writeDelayMs: 12 });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+      await backend.scanWorkspace();
+
+      await Promise.all([
+        backend.writeTextFile('app.js', 'v1'),
+        backend.writeTextFile('app.js', 'v2'),
+        backend.writeTextFile('app.js', 'v3')
+      ]);
+
+      assert.equal(
+        mock.getMaxConcurrentWritables(),
+        1,
+        'concurrent createWritable() calls must never overlap'
+      );
+      assert.equal(mock.readDiskText('app.js'), 'v3', 'final content must match last queued write');
+    }
+  );
+
+  await runTest(
+    '[L4] LocalDirectoryBackend renameFile works both with and without handle.move()',
+    async () => {
+      // Without handle.move(): must copy, close, and only then remove source
+      const noMoveMock = createMockFs('no-move', { 'a.js': 'hello' }, { supportMove: false });
+      const noMoveBackend = new Modular.LocalDirectoryBackend(noMoveMock.handle);
+      await noMoveBackend.scanWorkspace();
+      await noMoveBackend.renameFile('a.js', 'sub/b.js');
+
+      assert.equal(noMoveMock.existsOnDisk('a.js'), false);
+      assert.equal(noMoveMock.readDiskText('sub/b.js'), 'hello');
+      const closeIdx = noMoveMock.opLog.indexOf('close:b.js');
+      const removeIdx = noMoveMock.opLog.indexOf('remove:a.js');
+      assert.ok(
+        closeIdx !== -1 && removeIdx !== -1 && closeIdx < removeIdx,
+        'must close destination before removing source'
+      );
+
+      // With handle.move()
+      const moveMock = createMockFs('with-move', { 'x.js': 'world' }, { supportMove: true });
+      const moveBackend = new Modular.LocalDirectoryBackend(moveMock.handle);
+      await moveBackend.scanWorkspace();
+      await moveBackend.renameFile('x.js', 'y.js');
+      assert.equal(moveMock.existsOnDisk('x.js'), false);
+      assert.equal(moveMock.readDiskText('y.js'), 'world');
+      assert.ok(moveMock.opLog.includes('move:y.js'));
+    }
+  );
+
+  await runTest(
+    '[L5] LocalDirectoryBackend detects external disk modification and external deletion',
+    async () => {
+      const mock = createMockFs('conflict-test', { 'main.js': 'initial' });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+      await backend.scanWorkspace();
+
+      const cleanCheck = await backend.checkConflict('main.js');
+      assert.equal(cleanCheck.conflict, false);
+
+      mock.externalModify('main.js', 'changed externally');
+      const modCheck = await backend.checkConflict('main.js');
+      assert.equal(modCheck.conflict, true);
+      assert.equal(modCheck.reason, 'modified');
+
+      mock.externalDelete('main.js');
+      const delCheck = await backend.checkConflict('main.js');
+      assert.equal(delCheck.conflict, true);
+      assert.equal(delCheck.reason, 'deleted');
+    }
+  );
+
+  await runTest(
+    '[L6] WorkspaceStorage persists and deletes FileSystemDirectoryHandle in IndexedDB v3',
+    async () => {
+      const stores = new Map();
+      let openedVersion = 0;
+      const origIdb = globalThis.indexedDB;
+      globalThis.indexedDB = {
+        open(_name, version) {
+          openedVersion = version;
+          const req = {};
+          const db = {
+            objectStoreNames: {
+              contains: (s) => stores.has(s)
+            },
+            createObjectStore(s) {
+              if (!stores.has(s)) stores.set(s, new Map());
+            },
+            transaction(storeName) {
+              return {
+                objectStore(s) {
+                  const map = stores.get(s);
+                  return {
+                    put(val) {
+                      const r = {};
+                      map.set(val.labId || val.id, val);
+                      setTimeout(() => r.onsuccess && r.onsuccess(), 0);
+                      return r;
+                    },
+                    get(key) {
+                      const r = { result: map.get(key) };
+                      setTimeout(() => r.onsuccess && r.onsuccess(), 0);
+                      return r;
+                    },
+                    delete(key) {
+                      const r = {};
+                      map.delete(key);
+                      setTimeout(() => r.onsuccess && r.onsuccess(), 0);
+                      return r;
+                    }
+                  };
+                }
+              };
+            }
+          };
+          setTimeout(() => {
+            if (req.onupgradeneeded) {
+              req.result = db;
+              req.onupgradeneeded();
+            }
+            if (req.onsuccess) {
+              req.result = db;
+              req.onsuccess();
+            }
+          }, 0);
+          return req;
+        }
+      };
+
+      try {
+        const storage = StorageMod.createWorkspaceStorage({ dbName: 'test-idb-handles' });
+        const mock = createMockFs('persisted-dir', { 'a.txt': 'hi' });
+        const saved = await storage.saveDirectoryHandle('lab-42', mock.handle, 'persisted-dir');
+        assert.equal(saved, true);
+        assert.equal(openedVersion, 3, 'IndexedDB schema version must be upgraded to 3');
+        assert.equal(
+          stores.has('directory_handles'),
+          true,
+          'directory_handles object store must exist'
+        );
+
+        const loaded = await storage.loadDirectoryHandle('lab-42');
+        assert.ok(loaded);
+        assert.equal(loaded.labId, 'lab-42');
+        assert.equal(loaded.name, 'persisted-dir');
+        assert.equal(loaded.handle, mock.handle);
+
+        const deleted = await storage.deleteDirectoryHandle('lab-42');
+        assert.equal(deleted, true);
+        const afterDelete = await storage.loadDirectoryHandle('lab-42');
+        assert.equal(afterDelete, null);
+      } finally {
+        globalThis.indexedDB = origIdb;
+      }
+    }
+  );
+
+  await runTest(
+    '[L7] Workbench mounts local folder, writes edits on save, and mirrors create/rename/delete + VFS',
+    async () => {
+      localStorageMock.clear();
+      const mock = createMockFs('my-repo', {
+        'index.js': 'console.log("v1");\n',
+        'utils/math.js': 'export const add = (a, b) => a + b;\n'
+      });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-mount-e2e',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        const mounted = await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        assert.equal(mounted, true);
+        assert.equal(wb.getLocalFolderState().mounted, true);
+        assert.equal(wb.getLocalFolderState().folderName, 'my-repo');
+        assert.equal(wb.files['index.js'], 'console.log("v1");\n');
+
+        // Status bar shows mounted folder name
+        const statusEl = host.querySelector('#cl-status-local-folder');
+        assert.ok(statusEl);
+        assert.ok(statusEl.textContent.includes('my-repo'));
+
+        // Edit file & save
+        wb.files['index.js'] = 'console.log("v2");\n';
+        wb.saveFile('index.js');
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('index.js'), 'console.log("v2");\n');
+        assert.equal(
+          wb.shell.vfs.readFileSync('/workspace/index.js', 'utf8'),
+          'console.log("v2");\n'
+        );
+        assert.equal(wb.kernel.fs.readFile('/workspace/index.js'), 'console.log("v2");\n');
+
+        // Create folder & file
+        wb.createFolder('components');
+        wb.createFile('components/btn.js', 'export const Btn = 1;\n');
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('components/btn.js'), 'export const Btn = 1;\n');
+        assert.equal(
+          wb.kernel.fs.readFile('/workspace/components/btn.js'),
+          'export const Btn = 1;\n'
+        );
+
+        // Rename file
+        wb.renameFile('components/btn.js', 'components/button.js');
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.existsOnDisk('components/btn.js'), false);
+        assert.equal(mock.readDiskText('components/button.js'), 'export const Btn = 1;\n');
+
+        // Rename folder
+        wb.renameFolder('utils', 'lib');
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.existsOnDisk('utils'), false);
+        assert.equal(mock.readDiskText('lib/math.js'), 'export const add = (a, b) => a + b;\n');
+
+        // Delete file & folder
+        wb.deleteFile('components/button.js');
+        wb.deleteFolder('components');
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.existsOnDisk('components/button.js'), false);
+        assert.equal(mock.existsOnDisk('components'), false);
+
+        // Refresh from disk picks up external additions
+        mock.externalModify('index.js', 'console.log("from-disk");\n');
+        await wb.refreshLocalFolder();
+        assert.equal(wb.files['index.js'], 'console.log("from-disk");\n');
+
+        // Close local folder
+        await wb.closeLocalFolder();
+        assert.equal(wb.getLocalFolderState().mounted, false);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L8] Workbench shows conflict prompt on external edit and supports Overwrite, Reload, and Cancel',
+    async () => {
+      const mock = createMockFs('conflict-wb', { 'note.txt': 'v1' });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-conflict-wb',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // External edit on disk
+        mock.externalModify('note.txt', 'external-v2');
+        wb.files['note.txt'] = 'editor-v2';
+
+        // Case 1: Cancel preserves in-memory edit and does NOT overwrite disk
+        const cancelSave = wb._syncFileToLocalDisk('note.txt', wb.files['note.txt']);
+        await new Promise((r) => setTimeout(r, 15));
+        const cancelBtn = host.querySelector('[data-cl-action="local-conflict-cancel"]');
+        assert.ok(cancelBtn, 'conflict modal must render Cancel button');
+        cancelBtn.click();
+        assert.equal(await cancelSave, false);
+        assert.equal(mock.readDiskText('note.txt'), 'external-v2');
+        assert.equal(wb.files['note.txt'], 'editor-v2');
+
+        // Case 2: Reload from Disk updates editor content
+        const reloadSave = wb._syncFileToLocalDisk('note.txt', wb.files['note.txt']);
+        await new Promise((r) => setTimeout(r, 15));
+        const reloadBtn = host.querySelector('[data-cl-action="local-conflict-reload"]');
+        assert.ok(reloadBtn, 'conflict modal must render Reload from Disk button');
+        reloadBtn.click();
+        assert.equal(await reloadSave, true);
+        assert.equal(wb.files['note.txt'], 'external-v2');
+
+        // Case 3: Overwrite Disk replaces disk version
+        mock.externalModify('note.txt', 'external-v3');
+        wb.files['note.txt'] = 'editor-v3';
+        const overwriteSave = wb._syncFileToLocalDisk('note.txt', wb.files['note.txt']);
+        await new Promise((r) => setTimeout(r, 15));
+        const overwriteBtn = host.querySelector('[data-cl-action="local-conflict-overwrite"]');
+        assert.ok(overwriteBtn, 'conflict modal must render Overwrite Disk button');
+        overwriteBtn.click();
+        assert.equal(await overwriteSave, true);
+        assert.equal(mock.readDiskText('note.txt'), 'editor-v3');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L9] Workbench restores persisted handle on reload with reconnect banner and one-click permission grant',
+    async () => {
+      const mock = createMockFs(
+        'reloaded-project',
+        { 'app.ts': 'export const ok = true;\n' },
+        { permission: 'prompt', requestResult: 'granted' }
+      );
+      const { host, wb, cleanup } = mountWorkbench({ labId: 'local-reload-lab' });
+
+      try {
+        const storage = wb._getOrCreateIdbStorage();
+        await storage.saveDirectoryHandle('local-reload-lab', mock.handle, 'reloaded-project');
+
+        const restored = await wb._restorePersistedLocalFolder();
+        assert.equal(restored, true);
+        assert.equal(wb.getLocalFolderState().pendingReconnect, true);
+        assert.equal(wb.getLocalFolderState().mounted, false);
+
+        const banner = host.querySelector('#cl-local-folder-banner');
+        assert.ok(banner);
+        assert.equal(banner.style.display, 'flex', 'reconnect banner must be visible');
+
+        // One-click reconnect
+        const reconnected = await wb.reconnectLocalFolder();
+        assert.equal(reconnected, true);
+        assert.equal(wb.getLocalFolderState().mounted, true);
+        assert.equal(wb.getLocalFolderState().pendingReconnect, false);
+        assert.equal(banner.style.display, 'none', 'reconnect banner must hide after reconnect');
+        assert.equal(wb.files['app.ts'], 'export const ok = true;\n');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L10] Disk write failure reports toast & error state without losing in-memory edits',
+    async () => {
+      const mock = createMockFs('error-project', { 'app.js': 'v1' });
+      const { wb, cleanup } = mountWorkbench({ labId: 'local-error-lab' });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        mock.failNextWriteWith(new Error('Disk full'));
+        wb.files['app.js'] = 'v2-in-memory';
+        const ok = await wb._syncFileToLocalDisk('app.js', wb.files['app.js']);
+        assert.equal(ok, false);
+        assert.equal(wb.files['app.js'], 'v2-in-memory', 'in-memory edits must be preserved');
+        assert.equal(wb.getLocalFolderState().syncState, 'error');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L11] Unsupported browser fallback shows modal and triggers promptImportFolder with no exceptions',
+    async () => {
+      const { host, wb, cleanup } = mountWorkbench({ labId: 'local-unsupported-lab' });
+      const origPicker = globalThis.showDirectoryPicker;
+      delete globalThis.showDirectoryPicker;
+      let fallbackTriggered = false;
+      wb.promptImportFolder = () => {
+        fallbackTriggered = true;
+        return true;
+      };
+
+      try {
+        assert.equal(wb.isLocalFolderSupported(), false);
+        const openPromise = wb.openLocalFolder();
+        await new Promise((r) => setTimeout(r, 10));
+        const importBtn = host.querySelector('[data-cl-action="use-import-folder-fallback"]');
+        assert.ok(importBtn, 'unsupported modal must offer Import Local Folder (One-Shot) button');
+        importBtn.click();
+        await openPromise;
+        assert.equal(
+          fallbackTriggered,
+          true,
+          'clicking fallback button must invoke promptImportFolder'
+        );
+      } finally {
+        if (origPicker !== undefined) globalThis.showDirectoryPicker = origPicker;
+        cleanup();
+      }
+    }
+  );
+
+  console.log(`\nLocal Folder FS API Suite: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
