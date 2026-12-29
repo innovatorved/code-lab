@@ -1225,6 +1225,57 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S13] Cloud IDE defers /dist/code-lab.js, omits duplicate /dist/code-lab-sql.css, and dist/code-lab-sql.css is minified',
+    () => {
+      const indexAstroPath = path.join(
+        loader.ROOT,
+        'examples',
+        'cloud-ide',
+        'src',
+        'pages',
+        'index.astro'
+      );
+      const indexAstro = fs.readFileSync(indexAstroPath, 'utf8');
+      assert.ok(
+        indexAstro.includes('<script is:inline defer src="/dist/code-lab.js"></script>'),
+        'examples/cloud-ide/src/pages/index.astro must defer /dist/code-lab.js'
+      );
+      assert.equal(
+        indexAstro.includes('/dist/code-lab-sql.css'),
+        false,
+        'examples/cloud-ide/src/pages/index.astro must not link duplicate /dist/code-lab-sql.css'
+      );
+
+      const cloudIdeSqlCss = path.join(
+        loader.ROOT,
+        'examples',
+        'cloud-ide',
+        'public',
+        'dist',
+        'code-lab-sql.css'
+      );
+      assert.equal(
+        fs.existsSync(cloudIdeSqlCss),
+        false,
+        'examples/cloud-ide/public/dist/code-lab-sql.css must not be copied'
+      );
+
+      const distSqlCssPath = path.join(loader.DIST, 'code-lab-sql.css');
+      const distSqlCss = fs.readFileSync(distSqlCssPath, 'utf8');
+      assert.ok(distSqlCss.length > 0, 'dist/code-lab-sql.css must remain populated');
+      assert.ok(
+        distSqlCss.length < 16000,
+        `Expected minified dist/code-lab-sql.css (< 16000 B), got ${distSqlCss.length} B`
+      );
+      assert.equal(
+        distSqlCss.includes('/*'),
+        false,
+        'dist/code-lab-sql.css should have comments stripped by esbuild minification'
+      );
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
