@@ -28,6 +28,9 @@ export interface IsoGitRuntime {
   add(
     args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>
   ): Promise<void>;
+  remove?(
+    args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>
+  ): Promise<void>;
   commit(
     args: {
       fs: unknown;
@@ -2705,42 +2708,238 @@ export function createIsoGitFsAdapter(vfs: GitVfsLike): {
   };
 }
 
-/**
- * Mirrors `gitState` branch & HEAD state into a real `isomorphic-git` `.git/`
- * directory inside `vfs` so real Git objects/refs/HEAD live on disk for IndexedDB persistence.
- */
-export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Promise<void> {
-  if (!vfs || !gitState.initialized || typeof vfs.writeFileSync !== 'function') return;
-  const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
+interface IsoGitMirrorSnapshot {
+  branch: string;
+  headCommit: string;
+  headFiles: Record<string, string>;
+  hasCommits: boolean;
+  latestCommitMessage: string;
+  latestCommitTimestamp: number;
+}
+
+interface IsoGitMirroredState {
+  initialized: boolean;
+  branch: string;
+  headCommit: string;
+  headFiles: Record<string, string>;
+}
+
+interface IsoGitSyncQueueEntry {
+  inFlight: boolean;
+  pending: IsoGitMirrorSnapshot | null;
+  pendingResolvers: Array<() => void>;
+  lastMirrored: IsoGitMirroredState | null;
+}
+
+const _isoGitSyncStateByVfs = new WeakMap<GitVfsLike, Map<string, IsoGitSyncQueueEntry>>();
+
+function getIsoGitSyncEntry(vfs: GitVfsLike, dir: string): IsoGitSyncQueueEntry {
+  let byDir = _isoGitSyncStateByVfs.get(vfs);
+  if (!byDir) {
+    byDir = new Map<string, IsoGitSyncQueueEntry>();
+    _isoGitSyncStateByVfs.set(vfs, byDir);
+  }
+  let entry = byDir.get(dir);
+  if (!entry) {
+    entry = {
+      inFlight: false,
+      pending: null,
+      pendingResolvers: [],
+      lastMirrored: null
+    };
+    byDir.set(dir, entry);
+  }
+  return entry;
+}
+
+function createIsoGitMirrorSnapshot(gitState: GitState): IsoGitMirrorSnapshot {
+  const rawHeadFiles = gitState.headFiles || gitState.headSnapshot || {};
+  const headFiles: Record<string, string> = {};
+  for (const key of Object.keys(rawHeadFiles)) {
+    headFiles[key] = rawHeadFiles[key];
+  }
+  const latest =
+    Array.isArray(gitState.commits) && gitState.commits.length > 0 ? gitState.commits[0] : null;
+  return {
+    branch: gitState.branch || 'main',
+    headCommit: gitState.headCommit || latest?.hash || '',
+    headFiles,
+    hasCommits: latest !== null,
+    latestCommitMessage: latest?.message || 'commit',
+    latestCommitTimestamp: latest?.timestamp || Date.now()
+  };
+}
+
+function areFileMapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isMirrorUpToDate(prev: IsoGitMirroredState, snapshot: IsoGitMirrorSnapshot): boolean {
+  return (
+    prev.initialized &&
+    prev.branch === snapshot.branch &&
+    prev.headCommit === snapshot.headCommit &&
+    areFileMapsEqual(prev.headFiles, snapshot.headFiles)
+  );
+}
+
+async function runSingleIsoGitSyncPass(
+  vfs: GitVfsLike,
+  dir: string,
+  entry: IsoGitSyncQueueEntry,
+  snapshot: IsoGitMirrorSnapshot
+): Promise<void> {
+  const headPath = `${dir}/.git/HEAD`;
+  const headExists = Boolean(vfs.existsSync?.(headPath));
+
+  if (!headExists) {
+    entry.lastMirrored = null;
+  }
+
+  const prev = entry.lastMirrored;
+  if (headExists && prev && isMirrorUpToDate(prev, snapshot)) {
+    return;
+  }
+
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
     const rt = await loadIsoGitRuntime();
     if (!rt) return;
-    await rt.init({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
-    if (gitState.commits.length > 0) {
-      const latest = gitState.commits[0];
-      const headFiles = gitState.headFiles || gitState.headSnapshot || {};
-      for (const rel of Object.keys(headFiles)) {
+
+    const alreadyInitialized = headExists && Boolean(prev && prev.initialized);
+    if (!alreadyInitialized) {
+      await rt.init({ fs: fsAdapter, dir, defaultBranch: snapshot.branch || 'main' });
+    }
+
+    const prevFiles = alreadyInitialized && prev ? prev.headFiles : null;
+    const nextFiles = snapshot.headFiles;
+
+    if (snapshot.hasCommits) {
+      const pathsToAdd: string[] = [];
+      const pathsToRemove: string[] = [];
+
+      if (prevFiles === null) {
+        for (const rel of Object.keys(nextFiles)) {
+          pathsToAdd.push(rel);
+        }
+      } else {
+        for (const rel of Object.keys(nextFiles)) {
+          if (
+            !Object.prototype.hasOwnProperty.call(prevFiles, rel) ||
+            prevFiles[rel] !== nextFiles[rel]
+          ) {
+            pathsToAdd.push(rel);
+          }
+        }
+        for (const rel of Object.keys(prevFiles)) {
+          if (!Object.prototype.hasOwnProperty.call(nextFiles, rel)) {
+            pathsToRemove.push(rel);
+          }
+        }
+      }
+
+      for (const rel of pathsToAdd) {
         const abs = `${dir}/${rel}`;
         if (vfs.existsSync?.(abs)) {
           await rt.add({ fs: fsAdapter, dir, filepath: rel });
         }
       }
+
+      if (pathsToRemove.length > 0 && typeof rt.remove === 'function') {
+        for (const rel of pathsToRemove) {
+          await rt.remove({ fs: fsAdapter, dir, filepath: rel });
+        }
+      }
+
       await rt.commit({
         fs: fsAdapter,
         dir,
-        message: latest.message || 'commit',
+        message: snapshot.latestCommitMessage || 'commit',
         author: {
           name: 'CodeLab Developer',
           email: 'dev@codelab.internal',
-          timestamp: Math.floor((latest.timestamp || Date.now()) / 1000)
+          timestamp: Math.floor((snapshot.latestCommitTimestamp || Date.now()) / 1000)
         }
       });
     }
+
+    entry.lastMirrored = {
+      initialized: true,
+      branch: snapshot.branch,
+      headCommit: snapshot.headCommit,
+      headFiles: snapshot.headFiles
+    };
   } catch (err) {
     // Non-fatal mirror sync if working tree has transient mock VFS constraints
     const _ignored = err;
     void _ignored;
+  }
+}
+
+/**
+ * Mirrors `gitState` branch & HEAD state into a real `isomorphic-git` `.git/`
+ * directory inside `vfs` so real Git objects/refs/HEAD live on disk for IndexedDB persistence.
+ */
+export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Promise<void> {
+  if (!vfs || !gitState || !gitState.initialized || typeof vfs.writeFileSync !== 'function') return;
+  const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
+  const snapshot = createIsoGitMirrorSnapshot(gitState);
+  const entry = getIsoGitSyncEntry(vfs, dir);
+
+  if (entry.inFlight) {
+    entry.pending = snapshot;
+    return new Promise<void>((resolve) => {
+      entry.pendingResolvers.push(resolve);
+    });
+  }
+
+  const headPath = `${dir}/.git/HEAD`;
+  const headExists = Boolean(vfs.existsSync?.(headPath));
+  if (headExists && entry.lastMirrored && isMirrorUpToDate(entry.lastMirrored, snapshot)) {
+    return;
+  }
+
+  entry.inFlight = true;
+  let current: IsoGitMirrorSnapshot | null = snapshot;
+  let currentResolvers: Array<() => void> = [];
+
+  try {
+    while (current) {
+      await runSingleIsoGitSyncPass(vfs, dir, entry, current);
+      for (const resolve of currentResolvers) {
+        resolve();
+      }
+      if (entry.pending) {
+        current = entry.pending;
+        entry.pending = null;
+        currentResolvers = entry.pendingResolvers;
+        entry.pendingResolvers = [];
+      } else {
+        current = null;
+        currentResolvers = [];
+      }
+    }
+  } finally {
+    entry.inFlight = false;
+    for (const resolve of currentResolvers) {
+      resolve();
+    }
+    if (entry.pendingResolvers.length > 0) {
+      const leftover = entry.pendingResolvers;
+      entry.pendingResolvers = [];
+      entry.pending = null;
+      for (const resolve of leftover) {
+        resolve();
+      }
+    }
   }
 }
 
@@ -2814,6 +3013,12 @@ const isoGit: IsoGitRuntime = {
   async add(args) {
     const rt = await requireIsoGitRuntime();
     return rt.add(args);
+  },
+  async remove(args) {
+    const rt = await requireIsoGitRuntime();
+    if (typeof rt.remove === 'function') {
+      return rt.remove(args);
+    }
   },
   async commit(args) {
     const rt = await requireIsoGitRuntime();

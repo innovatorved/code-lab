@@ -168,6 +168,429 @@ async function test(name, fn) {
     assert.equal(hydrated.commits[0].message, 'initial lazy commit');
   });
 
+  await test('syncToIsoGitRepo skips init, add, and commit on unchanged state', async () => {
+    loadCodeLab();
+    const scm = globalThis.CodeLabScm;
+    const calls = { init: 0, add: [], remove: [], commit: [] };
+    const mockRt = {
+      async init(args) {
+        calls.init++;
+        await args.fs.promises.mkdir(`${args.dir}/.git`, { recursive: true });
+        await args.fs.promises.writeFile(
+          `${args.dir}/.git/HEAD`,
+          `ref: refs/heads/${args.defaultBranch || 'main'}\n`
+        );
+      },
+      async add(args) {
+        calls.add.push(args.filepath);
+      },
+      async remove(args) {
+        calls.remove.push(args.filepath);
+      },
+      async commit(args) {
+        calls.commit.push(args.message);
+        return 'deadbeef';
+      },
+      async currentBranch() {
+        return 'main';
+      },
+      async listBranches() {
+        return ['main'];
+      },
+      async log() {
+        return [];
+      }
+    };
+
+    scm.registerIsoGitRuntime(mockRt);
+    try {
+      const vfs = runtime.createVirtualFs({ 'a.txt': 'alpha\n' });
+      const gs = scm.createGitState({ 'a.txt': 'alpha\n' }, 'main', {
+        initialized: true,
+        repoRoot: '/workspace'
+      });
+      gs.commits = [
+        {
+          hash: '1111111',
+          message: 'c1',
+          timestamp: Date.now(),
+          files: { 'a.txt': 'alpha\n' }
+        }
+      ];
+      gs.headCommit = '1111111';
+
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 1);
+      assert.deepEqual(calls.add, ['a.txt']);
+      assert.deepEqual(calls.commit, ['c1']);
+
+      // Second sync with unchanged state must be a complete no-op
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 1, 'second unchanged sync must not re-run init');
+      assert.deepEqual(calls.add, ['a.txt'], 'second unchanged sync must trigger zero add calls');
+      assert.deepEqual(
+        calls.commit,
+        ['c1'],
+        'second unchanged sync must trigger zero commit calls'
+      );
+    } finally {
+      scm.registerIsoGitRuntime(null);
+    }
+  });
+
+  await test('syncToIsoGitRepo stages only delta adds/deletes and falls back to full sync if .git/HEAD disappears', async () => {
+    loadCodeLab();
+    const scm = globalThis.CodeLabScm;
+    const calls = { init: 0, add: [], remove: [], commit: [] };
+    const mockRt = {
+      async init(args) {
+        calls.init++;
+        await args.fs.promises.mkdir(`${args.dir}/.git`, { recursive: true });
+        await args.fs.promises.writeFile(
+          `${args.dir}/.git/HEAD`,
+          `ref: refs/heads/${args.defaultBranch || 'main'}\n`
+        );
+      },
+      async add(args) {
+        calls.add.push(args.filepath);
+      },
+      async remove(args) {
+        calls.remove.push(args.filepath);
+      },
+      async commit(args) {
+        calls.commit.push(args.message);
+        return 'deadbeef';
+      },
+      async currentBranch() {
+        return 'main';
+      },
+      async listBranches() {
+        return ['main'];
+      },
+      async log() {
+        return [];
+      }
+    };
+
+    scm.registerIsoGitRuntime(mockRt);
+    try {
+      const vfs = runtime.createVirtualFs({ 'a.txt': 'alpha\n', 'b.txt': 'beta\n' });
+      const gs = scm.createGitState({ 'a.txt': 'alpha\n', 'b.txt': 'beta\n' }, 'main', {
+        initialized: true,
+        repoRoot: '/workspace'
+      });
+      gs.commits = [{ hash: 'c1', message: 'initial', timestamp: Date.now() }];
+      gs.headCommit = 'c1';
+
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 1);
+      assert.deepEqual(calls.add.sort(), ['a.txt', 'b.txt']);
+      assert.deepEqual(calls.remove, []);
+
+      // Modify b.txt and add c.txt (a.txt unchanged)
+      calls.add.length = 0;
+      calls.remove.length = 0;
+      vfs.writeFileSync('/workspace/b.txt', 'beta-v2\n');
+      vfs.writeFileSync('/workspace/c.txt', 'gamma\n');
+      scm.syncGitHead(gs, { 'a.txt': 'alpha\n', 'b.txt': 'beta-v2\n', 'c.txt': 'gamma\n' });
+      gs.commits.unshift({ hash: 'c2', message: 'edit b and add c', timestamp: Date.now() });
+      gs.headCommit = 'c2';
+
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 1, 'should skip init when .git/HEAD exists and already initialized');
+      assert.deepEqual(calls.add.sort(), ['b.txt', 'c.txt']);
+      assert.deepEqual(calls.remove, []);
+
+      // Delete a.txt
+      calls.add.length = 0;
+      calls.remove.length = 0;
+      vfs.unlinkSync('/workspace/a.txt');
+      scm.syncGitHead(gs, { 'b.txt': 'beta-v2\n', 'c.txt': 'gamma\n' });
+      gs.commits.unshift({ hash: 'c3', message: 'delete a', timestamp: Date.now() });
+      gs.headCommit = 'c3';
+
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 1);
+      assert.deepEqual(calls.add, []);
+      assert.deepEqual(calls.remove, ['a.txt']);
+
+      // Remove .git/HEAD -> must fall back to rt.init + full headFiles sync
+      calls.add.length = 0;
+      calls.remove.length = 0;
+      vfs.unlinkSync('/workspace/.git/HEAD');
+      await scm.syncToIsoGitRepo(vfs, gs);
+      assert.equal(calls.init, 2, 'missing .git/HEAD must re-run init');
+      assert.deepEqual(
+        calls.add.sort(),
+        ['b.txt', 'c.txt'],
+        'missing .git/HEAD must re-add all headFiles'
+      );
+    } finally {
+      scm.registerIsoGitRuntime(null);
+    }
+  });
+
+  await test('syncToIsoGitRepo serializes concurrent calls and coalesces into at most two passes', async () => {
+    loadCodeLab();
+    const scm = globalThis.CodeLabScm;
+    let activeOps = 0;
+    let maxConcurrentOps = 0;
+    const commits = [];
+
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+    const trackOp = async (fn) => {
+      activeOps++;
+      if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+      try {
+        await delay(10);
+        return await fn();
+      } finally {
+        activeOps--;
+      }
+    };
+
+    const mockRt = {
+      async init(args) {
+        return trackOp(async () => {
+          await args.fs.promises.mkdir(`${args.dir}/.git`, { recursive: true });
+          await args.fs.promises.writeFile(
+            `${args.dir}/.git/HEAD`,
+            `ref: refs/heads/${args.defaultBranch || 'main'}\n`
+          );
+        });
+      },
+      async add() {
+        return trackOp(async () => {});
+      },
+      async remove() {
+        return trackOp(async () => {});
+      },
+      async commit(args) {
+        return trackOp(async () => {
+          commits.push(args.message);
+          return `oid-${commits.length}`;
+        });
+      },
+      async currentBranch() {
+        return 'main';
+      },
+      async listBranches() {
+        return ['main'];
+      },
+      async log() {
+        return [];
+      }
+    };
+
+    scm.registerIsoGitRuntime(mockRt);
+    try {
+      const vfs = runtime.createVirtualFs({
+        'f1.txt': 'v1\n',
+        'f2.txt': 'v2\n',
+        'f3.txt': 'v3\n'
+      });
+
+      const makeState = (hash, msg, files) => {
+        const gs = scm.createGitState(files, 'main', {
+          initialized: true,
+          repoRoot: '/workspace'
+        });
+        gs.commits = [{ hash, message: msg, timestamp: Date.now() }];
+        gs.headCommit = hash;
+        return gs;
+      };
+
+      const p1 = scm.syncToIsoGitRepo(vfs, makeState('h1', 'commit-1', { 'f1.txt': 'v1\n' }));
+      const p2 = scm.syncToIsoGitRepo(
+        vfs,
+        makeState('h2', 'commit-2', { 'f1.txt': 'v1\n', 'f2.txt': 'v2\n' })
+      );
+      const p3 = scm.syncToIsoGitRepo(
+        vfs,
+        makeState('h3', 'commit-3', { 'f1.txt': 'v1\n', 'f2.txt': 'v2\n', 'f3.txt': 'v3\n' })
+      );
+
+      await Promise.all([p1, p2, p3]);
+      assert.equal(maxConcurrentOps, 1, 'add/commit operations must never overlap');
+      assert.ok(
+        commits.length <= 2,
+        `expected at most 2 coalesced passes, got ${commits.length}: ${commits.join(', ')}`
+      );
+      assert.equal(commits[commits.length - 1], 'commit-3', 'final pass must mirror latest state');
+    } finally {
+      scm.registerIsoGitRuntime(null);
+    }
+  });
+
+  await test('250-file 1-file edit commit performs 1 .git/index write under 70ms and deletes round-trip', async () => {
+    loadCodeLab();
+    const scm = globalThis.CodeLabScm;
+    scm.registerIsoGitRuntime(null);
+
+    const files = {};
+    for (let i = 0; i < 250; i++) {
+      files[`file-${String(i).padStart(3, '0')}.txt`] = `content for file ${i}\n`;
+    }
+    const vfs = runtime.createVirtualFs(files);
+    const gs = scm.createGitState({ ...files }, 'main', {
+      initialized: true,
+      repoRoot: '/workspace'
+    });
+    gs.commits = [{ hash: 'init250', message: 'initial 250 files', timestamp: Date.now() }];
+    gs.headCommit = 'init250';
+
+    // Initial full mirror sync
+    await scm.syncToIsoGitRepo(vfs, gs);
+
+    // Instrument .git/index writes for the 1-file delta commit
+    let indexWrites = 0;
+    const origWriteFileSync = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (p, data) => {
+      if (p === '/workspace/.git/index') {
+        indexWrites++;
+      }
+      return origWriteFileSync(p, data);
+    };
+
+    const nextFiles = { ...files, 'file-000.txt': 'modified content for file 0\n' };
+    vfs.writeFileSync('/workspace/file-000.txt', nextFiles['file-000.txt']);
+    scm.syncGitHead(gs, nextFiles);
+    gs.commits.unshift({ hash: 'edit001', message: 'edit 1 file', timestamp: Date.now() });
+    gs.headCommit = 'edit001';
+
+    const t0 = performance.now();
+    await scm.syncToIsoGitRepo(vfs, gs);
+    const elapsedMs = performance.now() - t0;
+
+    assert.equal(indexWrites, 1, `expected 1 .git/index write, got ${indexWrites}`);
+    assert.ok(
+      elapsedMs < 70,
+      `1-file commit mirror sync at 250 files took ${elapsedMs.toFixed(2)}ms (expected < 70ms)`
+    );
+
+    // Delete 1 file via real isogit-runtime remove and verify hydration
+    delete nextFiles['file-001.txt'];
+    vfs.unlinkSync('/workspace/file-001.txt');
+    scm.syncGitHead(gs, nextFiles);
+    gs.commits.unshift({ hash: 'del001', message: 'delete 1 file', timestamp: Date.now() });
+    gs.headCommit = 'del001';
+    await scm.syncToIsoGitRepo(vfs, gs);
+
+    const hydrated = await scm.hydrateFromIsoGitRepo(vfs, '/workspace');
+    assert.ok(hydrated, 'hydrateFromIsoGitRepo should succeed after delta edit & delete');
+    assert.equal(hydrated.branch, 'main');
+    assert.equal(hydrated.commits[0].message, 'delete 1 file');
+    assert.equal(Object.keys(hydrated.headFiles).length, 249);
+    assert.equal(hydrated.headFiles['file-001.txt'], undefined);
+  });
+
+  await test('createGitBranch with checkout triggers at most 1 mirror sync pass', async () => {
+    const CodeLab = loadCodeLab();
+    const scm = globalThis.CodeLabScm;
+    let directWorkbenchSyncCalls = 0;
+    let runtimeCommitCalls = 0;
+    let runtimeInitCalls = 0;
+    const mockRt = {
+      async init(args) {
+        runtimeInitCalls++;
+        await args.fs.promises.mkdir(`${args.dir}/.git`, { recursive: true });
+        await args.fs.promises.writeFile(
+          `${args.dir}/.git/HEAD`,
+          `ref: refs/heads/${args.defaultBranch || 'main'}\n`
+        );
+      },
+      async add() {},
+      async remove() {},
+      async commit() {
+        runtimeCommitCalls++;
+        return 'cafebabe';
+      },
+      async currentBranch() {
+        return 'main';
+      },
+      async listBranches() {
+        return ['main'];
+      },
+      async log() {
+        return [];
+      }
+    };
+
+    const origScm = globalThis.CodeLabScm;
+    scm.registerIsoGitRuntime(mockRt);
+    globalThis.CodeLabScm = Object.assign(Object.create(null), scm, {
+      syncToIsoGitRepo: (...args) => {
+        directWorkbenchSyncCalls++;
+        return scm.syncToIsoGitRepo(...args);
+      }
+    });
+
+    try {
+      const vfs = runtime.createVirtualFs({ 'main.js': 'console.log(1);\n' });
+      const gs = scm.createGitState({ 'main.js': 'console.log(1);\n' }, 'main', {
+        initialized: true,
+        repoRoot: '/workspace'
+      });
+      gs.commits = [{ hash: 'aaa1111', message: 'init', timestamp: Date.now() }];
+      gs.headCommit = 'aaa1111';
+
+      const fakeWb = {
+        files: { 'main.js': 'console.log(1);\n' },
+        openTabs: ['main.js'],
+        activeFile: 'main.js',
+        activeTab: 'main.js',
+        activeSidebarView: 'explorer',
+        shell: { vfs, gitState: gs, cwd: '/workspace' },
+        _getGitState() {
+          return gs;
+        },
+        _syncGitHeadState(state, map) {
+          scm.syncGitHead(state, map);
+        },
+        _syncFilesToShellVfs() {},
+        _syncAllModels() {},
+        _renderFileLists() {},
+        _saveState() {},
+        _renderScmSidebar() {},
+        _syncActiveFileToView() {},
+        _updateEditorGitGutter() {},
+        _updateStatusBar() {},
+        _showToast() {},
+        _pickDefaultFile() {
+          return 'main.js';
+        },
+        createGitBranch: CodeLab.CodeLabWorkbench.prototype.createGitBranch,
+        checkoutGitBranch: CodeLab.CodeLabWorkbench.prototype.checkoutGitBranch
+      };
+
+      const ok = fakeWb.createGitBranch('feature/coalesce', true);
+      assert.equal(ok, true, 'createGitBranch should succeed');
+      assert.equal(gs.branch, 'feature/coalesce');
+
+      // Allow the single background sync triggered by checkoutBranch to settle
+      await new Promise((r) => setTimeout(r, 20));
+
+      assert.equal(
+        directWorkbenchSyncCalls,
+        0,
+        `createGitBranch(name, true) + checkoutGitBranch should not fire redundant syncToIsoGitRepo calls, got ${directWorkbenchSyncCalls}`
+      );
+      assert.equal(
+        runtimeInitCalls,
+        1,
+        `expected 1 mirror init pass from checkoutBranch, got ${runtimeInitCalls}`
+      );
+      assert.equal(
+        runtimeCommitCalls,
+        1,
+        `expected 1 mirror commit pass from checkoutBranch, got ${runtimeCommitCalls}`
+      );
+    } finally {
+      globalThis.CodeLabScm = origScm;
+      scm.registerIsoGitRuntime(null);
+    }
+  });
+
   await test('CodeLabWorkbenchComponents keeps xterm exports and degrades cleanly in headless Node', async () => {
     loadCodeLab();
     const wbComp = globalThis.CodeLabWorkbenchComponents;
