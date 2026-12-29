@@ -1225,6 +1225,88 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S9] SQL results table renders data-col-label without inline style attribute for multiline and special-character column labels',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const inertSql = "SELECT 'a\n; outline: 2px solid magenta;'";
+      const wbSqlite = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        entry: 'query.sql',
+        files: { 'query.sql': inertSql }
+      });
+      try {
+        await wbSqlite.runSql('run');
+        const html = mountEl.innerHTML;
+        assert.ok(html.includes('cl-sql-results-table'), 'renders SQL results table');
+        assert.ok(
+          !html.includes('--col-label'),
+          'does not emit inline --col-label CSS custom property'
+        );
+        assert.ok(
+          !/<td\b[^>]*\bstyle=/.test(html),
+          'SQL data cells must not have an inline style attribute'
+        );
+        const match = html.match(/<td\s+data-col-label="([^"]*)">/);
+        assert.ok(match, 'renders data-col-label attribute on <td>');
+        assert.ok(
+          !/[\r\n\f\u0000-\u001f]/.test(match[1]),
+          'normalizes newline and control characters in data-col-label'
+        );
+      } finally {
+        wbSqlite.destroy();
+      }
+
+      const edgeEl = doc.createElement('div');
+      doc.body.appendChild(edgeEl);
+      const wbEdges = new CodeLabWorkbench(edgeEl, {
+        lang: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT 1;',
+        sqlRunner: async () => ({
+          columns: ['email', '', undefined, 'a"b\'c\\d<e>\r\n\t;color:red'],
+          rows: [['ada@example.org', 'empty', 'missing', 'special']],
+          rowCount: 1,
+          durationMs: 0.4
+        })
+      });
+      try {
+        await wbEdges.runSql('run');
+        const edgeHtml = edgeEl.innerHTML;
+        assert.ok(
+          !/<td\b[^>]*\bstyle=/.test(edgeHtml),
+          'edge-case SQL data cells must not have an inline style attribute'
+        );
+        assert.ok(
+          edgeHtml.includes('<td data-col-label="email">ada@example.org</td>'),
+          'preserves normal column label'
+        );
+        assert.ok(
+          edgeHtml.includes('<td data-col-label="">empty</td>'),
+          'renders empty string for empty column label'
+        );
+        assert.ok(
+          edgeHtml.includes('<td data-col-label="">missing</td>'),
+          'renders empty string for missing column label without null/undefined'
+        );
+        assert.ok(
+          edgeHtml.includes(
+            '<td data-col-label="a&quot;b&#39;c\\d&lt;e&gt; ;color:red">special</td>'
+          ),
+          'HTML-escapes quotes and metacharacters while preserving backslashes and normalizing control chars'
+        );
+      } finally {
+        wbEdges.destroy();
+      }
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);

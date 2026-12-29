@@ -6617,7 +6617,7 @@ dialog.cl-settings-dialog {
   }
 
   .cl-sql-results-table tbody td::before {
-    content: var(--col-label, '') ': ';
+    content: attr(data-col-label) ': ';
     font-weight: 600;
     color: var(--cl-fg-muted, #8e8e93);
   }
