@@ -520,6 +520,300 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[8] same-group tab reordering updates openTabs, toggles drop indicators, and persists order',
+    () => {
+      const labId = `reorder-persist-${Date.now()}`;
+      let storageKey = '';
+      const m1 = mountWorkbench({ labId, persistState: true });
+      try {
+        storageKey = m1.wb._storageKey();
+        localStorageMock.removeItem(storageKey);
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'utils.js', 'styles.css']);
+
+        // Direct helper reorder: move styles.css before main.js
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'styles.css', 'main.js', 'before'), true);
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'main.js', 'utils.js']);
+
+        // Move styles.css after utils.js
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'styles.css', 'utils.js', 'after'), true);
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'utils.js', 'styles.css']);
+
+        // Verify DOM dragover/drop indicators and same-group drop reordering
+        const tabs = m1.host.querySelectorAll('.codelab-tab[data-cl-file]');
+        assert.equal(tabs.length, 3);
+        const mainTab = tabs[0];
+        const stylesTab = tabs[2];
+        mainTab.getBoundingClientRect = () => ({
+          left: 0,
+          width: 100,
+          right: 100,
+          top: 0,
+          height: 35
+        });
+
+        m1.wb._draggedTab = { file: 'styles.css', fromGroupId: 'primary' };
+        let prevented = false;
+        const dragOverEvt = {
+          target: mainTab,
+          clientX: 20, // left half -> before
+          dataTransfer: { types: ['text/x-codelab-tab'], dropEffect: '' },
+          preventDefault() {
+            prevented = true;
+          }
+        };
+        m1.host.dispatchEvent({ ...dragOverEvt, type: 'dragover' });
+        assert.equal(prevented, true);
+        assert.equal(mainTab.classList.contains('is-drop-before'), true);
+        assert.equal(mainTab.classList.contains('is-drop-after'), false);
+
+        // Hover right half -> after
+        m1.host.dispatchEvent({
+          type: 'dragover',
+          target: mainTab,
+          clientX: 80,
+          dataTransfer: { types: ['text/x-codelab-tab'], dropEffect: '' },
+          preventDefault() {}
+        });
+        assert.equal(mainTab.classList.contains('is-drop-after'), true);
+        assert.equal(mainTab.classList.contains('is-drop-before'), false);
+
+        // Drop styles.css after main.js
+        m1.host.dispatchEvent({
+          type: 'drop',
+          target: mainTab,
+          clientX: 80,
+          dataTransfer: {
+            getData: () => JSON.stringify({ file: 'styles.css', fromGroupId: 'primary' })
+          },
+          preventDefault() {}
+        });
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'styles.css', 'utils.js']);
+        assert.equal(stylesTab.classList.contains('is-drop-after'), false);
+
+        // Persist and remount
+        const { state: snap } = m1.wb._buildSavedStateSnapshot();
+        localStorageMock.setItem(storageKey, JSON.stringify(snap));
+      } finally {
+        m1.cleanup();
+      }
+
+      const m2 = mountWorkbench({ labId, persistState: true });
+      try {
+        assert.deepEqual(m2.wb.openTabs, ['main.js', 'styles.css', 'utils.js']);
+      } finally {
+        m2.cleanup();
+        localStorageMock.removeItem(storageKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[9] tab pinning keeps pinned tabs at left, blocks unpinned drag before pinned, preserves pinned on bulk close, and cleans up on rename/delete/close',
+    () => {
+      const labId = `pin-persist-${Date.now()}`;
+      let storageKey = '';
+      const m1 = mountWorkbench({
+        labId,
+        persistState: true,
+        files: {
+          'main.js': 'console.log(1);\n',
+          'utils.js': 'export const a = 1;\n',
+          'styles.css': 'body {}\n',
+          'extra.js': 'export const b = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        storageKey = m1.wb._storageKey();
+        localStorageMock.removeItem(storageKey);
+
+        // Pin styles.css -> moves to left end of openTabs and renders data-pinned + pin badge
+        assert.equal(m1.wb.togglePinTab('styles.css', 'primary'), true);
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['styles.css']);
+        assert.equal(m1.wb.openTabs[0], 'styles.css');
+        const pinnedTabEl = m1.host.querySelector('.codelab-tab[data-cl-file="styles.css"]');
+        assert.ok(pinnedTabEl);
+        assert.equal(pinnedTabEl.getAttribute('data-pinned'), 'true');
+        assert.ok(pinnedTabEl.querySelector('.codelab-tab__pin'));
+
+        // Prevent dragging an unpinned tab before a pinned tab
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'utils.js', 'styles.css', 'before'), false);
+        assert.equal(m1.wb.openTabs[0], 'styles.css');
+
+        // Close to the Right of main.js closes utils.js and extra.js, keeps styles.css & main.js
+        m1.wb.closeTabsToRight('main.js', 'primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'main.js']);
+
+        // Re-open utils.js and extra.js; mark utils.js dirty; Close Saved keeps pinned + dirty
+        m1.wb.openFile('utils.js');
+        m1.wb.openFile('extra.js');
+        m1.wb._dirtyFiles.add('utils.js');
+        m1.wb.closeSavedTabs('primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'utils.js']);
+
+        // Re-open main.js and extra.js; Close Others on extra.js keeps pinned styles.css + extra.js
+        m1.wb.openFile('main.js');
+        m1.wb.openFile('extra.js');
+        m1.wb.closeOtherTabs('extra.js', 'primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'extra.js']);
+
+        // Close All keeps pinned styles.css open
+        m1.wb.closeAllTabs('primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css']);
+
+        // Persist pinnedTabs snapshot before mutating via rename/close/delete
+        const { state: snap } = m1.wb._buildSavedStateSnapshot();
+        assert.deepEqual(snap.pinnedTabs, ['styles.css']);
+
+        // Rename pinned file updates pinnedTabs
+        m1.wb.moveFile('styles.css', 'theme.css');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['theme.css']);
+
+        // Closing pinned file cleans up pinnedTabs
+        m1.wb.closeTab('theme.css', 'primary');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, []);
+
+        // Pinning then deleting cleans up pinnedTabs
+        m1.wb.openFile('theme.css');
+        m1.wb.togglePinTab('theme.css', 'primary');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['theme.css']);
+        m1.wb.deleteFile('theme.css');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, []);
+
+        // Write earlier snapshot for remount restoration test
+        localStorageMock.setItem(storageKey, JSON.stringify(snap));
+      } finally {
+        m1.cleanup();
+      }
+
+      const m2 = mountWorkbench({
+        labId,
+        persistState: true,
+        files: {
+          'main.js': 'console.log(1);\n',
+          'utils.js': 'export const a = 1;\n',
+          'styles.css': 'body {}\n',
+          'extra.js': 'export const b = 2;\n'
+        }
+      });
+      try {
+        assert.deepEqual(m2.wb._getPrimaryGroup().pinnedTabs, ['styles.css']);
+        assert.equal(m2.wb.openTabs[0], 'styles.css');
+      } finally {
+        m2.cleanup();
+        localStorageMock.removeItem(storageKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[10] tab and explorer context menus wire Copy Path, Copy Relative Path, Reveal in Explorer, and Find in Folder',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'src/nested/app.js': 'export const greeting = "hi";\n',
+          'main.js': 'console.log("root");\n'
+        },
+        activeFile: 'src/nested/app.js'
+      });
+      const prevNavigator = global.navigator;
+      try {
+        const copied = [];
+        Object.defineProperty(global, 'navigator', {
+          configurable: true,
+          value: {
+            clipboard: {
+              writeText(text) {
+                copied.push(text);
+                return Promise.resolve();
+              }
+            }
+          }
+        });
+
+        // 1. Tab context menu actions
+        const tabEl = host.querySelector('.codelab-tab[data-cl-file="src/nested/app.js"]');
+        assert.ok(tabEl);
+        wb._openContextMenuForTarget(tabEl);
+        const tabMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        for (const expected of [
+          'toggle-pin-tab',
+          'close-tabs-to-right',
+          'close-saved-tabs',
+          'copy-path',
+          'copy-relative-path',
+          'reveal-in-explorer'
+        ]) {
+          assert.ok(tabMenuActions.includes(expected), `tab menu must include ${expected}`);
+        }
+
+        // Click Copy Path & Copy Relative Path from menu
+        const copyPathBtn = host.querySelector('[data-ctx-action="copy-path"]');
+        copyPathBtn.click();
+        assert.equal(copied[copied.length - 1], '/workspace/src/nested/app.js');
+
+        wb._openContextMenuForTarget(tabEl);
+        const copyRelBtn = host.querySelector('[data-ctx-action="copy-relative-path"]');
+        copyRelBtn.click();
+        assert.equal(copied[copied.length - 1], 'src/nested/app.js');
+
+        // 2. Reveal in Explorer expands collapsed parent folders and activates Explorer view
+        wb.collapsedFolders.add('src');
+        wb.collapsedFolders.add('src/nested');
+        wb.setSidebarView('search', { ensureOpen: true });
+        assert.equal(wb.activeSidebarView, 'search');
+
+        wb._openContextMenuForTarget(tabEl);
+        const revealBtn = host.querySelector('[data-ctx-action="reveal-in-explorer"]');
+        revealBtn.click();
+        assert.equal(wb.activeSidebarView, 'explorer');
+        assert.equal(wb.collapsedFolders.has('src'), false);
+        assert.equal(wb.collapsedFolders.has('src/nested'), false);
+
+        // 3. Explorer file menu includes Copy Path and Copy Relative Path
+        const fileEl = host.querySelector('.codelab-file-item[data-cl-file="src/nested/app.js"]');
+        assert.ok(fileEl);
+        wb._openContextMenuForTarget(fileEl);
+        const fileMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        assert.ok(fileMenuActions.includes('copy-path'));
+        assert.ok(fileMenuActions.includes('copy-relative-path'));
+        wb.closeContextMenu();
+
+        // 4. Explorer folder menu includes Find in Folder, Copy Path, Copy Relative Path
+        const folderEl = host.querySelector('.codelab-folder-item[data-cl-folder="src/nested"]');
+        assert.ok(folderEl);
+        wb._openContextMenuForTarget(folderEl);
+        const folderMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        assert.ok(folderMenuActions.includes('find-in-folder'));
+        assert.ok(folderMenuActions.includes('copy-path'));
+        assert.ok(folderMenuActions.includes('copy-relative-path'));
+
+        // Click Find in Folder -> calls openSearchView with include: 'src/nested/**'
+        const findInFolderBtn = host.querySelector('[data-ctx-action="find-in-folder"]');
+        findInFolderBtn.click();
+        assert.equal(wb.activeSidebarView, 'search');
+        assert.equal(wb._searchState.include, 'src/nested/**');
+        const incInput = host.querySelector('#cl-search-include');
+        if (incInput) {
+          assert.equal(incInput.value, 'src/nested/**');
+        }
+      } finally {
+        Object.defineProperty(global, 'navigator', {
+          configurable: true,
+          value: prevNavigator
+        });
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`  Results: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
