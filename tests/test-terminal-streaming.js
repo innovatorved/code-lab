@@ -1535,6 +1535,304 @@ async function runTestSuite() {
         'Trailing pasted text should not be inserted after Ctrl+C abort'
       );
     });
+
+    await test('[T7.5] Batched mirror DOM flushes coalesce 500 progress chunks and 500 partial chunks to 1 resolve/innerHTML per frame', () => {
+      const { DOMDocument } = require('./helpers/mock-dom');
+      const mockDoc = new DOMDocument();
+      const prevDoc = globalThis.document;
+      const prevRaf = globalThis.requestAnimationFrame;
+      const prevCancelRaf = globalThis.cancelAnimationFrame;
+      const prevHelpers = globalThis.CodeLabTerminal;
+
+      let resolveCalls = 0;
+      let ansiCalls = 0;
+      let rafSeq = 0;
+      const rafQueue = new Map();
+      const flushRaf = () => {
+        const pending = [...rafQueue.entries()];
+        rafQueue.clear();
+        for (const [, cb] of pending) cb(0);
+      };
+
+      globalThis.document = mockDoc;
+      globalThis.requestAnimationFrame = (cb) => {
+        const id = ++rafSeq;
+        rafQueue.set(id, cb);
+        return id;
+      };
+      globalThis.cancelAnimationFrame = (id) => {
+        rafQueue.delete(id);
+      };
+      globalThis.CodeLabTerminal = {
+        resolveAnsiControlCodes(raw) {
+          resolveCalls++;
+          return terminal.resolveAnsiControlCodes(raw);
+        },
+        ansiToHtml(raw) {
+          ansiCalls++;
+          return terminal.ansiToHtml(raw);
+        }
+      };
+
+      try {
+        const host = mockDoc.createElement('div');
+        mockDoc.body.appendChild(host);
+        const eng = new XtermTerminalEngine(host, { maxScrollback: 500 });
+        eng.isBusy = true;
+
+        // 500 carriage-return progress chunks in one frame
+        resolveCalls = 0;
+        ansiCalls = 0;
+        for (let i = 1; i <= 500; i++) {
+          eng.writeStreamChunk(`\rProgress ${i}%`, 'stdout');
+        }
+        assert.equal(resolveCalls, 0, 'Progress chunks should not synchronously resolve ANSI');
+        assert.equal(ansiCalls, 0, 'Progress chunks should not synchronously render HTML');
+        assert.equal(rafQueue.size, 1, 'Should schedule a single RAF for 500 progress chunks');
+
+        flushRaf();
+        assert.equal(
+          resolveCalls,
+          1,
+          `Expected 1 resolveAnsiControlCodes call per frame, got ${resolveCalls}`
+        );
+        assert.equal(ansiCalls, 1, `Expected 1 ansiToHtml call per frame, got ${ansiCalls}`);
+        const logEl = host.querySelector('#cl-terminal-log');
+        assert.equal(logEl.children.length, 1);
+        assert.equal(logEl.children[0].textContent, 'Progress 500%');
+
+        // Updating the same active line in a second frame updates in place
+        resolveCalls = 0;
+        ansiCalls = 0;
+        eng.writeStreamChunk('\rProgress 100% done\n', 'stdout');
+        flushRaf();
+        assert.equal(logEl.children.length, 1, 'Finalizing active line must update existing node');
+        assert.equal(logEl.children[0].textContent, 'Progress 100% done\n');
+
+        // 500 partial chunks in one frame
+        resolveCalls = 0;
+        ansiCalls = 0;
+        for (let i = 0; i < 500; i++) {
+          eng.writeStreamChunk(`p${i}-`, 'stdout');
+        }
+        assert.equal(resolveCalls, 0, 'Partial chunks should not synchronously resolve ANSI');
+        assert.equal(ansiCalls, 0, 'Partial chunks should not synchronously render HTML');
+        flushRaf();
+        assert.equal(resolveCalls, 1, `Expected 1 resolve call for 500 partial chunks`);
+        assert.equal(ansiCalls, 1, `Expected 1 ansiToHtml call for 500 partial chunks`);
+        assert.equal(logEl.children.length, 2);
+        assert.equal(logEl.children[1].textContent.startsWith('p0-p1-'), true);
+        assert.equal(logEl.children[1].textContent.endsWith('p499-'), true);
+
+        // Split \r + \n across chunks must preserve line text
+        eng.writeStreamChunk('\nhello\r', 'stdout');
+        eng.writeStreamChunk('\n', 'stdout');
+        flushRaf();
+        assert.equal(
+          eng.logs[eng.logs.length - 1].text,
+          'hello\n',
+          'Split \\r followed by \\n must preserve line text'
+        );
+
+        eng.destroy();
+      } finally {
+        globalThis.document = prevDoc;
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.cancelAnimationFrame = prevCancelRaf;
+        globalThis.CodeLabTerminal = prevHelpers;
+      }
+    });
+
+    await test('[T7.6] Cached #cl-terminal-log avoids uncached querySelector during streaming and survives split-pane ID renaming', () => {
+      const { DOMDocument } = require('./helpers/mock-dom');
+      const mockDoc = new DOMDocument();
+      const prevDoc = globalThis.document;
+      const prevRaf = globalThis.requestAnimationFrame;
+      const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+      let rafSeq = 0;
+      const rafQueue = new Map();
+      const canceled = [];
+      const flushRaf = () => {
+        const pending = [...rafQueue.entries()];
+        rafQueue.clear();
+        for (const [, cb] of pending) cb(0);
+      };
+
+      globalThis.document = mockDoc;
+      globalThis.requestAnimationFrame = (cb) => {
+        const id = ++rafSeq;
+        rafQueue.set(id, cb);
+        return id;
+      };
+      globalThis.cancelAnimationFrame = (id) => {
+        canceled.push(id);
+        rafQueue.delete(id);
+      };
+
+      try {
+        const host = mockDoc.createElement('div');
+        mockDoc.body.appendChild(host);
+        const eng = new XtermTerminalEngine(host, { maxScrollback: 3000 });
+        eng.isBusy = true;
+
+        let logQueries = 0;
+        const origQuerySelector = host.querySelector.bind(host);
+        host.querySelector = (sel) => {
+          if (sel === '#cl-terminal-log') logQueries++;
+          return origQuerySelector(sel);
+        };
+
+        // Stream 2,000 lines with zero uncached #cl-terminal-log queries
+        for (let i = 0; i < 2000; i++) {
+          eng.writeStreamChunk(`line-${i}\n`, 'stdout');
+        }
+        flushRaf();
+        assert.equal(
+          logQueries,
+          0,
+          `Expected 0 uncached #cl-terminal-log queries, got ${logQueries}`
+        );
+
+        // Simulate split-pane ID suffixing from workbench.ts
+        const logEl = origQuerySelector('#cl-terminal-log');
+        logEl.setAttribute('data-cl-base-id', 'cl-terminal-log');
+        logEl.id = 'cl-terminal-log-term-2';
+
+        eng.writeStreamChunk('after-split-rename\n', 'stdout');
+        flushRaf();
+        assert.equal(logQueries, 0, 'Split-pane ID rename must keep cached #cl-terminal-log node');
+        assert.equal(logEl.children.length, 2001);
+        assert.equal(logEl.children[2000].textContent, 'after-split-rename\n');
+
+        // Pending RAF is canceled on destroy() and cached ref is cleared
+        eng.writeStreamChunk('queued-before-destroy\n', 'stdout');
+        assert.equal(rafQueue.size, 1);
+        eng.destroy();
+        assert.equal(rafQueue.size, 0, 'destroy() must cancel pending mirror RAF');
+        assert.equal(canceled.length >= 1, true);
+        assert.equal(eng._logEl, null, 'destroy() must clear cached _logEl');
+      } finally {
+        globalThis.document = prevDoc;
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.cancelAnimationFrame = prevCancelRaf;
+      }
+    });
+
+    await test('[T7.7] Ring-buffer scrollback preserves logs array identity, sync-flushes on setMaxScrollback/syncDomMirrorWithLogs/no-RAF, and cancels RAF on clear()', () => {
+      const { DOMDocument } = require('./helpers/mock-dom');
+      const mockDoc = new DOMDocument();
+      const prevDoc = globalThis.document;
+      const prevRaf = globalThis.requestAnimationFrame;
+      const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+      let rafSeq = 0;
+      const rafQueue = new Map();
+      const flushRaf = () => {
+        const pending = [...rafQueue.entries()];
+        rafQueue.clear();
+        for (const [, cb] of pending) cb(0);
+      };
+
+      globalThis.document = mockDoc;
+      globalThis.requestAnimationFrame = (cb) => {
+        const id = ++rafSeq;
+        rafQueue.set(id, cb);
+        return id;
+      };
+      globalThis.cancelAnimationFrame = (id) => {
+        rafQueue.delete(id);
+      };
+
+      try {
+        const host = mockDoc.createElement('div');
+        mockDoc.body.appendChild(host);
+        const eng = new XtermTerminalEngine(host, { maxScrollback: 100 });
+        eng.isBusy = true;
+        const sharedLogsRef = eng.logs;
+
+        for (let i = 0; i < 500; i++) {
+          eng.writeStreamChunk(`row-${i}\n`, 'stdout');
+        }
+        flushRaf();
+
+        assert.equal(eng.logs === sharedLogsRef, true, 'logs getter must preserve array identity');
+        assert.equal(eng.logs.length, 100);
+        assert.equal(eng.logs[0].text, 'row-400\n');
+        assert.equal(eng.logs[99].text, 'row-499\n');
+        const logEl = host.querySelector('#cl-terminal-log');
+        assert.equal(logEl.children.length, 100);
+
+        // Queue a line, then call setMaxScrollback -> flushes synchronously and trims
+        eng.writeStreamChunk('row-500\n', 'stdout');
+        assert.equal(rafQueue.size, 1);
+        eng.setMaxScrollback(40);
+        assert.equal(rafQueue.size, 0, 'setMaxScrollback must flush pending RAF synchronously');
+        assert.equal(
+          eng.logs === sharedLogsRef,
+          true,
+          'setMaxScrollback must preserve array identity'
+        );
+        assert.equal(eng.logs.length, 40);
+        assert.equal(eng.logs[39].text, 'row-500\n');
+        assert.equal(logEl.children.length, 40);
+
+        // Queue a line, then call syncDomMirrorWithLogs -> flushes synchronously
+        eng.writeStreamChunk('row-501\n', 'stdout');
+        assert.equal(rafQueue.size, 1);
+        eng.syncDomMirrorWithLogs();
+        assert.equal(
+          rafQueue.size,
+          0,
+          'syncDomMirrorWithLogs must flush pending RAF synchronously'
+        );
+        assert.equal(logEl.children[39].textContent, 'row-501\n');
+
+        // Queue a line, then call clear() -> cancels pending RAF and preserves array identity
+        eng.writeStreamChunk('before-clear\n', 'stdout');
+        assert.equal(rafQueue.size, 1);
+        eng.clear();
+        assert.equal(rafQueue.size, 0, 'clear() must cancel pending mirror RAF');
+        assert.equal(eng.logs === sharedLogsRef, true, 'clear() must preserve logs array identity');
+        assert.equal(eng.logs.length, 0);
+        assert.equal(logEl.children.length, 0);
+
+        // Without requestAnimationFrame, mirror updates flush synchronously
+        globalThis.requestAnimationFrame = undefined;
+        eng.writeStreamChunk('sync-line\n', 'stdout');
+        assert.equal(logEl.children.length, 1);
+        assert.equal(logEl.children[0].textContent, 'sync-line\n');
+
+        eng.destroy();
+      } finally {
+        globalThis.document = prevDoc;
+        globalThis.requestAnimationFrame = prevRaf;
+        globalThis.cancelAnimationFrame = prevCancelRaf;
+      }
+    });
+
+    await test('[T7.8] Chunked _rawReplay ring buffer bounds memory and returns exact UTF-8 tail', () => {
+      const eng = new XtermTerminalEngine(null, { mode: 'raw' });
+      const max = XtermTerminalEngine.RAW_REPLAY_MAX;
+      const chunkPayload = '0123456789abcdef'.repeat(64); // 1024 chars per chunk
+      let expectedTail = '';
+      for (let i = 0; i < 600; i++) {
+        const tag = `[${String(i).padStart(4, '0')}]`;
+        const chunk = tag + chunkPayload.slice(tag.length);
+        eng.writeRaw(chunk);
+        expectedTail += chunk;
+        if (expectedTail.length > max) {
+          expectedTail = expectedTail.slice(expectedTail.length - max);
+        }
+      }
+      const actual = eng.getRawReplay();
+      assert.equal(actual.length, max);
+      assert.equal(actual, expectedTail);
+
+      // clear() in raw mode resets replay buffer
+      eng.clear();
+      assert.equal(eng.getRawReplay(), '');
+    });
   } finally {
     fs.rmSync(xtermTmp, { recursive: true, force: true });
   }
