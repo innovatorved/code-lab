@@ -1594,6 +1594,9 @@ class CodeLabWorkbench {
     this._swPorts = new Set();
     this._beforeUnloadHandler = null;
     this._portToasts = new Map();
+    this._portToastState = null;
+    this._portToastBatchTimer = null;
+    this._portToastBatchPorts = new Map();
     this._openingWebPreview = false;
     this.isFullscreen = false;
     this.isRunning = false;
@@ -8002,6 +8005,14 @@ class CodeLabWorkbench {
               </button>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <span class="codelab-statusbar__item" id="cl-status-file">${escapeHtml(this.activeFile || 'workspace')}</span>
+              ${(() => {
+                const initialPortCount =
+                  this.portTable && typeof this.portTable.listServers === 'function'
+                    ? this.portTable.listServers().length
+                    : 0;
+                const portUnit = initialPortCount === 1 ? 'port' : 'ports';
+                return `<button type="button" class="codelab-statusbar__btn codelab-statusbar__ports" id="cl-status-ports" data-cl-action="open-ports-panel" title="Listening Ports — Open Ports Panel" aria-label="${initialPortCount} listening ${portUnit} — Open Ports Panel" style="display:${initialPortCount > 0 ? 'inline-flex' : 'none'}">${CL_ICONS.radio}<span id="cl-status-ports-text">${initialPortCount} ${portUnit}</span></button>`;
+              })()}
               <button type="button" class="codelab-statusbar__btn codelab-statusbar__save" id="cl-status-save" data-cl-action="statusbar-save" data-save-state="saved" aria-label="Save status" aria-haspopup="dialog" aria-expanded="false" style="display:none"></button>
               <span class="codelab-statusbar__item codelab-statusbar__tab-mode" id="cl-status-tab-mode" style="display:none"></span>
               <span class="codelab-sr-only" id="cl-status-a11y"></span>
@@ -13758,7 +13769,7 @@ class CodeLabWorkbench {
               this.previewState.dockMode === 'split' &&
               (this.previewState.port != null || isSplitVisible || explicitSplitDock))
           );
-          if (entry && entry.port !== undefined && !previewOpen) this._showPortToast(entry);
+          if (entry && entry.port !== undefined && !previewOpen) this._enqueuePortToast(entry);
         })
       );
       this._portListenerUnsubs.push(
@@ -13779,41 +13790,188 @@ class CodeLabWorkbench {
   }
 
   _updatePortsPill() {
-    const pill = this.container ? this.container.querySelector('#cl-ports-pill') : null;
-    if (!pill) return;
     const count =
       this.portTable && typeof this.portTable.listServers === 'function'
         ? this.portTable.listServers().length
         : 0;
-    pill.textContent = `${count} open`;
+    const pill = this.container ? this.container.querySelector('#cl-ports-pill') : null;
+    if (pill) {
+      pill.textContent = `${count} open`;
+      if (pill.style) pill.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    const statusPorts = this.container ? this.container.querySelector('#cl-status-ports') : null;
+    if (statusPorts) {
+      const unit = count === 1 ? 'port' : 'ports';
+      const label = `${count} ${unit}`;
+      const textEl = statusPorts.querySelector('#cl-status-ports-text');
+      if (textEl) textEl.textContent = label;
+      else statusPorts.textContent = label;
+      statusPorts.setAttribute('aria-label', `${count} listening ${unit} — Open Ports Panel`);
+      if (statusPorts.style) statusPorts.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
   }
 
-  _showPortToast(entry) {
-    const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
-    if (!toastHost) return;
+  _enqueuePortToast(entry) {
+    if (!entry || entry.port === undefined) return;
     const port = Number(entry.port);
-    this._dismissPortToast(port);
-    const toast = document.createElement('div');
-    toast.className = 'codelab-toast codelab-toast--port';
-    toast.setAttribute('data-cl-port', String(port));
-    toast.innerHTML = `
+    if (!Number.isFinite(port)) return;
+    const normalized = { port, name: entry.name || 'http-server' };
+    if (!this._portToastBatchPorts) this._portToastBatchPorts = new Map();
+    this._portToastBatchPorts.set(port, normalized);
+
+    if (this._portToastBatchTimer) clearTimeout(this._portToastBatchTimer);
+    this._portToastBatchTimer = setTimeout(() => {
+      this._portToastBatchTimer = null;
+      this._portToastBatchPorts.clear();
+    }, 250);
+
+    if (this._portToastState && this._portToastState.toast) {
+      this._portToastState.ports.set(port, normalized);
+      this._renderActivePortToast();
+      return;
+    }
+
+    this._showPortToast(normalized);
+  }
+
+  _formatPortToastMarkup(entriesMap: Map<number, { port: number; name?: string }>) {
+    const entries = Array.from(entriesMap.values()).sort((a, b) => a.port - b.port);
+    if (entries.length <= 1) {
+      const single = entries[0];
+      const port = single.port;
+      return {
+        isSummary: false,
+        attrPort: String(port),
+        html: `
         <div class="codelab-toast__icon">${CL_ICONS.radio || ''}</div>
         <div class="codelab-toast__body">
           <div class="codelab-toast__title">Server listening on port ${port}</div>
-          <div class="codelab-toast__meta">${escapeHtml(entry.name || 'http-server')} · http://127.0.0.1:${port}/</div>
+          <div class="codelab-toast__meta">${escapeHtml(single.name || 'http-server')} · http://127.0.0.1:${port}/</div>
           <div class="codelab-toast__actions">
             <button type="button" class="codelab-btn codelab-btn--primary codelab-btn--sm" data-cl-action="open-web-preview" data-port="${port}">Open Web Preview</button>
           </div>
         </div>
         <button type="button" class="codelab-toast__close" data-cl-action="dismiss-toast" data-port="${port}" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
-      `;
+      `
+      };
+    }
+
+    const sortedPorts = entries.map((e) => e.port);
+    const primaryPort = sortedPorts[0];
+    const visiblePorts = sortedPorts.slice(0, 4).join(', ');
+    const extraCount = sortedPorts.length - 4;
+    const portsLabel =
+      extraCount > 0 ? `Ports ${visiblePorts} +${extraCount} more` : `Ports ${visiblePorts}`;
+
+    return {
+      isSummary: true,
+      attrPort: sortedPorts.join(','),
+      html: `
+        <div class="codelab-toast__icon">${CL_ICONS.radio || ''}</div>
+        <div class="codelab-toast__body">
+          <div class="codelab-toast__title">${sortedPorts.length} servers listening</div>
+          <div class="codelab-toast__meta">${escapeHtml(portsLabel)}</div>
+          <div class="codelab-toast__actions">
+            <button type="button" class="codelab-btn codelab-btn--primary codelab-btn--sm" data-cl-action="open-web-preview" data-port="${primaryPort}">Open Web Preview</button>
+            <button type="button" class="codelab-btn codelab-btn--subtle codelab-btn--sm" data-cl-action="open-ports-panel" data-dismiss-port-toast="true">View Ports</button>
+          </div>
+        </div>
+        <button type="button" class="codelab-toast__close" data-cl-action="dismiss-toast" data-port="all" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
+      `
+    };
+  }
+
+  _renderActivePortToast() {
+    if (!this._portToastState || !this._portToastState.toast) return;
+    const state = this._portToastState;
+    if (state.ports.size === 0) {
+      this._dismissAllPortToasts();
+      return;
+    }
+    const { isSummary, attrPort, html } = this._formatPortToastMarkup(state.ports);
+    state.isSummary = isSummary;
+    state.toast.className = isSummary
+      ? 'codelab-toast codelab-toast--port codelab-toast--port-summary'
+      : 'codelab-toast codelab-toast--port';
+    state.toast.setAttribute('data-cl-port', attrPort);
+    state.toast.innerHTML = html;
+
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = setTimeout(() => this._dismissAllPortToasts(), 8000);
+
+    this._portToasts.clear();
+    for (const port of state.ports.keys()) {
+      this._portToasts.set(port, { toast: state.toast, timer: state.timer });
+    }
+  }
+
+  _showPortToast(entry) {
+    const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
+    if (!toastHost || !entry || entry.port === undefined) return;
+    const port = Number(entry.port);
+    const normalized = { port, name: entry.name || 'http-server' };
+
+    if (this._portToastState && this._portToastState.toast) {
+      this._portToastState.ports.set(port, normalized);
+      this._renderActivePortToast();
+      return;
+    }
+
+    const toast = document.createElement('div');
+    toast.className = 'codelab-toast codelab-toast--port';
+    const ports = new Map([[port, normalized]]);
+    this._portToastState = {
+      toast,
+      timer: null,
+      ports,
+      isSummary: false
+    };
+    this._renderActivePortToast();
     toastHost.appendChild(toast);
-    const timer = setTimeout(() => this._dismissPortToast(port), 8000);
-    this._portToasts.set(port, { toast, timer });
+  }
+
+  _dismissAllPortToasts() {
+    if (this._portToastBatchTimer) {
+      clearTimeout(this._portToastBatchTimer);
+      this._portToastBatchTimer = null;
+    }
+    if (this._portToastBatchPorts) {
+      this._portToastBatchPorts.clear();
+    }
+    if (this._portToastState) {
+      if (this._portToastState.timer) clearTimeout(this._portToastState.timer);
+      const toast = this._portToastState.toast;
+      if (toast && typeof toast.remove === 'function') toast.remove();
+      else if (toast && toast.parentNode) toast.parentNode.removeChild(toast);
+      this._portToastState = null;
+    }
+    if (this._portToasts instanceof Map) {
+      for (const rec of this._portToasts.values()) {
+        if (rec && rec.timer) clearTimeout(rec.timer);
+        if (rec && rec.toast && typeof rec.toast.remove === 'function') rec.toast.remove();
+        else if (rec && rec.toast && rec.toast.parentNode)
+          rec.toast.parentNode.removeChild(rec.toast);
+      }
+      this._portToasts.clear();
+    }
   }
 
   _dismissPortToast(port) {
+    if (port === undefined || port === null || port === '' || port === 'all') {
+      this._dismissAllPortToasts();
+      return;
+    }
     const p = Number(port);
+    if (this._portToastBatchPorts) this._portToastBatchPorts.delete(p);
+    if (this._portToastState && this._portToastState.ports.has(p)) {
+      this._portToastState.ports.delete(p);
+      if (this._portToastState.ports.size === 0) {
+        this._dismissAllPortToasts();
+      } else {
+        this._renderActivePortToast();
+      }
+      return;
+    }
     const rec = this._portToasts.get(p);
     if (!rec) return;
     if (rec.timer) clearTimeout(rec.timer);
@@ -14450,7 +14608,7 @@ class CodeLabWorkbench {
 
   _openWebPreview(port, path = '/') {
     const p = Number(port) || this._firstListeningPort() || 3000;
-    this._dismissPortToast(p);
+    this._dismissAllPortToasts();
     this._warnPreviewIsolation();
     this._installPreviewViolationListener();
     if (!this._hasExplicitPreviewDock) {
@@ -19146,6 +19304,11 @@ class CodeLabWorkbench {
         } else if (action === 'open-web-preview') {
           const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
           if (port) this._openWebPreview(port);
+        } else if (action === 'open-ports-panel') {
+          if (actionBtn.dataset && actionBtn.dataset.dismissPortToast === 'true') {
+            this._dismissAllPortToasts();
+          }
+          this.openPortsPanel();
         } else if (action === 'preview-app') {
           this.previewApp();
         } else if (action === 'dismiss-toast') {
@@ -28706,6 +28869,13 @@ class CodeLabWorkbench {
     this.switchDrawerTab('problems', { ensureVisible: true });
   }
 
+  openPortsPanel() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (slot && slot.innerHTML) slot.innerHTML = '';
+    this.setPanelVisible(true, { skipRender: true });
+    this.switchDrawerTab('ports', { ensureVisible: true });
+  }
+
   showProblemsModal() {
     this.openProblemsPanel();
   }
@@ -31567,13 +31737,7 @@ class CodeLabWorkbench {
       this._portListenerUnsubs = [];
       this._portListenersBound = false;
     }
-    if (this._portToasts instanceof Map) {
-      for (const entry of this._portToasts.values()) {
-        if (entry && entry.timer) clearTimeout(entry.timer);
-        if (entry && entry.el && typeof entry.el.remove === 'function') entry.el.remove();
-      }
-      this._portToasts.clear();
-    }
+    this._dismissAllPortToasts();
     if (typeof this._diagnosticsUnsub === 'function') {
       try {
         this._diagnosticsUnsub();

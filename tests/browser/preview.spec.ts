@@ -254,3 +254,120 @@ test('Pop Out button and _popoutPreview are guarded by _previewSwReady', async (
   expect(allowedResult.openedUrl).toBe('/__preview/3000/');
   await expect(popoutBtn).toBeEnabled();
 });
+
+test('concurrent port launches coalesce into one summary toast, sync status bar badge, and stay clear of toolbars and mobile activity bar', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/tests/browser/fixtures/index.html');
+  await page.waitForFunction(() => Boolean((window as any).__codelabTest?.ide));
+
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.setPanelVisible(true);
+    ide.switchDrawerTab('terminal', { ensureVisible: true });
+    for (const [port, name] of [
+      [3001, 'worker-1'],
+      [3002, 'worker-2'],
+      [3003, 'worker-3'],
+      [3000, 'load-balancer']
+    ] as const) {
+      ide.portTable.registerServer(port, {
+        name,
+        fetch: () =>
+          new Response(`<!doctype html><html><body><h1>${name} :${port}</h1></body></html>`, {
+            headers: { 'Content-Type': 'text/html' }
+          })
+      });
+    }
+  });
+
+  const toasts = page.locator('#cl-toast-container .codelab-toast--port');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts.first()).toContainText('4 servers listening');
+  await expect(toasts.first()).toContainText('Ports 3000, 3001, 3002, 3003');
+
+  const statusPorts = page.locator('#cl-status-ports');
+  await expect(statusPorts).toBeVisible();
+  await expect(statusPorts).toContainText('4 ports');
+
+  // Desktop: toast does not overlap the terminal drawer action bar.
+  const desktopOverlap = await page.evaluate(() => {
+    const toastEl = document.querySelector('#cl-toast-container .codelab-toast--port');
+    const actionsEl = document.querySelector('.codelab-drawer__actions');
+    if (!toastEl || !actionsEl) return { ok: false };
+    const t = toastEl.getBoundingClientRect();
+    const a = actionsEl.getBoundingClientRect();
+    const overlaps = !(
+      t.right <= a.left ||
+      t.left >= a.right ||
+      t.bottom <= a.top ||
+      t.top >= a.bottom
+    );
+    return { ok: !overlaps, toastTop: t.top, actionsBottom: a.bottom };
+  });
+  expect(desktopOverlap.ok).toBe(true);
+
+  // Mobile (375x812): toast stays clear of the left activity bar and settings icon.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileClearance = await page.evaluate(() => {
+    const toastEl = document.querySelector('#cl-toast-container .codelab-toast--port');
+    const activityBar = document.querySelector('.codelab-activitybar');
+    if (!toastEl || !activityBar) return { ok: false };
+    const t = toastEl.getBoundingClientRect();
+    const ab = activityBar.getBoundingClientRect();
+    return {
+      ok: t.left >= ab.right && t.right <= window.innerWidth,
+      toastLeft: t.left,
+      activityBarRight: ab.right,
+      toastRight: t.right
+    };
+  });
+  expect(mobileClearance.ok).toBe(true);
+
+  // Return to desktop and test View Ports, status bar badge, Open Web Preview, close button, and stopping all servers.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('#cl-toast-container [data-cl-action="open-ports-panel"]').click();
+  await expect(page.locator('#cl-toast-container .codelab-toast--port')).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.drawerTab))
+    .toBe('ports');
+
+  // Switch back to terminal and verify clicking #cl-status-ports opens Ports tab.
+  await page.evaluate(() => {
+    (window as any).__codelabTest.ide.switchDrawerTab('terminal', { ensureVisible: true });
+  });
+  await statusPorts.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.drawerTab))
+    .toBe('ports');
+
+  // Re-trigger summary toast and verify single close button dismisses immediately.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.switchDrawerTab('terminal', { ensureVisible: true });
+    ide._enqueuePortToast({ port: 3000, name: 'load-balancer' });
+    ide._enqueuePortToast({ port: 3001, name: 'worker-1' });
+  });
+  await expect(toasts).toHaveCount(1);
+  await page.locator('#cl-toast-container [data-cl-action="dismiss-toast"]').click();
+  await expect(toasts).toHaveCount(0);
+
+  // Re-trigger summary toast and verify Open Web Preview targets primary port 3000.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide._enqueuePortToast({ port: 3001, name: 'worker-1' });
+    ide._enqueuePortToast({ port: 3000, name: 'load-balancer' });
+  });
+  await page.locator('#cl-toast-container [data-cl-action="open-web-preview"]').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.previewState?.port))
+    .toBe(3000);
+
+  // Stopping all servers hides #cl-status-ports.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    for (const p of [3000, 3001, 3002, 3003]) ide.portTable.unregister(p);
+  });
+  await expect(statusPorts).toBeHidden();
+});

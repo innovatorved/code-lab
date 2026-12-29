@@ -258,6 +258,132 @@ async function runSuite() {
       1,
       'toast still shows when drawer panel is hidden'
     );
+    wb.destroy();
+  });
+
+  await test('B8 concurrent ports coalesce into one compact summary toast with Open Web Preview and View Ports', () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-coalesce',
+      files: { 'cluster.js': '' }
+    });
+    try {
+      wb.portTable.registerServer(3001, { name: 'worker-1' });
+      wb.portTable.registerServer(3002, { name: 'worker-2' });
+      wb.portTable.registerServer(3003, { name: 'worker-3' });
+      wb.portTable.registerServer(3000, { name: 'load-balancer' });
+
+      const toasts = wb.container.querySelectorAll('.codelab-toast');
+      assert.equal(toasts.length, 1, 'should render exactly one coalesced toast card');
+      const toast = toasts[0];
+      assert.match(toast.innerHTML, /4 servers listening/);
+      assert.match(toast.innerHTML, /Ports 3000, 3001, 3002, 3003/);
+
+      const previewBtn = toast.querySelector('[data-cl-action="open-web-preview"]');
+      assert.ok(previewBtn, 'Open Web Preview button should be present');
+      assert.equal(
+        previewBtn.getAttribute('data-port'),
+        '3000',
+        'primary port should target lowest port 3000'
+      );
+
+      const viewPortsBtn = toast.querySelector('[data-cl-action="open-ports-panel"]');
+      assert.ok(viewPortsBtn, 'View Ports button should be present');
+
+      const closeBtns = toast.querySelectorAll('[data-cl-action="dismiss-toast"]');
+      assert.equal(closeBtns.length, 1, 'summary toast should have a single close button');
+      assert.equal(closeBtns[0].getAttribute('data-port'), 'all');
+    } finally {
+      wb.destroy();
+    }
+  });
+
+  await test('B9 status bar ports badge stays synchronized with #cl-ports-pill and opens Ports tab', () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-statusbar-ports',
+      files: { 'cluster.js': '' }
+    });
+    try {
+      const badge = wb.container.querySelector('#cl-status-ports');
+      const pill = wb.container.querySelector('#cl-ports-pill');
+      assert.ok(badge, '#cl-status-ports badge should exist in #cl-statusbar');
+      assert.match(
+        String(badge.getAttribute('style') || ''),
+        /display:\s*none/,
+        'badge should be hidden when 0 ports listen'
+      );
+
+      wb.portTable.registerServer(3001, { name: 'worker-1' });
+      assert.equal(badge.style.display, 'inline-flex', 'badge should show when 1 port listens');
+      assert.match(badge.textContent, /1 port\b/);
+      assert.equal(pill.textContent, '1 open');
+      assert.equal(pill.style.display, 'inline-flex');
+
+      wb.portTable.registerServer(3002, { name: 'worker-2' });
+      wb.portTable.registerServer(3003, { name: 'worker-3' });
+      wb.portTable.registerServer(3000, { name: 'lb' });
+      assert.match(badge.textContent, /4 ports/);
+      assert.equal(pill.textContent, '4 open');
+
+      // Clicking openPortsPanel opens the Ports drawer tab.
+      wb.panelVisible = false;
+      wb.drawerTab = 'terminal';
+      wb.openPortsPanel();
+      assert.equal(wb.panelVisible, true, 'openPortsPanel should show drawer panel');
+      assert.equal(wb.drawerTab, 'ports', 'openPortsPanel should switch to ports tab');
+
+      // Stopping all servers hides both badge and pill and dismisses the summary toast.
+      wb.portTable.unregister(3000);
+      wb.portTable.unregister(3001);
+      wb.portTable.unregister(3002);
+      wb.portTable.unregister(3003);
+      assert.equal(badge.style.display, 'none', 'badge should hide when all servers stop');
+      assert.equal(pill.style.display, 'none', 'pill should hide when all servers stop');
+      assert.equal(
+        wb.container.querySelectorAll('.codelab-toast').length,
+        0,
+        'summary toast should dismiss when all listed ports close'
+      );
+    } finally {
+      wb.destroy();
+    }
+  });
+
+  await test('B10 merging a new port into active summary toast resets timer and single close dismisses immediately', () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-toast-timer-close',
+      files: { 'cluster.js': '' }
+    });
+    try {
+      wb.portTable.registerServer(3001, { name: 'w1' });
+      const firstTimer = wb._portToastState && wb._portToastState.timer;
+      assert.ok(firstTimer, 'auto-dismiss timer should be set');
+
+      wb.portTable.registerServer(3002, { name: 'w2' });
+      const secondTimer = wb._portToastState && wb._portToastState.timer;
+      assert.ok(secondTimer, 'auto-dismiss timer should remain active');
+      assert.notEqual(
+        secondTimer,
+        firstTimer,
+        'merging a new port should reset the 8s auto-dismiss timer'
+      );
+
+      // Closing one port updates the toast back to the remaining port.
+      wb.portTable.unregister(3002);
+      assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1);
+      assert.match(
+        wb.container.querySelector('.codelab-toast').innerHTML,
+        /Server listening on port 3001/
+      );
+
+      // Re-add second port and dismiss all via dismiss-toast('all').
+      wb.portTable.registerServer(3003, { name: 'w3' });
+      assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 1);
+      wb._dismissPortToast('all');
+      assert.equal(wb.container.querySelectorAll('.codelab-toast').length, 0);
+      assert.equal(wb._portToastState, null, 'state and timer should be cleared on dismiss');
+    } finally {
+      wb.destroy();
+    }
   });
 
   await test('B7 previewApp() resets _openingWebPreview when serve fails so later manual servers still show toasts', async () => {
