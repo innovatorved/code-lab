@@ -12278,6 +12278,7 @@ function __workerMessageLoop(workerScope) {
   const runtime = workerScope.__virtualRuntime;
   const pendingStdinResolvers = new Map();
   const pendingPortClientRpcs = new Map();
+  const activeAbortControllers = new Map();
   const localPortServers = new Map(); // port -> { server, fetch, stop, name, pid }
   const knownPortServers = new Map(); // port -> { port, name, pid, local }
   const knownChaosPorts = new Set();
@@ -12508,6 +12509,18 @@ function __workerMessageLoop(workerScope) {
       }
       return;
     }
+    if (type === 'abort') {
+      const ac = activeAbortControllers.get(requestId);
+      if (ac) {
+        activeAbortControllers.delete(requestId);
+        try {
+          ac.abort(msg.reason || 'SIGINT');
+        } catch (err) {
+          void err;
+        }
+      }
+      return;
+    }
     if (type === 'port-state-sync') {
       if (Array.isArray(msg.servers)) {
         knownPortServers.clear();
@@ -12693,6 +12706,13 @@ function __workerMessageLoop(workerScope) {
       delete execPayload.portRpcMaxBodyBytes;
       delete execPayload.portRpcTimeoutMs;
       delete execPayload.portTableWrapped;
+      delete execPayload.hasSignal;
+
+      let workerAbortController = null;
+      if (payload.hasSignal && typeof AbortController === 'function') {
+        workerAbortController = new AbortController();
+        activeAbortControllers.set(requestId, workerAbortController);
+      }
 
       let portTableProxy = null;
       if (payload.hasPortTableRpc) {
@@ -12748,6 +12768,7 @@ function __workerMessageLoop(workerScope) {
       const result = await runtime.executeInVirtualRuntime({
         ...execPayload,
         ...(portTableProxy ? { activePortTable: portTableProxy } : {}),
+        ...(workerAbortController ? { signal: workerAbortController.signal } : {}),
         _captureVfsDiff: true,
         ...(payload.interactiveStdin
           ? {
@@ -12799,6 +12820,8 @@ function __workerMessageLoop(workerScope) {
         type: 'error',
         error: { message: err && err.message ? err.message : String(err), stack: err && err.stack }
       });
+    } finally {
+      activeAbortControllers.delete(requestId);
     }
   };
 }
@@ -13258,6 +13281,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       argv: options.argv,
       pid: options.pid,
       isBackground: options.isBackground,
+      hasSignal: Boolean(options.signal),
       printReplResult: options.printReplResult,
       stdin: options.stdin,
       wasmBinary: options.wasmBinary,

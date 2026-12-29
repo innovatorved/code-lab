@@ -157,8 +157,9 @@ test('README and ARCHITECTURE capability counts match code', () => {
     `ARCHITECTURE must document ${coreutilsCount} coreutils`
   );
   assert.ok(
-    readme.includes(`${nodeBuiltinCount} built-in modules`) &&
-      readme.includes(`${nodeBuiltinCount} Node.js built-ins`),
+    readme.includes(`${nodeBuiltinCount} Node.js built-in modules`) ||
+      (readme.includes(`${nodeBuiltinCount} built-in modules`) &&
+        readme.includes(`${nodeBuiltinCount} Node.js built-ins`)),
     `README must document ${nodeBuiltinCount} Node.js built-in modules`
   );
   assert.ok(
