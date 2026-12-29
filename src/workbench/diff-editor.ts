@@ -65,7 +65,7 @@ export interface DiffWorkbenchHost {
   showDiffModalFallback?: (file: string, target: 'starter' | 'solution') => void;
   setFile?: (file: string, content: string) => void;
   openFile?: (file: string) => void;
-  applyReferenceSolution?: () => void;
+  applyReferenceSolution?: (targetFile?: string | null) => void | boolean;
   _saveState?: () => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
@@ -486,6 +486,17 @@ export class CodeLabDiffEditorManager {
     const revertTitle = hasStarterSnapshot
       ? 'Revert file to its original starter version'
       : 'No starter snapshot is available for this file';
+    const solutionMap =
+      this.workbench.solutionFiles ||
+      (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
+        ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
+        : {});
+    const hasSolutionSnapshot = Boolean(
+      solutionMap && Object.prototype.hasOwnProperty.call(solutionMap, file)
+    );
+    const applyTitle = hasSolutionSnapshot
+      ? 'Apply reference solution to this file'
+      : 'No reference solution snapshot is available for this file';
     diffContainer.innerHTML = `
       <div class="codelab-diff-toolbar">
         <span class="codelab-diff-toolbar__title">
@@ -498,7 +509,7 @@ export class CodeLabDiffEditorManager {
         </div>
         <div class="codelab-diff-toolbar__actions">
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-revert-btn" title="${escapeHtml(revertTitle)}"${hasStarterSnapshot ? '' : ' disabled'}>${CL_ICONS.refresh} Revert File</button>
-          <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-diff-apply-btn">${CL_ICONS.check} Apply Solution</button>
+          <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-diff-apply-btn" title="${escapeHtml(applyTitle)}"${hasSolutionSnapshot ? '' : ' disabled'}>${CL_ICONS.check} Apply Solution</button>
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-close-btn">${CL_ICONS.x} Close Diff</button>
         </div>
       </div>
@@ -581,17 +592,20 @@ export class CodeLabDiffEditorManager {
       }
     });
     diffContainer.querySelector('#cl-diff-apply-btn')?.addEventListener('click', () => {
-      if (typeof this.workbench.applyReferenceSolution === 'function') {
-        this.closeInlineDiff();
-        this.workbench.applyReferenceSolution();
-        return;
-      }
-      const solutionMap =
+      const currentSolutionMap =
         this.workbench.solutionFiles ||
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
           : {});
-      const solutionCode = (solutionMap && solutionMap[file]) || '';
+      if (!currentSolutionMap || !Object.prototype.hasOwnProperty.call(currentSolutionMap, file)) {
+        return;
+      }
+      if (typeof this.workbench.applyReferenceSolution === 'function') {
+        this.closeInlineDiff();
+        this.workbench.applyReferenceSolution(file);
+        return;
+      }
+      const solutionCode = currentSolutionMap[file];
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
       } else {

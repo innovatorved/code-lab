@@ -3179,6 +3179,38 @@ class CodeLabWorkbench {
           category: 'View',
           handler: () => this.closeEditorGroup()
         });
+        this.commands.registerCommand({
+          id: 'workbench.action.files.newUntitledFile',
+          title: 'New File...',
+          category: 'File',
+          handler: () => {
+            if (this.welcomeTabOpen && this.activeTab === '__welcome__') {
+              this.closeWelcomeTab();
+            }
+            this.setSidebarView('explorer', { ensureOpen: true, focus: false });
+            this.startInlineCreate('file', this.explorerFolder || '');
+          }
+        });
+        this.commands.registerCommand({
+          id: 'git.clone',
+          title: 'Clone Repository...',
+          category: 'Git',
+          handler: () => this.openCloneDialog()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.closeActiveEditor',
+          title: 'Close Editor',
+          category: 'View',
+          handler: () => {
+            if (this.welcomeTabOpen && this.activeTab === '__welcome__') {
+              this.closeWelcomeTab();
+            } else if (this.settingsTabOpen && this.activeTab === '__settings__') {
+              this.closeSettingsTab();
+            } else if (this.activeFile) {
+              this.closeTab(this.activeFile);
+            }
+          }
+        });
       }
 
       if (this.keybindings) {
@@ -3188,6 +3220,8 @@ class CodeLabWorkbench {
           { key: 'Mod+b', command: 'workbench.action.toggleSidebarVisibility' },
           { key: 'Mod+j', command: 'workbench.action.togglePanel' },
           { key: 'Mod+\\', command: 'workbench.action.splitEditorRight' },
+          { key: 'Mod+p', command: 'workbench.action.quickOpen' },
+          { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
           { key: 'Ctrl+`', command: 'workbench.action.terminal.toggleTerminal' },
           { key: 'Ctrl+Shift+`', command: 'workbench.action.terminal.new' },
           { key: 'Mod+Shift+e', command: 'workbench.view.explorer' },
@@ -3199,6 +3233,13 @@ class CodeLabWorkbench {
         ];
         for (const kb of defaultBindings) {
           this.keybindings.registerKeybinding(kb);
+        }
+        if (typeof this.keybindings.onDidChangeKeybindings === 'function') {
+          this.keybindings.onDidChangeKeybindings(() => {
+            if (!this._destroyed) {
+              this._refreshShortcutHints();
+            }
+          });
         }
       }
 
@@ -16486,16 +16527,16 @@ class CodeLabWorkbench {
                 <h3 class="codelab-welcome__heading">Start</h3>
                 <div class="codelab-welcome__actions">
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-new-file">
-                    ${CL_ICONS.newFile || ''}<span>New File...</span><kbd>⌘N</kbd>
+                    ${CL_ICONS.newFile || ''}<span>New File...</span>${this._renderShortcutKbd('workbench.action.files.newUntitledFile')}
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-clone-repo">
-                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span><kbd>⌘⇧G</kbd>
+                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span>${this._renderShortcutKbd('git.clone')}
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="new-blank-workspace">
                     ${CL_ICONS.newFolder || ''}<span>New Blank Workspace...</span>
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="command-palette">
-                    ${CL_ICONS.search || ''}<span>Show All Commands...</span><kbd>⌘⇧P</kbd>
+                    ${CL_ICONS.search || ''}<span>Show All Commands...</span>${this._renderShortcutKbd('workbench.action.showCommands')}
                   </button>
                 </div>
               </div>
@@ -16936,16 +16977,16 @@ class CodeLabWorkbench {
           <div class="codelab-empty-editor__watermark" aria-hidden="true">code-lab</div>
           <div class="codelab-empty-editor__shortcuts" role="group" aria-label="Quick actions">
             <button type="button" class="codelab-empty-shortcut" data-cl-action="new-file-root">
-              <span>New File</span><kbd>⌘N</kbd>
+              <span>New File</span>${this._renderShortcutKbd('workbench.action.files.newUntitledFile')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="open-clone-modal">
-              <span>Clone Repository</span><kbd>⌘⇧G</kbd>
+              <span>Clone Repository</span>${this._renderShortcutKbd('git.clone')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette-files">
-              <span>Go to File</span><kbd>⌘P</kbd>
+              <span>Go to File</span>${this._renderShortcutKbd('workbench.action.quickOpen')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette">
-              <span>Show All Commands</span><kbd>⌘⇧P</kbd>
+              <span>Show All Commands</span>${this._renderShortcutKbd('workbench.action.showCommands')}
             </button>
           </div>
           ${templatesHtml}
@@ -17322,14 +17363,14 @@ class CodeLabWorkbench {
       }
       if (
         (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
-        (mod && e.shiftKey && !e.altKey && keyLower === 'p')
+        (!this.keybindings && mod && e.shiftKey && !e.altKey && keyLower === 'p')
       ) {
         e.preventDefault();
         e.stopPropagation();
         this.openCommandPalette('commands');
         return;
       }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
+      if (!this.keybindings && mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
         e.preventDefault();
         e.stopPropagation();
         this.openCommandPalette('files');
@@ -18805,7 +18846,7 @@ class CodeLabWorkbench {
             this._pickDefaultFile();
           this.showDiffModal(file, target);
         } else if (action === 'apply-diff-solution') {
-          this.applyReferenceSolution();
+          this.applyReferenceSolution(actionBtn.dataset.diffFile || this._lastDiffFile || null);
         } else if (action === 'command-palette') {
           this.openCommandPalette('commands');
         } else if (action === 'command-palette-files') {
@@ -19551,6 +19592,122 @@ class CodeLabWorkbench {
     }
   }
 
+  // ── Shared Shortcut Badges & Lab Diff Visibility ────────────────────────
+  _isMacPlatform() {
+    return (
+      typeof navigator !== 'undefined' &&
+      /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''))
+    );
+  }
+
+  _resolveShortcutBadge(commandId) {
+    if (
+      !commandId ||
+      !this.keybindings ||
+      typeof this.keybindings.lookupKeybinding !== 'function'
+    ) {
+      return '';
+    }
+    const kbRaw = this.keybindings.lookupKeybinding(commandId);
+    if (!kbRaw) return '';
+    const mod = getModular();
+    if (mod && typeof mod.formatShortcutBadge === 'function') {
+      return mod.formatShortcutBadge(kbRaw, this._isMacPlatform());
+    }
+    return kbRaw;
+  }
+
+  _renderShortcutKbd(commandId) {
+    const badge = this._resolveShortcutBadge(commandId);
+    return badge ? `<kbd>${escapeHtml(badge)}</kbd>` : '';
+  }
+
+  _refreshShortcutHints() {
+    if (!this.container) return;
+    const welcomeHost = this.container.querySelector('#cl-welcome-host');
+    if (welcomeHost && welcomeHost.innerHTML && welcomeHost.innerHTML.trim() !== '') {
+      this._renderWelcomeHost(welcomeHost);
+    }
+    const emptyEl = this.container.querySelector('#cl-empty-editor');
+    if (emptyEl && emptyEl.innerHTML && emptyEl.innerHTML.trim() !== '') {
+      this._renderEmptyEditorContent(emptyEl);
+    }
+    const secondaryEmptyEl = this.container.querySelector('#cl-empty-editor-secondary');
+    if (
+      secondaryEmptyEl &&
+      secondaryEmptyEl.innerHTML &&
+      secondaryEmptyEl.innerHTML.trim() !== ''
+    ) {
+      this._renderEmptyEditorContent(secondaryEmptyEl);
+    }
+  }
+
+  _isGuidedMode() {
+    return Boolean(this.hasGuidedLab && this.mode === 'guided');
+  }
+
+  _hasBaseSnapshotForFile(file, target = 'solution') {
+    if (!file) return false;
+    const mode = target === 'starter' ? 'guided' : 'sandbox';
+    const baseFiles = this._getBaseFilesForModeAndLang(mode, this.lang);
+    return Boolean(
+      baseFiles &&
+      Object.prototype.hasOwnProperty.call(baseFiles, file) &&
+      typeof baseFiles[file] === 'string'
+    );
+  }
+
+  _canCompareFileWithSnapshot(file, target = 'solution') {
+    return this._isGuidedMode() && this._hasBaseSnapshotForFile(file, target);
+  }
+
+  _getLabDiffCommandDefs() {
+    return [
+      {
+        id: 'compare-solution',
+        paletteLabel: 'CodeLab: Compare Active File with Reference Solution (Diff)',
+        menuLabel: 'Compare with Solution',
+        inContextMenu: true,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'solution'),
+        action: (file) =>
+          this.showDiffModal(file || this.activeFile || this._pickDefaultFile(), 'solution')
+      },
+      {
+        id: 'compare-starter',
+        paletteLabel: 'CodeLab: Compare Active File with Starter Template (Diff)',
+        menuLabel: 'Compare with Starter',
+        inContextMenu: true,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'starter'),
+        action: (file) =>
+          this.showDiffModal(file || this.activeFile || this._pickDefaultFile(), 'starter')
+      },
+      {
+        id: 'apply-solution',
+        paletteLabel: 'CodeLab: Apply Reference Solution to Active File',
+        inContextMenu: false,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'solution'),
+        action: (file) => this.applyReferenceSolution(file || this.activeFile || null)
+      }
+    ];
+  }
+
+  _normalizeContextMenuItems(items = []) {
+    const normalized = [];
+    for (const item of items) {
+      if (!item) continue;
+      if (item.divider) {
+        if (normalized.length === 0 || normalized[normalized.length - 1].divider) continue;
+        normalized.push(item);
+      } else {
+        normalized.push(item);
+      }
+    }
+    while (normalized.length > 0 && normalized[normalized.length - 1].divider) {
+      normalized.pop();
+    }
+    return normalized;
+  }
+
   // ── Right-Click & Keyboard Context Menu ─────────────────────────────────
   _openContextMenuForTarget(targetEl, coords = null) {
     if (!targetEl || typeof targetEl.closest !== 'function') return false;
@@ -19571,6 +19728,15 @@ class CodeLabWorkbench {
       return { x: fallbackX, y: fallbackY };
     };
 
+    const getDiffMenuItems = (fname) =>
+      this._getLabDiffCommandDefs()
+        .filter((cmd) => cmd.inContextMenu && cmd.when(fname))
+        .map((cmd) => ({
+          label: cmd.menuLabel,
+          action: cmd.id,
+          target: fname
+        }));
+
     const tabEl = targetEl.closest('.codelab-tab');
     if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
       const fname = tabEl.dataset.clFile || tabEl.dataset.tabFile;
@@ -19579,19 +19745,28 @@ class CodeLabWorkbench {
         tabEl.closest('[data-editor-group]')?.dataset.editorGroup ||
         'primary';
       const pos = resolveCoords(tabEl, 120, 80);
+      const diffItems = getDiffMenuItems(fname);
       this.openContextMenu(
         pos.x,
         pos.y,
         [
-          { label: 'Close', shortcut: '⌘W', action: 'close-tab', target: fname },
+          {
+            label: 'Close',
+            shortcut: this._resolveShortcutBadge('workbench.action.closeActiveEditor'),
+            action: 'close-tab',
+            target: fname
+          },
           { label: 'Close Others', action: 'close-other-tabs', target: fname },
           { label: 'Close All', action: 'close-all-tabs', target: fname },
           { divider: true },
-          { label: 'Split Right', shortcut: '⌘\\', action: 'split-tab-right', target: fname },
+          {
+            label: 'Split Right',
+            shortcut: this._resolveShortcutBadge('workbench.action.splitEditorRight'),
+            action: 'split-tab-right',
+            target: fname
+          },
           { label: 'Split Down', action: 'split-tab-down', target: fname },
-          { divider: true },
-          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-          { label: 'Compare with Starter', action: 'compare-starter', target: fname }
+          ...(diffItems.length > 0 ? [{ divider: true }, ...diffItems] : [])
         ],
         { returnFocusEl: tabEl.querySelector('[role="tab"]') || tabEl }
       );
@@ -19602,6 +19777,7 @@ class CodeLabWorkbench {
     if (fileEl && (fileEl.dataset.clFile || fileEl.dataset.file)) {
       const fname = fileEl.dataset.clFile || fileEl.dataset.file;
       const pos = resolveCoords(fileEl, 120, 120);
+      const diffItems = getDiffMenuItems(fname);
       this.openContextMenu(
         pos.x,
         pos.y,
@@ -19615,9 +19791,7 @@ class CodeLabWorkbench {
             target: fname
           },
           { label: 'Duplicate File', action: 'duplicate-file', target: fname },
-          { divider: true },
-          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-          { label: 'Compare with Starter', action: 'compare-starter', target: fname },
+          ...(diffItems.length > 0 ? [{ divider: true }, ...diffItems] : []),
           { divider: true },
           { label: 'Download File', action: 'download-file', target: fname },
           {
@@ -19689,7 +19863,8 @@ class CodeLabWorkbench {
     const safeY = Math.max(8, Number(y) || 80);
 
     let assignedInitialTabStop = false;
-    const itemsHtml = items
+    const normalizedItems = this._normalizeContextMenuItems(items);
+    const itemsHtml = normalizedItems
       .map((item) => {
         if (item.divider) {
           return '<div class="codelab-context-menu__divider" role="separator"></div>';
@@ -19806,7 +19981,7 @@ class CodeLabWorkbench {
   _getPaletteCommands() {
     const isSqlMode = () =>
       Boolean(this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile)));
-    const isGuidedMode = () => Boolean(this.hasGuidedLab && this.mode === 'guided');
+    const isGuidedMode = () => this._isGuidedMode();
     const hasActiveFile = () => Boolean(this.activeFile);
 
     const builtin = [
@@ -19906,27 +20081,17 @@ class CodeLabWorkbench {
         label: 'View: Focus Problems Drawer Tab',
         action: () => this.switchDrawerTab('problems')
       },
-      {
-        id: 'compare-solution',
-        label: 'CodeLab: Compare Active File with Reference Solution (Diff)',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution')
-      },
-      {
-        id: 'compare-starter',
-        label: 'CodeLab: Compare Active File with Starter Template (Diff)',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter')
-      },
-      {
-        id: 'apply-solution',
-        label: 'CodeLab: Apply Reference Solution to Active File',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.applyReferenceSolution()
-      },
+      ...this._getLabDiffCommandDefs().map((cmd) => ({
+        id: cmd.id,
+        label: cmd.paletteLabel,
+        shortcut: '',
+        when: () => cmd.when(this.activeFile),
+        action: () => cmd.action(this.activeFile)
+      })),
       {
         id: 'new-file',
         label: 'File: New File...',
+        shortcut: this._resolveShortcutBadge('workbench.action.files.newUntitledFile'),
         action: () => this.startInlineCreate('file', '')
       },
       {
@@ -20110,6 +20275,7 @@ class CodeLabWorkbench {
       {
         id: 'git-clone',
         label: 'Git: Clone Public GitHub Repository...',
+        shortcut: this._resolveShortcutBadge('git.clone'),
         action: () => this.openCloneDialog()
       }
     ];
@@ -20154,17 +20320,14 @@ class CodeLabWorkbench {
         'workbench.action.focusFirstEditorGroup',
         'workbench.action.focusSecondEditorGroup',
         'workbench.action.moveEditorToNextGroup',
-        'workbench.action.closeEditorGroup'
+        'workbench.action.closeEditorGroup',
+        'workbench.action.files.newUntitledFile',
+        'git.clone'
       ]);
       const contributed = this.commands.getCommands(this.contextKeys || undefined);
-      const mod = getModular();
       for (const cmd of contributed) {
         if (builtinIds.has(cmd.id)) continue;
-        const kbRaw = this.keybindings ? this.keybindings.lookupKeybinding(cmd.id) : undefined;
-        const shortcut =
-          kbRaw && mod && typeof mod.formatShortcutBadge === 'function'
-            ? mod.formatShortcutBadge(kbRaw, true)
-            : kbRaw || '';
+        const shortcut = this._resolveShortcutBadge(cmd.id);
         builtin.push({
           id: cmd.id,
           label: cmd.category ? `${cmd.category}: ${cmd.title}` : cmd.title,
@@ -20633,6 +20796,10 @@ class CodeLabWorkbench {
     const baseFiles = this._getBaseFilesForModeAndLang(isStarter ? 'guided' : 'sandbox', this.lang);
     const refCode = baseFiles[file] !== undefined ? baseFiles[file] : '';
     const currentCode = this.files[file] !== undefined ? this.files[file] : '';
+    const hasSolutionSnapshot = this._hasBaseSnapshotForFile(file, 'solution');
+    const applySolutionTitle = hasSolutionSnapshot
+      ? 'Apply reference solution to this file'
+      : 'No reference solution snapshot is available for this file';
 
     // When comparing with starter: old = starter, new = current editor code
     // When comparing with solution: old = current editor code, new = reference solution
@@ -20724,7 +20891,7 @@ class CodeLabWorkbench {
                   <button type="button" class="codelab-seg__btn ${viewMode === 'unified' ? 'active' : ''}" data-cl-action="diff-mode" data-diff-mode="unified" data-diff-file="${escapeHtml(file)}" data-diff-target="${escapeHtml(compareTarget)}">Unified</button>
                   <button type="button" class="codelab-seg__btn ${viewMode === 'split' ? 'active' : ''}" data-cl-action="diff-mode" data-diff-mode="split" data-diff-file="${escapeHtml(file)}" data-diff-target="${escapeHtml(compareTarget)}">Split</button>
                 </div>
-                <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-diff-solution">Apply Reference Solution</button>
+                <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-diff-solution" data-diff-file="${escapeHtml(file)}" title="${escapeHtml(applySolutionTitle)}"${hasSolutionSnapshot ? '' : ' disabled'}>Apply Reference Solution</button>
                 ${this._renderModalCloseButton()}
               </div>
             </div>
@@ -22786,17 +22953,24 @@ class CodeLabWorkbench {
     this.closeModal();
   }
 
-  applyReferenceSolution() {
+  applyReferenceSolution(targetFile = null) {
     const refFiles = this._getBaseFilesForModeAndLang('sandbox', this.lang);
-    const targetFile = refFiles[this.activeFile] ? this.activeFile : this._pickDefaultFile();
-    if (refFiles[targetFile]) {
-      this.files[targetFile] = refFiles[targetFile];
-      this._saveState();
-      this._syncAllModels();
-      this._syncActiveFileToView();
+    const file = targetFile || this.activeFile || this._pickDefaultFile();
+    if (
+      !file ||
+      !refFiles ||
+      !Object.prototype.hasOwnProperty.call(refFiles, file) ||
+      typeof refFiles[file] !== 'string'
+    ) {
+      return false;
     }
+    this.files[file] = refFiles[file];
+    this._saveState();
+    this._syncAllModels();
+    this._syncActiveFileToView();
     this.closeModal();
     this.runTests();
+    return true;
   }
 
   // ── Execution Engine (Web Worker + Virtual Node Runtime) ───────────────
@@ -30068,9 +30242,7 @@ class CodeLabWorkbench {
       this.keybindings &&
       this.commands
     ) {
-      const isMac =
-        typeof navigator !== 'undefined' &&
-        /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
+      const isMac = this._isMacPlatform();
       const controller = new mod.KeybindingsEditorController({
         keybindings: this.keybindings,
         commands: this.commands,
