@@ -1223,6 +1223,12 @@ class CodeLabWorkbench {
     CodeLabWorkbench._instances.add(this);
     this.options = options || {};
     this.persistState = options.persistState !== false && options.persist !== false;
+    this.allowAutomaticTasks = options.allowAutomaticTasks === true;
+    this._workspaceTrustRevoked = false;
+    this._pendingFolderOpenTasks = [];
+    this._pendingFolderOpenFingerprint = '';
+    this._lastFolderOpenFingerprint = '';
+    this._folderOpenApprovedFingerprint = null;
     this._explicitThemeOption = Boolean(options.theme);
     this._explicitDrawerTabOption = Boolean(options.drawerTab);
     this._explicitSqlDialectOption = Boolean(options.sqlDialect || options.dialect);
@@ -4048,15 +4054,222 @@ class CodeLabWorkbench {
     }
   }
 
-  _runInitialFolderOpenTasks() {
-    if (!Array.isArray(this._workspaceTasks) || this._workspaceTasks.length === 0) return;
-    for (const t of this._workspaceTasks) {
-      if (t && t.runOn === 'folderOpen' && (t.id || t.label)) {
-        this.runTask(t.id || t.label).catch((err) => {
-          this.logger.warn('folderOpen task failed.', err);
-        });
+  _getFolderOpenTasks() {
+    if (!Array.isArray(this._workspaceTasks) || this._workspaceTasks.length === 0) return [];
+    return this._workspaceTasks.filter(
+      (t) =>
+        t &&
+        t.runOn === 'folderOpen' &&
+        typeof t.command === 'string' &&
+        t.command.trim() !== '' &&
+        (t.id || t.label)
+    );
+  }
+
+  _computeFolderOpenTasksFingerprint(tasks) {
+    const normalized = (Array.isArray(tasks) ? tasks : []).map((t) => ({
+      id: String((t && t.id) || ''),
+      label: String((t && t.label) || ''),
+      command: String((t && t.command) || '')
+    }));
+    const payload = JSON.stringify(normalized);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x84222325;
+    for (let i = 0; i < payload.length; i++) {
+      const ch = payload.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= ch ^ ((i & 0xff) + 1);
+      h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+    return `v1:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}:${payload.length}`;
+  }
+
+  _getFolderOpenTrustStorageKey() {
+    return `codelab_auto_tasks_trust_v1:${this.labId || 'workspace'}`;
+  }
+
+  _getApprovedFolderOpenFingerprint() {
+    if (this._folderOpenApprovedFingerprint) {
+      return this._folderOpenApprovedFingerprint;
+    }
+    if (!this.persistState) {
+      return null;
+    }
+    const raw = safeStorageGet(this._getFolderOpenTrustStorageKey(), this.logger);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.version === 1 && typeof parsed.fingerprint === 'string') {
+        return parsed.fingerprint;
+      }
+    } catch (err) {
+      this.logger.debug('Ignoring malformed folderOpen trust record.', err);
+    }
+    return null;
+  }
+
+  _saveApprovedFolderOpenFingerprint(fingerprint) {
+    const fp = typeof fingerprint === 'string' ? fingerprint : '';
+    this._folderOpenApprovedFingerprint = fp || null;
+    if (!this.persistState || !fp) return;
+    safeStorageSet(
+      this._getFolderOpenTrustStorageKey(),
+      JSON.stringify({
+        version: 1,
+        fingerprint: fp,
+        approvedAt: Date.now()
+      }),
+      this.logger
+    );
+  }
+
+  _clearApprovedFolderOpenFingerprint() {
+    this._folderOpenApprovedFingerprint = null;
+    if (this.persistState) {
+      safeStorageRemove(this._getFolderOpenTrustStorageKey(), this.logger);
+    }
+  }
+
+  _revokeFolderOpenTaskTrust() {
+    this._workspaceTrustRevoked = true;
+    this._pendingFolderOpenTasks = [];
+    this._pendingFolderOpenFingerprint = '';
+    this._lastFolderOpenFingerprint = '';
+    this._clearApprovedFolderOpenFingerprint();
+  }
+
+  _canAutoRunFolderOpenTasks(fingerprint) {
+    if (!fingerprint) return false;
+    if (this.allowAutomaticTasks === true && !this._workspaceTrustRevoked) {
+      return true;
+    }
+    const approved = this._getApprovedFolderOpenFingerprint();
+    return Boolean(approved && approved === fingerprint);
+  }
+
+  _executeFolderOpenTasks(tasks) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return;
+    for (const t of tasks) {
+      if (t && t.runOn === 'folderOpen' && t.command && (t.id || t.label)) {
+        Promise.resolve()
+          .then(() => this.runTask(t.id || t.label))
+          .catch((err) => {
+            this.logger.warn(`Auto-task "${t.label || t.id}" failed on folderOpen.`, err);
+          });
       }
     }
+  }
+
+  _promptFolderOpenTasksConsent(tasks, fingerprint) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return false;
+    if (!this.container || typeof this.container.querySelector !== 'function') return false;
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return false;
+
+    const idPrefix = 'cl-folder-open-tasks';
+    const taskCount = tasks.length;
+    const heading =
+      taskCount === 1
+        ? 'Allow Automatic Workspace Task?'
+        : `Allow ${taskCount} Automatic Workspace Tasks?`;
+    const itemsHtml = tasks
+      .map((t) => {
+        const label = String((t && (t.label || t.id)) || 'Workspace Task');
+        const cmd = String((t && t.command) || '');
+        return `<li class="codelab-auto-tasks-item"><div class="codelab-auto-tasks-label">${escapeHtml(label)}</div><code class="codelab-auto-tasks-cmd">${escapeHtml(cmd)}</code></li>`;
+      })
+      .join('');
+
+    this._captureModalReturnFocus();
+    slot.innerHTML = `
+      <dialog class="codelab-dialog" closedby="any" aria-labelledby="${idPrefix}-modal-title" aria-describedby="${idPrefix}-modal-desc" style="max-width:520px;">
+        <div class="codelab-modal" role="document">
+          <div class="codelab-modal__header">
+            <span id="${idPrefix}-modal-title">${escapeHtml(heading)}</span>
+            ${this._renderModalCloseButton()}
+          </div>
+          <div class="codelab-modal__body">
+            <p id="${idPrefix}-modal-desc" class="cl-ui-modal-desc">This workspace defines ${taskCount === 1 ? 'a task' : `${taskCount} tasks`} configured to run automatically on folder open in <code>.codelab/tasks.json</code>. Only allow tasks from workspaces you trust.</p>
+            <ul class="codelab-auto-tasks-list">${itemsHtml}</ul>
+            <div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+              <button type="button" class="codelab-btn" id="${idPrefix}-cancel-btn" data-cl-action="close-modal">Do Not Run</button>
+              <button type="button" class="codelab-btn codelab-btn--danger" id="${idPrefix}-confirm-btn">Allow &amp; Run</button>
+            </div>
+          </div>
+        </div>
+      </dialog>
+    `;
+
+    const dlg = this._openModalDialog(slot, { initialFocus: `#${idPrefix}-cancel-btn` });
+    if (!dlg) {
+      slot.innerHTML = '';
+      return false;
+    }
+    dlg.addEventListener('keydown', (ev) => {
+      if (ev && ev.key === 'Escape') {
+        ev.preventDefault();
+        this.closeModal();
+      }
+    });
+    const cancelBtn = slot.querySelector(`#${idPrefix}-cancel-btn`);
+    const confirmBtn = slot.querySelector(`#${idPrefix}-confirm-btn`);
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+    }
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', () => {
+        const queued = Array.isArray(this._pendingFolderOpenTasks)
+          ? [...this._pendingFolderOpenTasks]
+          : [...tasks];
+        this._saveApprovedFolderOpenFingerprint(fingerprint);
+        this._pendingFolderOpenTasks = [];
+        this._pendingFolderOpenFingerprint = '';
+        this.closeModal({ restoreFocus: true });
+        this._executeFolderOpenTasks(queued);
+      });
+    }
+    return true;
+  }
+
+  _handleFolderOpenTasks({ trigger = 'mount' }: any = {}) {
+    const folderOpenTasks = this._getFolderOpenTasks();
+    if (folderOpenTasks.length === 0) {
+      this._pendingFolderOpenTasks = [];
+      this._pendingFolderOpenFingerprint = '';
+      this._lastFolderOpenFingerprint = '';
+      return false;
+    }
+
+    const fingerprint = this._computeFolderOpenTasksFingerprint(folderOpenTasks);
+    if (trigger === 'config-change' && fingerprint === this._lastFolderOpenFingerprint) {
+      return false;
+    }
+
+    if (trigger === 'config-change') {
+      const approved = this._getApprovedFolderOpenFingerprint();
+      if (approved && approved !== fingerprint) {
+        this._clearApprovedFolderOpenFingerprint();
+      }
+    }
+
+    this._lastFolderOpenFingerprint = fingerprint;
+
+    if (this._canAutoRunFolderOpenTasks(fingerprint)) {
+      this._pendingFolderOpenTasks = [];
+      this._pendingFolderOpenFingerprint = '';
+      this._executeFolderOpenTasks(folderOpenTasks);
+      return true;
+    }
+
+    this._pendingFolderOpenTasks = folderOpenTasks;
+    this._pendingFolderOpenFingerprint = fingerprint;
+    this._promptFolderOpenTasksConsent(folderOpenTasks, fingerprint);
+    return false;
+  }
+
+  _runInitialFolderOpenTasks() {
+    this._handleFolderOpenTasks({ trigger: 'mount' });
   }
 
   _ensureSystemColorSchemeListener() {
@@ -5113,6 +5326,7 @@ class CodeLabWorkbench {
           localStorage.removeItem(`sd_codelab_${id}`);
           localStorage.removeItem(`codelab_${id}`);
           localStorage.removeItem(`codelab:project:${id}`);
+          localStorage.removeItem(`codelab_auto_tasks_trust_v1:${id}`);
         }
       } catch (err) {
         this.logger.debug(`localStorage cleanup skipped for ${id}.`, err);
@@ -23978,6 +24192,7 @@ class CodeLabWorkbench {
       const snapshot = result.payload;
       if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
         this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
+        this._revokeFolderOpenTaskTrust();
         this.files = { ...snapshot.files };
         if (
           snapshot.lang &&
@@ -23999,6 +24214,7 @@ class CodeLabWorkbench {
         this.openTabs = Object.keys(this.files);
         this._renderFileLists();
         this._renderBreadcrumbs();
+        this._syncDotCodelabConfig({ isInitialMount: false });
         this._syncAllModels();
         if (this.activeFile) this.openFile(this.activeFile);
         this._showToast('Restored workspace from snapshot URL', 'success');
@@ -25629,19 +25845,16 @@ class CodeLabWorkbench {
           'tasks'
         );
       }
-      if (isInitialMount) {
-        for (const task of this._workspaceTasks) {
-          if (task.runOn === 'folderOpen' && task.command) {
-            Promise.resolve()
-              .then(() => this.runTask(task.id))
-              .catch((err) => {
-                this.logger.warn(`Auto-task "${task.label}" failed on folderOpen.`, err);
-              });
-          }
-        }
+      if (!this._isBooting) {
+        this._handleFolderOpenTasks({ trigger: isInitialMount ? 'mount' : 'config-change' });
       }
     } else {
       this._workspaceTasks = [];
+      if (!this._isBooting) {
+        this._pendingFolderOpenTasks = [];
+        this._pendingFolderOpenFingerprint = '';
+        this._lastFolderOpenFingerprint = '';
+      }
       if (
         this._diagnosticsStore &&
         typeof this._diagnosticsStore.setFileDiagnostics === 'function'
@@ -26889,6 +27102,7 @@ class CodeLabWorkbench {
     const count = Object.keys(report.files).length;
     const nextFiles =
       options && options.merge === true ? { ...(this.files || {}), ...report.files } : report.files;
+    this._revokeFolderOpenTaskTrust();
     this.setFiles(nextFiles, options);
     this._syncFilesToShellVfs();
     if (options && options.showToast && typeof this._showToast === 'function') {
@@ -31244,6 +31458,7 @@ class CodeLabWorkbench {
           this._copyVfsTree(stagingVfs, this.shell.vfs, '/workspace');
         }
 
+        this._revokeFolderOpenTaskTrust();
         this.setFiles(cleanSnapshot, {
           keepGitDir: true,
           folders: stagedCleanFolders,
@@ -31317,6 +31532,7 @@ class CodeLabWorkbench {
           }
           this._copyVfsTree(stagingVfs, this.shell.vfs, targetDir);
         }
+        this._revokeFolderOpenTaskTrust();
         this._syncVfsSnapshot(null, false, { suppressAutoOpenTabs: true });
         if (!hadOpenTabs) {
           const subPrefix = `${parsed.repo}/`;

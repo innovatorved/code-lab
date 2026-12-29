@@ -10187,3 +10187,40 @@ dialog.codelab-dialog::backdrop {
     display: none !important;
   }
 }
+
+/* ── Automatic folderOpen Tasks Consent Modal List ────────────────────────── */
+.codelab-auto-tasks-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.codelab-auto-tasks-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm, 6px);
+  background: var(--cl-bg-panel);
+}
+
+.codelab-auto-tasks-label {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--cl-fg);
+}
+
+.codelab-auto-tasks-cmd {
+  display: block;
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  color: var(--cl-fg-muted);
+  word-break: break-all;
+  white-space: pre-wrap;
+}

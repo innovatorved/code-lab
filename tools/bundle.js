@@ -1303,6 +1303,8 @@ export interface CodeLabOptions {
   editorEngine?: 'sql' | 'monaco';
   /** Set to false to disable localStorage persistence and use in-memory state only */
   persistState?: boolean;
+  /** Explicitly opt in to running .codelab/tasks.json folderOpen tasks automatically on mount (default: false) */
+  allowAutomaticTasks?: boolean;
   /** Custom log sink or logger instance */
   logger?: CodeLabLogSink | CodeLabLogger | null;
   /** Enable verbose debug logging */
