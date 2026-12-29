@@ -28,6 +28,66 @@ const _bootDebug =
     ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
     : () => {};
 
+const IMAGE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml'
+};
+
+const IMAGE_PREVIEW_ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
+
+function getRasterImageMimeType(filename: string): string | null {
+  if (!filename) return null;
+  const match = String(filename).match(/\.(png|jpe?g|gif|webp|ico)$/i);
+  if (!match) return null;
+  return IMAGE_PREVIEW_MIME_BY_EXT[match[1].toLowerCase()] || null;
+}
+
+function isSvgFile(filename: string): boolean {
+  return Boolean(filename && /\.svg$/i.test(String(filename)));
+}
+
+function formatImageByteSize(bytes: number): string {
+  const safeBytes = Number.isFinite(bytes) && bytes >= 0 ? bytes : 0;
+  if (safeBytes < 1024) return `${Math.round(safeBytes)} B`;
+  if (safeBytes < 1024 * 1024) return `${(safeBytes / 1024).toFixed(1)} KB`;
+  return `${(safeBytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeSvgMarkup(svgText: string): string {
+  if (typeof svgText !== 'string' || !svgText) return '';
+  let out = svgText;
+  // Strip <script> and <foreignObject> elements (paired and self-closing)
+  out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  out = out.replace(/<script\b[^>]*\/?>/gi, '');
+  out = out.replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject\s*>/gi, '');
+  out = out.replace(/<foreignObject\b[^>]*\/?>/gi, '');
+  // Strip inline event handler attributes (onload, onclick, onerror, etc.)
+  out = out.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Strip unsafe URL protocols from href, xlink:href, src, action, formaction
+  out = out.replace(
+    /\s+((?:xlink:)?href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (fullMatch, _attrName, dqVal, sqVal, bareVal) => {
+      const rawVal = dqVal ?? sqVal ?? bareVal ?? '';
+      const decoded = rawVal
+        .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_m, dec) => String.fromCharCode(parseInt(dec, 10)))
+        .replace(/[\u0000-\u0020]+/g, '');
+      if (/^(?:javascript|vbscript):/i.test(decoded) || /^data:text\/html/i.test(decoded)) {
+        return '';
+      }
+      return fullMatch;
+    }
+  );
+  // Neutralize javascript: inside CSS url(...)
+  out = out.replace(/url\(\s*(['"]?)\s*javascript:[^)]*\)/gi, 'none');
+  return out;
+}
+
 const terminalModule = (root && root.CodeLabTerminal) || null;
 const shellModule = (root && root.CodeLabShell) || null;
 const runtimeModule = (root && root.CodeLabRuntime) || null;
@@ -1803,6 +1863,13 @@ class CodeLabWorkbench {
     this._editorInitialized = false;
     this._activeSplitterCleanup = null;
     this._mdPreviewOpen = false;
+    this._svgPreviewOpen = false;
+    this._imagePreviewBlobUrl = null;
+    this._imagePreviewZoom = 'fit';
+    this._imagePreviewFile = null;
+    this._imagePreviewSignature = null;
+    this._imagePreviewNaturalSize = null;
+    this._imagePreviewByteLength = 0;
     this._fallbackHistory = new Map();
     this._activeCloneAbortController = null;
     this._cloneCancelledByUser = false;
@@ -7883,6 +7950,7 @@ class CodeLabWorkbench {
                       <textarea class="codelab-fallback-editor" id="cl-fallback-editor" spellcheck="false" aria-label="Code Editor" aria-describedby="cl-fallback-editor-hint"></textarea>
                     </div>
                     <div class="codelab-md-preview prose" id="cl-md-preview" style="display:none"></div>
+                    <div class="codelab-image-preview" id="cl-image-preview" role="region" aria-label="Image Preview" style="display:none"></div>
                     <div class="codelab-settings-host" id="cl-settings-host" role="region" aria-label="Settings Editor" hidden style="display:none"></div>
                     <div class="codelab-welcome-host" id="cl-welcome-host" role="region" aria-label="Welcome" hidden style="display:none"></div>
                     <div class="codelab-inline-diff-host" id="cl-inline-diff-container" data-role="scm-diff-host" role="region" aria-label="Source Control Diff View" hidden style="display:none"></div>
@@ -9821,6 +9889,16 @@ class CodeLabWorkbench {
           </button>`
         : '';
 
+    const svgToggleHtml =
+      this.activeFile &&
+      isSvgFile(this.activeFile) &&
+      effectiveActiveTab !== '__settings__' &&
+      effectiveActiveTab !== '__welcome__'
+        ? `<button type="button" class="codelab-pkg-btn ${this._svgPreviewOpen ? 'active' : ''}" data-cl-action="toggle-svg-preview" aria-pressed="${Boolean(this._svgPreviewOpen)}" title="${this._svgPreviewOpen ? 'Edit SVG Source' : 'Open SVG Preview'}">
+            <span>${this._svgPreviewOpen ? 'Edit Source' : 'Preview'}</span>
+          </button>`
+        : '';
+
     const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="Split Editor Right (⌘\\)" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
 
     tabsEl.innerHTML = tablistOwnerHtml + welcomeTabHtml + tabsHtml + settingsTabHtml;
@@ -9834,7 +9912,8 @@ class CodeLabWorkbench {
     this._renderExplorerOutlineAndTimeline();
     const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
     if (tabsActionsEl) {
-      tabsActionsEl.innerHTML = mdToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
+      tabsActionsEl.innerHTML =
+        mdToggleHtml + svgToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
     }
     if (this._isSplitOpen()) {
       this._renderSecondaryTabs();
@@ -15998,7 +16077,9 @@ class CodeLabWorkbench {
         if (
           liveFallbackWrap &&
           this.activeFile &&
-          !(this.activeFile.endsWith('.md') && this._mdPreviewOpen)
+          !(this.activeFile.endsWith('.md') && this._mdPreviewOpen) &&
+          !(isSvgFile(this.activeFile) && this._svgPreviewOpen) &&
+          !getRasterImageMimeType(this.activeFile)
         ) {
           this._syncActiveFileToView();
         }
@@ -16562,6 +16643,7 @@ class CodeLabWorkbench {
     const fallbackWrap = this.container.querySelector('#cl-fallback-wrap');
     const fallbackEl = this.container.querySelector('#cl-fallback-editor');
     const mdPreview = this.container.querySelector('#cl-md-preview');
+    const imagePreview = this.container.querySelector('#cl-image-preview');
     const settingsHost = this.container.querySelector('#cl-settings-host');
     const welcomeHost = this.container.querySelector('#cl-welcome-host');
     const inlineDiffHost = this.container.querySelector('#cl-inline-diff-container');
@@ -16574,6 +16656,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       if (settingsHost) {
         settingsHost.hidden = true;
@@ -16606,6 +16689,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       if (inlineDiffHost) {
         inlineDiffHost.hidden = true;
@@ -16657,6 +16741,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       inlineDiffHost.hidden = false;
       if (inlineDiffHost.style) inlineDiffHost.style.display = 'flex';
@@ -16697,6 +16782,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (primaryEditor) {
         try {
           primaryEditor.setModel(null);
@@ -16708,6 +16794,28 @@ class CodeLabWorkbench {
         emptyEl.style.display = 'flex';
         this._renderEmptyEditorContent(emptyEl);
       }
+      finishSync();
+      return;
+    }
+
+    const rasterMime = getRasterImageMimeType(primaryFile);
+    if (rasterMime && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (sqlHost) sqlHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (primaryEditor) {
+        try {
+          primaryEditor.setModel(null);
+        } catch (err) {
+          this.logger.debug('editor.setModel(null) failed.', err);
+        }
+      }
+      this._renderImagePreview(imagePreview, primaryFile, {
+        mimeType: rasterMime,
+        isSvg: false
+      });
       finishSync();
       return;
     }
@@ -16725,6 +16833,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (primaryEditor) {
         try {
           primaryEditor.setModel(null);
@@ -16773,6 +16882,7 @@ class CodeLabWorkbench {
     );
 
     if (isMd && this._mdPreviewOpen) {
+      this._hideImagePreview(imagePreview);
       if (monacoHost) monacoHost.style.display = 'none';
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -16780,7 +16890,17 @@ class CodeLabWorkbench {
         mdPreview.style.display = 'block';
         mdPreview.innerHTML = renderSimpleMarkdown(this.files[primaryFile] || '');
       }
+    } else if (isSvgFile(primaryFile) && this._svgPreviewOpen && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (sqlHost) sqlHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      this._renderImagePreview(imagePreview, primaryFile, {
+        mimeType: 'image/svg+xml',
+        isSvg: true
+      });
     } else if (useLightweightSqlEditor) {
+      this._hideImagePreview(imagePreview);
       if (mdPreview) mdPreview.style.display = 'none';
       if (monacoHost) monacoHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -16843,6 +16963,7 @@ class CodeLabWorkbench {
         }
       }
     } else {
+      this._hideImagePreview(imagePreview);
       if (mdPreview) {
         mdPreview.style.display = 'none';
         if (isMd) {
@@ -19328,6 +19449,19 @@ class CodeLabWorkbench {
           }
         } else if (action === 'toggle-md-preview') {
           this.toggleMarkdownPreview();
+        } else if (action === 'toggle-svg-preview') {
+          this.toggleSvgPreview();
+        } else if (action === 'image-zoom-fit') {
+          this._setImagePreviewZoom('fit');
+        } else if (action === 'image-zoom-100') {
+          this._setImagePreviewZoom(100);
+        } else if (action === 'image-zoom-in') {
+          this._setImagePreviewZoom('in');
+        } else if (action === 'image-zoom-out') {
+          this._setImagePreviewZoom('out');
+        } else if (action === 'image-preview-download') {
+          const targetFile = actionBtn.dataset.clFile || this.activeFile;
+          if (targetFile) this._downloadImagePreviewFile(targetFile);
         }
         return;
       }
@@ -22367,6 +22501,8 @@ class CodeLabWorkbench {
       }
     }
     this._mdPreviewOpen = false;
+    this._svgPreviewOpen = false;
+    this._revokeImagePreviewUrl();
     this.completedSteps = new Set();
     this.folders = new Set();
     this.collapsedFolders = new Set();
@@ -30599,6 +30735,357 @@ class CodeLabWorkbench {
     return this._mdPreviewOpen;
   }
 
+  toggleSvgPreview(force?) {
+    this._svgPreviewOpen = typeof force === 'boolean' ? force : !this._svgPreviewOpen;
+    this._syncActiveFileToView();
+    if (!this._svgPreviewOpen) {
+      if (this.editor && typeof this.editor.focus === 'function') {
+        this.editor.focus();
+      } else if (this.container) {
+        const fb = this.container.querySelector('#cl-fallback-editor');
+        if (fb && typeof fb.focus === 'function') fb.focus();
+      }
+    }
+    return this._svgPreviewOpen;
+  }
+
+  _getImageMimeType(filename) {
+    return getRasterImageMimeType(filename) || (isSvgFile(filename) ? 'image/svg+xml' : null);
+  }
+
+  _sanitizeSvgMarkup(svgText) {
+    return sanitizeSvgMarkup(svgText);
+  }
+
+  _revokeImagePreviewUrl() {
+    if (this._imagePreviewBlobUrl) {
+      const urlToRevoke = this._imagePreviewBlobUrl;
+      this._imagePreviewBlobUrl = null;
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(urlToRevoke);
+        } catch (err) {
+          this.logger.debug('URL.revokeObjectURL failed.', err);
+        }
+      }
+    }
+    this._imagePreviewSignature = null;
+  }
+
+  _hideImagePreview(imagePreviewEl?) {
+    const el =
+      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+    if (el) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    }
+    this._revokeImagePreviewUrl();
+    this._imagePreviewFile = null;
+    this._imagePreviewNaturalSize = null;
+    this._imagePreviewByteLength = 0;
+  }
+
+  _readBinaryFileBytes(filename) {
+    const cleanRel = String(filename || '').replace(/^\/+/, '');
+    if (!cleanRel) return null;
+    const vfs =
+      this.shell && this.shell.vfs && typeof this.shell.vfs.readFileSync === 'function'
+        ? this.shell.vfs
+        : null;
+    if (vfs) {
+      try {
+        const rawBuf = vfs.readFileSync('/workspace/' + cleanRel);
+        if (rawBuf instanceof Uint8Array && rawBuf.byteLength > 0) {
+          return rawBuf;
+        }
+        if (typeof rawBuf === 'string' && rawBuf.length > 0) {
+          const bytes = new Uint8Array(rawBuf.length);
+          for (let i = 0; i < rawBuf.length; i++) {
+            bytes[i] = rawBuf.charCodeAt(i) & 0xff;
+          }
+          return bytes;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+    if (
+      this._cachedBinaryFilesSnapshot &&
+      Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, cleanRel)
+    ) {
+      const cached = this._cachedBinaryFilesSnapshot[cleanRel];
+      if (cached instanceof Uint8Array && cached.byteLength > 0) {
+        return cached;
+      }
+    }
+    const rawFile = this.files ? this.files[filename] : undefined;
+    if (rawFile instanceof Uint8Array && rawFile.byteLength > 0) {
+      return rawFile;
+    }
+    if (typeof rawFile === 'string' && rawFile.length > 0) {
+      const bytes = new Uint8Array(rawFile.length);
+      for (let i = 0; i < rawFile.length; i++) {
+        bytes[i] = rawFile.charCodeAt(i) & 0xff;
+      }
+      return bytes;
+    }
+    return null;
+  }
+
+  _renderImagePreview(imagePreviewEl, filename, options: { mimeType: string; isSvg: boolean }) {
+    if (!imagePreviewEl) return;
+    const { mimeType, isSvg } = options;
+
+    let blobPart: BlobPart | null = null;
+    let byteLength = 0;
+    let invalidReason: string | null = null;
+
+    if (isSvg) {
+      const rawSvg = String(
+        this.files && this.files[filename] !== undefined ? this.files[filename] : ''
+      );
+      const sanitizedSvg = sanitizeSvgMarkup(rawSvg);
+      if (typeof TextEncoder !== 'undefined') {
+        byteLength = new TextEncoder().encode(rawSvg).byteLength;
+      } else {
+        byteLength = rawSvg.length;
+      }
+      if (!sanitizedSvg.trim() || !/<svg\b/i.test(sanitizedSvg)) {
+        invalidReason =
+          'Unable to preview SVG. The file is empty or does not contain a valid <svg> element.';
+      } else {
+        blobPart = sanitizedSvg;
+      }
+    } else {
+      const bytes = this._readBinaryFileBytes(filename);
+      if (!bytes || bytes.byteLength === 0) {
+        byteLength = 0;
+        invalidReason = 'Unable to preview image. The binary image data is empty or unreadable.';
+      } else {
+        byteLength = bytes.byteLength;
+        blobPart = new Uint8Array(bytes);
+      }
+    }
+
+    const signature = `${filename}|${mimeType}|${byteLength}|${isSvg ? String(blobPart || '').length : ''}|${invalidReason || ''}`;
+    if (
+      this._imagePreviewFile === filename &&
+      this._imagePreviewSignature === signature &&
+      imagePreviewEl.style.display === 'flex' &&
+      (this._imagePreviewBlobUrl || invalidReason)
+    ) {
+      this._applyImagePreviewZoom(imagePreviewEl);
+      return;
+    }
+
+    if (this._imagePreviewFile !== filename) {
+      this._imagePreviewZoom = 'fit';
+      this._imagePreviewNaturalSize = null;
+    }
+
+    this._revokeImagePreviewUrl();
+    this._imagePreviewFile = filename;
+    this._imagePreviewByteLength = byteLength;
+    this._imagePreviewSignature = signature;
+
+    let blobUrl = '';
+    if (!invalidReason && blobPart !== null) {
+      if (
+        typeof Blob !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        try {
+          const blob = new Blob([blobPart], {
+            type: isSvg ? 'image/svg+xml;charset=utf-8' : mimeType
+          });
+          blobUrl = URL.createObjectURL(blob);
+          this._imagePreviewBlobUrl = blobUrl;
+        } catch (err) {
+          this.logger.debug('Failed to create image preview blob URL.', err);
+          invalidReason = 'Unable to create preview for this image.';
+        }
+      } else {
+        invalidReason = 'Image preview is unavailable in this environment.';
+      }
+    }
+
+    const sizeLabel = formatImageByteSize(byteLength);
+    const zoomMode = this._imagePreviewZoom;
+    const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
+    const dimsText = this._imagePreviewNaturalSize
+      ? `${this._imagePreviewNaturalSize.width} × ${this._imagePreviewNaturalSize.height} px`
+      : '—';
+
+    imagePreviewEl.style.display = 'flex';
+    imagePreviewEl.innerHTML = `
+      <div class="codelab-image-preview__toolbar" role="toolbar" aria-label="Image Preview Controls">
+        <div class="codelab-image-preview__zoom-group">
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 'fit' ? 'active' : ''}" data-cl-action="image-zoom-fit" aria-pressed="${zoomMode === 'fit'}" title="Fit image to viewport">Fit</button>
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 100 ? 'active' : ''}" data-cl-action="image-zoom-100" aria-pressed="${zoomMode === 100}" title="Actual size (100%)">100%</button>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <span class="codelab-image-preview__zoom-readout" data-role="image-zoom-readout">${escapeHtml(zoomLabel)}</span>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
+        <div class="codelab-image-preview__meta">
+          <span class="codelab-image-preview__meta-item" data-role="image-dimensions">${escapeHtml(dimsText)}</span>
+          <span class="codelab-image-preview__meta-sep" aria-hidden="true">·</span>
+          <span class="codelab-image-preview__meta-item" data-role="image-size">${escapeHtml(sizeLabel)}</span>
+        </div>
+        <div class="codelab-image-preview__actions">
+          <button type="button" class="codelab-image-preview__btn codelab-image-preview__btn--download" data-cl-action="image-preview-download" data-cl-file="${escapeHtml(filename)}" title="Download ${escapeHtml(filename)}" aria-label="Download ${escapeHtml(filename)}">${CL_ICONS.download || ''}<span>Download</span></button>
+        </div>
+      </div>
+      <div class="codelab-image-preview__stage" data-role="image-stage">
+        ${
+          invalidReason
+            ? `<div class="codelab-image-preview__error" role="status"><strong>${escapeHtml(filename)}</strong><span>${escapeHtml(invalidReason)}</span></div>`
+            : `<img class="codelab-image-preview__img" data-role="image-preview-img" src="${escapeHtml(blobUrl)}" alt="${escapeHtml(filename)}" />`
+        }
+      </div>
+    `;
+
+    const imgEl = imagePreviewEl.querySelector('[data-role="image-preview-img"]');
+    if (imgEl) {
+      const handleLoad = () => {
+        const w = Number(imgEl.naturalWidth || 0);
+        const h = Number(imgEl.naturalHeight || 0);
+        if (w > 0 && h > 0) {
+          this._imagePreviewNaturalSize = { width: w, height: h };
+          const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
+          if (dimsEl) dimsEl.textContent = `${w} × ${h} px`;
+        }
+        this._applyImagePreviewZoom(imagePreviewEl);
+      };
+      const handleError = () => {
+        this._imagePreviewNaturalSize = null;
+        const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
+        if (dimsEl) dimsEl.textContent = '—';
+        const stageEl = imagePreviewEl.querySelector('[data-role="image-stage"]');
+        if (stageEl) {
+          stageEl.innerHTML = `<div class="codelab-image-preview__error" role="status"><strong>${escapeHtml(filename)}</strong><span>Unable to decode image. The file may be corrupted or use an unsupported format.</span></div>`;
+        }
+      };
+      if (typeof imgEl.addEventListener === 'function') {
+        imgEl.addEventListener('load', handleLoad);
+        imgEl.addEventListener('error', handleError);
+      }
+      if (imgEl.complete && Number(imgEl.naturalWidth || 0) > 0) {
+        handleLoad();
+      } else {
+        this._applyImagePreviewZoom(imagePreviewEl);
+      }
+    }
+  }
+
+  _applyImagePreviewZoom(imagePreviewEl?) {
+    const el =
+      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+    if (!el) return;
+    const zoomMode = this._imagePreviewZoom;
+    const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
+    const readout = el.querySelector('[data-role="image-zoom-readout"]');
+    if (readout) readout.textContent = zoomLabel;
+
+    const fitBtn = el.querySelector('[data-cl-action="image-zoom-fit"]');
+    if (fitBtn) {
+      fitBtn.classList.toggle('active', zoomMode === 'fit');
+      fitBtn.setAttribute('aria-pressed', String(zoomMode === 'fit'));
+    }
+    const actualBtn = el.querySelector('[data-cl-action="image-zoom-100"]');
+    if (actualBtn) {
+      actualBtn.classList.toggle('active', zoomMode === 100);
+      actualBtn.setAttribute('aria-pressed', String(zoomMode === 100));
+    }
+
+    const imgEl = el.querySelector('[data-role="image-preview-img"]');
+    if (imgEl && imgEl.style) {
+      if (zoomMode === 'fit') {
+        imgEl.classList.remove('codelab-image-preview__img--zoomed');
+        imgEl.style.width = '';
+        imgEl.style.height = '';
+        imgEl.style.maxWidth = '100%';
+        imgEl.style.maxHeight = '100%';
+        imgEl.style.transform = '';
+      } else {
+        const pct = Number(zoomMode) || 100;
+        imgEl.classList.add('codelab-image-preview__img--zoomed');
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.maxHeight = 'none';
+        if (this._imagePreviewNaturalSize && this._imagePreviewNaturalSize.width > 0) {
+          imgEl.style.width = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.width * pct) / 100))}px`;
+          imgEl.style.height = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.height * pct) / 100))}px`;
+          imgEl.style.transform = '';
+        } else {
+          imgEl.style.width = '';
+          imgEl.style.height = '';
+          imgEl.style.transform = pct === 100 ? '' : `scale(${pct / 100})`;
+        }
+      }
+    }
+  }
+
+  _setImagePreviewZoom(modeOrDelta) {
+    if (modeOrDelta === 'fit') {
+      this._imagePreviewZoom = 'fit';
+    } else if (typeof modeOrDelta === 'number' && Number.isFinite(modeOrDelta)) {
+      this._imagePreviewZoom = Math.min(400, Math.max(25, Math.round(modeOrDelta)));
+    } else if (modeOrDelta === 'in' || modeOrDelta === 'out') {
+      const current =
+        this._imagePreviewZoom === 'fit' ? 100 : Number(this._imagePreviewZoom) || 100;
+      if (modeOrDelta === 'in') {
+        const next = IMAGE_PREVIEW_ZOOM_STEPS.find((step) => step > current);
+        this._imagePreviewZoom =
+          next ?? IMAGE_PREVIEW_ZOOM_STEPS[IMAGE_PREVIEW_ZOOM_STEPS.length - 1];
+      } else {
+        const prev = [...IMAGE_PREVIEW_ZOOM_STEPS].reverse().find((step) => step < current);
+        this._imagePreviewZoom = prev ?? IMAGE_PREVIEW_ZOOM_STEPS[0];
+      }
+    }
+    this._applyImagePreviewZoom();
+    return this._imagePreviewZoom;
+  }
+
+  _downloadImagePreviewFile(filename) {
+    if (!filename) return false;
+    const isSvg = isSvgFile(filename);
+    const mimeType = this._getImageMimeType(filename) || 'application/octet-stream';
+    const data = isSvg
+      ? String(this.files && this.files[filename] !== undefined ? this.files[filename] : '')
+      : this._readBinaryFileBytes(filename);
+    if (data === null || data === undefined) return false;
+    try {
+      if (
+        typeof Blob !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function' &&
+        typeof document !== 'undefined'
+      ) {
+        const blobData: BlobPart = data instanceof Uint8Array ? new Uint8Array(data) : String(data);
+        const blob = new Blob([blobData], {
+          type: isSvg ? 'image/svg+xml;charset=utf-8' : mimeType
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename.split('/').pop() || filename;
+        a.click();
+        setTimeout(() => {
+          if (typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(url);
+          }
+        }, 500);
+        return true;
+      }
+    } catch (err) {
+      this.logger.error(
+        `Failed to download image "${filename}".`,
+        err && err.message ? err.message : err
+      );
+    }
+    return false;
+  }
+
   _toggleMarkdownTask(filename, targetTaskIdx, newCheckedState) {
     const clean = String(filename || '')
       .trim()
@@ -31461,6 +31948,7 @@ class CodeLabWorkbench {
 
   destroy() {
     this._destroyed = true;
+    this._revokeImagePreviewUrl();
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {

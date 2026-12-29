@@ -87,6 +87,7 @@ const SUITES = [
   'tests/test-accessibility.js',
   'tests/test-tablist-accessibility.js',
   'tests/test-split-editor-groups.js',
+  'tests/test-image-preview.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
