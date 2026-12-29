@@ -718,16 +718,18 @@ async function runSuite() {
 
   console.log('\n--- Suite D: Service Worker Bridge ---');
 
-  await test('D1 _handleServiceWorkerMessage dispatches via the port table and replies', async () => {
+  await test('D1 _handleServiceWorkerMessage dispatches via the port table and replies with transferable ArrayBuffer', async () => {
     const wb = workbenchWithServer(
       'm3-sw',
       3000,
       '<html><head><title>SW</title></head><body>Served via SW</body></html>'
     );
     let reply = null;
+    let replyTransfer = null;
     const replyPort = {
-      postMessage: (data) => {
+      postMessage: (data, transfer) => {
         reply = data;
+        replyTransfer = transfer;
       }
     };
     await wb._handleServiceWorkerMessage({
@@ -743,7 +745,14 @@ async function runSuite() {
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(reply, 'the workbench should reply on the message channel');
     assert.equal(reply.status, 200);
-    assert.match(reply.body, /Served via SW/);
+    assert.ok(reply.body instanceof ArrayBuffer, 'reply.body should be an ArrayBuffer');
+    assert.deepEqual(
+      replyTransfer,
+      [reply.body],
+      'replyPort.postMessage should transfer [res.body]'
+    );
+    const decoded = new TextDecoder('utf-8').decode(reply.body);
+    assert.match(decoded, /Served via SW/);
     assert.ok(
       reply.headers &&
         /text\/html/i.test(reply.headers['content-type'] || reply.headers['Content-Type'] || ''),
@@ -780,6 +789,405 @@ async function runSuite() {
     const iframe = wb.container.querySelector('#cl-preview-iframe');
     const srcdoc = iframe.getAttribute('srcdoc') || '';
     assert.match(srcdoc, /Preview unavailable/i);
+  });
+
+  // Binary fixture payloads with non-UTF-8 byte sequences (0x80..0xff) that would
+  // be silently corrupted to U+FFFD if decoded as UTF-8 text.
+  const PNG_BYTES = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0xff, 0xfe, 0x80, 0xc3
+  ]);
+  const WOFF2_BYTES = new Uint8Array([
+    0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00, 0x80, 0x90, 0xa0, 0xb0, 0xf0, 0xff, 0xfe, 0x01
+  ]);
+  const WASM_BYTES = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x81, 0x82, 0xfe, 0xff
+  ]);
+  const UNTYPED_BIN_BYTES = new Uint8Array([
+    0x00, 0xff, 0xfe, 0xfd, 0x80, 0x81, 0xc0, 0xc1, 0xde, 0xad, 0xbe, 0xef
+  ]);
+
+  await test('D4 binary assets (PNG, WOFF2, WASM, untyped) round-trip bit-exact from virtual and static servers', async () => {
+    // 1. Virtual HTTP server via portTable (including untyped binary without Content-Type).
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-binary-virtual',
+      files: { 'index.html': '<!doctype html><html><body>hi</body></html>' }
+    });
+    const routes = {
+      '/logo.png': { bytes: PNG_BYTES, headers: { 'Content-Type': 'image/png' } },
+      '/font.woff2': { bytes: WOFF2_BYTES, headers: { 'Content-Type': 'font/woff2' } },
+      '/mod.wasm': { bytes: WASM_BYTES, headers: { 'Content-Type': 'application/wasm' } },
+      '/raw.bin': { bytes: UNTYPED_BIN_BYTES, headers: {} }
+    };
+    wb.portTable.registerServer(3200, {
+      name: 'binary-virtual-server',
+      fetch: (req) => {
+        const u = new URL(req.url);
+        const entry = routes[u.pathname];
+        if (!entry) return new Response('not found', { status: 404 });
+        return new Response(entry.bytes, { status: 200, headers: entry.headers });
+      }
+    });
+
+    for (const [assetPath, entry] of Object.entries(routes)) {
+      let reply = null;
+      let transfer = null;
+      await wb._handleServiceWorkerMessage({
+        data: {
+          type: 'CODELAB_SW_DISPATCH',
+          port: 3200,
+          url: `http://127.0.0.1:3200${assetPath}`,
+          method: 'GET',
+          headers: {}
+        },
+        ports: [
+          {
+            postMessage: (data, xfer) => {
+              reply = data;
+              transfer = xfer;
+            }
+          }
+        ]
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      assert.ok(reply && reply.body instanceof ArrayBuffer, `${assetPath} returns ArrayBuffer`);
+      assert.deepEqual(transfer, [reply.body], `${assetPath} transfers [res.body]`);
+      assert.deepEqual(
+        Array.from(new Uint8Array(reply.body)),
+        Array.from(entry.bytes),
+        `${assetPath} bytes match source bit-for-bit`
+      );
+    }
+
+    // 2. Built-in static preview server (src/shell.ts) serving binary VFS files.
+    const wbStatic = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-binary-static',
+      files: { 'index.html': '<!doctype html><html><head></head><body>static</body></html>' }
+    });
+    wbStatic.shell.vfs.writeFileSync('/workspace/logo.png', PNG_BYTES);
+    wbStatic.shell.vfs.writeFileSync('/workspace/font.woff2', WOFF2_BYTES);
+    wbStatic.shell.vfs.writeFileSync('/workspace/mod.wasm', WASM_BYTES);
+    const staticPort = await wbStatic.previewApp();
+    assert.ok(staticPort, 'static preview server should start');
+
+    for (const [assetPath, expectedBytes] of [
+      ['/logo.png', PNG_BYTES],
+      ['/font.woff2', WOFF2_BYTES],
+      ['/mod.wasm', WASM_BYTES]
+    ]) {
+      const dispatched = await wbStatic._dispatchPreviewRequest({
+        port: staticPort,
+        url: `http://127.0.0.1:${staticPort}${assetPath}`,
+        method: 'GET'
+      });
+      assert.equal(dispatched.status, 200, `static ${assetPath} returns 200`);
+      assert.ok(dispatched.body instanceof ArrayBuffer, `static ${assetPath} returns ArrayBuffer`);
+      assert.deepEqual(
+        Array.from(new Uint8Array(dispatched.body)),
+        Array.from(expectedBytes),
+        `static ${assetPath} bytes match source bit-for-bit`
+      );
+    }
+    wb.destroy();
+    wbStatic.destroy();
+  });
+
+  await test('D5 codelab:preview-fetch preserves binary, empty ArrayBuffer, and null bodies with postMessage transfer list', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-preview-fetch-bin',
+      files: { 'index.html': '<html><body>fetch</body></html>' }
+    });
+    wb.portTable.registerServer(3201, {
+      name: 'fetch-bridge-server',
+      fetch: (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === '/wasm') {
+          return new Response(WASM_BYTES, { headers: { 'Content-Type': 'application/wasm' } });
+        }
+        if (u.pathname === '/empty') {
+          return new Response(new Uint8Array(0), {
+            headers: { 'Content-Type': 'application/octet-stream' }
+          });
+        }
+        if (u.pathname === '/nocontent') {
+          return new Response(null, { status: 204, statusText: 'No Content' });
+        }
+        if (u.pathname === '/notmodified') {
+          return new Response(null, { status: 304, statusText: 'Not Modified' });
+        }
+        return new Response('<html><body>ok</body></html>', {
+          headers: { 'Content-Type': 'text/html' }
+        });
+      }
+    });
+
+    const listeners = [];
+    const prevAdd = globalThis.window.addEventListener;
+    globalThis.window.addEventListener = (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    };
+    try {
+      await wb._openWebPreview(3201);
+      const iframe = wb.container.querySelector('#cl-preview-iframe');
+      const posted = [];
+      const fakeIframeWin = {
+        marker: 'fetch-bin-frame',
+        postMessage: (msg, origin, transfer) => {
+          posted.push({ msg, origin, transfer });
+        }
+      };
+      iframe.contentWindow = fakeIframeWin;
+      const listener = listeners[0];
+      assert.ok(listener, 'preview message listener should be installed');
+
+      const sendFetch = async (reqId, reqPath) => {
+        const before = posted.length;
+        listener({
+          source: fakeIframeWin,
+          data: { type: 'codelab:preview-fetch', reqId, port: 3201, path: reqPath, method: 'GET' }
+        });
+        for (let i = 0; i < 40 && posted.length === before; i++) {
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        return posted[posted.length - 1];
+      };
+
+      const wasmRes = await sendFetch('r-wasm', '/wasm');
+      assert.equal(wasmRes.msg.type, 'codelab:preview-fetch-res');
+      assert.ok(wasmRes.msg.body instanceof ArrayBuffer);
+      assert.deepEqual(wasmRes.transfer, [wasmRes.msg.body]);
+      assert.deepEqual(Array.from(new Uint8Array(wasmRes.msg.body)), Array.from(WASM_BYTES));
+
+      const emptyRes = await sendFetch('r-empty', '/empty');
+      assert.ok(
+        emptyRes.msg.body instanceof ArrayBuffer,
+        'empty ArrayBuffer must be preserved instead of falling back to empty string'
+      );
+      assert.equal(emptyRes.msg.body.byteLength, 0);
+      assert.deepEqual(emptyRes.transfer, [emptyRes.msg.body]);
+
+      const noContentRes = await sendFetch('r-204', '/nocontent');
+      assert.equal(noContentRes.msg.status, 204);
+      assert.equal(noContentRes.msg.body, null);
+      assert.equal(noContentRes.transfer, undefined, 'null body must not pass a transfer list');
+
+      const notModRes = await sendFetch('r-304', '/notmodified');
+      assert.equal(notModRes.msg.status, 304);
+      assert.equal(notModRes.msg.body, null);
+      assert.equal(notModRes.transfer, undefined, 'null body must not pass a transfer list');
+    } finally {
+      globalThis.window.addEventListener = prevAdd;
+      wb.destroy();
+    }
+  });
+
+  await test('D6 iframe codelab:preview-fetch-res shim preserves ArrayBuffer/Uint8Array, null-body statuses, and fallback Response methods', async () => {
+    const vm = require('node:vm');
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-shim-test',
+      files: { 'index.html': '<html><head></head><body>x</body></html>' }
+    });
+    const injected = wb._injectPreviewCsp('<html><head></head><body>x</body></html>', 3202);
+    const match = /<script data-codelab-preview-shims>([\s\S]*?)<\/script>/.exec(injected);
+    assert.ok(match, 'preview shim script should be injected');
+    const shimCode = match[1];
+
+    function bootShim({ ResponseCtor = Response } = {}) {
+      const msgListeners = [];
+      let lastPosted = null;
+      const win = {
+        location: { origin: 'null', protocol: 'about:', href: 'about:srcdoc', pathname: '/' },
+        addEventListener: (type, fn) => {
+          if (type === 'message') msgListeners.push(fn);
+        },
+        fetch: () => Promise.reject(new Error('origFetch should not be called')),
+        history: { pushState: () => {}, replaceState: () => {} },
+        parent: null
+      };
+      const parentWin = {
+        postMessage: (msg) => {
+          lastPosted = msg;
+        }
+      };
+      win.parent = parentWin;
+      const context = {
+        window: win,
+        parent: parentWin,
+        document: {
+          addEventListener: () => {},
+          createElement: () => ({}),
+          head: null
+        },
+        URL,
+        Response: ResponseCtor,
+        Headers,
+        TextDecoder,
+        TextEncoder,
+        ArrayBuffer,
+        Uint8Array,
+        Promise,
+        Map,
+        Set,
+        TypeError,
+        setTimeout,
+        clearTimeout,
+        console
+      };
+      vm.createContext(context);
+      vm.runInContext(shimCode, context);
+      return {
+        fetch: win.fetch,
+        respond: (payload) => {
+          for (const fn of msgListeners) {
+            fn({
+              data: { type: 'codelab:preview-fetch-res', reqId: lastPosted.reqId, ...payload }
+            });
+          }
+        }
+      };
+    }
+
+    // 1. Standard Response path: ArrayBuffer, Uint8Array, and 204/304 null bodies.
+    const standard = bootShim();
+    const pBin = standard.fetch('http://127.0.0.1:3202/logo.png');
+    standard.respond({
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'image/png' },
+      body: PNG_BYTES.slice().buffer
+    });
+    const resBin = await pBin;
+    assert.deepEqual(
+      Array.from(new Uint8Array(await resBin.clone().arrayBuffer())),
+      Array.from(PNG_BYTES),
+      'response.arrayBuffer() returns bit-exact bytes'
+    );
+    const blobBytes = new Uint8Array(await (await resBin.blob()).arrayBuffer());
+    assert.deepEqual(
+      Array.from(blobBytes),
+      Array.from(PNG_BYTES),
+      'response.blob() returns bit-exact bytes'
+    );
+
+    const pView = standard.fetch('http://127.0.0.1:3202/raw.bin');
+    standard.respond({
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      body: UNTYPED_BIN_BYTES
+    });
+    const resView = await pView;
+    assert.deepEqual(
+      Array.from(new Uint8Array(await resView.arrayBuffer())),
+      Array.from(UNTYPED_BIN_BYTES),
+      'Uint8Array (ArrayBuffer.isView) payload is passed directly without String() coercion'
+    );
+
+    const p204 = standard.fetch('http://127.0.0.1:3202/empty');
+    standard.respond({ status: 204, statusText: 'No Content', headers: {}, body: null });
+    const res204 = await p204;
+    assert.equal(res204.status, 204);
+    assert.equal((await res204.arrayBuffer()).byteLength, 0);
+
+    // 2. Fallback response object path when Response constructor throws.
+    const fallback = bootShim({
+      ResponseCtor: function BrokenResponse() {
+        throw new Error('Response unavailable');
+      }
+    });
+    const jsonBuf = new TextEncoder().encode('{"ok":true,"n":42}').buffer;
+    const pFallback = fallback.fetch('http://127.0.0.1:3202/api');
+    fallback.respond({
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+      body: jsonBuf
+    });
+    const resFallback = await pFallback;
+    assert.equal(resFallback.ok, true);
+    assert.equal(resFallback.status, 200);
+    assert.equal(await resFallback.text(), '{"ok":true,"n":42}');
+    const parsedJson = await resFallback.json();
+    assert.equal(parsedJson.ok, true);
+    assert.equal(parsedJson.n, 42);
+    assert.deepEqual(
+      Array.from(new Uint8Array(await resFallback.arrayBuffer())),
+      Array.from(new Uint8Array(jsonBuf))
+    );
+    wb.destroy();
+  });
+
+  await test('D7 srcdoc fallback decodes UTF-8 text/HTML ArrayBuffers and shows safe binary notice for binary assets', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-srcdoc-binary',
+      files: { 'index.js': '' }
+    });
+    wb.portTable.registerServer(3203, {
+      name: 'srcdoc-binary-server',
+      fetch: (req) => {
+        const u = new URL(req.url);
+        if (u.pathname === '/logo.png') {
+          return new Response(PNG_BYTES, { headers: { 'Content-Type': 'image/png' } });
+        }
+        if (u.pathname === '/data.json') {
+          return new Response('{"greeting":"héllo"}', {
+            headers: { 'Content-Type': 'application/json; charset=utf-8' }
+          });
+        }
+        return new Response(
+          '<!doctype html><html><head></head><body><h1>UTF-8 café</h1></body></html>',
+          {
+            headers: { 'Content-Type': 'text/html; charset=utf-8' }
+          }
+        );
+      }
+    });
+
+    await wb._openWebPreview(3203, '/');
+    let srcdoc = wb.container.querySelector('#cl-preview-iframe').getAttribute('srcdoc') || '';
+    assert.match(srcdoc, /UTF-8 café/);
+    assert.match(srcdoc, /<base href="\/__preview\/3203\/">/);
+
+    const stripShims = (html) =>
+      html.replace(/<script data-codelab-preview-shims>[\s\S]*?<\/script>/g, '');
+
+    await wb._previewGo('http://127.0.0.1:3203/data.json');
+    srcdoc = wb.container.querySelector('#cl-preview-iframe').getAttribute('srcdoc') || '';
+    assert.match(srcdoc, /héllo/);
+    assert.ok(!stripShims(srcdoc).includes('[object ArrayBuffer]'));
+
+    await wb._previewGo('http://127.0.0.1:3203/logo.png');
+    srcdoc = wb.container.querySelector('#cl-preview-iframe').getAttribute('srcdoc') || '';
+    assert.ok(
+      !stripShims(srcdoc).includes('[object ArrayBuffer]'),
+      'must never render [object ArrayBuffer]'
+    );
+    assert.match(srcdoc, /Binary asset \(image\/png, 16 bytes\)/);
+    assert.match(srcdoc, /http-equiv="Content-Security-Policy"/);
+    wb.destroy();
+  });
+
+  await test('D8 _dispatchPreviewRequest returns null body for 204, 205, and 304 status codes', async () => {
+    const wb = new CodeLabWorkbench(makeContainer(), {
+      labId: 'm3-null-body-statuses',
+      files: { 'index.js': '' }
+    });
+    wb.portTable.registerServer(3204, {
+      name: 'null-body-server',
+      fetch: (req) => {
+        const code = Number(new URL(req.url).pathname.slice(1)) || 204;
+        return new Response(null, { status: code });
+      }
+    });
+    for (const status of [204, 205, 304]) {
+      const dispatched = await wb._dispatchPreviewRequest({
+        port: 3204,
+        url: `http://127.0.0.1:3204/${status}`,
+        method: 'GET'
+      });
+      assert.equal(dispatched.status, status);
+      assert.equal(dispatched.body, null, `status ${status} must return null body`);
+    }
+    wb.destroy();
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

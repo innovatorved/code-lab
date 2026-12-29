@@ -13982,7 +13982,13 @@ class CodeLabWorkbench {
     const replyPort = event.ports && event.ports[0];
     if (!replyPort) return;
     this._dispatchPreviewRequest(data)
-      .then((res) => replyPort.postMessage(res))
+      .then((res) => {
+        if (res && res.body instanceof ArrayBuffer) {
+          replyPort.postMessage(res, [res.body]);
+        } else {
+          replyPort.postMessage(res);
+        }
+      })
       .catch((err) =>
         replyPort.postMessage({
           status: 500,
@@ -14016,18 +14022,32 @@ class CodeLabWorkbench {
     } catch (err) {
       this.logger.debug('Could not copy response headers in _dispatchPreviewRequest.', err);
     }
-    let bodyText = '';
-    try {
-      bodyText =
-        res && typeof res.text === 'function' ? await res.text() : String((res && res.body) || '');
-    } catch (err) {
-      this.logger.debug('Could not read response body in _dispatchPreviewRequest.', err);
+    const status = (res && res.status) || 200;
+    const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+    let responseBody: ArrayBuffer | null = isNullBodyStatus ? null : new ArrayBuffer(0);
+    if (!isNullBodyStatus) {
+      try {
+        if (res && typeof res.arrayBuffer === 'function') {
+          responseBody = await res.arrayBuffer();
+        } else if (res && res.body instanceof ArrayBuffer) {
+          responseBody = res.body;
+        } else if (res && ArrayBuffer.isView(res.body)) {
+          responseBody = res.body.buffer.slice(
+            res.body.byteOffset,
+            res.body.byteOffset + res.body.byteLength
+          );
+        } else if (res && res.body !== null && res.body !== undefined) {
+          responseBody = new TextEncoder().encode(String(res.body)).buffer;
+        }
+      } catch (err) {
+        this.logger.debug('Could not read response body in _dispatchPreviewRequest.', err);
+      }
     }
     return {
-      status: (res && res.status) || 200,
+      status,
       statusText: (res && res.statusText) || 'OK',
       headers: outHeaders,
-      body: bodyText
+      body: responseBody
     };
   }
 
@@ -14221,18 +14241,20 @@ class CodeLabWorkbench {
               iframe.contentWindow &&
               typeof iframe.contentWindow.postMessage === 'function'
             ) {
-              iframe.contentWindow.postMessage(
-                {
-                  type: 'codelab:preview-fetch-res',
-                  reqId,
-                  id: reqId,
-                  status: res.status || 200,
-                  statusText: res.statusText || 'OK',
-                  headers: res.headers || {},
-                  body: res.body || ''
-                },
-                '*'
-              );
+              const payload = {
+                type: 'codelab:preview-fetch-res',
+                reqId,
+                id: reqId,
+                status: res.status || 200,
+                statusText: res.statusText || 'OK',
+                headers: res.headers || {},
+                body: res.body !== undefined ? res.body : null
+              };
+              if (res.body instanceof ArrayBuffer) {
+                iframe.contentWindow.postMessage(payload, '*', [res.body]);
+              } else {
+                iframe.contentWindow.postMessage(payload, '*');
+              }
             }
           })
           .catch((err) => {
@@ -15123,7 +15145,6 @@ class CodeLabWorkbench {
     // race conditions and 100% deterministic loading inside sandboxed iframes.
     return this._dispatchPreviewRequest({ port, url: fullUrl, method: 'GET' })
       .then((res) => {
-        let body = res && res.body != null ? String(res.body) : '';
         const headers: any = (res && res.headers) || {};
         let contentType = '';
         if (typeof headers.get === 'function') {
@@ -15138,6 +15159,33 @@ class CodeLabWorkbench {
         }
         const mimeType = contentType.split(';')[0].trim().toLowerCase();
         const isHtmlLike = mimeType === 'text/html' || mimeType === 'application/xhtml+xml';
+        const isTextLike =
+          !mimeType ||
+          mimeType.startsWith('text/') ||
+          mimeType === 'application/javascript' ||
+          mimeType === 'application/ecmascript' ||
+          mimeType === 'application/json' ||
+          mimeType === 'application/xml' ||
+          mimeType === 'application/xhtml+xml' ||
+          mimeType === 'image/svg+xml' ||
+          mimeType.endsWith('+json') ||
+          mimeType.endsWith('+xml');
+        const rawBody = res ? res.body : null;
+        let body = '';
+        if (
+          rawBody instanceof ArrayBuffer ||
+          ArrayBuffer.isView(rawBody) ||
+          Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]'
+        ) {
+          if (isTextLike) {
+            body = new TextDecoder('utf-8').decode(rawBody as BufferSource);
+          } else {
+            const byteLen = (rawBody as ArrayBuffer | ArrayBufferView).byteLength || 0;
+            body = `Binary asset (${mimeType}, ${byteLen} bytes)`;
+          }
+        } else if (rawBody != null) {
+          body = String(rawBody);
+        }
         if (!isHtmlLike) {
           body = `<!doctype html><html><head><meta charset="utf-8"></head><body><pre style="margin:0;padding:12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace">${escapeHtml(body)}</pre></body></html>`;
         }

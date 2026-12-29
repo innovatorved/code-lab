@@ -511,17 +511,39 @@ export function buildPreviewShims(): string {
             }
             var status = Number(payload && payload.status) || 200;
             var resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
-            var body = payload && payload.body !== undefined ? String(payload.body) : '';
+            var isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+            var rawBody = payload ? payload.body : undefined;
+            var isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
+            var body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
             try {
-              resolve(new Response(body, { status: status, statusText: String(payload.statusText || 'OK'), headers: resHeaders }));
+              resolve(new Response(body, { status: status, statusText: String((payload && payload.statusText) || 'OK'), headers: resHeaders }));
             } catch (err) {
               void err;
+              var decodeText = function () {
+                if (body === null || body === undefined) return '';
+                if (typeof body === 'string') return body;
+                if (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
+                  return new TextDecoder('utf-8').decode(body);
+                }
+                return String(body);
+              };
+              var toArrayBuffer = function () {
+                if (body instanceof ArrayBuffer || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
+                  return body.slice(0);
+                }
+                if (ArrayBuffer.isView(body)) {
+                  return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+                }
+                if (body === null || body === undefined) return new ArrayBuffer(0);
+                return new TextEncoder().encode(String(body)).buffer;
+              };
               resolve({
                 ok: status >= 200 && status < 300,
                 status: status,
                 headers: { get: function (k) { return resHeaders[String(k).toLowerCase()] || resHeaders[k] || null; } },
-                text: function () { return Promise.resolve(body); },
-                json: function () { return Promise.resolve(JSON.parse(body)); }
+                text: function () { return Promise.resolve(decodeText()); },
+                json: function () { return Promise.resolve().then(function () { return JSON.parse(decodeText()); }); },
+                arrayBuffer: function () { return Promise.resolve(toArrayBuffer()); }
               });
             }
           }
