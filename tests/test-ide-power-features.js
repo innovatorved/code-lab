@@ -500,6 +500,534 @@ function makeContainer() {
     assert.equal(ok, false);
   });
 
+  await test('openCustomDiff keeps workspace modifiedFile editable, syncs edits, and supports fallback HTML without Monaco', () => {
+    const makeMockDomEl = () => {
+      const children = new Map();
+      const elListeners = new Map();
+      const attrs = new Map();
+      const el = {
+        style: {},
+        hidden: false,
+        innerHTML: '',
+        textContent: '',
+        dataset: {},
+        parentElement: { appendChild: () => {} },
+        appendChild: () => {},
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+        addEventListener: (evt, cb) => {
+          if (!elListeners.has(evt)) elListeners.set(evt, []);
+          elListeners.get(evt).push(cb);
+        },
+        dispatchEvent: (evt) => {
+          for (const cb of elListeners.get(evt.type) || []) cb(evt);
+        },
+        querySelector: (sel) => {
+          if (!children.has(sel)) {
+            children.set(sel, makeMockDomEl());
+          }
+          return children.get(sel);
+        }
+      };
+      return el;
+    };
+
+    const makeMockMonaco = () => {
+      const createdOptions = [];
+      const updatedOptions = [];
+      const goToDiffCalls = [];
+      let currentModels = null;
+      let lineChanges = [];
+      let cursorLine = 1;
+      const revealedLines = [];
+      const modifiedEditor = {
+        getPosition: () => ({ lineNumber: cursorLine, column: 1 }),
+        setPosition: (pos) => {
+          cursorLine = pos.lineNumber;
+        },
+        revealLineInCenter: (line) => {
+          revealedLines.push(line);
+        },
+        focus: () => {}
+      };
+      const monaco = {
+        createdOptions,
+        updatedOptions,
+        goToDiffCalls,
+        revealedLines,
+        setLineChanges: (changes) => {
+          lineChanges = changes;
+        },
+        getCursorLine: () => cursorLine,
+        getModels: () => currentModels,
+        editor: {
+          createDiffEditor: (_slot, opts) => {
+            createdOptions.push(opts);
+            return {
+              setModel: (m) => {
+                currentModels = m;
+              },
+              updateOptions: (optsUpdate) => {
+                updatedOptions.push(optsUpdate);
+              },
+              goToDiff: (dir) => {
+                goToDiffCalls.push(dir);
+              },
+              getLineChanges: () => lineChanges,
+              getModifiedEditor: () => modifiedEditor,
+              dispose: () => {}
+            };
+          },
+          createModel: (val) => {
+            let value = String(val);
+            const changeCbs = [];
+            return {
+              getValue: () => value,
+              setValue: (next) => {
+                value = String(next);
+                for (const cb of changeCbs) cb();
+              },
+              onDidChangeContent: (cb) => {
+                changeCbs.push(cb);
+                return { dispose: () => {} };
+              },
+              dispose: () => {}
+            };
+          }
+        }
+      };
+      return monaco;
+    };
+
+    const storage = new Map();
+    const prevLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    };
+
+    try {
+      const container = makeContainer();
+      const diffContainerEl = makeMockDomEl();
+      const origQuery = container.querySelector.bind(container);
+      container.querySelector = (sel) => {
+        if (sel === '#cl-inline-diff-container') return diffContainerEl;
+        return origQuery(sel);
+      };
+
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'custom-diff-test',
+        files: {
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        }
+      });
+
+      const mockMonaco = makeMockMonaco();
+      wb.monaco = mockMonaco;
+
+      const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      const ok = manager.openCustomDiff({
+        originalLabel: 'a.js',
+        modifiedLabel: 'b.js',
+        originalText: wb.files['a.js'],
+        modifiedText: wb.files['b.js'],
+        modifiedFile: 'b.js',
+        languageFile: 'b.js'
+      });
+      assert.equal(ok, true);
+      assert.equal(manager.isActive, true);
+      assert.equal(manager.currentTarget, 'custom');
+      assert.equal(mockMonaco.createdOptions.length, 1);
+      assert.equal(mockMonaco.createdOptions[0].readOnly, false);
+      assert.equal(mockMonaco.createdOptions[0].renderSideBySide, true);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-prev-btn/);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-next-btn/);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-layout-toggle-btn/);
+
+      // Edits in modified model sync back to wb.files['b.js']
+      mockMonaco.getModels().modified.setValue('const b = 42;\n');
+      assert.equal(wb.files['b.js'], 'const b = 42;\n');
+
+      // Toggling layout updates Monaco options and persists preference in localStorage
+      const nextLayout = manager.toggleDiffLayout();
+      assert.equal(nextLayout, false);
+      assert.equal(mockMonaco.updatedOptions.length, 1);
+      assert.deepEqual(mockMonaco.updatedOptions[0], { renderSideBySide: false });
+      assert.equal(storage.get('codelab:diff:renderSideBySide'), 'false');
+
+      // Re-opening a diff honors persisted inline preference
+      manager.openCustomDiff({
+        originalLabel: 'Clipboard',
+        modifiedLabel: 'a.js',
+        originalText: 'clipboard text',
+        modifiedText: wb.files['a.js'],
+        modifiedFile: 'a.js'
+      });
+      assert.equal(mockMonaco.createdOptions[1].renderSideBySide, false);
+
+      // Without Monaco, openCustomDiff falls back to unified HTML and disables nav/layout buttons
+      wb.monaco = null;
+      const fallbackOk = manager.openCustomDiff({
+        originalLabel: 'a.js',
+        modifiedLabel: 'b.js',
+        originalText: 'line 1\n',
+        modifiedText: 'line 2\n',
+        modifiedFile: 'b.js'
+      });
+      assert.equal(fallbackOk, true);
+      assert.match(
+        diffContainerEl.querySelector('#cl-diff-editor-slot').innerHTML,
+        /codelab-diff-fallback/
+      );
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-prev-btn"[^>]*disabled/);
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-next-btn"[^>]*disabled/);
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-layout-toggle-btn"[^>]*disabled/);
+    } finally {
+      globalThis.localStorage = prevLocalStorage;
+    }
+  });
+
+  await test('navigateDiff supports goToDiff, getLineChanges fallback with wrap-around, and zero-change no-op', () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'nav-diff-test',
+      files: { 'a.js': 'x\n', 'b.js': 'y\n' }
+    });
+
+    // 1) With goToDiff present
+    const goToCalls = [];
+    let changes = [
+      {
+        originalStartLineNumber: 2,
+        originalEndLineNumber: 2,
+        modifiedStartLineNumber: 2,
+        modifiedEndLineNumber: 2
+      }
+    ];
+    wb.monaco = {
+      editor: {
+        createDiffEditor: () => ({
+          setModel: () => {},
+          goToDiff: (dir) => goToCalls.push(dir),
+          getLineChanges: () => changes,
+          dispose: () => {}
+        }),
+        createModel: (val) => ({
+          getValue: () => val,
+          onDidChangeContent: () => ({ dispose: () => {} }),
+          dispose: () => {}
+        })
+      }
+    };
+    const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+    const slot = { innerHTML: '' };
+    manager.mountMonacoDiffIntoSlot(slot, {
+      relPath: 'a.js',
+      originalContent: 'x',
+      modifiedContent: 'y'
+    });
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(manager.navigateDiff('previous'), true);
+    assert.deepEqual(goToCalls, ['next', 'previous']);
+
+    // Zero changes no-ops safely without throwing
+    changes = [];
+    assert.equal(manager.navigateDiff('next'), false);
+    assert.equal(goToCalls.length, 2);
+
+    // 2) Fallback to getLineChanges + getModifiedEditor when goToDiff is absent
+    let currentLine = 1;
+    const revealed = [];
+    const fallbackChanges = [
+      {
+        originalStartLineNumber: 3,
+        originalEndLineNumber: 3,
+        modifiedStartLineNumber: 3,
+        modifiedEndLineNumber: 3
+      },
+      {
+        originalStartLineNumber: 10,
+        originalEndLineNumber: 10,
+        modifiedStartLineNumber: 10,
+        modifiedEndLineNumber: 10
+      }
+    ];
+    wb.monaco = {
+      editor: {
+        createDiffEditor: () => ({
+          setModel: () => {},
+          getLineChanges: () => fallbackChanges,
+          getModifiedEditor: () => ({
+            getPosition: () => ({ lineNumber: currentLine, column: 1 }),
+            setPosition: (pos) => {
+              currentLine = pos.lineNumber;
+            },
+            revealLineInCenter: (line) => revealed.push(line),
+            focus: () => {}
+          }),
+          dispose: () => {}
+        }),
+        createModel: (val) => ({
+          getValue: () => val,
+          onDidChangeContent: () => ({ dispose: () => {} }),
+          dispose: () => {}
+        })
+      }
+    };
+    manager.mountMonacoDiffIntoSlot(slot, {
+      relPath: 'a.js',
+      originalContent: 'x',
+      modifiedContent: 'y'
+    });
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 3);
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 10);
+    // Wraps around to first change
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 3);
+    // Previous wraps around to last change
+    assert.equal(manager.navigateDiff('previous'), true);
+    assert.equal(currentLine, 10);
+    assert.deepEqual(revealed, [3, 10, 3, 10]);
+  });
+
+  await test('Context menu Select for Compare / Compare with Selected tracks selection and clears on delete or rename', () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'ctx-compare-test',
+      mode: 'sandbox',
+      files: {
+        'alpha.js': 'const a = 1;\n',
+        'beta.js': 'const b = 2;\n'
+      }
+    });
+
+    const openedMenus = [];
+    wb.openContextMenu = (_x, _y, items) => {
+      openedMenus.push(items);
+    };
+
+    const makeTargetEl = (cls, file) => ({
+      dataset: { clFile: file, file },
+      closest: (sel) =>
+        sel === cls
+          ? {
+              dataset: { clFile: file, file },
+              querySelector: () => null,
+              closest: () => null
+            }
+          : null
+    });
+
+    // Initially only "Select for Compare" is present in Explorer and tab menus
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'alpha.js'));
+    assert.ok(openedMenus[0].some((i) => i.action === 'select-for-compare'));
+    assert.equal(
+      openedMenus[0].some((i) => i.action === 'compare-with-selected'),
+      false
+    );
+
+    // Selecting alpha.js enables "Compare with Selected" on beta.js (both Explorer & tab)
+    wb._compareSelectedFile = 'alpha.js';
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'beta.js'));
+    assert.ok(openedMenus[1].some((i) => i.action === 'compare-with-selected'));
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-tab', 'beta.js'));
+    assert.ok(openedMenus[2].some((i) => i.action === 'compare-with-selected'));
+
+    // Same file does not show "Compare with Selected"
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'alpha.js'));
+    assert.equal(
+      openedMenus[3].some((i) => i.action === 'compare-with-selected'),
+      false
+    );
+
+    // Renaming selected file clears _compareSelectedFile
+    wb.renameFile('alpha.js', 'alpha-renamed.js');
+    assert.equal(wb._compareSelectedFile, null);
+
+    // Deleting selected file clears _compareSelectedFile
+    wb._compareSelectedFile = 'beta.js';
+    wb.deleteFile('beta.js', { force: true });
+    assert.equal(wb._compareSelectedFile, null);
+  });
+
+  await test('Command Palette exposes arbitrary file & clipboard compare outside guided mode with clipboard error fallback', async () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'palette-compare-test',
+      mode: 'sandbox',
+      files: {
+        'one.js': 'const one = 1;\n',
+        'two.js': 'const two = 2;\n'
+      }
+    });
+    wb.activeFile = 'one.js';
+
+    const commands = wb._getPaletteCommands();
+    const withFileCmd = commands.find((c) => c.id === 'compare-active-with-file');
+    const withClipCmd = commands.find((c) => c.id === 'compare-active-with-clipboard');
+    assert.ok(
+      withFileCmd,
+      'File: Compare Active File With... should be registered in sandbox mode'
+    );
+    assert.ok(
+      withClipCmd,
+      'File: Compare Active File with Clipboard should be registered in sandbox mode'
+    );
+
+    // compareActiveFileWith reuses openCommandPalette with onSelectFile callback
+    let paletteArgs = null;
+    const comparedPairs = [];
+    wb.openCommandPalette = (mode, opts) => {
+      paletteArgs = { mode, opts };
+    };
+    wb.compareFiles = (orig, mod) => {
+      comparedPairs.push([orig, mod]);
+      return true;
+    };
+    wb.compareActiveFileWith();
+    assert.equal(paletteArgs.mode, 'files');
+    assert.equal(typeof paletteArgs.opts.onSelectFile, 'function');
+    paletteArgs.opts.onSelectFile('two.js');
+    assert.deepEqual(comparedPairs, [['two.js', 'one.js']]);
+
+    // compareActiveFileWithClipboard shows error toast when clipboard is unavailable or rejects
+    const toasts = [];
+    wb._showToast = (msg, kind) => toasts.push({ msg, kind });
+    const prevNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        clipboard: {
+          readText: async () => {
+            throw new Error('Permission denied');
+          }
+        }
+      },
+      configurable: true
+    });
+    try {
+      const failed = await wb.compareActiveFileWithClipboard();
+      assert.equal(failed, false);
+      assert.ok(toasts.some((t) => t.kind === 'error' && /clipboard/i.test(t.msg)));
+
+      // When clipboard succeeds, opens custom diff with Clipboard vs active file
+      const openedCustom = [];
+      wb._diffManager = {
+        openCustomDiff: (opts) => {
+          openedCustom.push(opts);
+          return true;
+        }
+      };
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          clipboard: {
+            readText: async () => 'const pasted = 99;\n'
+          }
+        },
+        configurable: true
+      });
+      const ok = await wb.compareActiveFileWithClipboard();
+      assert.equal(ok, true);
+      assert.equal(openedCustom.length, 1);
+      assert.equal(openedCustom[0].originalLabel, 'Clipboard');
+      assert.equal(openedCustom[0].modifiedFile, 'one.js');
+      assert.equal(openedCustom[0].originalText, 'const pasted = 99;\n');
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNavigator,
+        configurable: true
+      });
+    }
+  });
+
+  await test('SCM inline diff keeps Monaco mounted when toggling inline mode, persists preference, and delegates hunk navigation', () => {
+    const storage = new Map();
+    const prevLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    };
+
+    try {
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'scm-inline-diff-test',
+        files: { 'app.js': 'const v = 2;\n' }
+      });
+
+      const createdOpts = [];
+      const updatedOpts = [];
+      const goToDiffCalls = [];
+      wb.monaco = {
+        editor: {
+          createDiffEditor: (_slot, opts) => {
+            createdOpts.push(opts);
+            return {
+              setModel: () => {},
+              updateOptions: (u) => updatedOpts.push(u),
+              goToDiff: (dir) => goToDiffCalls.push(dir),
+              getLineChanges: () => [
+                {
+                  originalStartLineNumber: 1,
+                  originalEndLineNumber: 1,
+                  modifiedStartLineNumber: 1,
+                  modifiedEndLineNumber: 1
+                }
+              ],
+              dispose: () => {}
+            };
+          },
+          createModel: (val) => ({
+            getValue: () => val,
+            onDidChangeContent: () => ({ dispose: () => {} }),
+            dispose: () => {}
+          })
+        }
+      };
+
+      const monacoSlot = { innerHTML: '' };
+      const hostEl = {
+        innerHTML: '',
+        querySelector: (sel) => (sel === '.codelab-scm-monaco-diff' ? monacoSlot : null)
+      };
+
+      wb._activeScmDiffFile = 'app.js';
+      wb._activeScmDiffStaged = false;
+      wb._getGitState = () => ({ headFiles: { 'app.js': 'const v = 1;\n' } });
+      wb._renderInlineScmDiff(hostEl);
+
+      assert.equal(createdOpts.length, 1);
+      assert.equal(createdOpts[0].renderSideBySide, true);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-diff-prev"/);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-diff-next"/);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-toggle-diff-mode"/);
+
+      // Toggling layout via _scmDiffManager keeps Monaco mounted and updates renderSideBySide
+      const next = wb._scmDiffManager.toggleDiffLayout();
+      wb._setDiffRenderSideBySide(next);
+      assert.equal(next, false);
+      assert.equal(createdOpts.length, 1);
+      assert.deepEqual(updatedOpts, [{ renderSideBySide: false }]);
+      assert.equal(storage.get('codelab:diff:renderSideBySide'), 'false');
+
+      // Navigation delegates to Monaco goToDiff
+      assert.equal(wb._scmDiffManager.navigateDiff('next'), true);
+      assert.equal(wb._scmDiffManager.navigateDiff('previous'), true);
+      assert.deepEqual(goToDiffCalls, ['next', 'previous']);
+
+      // Re-rendering SCM diff honors persisted inline preference
+      wb._renderInlineScmDiff(hostEl);
+      assert.equal(createdOpts.length, 2);
+      assert.equal(createdOpts[1].renderSideBySide, false);
+    } finally {
+      globalThis.localStorage = prevLocalStorage;
+    }
+  });
+
   console.log('\n--- Suite 3: Multi-Language Document Formatter ---');
 
   await test('formatCppSource normalizes indentation and handles braces', () => {
