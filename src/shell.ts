@@ -8974,12 +8974,38 @@ const COREUTILS = {
     let target = testFiles[0];
     if (!target && ctx.vfs) {
       try {
-        const allFiles = Object.keys(
-          typeof ctx.vfs.toSnapshot === 'function'
-            ? ctx.vfs.toSnapshot('/workspace')
-            : ctx.vfs.files || {}
-        );
-        target = allFiles.find((f) => /(?:^|\/)(?:test_.*|.*_test|test)\.py$/i.test(f));
+        const searchDir =
+          (typeof ctx.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd : '/workspace').replace(
+            /\/+$/,
+            ''
+          ) || '/workspace';
+        const testFileRe = /(?:^|\/)(?:test_.*|.*_test|test)\.py$/i;
+        if (typeof ctx.vfs.toSnapshot === 'function') {
+          const cwdFiles = Object.keys(ctx.vfs.toSnapshot(searchDir));
+          target = cwdFiles.find((f) => testFileRe.test(f));
+          if (!target && searchDir !== '/workspace') {
+            const wsFiles = Object.keys(ctx.vfs.toSnapshot('/workspace'));
+            const foundInWs = wsFiles.find((f) => testFileRe.test(f));
+            if (foundInWs) {
+              target = foundInWs.startsWith('/') ? foundInWs : `/workspace/${foundInWs}`;
+            }
+          }
+        } else if (typeof ctx.vfs.getSnapshot === 'function') {
+          const entries = ctx.vfs.getSnapshot();
+          const filePaths = Array.isArray(entries)
+            ? entries
+                .filter((e: any) => e && !e.isDirectory && !e.deleted && typeof e.path === 'string')
+                .map((e: any) => e.path)
+            : [];
+          const prefix = `${searchDir}/`;
+          target =
+            filePaths.find(
+              (p: string) => p.startsWith(prefix) && testFileRe.test(p.slice(prefix.length))
+            ) || filePaths.find((p: string) => p.startsWith('/workspace/') && testFileRe.test(p));
+        } else {
+          const allFiles = Object.keys(ctx.vfs.files || {});
+          target = allFiles.find((f) => testFileRe.test(f));
+        }
       } catch (err) {
         void err;
       }
