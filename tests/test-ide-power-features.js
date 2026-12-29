@@ -200,6 +200,153 @@ function makeContainer() {
     assert.ok(okRes.payload.files['main.js'].includes('function fib'));
   });
 
+  await test('decompressWorkspaceSnapshotDetailed rejects traversal, absolute, NUL, backslash, prototype keys, and non-string file values', async () => {
+    const detailed = CodeLabWorkbenchComponents.decompressWorkspaceSnapshotDetailed;
+    const compress = CodeLabWorkbenchComponents.compressWorkspaceSnapshot;
+
+    const invalidPayloads = [
+      {
+        label: 'relative traversal',
+        payload: {
+          files: { '../outside-workspace.txt': 'inert-marker', 'index.js': "console.log('ok')" }
+        }
+      },
+      {
+        label: 'nested traversal',
+        payload: { files: { 'src/../../outside.txt': 'inert-marker' } }
+      },
+      {
+        label: 'dot segment',
+        payload: { files: { './index.js': 'inert-marker' } }
+      },
+      {
+        label: 'absolute path',
+        payload: {
+          files: { '/tmp/escaped.txt': 'inert-marker', 'index.js': "console.log('ok')" }
+        }
+      },
+      {
+        label: 'backslash path',
+        payload: { files: { 'src\\escaped.txt': 'inert-marker' } }
+      },
+      {
+        label: 'leading backslash path',
+        payload: { files: { '\\tmp\\escaped.txt': 'inert-marker' } }
+      },
+      {
+        label: 'NUL byte in path',
+        payload: { files: { 'a\0b.txt': 'inert-marker' } }
+      },
+      {
+        label: 'empty file key',
+        payload: { files: { '': 'inert-marker' } }
+      },
+      {
+        label: 'constructor key',
+        payload: { files: { constructor: 'inert-marker' } }
+      },
+      {
+        label: 'prototype key',
+        payload: { files: { prototype: 'inert-marker' } }
+      },
+      {
+        label: 'nested __proto__ segment',
+        payload: { files: { 'dir/__proto__/evil.js': 'inert-marker' } }
+      },
+      {
+        label: 'non-string file value (number)',
+        payload: { files: { 'index.js': 42 } }
+      },
+      {
+        label: 'non-string file value (null)',
+        payload: { files: { 'index.js': null } }
+      },
+      {
+        label: 'non-string file value (object)',
+        payload: { files: { 'index.js': { nested: true } } }
+      }
+    ];
+
+    for (const { label, payload } of invalidPayloads) {
+      const encoded = await compress(payload);
+      const res = await detailed(encoded);
+      assert.equal(res.ok, false, `expected invalid_payload for ${label}`);
+      assert.equal(res.code, 'invalid_payload', `expected invalid_payload code for ${label}`);
+    }
+
+    // Explicit raw JSON with own __proto__ property
+    const rawProtoToken = Buffer.from(
+      '{"files":{"__proto__":"inert-marker","index.js":"ok"}}'
+    ).toString('base64url');
+    const protoRes = await detailed(rawProtoToken);
+    assert.equal(protoRes.ok, false, 'expected invalid_payload for own __proto__ key');
+    assert.equal(protoRes.code, 'invalid_payload');
+
+    // Legitimate nested relative paths and dotfiles are accepted
+    const validNestedToken = await compress({
+      lang: 'ts',
+      activeFile: 'src/utils/math.ts',
+      files: {
+        'src/utils/math.ts': 'export const add = (a: number, b: number) => a + b;',
+        '.vscode/settings.json': '{"editor.tabSize":2}'
+      }
+    });
+    const validNestedRes = await detailed(validNestedToken);
+    assert.equal(validNestedRes.ok, true);
+    assert.equal(
+      validNestedRes.payload.files['src/utils/math.ts'],
+      'export const add = (a: number, b: number) => a + b;'
+    );
+    assert.equal(validNestedRes.payload.files['.vscode/settings.json'], '{"editor.tabSize":2}');
+  });
+
+  await test('_checkUrlSnapshot sanitizes snapshot.files and validates activeFile even with legacy/custom decompressors', async () => {
+    const prevWindow = global.window;
+    const prevGlobalComponents = globalThis.CodeLabWorkbenchComponents;
+    try {
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'snapshot-sanitize-test',
+        files: { 'default.js': 'console.log("default");' }
+      });
+      globalThis.CodeLabWorkbenchComponents = {
+        ...CodeLabWorkbenchComponents,
+        decompressWorkspaceSnapshotDetailed: async () => ({
+          ok: true,
+          payload: {
+            lang: 'js',
+            activeFile: '../outside.txt',
+            files: {
+              '../outside.txt': 'evil',
+              '/tmp/abs.txt': 'evil',
+              'a\0b.txt': 'evil',
+              constructor: 'evil',
+              'non-string.js': 12345,
+              'src/app.js': 'console.log("safe");',
+              '.vscode/settings.json': '{}'
+            }
+          }
+        })
+      };
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: '#codelab=custom_payload'
+        }
+      };
+
+      await wb._checkUrlSnapshot();
+      assert.deepEqual(Object.keys(wb.files).sort(), ['.vscode/settings.json', 'src/app.js']);
+      assert.equal(wb.files['src/app.js'], 'console.log("safe");');
+      assert.notEqual(wb.activeFile, '../outside.txt');
+    } finally {
+      if (prevGlobalComponents === undefined) delete globalThis.CodeLabWorkbenchComponents;
+      else globalThis.CodeLabWorkbenchComponents = prevGlobalComponents;
+      global.window = prevWindow;
+    }
+  });
+
   await test('workbench.shareSnapshot and _checkUrlSnapshot synchronize workspace URL hash', async () => {
     const container = makeContainer();
     const wb = new CodeLab.CodeLabWorkbench(container, {

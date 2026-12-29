@@ -27,12 +27,48 @@ export type DecompressWorkspaceSnapshotResult =
   | { ok: false; code: SnapshotDecodeErrorCode; message: string };
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const DANGEROUS_SHARE_PATH_SEGMENTS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype'
+]);
+
+function isValidShareFilePath(key: string): boolean {
+  if (typeof key !== 'string' || key.length === 0 || key.trim().length === 0) {
+    return false;
+  }
+  if (key.startsWith('/') || key.startsWith('\\')) {
+    return false;
+  }
+  if (key.includes('\\') || key.includes('\0')) {
+    return false;
+  }
+  const segments = key.split('/');
+  for (const seg of segments) {
+    if (!seg || seg.trim().length === 0 || seg === '.' || seg === '..') {
+      return false;
+    }
+    if (DANGEROUS_SHARE_PATH_SEGMENTS.has(seg)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function isValidWorkspaceSharePayload(value: unknown): value is WorkspaceSharePayload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const candidate = value as Record<string, unknown>;
   if (!candidate.files || typeof candidate.files !== 'object' || Array.isArray(candidate.files)) {
     return false;
+  }
+  const files = candidate.files as Record<string, unknown>;
+  for (const key of Object.keys(files)) {
+    if (!isValidShareFilePath(key)) {
+      return false;
+    }
+    if (typeof files[key] !== 'string') {
+      return false;
+    }
   }
   return true;
 }

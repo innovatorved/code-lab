@@ -3405,10 +3405,36 @@ class CodeLabWorkbench {
     const out = [];
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
-      if (!seg || seg === '.' || seg === '..' || seg.trim() === '') return null;
+      if (
+        !seg ||
+        seg === '.' ||
+        seg === '..' ||
+        seg === '__proto__' ||
+        seg === 'constructor' ||
+        seg === 'prototype' ||
+        seg.trim() === ''
+      ) {
+        return null;
+      }
       out.push(seg);
     }
     return out.length > 0 ? out.join('/') : null;
+  }
+
+  _buildSafeWorkspaceFilesRecord(files, { requireStringContent = false } = {}) {
+    const safe = {};
+    for (const [relPath, content] of Object.entries(files || {})) {
+      if (typeof relPath !== 'string' || relPath.startsWith('/') || relPath.startsWith('\\')) {
+        continue;
+      }
+      if (requireStringContent && typeof content !== 'string') {
+        continue;
+      }
+      const clean = this._normalizeWorkspaceRelPath(relPath);
+      if (!clean) continue;
+      safe[clean] = requireStringContent ? content : String(content ?? '');
+    }
+    return safe;
   }
 
   _vfsEnsureFolder(relFolder) {
@@ -3600,7 +3626,7 @@ class CodeLabWorkbench {
         if (typeof this.kernel.fs.rename === 'function') {
           this.kernel.fs.rename('/workspace/' + cleanOld, '/workspace/' + cleanNew);
         } else if (typeof this.kernel.fs.loadRecord === 'function') {
-          this.kernel.fs.loadRecord(this.files, '/workspace');
+          this.kernel.fs.loadRecord(this._buildSafeWorkspaceFilesRecord(this.files), '/workspace');
         }
       } catch (err) {
         void err;
@@ -3843,7 +3869,7 @@ class CodeLabWorkbench {
           }
         }
         if (typeof kfs.loadRecord === 'function') {
-          kfs.loadRecord(this.files || {}, '/workspace');
+          kfs.loadRecord(this._buildSafeWorkspaceFilesRecord(this.files), '/workspace');
         } else if (typeof kfs.writeFile === 'function') {
           for (const [relPath, content] of Object.entries(this.files || {})) {
             const clean = this._normalizeWorkspaceRelPath(relPath);
@@ -23976,9 +24002,25 @@ class CodeLabWorkbench {
       }
 
       const snapshot = result.payload;
-      if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
+      if (
+        snapshot &&
+        snapshot.files &&
+        typeof snapshot.files === 'object' &&
+        !Array.isArray(snapshot.files)
+      ) {
+        const rawEntries = Object.entries(snapshot.files);
+        const sanitizedFiles = this._buildSafeWorkspaceFilesRecord(snapshot.files, {
+          requireStringContent: true
+        });
+        if (rawEntries.length > 0 && Object.keys(sanitizedFiles).length === 0) {
+          this._showSnapshotRestoreErrorBanner(
+            'invalid_payload',
+            'Shared snapshot link decoded, but the workspace payload is invalid.'
+          );
+          return;
+        }
         this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
-        this.files = { ...snapshot.files };
+        this.files = sanitizedFiles;
         if (
           snapshot.lang &&
           (snapshot.lang === 'js' ||
@@ -23993,8 +24035,14 @@ class CodeLabWorkbench {
         if (snapshot.stdin) {
           this.customStdin = snapshot.stdin;
         }
-        if (snapshot.activeFile && this.files[snapshot.activeFile]) {
-          this.activeFile = snapshot.activeFile;
+        if (typeof snapshot.activeFile === 'string') {
+          const cleanActive =
+            !snapshot.activeFile.startsWith('/') && !snapshot.activeFile.startsWith('\\')
+              ? this._normalizeWorkspaceRelPath(snapshot.activeFile)
+              : null;
+          if (cleanActive && Object.prototype.hasOwnProperty.call(this.files, cleanActive)) {
+            this.activeFile = cleanActive;
+          }
         }
         this.openTabs = Object.keys(this.files);
         this._renderFileLists();
