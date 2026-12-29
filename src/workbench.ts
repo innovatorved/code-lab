@@ -18839,9 +18839,16 @@ class CodeLabWorkbench {
             }
           }
         } else if (action === 'add-package') {
-          const input = this.container.querySelector('#cl-pkg-input');
-          if (input && input.value.trim()) {
-            this.addNpmPackage(input.value.trim());
+          this._submitPkgModalInput();
+        } else if (action === 'remove-package') {
+          const pkgName = actionBtn && actionBtn.dataset ? actionBtn.dataset.pkgName : '';
+          if (pkgName) {
+            this.removeNpmPackage(pkgName);
+          }
+        } else if (action === 'install-detected-package') {
+          const pkgName = actionBtn && actionBtn.dataset ? actionBtn.dataset.pkgName : '';
+          if (pkgName) {
+            this.addNpmPackage(pkgName);
           }
         } else if (action === 'open-package-json') {
           this.closeModal();
@@ -22410,30 +22417,550 @@ class CodeLabWorkbench {
     return true;
   }
 
-  showPackagesModal() {
-    const slot = this.container.querySelector('#cl-modal-slot');
-    if (!slot) return;
-    this._captureModalReturnFocus();
+  _cleanupPackagesModalState() {
+    if (this._pkgSearchTimer) {
+      clearTimeout(this._pkgSearchTimer);
+      this._pkgSearchTimer = null;
+    }
+    if (this._pkgSearchAbort) {
+      try {
+        this._pkgSearchAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted stale package search request.', err);
+      }
+      this._pkgSearchAbort = null;
+    }
+    if (this._pkgVersionAbort) {
+      try {
+        this._pkgVersionAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted stale package version request.', err);
+      }
+      this._pkgVersionAbort = null;
+    }
+    this._pkgSuggestions = [];
+    this._pkgSuggestionIndex = -1;
+    this._pkgDropdownOpen = false;
+  }
+
+  _collectPackagesModalRows() {
     const rawDetected = this._detectPackages();
+    const pkgJsonDeps =
+      rawDetected && rawDetected.pkgJsonDeps && typeof rawDetected.pkgJsonDeps === 'object'
+        ? rawDetected.pkgJsonDeps
+        : {};
     const rawPkgs = Array.isArray(rawDetected)
       ? rawDetected
       : rawDetected && Array.isArray(rawDetected.npmPackages)
         ? rawDetected.npmPackages
         : [];
-    const pkgs = rawPkgs.map((p) => {
+    const byName = new Map();
+
+    const isInstalledInVfs = (name) => {
+      try {
+        const vfs = this.shell && this.shell.vfs;
+        if (!vfs || typeof vfs.existsSync !== 'function') return false;
+        return Boolean(
+          vfs.existsSync(`/workspace/node_modules/${name}/package.json`) ||
+          vfs.existsSync(`/workspace/node_modules/${name}/index.js`)
+        );
+      } catch (err) {
+        this.logger.debug('Could not check virtual node_modules for package.', name, err);
+        return false;
+      }
+    };
+
+    for (const [depName, depVer] of Object.entries(pkgJsonDeps)) {
+      byName.set(depName, {
+        name: depName,
+        version: String(depVer || 'latest'),
+        declared: true,
+        installedInVfs: isInstalledInVfs(depName)
+      });
+    }
+
+    for (const p of rawPkgs) {
+      let name = '';
+      let version = 'latest';
       if (typeof p === 'string') {
         const atIdx = p.lastIndexOf('@');
         if (atIdx > 0) {
-          return { name: p.slice(0, atIdx), version: p.slice(atIdx + 1) || 'latest' };
+          name = p.slice(0, atIdx);
+          version = p.slice(atIdx + 1) || 'latest';
+        } else {
+          name = p;
+          version = (pkgJsonDeps && pkgJsonDeps[p]) || 'latest';
         }
-        return {
-          name: p,
-          version:
-            (rawDetected && rawDetected.pkgJsonDeps && rawDetected.pkgJsonDeps[p]) || 'latest'
-        };
+      } else if (p && typeof p === 'object' && p.name) {
+        name = String(p.name);
+        version = String(p.version || 'latest');
       }
-      return p;
-    });
+      if (!name || byName.has(name)) continue;
+      byName.set(name, {
+        name,
+        version,
+        declared: false,
+        installedInVfs: isInstalledInVfs(name)
+      });
+    }
+
+    return Array.from(byName.values());
+  }
+
+  _buildVersionSelectOptionsHtml(currentVersion, cachedInfo = null) {
+    const cur = String(currentVersion || 'latest').trim() || 'latest';
+    const seen = new Set();
+    const opts = [];
+    const pushOpt = (val, label) => {
+      if (!val || seen.has(val)) return;
+      seen.add(val);
+      const selected = val === cur ? ' selected' : '';
+      opts.push(`<option value="${escapeHtml(val)}"${selected}>${escapeHtml(label)}</option>`);
+    };
+    const latestLabel =
+      cachedInfo && cachedInfo.latest ? `latest (${cachedInfo.latest})` : 'latest';
+    if (cur !== 'latest') {
+      pushOpt(cur, cur);
+    }
+    pushOpt('latest', latestLabel);
+    if (cachedInfo && Array.isArray(cachedInfo.versions)) {
+      for (const ver of cachedInfo.versions) {
+        pushOpt(ver, ver);
+      }
+    }
+    return opts.join('');
+  }
+
+  _renderPackagesListMarkup() {
+    const pkgs = this._collectPackagesModalRows();
+    const versionCache = this._pkgVersionCache || (this._pkgVersionCache = new Map());
+    const busy = Boolean(this._pkgMutationInFlight);
+    const disabledAttr = busy ? ' disabled' : '';
+
+    if (pkgs.length === 0) {
+      return `
+        <div class="cl-ui-section-label">
+          External NPM Packages (0)
+        </div>
+        <div class="cl-ui-card-note">
+          No external npm packages installed yet. Search above to install into virtual <code>node_modules</code>, or <code>import</code> a package in your code.
+        </div>
+      `;
+    }
+
+    return `
+      <div class="cl-ui-section-label">
+        External NPM Packages (${pkgs.length})
+      </div>
+      <div class="cl-ui-stack-xs">
+        ${pkgs
+          .map((p) => {
+            const cached = versionCache.get(p.name) || null;
+            const statusLabel = p.installedInVfs
+              ? 'VFS'
+              : p.declared
+                ? 'package.json'
+                : 'auto-import';
+            if (p.declared) {
+              return `
+                <div class="cl-ui-pkg-row" data-pkg-row="${escapeHtml(p.name)}">
+                  <div class="cl-ui-pkg-row__info">
+                    <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
+                    <span class="cl-ui-pkg-row__meta">${escapeHtml(statusLabel)}</span>
+                  </div>
+                  <div class="cl-ui-pkg-row__actions">
+                    <select class="cl-ui-select cl-ui-pkg-row__version" data-pkg-version-select="${escapeHtml(p.name)}" data-prev-version="${escapeHtml(p.version)}" aria-label="Version for ${escapeHtml(p.name)}"${disabledAttr}>
+                      ${this._buildVersionSelectOptionsHtml(p.version, cached)}
+                    </select>
+                    <button type="button" class="codelab-btn codelab-btn--danger cl-ui-pkg-row__remove" data-cl-action="remove-package" data-pkg-name="${escapeHtml(p.name)}" aria-label="Remove ${escapeHtml(p.name)}" title="Remove ${escapeHtml(p.name)}"${disabledAttr}>Remove</button>
+                  </div>
+                </div>
+              `;
+            }
+            return `
+              <div class="cl-ui-pkg-row" data-pkg-row="${escapeHtml(p.name)}">
+                <div class="cl-ui-pkg-row__info">
+                  <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
+                  <span class="cl-ui-pkg-row__meta">${escapeHtml(p.version)} · ${escapeHtml(statusLabel)}</span>
+                </div>
+                <div class="cl-ui-pkg-row__actions">
+                  <button type="button" class="codelab-btn cl-ui-pkg-row__install" data-cl-action="install-detected-package" data-pkg-name="${escapeHtml(p.name)}" aria-label="Install ${escapeHtml(p.name)}" title="Install ${escapeHtml(p.name)} into node_modules"${disabledAttr}>Install</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  _refreshPackagesModalList() {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const listSection = slot && slot.querySelector('#cl-pkg-list-section');
+    if (!listSection) return;
+    listSection.innerHTML = this._renderPackagesListMarkup();
+  }
+
+  _setPackagesModalStatus(message, isBusy = false) {
+    this._pkgMutationInFlight = Boolean(isBusy);
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const statusEl = slot.querySelector('#cl-pkg-status');
+    if (statusEl) {
+      const text = String(message || '').trim();
+      statusEl.textContent = text;
+      statusEl.hidden = !text;
+      if (text) statusEl.removeAttribute('hidden');
+      else statusEl.setAttribute('hidden', '');
+    }
+    const addBtn = slot.querySelector('#cl-pkg-add-btn');
+    const inputEl = slot.querySelector('#cl-pkg-input');
+    const verSel = slot.querySelector('#cl-pkg-version-select');
+    if (addBtn) addBtn.disabled = Boolean(isBusy);
+    if (inputEl) inputEl.disabled = Boolean(isBusy);
+    if (verSel) verSel.disabled = Boolean(isBusy);
+    if (typeof slot.querySelectorAll === 'function') {
+      const rowControls = slot.querySelectorAll(
+        '[data-pkg-version-select], [data-cl-action="remove-package"], [data-cl-action="install-detected-package"]'
+      );
+      for (const el of Array.from(rowControls) as any[]) {
+        el.disabled = Boolean(isBusy);
+      }
+    }
+  }
+
+  _setPackagesModalError(message) {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const errEl = slot.querySelector('#cl-pkg-error');
+    if (!errEl) return;
+    const text = String(message || '').trim();
+    errEl.textContent = text;
+    errEl.hidden = !text;
+    if (text) errEl.removeAttribute('hidden');
+    else errEl.setAttribute('hidden', '');
+  }
+
+  _closePkgSuggestions(cancelPending = false) {
+    if (cancelPending) {
+      if (this._pkgSearchTimer) {
+        clearTimeout(this._pkgSearchTimer);
+        this._pkgSearchTimer = null;
+      }
+      if (this._pkgSearchAbort) {
+        try {
+          this._pkgSearchAbort.abort();
+        } catch (err) {
+          this.logger.debug('Aborted pending package search on close.', err);
+        }
+        this._pkgSearchAbort = null;
+      }
+      this._pkgSearchSeq = (this._pkgSearchSeq || 0) + 1;
+    }
+    this._pkgDropdownOpen = false;
+    this._pkgSuggestionIndex = -1;
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const input = slot.querySelector('#cl-pkg-input');
+    const list = slot.querySelector('#cl-pkg-suggestions');
+    if (input) {
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    }
+    if (list) {
+      list.innerHTML = '';
+      list.hidden = true;
+      list.setAttribute('hidden', '');
+    }
+  }
+
+  _renderPkgSuggestions(items, emptyMessage = '') {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const input = slot.querySelector('#cl-pkg-input');
+    const list = slot.querySelector('#cl-pkg-suggestions');
+    if (!input || !list) return;
+
+    const listItems = Array.isArray(items) ? items : [];
+    this._pkgSuggestions = listItems;
+    if (listItems.length === 0 && !emptyMessage) {
+      this._closePkgSuggestions();
+      return;
+    }
+
+    this._pkgDropdownOpen = true;
+    input.setAttribute('aria-expanded', 'true');
+    list.hidden = false;
+    list.removeAttribute('hidden');
+
+    if (listItems.length === 0) {
+      this._pkgSuggestionIndex = -1;
+      input.removeAttribute('aria-activedescendant');
+      list.innerHTML = `<div class="cl-pkg-suggestion__empty" role="presentation">${escapeHtml(emptyMessage)}</div>`;
+      return;
+    }
+
+    if (this._pkgSuggestionIndex >= listItems.length) {
+      this._pkgSuggestionIndex = 0;
+    }
+
+    list.innerHTML = listItems
+      .map((item, idx) => {
+        const isActive = idx === this._pkgSuggestionIndex;
+        const optId = `cl-pkg-opt-${idx}`;
+        const desc = item.description ? String(item.description).slice(0, 110) : '';
+        return `
+          <div
+            id="${optId}"
+            class="cl-pkg-suggestion${isActive ? ' active' : ''}"
+            role="option"
+            aria-selected="${isActive ? 'true' : 'false'}"
+            data-pkg-opt-index="${idx}"
+          >
+            <div class="cl-pkg-suggestion__top">
+              <span class="cl-pkg-suggestion__name">${escapeHtml(item.name)}</span>
+              <span class="cl-pkg-suggestion__ver">${escapeHtml(item.version || 'latest')}</span>
+            </div>
+            ${desc ? `<div class="cl-pkg-suggestion__desc">${escapeHtml(desc)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    if (this._pkgSuggestionIndex >= 0) {
+      const activeId = `cl-pkg-opt-${this._pkgSuggestionIndex}`;
+      input.setAttribute('aria-activedescendant', activeId);
+      const activeEl = list.querySelector(`#${activeId}`);
+      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({ block: 'nearest' });
+      }
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  _selectPkgSuggestion(index) {
+    const items = Array.isArray(this._pkgSuggestions) ? this._pkgSuggestions : [];
+    const chosen = items[index];
+    if (!chosen || !chosen.name) return;
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const input = slot && slot.querySelector('#cl-pkg-input');
+    const verSel = slot && slot.querySelector('#cl-pkg-version-select');
+    if (input) {
+      input.value = chosen.name;
+    }
+    this._closePkgSuggestions();
+    this._setPackagesModalError('');
+    if (verSel) {
+      this._populatePkgVersionSelect(verSel, chosen.name, 'latest', chosen.version || null);
+    }
+    if (input && typeof input.focus === 'function') {
+      input.focus();
+    }
+  }
+
+  async _searchNpmRegistry(rawQuery) {
+    const query = String(rawQuery || '').trim();
+    const baseQuery = query.startsWith('@')
+      ? query.indexOf('@', 1) > 0
+        ? query.slice(0, query.indexOf('@', 1))
+        : query
+      : query.includes('@')
+        ? query.slice(0, query.indexOf('@'))
+        : query;
+
+    if (baseQuery.length < 2) {
+      this._closePkgSuggestions();
+      return;
+    }
+
+    if (this._pkgSearchAbort) {
+      try {
+        this._pkgSearchAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted previous npm registry search.', err);
+      }
+      this._pkgSearchAbort = null;
+    }
+
+    const seq = (this._pkgSearchSeq = (this._pkgSearchSeq || 0) + 1);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    this._pkgSearchAbort = controller;
+
+    const fetchFn =
+      this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function'
+        ? this.shell.options.fetchImpl
+        : typeof fetch === 'function'
+          ? fetch.bind(globalThis)
+          : null;
+    if (!fetchFn) return;
+
+    this._renderPkgSuggestions([], `Searching npm registry for "${baseQuery}"...`);
+
+    try {
+      const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(baseQuery)}&size=8`;
+      const res = await fetchFn(url, controller ? { signal: controller.signal } : undefined);
+      if (seq !== this._pkgSearchSeq) return;
+      if (!res || !res.ok) {
+        const status = res && res.status ? `HTTP ${res.status}` : 'network error';
+        this._renderPkgSuggestions(
+          [],
+          `Registry search unavailable (${status}). Press Enter to install directly.`
+        );
+        return;
+      }
+      const data = await res.json();
+      if (seq !== this._pkgSearchSeq) return;
+      const objects = Array.isArray(data && data.objects) ? data.objects : [];
+      const results = objects
+        .map((entry) => {
+          const pkg = (entry && entry.package) || entry || {};
+          return {
+            name: String(pkg.name || ''),
+            version: String(pkg.version || 'latest'),
+            description: String(pkg.description || '')
+          };
+        })
+        .filter((item) => Boolean(item.name));
+      this._pkgSuggestionIndex = -1;
+      if (results.length === 0) {
+        this._renderPkgSuggestions([], `No npm packages found matching "${baseQuery}".`);
+      } else {
+        this._renderPkgSuggestions(results);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (seq !== this._pkgSearchSeq) return;
+      this.logger.debug('npm registry search failed.', err);
+      this._renderPkgSuggestions(
+        [],
+        'Could not reach npm registry (offline?). You can still enter an exact package name.'
+      );
+    }
+  }
+
+  async _fetchNpmPackageVersions(pkgName, signal = undefined) {
+    const clean = String(pkgName || '').trim();
+    if (!clean) return null;
+    const cache = this._pkgVersionCache || (this._pkgVersionCache = new Map());
+    if (cache.has(clean)) return cache.get(clean);
+
+    const fetchFn =
+      this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function'
+        ? this.shell.options.fetchImpl
+        : typeof fetch === 'function'
+          ? fetch.bind(globalThis)
+          : null;
+    if (!fetchFn) return null;
+
+    const encodedPath = clean.split('/').map(encodeURIComponent).join('/');
+    try {
+      const jsdUrl = `https://data.jsdelivr.com/v1/packages/npm/${encodedPath}`;
+      const res = await fetchFn(jsdUrl, signal ? { signal } : undefined);
+      if (res && res.ok) {
+        const data = await res.json();
+        const latest =
+          (data && data.tags && data.tags.latest) ||
+          (Array.isArray(data && data.versions) && data.versions[0]
+            ? typeof data.versions[0] === 'string'
+              ? data.versions[0]
+              : data.versions[0].version
+            : '');
+        const rawVersions = Array.isArray(data && data.versions) ? data.versions : [];
+        const versions = rawVersions
+          .map((v) => (typeof v === 'string' ? v : v && v.version ? String(v.version) : ''))
+          .filter(Boolean)
+          .slice(0, 25);
+        const info = { latest: latest || versions[0] || '', versions };
+        cache.set(clean, info);
+        return info;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return null;
+      this.logger.debug('jsDelivr version lookup failed; trying npm registry.', clean, err);
+    }
+
+    try {
+      const npmUrl = `https://registry.npmjs.org/${encodeURIComponent(clean)}`;
+      const res = await fetchFn(npmUrl, {
+        headers: { Accept: 'application/vnd.npm.install-v1+json' },
+        ...(signal ? { signal } : {})
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        const latest = (data && data['dist-tags'] && data['dist-tags'].latest) || '';
+        const allKeys =
+          data && data.versions && typeof data.versions === 'object'
+            ? Object.keys(data.versions).reverse().slice(0, 25)
+            : [];
+        const info = { latest: latest || allKeys[0] || '', versions: allKeys };
+        cache.set(clean, info);
+        return info;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return null;
+      this.logger.debug('npm registry version lookup failed.', clean, err);
+    }
+    return null;
+  }
+
+  async _populatePkgVersionSelect(
+    selectEl,
+    pkgName,
+    currentVersion = 'latest',
+    fallbackLatest = null
+  ) {
+    if (!selectEl || !pkgName) return;
+    if (fallbackLatest) {
+      selectEl.innerHTML = this._buildVersionSelectOptionsHtml(currentVersion, {
+        latest: fallbackLatest,
+        versions: [fallbackLatest]
+      });
+    }
+    const info = await this._fetchNpmPackageVersions(pkgName);
+    if (!info) return;
+    const desired = selectEl.value || currentVersion || 'latest';
+    selectEl.innerHTML = this._buildVersionSelectOptionsHtml(desired, info);
+    selectEl.dataset.versionsLoaded = '1';
+  }
+
+  _submitPkgModalInput() {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const input = slot
+      ? slot.querySelector('#cl-pkg-input')
+      : this.container.querySelector('#cl-pkg-input');
+    const verSel = slot ? slot.querySelector('#cl-pkg-version-select') : null;
+    if (!input) return;
+    const raw = String(input.value || '').trim();
+    if (!raw) return;
+    const hasExplicitVer = raw.startsWith('@') ? raw.indexOf('@', 1) > 0 : raw.indexOf('@') > 0;
+    const chosenVer = verSel && verSel.value ? String(verSel.value).trim() : 'latest';
+    const spec =
+      hasExplicitVer || !chosenVer || chosenVer === 'latest' ? raw : `${raw}@${chosenVer}`;
+    this._closePkgSuggestions(true);
+    this.addNpmPackage(spec);
+  }
+
+  _syncAfterPackageMutation() {
+    if (this.shell && this.shell.vfs) {
+      this._syncVfsSnapshot(null, true, { suppressAutoOpenTabs: true });
+    }
+    this._saveState();
+    this._syncAllModels();
+    if (this.activeFile === 'package.json' || this.activeFile === 'package-lock.json') {
+      this._syncActiveFileToView();
+    }
+    this._renderFileLists();
+    this._renderTabs();
+    this._updateStatusBar();
+    this._refreshPackagesModalList();
+  }
+
+  showPackagesModal() {
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    this._cleanupPackagesModalState();
+    this._captureModalReturnFocus();
     const builtins = [
       'node:fs',
       'node:path',
@@ -22459,36 +22986,20 @@ class CodeLabWorkbench {
               </div>
             </div>
             <div class="codelab-modal__body">
-              <div class="cl-ui-form-row">
-                <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package" placeholder="Add npm package (e.g. zod, lru-cache, nanoid@5.0.0)..." />
-                <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="add-package">+ Add Dependency</button>
-              </div>
-              <div style="margin-bottom:16px;">
-                <div class="cl-ui-section-label">
-                  External NPM Packages (${pkgs.length})
+              <div class="cl-ui-form-row cl-pkg-add-row">
+                <div class="cl-pkg-combobox">
+                  <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cl-pkg-suggestions" autocomplete="off" spellcheck="false" placeholder="Search npm registry (e.g. zod, nanoid, lodash)..." />
+                  <div id="cl-pkg-suggestions" class="cl-pkg-suggestions" role="listbox" aria-label="npm package search results" hidden></div>
                 </div>
-                ${
-                  pkgs.length === 0
-                    ? `
-                  <div class="cl-ui-card-note">
-                    No external npm packages imported yet. Any <code>import ... from 'pkg'</code> or <code>require('pkg')</code> in your code is automatically resolved via <strong>jsDelivr</strong> when you run or test.
-                  </div>
-                `
-                    : `
-                  <div class="cl-ui-stack-xs">
-                    ${pkgs
-                      .map(
-                        (p) => `
-                      <div class="cl-ui-pkg-row">
-                        <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
-                        <span class="cl-ui-pkg-row__meta">${escapeHtml(p.version)} · jsDelivr</span>
-                      </div>
-                    `
-                      )
-                      .join('')}
-                  </div>
-                `
-                }
+                <select id="cl-pkg-version-select" class="cl-ui-select cl-pkg-version-select" aria-label="Package version">
+                  <option value="latest" selected>latest</option>
+                </select>
+                <button type="button" id="cl-pkg-add-btn" class="codelab-btn codelab-btn--primary" data-cl-action="add-package">+ Add Dependency</button>
+              </div>
+              <div id="cl-pkg-status" class="cl-pkg-status" role="status" aria-live="polite" hidden></div>
+              <div id="cl-pkg-error" class="cl-pkg-error" role="alert" hidden></div>
+              <div id="cl-pkg-list-section" style="margin-bottom:16px;">
+                ${this._renderPackagesListMarkup()}
               </div>
               <div>
                 <div class="cl-ui-section-label">
@@ -22508,49 +23019,237 @@ class CodeLabWorkbench {
           </div>
         </dialog>
       `;
-    this._openModalDialog(slot, { initialFocus: '#cl-pkg-input' });
+    this._openModalDialog(slot, {
+      initialFocus: '#cl-pkg-input',
+      onRequestClose: (reason) => {
+        if (reason === 'escape' && this._pkgDropdownOpen) {
+          this._closePkgSuggestions();
+          return false;
+        }
+        return true;
+      }
+    });
 
     const input = slot.querySelector('#cl-pkg-input');
+    const suggestionsEl = slot.querySelector('#cl-pkg-suggestions');
+    const listSection = slot.querySelector('#cl-pkg-list-section');
+
     if (input) {
       input.focus();
+      input.addEventListener('input', () => {
+        this._pkgSuggestionIndex = -1;
+        this._setPackagesModalError('');
+        if (this._pkgSearchTimer) {
+          clearTimeout(this._pkgSearchTimer);
+          this._pkgSearchTimer = null;
+        }
+        const val = String(input.value || '').trim();
+        if (val.length < 2) {
+          this._closePkgSuggestions();
+          return;
+        }
+        this._pkgSearchTimer = setTimeout(() => {
+          this._pkgSearchTimer = null;
+          this._searchNpmRegistry(input.value);
+        }, 250);
+      });
+
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
+        const items = Array.isArray(this._pkgSuggestions) ? this._pkgSuggestions : [];
+        if (e.key === 'ArrowDown') {
+          if (this._pkgDropdownOpen && items.length > 0) {
+            e.preventDefault();
+            this._pkgSuggestionIndex = (this._pkgSuggestionIndex + 1) % items.length;
+            this._renderPkgSuggestions(items);
+          }
+        } else if (e.key === 'ArrowUp') {
+          if (this._pkgDropdownOpen && items.length > 0) {
+            e.preventDefault();
+            this._pkgSuggestionIndex =
+              this._pkgSuggestionIndex <= 0 ? items.length - 1 : this._pkgSuggestionIndex - 1;
+            this._renderPkgSuggestions(items);
+          }
+        } else if (e.key === 'Escape') {
+          if (this._pkgDropdownOpen) {
+            e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            this._closePkgSuggestions();
+          }
+        } else if (e.key === 'Enter') {
           if (e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
-          this.addNpmPackage(input.value.trim());
+          if (
+            this._pkgDropdownOpen &&
+            this._pkgSuggestionIndex >= 0 &&
+            items[this._pkgSuggestionIndex]
+          ) {
+            this._selectPkgSuggestion(this._pkgSuggestionIndex);
+          } else if (input.value.trim()) {
+            this._submitPkgModalInput();
+          }
         }
+      });
+    }
+
+    if (suggestionsEl) {
+      suggestionsEl.addEventListener('mousedown', (e) => {
+        const opt =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-opt-index]')
+            : null;
+        if (!opt) return;
+        e.preventDefault();
+        const idx = Number(opt.dataset ? opt.dataset.pkgOptIndex : -1);
+        if (idx >= 0) this._selectPkgSuggestion(idx);
+      });
+    }
+
+    if (listSection) {
+      const handleLazyVersions = (e) => {
+        const sel =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-version-select]')
+            : null;
+        if (!sel || (sel.dataset && sel.dataset.versionsLoaded === '1')) return;
+        const pkgName = sel.dataset ? sel.dataset.pkgVersionSelect : '';
+        if (pkgName) {
+          this._populatePkgVersionSelect(sel, pkgName, sel.value || 'latest');
+        }
+      };
+      listSection.addEventListener('focusin', handleLazyVersions);
+      listSection.addEventListener('pointerdown', handleLazyVersions);
+      listSection.addEventListener('change', (e) => {
+        const sel =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-version-select]')
+            : null;
+        if (!sel) return;
+        const pkgName = sel.dataset ? sel.dataset.pkgVersionSelect : '';
+        const prevVer = sel.dataset ? sel.dataset.prevVersion : '';
+        const nextVer = sel.value;
+        if (!pkgName || !nextVer || nextVer === prevVer) return;
+        this.changeNpmPackageVersion(pkgName, nextVer, sel, prevVer);
       });
     }
   }
 
-  addNpmPackage(rawSpec) {
-    const spec = rawSpec.trim();
-    if (!spec) return;
-    let name = spec;
-    let version = 'latest';
-    const atIdx = spec.lastIndexOf('@');
-    if (atIdx > 0) {
-      name = spec.slice(0, atIdx);
-      version = spec.slice(atIdx + 1) || 'latest';
-    }
-    let pkgJson = { name: this.labId, version: '1.0.0', dependencies: {} };
-    if (this.files['package.json']) {
-      try {
-        pkgJson = JSON.parse(this.files['package.json']);
-      } catch (err) {
-        this.logger.warn('Malformed package.json when adding dependency; reinitializing.', err);
+  async addNpmPackage(rawSpec, opts: any = {}) {
+    const spec = String(rawSpec || '').trim();
+    if (!spec) return { ok: false, error: 'Package name cannot be empty.' };
+
+    this._setPackagesModalError('');
+    this._setPackagesModalStatus(`Installing ${spec}...`, true);
+
+    try {
+      if (!this.shell && typeof createPosixShell === 'function') {
+        this._initShell();
       }
+      if (!this.shell || typeof this.shell.installPackages !== 'function') {
+        const errMsg = 'Built-in shell package engine is unavailable.';
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      this._syncFilesToShellVfs();
+      const res = await this.shell.installPackages([spec], {
+        strict: true,
+        replaceExisting: Boolean(opts && opts.replaceExisting),
+        onLine: (info) => {
+          if (!info) return;
+          if (info.error) {
+            this._setPackagesModalError(info.error);
+          } else if (info.name) {
+            this._setPackagesModalStatus(
+              `Installing ${spec}... (+ ${info.name}@${info.version || 'latest'})`,
+              true
+            );
+          }
+        }
+      });
+
+      if (!res || !res.ok) {
+        const errMsg =
+          (res && res.failed && res.failed[0] && res.failed[0].reason) ||
+          (res && res.warning) ||
+          `Failed to install "${spec}". Check the package name or network connection.`;
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      const installedSpec =
+        res.directSpecs && res.directSpecs[0]
+          ? `${res.directSpecs[0].name}@${res.directSpecs[0].version || res.directSpecs[0].range || 'latest'}`
+          : spec;
+
+      this._syncAfterPackageMutation();
+      const slot = this.container && this.container.querySelector('#cl-modal-slot');
+      const input = slot && slot.querySelector('#cl-pkg-input');
+      const verSel = slot && slot.querySelector('#cl-pkg-version-select');
+      if (input && !opts.replaceExisting) {
+        input.value = '';
+      }
+      if (verSel && !opts.replaceExisting) {
+        verSel.innerHTML = '<option value="latest" selected>latest</option>';
+        verSel.value = 'latest';
+      }
+      this._setPackagesModalStatus(`Installed ${installedSpec} into virtual node_modules.`, false);
+      this._setPackagesModalError('');
+      return { ok: true, result: res };
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : String(err);
+      this.logger.warn('addNpmPackage failed.', err);
+      this._setPackagesModalStatus('', false);
+      this._setPackagesModalError(`Failed to install "${spec}": ${errMsg}`);
+      return { ok: false, error: errMsg };
     }
-    if (!pkgJson.dependencies || typeof pkgJson.dependencies !== 'object') {
-      pkgJson.dependencies = {};
+  }
+
+  async changeNpmPackageVersion(pkgName, version, selectEl = null, prevVersion = '') {
+    const cleanName = String(pkgName || '').trim();
+    const cleanVer = String(version || '').trim();
+    if (!cleanName) return { ok: false, error: 'Missing package name.' };
+    const spec = !cleanVer || cleanVer === 'latest' ? cleanName : `${cleanName}@${cleanVer}`;
+    const res = await this.addNpmPackage(spec, { replaceExisting: true });
+    if (!res.ok && selectEl && prevVersion) {
+      selectEl.value = prevVersion;
     }
-    pkgJson.dependencies[name] = version;
-    this.files['package.json'] = JSON.stringify(pkgJson, null, 2) + '\n';
-    this._saveState();
-    this._syncAllModels();
-    this._renderFileLists();
-    this._updateStatusBar();
-    this.showPackagesModal();
+    return res;
+  }
+
+  async removeNpmPackage(pkgName) {
+    const cleanName = String(pkgName || '').trim();
+    if (!cleanName) return { ok: false, error: 'Missing package name.' };
+    this._setPackagesModalError('');
+    this._setPackagesModalStatus(`Removing ${cleanName}...`, true);
+
+    try {
+      if (!this.shell && typeof createPosixShell === 'function') {
+        this._initShell();
+      }
+      if (!this.shell || typeof this.shell.uninstallPackage !== 'function') {
+        const errMsg = 'Built-in shell package engine is unavailable.';
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      this._syncFilesToShellVfs();
+      this.shell.uninstallPackage(cleanName);
+      this._syncAfterPackageMutation();
+      this._setPackagesModalStatus(
+        `Removed ${cleanName} from package.json and node_modules.`,
+        false
+      );
+      return { ok: true, name: cleanName };
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : String(err);
+      this.logger.warn('removeNpmPackage failed.', err);
+      this._setPackagesModalStatus('', false);
+      this._setPackagesModalError(`Failed to remove "${cleanName}": ${errMsg}`);
+      return { ok: false, error: errMsg };
+    }
   }
 
   showSolutionModal() {
@@ -22727,6 +23426,7 @@ class CodeLabWorkbench {
 
   closeModal(opts: any = {}) {
     this._lastBackdropPointerDownTarget = null;
+    this._cleanupPackagesModalState();
     if (this._paletteAria) {
       this._paletteAria.collapse();
       this._paletteAria = null;
@@ -22915,9 +23615,19 @@ class CodeLabWorkbench {
             `Fetching ${detectedList.map((d) => (typeof d === 'string' ? d : d.name)).join(', ')}...`
           );
         }
-        const preloaded = await root.CodeLabRuntime.preloadNpmPackages(payload.files, (pkgName) => {
-          this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
-        });
+        const preloaded = await root.CodeLabRuntime.preloadNpmPackages(
+          payload.files,
+          (pkgName) => {
+            this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
+          },
+          (_spec, errMsg) => {
+            this._pushTerminalLog({
+              type: 'stderr',
+              text: `[npm] ${errMsg}`
+            });
+            this._renderDrawerBody();
+          }
+        );
         // Hand the fetched module sources to the runtime so the Web Worker
         // (which has an isolated module cache) can resolve them from node_modules.
         if (preloaded && typeof preloaded === 'object' && Object.keys(preloaded).length > 0) {

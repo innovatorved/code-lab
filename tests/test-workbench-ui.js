@@ -3907,6 +3907,190 @@ async function runTier4() {
       assert.equal(restoredRows.length, 2, 'Clicking Clear filters must restore all problems');
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.18',
+    'Packages modal registry search, version picker, strict VFS install, error banner, and one-click Remove',
+    async () => {
+      const { workbench, container } = createTestLab({
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hi");\n',
+          'package.json': JSON.stringify(
+            { name: 'pkg-modal-test', version: '1.0.0', dependencies: {} },
+            null,
+            2
+          )
+        }
+      });
+
+      const cannedFetch = async (url) => {
+        const u = String(url);
+        if (u.startsWith('https://registry.npmjs.org/-/v1/search')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              objects: [
+                {
+                  package: {
+                    name: 'zod',
+                    version: '3.23.8',
+                    description: 'TypeScript-first schema validation with static type inference'
+                  }
+                },
+                {
+                  package: {
+                    name: 'zod-to-json-schema',
+                    version: '3.23.2',
+                    description: 'Convert Zod schemas to JSON Schema'
+                  }
+                }
+              ]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/zod') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '3.23.8' },
+              versions: [{ version: '3.23.8' }, { version: '3.22.4' }]
+            })
+          };
+        }
+        if (u === 'https://cdn.jsdelivr.net/npm/zod@3.22.4/package.json') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({ name: 'zod', version: '3.22.4', main: 'index.js' })
+          };
+        }
+        if (u === 'https://cdn.jsdelivr.net/npm/zod@3.22.4/index.js') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/javascript' },
+            text: async () => 'module.exports = { version: "3.22.4" };\n'
+          };
+        }
+        if (u === 'https://cdn.jsdelivr.net/npm/zod@3.23.8/package.json') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            text: async () => JSON.stringify({ name: 'zod', version: '3.23.8', main: 'index.js' })
+          };
+        }
+        if (u === 'https://cdn.jsdelivr.net/npm/zod@3.23.8/index.js') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/javascript' },
+            text: async () => 'module.exports = { version: "3.23.8" };\n'
+          };
+        }
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'not found',
+          json: async () => ({})
+        };
+      };
+
+      if (workbench.shell && workbench.shell.options) {
+        workbench.shell.options.fetchImpl = cannedFetch;
+      }
+
+      try {
+        workbench.showPackagesModal();
+        const input = container.querySelector('#cl-pkg-input');
+        const suggestions = container.querySelector('#cl-pkg-suggestions');
+        const verSelect = container.querySelector('#cl-pkg-version-select');
+        const editPkgBtn = container.querySelector('[data-cl-action="open-package-json"]');
+        assert.ok(input, 'Packages modal must render #cl-pkg-input');
+        assert.equal(input.getAttribute('role'), 'combobox');
+        assert.equal(input.getAttribute('aria-controls'), 'cl-pkg-suggestions');
+        assert.equal(input.getAttribute('aria-expanded'), 'false');
+        assert.ok(suggestions, 'Packages modal must render #cl-pkg-suggestions listbox');
+        assert.ok(verSelect, 'Packages modal must render #cl-pkg-version-select');
+        assert.ok(editPkgBtn, 'Edit package.json button must remain available');
+
+        // Search registry and verify dropdown + keyboard navigation + Escape
+        await workbench._searchNpmRegistry('zod');
+        assert.equal(input.getAttribute('aria-expanded'), 'true');
+        const opts = suggestions.querySelectorAll('[role="option"]');
+        assert.equal(opts.length, 2, 'Search should render 2 suggestion options');
+        assert.ok(opts[0].textContent.includes('zod'));
+        assert.ok(opts[0].textContent.includes('3.23.8'));
+
+        // Escape closes dropdown only, leaving dialog open
+        input.dispatchEvent(new DOMEvent('keydown', { key: 'Escape' }));
+        assert.equal(input.getAttribute('aria-expanded'), 'false');
+        assert.ok(
+          container.querySelector('dialog.codelab-dialog'),
+          'Dialog must stay open after Escape closes dropdown'
+        );
+
+        // Re-search, ArrowDown + Enter selects suggestion and populates version picker
+        await workbench._searchNpmRegistry('zod');
+        input.dispatchEvent(new DOMEvent('keydown', { key: 'ArrowDown' }));
+        assert.equal(input.getAttribute('aria-activedescendant'), 'cl-pkg-opt-0');
+        input.dispatchEvent(new DOMEvent('keydown', { key: 'Enter' }));
+        assert.equal(input.value, 'zod');
+        await new Promise((r) => setTimeout(r, 20));
+        assert.ok(
+          verSelect.innerHTML.includes('3.22.4'),
+          'Version picker must list fetched versions'
+        );
+
+        // Submitting a nonexistent package shows inline error and does not mutate package.json
+        const failRes = await workbench.addNpmPackage('definitely-nonexistent-pkg-999');
+        assert.equal(failRes.ok, false);
+        const errEl = container.querySelector('#cl-pkg-error');
+        assert.ok(
+          errEl && !errEl.hidden && errEl.textContent.includes('definitely-nonexistent-pkg-999')
+        );
+        const pkgAfterFail = JSON.parse(workbench.files['package.json']);
+        assert.equal(pkgAfterFail.dependencies['definitely-nonexistent-pkg-999'], undefined);
+
+        // Installing a real pinned version writes to VFS node_modules and package.json
+        const installRes = await workbench.addNpmPackage('zod@3.22.4');
+        assert.equal(installRes.ok, true);
+        assert.equal(workbench.shell.vfs.existsSync('/workspace/node_modules/zod/index.js'), true);
+        assert.equal(JSON.parse(workbench.files['package.json']).dependencies.zod, '3.22.4');
+        const rowVerSel = container.querySelector('[data-pkg-version-select="zod"]');
+        const removeBtn = container.querySelector(
+          '[data-cl-action="remove-package"][data-pkg-name="zod"]'
+        );
+        assert.ok(rowVerSel, 'Installed row must include a version picker');
+        assert.ok(removeBtn, 'Installed row must include a Remove button');
+
+        // Switching version reinstalls new version in VFS and updates package.json
+        const switchRes = await workbench.changeNpmPackageVersion('zod', '3.23.8');
+        assert.equal(switchRes.ok, true);
+        assert.equal(JSON.parse(workbench.files['package.json']).dependencies.zod, '3.23.8');
+        assert.ok(
+          String(
+            workbench.shell.vfs.readFileSync('/workspace/node_modules/zod/index.js', 'utf8')
+          ).includes('3.23.8')
+        );
+
+        // Removing dependency deletes it from package.json and virtual node_modules
+        const rmRes = await workbench.removeNpmPackage('zod');
+        assert.equal(rmRes.ok, true);
+        assert.equal(JSON.parse(workbench.files['package.json']).dependencies.zod, undefined);
+        assert.equal(workbench.shell.vfs.existsSync('/workspace/node_modules/zod'), false);
+      } finally {
+        workbench.closeModal();
+        if (typeof workbench.destroy === 'function') workbench.destroy();
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
