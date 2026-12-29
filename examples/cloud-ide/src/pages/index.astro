@@ -1281,6 +1281,7 @@
       let sessionGitHubToken = '';
       let rateLimitTimerId = null;
       let lastAttemptedRepo = '';
+      let lastAttemptedIsolate = false;
 
       function updateTopbarWorkspaceLabel(label) {
         if (!topbarWorkspaceLabel) return;
@@ -1452,7 +1453,16 @@
           sessionGitHubToken = enteredToken;
           const repoToClone = (repoInput && repoInput.value.trim()) || lastAttemptedRepo;
           if (repoToClone) {
-            executeClone(repoToClone, { forceClone: true, skipConfirm: true, token: sessionGitHubToken });
+            const sameRepoAsLastAttempt = repoToClone === lastAttemptedRepo;
+            if (!sameRepoAsLastAttempt) {
+              lastAttemptedIsolate = false;
+            }
+            executeClone(repoToClone, {
+              forceClone: true,
+              skipConfirm: true,
+              isolate: sameRepoAsLastAttempt ? lastAttemptedIsolate : false,
+              token: sessionGitHubToken
+            });
           }
         });
       }
@@ -1751,6 +1761,7 @@
           return;
         }
 
+        let shouldIsolate = Boolean(options.isolate);
         let targetLabId = labId;
         if (!options.skipConfirm && options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
           const ide = ensureIde();
@@ -1766,6 +1777,7 @@
               return;
             }
             if (choice === 'isolated') {
+              shouldIsolate = true;
               targetLabId = `${labId}-${Date.now().toString(36)}`;
             }
             showLandingOverlay();
@@ -1776,6 +1788,7 @@
         hideCloneError();
         hideTruncationBanner();
         lastAttemptedRepo = targetRepo;
+        lastAttemptedIsolate = shouldIsolate;
         progressBox.innerHTML = '';
         if (progressWrapper) progressWrapper.classList.add('active');
         if (cancelBtn) cancelBtn.classList.add('active');
@@ -1817,6 +1830,8 @@
           let latestTruncation = null;
           const result = await cloneFn(targetRepo, {
             intoRoot: true,
+            isolate: shouldIsolate,
+            replace: !shouldIsolate,
             signal: controller.signal,
             token: effectiveToken || undefined,
             onProgress: (evt) => {
@@ -1843,8 +1858,10 @@
             hideTruncationBanner();
           }
 
+          lastAttemptedIsolate = false;
+
           // Update URL without full reload (never include auth tokens in URL or storage)
-          replaceUrlParams({ repo: targetRepo });
+          replaceUrlParams({ repo: targetRepo, workspace: ide.labId || undefined });
           saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: ide.labId || targetLabId });
           updateTopbarWorkspaceLabel(targetRepo);
 
@@ -1881,7 +1898,10 @@
       landingForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const val = repoInput.value.trim();
-        if (val) executeClone(val, { forceClone: true });
+        if (val) {
+          lastAttemptedIsolate = false;
+          executeClone(val, { forceClone: true });
+        }
       });
 
       chipItems.forEach(chip => {
