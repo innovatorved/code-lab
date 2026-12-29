@@ -290,18 +290,26 @@ test.describe('Modular IDE Workbench in Chromium', () => {
       }));
     });
 
+    // Chromium serializes `content: attr(data-col-label) ': '` as `"label: "`,
+    // whereas Firefox and WebKit serialize each CSS string token separately (`"label" ": "`).
+    const parseCssContentStrings = (raw: string): string => {
+      const tokens = raw.match(/"(?:\\.|[^"\\])*"/g);
+      if (!tokens || tokens.join(' ') !== raw) return raw;
+      return tokens.map((token) => JSON.parse(token) as string).join('');
+    };
+
     expect(edgeCheck).toHaveLength(4);
     for (const cell of edgeCheck) {
       expect(cell.styleAttr).toBeNull();
     }
     expect(edgeCheck[0].dataColLabel).toBe('email');
-    expect(edgeCheck[0].beforeContent).toBe('"email: "');
+    expect(parseCssContentStrings(edgeCheck[0].beforeContent)).toBe('email: ');
     expect(edgeCheck[1].dataColLabel).toBe('');
-    expect(edgeCheck[1].beforeContent).toBe('": "');
+    expect(parseCssContentStrings(edgeCheck[1].beforeContent)).toBe(': ');
     expect(edgeCheck[2].dataColLabel).toBe('');
-    expect(edgeCheck[2].beforeContent).toBe('": "');
+    expect(parseCssContentStrings(edgeCheck[2].beforeContent)).toBe(': ');
     expect(edgeCheck[3].dataColLabel).toBe('a"b\'c\\d<e> ;color:red');
-    expect(edgeCheck[3].beforeContent).toBe('"a\\"b\'c\\\\d<e> ;color:red: "');
+    expect(parseCssContentStrings(edgeCheck[3].beforeContent)).toBe('a"b\'c\\d<e> ;color:red: ');
     expect(pageErrors).toEqual([]);
   });
 });
