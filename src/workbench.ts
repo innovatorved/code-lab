@@ -107,6 +107,12 @@ const STORAGE_PREFIX = 'sd-codelab-v1:';
 // the fallback in sync lets tests require src/workbench.ts directly.
 const CODELAB_VERSION = '0.9.0';
 
+const DEFAULT_HELP_LINKS = {
+  documentation: 'https://github.com/innovatorved/code-lab/wiki',
+  releaseNotes: 'https://github.com/innovatorved/code-lab/releases',
+  reportIssue: 'https://github.com/innovatorved/code-lab/issues'
+};
+
 const _sharedHtmlMod =
   (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
 const { escapeHtml, isSafeHtml, raw, html } = _sharedHtmlMod;
@@ -31530,12 +31536,26 @@ class CodeLabWorkbench {
         { label: 'Clear Terminal', cmd: 'terminal:clear' },
         { label: 'Kill Terminal', cmd: 'terminal:kill' }
       ],
-      help: [
-        { label: 'Welcome', cmd: 'help:welcome' },
-        { label: 'Keyboard Shortcuts Reference', cmd: 'help:shortcuts' },
-        { divider: true },
-        { label: 'About CodeLab', cmd: 'help:about' }
-      ]
+      help: (() => {
+        const helpLinks = this._getHelpLinks();
+        const linkItems = [];
+        if (helpLinks.documentation) {
+          linkItems.push({ label: 'Documentation', cmd: 'help:docs' });
+        }
+        if (helpLinks.releaseNotes) {
+          linkItems.push({ label: 'Release Notes', cmd: 'help:release-notes' });
+        }
+        if (helpLinks.reportIssue) {
+          linkItems.push({ label: 'Report Issue', cmd: 'help:report-issue' });
+        }
+        return [
+          { label: 'Welcome', cmd: 'help:welcome' },
+          { label: 'Keyboard Shortcuts Reference', cmd: 'help:shortcuts' },
+          ...(linkItems.length > 0 ? [{ divider: true }, ...linkItems] : []),
+          { divider: true },
+          { label: 'About CodeLab', cmd: 'help:about' }
+        ];
+      })()
     };
   }
 
@@ -31895,6 +31915,12 @@ class CodeLabWorkbench {
       this.openWelcomeTab();
     } else if (cmd === 'help:shortcuts') {
       this.showKeyboardShortcutsReference();
+    } else if (cmd === 'help:docs') {
+      this._openHelpLink('documentation');
+    } else if (cmd === 'help:release-notes') {
+      this._openHelpLink('releaseNotes');
+    } else if (cmd === 'help:report-issue') {
+      this._openHelpLink('reportIssue');
     } else if (cmd === 'help:about') {
       this.showAboutModal();
     }
@@ -32833,25 +32859,190 @@ class CodeLabWorkbench {
     if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
   }
 
+  _getHelpLinks() {
+    const overrides =
+      this.options && this.options.helpLinks && typeof this.options.helpLinks === 'object'
+        ? this.options.helpLinks
+        : {};
+    const resolveLink = (key) => {
+      const hasOverride = Object.prototype.hasOwnProperty.call(overrides, key);
+      const rawUrl = hasOverride ? overrides[key] : DEFAULT_HELP_LINKS[key];
+      if (rawUrl === null || rawUrl === false) return null;
+      if (rawUrl === undefined) return DEFAULT_HELP_LINKS[key] || null;
+      if (typeof rawUrl !== 'string') return null;
+      const sanitized = sanitizeUrl(rawUrl);
+      if (!sanitized || sanitized === '#') return null;
+      return sanitized;
+    };
+    return {
+      documentation: resolveLink('documentation'),
+      releaseNotes: resolveLink('releaseNotes'),
+      reportIssue: resolveLink('reportIssue')
+    };
+  }
+
+  _openHelpLink(key) {
+    const links = this._getHelpLinks();
+    const url = links ? links[key] : null;
+    if (!url || url === '#') return false;
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      try {
+        const win = window.open(url, '_blank', 'noopener,noreferrer');
+        if (win) {
+          try {
+            win.opener = null;
+          } catch (err) {
+            if (this.logger && typeof this.logger.debug === 'function') {
+              this.logger.debug('Could not clear help link window.opener.', err);
+            }
+          }
+        }
+        return true;
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('Could not open help link URL.', err);
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  _getAboutDiagnostics() {
+    const version =
+      typeof __CODELAB_VERSION__ !== 'undefined' ? __CODELAB_VERSION__ : CODELAB_VERSION;
+    const userAgent =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.userAgent === 'string' &&
+      navigator.userAgent
+        ? navigator.userAgent
+        : 'Unavailable';
+    const sharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
+    const crossOriginIsolated =
+      typeof globalThis !== 'undefined' && Boolean((globalThis as any).crossOriginIsolated);
+    const wasmJspi =
+      typeof WebAssembly !== 'undefined' && typeof (WebAssembly as any).Suspending === 'function';
+    const previewServiceWorker = Boolean(this._previewSwReady);
+    let activePlugins = [];
+    if (this.plugins && typeof this.plugins.getPlugins === 'function') {
+      try {
+        const list = this.plugins.getPlugins();
+        if (Array.isArray(list)) {
+          activePlugins = list
+            .filter((p) => p && p.active && p.manifest && p.manifest.id)
+            .map((p) => String(p.manifest.id));
+        }
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('Could not read active plugins for About diagnostics.', err);
+        }
+      }
+    }
+    const pluginsLabel = activePlugins.length > 0 ? activePlugins.join(', ') : 'None';
+    const lines = [
+      `CodeLab: v${version}`,
+      `User Agent: ${userAgent}`,
+      `SharedArrayBuffer: ${sharedArrayBuffer ? 'Available' : 'Unavailable'}`,
+      `Cross-Origin Isolated: ${crossOriginIsolated ? 'Yes' : 'No'}`,
+      `WebAssembly JSPI: ${wasmJspi ? 'Supported' : 'Unsupported'}`,
+      `Preview ServiceWorker: ${previewServiceWorker ? 'Ready' : 'Not Ready'}`,
+      `Active Plugins: ${pluginsLabel}`
+    ];
+    return {
+      version,
+      userAgent,
+      sharedArrayBuffer,
+      crossOriginIsolated,
+      wasmJspi,
+      previewServiceWorker,
+      activePlugins,
+      text: lines.join('\n')
+    };
+  }
+
   showAboutModal() {
     const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     if (!slot) return;
     this._captureModalReturnFocus();
+    const diag = this._getAboutDiagnostics();
+    const pluginsLabel = diag.activePlugins.length > 0 ? diag.activePlugins.join(', ') : 'None';
     slot.innerHTML = `
-        <dialog class="codelab-dialog" closedby="any" aria-label="About CodeLab" style="max-width:420px;">
+        <dialog class="codelab-dialog" closedby="any" aria-label="About CodeLab" style="max-width:480px;">
           <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>About CodeLab</span>
               ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
-              <p class="cl-ui-body-p"><strong>@innovatorved/code-lab</strong> — Full-featured in-browser IDE &amp; runtime workbench.</p>
+              <p class="cl-ui-body-p"><strong>@innovatorved/code-lab</strong> <span class="codelab-about-version">v${escapeHtml(diag.version)}</span> — Full-featured in-browser IDE &amp; runtime workbench.</p>
               <p class="cl-ui-muted-note">Node.js v22 Worker · TypeScript 5.x · C++20 WASI · Python 3.12 WASI · SQLite / PostgreSQL · Git</p>
+              <dl class="codelab-about-diagnostics" data-cl-about-diagnostics="true">
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Version</dt>
+                  <dd><code>v${escapeHtml(diag.version)}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>User Agent</dt>
+                  <dd><code>${escapeHtml(diag.userAgent)}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>SharedArrayBuffer</dt>
+                  <dd><code>${escapeHtml(diag.sharedArrayBuffer ? 'Available' : 'Unavailable')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Cross-Origin Isolated</dt>
+                  <dd><code>${escapeHtml(diag.crossOriginIsolated ? 'Yes' : 'No')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>WebAssembly JSPI</dt>
+                  <dd><code>${escapeHtml(diag.wasmJspi ? 'Supported' : 'Unsupported')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Preview ServiceWorker</dt>
+                  <dd><code>${escapeHtml(diag.previewServiceWorker ? 'Ready' : 'Not Ready')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Active Plugins</dt>
+                  <dd><code>${escapeHtml(pluginsLabel)}</code></dd>
+                </div>
+              </dl>
+              <div class="codelab-modal__footer codelab-confirm-modal__actions codelab-about-modal__footer">
+                <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-about-diagnostics">Copy Diagnostics</button>
+                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close</button>
+              </div>
             </div>
           </div>
         </dialog>
       `;
     this._openModalDialog(slot);
+    const copyBtn = slot.querySelector('[data-cl-action="copy-about-diagnostics"]');
+    if (copyBtn && typeof copyBtn.addEventListener === 'function') {
+      copyBtn.addEventListener('click', async () => {
+        if (
+          typeof navigator === 'undefined' ||
+          !navigator.clipboard ||
+          typeof navigator.clipboard.writeText !== 'function'
+        ) {
+          if (typeof this._showToast === 'function') {
+            this._showToast('Could not copy diagnostics to clipboard.', 'error');
+          }
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(diag.text);
+          if (typeof this._showToast === 'function') {
+            this._showToast('Diagnostics copied to clipboard', 'success');
+          }
+        } catch (err) {
+          if (this.logger && typeof this.logger.debug === 'function') {
+            this.logger.debug('Clipboard write failed while copying About diagnostics.', err);
+          }
+          if (typeof this._showToast === 'function') {
+            this._showToast('Could not copy diagnostics to clipboard.', 'error');
+          }
+        }
+      });
+    }
     const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
     if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
   }

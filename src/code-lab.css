@@ -7637,6 +7637,53 @@ dialog.cl-settings-dialog {
   gap: 8px;
 }
 
+.codelab-about-version {
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-about-diagnostics {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  background: var(--cl-bg-panel);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm, 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.codelab-about-diagnostics__row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 11.5px;
+}
+
+.codelab-about-diagnostics__row dt {
+  margin: 0;
+  color: var(--cl-fg-muted);
+  font-weight: 500;
+}
+
+.codelab-about-diagnostics__row dd {
+  margin: 0;
+  color: var(--cl-fg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.codelab-about-diagnostics__row dd code {
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+}
+
+.codelab-about-modal__footer {
+  margin-top: 14px;
+}
+
 .codelab-clone-form {
   display: flex;
   flex-direction: column;

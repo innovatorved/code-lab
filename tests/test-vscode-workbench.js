@@ -598,6 +598,111 @@ async function main() {
     }
   );
 
+  // ── F13: Help menu links, host overrides, hiding, and URL sanitization ─────
+  await runTest(
+    '[F13] exposes default Help menu links and dispatches window.open with noopener,noreferrer',
+    () => {
+      const { wb, cleanup } = mountFreshWorkbench({ labId: 'vw-f13-default' });
+      const origOpen = globalThis.window.open;
+      try {
+        const menus = wb._getTopbarMenuDefinitions();
+        const cmds = menus.help.filter((item) => !item.divider).map((item) => item.cmd);
+        assert.deepEqual(cmds, [
+          'help:welcome',
+          'help:shortcuts',
+          'help:docs',
+          'help:release-notes',
+          'help:report-issue',
+          'help:about'
+        ]);
+
+        const opened = [];
+        globalThis.window.open = (url, target, features) => {
+          const fakeWin = { opener: 'non-null' };
+          opened.push({ url, target, features, fakeWin });
+          return fakeWin;
+        };
+
+        wb._executeTopbarMenuCommand('help:docs');
+        wb._executeTopbarMenuCommand('help:release-notes');
+        wb._executeTopbarMenuCommand('help:report-issue');
+
+        assert.equal(opened.length, 3);
+        assert.equal(opened[0].url, 'https://github.com/innovatorved/code-lab/wiki');
+        assert.equal(opened[0].target, '_blank');
+        assert.equal(opened[0].features, 'noopener,noreferrer');
+        assert.equal(opened[0].fakeWin.opener, null);
+        assert.equal(opened[1].url, 'https://github.com/innovatorved/code-lab/releases');
+        assert.equal(opened[2].url, 'https://github.com/innovatorved/code-lab/issues');
+
+        // Headless environment without window.open should not throw
+        globalThis.window.open = undefined;
+        assert.doesNotThrow(() => wb._executeTopbarMenuCommand('help:docs'));
+      } finally {
+        globalThis.window.open = origOpen;
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[F13] supports options.helpLinks overrides, null/false hiding, and rejects unsafe schemes',
+    () => {
+      const { wb, cleanup } = mountFreshWorkbench({
+        labId: 'vw-f13-overrides',
+        helpLinks: {
+          documentation: 'https://docs.example.com/ide',
+          releaseNotes: false,
+          reportIssue: null
+        }
+      });
+      const origOpen = globalThis.window.open;
+      try {
+        const menus = wb._getTopbarMenuDefinitions();
+        const cmds = menus.help.filter((item) => !item.divider).map((item) => item.cmd);
+        assert.deepEqual(cmds, ['help:welcome', 'help:shortcuts', 'help:docs', 'help:about']);
+
+        const opened = [];
+        globalThis.window.open = (url, target, features) => {
+          opened.push({ url, target, features });
+          return null;
+        };
+        wb._executeTopbarMenuCommand('help:docs');
+        wb._executeTopbarMenuCommand('help:release-notes');
+        wb._executeTopbarMenuCommand('help:report-issue');
+
+        assert.equal(opened.length, 1);
+        assert.equal(opened[0].url, 'https://docs.example.com/ide');
+      } finally {
+        globalThis.window.open = origOpen;
+        cleanup();
+      }
+
+      // Unsafe schemes are rejected by sanitizeUrl() and omitted from the Help menu
+      const unsafe = mountFreshWorkbench({
+        labId: 'vw-f13-unsafe',
+        helpLinks: {
+          documentation: 'javascript:alert(1)',
+          releaseNotes: 'data:text/html,<script>alert(1)</script>',
+          reportIssue: '  java\nscript:alert(2)'
+        }
+      });
+      try {
+        const links = unsafe.wb._getHelpLinks();
+        assert.equal(links.documentation, null);
+        assert.equal(links.releaseNotes, null);
+        assert.equal(links.reportIssue, null);
+        const cmds = unsafe.wb
+          ._getTopbarMenuDefinitions()
+          .help.filter((item) => !item.divider)
+          .map((item) => item.cmd);
+        assert.deepEqual(cmds, ['help:welcome', 'help:shortcuts', 'help:about']);
+      } finally {
+        unsafe.cleanup();
+      }
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failed === 0) {
     console.log(`M2 VS Code Workbench Suite Complete: ${passed} passed, 0 failed`);
