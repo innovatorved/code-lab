@@ -6711,6 +6711,155 @@ dialog.codelab-dialog[data-cl-theme='high-contrast'] {
   background: var(--cl-bg);
 }
 
+/* ── Image & SVG Preview Pane (#cl-image-preview) ───────────────────────── */
+.codelab-image-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  font-family: var(--cl-font-sans);
+  overflow: hidden;
+  z-index: 2;
+}
+
+.codelab-image-preview__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 12px;
+  background: var(--cl-bg-panel);
+  border-bottom: 1px solid var(--cl-border);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.codelab-image-preview__zoom-group,
+.codelab-image-preview__meta,
+.codelab-image-preview__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codelab-image-preview__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--cl-border);
+  border-radius: 5px;
+  background: var(--cl-bg-elevated, var(--cl-bg));
+  color: var(--cl-fg);
+  font-family: var(--cl-font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.codelab-image-preview__btn:hover {
+  background: var(--cl-bg-hover);
+  border-color: var(--cl-border-strong, var(--cl-border));
+}
+
+.codelab-image-preview__btn.active {
+  background: var(--cl-btn-primary-bg, var(--cl-accent));
+  color: var(--cl-btn-primary-fg, var(--cl-bg));
+  border-color: var(--cl-btn-primary-bg, var(--cl-accent));
+}
+
+.codelab-image-preview__btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.codelab-image-preview__zoom-readout {
+  min-width: 40px;
+  text-align: center;
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-image-preview__meta {
+  font-family: var(--cl-font-mono);
+  font-size: 11.5px;
+  color: var(--cl-fg-muted);
+}
+
+.codelab-image-preview__meta-sep {
+  opacity: 0.55;
+}
+
+.codelab-image-preview__stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--cl-bg);
+  background-image:
+    linear-gradient(45deg, rgba(128, 128, 128, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128, 128, 128, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128, 128, 128, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128, 128, 128, 0.14) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+.codelab-image-preview__img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  border-radius: 2px;
+}
+
+.codelab-image-preview__img--zoomed {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+}
+
+.codelab-image-preview__error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 420px;
+  padding: 20px 24px;
+  border-radius: 8px;
+  border: 1px solid var(--cl-border);
+  background: var(--cl-bg-panel);
+  color: var(--cl-fg-muted);
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.codelab-image-preview__error strong {
+  color: var(--cl-fg);
+  font-size: 13px;
+}
+
 /* ── Native Modal Dialog & Accessibility Focus / Reduced Motion ─────────── */
 dialog.codelab-dialog:modal {
   overscroll-behavior: contain;
