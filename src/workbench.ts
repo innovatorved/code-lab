@@ -1312,6 +1312,7 @@ class CodeLabWorkbench {
     this.saveStatusError = null;
     this._dirtyFiles = new Set();
     this._userEditSeq = 0;
+    this._restoredFromUrlSnapshot = false;
     this._savedSettingsScrollTop = 0;
     this._syncingModelFromFiles = false;
     this._syncingSqlEditorFromFiles = false;
@@ -1985,8 +1986,17 @@ class CodeLabWorkbench {
     this._applyConfigurationChanges(null);
     this._lintAllWorkspaceFiles();
     this._runInitialFolderOpenTasks();
-    this._checkUrlSnapshot();
-    this._hydrateFromAsyncStorage();
+    this._bootHydrationPromise = Promise.resolve(this._checkUrlSnapshot())
+      .then((restoredFromUrl) => {
+        if (this._destroyed || restoredFromUrl || this._restoredFromUrlSnapshot) {
+          return false;
+        }
+        return this._hydrateFromAsyncStorage();
+      })
+      .catch((err) => {
+        this.logger.debug('Boot snapshot/hydration sequence failed.', err);
+        return false;
+      });
     if (this.persistState && (this._isBlankBase || Object.keys(this.files || {}).length > 0)) {
       this._registerWorkspaceMetaInStorage();
     }
@@ -5978,6 +5988,9 @@ class CodeLabWorkbench {
       return Promise.resolve(false);
     }
     const forceHydrate = Boolean(opts && opts.force);
+    if (!forceHydrate && this._restoredFromUrlSnapshot) {
+      return Promise.resolve(false);
+    }
     const hasSavedKeys = Boolean(this.savedState && Object.keys(this.savedState).length > 0);
     const savedUpdatedAt =
       hasSavedKeys &&
@@ -6016,7 +6029,8 @@ class CodeLabWorkbench {
           // Never clobber post-mount user or programmatic content edits (T2-F11-06)
           if (
             !forceHydrate &&
-            ((this._userEditSeq || 0) !== hydrationStartSeq ||
+            (this._restoredFromUrlSnapshot ||
+              (this._userEditSeq || 0) !== hydrationStartSeq ||
               this._saveDebounceTimer ||
               (this._dirtyFiles && this._dirtyFiles.size > 0))
           ) {
@@ -27282,16 +27296,17 @@ class CodeLabWorkbench {
   }
 
   async _checkUrlSnapshot() {
-    if (typeof window === 'undefined' || !window.location || !window.location.hash) return;
+    if (this._destroyed) return false;
+    if (typeof window === 'undefined' || !window.location || !window.location.hash) return false;
     const hash = window.location.hash;
     const match = hash.match(/#(?:codelab|snapshot)=([^&]*)/);
-    if (!match) return;
+    if (!match) return false;
     const token = match[1];
     const {
       decompressWorkspaceSnapshotDetailed: detailedDecompressor,
       decompressWorkspaceSnapshot: legacyDecompressor
     } = this._getShareHelpers();
-    if (!detailedDecompressor && !legacyDecompressor) return;
+    if (!detailedDecompressor && !legacyDecompressor) return false;
     try {
       let result;
       if (detailedDecompressor) {
@@ -27308,12 +27323,14 @@ class CodeLabWorkbench {
             };
       }
 
+      if (this._destroyed) return false;
+
       if (!result || !result.ok) {
         const errorCode = (result && result.code) || 'corrupted_or_truncated';
         const errorMessage = (result && result.message) || '';
         this.logger.warn(`Failed to restore URL snapshot (${errorCode}).`, errorMessage);
         this._showSnapshotRestoreErrorBanner(errorCode, errorMessage);
-        return;
+        return false;
       }
 
       const snapshot = result.payload;
@@ -27332,53 +27349,81 @@ class CodeLabWorkbench {
             'invalid_payload',
             'Shared snapshot link decoded, but the workspace payload is invalid.'
           );
-          return;
+          return false;
         }
         this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
         this._revokeFolderOpenTaskTrust();
-        this.files = sanitizedFiles;
+        this._restoredFromUrlSnapshot = true;
+        this._userEditSeq = (this._userEditSeq || 0) + 1;
+        const snapshotLang = snapshot.lang;
         if (
-          snapshot.lang &&
-          (snapshot.lang === 'js' ||
-            snapshot.lang === 'ts' ||
-            snapshot.lang === 'cpp' ||
-            snapshot.lang === 'py' ||
-            snapshot.lang === 'sql' ||
-            snapshot.lang === 'sh')
+          snapshotLang &&
+          (snapshotLang === 'js' ||
+            snapshotLang === 'ts' ||
+            snapshotLang === 'cpp' ||
+            snapshotLang === 'py' ||
+            snapshotLang === 'sql' ||
+            snapshotLang === 'sh') &&
+          snapshotLang !== this.lang
         ) {
-          this.lang = snapshot.lang;
+          this.setLanguage(snapshotLang);
+        }
+        this.files = sanitizedFiles;
+        this._savedSnapshot = { ...this.files };
+        if (this._dirtyFiles) this._dirtyFiles.clear();
+        this.folders = new Set();
+        for (const filePath of Object.keys(this.files)) {
+          const parts = filePath.split('/');
+          for (let i = 1; i < parts.length; i++) {
+            this.folders.add(parts.slice(0, i).join('/'));
+          }
         }
         if (snapshot.stdin) {
           this.customStdin = snapshot.stdin;
         }
-        if (typeof snapshot.activeFile === 'string') {
-          const cleanActive =
-            !snapshot.activeFile.startsWith('/') && !snapshot.activeFile.startsWith('\\')
-              ? this._normalizeWorkspaceRelPath(snapshot.activeFile)
-              : null;
-          if (cleanActive && Object.prototype.hasOwnProperty.call(this.files, cleanActive)) {
-            this.activeFile = cleanActive;
-          }
-        }
         this.openTabs = Object.keys(this.files);
+        const cleanActive =
+          typeof snapshot.activeFile === 'string' &&
+          !snapshot.activeFile.startsWith('/') &&
+          !snapshot.activeFile.startsWith('\\')
+            ? this._normalizeWorkspaceRelPath(snapshot.activeFile)
+            : null;
+        if (cleanActive && Object.prototype.hasOwnProperty.call(this.files, cleanActive)) {
+          this.activeFile = cleanActive;
+        } else {
+          this.activeFile =
+            this.openTabs.length > 0 ? this._pickDefaultFile() || this.openTabs[0] : null;
+        }
+        this.activeTab = this.activeFile;
+        this._syncFilesToShellVfs({ pruneExtraneous: true });
+        this._syncDotCodelabConfig({ isInitialMount: false });
+        this._lintAllWorkspaceFiles();
         this._renderFileLists();
         this._renderBreadcrumbs();
-        this._syncDotCodelabConfig({ isInitialMount: false });
         this._syncAllModels();
-        if (this.activeFile) this.openFile(this.activeFile);
+        if (this.activeFile) {
+          this.openFile(this.activeFile);
+        } else {
+          this._syncActiveFileToView();
+        }
+        this._updateStatusBar();
         this._showToast('Restored workspace from snapshot URL', 'success');
+        return true;
       } else {
         this._showSnapshotRestoreErrorBanner(
           'invalid_payload',
           'Shared snapshot link decoded, but the workspace payload is invalid.'
         );
+        return false;
       }
     } catch (err) {
+      if (this._destroyed) return false;
       this.logger.warn('Failed to decompress URL snapshot.', err);
       this._showSnapshotRestoreErrorBanner(
         'corrupted_or_truncated',
         'Shared snapshot link appears truncated or corrupted and could not be restored.'
       );
+      return false;
     }
   }
 
