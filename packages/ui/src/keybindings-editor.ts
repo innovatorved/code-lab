@@ -589,9 +589,9 @@ export class KeybindingsEditorController implements IDisposable {
             />
             <div class="cl-kb-chips" role="group" aria-label="Filter by source">
               <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="">All</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:user">@source:user</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:default">@source:default</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:plugin">@source:plugin</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:user">User</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:default">Default</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:plugin">Plugin</button>
             </div>
           </div>
           <div class="cl-kb-warning-slot" data-cl-kb-role="warning-slot"></div>
@@ -950,6 +950,30 @@ export class KeybindingsEditorController implements IDisposable {
         e.preventDefault();
         e.stopPropagation();
         this.cancelRecording();
+        return;
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const recorderEl = this.host?.querySelector<HTMLElement>('[data-cl-kb-recorder="active"]');
+      const activeActionBtn =
+        activeEl && recorderEl && recorderEl.contains(activeEl)
+          ? activeEl.closest<HTMLButtonElement>('button[data-cl-kb-action]')
+          : null;
+      const isSpace = e.key === ' ' || e.key === 'Spacebar' || e.code === 'Space';
+
+      if (activeActionBtn && noMods && (e.key === 'Enter' || isSpace)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const activeAction = activeActionBtn.dataset.clKbAction;
+        if (activeAction === 'recorder-cancel') {
+          this.cancelRecording();
+        } else if (
+          activeAction === 'recorder-confirm' &&
+          !activeActionBtn.disabled &&
+          this.recordedChord
+        ) {
+          this.confirmRecording();
+        }
         return;
       }
 
