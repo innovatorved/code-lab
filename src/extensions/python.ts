@@ -594,24 +594,6 @@ function normalizeWorkspaceCwd(rawCwd?: string): string {
   return '/workspace';
 }
 
-function toPythonUint8Array(data: string | Uint8Array | ArrayBufferView): Uint8Array {
-  if (data instanceof Uint8Array) {
-    return data.slice();
-  }
-  if (ArrayBuffer.isView(data)) {
-    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
-  }
-  return new TextEncoder().encode(typeof data === 'string' ? data : String(data ?? ''));
-}
-
-function pythonBytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 export interface PythonSymbolDoc {
   label: string;
   kind?: string;
@@ -2669,7 +2651,8 @@ finally:
                 }
               }
               if (isDir) {
-                const existedInVfs = typeof vfs.existsSync === 'function' ? vfs.existsSync(p) : false;
+                const existedInVfs =
+                  typeof vfs.existsSync === 'function' ? vfs.existsSync(p) : false;
                 if (!existedInVfs) {
                   vfsChanges.createdDirs.push(p);
                   if (typeof vfs.mkdirSync === 'function') {

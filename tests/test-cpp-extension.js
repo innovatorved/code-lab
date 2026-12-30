@@ -1509,8 +1509,12 @@ async function main() {
     const downloadingPercents = [];
     const stages = [];
     try {
+      const coldBase = `https://parallel-cold-${Date.now()}.invalid/clang`;
       const toolchain = new cppExtMod.CppToolchainManager({
-        toolchainUrl: `https://parallel-cold-${Date.now()}.invalid/clang`,
+        toolchainUrl: coldBase,
+        clangUrl: `${coldBase}/clang.wasm`,
+        lldUrl: `${coldBase}/lld.wasm`,
+        sysrootUrl: `${coldBase}/sysroot.tar`,
         onProgress: (ev) => {
           stages.push(ev.stage);
           if (ev.stage === 'downloading') {
@@ -1618,7 +1622,12 @@ async function main() {
     };
 
     try {
-      const toolchain = new cppExtMod.CppToolchainManager({ toolchainUrl: baseUrl });
+      const toolchain = new cppExtMod.CppToolchainManager({
+        toolchainUrl: baseUrl,
+        clangUrl: `${baseUrl}/clang.wasm`,
+        lldUrl: `${baseUrl}/lld.wasm`,
+        sysrootUrl: `${baseUrl}/sysroot.tar`
+      });
       await toolchain.ensureLoaded();
 
       assert.equal(fetchCalls, 0, 'warm cache must not invoke fetch');
@@ -1676,9 +1685,13 @@ async function main() {
         };
       };
 
+      const abortBaseA = `https://abort-all-${Date.now()}.invalid/clang`;
       const toolchainA = new cppExtMod.CppToolchainManager({
         cacheInIndexedDB: false,
-        toolchainUrl: `https://abort-all-${Date.now()}.invalid/clang`
+        toolchainUrl: abortBaseA,
+        clangUrl: `${abortBaseA}/clang.wasm`,
+        lldUrl: `${abortBaseA}/lld.wasm`,
+        sysrootUrl: `${abortBaseA}/sysroot.tar`
       });
       const ctrl = new AbortController();
       const promiseA = toolchainA.ensureLoaded(ctrl.signal);
@@ -1717,9 +1730,13 @@ async function main() {
         });
       };
 
+      const abortBaseB = `https://sibling-abort-${Date.now()}.invalid/clang`;
       const toolchainB = new cppExtMod.CppToolchainManager({
         cacheInIndexedDB: false,
-        toolchainUrl: `https://sibling-abort-${Date.now()}.invalid/clang`,
+        toolchainUrl: abortBaseB,
+        clangUrl: `${abortBaseB}/clang.wasm`,
+        lldUrl: `${abortBaseB}/lld.wasm`,
+        sysrootUrl: `${abortBaseB}/sysroot.tar`,
         onProgress: (ev) => {
           if (ev.stage === 'error') errorEventsB.push(ev);
         }

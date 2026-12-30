@@ -16,7 +16,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { doc, localStorageMock } = require('./helpers/mock-dom.js');
+const { doc, localStorageMock, DOMEvent } = require('./helpers/mock-dom.js');
 const loader = require('./helpers/load.js');
 
 const CodeLab = loader.loadCodeLab();

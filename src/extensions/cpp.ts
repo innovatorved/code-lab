@@ -1989,7 +1989,8 @@ export class CppToolchainManager {
             }
 
             const assetEstimates: Array<{ id: ToolchainAssetId; estimatedBytes: number }> = [];
-            if (needSysroot) assetEstimates.push({ id: 'sysroot', estimatedBytes: 8 * 1024 * 1024 });
+            if (needSysroot)
+              assetEstimates.push({ id: 'sysroot', estimatedBytes: 8 * 1024 * 1024 });
             if (needClang) assetEstimates.push({ id: 'clang', estimatedBytes: 24 * 1024 * 1024 });
             if (needLld) assetEstimates.push({ id: 'lld', estimatedBytes: 12 * 1024 * 1024 });
 

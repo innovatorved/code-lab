@@ -1226,7 +1226,6 @@ async function main() {
   );
 
   await runTest(
-<<<<<<< HEAD
     '[S9] SQL results table renders data-col-label without inline style attribute for multiline and special-character column labels',
     async () => {
       localStorageStore.clear();

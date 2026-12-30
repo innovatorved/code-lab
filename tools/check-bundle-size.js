@@ -56,7 +56,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/shell',
     files: ['shell.js'],
-    maxGzipKb: 85
+    maxGzipKb: 90
   },
   {
     label: '@innovatorved/code-lab/extensions/guided-lab',

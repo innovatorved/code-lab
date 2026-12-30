@@ -3618,8 +3618,6 @@ class CodeLabWorkbench {
           { key: 'F8', command: 'workbench.action.marker.next' },
           { key: 'Shift+F8', command: 'workbench.action.marker.prev' },
           { key: 'F1', command: 'workbench.action.showCommands' },
-          { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
-          { key: 'Mod+p', command: 'workbench.action.quickOpen' },
           { key: 'Mod+Enter', command: 'codeLab.runCode' },
           { key: 'Mod+Shift+Enter', command: 'codeLab.runActiveFile' },
           { key: 'Alt+Shift+f', command: 'codeLab.formatDocument' }
@@ -6771,7 +6769,12 @@ class CodeLabWorkbench {
       linuxEl: c.querySelector('#cl-status-linux'),
       telemetryHudEl: c.querySelector('#cl-telemetry-hud'),
       saveBannerEl,
-      saveBannerReasonEl: saveBannerEl ? saveBannerEl.querySelector('#cl-save-banner-reason') : null
+      saveBannerReasonEl: saveBannerEl
+        ? saveBannerEl.querySelector('#cl-save-banner-reason')
+        : null,
+      localFolderStatusEl: c.querySelector('#cl-status-local-folder'),
+      localFolderBannerEl: c.querySelector('#cl-local-folder-banner'),
+      localFolderBannerTextEl: c.querySelector('#cl-local-folder-banner-text')
     };
     return this._statusBarDomCache;
   }
@@ -19897,30 +19900,27 @@ class CodeLabWorkbench {
         targetTabs.dataset.editorGroup ||
         targetTabs.closest('[data-editor-group]')?.dataset.editorGroup ||
         'primary';
+      const hoveredTab = e.target.closest('.codelab-tab[data-cl-file]');
       if (this._draggedTab && this._draggedTab.fromGroupId === toGroupId) {
-        clearTabDropTargets();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        const targetFile = hoveredTab
+          ? hoveredTab.dataset.clFile || hoveredTab.dataset.tabFile
+          : null;
+        if (hoveredTab && targetFile && targetFile !== this._draggedTab.file) {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+          clearTabDropTargets();
+          const position = resolveTabDropPosition(hoveredTab, e.clientX);
+          hoveredTab.classList.add(position === 'after' ? 'is-drop-after' : 'is-drop-before');
+        } else {
+          clearTabDropTargets();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        }
         return;
       }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       clearTabDropTargets();
-      const toGroupId =
-        targetTabs.dataset.editorGroup ||
-        targetTabs.closest('[data-editor-group]')?.dataset.editorGroup ||
-        'primary';
-      const hoveredTab = e.target.closest('.codelab-tab[data-cl-file]');
-      if (this._draggedTab && this._draggedTab.fromGroupId === toGroupId) {
-        if (hoveredTab) {
-          const targetFile = hoveredTab.dataset.clFile || hoveredTab.dataset.tabFile;
-          if (targetFile && targetFile !== this._draggedTab.file) {
-            const position = resolveTabDropPosition(hoveredTab, e.clientX);
-            hoveredTab.classList.add(position === 'after' ? 'is-drop-after' : 'is-drop-before');
-          }
-        }
-      } else {
-        targetTabs.classList.add('is-drop-target');
-      }
+      targetTabs.classList.add('is-drop-target');
     });
     onContainer('dragleave', (e) => {
       if (!e || !e.target || typeof e.target.closest !== 'function') return;
@@ -24896,9 +24896,10 @@ class CodeLabWorkbench {
 
   _updateLocalFolderStatusUi() {
     if (!this.container) return;
-    const statusEl = this.container.querySelector('#cl-status-local-folder');
-    const bannerEl = this.container.querySelector('#cl-local-folder-banner');
-    const bannerTextEl = this.container.querySelector('#cl-local-folder-banner-text');
+    const dom = this._getStatusBarDom();
+    const statusEl = dom ? dom.localFolderStatusEl : null;
+    const bannerEl = dom ? dom.localFolderBannerEl : null;
+    const bannerTextEl = dom ? dom.localFolderBannerTextEl : null;
     const hasMounted = Boolean(this._localFolderBackend);
     const hasPending = Boolean(this._pendingLocalFolderHandle && !hasMounted);
     const folderName = hasMounted
@@ -35663,14 +35664,6 @@ class CodeLabWorkbench {
         this._renderBreadcrumbs();
       });
     }
-  }
-
-  _isMacPlatform() {
-    if (typeof this._cachedIsMac === 'boolean') return this._cachedIsMac;
-    this._cachedIsMac =
-      typeof navigator !== 'undefined' &&
-      /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
-    return this._cachedIsMac;
   }
 
   _formatShortcutKey(rawKey) {
