@@ -3171,6 +3171,32 @@ code-lab {
   color: var(--cl-btn-primary-fg);
 }
 
+/* Local Folder Reconnect Banner & Status Bar Indicator */
+.codelab-local-banner {
+  background: var(--cl-bg-elevated);
+  border-bottom: 1px solid var(--cl-border-strong);
+}
+
+.codelab-local-banner__icon {
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.codelab-statusbar__local-folder {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codelab-statusbar__local-folder.is-error {
+  color: var(--cl-red, #ef4444);
+}
+
+.codelab-statusbar__local-folder.is-reconnect {
+  color: var(--cl-amber, #f59e0b);
+}
+
 /* Anchored Save Recovery Popover */
 .codelab-save-popover {
   position: absolute;

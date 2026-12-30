@@ -62,14 +62,22 @@ export interface WorkspaceMeta {
   fileCount?: number;
 }
 
+export interface StoredDirectoryHandleRecord {
+  labId: string;
+  handle: unknown;
+  name?: string;
+  savedAt: number;
+}
+
 export const WORKSPACE_REGISTRY_KEY = 'codelab:workspace-registry:v1';
 
 const DEFAULT_DB_NAME = 'codelab_workspace_db';
 const DEFAULT_STORE_NAME = 'projects';
 const DEFAULT_SUMMARY_STORE_NAME = 'project_summaries';
+const DEFAULT_DIRECTORY_HANDLES_STORE_NAME = 'directory_handles';
 const DEFAULT_LS_PREFIX = 'codelab:project:';
 const DEFAULT_LS_SUMMARY_PREFIX = 'codelab:project-summaries:';
-const IDB_SCHEMA_VERSION = 2;
+const IDB_SCHEMA_VERSION = 3;
 const WORKBENCH_STATE_PREFIX = 'sd-codelab-v1:';
 const LEGACY_WORKBENCH_PREFIX = 'codelab_';
 
@@ -552,18 +560,21 @@ export class WorkspaceStorage {
   private readonly dbName: string;
   private readonly storeName: string;
   private readonly summaryStoreName: string;
+  private readonly directoryHandlesStoreName: string;
   private readonly storagePrefix: string;
   private readonly summaryIndexKey: string;
   private readonly preferredBackend?: StorageBackendType;
   private backendType: StorageBackendType;
   private hadStorageDegradation = false;
   private readonly memoryStore: Map<string, StoredProject> = new Map();
+  private readonly memoryDirectoryHandles: Map<string, StoredDirectoryHandleRecord> = new Map();
   private dbPromise: Promise<IDBDatabase | null> | null = null;
 
   constructor(options: WorkspaceStorageOptions = {}) {
     this.dbName = options.dbName || DEFAULT_DB_NAME;
     this.storeName = options.storeName || DEFAULT_STORE_NAME;
     this.summaryStoreName = DEFAULT_SUMMARY_STORE_NAME;
+    this.directoryHandlesStoreName = DEFAULT_DIRECTORY_HANDLES_STORE_NAME;
     this.storagePrefix = options.storagePrefix || DEFAULT_LS_PREFIX;
     this.summaryIndexKey = `${DEFAULT_LS_SUMMARY_PREFIX}${this.storagePrefix}`;
     this.preferredBackend = options.preferredBackend;
@@ -596,6 +607,9 @@ export class WorkspaceStorage {
           if (!db.objectStoreNames.contains(this.summaryStoreName)) {
             db.createObjectStore(this.summaryStoreName, { keyPath: 'id' });
           }
+          if (!db.objectStoreNames.contains(this.directoryHandlesStoreName)) {
+            db.createObjectStore(this.directoryHandlesStoreName, { keyPath: 'labId' });
+          }
         };
         req.onsuccess = () => {
           resolve(req.result);
@@ -618,6 +632,20 @@ export class WorkspaceStorage {
         db.objectStoreNames &&
         typeof db.objectStoreNames.contains === 'function' &&
         db.objectStoreNames.contains(this.summaryStoreName)
+      );
+    } catch (err) {
+      const _ignored = err;
+      void _ignored;
+      return false;
+    }
+  }
+
+  private hasDirectoryHandlesStore(db: IDBDatabase): boolean {
+    try {
+      return Boolean(
+        db.objectStoreNames &&
+        typeof db.objectStoreNames.contains === 'function' &&
+        db.objectStoreNames.contains(this.directoryHandlesStoreName)
       );
     } catch (err) {
       const _ignored = err;
@@ -1108,6 +1136,111 @@ export class WorkspaceStorage {
 
   public createBlankWorkspaceId(): string {
     return createBlankWorkspaceId();
+  }
+
+  public async saveDirectoryHandle(
+    labId: string,
+    handle: unknown,
+    name?: string
+  ): Promise<boolean> {
+    if (!labId || typeof labId !== 'string' || !handle) return false;
+    const inferredName =
+      typeof name === 'string' && name.trim()
+        ? name.trim()
+        : isPlainRecord(handle) && typeof handle.name === 'string' && handle.name.trim()
+          ? handle.name.trim()
+          : undefined;
+    const record: StoredDirectoryHandleRecord = {
+      labId,
+      handle,
+      ...(inferredName ? { name: inferredName } : {}),
+      savedAt: Date.now()
+    };
+    this.memoryDirectoryHandles.set(labId, record);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasDirectoryHandlesStore(db)) {
+        const saved = await new Promise<boolean>((resolve) => {
+          try {
+            const tx = db.transaction(this.directoryHandlesStoreName, 'readwrite');
+            const store = tx.objectStore(this.directoryHandlesStoreName);
+            const req = store.put(record);
+            req.onsuccess = () => resolve(true);
+            req.onerror = () => resolve(false);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(false);
+          }
+        });
+        if (saved) return true;
+      }
+    }
+    return true;
+  }
+
+  public async loadDirectoryHandle(labId: string): Promise<StoredDirectoryHandleRecord | null> {
+    if (!labId || typeof labId !== 'string') return null;
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasDirectoryHandlesStore(db)) {
+        const loaded = await new Promise<StoredDirectoryHandleRecord | null>((resolve) => {
+          try {
+            const tx = db.transaction(this.directoryHandlesStoreName, 'readonly');
+            const store = tx.objectStore(this.directoryHandlesStoreName);
+            const req = store.get(labId);
+            req.onsuccess = () => {
+              const raw = req.result as StoredDirectoryHandleRecord | undefined;
+              if (raw && typeof raw.labId === 'string' && raw.handle) {
+                resolve(raw);
+              } else {
+                resolve(null);
+              }
+            };
+            req.onerror = () => resolve(null);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(null);
+          }
+        });
+        if (loaded) {
+          this.memoryDirectoryHandles.set(labId, loaded);
+          return loaded;
+        }
+      }
+    }
+
+    return this.memoryDirectoryHandles.get(labId) ?? null;
+  }
+
+  public async deleteDirectoryHandle(labId: string): Promise<boolean> {
+    if (!labId || typeof labId !== 'string') return false;
+    let existed = this.memoryDirectoryHandles.delete(labId);
+
+    if (this.preferredBackend !== 'memory' && isIndexedDbAvailable()) {
+      const db = await this.openIdb();
+      if (db && this.hasDirectoryHandlesStore(db)) {
+        const idbDeleted = await new Promise<boolean>((resolve) => {
+          try {
+            const tx = db.transaction(this.directoryHandlesStoreName, 'readwrite');
+            const store = tx.objectStore(this.directoryHandlesStoreName);
+            const req = store.delete(labId);
+            req.onsuccess = () => resolve(true);
+            req.onerror = () => resolve(false);
+          } catch (err) {
+            const _ignored = err;
+            void _ignored;
+            resolve(false);
+          }
+        });
+        existed = existed || idbDeleted;
+      }
+    }
+
+    return existed;
   }
 }
 
