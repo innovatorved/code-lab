@@ -2044,6 +2044,86 @@ class CodeLabWorkbench {
     return this._getPrimaryGroup();
   }
 
+  getActiveEditorGroup() {
+    return this._getActiveGroup();
+  }
+
+  getFocusedFile() {
+    const grp = this.getActiveEditorGroup();
+    return grp && grp.activeFile ? grp.activeFile : null;
+  }
+
+  getFocusedEditor() {
+    const grp = this.getActiveEditorGroup();
+    return grp && grp.editor ? grp.editor : null;
+  }
+
+  getFocusedFallbackEditor() {
+    if (!this.container) return null;
+    const grp = this.getActiveEditorGroup();
+    return this.container.querySelector(
+      grp && grp.id === 'secondary' ? '#cl-fallback-editor-secondary' : '#cl-fallback-editor'
+    );
+  }
+
+  _syncContentToFileEditors(file, content, opts: any = {}) {
+    if (!file) return;
+    const skipFallbackEl = opts && opts.skipFallbackEl ? opts.skipFallbackEl : null;
+    if (Array.isArray(this.editorGroups)) {
+      for (const g of this.editorGroups) {
+        if (
+          g &&
+          g.editor &&
+          g.activeFile === file &&
+          typeof g.editor.getModel === 'function' &&
+          g.editor.getModel()
+        ) {
+          if (typeof g.editor.getValue !== 'function' || g.editor.getValue() !== content) {
+            g.editor.setValue(content);
+          }
+        }
+      }
+    }
+    if (
+      this._sqlWorkbenchEditor &&
+      typeof this._sqlWorkbenchEditor.setValue === 'function' &&
+      /\.sql$/i.test(file)
+    ) {
+      if (
+        typeof this._sqlWorkbenchEditor.getValue !== 'function' ||
+        this._sqlWorkbenchEditor.getValue() !== content
+      ) {
+        this._sqlWorkbenchEditor.setValue(content);
+      }
+    }
+    if (this.container) {
+      const primary = this._getPrimaryGroup();
+      if (primary && primary.activeFile === file) {
+        const primaryFb = this.container.querySelector('#cl-fallback-editor');
+        if (primaryFb && primaryFb !== skipFallbackEl) {
+          if (primaryFb.value !== content) {
+            primaryFb.value = content;
+          }
+          this._updateFallbackGutter();
+        }
+      }
+      const sec = this._getSecondaryGroup();
+      if (sec && sec.activeFile === file) {
+        const secFb = this.container.querySelector('#cl-fallback-editor-secondary');
+        if (secFb && secFb !== skipFallbackEl) {
+          if (secFb.value !== content) {
+            secFb.value = content;
+          }
+          this._updateSecondaryFallbackGutter();
+        }
+      }
+    }
+    if (opts && opts.syncHistory !== false) {
+      const hist = this._ensureFallbackHistoryEntry(file);
+      hist.current = content;
+    }
+  }
+
   _isSplitOpen() {
     return Boolean(this._getSecondaryGroup());
   }
@@ -2160,7 +2240,7 @@ class CodeLabWorkbench {
           this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
           ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
         ) {
-          this.saveActiveFile({ manual: false });
+          this.saveActiveFile({ manual: false, groupId });
         }
       });
     }
@@ -2275,6 +2355,9 @@ class CodeLabWorkbench {
       secondaryCol.classList.toggle('is-focused', secFocused);
       secondaryCol.classList.toggle('is-unfocused', !secFocused);
     }
+    if (splitterEl) {
+      this._syncSplitterAria();
+    }
   }
 
   _mountSecondaryGroupDom() {
@@ -2287,11 +2370,13 @@ class CodeLabWorkbench {
       splitter.className = 'codelab-splitter-editor';
       splitter.id = 'cl-splitter-editor';
       splitter.setAttribute('role', 'separator');
+      splitter.setAttribute('tabindex', '0');
+      splitter.setAttribute('aria-label', 'Resize editor panes');
       splitter.setAttribute(
         'aria-orientation',
         this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
       );
-      splitter.title = 'Drag to resize editor panes (double-click to reset)';
+      splitter.title = 'Drag to resize editor panes (double-click or press Enter to reset)';
 
       secCol = document.createElement('div');
       secCol.className = 'codelab-editor-col codelab-editor-col--secondary';
@@ -2299,11 +2384,11 @@ class CodeLabWorkbench {
       secCol.dataset.editorGroup = 'secondary';
       secCol.innerHTML = `
           <div class="codelab-tabs-bar">
-            <div class="codelab-tabs codelab-file-tabs" id="cl-tabs-secondary" role="tablist" aria-label="Open Files (Group 2)" data-editor-group="secondary"></div>
+            <div class="codelab-tabs codelab-file-tabs" id="cl-tabs-secondary" data-editor-group="secondary"></div>
             <div class="codelab-tabs-actions" id="cl-file-tabs-actions-secondary"></div>
           </div>
           <div class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></div>
-          <div class="codelab-editor-wrap">
+          <div class="codelab-editor-wrap" id="cl-editor-panel-secondary">
             <div class="codelab-monaco-host" id="cl-monaco-host-secondary"></div>
             <div class="codelab-fallback-wrap" id="cl-fallback-wrap-secondary" style="display:none">
               <div class="codelab-fallback-gutter" id="cl-fallback-gutter-secondary" aria-hidden="true">1</div>
@@ -2317,12 +2402,14 @@ class CodeLabWorkbench {
       groupsEl.appendChild(secCol);
       this._bindEditorSplitDivider(splitter);
       this._bindSecondaryFallbackListeners();
+      this._bindSecondaryTablistController();
     }
     this._applySplitLayoutCss();
     return secCol;
   }
 
   _unmountSecondaryGroupDom() {
+    this._disposeSecondaryTablistController();
     this._disposeSecondaryMonacoEditor();
     if (this.container) {
       const splitter = this.container.querySelector('#cl-splitter-editor');
@@ -2370,6 +2457,29 @@ class CodeLabWorkbench {
       onEnd: () => {
         this._saveState();
       }
+    });
+    this._attachSplitterKeyboard(splitterEl, {
+      orientation: () => (this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'),
+      invertDirection: () => this.splitOrientation === 'vertical',
+      getBounds: () => ({ min: 20, max: 80 }),
+      getValue: () =>
+        Math.round(
+          (typeof this.splitRatio === 'number'
+            ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+            : 0.5) * 100
+        ),
+      setValue: (pct) => {
+        this.splitRatio = Math.max(0.2, Math.min(0.8, pct / 100));
+        this._applySplitLayoutCss();
+        this._layoutAllEditors();
+      },
+      resetValue: () => {
+        this.splitRatio = 0.5;
+        this._applySplitLayoutCss();
+        this._layoutAllEditors();
+      },
+      step: 2,
+      largeStep: 10
     });
   }
 
@@ -2484,8 +2594,14 @@ class CodeLabWorkbench {
 
     const updateSecondaryCursor = () => {
       if (this.activeGroupId !== 'secondary') return;
+      const sec = this._getSecondaryGroup();
       const val = fallbackEl.value || '';
       const pos = typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : 0;
+      if (sec && sec.activeFile) {
+        const hist = this._ensureFallbackHistoryEntry(sec.activeFile);
+        hist.selStart = pos;
+        hist.selEnd = typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : pos;
+      }
       const upTo = val.slice(0, pos).split('\n');
       const lineNumber = upTo.length;
       const column = upTo[upTo.length - 1].length + 1;
@@ -2506,6 +2622,11 @@ class CodeLabWorkbench {
       if (!sec || !sec.activeFile) return;
       const fname = sec.activeFile;
       const nextVal = fallbackEl.value;
+      const selStart =
+        typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : nextVal.length;
+      const selEnd =
+        typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : selStart;
+      this._recordFallbackEdit(fname, nextVal, selStart, selEnd);
       this.files[fname] = nextVal;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       this._markFileDirty(fname);
@@ -2542,6 +2663,15 @@ class CodeLabWorkbench {
     });
     fallbackEl.addEventListener('keyup', updateSecondaryCursor);
     fallbackEl.addEventListener('click', updateSecondaryCursor);
+    fallbackEl.addEventListener('blur', () => {
+      if (
+        this.configuration &&
+        this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
+        ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
+      ) {
+        this.saveActiveFile({ manual: false, groupId: 'secondary' });
+      }
+    });
   }
 
   _renderSecondaryTabs() {
@@ -2556,8 +2686,10 @@ class CodeLabWorkbench {
       _wbComponents && typeof _wbComponents.getFileIconSvg === 'function'
     );
     const secPinnedSet = new Set(Array.isArray(sec.pinnedTabs) ? sec.pinnedTabs : []);
-    tabsEl.innerHTML = openTabs
-      .map((f) => {
+    const tabIdPrefix = this._getA11yIdPrefix();
+    const tabIds = [];
+    const tabsHtml = openTabs
+      .map((f, idx) => {
         const isActive = f === sec.activeFile;
         const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
         const isPinned = secPinnedSet.has(f);
@@ -2584,17 +2716,33 @@ class CodeLabWorkbench {
         const pinBadgeHtml = isPinned
           ? '<span class="codelab-tab__pin" title="Pinned" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.927 5.927 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707-.195-.195.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.922 5.922 0 0 1 1.013.16l3.134-3.133a2.772 2.772 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z"/></svg></span>'
           : '';
+        const tabId = `${tabIdPrefix}-editor-secondary-tab-${idx}`;
+        tabIds.push(tabId);
         return `
-          <div role="tab" draggable="true" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}"${isDirty ? ' data-dirty="true"' : ''}${isPinned ? ' data-pinned="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}${isPinned ? ' is-pinned' : ''}" data-cl-file="${escapeHtml(f)}" data-tab-file="${escapeHtml(f)}" data-editor-group="secondary">
-            ${pinBadgeHtml}
-            <span class="codelab-tab__ext codelab-tab__ext--${ext}">${tabIconHtml}</span>
-            <span class="codelab-tab__label">${escapeHtml(f)}</span>
-            ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
-            <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" data-editor-group="secondary" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</span>
+          <div role="presentation" draggable="true"${isDirty ? ' data-dirty="true"' : ''}${isPinned ? ' data-pinned="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}${isPinned ? ' is-pinned' : ''}" data-cl-file="${escapeHtml(f)}" data-editor-group="secondary">
+            <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel-secondary" data-tab-file="${escapeHtml(f)}" data-editor-group="secondary" class="codelab-tab__btn">
+              ${pinBadgeHtml}
+              <span class="codelab-tab__ext codelab-tab__ext--${ext}" aria-hidden="true">${tabIconHtml}</span>
+              <span class="codelab-tab__label">${escapeHtml(f)}</span>
+              ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
+            </button>
+            <button type="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" data-editor-group="secondary" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</button>
           </div>
         `;
       })
       .join('');
+    const tablistOwnerHtml =
+      tabIds.length > 0
+        ? `<div class="codelab-sr-only" role="tablist" aria-label="Open Files (Group 2)" aria-owns="${escapeHtml(tabIds.join(' '))}"></div>`
+        : '';
+    tabsEl.innerHTML = tablistOwnerHtml + tabsHtml;
+    this._syncTablistAria({
+      container: tabsEl,
+      tablistElement: tabsEl.querySelector('[role="tablist"]'),
+      panel: this.container.querySelector('#cl-editor-panel-secondary'),
+      idPrefix: `${tabIdPrefix}-editor-secondary`,
+      syncAriaOwns: true
+    });
 
     if (actionsEl) {
       const toggleOrientIcon =
@@ -2701,6 +2849,12 @@ class CodeLabWorkbench {
       const desiredVal = this.files[sec.activeFile] || '';
       if (fallbackEl.value !== desiredVal) {
         fallbackEl.value = desiredVal;
+      }
+      if (sec.activeFile) {
+        const hist = this._ensureFallbackHistoryEntry(sec.activeFile);
+        if (hist.current !== desiredVal && hist.undo.length === 0 && hist.redo.length === 0) {
+          hist.current = desiredVal;
+        }
       }
       this._applyEditorSettingsToFallback();
       this._updateSecondaryFallbackGutter();
@@ -5719,8 +5873,19 @@ class CodeLabWorkbench {
   saveActiveFile(opts: any = {}) {
     const manual = !opts || opts.manual !== false;
     const saveAll = Boolean(opts && opts.all);
-    const targetFile =
-      !saveAll && this.activeTab !== '__settings__' && this.activeFile ? this.activeFile : null;
+    const grp =
+      opts && opts.groupId ? this._getGroupById(opts.groupId) : this.getActiveEditorGroup();
+    const isPrimarySpecialTab =
+      !grp ||
+      (grp.id === 'primary' &&
+        (this.activeTab === '__settings__' || this.activeTab === '__welcome__'));
+    const focusedFile =
+      opts && opts.groupId
+        ? grp && grp.activeFile
+          ? grp.activeFile
+          : null
+        : this.getFocusedFile();
+    const targetFile = !saveAll && !isPrimarySpecialTab && focusedFile ? focusedFile : null;
     let formatPromise = null;
     if (manual && targetFile) {
       const formatOnSave = this.configuration
@@ -8874,6 +9039,57 @@ class CodeLabWorkbench {
       }
     }
     this._httpSubtabsController = null;
+    this._disposeSecondaryTablistController();
+  }
+
+  _disposeSecondaryTablistController() {
+    if (
+      this._secondaryTablistController &&
+      typeof this._secondaryTablistController.dispose === 'function'
+    ) {
+      try {
+        this._secondaryTablistController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._secondaryTablistController = null;
+  }
+
+  _bindSecondaryTablistController() {
+    this._disposeSecondaryTablistController();
+    if (!this.container) return;
+    const secTabsEl = this.container.querySelector('#cl-tabs-secondary');
+    if (!secTabsEl) return;
+    const mod = getModular();
+    const ControllerCtor =
+      mod && typeof mod.TablistController === 'function' ? mod.TablistController : null;
+    const pfx = this._getA11yIdPrefix();
+    const cfg = {
+      container: secTabsEl,
+      getLiveContainer: () => this.container && this.container.querySelector('#cl-tabs-secondary'),
+      getLiveTablistElement: () =>
+        this.container && this.container.querySelector('#cl-tabs-secondary > [role="tablist"]'),
+      panel: () => this.container && this.container.querySelector('#cl-editor-panel-secondary'),
+      idPrefix: `${pfx}-editor-secondary`,
+      syncAriaOwns: true,
+      onActivate: (tabBtn) => {
+        const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+        const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+        if (fname) this.openFile(fname, '', { groupId: 'secondary' });
+      },
+      onDelete: (tabBtn, idx) => {
+        const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+        const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+        if (fname) this.closeTab(fname, 'secondary');
+        this._focusEditorTabAfterClose(idx, 'secondary');
+      }
+    };
+    if (ControllerCtor) {
+      this._secondaryTablistController = new ControllerCtor(cfg);
+    } else {
+      this._syncTablistAria(cfg);
+    }
   }
 
   _bindTablistControllers() {
@@ -8921,7 +9137,7 @@ class CodeLabWorkbench {
             this._syncActiveFileToView();
           } else {
             const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
-            if (fname) this.openFile(fname);
+            if (fname) this.openFile(fname, '', { groupId: 'primary' });
           }
         },
         onDelete: (tabBtn, idx) => {
@@ -8933,9 +9149,9 @@ class CodeLabWorkbench {
             this.closeWelcomeTab();
           } else {
             const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
-            if (fname) this.closeTab(fname);
+            if (fname) this.closeTab(fname, 'primary');
           }
-          this._focusEditorTabAfterClose(idx);
+          this._focusEditorTabAfterClose(idx, 'primary');
         }
       });
     }
@@ -9003,9 +9219,15 @@ class CodeLabWorkbench {
     }
   }
 
-  _focusEditorTabAfterClose(closedIdx) {
+  _focusEditorTabAfterClose(closedIdx, groupId = 'primary') {
     if (!this.container) return;
-    const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    const isSecondary = groupId === 'secondary';
+    let afterStrip = isSecondary
+      ? this.container.querySelector('#cl-tabs-secondary')
+      : this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    if (isSecondary && !afterStrip) {
+      afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    }
     const afterTabs = afterStrip
       ? (Array.from(afterStrip.querySelectorAll('[role="tab"]')) as any[])
       : [];
@@ -17204,10 +17426,11 @@ class CodeLabWorkbench {
   }
 
   _applyFallbackHistoryStep(direction) {
-    if (!this.activeFile || !this.container) return false;
-    const fallbackEl = this.container.querySelector('#cl-fallback-editor');
-    if (!fallbackEl) return false;
-    const entry = this._ensureFallbackHistoryEntry(this.activeFile);
+    const grp = this.getActiveEditorGroup();
+    const file = this.getFocusedFile();
+    const fallbackEl = this.getFocusedFallbackEditor();
+    if (!file || !this.container || !fallbackEl) return false;
+    const entry = this._ensureFallbackHistoryEntry(file);
     const fromStack = direction === 'redo' ? entry.redo : entry.undo;
     const toStack = direction === 'redo' ? entry.undo : entry.redo;
     if (!fromStack.length) return false;
@@ -17234,18 +17457,30 @@ class CodeLabWorkbench {
       fallbackEl.selectionStart = snap.selStart;
       fallbackEl.selectionEnd = snap.selEnd;
     }
-    this.files[this.activeFile] = snap.value;
+    this.files[file] = snap.value;
     this._userEditSeq = (this._userEditSeq || 0) + 1;
-    this._markFileDirty(this.activeFile);
-    this._updateFallbackGutter();
+    this._markFileDirty(file);
+    if (grp && grp.id === 'secondary') {
+      this._updateSecondaryFallbackGutter();
+    } else {
+      this._updateFallbackGutter();
+    }
+    this._syncContentToFileEditors(file, snap.value, {
+      skipFallbackEl: fallbackEl,
+      syncHistory: false
+    });
     const upToCursor = (snap.value || '').slice(0, snap.selStart || 0).split('\n');
     const lineNumber = upToCursor.length;
     const column = upToCursor[upToCursor.length - 1].length + 1;
     this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
     this._updateStatusBar();
-    this._renderBreadcrumbs();
+    if (grp && grp.id === 'secondary') {
+      this._renderSecondaryBreadcrumbs();
+    } else {
+      this._renderBreadcrumbs();
+    }
     this._scheduleSaveState();
-    this._notifyCodeChange(this.activeFile, snap.value);
+    this._notifyCodeChange(file, snap.value);
     return true;
   }
 
@@ -17336,7 +17571,7 @@ class CodeLabWorkbench {
         this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
         ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
       ) {
-        this.saveActiveFile({ manual: false });
+        this.saveActiveFile({ manual: false, groupId: 'primary' });
       }
     });
 
@@ -19271,6 +19506,15 @@ class CodeLabWorkbench {
         e.target.closest('.codelab-tabs[data-editor-group]') ||
         e.target.closest('.codelab-editor-col[data-editor-group]');
       if (!targetTabs) return;
+      const toGroupId =
+        targetTabs.dataset.editorGroup ||
+        targetTabs.closest('[data-editor-group]')?.dataset.editorGroup ||
+        'primary';
+      if (this._draggedTab && this._draggedTab.fromGroupId === toGroupId) {
+        clearTabDropTargets();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        return;
+      }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       clearTabDropTargets();
@@ -19720,13 +19964,14 @@ class CodeLabWorkbench {
         }
       }
 
-      // Editor tab sibling close button keyboard activation (#cl-tabs, #cl-file-tabs)
-      if (hasClosest && target.closest('#cl-tabs, #cl-file-tabs')) {
-        const tabStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+      // Editor tab sibling close button keyboard activation (#cl-tabs, #cl-file-tabs, #cl-tabs-secondary)
+      if (hasClosest && target.closest('#cl-tabs, #cl-file-tabs, #cl-tabs-secondary')) {
+        const tabStrip = target.closest('#cl-tabs, #cl-file-tabs, #cl-tabs-secondary');
         const closeBtn = target.closest('[data-action="close-tab"], .codelab-tab__close');
         if (closeBtn && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           e.stopPropagation();
+          const groupId = tabStrip && tabStrip.id === 'cl-tabs-secondary' ? 'secondary' : 'primary';
           const ownerTab = closeBtn.closest('.codelab-tab');
           const beforeTabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
           const closedIdx = ownerTab ? Math.max(0, beforeTabs.indexOf(ownerTab)) : 0;
@@ -19737,9 +19982,9 @@ class CodeLabWorkbench {
             this.closeWelcomeTab();
           } else {
             const fname = closeBtn.dataset.clCloseFile || (ownerTab && ownerTab.dataset.clFile);
-            if (fname) this.closeTab(fname);
+            if (fname) this.closeTab(fname, groupId);
           }
-          this._focusEditorTabAfterClose(closedIdx);
+          this._focusEditorTabAfterClose(closedIdx, groupId);
           return;
         }
       }
@@ -23050,8 +23295,10 @@ class CodeLabWorkbench {
           ? Boolean(invertDirection(curShell))
           : Boolean(invertDirection);
 
+      const resolvedOrientation =
+        typeof orientation === 'function' ? orientation(curShell) : orientation;
       let handled = false;
-      if (orientation === 'vertical') {
+      if (resolvedOrientation === 'vertical') {
         if (e.key === 'ArrowRight') {
           const delta = inverted ? -deltaSize : deltaSize;
           setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
@@ -23089,7 +23336,7 @@ class CodeLabWorkbench {
       if (handled) {
         e.preventDefault();
         e.stopPropagation();
-        if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+        this._layoutAllEditors();
         const xt = this._getActiveXtermEngine();
         if (xt && typeof xt.fit === 'function') xt.fit();
         this._syncSplitterAria();
@@ -23103,7 +23350,7 @@ class CodeLabWorkbench {
     const shell = this.container.querySelector('.codelab');
     if (!shell) return;
 
-    const setRange = (el, min, max, now, visible = true) => {
+    const setRange = (el, min, max, now, visible = true, unit = 'px') => {
       if (!el) return;
       const safeMin = Math.round(min);
       const safeMax = Math.max(safeMin, Math.round(max));
@@ -23111,7 +23358,7 @@ class CodeLabWorkbench {
       el.setAttribute('aria-valuemin', String(safeMin));
       el.setAttribute('aria-valuemax', String(safeMax));
       el.setAttribute('aria-valuenow', String(safeNow));
-      el.setAttribute('aria-valuetext', `${safeNow}px`);
+      el.setAttribute('aria-valuetext', `${safeNow}${unit}`);
       el.setAttribute('tabindex', visible ? '0' : '-1');
     };
 
@@ -23182,6 +23429,23 @@ class CodeLabWorkbench {
         !shell.classList.contains('panel-collapsed') &&
         !shell.classList.contains('panel-maximized');
       setRange(hSplitter, minH, maxH, curH, visible);
+    }
+
+    const eSplitter = this.container.querySelector('#cl-splitter-editor');
+    if (eSplitter) {
+      const ratioPct = Math.round(
+        (typeof this.splitRatio === 'number'
+          ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+          : 0.5) * 100
+      );
+      eSplitter.setAttribute(
+        'aria-orientation',
+        this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
+      );
+      if (!eSplitter.getAttribute('aria-label')) {
+        eSplitter.setAttribute('aria-label', 'Resize editor panes');
+      }
+      setRange(eSplitter, 20, 80, ratioPct, this._isSplitOpen(), '%');
     }
   }
 
@@ -26094,7 +26358,7 @@ class CodeLabWorkbench {
   }
 
   async runActiveFile() {
-    const file = this.activeFile || this._pickDefaultFile();
+    const file = this.getFocusedFile() || this._pickDefaultFile();
     if (!file) {
       this._pushTerminalLog({ type: 'stderr', text: 'No active file to run.' });
       this.drawerTab = 'terminal';
@@ -26246,8 +26510,8 @@ class CodeLabWorkbench {
   }
 
   async formatActiveDocument() {
-    if (!this.activeFile) return;
-    const file = this.activeFile;
+    const file = this.getFocusedFile();
+    if (!file) return;
     const code = this.files[file] || '';
     if (!code) return;
 
@@ -26273,8 +26537,15 @@ class CodeLabWorkbench {
 
       this.files[file] = formatted;
 
+      const targetEditor =
+        (typeof this.getFocusedEditor === 'function' ? this.getFocusedEditor() : null) ||
+        this.editor;
       const model =
-        this.editor && typeof this.editor.getModel === 'function' ? this.editor.getModel() : null;
+        targetEditor && typeof targetEditor.getModel === 'function'
+          ? targetEditor.getModel()
+          : this.editor && typeof this.editor.getModel === 'function'
+            ? this.editor.getModel()
+            : null;
       if (model) {
         const modelAlreadySynced =
           typeof model.getValue === 'function' && model.getValue() === formatted;
@@ -26495,11 +26766,12 @@ class CodeLabWorkbench {
     }
 
     if (/\.(?:js|ts|jsx|tsx|html|htm|css|scss|less)$/i.test(file)) {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const action = this.editor.getAction('editor.action.formatDocument');
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const action = focusedEditor.getAction('editor.action.formatDocument');
         if (action && typeof action.run === 'function') {
           await action.run();
-          const newCode = this.editor.getValue();
+          const newCode = focusedEditor.getValue();
           syncFormattedToEditors(newCode);
           return;
         }
@@ -32486,8 +32758,11 @@ class CodeLabWorkbench {
     } else if (cmd === 'file:reset-workspace') {
       this.resetLab({ ui: true });
     } else if (cmd === 'edit:undo') {
+      const grp = this.getActiveEditorGroup();
+      const focusedEditor = this.getFocusedEditor();
       const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
       if (
+        (!grp || grp.id === 'primary') &&
         this._sqlWorkbenchEditor &&
         typeof this._sqlWorkbenchEditor.undo === 'function' &&
         sqlHost &&
@@ -32495,15 +32770,18 @@ class CodeLabWorkbench {
         sqlHost.style.display !== 'none'
       ) {
         this._sqlWorkbenchEditor.undo();
-      } else if (this.editor && typeof this.editor.trigger === 'function') {
-        this.editor.focus();
-        this.editor.trigger('menubar', 'undo', null);
+      } else if (focusedEditor && typeof focusedEditor.trigger === 'function') {
+        focusedEditor.focus();
+        focusedEditor.trigger('menubar', 'undo', null);
       } else {
         this._applyFallbackHistoryStep('undo');
       }
     } else if (cmd === 'edit:redo') {
+      const grp = this.getActiveEditorGroup();
+      const focusedEditor = this.getFocusedEditor();
       const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
       if (
+        (!grp || grp.id === 'primary') &&
         this._sqlWorkbenchEditor &&
         typeof this._sqlWorkbenchEditor.redo === 'function' &&
         sqlHost &&
@@ -32511,15 +32789,16 @@ class CodeLabWorkbench {
         sqlHost.style.display !== 'none'
       ) {
         this._sqlWorkbenchEditor.redo();
-      } else if (this.editor && typeof this.editor.trigger === 'function') {
-        this.editor.focus();
-        this.editor.trigger('menubar', 'redo', null);
+      } else if (focusedEditor && typeof focusedEditor.trigger === 'function') {
+        focusedEditor.focus();
+        focusedEditor.trigger('menubar', 'redo', null);
       } else {
         this._applyFallbackHistoryStep('redo');
       }
     } else if (cmd === 'edit:find') {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const act = this.editor.getAction('actions.find');
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const act = focusedEditor.getAction('actions.find');
         if (act && typeof act.run === 'function') {
           act.run();
           return;
@@ -32527,8 +32806,9 @@ class CodeLabWorkbench {
       }
       this.openSearchView();
     } else if (cmd === 'edit:replace') {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const act = this.editor.getAction('editor.action.startFindReplaceAction');
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const act = focusedEditor.getAction('editor.action.startFindReplaceAction');
         if (act && typeof act.run === 'function') {
           act.run();
           return;
@@ -32540,16 +32820,17 @@ class CodeLabWorkbench {
     } else if (cmd === 'edit:format') {
       this.formatActiveDocument();
     } else if (cmd === 'selection:select-all') {
-      if (this.editor && this.editor.getModel && this.editor.getModel()) {
-        const m = this.editor.getModel();
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && focusedEditor.getModel && focusedEditor.getModel()) {
+        const m = focusedEditor.getModel();
         const fullRange = m.getFullModelRange ? m.getFullModelRange() : null;
-        if (fullRange && typeof this.editor.setSelection === 'function') {
-          this.editor.setSelection(fullRange);
-          this.editor.focus();
+        if (fullRange && typeof focusedEditor.setSelection === 'function') {
+          focusedEditor.setSelection(fullRange);
+          focusedEditor.focus();
           return;
         }
       }
-      const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+      const fb = this.getFocusedFallbackEditor();
       if (fb && typeof fb.select === 'function') {
         fb.focus();
         fb.select();

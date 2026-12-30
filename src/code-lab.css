@@ -1678,8 +1678,11 @@ code-lab {
 }
 
 .codelab-splitter-editor:hover,
-.codelab-splitter-editor.is-dragging {
+.codelab-splitter-editor.is-dragging,
+.codelab-splitter-editor:focus-visible {
   background: var(--cl-accent, var(--cl-border-strong)) !important;
+  outline: 2px solid var(--cl-focus-border, var(--cl-accent, #3b82f6));
+  outline-offset: -1px;
 }
 
 /* Editor Column */

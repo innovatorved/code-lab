@@ -311,6 +311,396 @@ function mountWorkbench(options = {}) {
 }
 
 async function main() {
+  await runTest(
+    '[8] focused-group helpers and saveActiveFile target secondary even when primary shows Settings/Welcome',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': 'const a = 1;\n',
+          'utils.js': 'const b = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.splitEditor('horizontal', 'utils.js');
+        assert.equal(wb.getActiveEditorGroup().id, 'secondary');
+        assert.equal(wb.getFocusedFile(), 'utils.js');
+        assert.equal(wb.getFocusedEditor(), null);
+        assert.equal(wb.getFocusedFallbackEditor().id, 'cl-fallback-editor-secondary');
+
+        // Open Settings in primary while keeping secondary focused
+        wb.openSettings();
+        wb.focusEditorGroup('secondary');
+        assert.equal(wb.activeTab, '__settings__');
+        assert.equal(wb.getActiveEditorGroup().id, 'secondary');
+        assert.equal(wb.getFocusedFile(), 'utils.js');
+
+        // Mark both files dirty, edit secondary, and save manual
+        wb.files['main.js'] = 'const a = 10;\n';
+        wb._markFileDirty('main.js');
+        wb.files['utils.js'] = 'const b = 20;\n';
+        wb._markFileDirty('utils.js');
+
+        let toastMsg = null;
+        const origToast = wb._showToast;
+        wb._showToast = (msg) => {
+          toastMsg = msg;
+          if (typeof origToast === 'function') return origToast.call(wb, msg);
+        };
+
+        wb.saveActiveFile({ manual: true });
+        assert.equal(wb._dirtyFiles.has('utils.js'), false, 'secondary file dirty flag cleared');
+        assert.equal(wb._dirtyFiles.has('main.js'), true, 'primary file remains dirty');
+        assert.equal(toastMsg, 'Saved utils.js');
+
+        // Focus-change auto-save on secondary fallback blur
+        wb.configuration.setUserSetting('files.autoSave', 'onFocusChange');
+        wb.files['utils.js'] = 'const b = 30;\n';
+        wb._markFileDirty('utils.js');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        secFb.dispatchEvent(new DOMEvent('blur', { bubbles: false }));
+        assert.equal(
+          wb._dirtyFiles.has('utils.js'),
+          false,
+          'onFocusChange blur clears secondary dirty badge'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[9] formatActiveDocument and runActiveFile target focused secondary group in Monaco and fallback modes',
+    async () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'data.json': '{"a":1,"b":2}'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.splitEditor('horizontal', 'data.json');
+        wb.focusEditorGroup('secondary');
+        await wb.formatActiveDocument();
+        assert.equal(
+          wb.files['data.json'],
+          '{\n  "a": 1,\n  "b": 2\n}\n',
+          'secondary JSON file must be formatted'
+        );
+        assert.equal(
+          host.querySelector('#cl-fallback-editor-secondary').value,
+          '{\n  "a": 1,\n  "b": 2\n}\n',
+          'secondary fallback textarea synced with formatted content'
+        );
+        assert.equal(wb.files['main.js'], 'const primary = 1;\n', 'primary file untouched');
+
+        // Verify runActiveFile targets focused secondary file
+        let executedFile = null;
+        wb._executeEntryFile = async (entry) => {
+          executedFile = entry;
+        };
+        await wb.runActiveFile();
+        assert.equal(executedFile, 'data.json', 'runActiveFile must run focused secondary file');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[10] secondary fallback edit history, cross-pane sync, and topbar Edit/Selection commands target focused group',
+    () => {
+      // Fallback mode test
+      const fbMount = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'utils.js': 'const v = 1;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        const { host, wb } = fbMount;
+        wb.splitEditor('horizontal', 'utils.js');
+        wb.focusEditorGroup('secondary');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        secFb.value = 'const v = 2;\n';
+        secFb.selectionStart = 12;
+        secFb.selectionEnd = 12;
+        secFb.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+        assert.equal(wb.files['utils.js'], 'const v = 2;\n');
+
+        // Undo via topbar command targets secondary fallback editor
+        wb._executeTopbarMenuCommand('edit:undo');
+        assert.equal(wb.files['utils.js'], 'const v = 1;\n');
+        assert.equal(secFb.value, 'const v = 1;\n');
+        assert.equal(wb.files['main.js'], 'const primary = 1;\n');
+
+        // Redo via topbar command restores secondary edit
+        wb._executeTopbarMenuCommand('edit:redo');
+        assert.equal(wb.files['utils.js'], 'const v = 2;\n');
+        assert.equal(secFb.value, 'const v = 2;\n');
+
+        // Select All via topbar command selects secondary fallback editor
+        let secSelected = false;
+        let priSelected = false;
+        secFb.select = () => {
+          secSelected = true;
+        };
+        host.querySelector('#cl-fallback-editor').select = () => {
+          priSelected = true;
+        };
+        wb._executeTopbarMenuCommand('selection:select-all');
+        assert.equal(secSelected, true, 'select-all targets secondary fallback editor');
+        assert.equal(priSelected, false, 'select-all does not target primary fallback editor');
+      } finally {
+        fbMount.cleanup();
+      }
+
+      // Monaco mode test
+      const mockMonaco = createMockMonaco();
+      const monacoMount = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'utils.js': 'const secondary = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        const { wb } = monacoMount;
+        wb.monaco = mockMonaco;
+        const priHost = monacoMount.host.querySelector('#cl-monaco-host');
+        const priEd = mockMonaco.editor.create(priHost, {
+          model: wb._getOrCreateModel('main.js')
+        });
+        wb._getPrimaryGroup().editor = priEd;
+        wb.splitEditor('horizontal', 'utils.js');
+        const secEd = wb._getSecondaryGroup().editor;
+        assert.ok(secEd, 'secondary Monaco editor must exist');
+        wb.focusEditorGroup('secondary');
+        assert.equal(wb.getFocusedEditor(), secEd);
+
+        const calls = { pri: [], sec: [] };
+        priEd.trigger = (_src, cmd) => calls.pri.push(cmd);
+        secEd.trigger = (_src, cmd) => calls.sec.push(cmd);
+        priEd.getAction = (id) => ({ run: () => calls.pri.push(id) });
+        secEd.getAction = (id) => ({ run: () => calls.sec.push(id) });
+        priEd.setSelection = () => calls.pri.push('select-all');
+        secEd.setSelection = () => calls.sec.push('select-all');
+        priEd.getModel().getFullModelRange = () => ({ startLineNumber: 1, endLineNumber: 1 });
+        secEd.getModel().getFullModelRange = () => ({ startLineNumber: 1, endLineNumber: 1 });
+
+        wb._executeTopbarMenuCommand('edit:undo');
+        wb._executeTopbarMenuCommand('edit:redo');
+        wb._executeTopbarMenuCommand('edit:find');
+        wb._executeTopbarMenuCommand('edit:replace');
+        wb._executeTopbarMenuCommand('selection:select-all');
+
+        assert.deepEqual(
+          calls.pri,
+          [],
+          'primary Monaco editor must not receive secondary commands'
+        );
+        assert.deepEqual(calls.sec, [
+          'undo',
+          'redo',
+          'actions.find',
+          'editor.action.startFindReplaceAction',
+          'select-all'
+        ]);
+      } finally {
+        monacoMount.cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[11] secondary tabs use flattened ARIA markup, TablistController navigation, and keyboard close',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': '// main\n',
+          'utils.js': '// utils\n',
+          'styles.css': '/* css */\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        wb.openFile('styles.css', '', { groupId: 'secondary' });
+
+        const secStrip = host.querySelector('#cl-tabs-secondary');
+        assert.ok(secStrip, '#cl-tabs-secondary must exist');
+        const tablist = secStrip.querySelector('[role="tablist"]');
+        assert.ok(tablist, '#cl-tabs-secondary must have an inner role="tablist" owner');
+        const tabButtons = Array.from(secStrip.querySelectorAll('[role="tab"]'));
+        assert.equal(tabButtons.length, 2);
+        const owned = (tablist.getAttribute('aria-owns') || '').split(/\s+/).filter(Boolean);
+        assert.equal(owned.length, 2, 'aria-owns must list both secondary tab IDs');
+
+        const wrappers = Array.from(secStrip.querySelectorAll('.codelab-tab'));
+        for (const wrap of wrappers) {
+          assert.equal(wrap.getAttribute('role'), 'presentation');
+          const tabBtn = wrap.querySelector('button[role="tab"]');
+          const closeBtn = wrap.querySelector('button.codelab-tab__close');
+          assert.ok(tabBtn, 'must render <button role="tab">');
+          assert.ok(closeBtn, 'must render sibling <button class="codelab-tab__close">');
+          assert.equal(
+            tabBtn.querySelectorAll('button, [role="button"], [tabindex]').length,
+            0,
+            'no nested interactive elements inside secondary role="tab"'
+          );
+          assert.equal(tabBtn.getAttribute('aria-controls'), 'cl-editor-panel-secondary');
+        }
+
+        // Home key moves active secondary tab from styles.css to utils.js
+        const activeBtn = secStrip.querySelector('[role="tab"][aria-selected="true"]');
+        activeBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._getSecondaryGroup().activeFile, 'utils.js');
+
+        // ArrowRight moves to styles.css
+        const nowActive = secStrip.querySelector('[role="tab"][aria-selected="true"]');
+        nowActive.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._getSecondaryGroup().activeFile, 'styles.css');
+
+        // Enter on close button closes styles.css in secondary group
+        const closeBtn = secStrip.querySelector(
+          '.codelab-tab[data-cl-file="styles.css"] .codelab-tab__close'
+        );
+        closeBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+        assert.deepEqual(wb._getSecondaryGroup().openTabs, ['utils.js']);
+
+        // Delete on last secondary tab closes secondary group cleanly
+        const lastTabBtn = secStrip.querySelector('[role="tab"]');
+        lastTabBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._isSplitOpen(), false);
+        assert.equal(wb._secondaryTablistController, null);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[12] #cl-splitter-editor exposes valid ARIA range attributes and supports orientation-synced keyboard resize',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        const splitter = host.querySelector('#cl-splitter-editor');
+        assert.ok(splitter, '#cl-splitter-editor must exist');
+        assert.equal(splitter.getAttribute('role'), 'separator');
+        assert.equal(splitter.getAttribute('tabindex'), '0');
+        assert.equal(splitter.getAttribute('aria-orientation'), 'vertical');
+        assert.equal(splitter.getAttribute('aria-valuemin'), '20');
+        assert.equal(splitter.getAttribute('aria-valuemax'), '80');
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+        assert.equal(splitter.getAttribute('aria-valuetext'), '50%');
+
+        // Horizontal split: ArrowRight increases ratio, ArrowLeft decreases, Home/End clamp, Enter resets
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '52');
+        assert.equal(splitter.getAttribute('aria-valuetext'), '52%');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '20');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'End', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '80');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+
+        // Switch to vertical split: ArrowDown increases ratio, ArrowUp decreases
+        wb.splitEditor('vertical', 'utils.js');
+        assert.equal(splitter.getAttribute('aria-orientation'), 'horizontal');
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '52');
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[13] same-group tab dragover suppresses .is-drop-target while opposite-group dragover highlights it',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        const priTab = host.querySelector('#cl-tabs .codelab-tab[data-cl-file="main.js"]');
+        const priStrip = host.querySelector('#cl-tabs');
+        const secStrip = host.querySelector('#cl-tabs-secondary');
+
+        const dragStartEv = new DOMEvent('dragstart', { bubbles: true, cancelable: true });
+        dragStartEv.dataTransfer = {
+          effectAllowed: '',
+          types: ['text/x-codelab-tab'],
+          setData() {}
+        };
+        priTab.dispatchEvent(dragStartEv);
+
+        // Drag over source group (primary) -> must NOT apply .is-drop-target
+        const sameOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        sameOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        priStrip.dispatchEvent(sameOver);
+        assert.equal(
+          priStrip.classList.contains('is-drop-target'),
+          false,
+          'source group must not highlight as drop target'
+        );
+
+        // Drag over opposite group (secondary) -> must apply .is-drop-target
+        const oppOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        oppOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        secStrip.dispatchEvent(oppOver);
+        assert.equal(
+          secStrip.classList.contains('is-drop-target'),
+          true,
+          'opposite group must highlight as drop target'
+        );
+
+        // Dragging back over source group clears opposite highlight
+        const backOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        backOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        priStrip.dispatchEvent(backOver);
+        assert.equal(priStrip.classList.contains('is-drop-target'), false);
+        assert.equal(secStrip.classList.contains('is-drop-target'), false);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log('   Dual-Pane Split Editor Groups Verification Suite');
   console.log('════════════════════════════════════════════════════════════════════════════\n');
