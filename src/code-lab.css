@@ -5005,6 +5005,12 @@ code-lab {
   gap: 6px;
 }
 
+.codelab-toast__action {
+  font-size: 11px;
+  height: 24px;
+  padding: 0 8px;
+}
+
 .codelab-toast__close {
   flex: 0 0 auto;
   background: none;
@@ -8138,6 +8144,24 @@ dialog.cl-settings-dialog {
   width: 100%;
 }
 
+.codelab-search-replace-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.codelab-search-replace-input-wrap .codelab-sidebar-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.codelab-search-toggle--wide {
+  padding: 0 6px;
+  font-family: var(--cl-font-sans);
+  font-size: 10.5px;
+}
+
 .codelab-search-replace-actions {
   display: flex;
   gap: 6px;
@@ -8191,18 +8215,37 @@ dialog.cl-settings-dialog {
 }
 
 .codelab-search-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 11px;
   color: var(--cl-fg-muted);
   padding: 2px 10px 4px;
   font-variant-numeric: tabular-nums;
 }
 
+.codelab-search-clear-dismissed {
+  border: none;
+  background: transparent;
+  color: var(--cl-accent, var(--cl-blue));
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.codelab-search-clear-dismissed:hover {
+  background: var(--cl-bg-hover);
+  text-decoration: underline;
+}
+
 .codelab-search-group__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
   background: transparent;
   border-bottom: none;
   font-family: var(--cl-font-sans);
@@ -8213,6 +8256,39 @@ dialog.cl-settings-dialog {
 
 .codelab-search-group__header:hover {
   background: var(--cl-bg-hover);
+}
+
+.codelab-search-group__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.codelab-search-group__toggle:focus-visible {
+  outline: 2px solid var(--cl-focus-ring);
+  outline-offset: -2px;
+}
+
+.codelab-search-group__chevron {
+  font-size: 10px;
+  color: var(--cl-fg-muted);
+  flex-shrink: 0;
+  width: 10px;
+  text-align: center;
+}
+
+.codelab-search-group.is-collapsed .codelab-search-group__items {
+  display: none;
 }
 
 .codelab-search-group__file {
@@ -8226,17 +8302,25 @@ dialog.cl-settings-dialog {
 .codelab-search-group__actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .codelab-search-match {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
   padding: 1px 8px 1px 18px;
   box-sizing: border-box;
+}
+
+.codelab-search-match.is-active {
+  background: var(--cl-bg-active);
+}
+
+.codelab-search-match.is-active .codelab-search-match__jump {
+  color: var(--cl-fg);
 }
 
 .codelab-search-match__jump {
@@ -8278,6 +8362,49 @@ dialog.cl-settings-dialog {
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;
+}
+
+.codelab-search-replace-old {
+  background: rgba(239, 68, 68, 0.22);
+  color: inherit;
+  text-decoration: line-through;
+  border-radius: 2px;
+  padding: 0 2px;
+  margin-right: 2px;
+}
+
+.codelab-search-replace-new {
+  background: rgba(34, 197, 94, 0.24);
+  color: inherit;
+  text-decoration: none;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+[data-theme='light'] .codelab-search-replace-old,
+[data-cl-theme='light'] .codelab-search-replace-old,
+.codelab[data-theme='light'] .codelab-search-replace-old {
+  background: rgba(220, 38, 38, 0.16);
+}
+
+[data-theme='light'] .codelab-search-replace-new,
+[data-cl-theme='light'] .codelab-search-replace-new,
+.codelab[data-theme='light'] .codelab-search-replace-new {
+  background: rgba(22, 163, 74, 0.18);
+}
+
+[data-theme='high-contrast'] .codelab-search-replace-old,
+[data-cl-theme='high-contrast'] .codelab-search-replace-old,
+.codelab[data-theme='high-contrast'] .codelab-search-replace-old {
+  background: #5c0b0b;
+  border: 1px solid #ff6b6b;
+}
+
+[data-theme='high-contrast'] .codelab-search-replace-new,
+[data-cl-theme='high-contrast'] .codelab-search-replace-new,
+.codelab[data-theme='high-contrast'] .codelab-search-replace-new {
+  background: #0b4a22;
+  border: 1px solid #4ade80;
 }
 
 .codelab-scm-branch-bar {

@@ -313,6 +313,8 @@ ${umbrellaExtCode}
       replaceInFiles: CodeLabSearch.replaceInFiles,
       matchesGlob: CodeLabSearch.matchesGlob,
       escapeRegex: CodeLabSearch.escapeRegex,
+      applyPreserveCase: CodeLabSearch.applyPreserveCase,
+      computeMatchReplacement: CodeLabSearch.computeMatchReplacement,
       normalizeSearchPath: CodeLabSearch.normalizeSearchPath,
       CodeLabDiagnostics: CodeLabDiagnostics,
       diagnostics: CodeLabDiagnostics,
@@ -526,6 +528,8 @@ const searchInFiles = CodeLabSearch.searchInFiles;
 const replaceInFiles = CodeLabSearch.replaceInFiles;
 const matchesGlob = CodeLabSearch.matchesGlob;
 const escapeRegex = CodeLabSearch.escapeRegex;
+const applyPreserveCase = CodeLabSearch.applyPreserveCase;
+const computeMatchReplacement = CodeLabSearch.computeMatchReplacement;
 const normalizeSearchPath = CodeLabSearch.normalizeSearchPath;
 const diagnostics = CodeLabDiagnostics;
 const DiagnosticsStore = CodeLabDiagnostics.DiagnosticsStore;
@@ -591,6 +595,8 @@ export {
   replaceInFiles,
   matchesGlob,
   escapeRegex,
+  applyPreserveCase,
+  computeMatchReplacement,
   normalizeSearchPath,
   CodeLabDiagnostics,
   diagnostics,
@@ -1211,6 +1217,9 @@ export interface SearchOptions {
   caseSensitive?: boolean;
   wholeWord?: boolean;
   regex?: boolean;
+  preserveCase?: boolean;
+  targetFiles?: string[];
+  excludeMatches?: Array<{ file: string; line: number; col: number }>;
   include?: string;
   exclude?: string;
 }
@@ -1219,12 +1228,16 @@ export declare function searchInFiles(files: Record<string, string>, options: Se
 export declare function replaceInFiles(files: Record<string, string>, options: SearchOptions, replacement: string): any;
 export declare function matchesGlob(filePath: string, globPattern?: string): boolean;
 export declare function escapeRegex(literal: string): string;
+export declare function applyPreserveCase(matchText: string, replacement: string): string;
+export declare function computeMatchReplacement(matchText: string, query: string, replacement: string, options?: SearchOptions): string;
 export declare function normalizeSearchPath(rawPath: string): string;
 export declare const CodeLabSearch: {
   searchInFiles: typeof searchInFiles;
   replaceInFiles: typeof replaceInFiles;
   matchesGlob: typeof matchesGlob;
   escapeRegex: typeof escapeRegex;
+  applyPreserveCase: typeof applyPreserveCase;
+  computeMatchReplacement: typeof computeMatchReplacement;
   normalizeSearchPath: typeof normalizeSearchPath;
 };
 
