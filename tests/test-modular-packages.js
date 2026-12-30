@@ -190,6 +190,78 @@ async function main() {
   );
 
   await runTest(
+    '[M3b] FileSystemService.loadRecord enforces root containment and rejects traversal, absolute, NUL, and non-string entries',
+    async () => {
+      const { FileSystemService, MemoryBackend, isCodeLabError } = Modular;
+      const mem = new MemoryBackend();
+      const vfs = new FileSystemService(mem);
+
+      const invalidRecords = [
+        { '../direct-escape.txt': 'inert-marker' },
+        { '/etc/direct-abs.txt': 'inert-marker' },
+        { 'src/../../escaped.txt': 'inert-marker' },
+        { '../workspace2/sibling-escape.txt': 'inert-marker' },
+        { 'a\0b.txt': 'inert-marker' },
+        { '': 'inert-marker' },
+        { 'valid.txt': 'ok', '../direct-escape.txt': 'inert-marker' },
+        { 'bad-type.txt': 123 }
+      ];
+
+      for (const rec of invalidRecords) {
+        assert.throws(
+          () => vfs.loadRecord(rec, '/workspace'),
+          (err) => isCodeLabError(err) && err.code === 'ERR_INVALID_ARGUMENT',
+          `expected ERR_INVALID_ARGUMENT for ${JSON.stringify(Object.keys(rec))}`
+        );
+      }
+
+      await vfs.flush();
+      const persistedAfterRejects = await mem.loadAll();
+      assert.equal(
+        persistedAfterRejects.size,
+        0,
+        'no files should be persisted when loadRecord rejects invalid entries'
+      );
+
+      // Legitimate nested relative paths and dotfiles succeed inside /workspace
+      vfs.loadRecord(
+        {
+          'index.js': "console.log('ok')",
+          'src/utils/math.ts': 'export const x = 1;',
+          '.vscode/settings.json': '{}'
+        },
+        '/workspace'
+      );
+      await vfs.flush();
+      const persisted = await mem.loadAll();
+      assert.deepEqual(Array.from(persisted.keys()).sort(), [
+        '/workspace/.vscode/settings.json',
+        '/workspace/index.js',
+        '/workspace/src/utils/math.ts'
+      ]);
+
+      // Root-relative prefix = '/' remains supported for valid relative keys, while still rejecting NUL/leading slash
+      const rootMem = new MemoryBackend();
+      const rootVfs = new FileSystemService(rootMem);
+      rootVfs.loadRecord({ 'etc/hosts': '127.0.0.1 localhost', 'workspace/a.txt': 'hi' }, '/');
+      await rootVfs.flush();
+      assert.equal(rootVfs.readFile('/etc/hosts'), '127.0.0.1 localhost');
+      assert.equal(rootVfs.readFile('/workspace/a.txt'), 'hi');
+      assert.throws(
+        () => rootVfs.loadRecord({ '/etc/passwd': 'bad' }, '/'),
+        (err) => isCodeLabError(err) && err.code === 'ERR_INVALID_ARGUMENT'
+      );
+      assert.throws(
+        () => rootVfs.loadRecord({ 'a\0b': 'bad' }, '/'),
+        (err) => isCodeLabError(err) && err.code === 'ERR_INVALID_ARGUMENT'
+      );
+
+      vfs.dispose();
+      rootVfs.dispose();
+    }
+  );
+
+  await runTest(
     '[M4] JSONC parser, 4-layer ConfigurationService cascade, schema diagnostics, and URL/profile sync',
     () => {
       const { parseJsonc, ConfigurationService, parseTasksConfig, parseExtensionsConfig } = Modular;
