@@ -598,15 +598,117 @@ export const SETTINGS_COMPONENT_CSS = `/* @innovatorved/code-lab/ui — Tokenize
   }
 }
 
-@media (max-width: 640px) {
+.cl-settings-btn-label--short,
+.cl-settings-category-select {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .cl-settings-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: 92vh;
+  }
+  .cl-settings-header {
+    flex-wrap: nowrap;
+    padding: 4px 10px;
+    gap: 6px;
+  }
+  .cl-settings-title {
+    font-size: var(--cl-ui-text-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cl-settings-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .cl-settings-actions__sep,
+  .cl-settings-btn-label--full,
+  .cl-settings-scope-tab__path {
+    display: none;
+  }
+  .cl-settings-btn-label--short {
+    display: inline;
+  }
+  .cl-settings-actions .cl-ui-btn {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+  .cl-settings-toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .cl-settings-search {
+    min-height: 36px;
+    height: 36px;
+  }
+  .cl-settings-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .cl-settings-scopes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--cl-radius-md, 6px);
+    border: 1px solid var(--cl-border, #27272a);
+    background: var(--cl-input-bg, var(--cl-bg, #0f0f10));
+    overflow-x: hidden;
+  }
+  .cl-settings-scope-tab {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    padding: 4px 8px;
+    border-bottom: none;
+    border-radius: calc(var(--cl-radius-md, 6px) - 2px);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .cl-settings-scope-tab[aria-selected="true"] {
+    background: var(--cl-list-active, var(--cl-bg-active, #28282b));
+    color: var(--cl-list-active-fg, var(--cl-fg-active, #f4f4f5));
+    border-bottom-color: transparent;
+  }
   .cl-settings-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .cl-settings-categories {
     flex-direction: row;
+    align-items: center;
+    padding: 4px 10px;
     border-right: none;
     border-bottom: 1px solid var(--cl-border, #27272a);
-    overflow-x: auto;
+    overflow-x: hidden;
+  }
+  .cl-settings-cat-btn {
+    display: none;
+  }
+  .cl-settings-category-select {
+    display: block;
+    width: 100%;
+    min-height: 36px;
+    height: 36px;
+  }
+  .cl-settings-list {
+    padding: 10px 10px 16px;
   }
 }
 
@@ -714,10 +816,10 @@ export class SettingsDialogController implements IDisposable {
       `<div class="cl-settings-header">` +
       `<h2 id="${titleId}" class="cl-settings-title">Settings</h2>` +
       `<div class="cl-settings-actions">` +
-      `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="open-json" aria-label="Open Settings (JSON)" title="Open .codelab/settings.json">Open Settings (JSON)</button>` +
+      `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="open-json" aria-label="Open Settings (JSON)" title="Open .codelab/settings.json"><span class="cl-settings-btn-label--full">Open Settings (JSON)</span><span class="cl-settings-btn-label--short" aria-hidden="true">JSON</span></button>` +
       `<button type="button" class="codelab-btn cl-ui-btn" data-settings-action="export" title="Export Settings JSON">Export</button>` +
       `<span class="cl-settings-actions__sep" aria-hidden="true"></span>` +
-      `<button type="button" class="codelab-btn cl-ui-btn cl-ui-btn--danger-subtle" data-settings-action="reset-all" aria-label="Reset All Settings" title="Reset all settings to defaults">Reset All Settings</button>` +
+      `<button type="button" class="codelab-btn cl-ui-btn cl-ui-btn--danger-subtle" data-settings-action="reset-all" aria-label="Reset All Settings" title="Reset all settings to defaults"><span class="cl-settings-btn-label--full">Reset All Settings</span><span class="cl-settings-btn-label--short" aria-hidden="true">Reset</span></button>` +
       closeBtnHtml +
       `</div>` +
       `</div>` +
@@ -1076,6 +1178,14 @@ export class SettingsDialogController implements IDisposable {
     const onChange = (evt: Event): void => {
       const el = evt.target as HTMLInputElement | HTMLSelectElement | null;
       if (!el || typeof el.getAttribute !== 'function') return;
+      if (el.getAttribute('data-role') === 'settings-category-select') {
+        const nextCat = el.value as 'All' | SettingCategory;
+        if (ALL_CATEGORIES.includes(nextCat) && this.activeCategory !== nextCat) {
+          this.activeCategory = nextCat;
+          this.renderAllActiveSurfaces('categories-and-items');
+        }
+        return;
+      }
       const key = el.getAttribute('data-setting-key');
       if (!key) return;
       const desc = this.config.getDescriptors().find((d) => d.key === key);
@@ -1398,9 +1508,19 @@ export class SettingsDialogController implements IDisposable {
     const doc = root.ownerDocument ?? document;
     const mode = scopesEl.getAttribute('data-settings-mode') === 'dialog' ? 'dialog' : 'inline';
     const panelId = `cl-settings-${mode}-panel`;
-    const tabs: ReadonlyArray<{ readonly id: SettingsScope; readonly label: string }> = [
-      { id: 'user', label: 'User' },
-      { id: 'workspace', label: 'Workspace (.codelab/settings.json)' }
+    const tabs: ReadonlyArray<{
+      readonly id: SettingsScope;
+      readonly label: string;
+      readonly pathSuffix?: string;
+      readonly title: string;
+    }> = [
+      { id: 'user', label: 'User', title: 'User settings' },
+      {
+        id: 'workspace',
+        label: 'Workspace',
+        pathSuffix: ' (.codelab/settings.json)',
+        title: 'Workspace (.codelab/settings.json)'
+      }
     ];
     let existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]')) as HTMLElement[];
     if (existing.length === 0) {
@@ -1412,7 +1532,17 @@ export class SettingsDialogController implements IDisposable {
         btn.className = 'cl-settings-scope-tab';
         btn.setAttribute('data-settings-scope', tab.id);
         btn.setAttribute('aria-controls', panelId);
-        btn.textContent = tab.label;
+        btn.setAttribute('title', tab.title);
+        const labelSpan = doc.createElement('span');
+        labelSpan.className = 'cl-settings-scope-tab__label';
+        labelSpan.textContent = tab.label;
+        btn.appendChild(labelSpan);
+        if (tab.pathSuffix) {
+          const pathSpan = doc.createElement('span');
+          pathSpan.className = 'cl-settings-scope-tab__path';
+          pathSpan.textContent = tab.pathSuffix;
+          btn.appendChild(pathSpan);
+        }
         scopesEl.appendChild(btn);
       }
       existing = Array.from(scopesEl.querySelectorAll('[data-settings-scope]')) as HTMLElement[];
@@ -1456,6 +1586,33 @@ export class SettingsDialogController implements IDisposable {
       const cat = btn.getAttribute('data-settings-cat');
       const selected = cat === this.activeCategory;
       btn.setAttribute('aria-current', selected ? 'true' : 'false');
+    }
+
+    let selectEl = nav.querySelector(
+      '[data-role="settings-category-select"]'
+    ) as HTMLSelectElement | null;
+    if (!selectEl) {
+      selectEl = doc.createElement('select') as HTMLSelectElement;
+      selectEl.className = 'cl-ui-control cl-settings-category-select';
+      selectEl.setAttribute('data-role', 'settings-category-select');
+      selectEl.setAttribute('aria-label', 'Setting category');
+      for (const cat of ALL_CATEGORIES) {
+        const opt = doc.createElement('option');
+        opt.setAttribute('value', cat);
+        opt.textContent = cat;
+        selectEl.appendChild(opt);
+      }
+      nav.appendChild(selectEl);
+    }
+    selectEl.value = this.activeCategory;
+    for (const opt of Array.from(selectEl.querySelectorAll('option'))) {
+      const isSelected = (opt.getAttribute('value') ?? '') === this.activeCategory;
+      (opt as HTMLOptionElement).selected = isSelected;
+      if (isSelected) {
+        opt.setAttribute('selected', '');
+      } else {
+        opt.removeAttribute('selected');
+      }
     }
   }
 
