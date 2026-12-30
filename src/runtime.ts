@@ -11471,6 +11471,23 @@ function __initVirtualRuntime(rootScope) {
       return out;
     }
 
+    function stripSqlIdentifierQuotes(raw) {
+      const s = String(raw || '').trim();
+      if (s.length >= 2) {
+        const first = s[0];
+        const last = s[s.length - 1];
+        if (
+          (first === '"' && last === '"') ||
+          (first === "'" && last === "'") ||
+          (first === '`' && last === '`') ||
+          (first === '[' && last === ']')
+        ) {
+          return s.slice(1, -1);
+        }
+      }
+      return s;
+    }
+
     return class SqliteDatabase {
       [key: string]: any;
       constructor(filename = ':memory:') {
@@ -11553,7 +11570,7 @@ function __initVirtualRuntime(rootScope) {
             for (const c of colDefs) {
               if (/^(PRIMARY\s+KEY|FOREIGN\s+KEY|CONSTRAINT|UNIQUE|CHECK)\b/i.test(c)) continue;
               const parts = c.split(/\s+/);
-              const colName = parts[0].replace(/^["'`]|["'`]$/g, '');
+              const colName = stripSqlIdentifierQuotes(parts[0]);
               const isPk = /PRIMARY\s+KEY/i.test(c);
               const isAuto = /AUTOINCREMENT/i.test(c) || (/INTEGER/i.test(parts[1] || '') && isPk);
               cols.push({ name: colName, type: parts[1] || 'TEXT', isPk, isAuto, raw: c });
@@ -11583,7 +11600,10 @@ function __initVirtualRuntime(rootScope) {
             const unique = Boolean(match[1]);
             const idxName = match[2];
             const tblName = match[3];
-            const cols = match[4].split(',').map((s) => s.trim().split(/\s+/)[0]);
+            const cols = match[4]
+              .split(',')
+              .map((s) => stripSqlIdentifierQuotes(s.trim().split(/\s+/)[0]))
+              .filter(Boolean);
             this.indexes.set(idxName, {
               name: idxName,
               table: tblName,
@@ -11979,9 +11999,12 @@ function __initVirtualRuntime(rootScope) {
           if (m) {
             const tblName = m[1];
             const whereRaw = (m[2] || '').replace(/'[^']*'|"[^"]*"/g, '');
+            const whereTokens = new Set(
+              (whereRaw.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).map((t) => t.toLowerCase())
+            );
             const table = this.tables.get(tblName);
             const pkCol = table && table.columns.find((c) => c.isPk);
-            if (pkCol && new RegExp(`\\b${pkCol.name}\\b`, 'i').test(whereRaw)) {
+            if (pkCol && whereTokens.has(String(pkCol.name || '').toLowerCase())) {
               return [
                 {
                   id: 0,
@@ -11994,7 +12017,7 @@ function __initVirtualRuntime(rootScope) {
             for (const idx of this.indexes.values()) {
               if (
                 idx.table === tblName &&
-                idx.columns.some((c) => new RegExp(`\\b${c}\\b`, 'i').test(whereRaw))
+                idx.columns.some((c) => whereTokens.has(String(c || '').toLowerCase()))
               ) {
                 return [
                   {

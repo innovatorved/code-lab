@@ -162,6 +162,49 @@ async function runSuite() {
     assert.equal(idxs[0].name, 'idx_urls_target');
   });
 
+  await test('B2 EXPLAIN QUERY PLAN safely handles regex metacharacters, ReDoS patterns, and quoted identifiers', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+
+    // Unclosed bracket in CREATE INDEX must not throw SyntaxError
+    db.run('CREATE TABLE t1 (id INTEGER PRIMARY KEY, val TEXT)');
+    db.run('CREATE INDEX idx_bad ON t1 ([)');
+    const p1 = db.query('EXPLAIN QUERY PLAN SELECT * FROM t1 WHERE val = 1').all();
+    assert.equal(p1[0].detail, 'SCAN t1');
+
+    // Unclosed bracket in PRIMARY KEY column name must not throw SyntaxError
+    db.run('CREATE TABLE t2 ("[pk" INTEGER PRIMARY KEY, val TEXT)');
+    const p2 = db.query('EXPLAIN QUERY PLAN SELECT * FROM t2 WHERE val = 1').all();
+    assert.equal(p2[0].detail, 'SCAN t2');
+
+    // Regex metacharacter '.' in index column must not wildcard-match 'axb'
+    db.run('CREATE TABLE t3 (id INTEGER PRIMARY KEY, axb TEXT)');
+    db.run('CREATE INDEX idx_meta ON t3 (a.b)');
+    const p3 = db.query('EXPLAIN QUERY PLAN SELECT * FROM t3 WHERE axb = 1').all();
+    assert.equal(p3[0].detail, 'SCAN t3');
+
+    // ReDoS pattern in index column must finish in linear time without backtracking
+    db.run('CREATE TABLE t4 (id INTEGER PRIMARY KEY)');
+    db.run('CREATE INDEX idx_redos ON t4 (a+a+a+a+a+a+a+a+a+a+b)');
+    const start = Date.now();
+    const p4 = db.query('EXPLAIN QUERY PLAN SELECT * FROM t4 WHERE ' + 'a'.repeat(30)).all();
+    const elapsed = Date.now() - start;
+    assert.equal(p4[0].detail, 'SCAN t4');
+    assert.ok(elapsed < 10, `expected EXPLAIN QUERY PLAN to finish in <10ms, got ${elapsed}ms`);
+
+    // Quoted identifiers with ASC/DESC modifiers and case-insensitive matching still resolve cleanly
+    db.run('CREATE TABLE t5 ([id] INTEGER PRIMARY KEY, col TEXT, `score` INTEGER)');
+    db.run('CREATE INDEX idx_quoted ON t5 ("col" DESC)');
+    db.run('CREATE INDEX idx_score ON t5 (`score` ASC)');
+    const p5Pk = db.query('EXPLAIN QUERY PLAN SELECT * FROM t5 WHERE ID = 42').all();
+    assert.match(p5Pk[0].detail, /USING INTEGER PRIMARY KEY/);
+    const p5Idx = db.query('EXPLAIN QUERY PLAN SELECT * FROM t5 WHERE COL = 1').all();
+    assert.match(p5Idx[0].detail, /USING INDEX idx_quoted \(col=\?\)/);
+    const p5Score = db.query('EXPLAIN QUERY PLAN SELECT * FROM t5 WHERE score > 10').all();
+    assert.match(p5Score[0].detail, /USING INDEX idx_score \(score=\?\)/);
+  });
+
   console.log('\n--- Suite C: System Design Shell Coreutils (hey, chaos, sqlite3, redis-cli) ---');
 
   await test('C1 hey load generator benchmarks virtual HTTP server and prints latency histogram', async () => {
