@@ -27923,7 +27923,7 @@ class CodeLabWorkbench {
       } catch (_err) {
         void _err;
       }
-      if (scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
+      if (!checkout && scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
         Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch((_e) => {
           void _e;
         });
@@ -28017,7 +28017,7 @@ class CodeLabWorkbench {
       } catch (_err) {
         void _err;
       }
-      if (scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
+      if (!switchedViaScm && scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
         Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch((_e) => {
           void _e;
         });
