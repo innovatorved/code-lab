@@ -1860,7 +1860,12 @@ fs.writeFileSync(path.join(DIST_DIR, 'code-lab.js'), IIFE_BUNDLE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab.esm.js'), ESM_BUNDLE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab-sql.umd.js'), SQL_UMD_BUNDLE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab-sql.esm.js'), SQL_ESM_BUNDLE, 'utf8');
-fs.writeFileSync(path.join(DIST_DIR, 'code-lab-sql.css'), sqlCssContent, 'utf8');
+const minSqlCss = execFileSync(localBin('esbuild'), ['--loader=css', '--minify'], {
+  cwd: PKG_DIR,
+  input: sqlCssContent,
+  encoding: 'utf8'
+}).replace(/\[data-cl-theme=(light|dark|high-contrast)\]/g, '[data-cl-theme="$1"]');
+fs.writeFileSync(path.join(DIST_DIR, 'code-lab-sql.css'), minSqlCss, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab-sql.d.ts'), SQL_DTS_CONTENT, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'runtime.js'), RUNTIME_IIFE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'runtime.esm.js'), RUNTIME_ESM, 'utf8');
@@ -2050,7 +2055,7 @@ const CLOUD_IDE_PUBLIC_DIST = path.join(CLOUD_IDE_PUBLIC_ROOT, 'dist');
 if (fs.existsSync(CLOUD_IDE_PUBLIC_ROOT)) {
   fs.rmSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true, force: true });
   fs.mkdirSync(CLOUD_IDE_PUBLIC_DIST, { recursive: true });
-  const cloudIdeAssets = ['code-lab.js', 'code-lab.css', 'code-lab-sql.css', 'preview-sw.js'];
+  const cloudIdeAssets = ['code-lab.js', 'code-lab.css', 'preview-sw.js'];
   for (const asset of cloudIdeAssets) {
     const srcAsset = path.join(DIST_DIR, asset);
     if (fs.existsSync(srcAsset)) {

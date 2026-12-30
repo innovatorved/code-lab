@@ -414,3 +414,76 @@ test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
     expect(pageErrors).toEqual([]);
   });
 });
+
+test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+  });
+
+  test('paints landing dialog before deferred /dist/code-lab.js finishes, queues SQL demo click cleanly, and never requests /dist/code-lab-sql.css', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    const requestedUrls: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('request', (req) => requestedUrls.push(req.url()));
+
+    let releaseBundle!: () => void;
+    const bundleHeld = new Promise<void>((resolve) => {
+      releaseBundle = resolve;
+    });
+    let bundleRequested!: () => void;
+    const bundleRequestStarted = new Promise<void>((resolve) => {
+      bundleRequested = resolve;
+    });
+
+    await page.route('**/dist/code-lab.js', async (route) => {
+      bundleRequested();
+      await bundleHeld;
+      await route.continue();
+    });
+
+    // Navigate without waiting for load/DOMContentLoaded so we can assert pre-bundle paint
+    const navPromise = page.goto('/cloud-ide', { waitUntil: 'commit' });
+    await bundleRequestStarted;
+
+    // Landing dialog must already be open & visible BEFORE /dist/code-lab.js finishes
+    const landingDialog = page.locator('#landing-overlay');
+    await expect(landingDialog).toBeVisible();
+    const hasCodeLabYet = await page.evaluate(() => Boolean((window as any).CodeLab));
+    expect(hasCodeLabYet).toBe(false);
+
+    // Click SQL Studio chip while /dist/code-lab.js is still in flight
+    await page.locator('.chip-item[data-demo="sql"]').click();
+
+    // Release /dist/code-lab.js and wait for navigation & workspace mount
+    releaseBundle();
+    await navPromise;
+
+    await expect.poll(() => page.evaluate(() => Boolean((window as any).__codelabIde))).toBe(true);
+    await expect(landingDialog).toBeHidden();
+    await expect(page.locator('#codelab-sql-inline-styles')).toHaveCount(1);
+    await expect(page.locator('.cl-sql-root')).toBeVisible();
+
+    expect(requestedUrls.some((u) => u.includes('/dist/code-lab-sql.css'))).toBe(false);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('auto-hydrates ?demo=sql and ?blank=1 deep links once deferred bundle is ready', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/cloud-ide?demo=sql');
+    await expect.poll(() => page.evaluate(() => Boolean((window as any).__codelabIde))).toBe(true);
+    await expect(page.locator('#landing-overlay')).toBeHidden();
+    await expect(page.locator('#codelab-sql-inline-styles')).toHaveCount(1);
+
+    await page.goto('/cloud-ide?blank=1');
+    await expect.poll(() => page.evaluate(() => Boolean((window as any).__codelabIde))).toBe(true);
+    await expect(page.locator('#landing-overlay')).toBeHidden();
+
+    expect(pageErrors).toEqual([]);
+  });
+});
