@@ -62,6 +62,7 @@ function loadWorker({ clients, onDispatch } = {}) {
     Headers,
     MessageChannel,
     Request,
+    TextDecoder,
     setTimeout,
     clearTimeout,
     console
@@ -600,6 +601,116 @@ async function run() {
     const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
     assert.equal(res.status, 200);
     assert.deepEqual(dispatchedTo, ['workbench-1']);
+  });
+
+  await test('SW25 binary ArrayBuffer assets (PNG, WOFF2, WASM, and untyped binary) arrive bit-exact with nosniff', async () => {
+    const assets = [
+      {
+        path: '/logo.png',
+        headers: { 'Content-Type': 'image/png' },
+        bytes: new Uint8Array([
+          0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x80, 0xc3
+        ])
+      },
+      {
+        path: '/font.woff2',
+        headers: { 'Content-Type': 'font/woff2' },
+        bytes: new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x80, 0x90, 0xf0, 0xff])
+      },
+      {
+        path: '/mod.wasm',
+        headers: { 'Content-Type': 'application/wasm' },
+        bytes: new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x81, 0xfe, 0xff])
+      },
+      {
+        path: '/untyped.bin',
+        headers: {},
+        bytes: new Uint8Array([0x00, 0xff, 0xfe, 0xfd, 0x80, 0x81, 0xde, 0xad, 0xbe, 0xef])
+      }
+    ];
+
+    for (const asset of assets) {
+      const { listeners } = loadWorker({
+        onDispatch: (msg, port) => {
+          const buf = asset.bytes.slice().buffer;
+          port.postMessage(
+            {
+              status: 200,
+              statusText: 'OK',
+              headers: asset.headers,
+              body: buf
+            },
+            [buf]
+          );
+        }
+      });
+      const res = await fireFetch(
+        listeners,
+        new Request(`https://example.com/__preview/3000${asset.path}`)
+      );
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      const received = new Uint8Array(await res.arrayBuffer());
+      assert.deepEqual(
+        Array.from(received),
+        Array.from(asset.bytes),
+        `${asset.path} must arrive byte-for-byte identical`
+      );
+    }
+  });
+
+  await test('SW26 HTML and XHTML ArrayBuffer responses receive CSP and <base> head injection', async () => {
+    for (const contentType of ['text/html; charset=utf-8', 'application/xhtml+xml']) {
+      const htmlBytes = new TextEncoder().encode(
+        '<!doctype html><html><head><title>Buf</title></head><body><p>Hello Buffer</p></body></html>'
+      );
+      const { listeners } = loadWorker({
+        onDispatch: (msg, port) => {
+          const buf = htmlBytes.slice().buffer;
+          port.postMessage(
+            {
+              status: 200,
+              statusText: 'OK',
+              headers: { 'Content-Type': contentType },
+              body: buf
+            },
+            [buf]
+          );
+        }
+      });
+      const res = await fireFetch(listeners, new Request('https://example.com/__preview/3000/'));
+      assert.equal(res.status, 200);
+      assert.match(
+        res.headers.get('content-security-policy') || '',
+        /default-src https:\/\/example\.com/
+      );
+      const text = await res.text();
+      assert.match(text, /<base href="\/__preview\/3000\/">/);
+      assert.match(text, /http-equiv="Content-Security-Policy"/);
+      assert.match(text, /data-codelab-preview-shims/);
+      assert.match(text, /Hello Buffer/);
+    }
+  });
+
+  await test('SW27 204 and 304 responses construct valid null-body Responses without throwing TypeError', async () => {
+    for (const status of [204, 304]) {
+      const { listeners } = loadWorker({
+        onDispatch: (msg, port) => {
+          port.postMessage({
+            status,
+            statusText: status === 204 ? 'No Content' : 'Not Modified',
+            headers: {},
+            body: null
+          });
+        }
+      });
+      const res = await fireFetch(
+        listeners,
+        new Request(`https://example.com/__preview/3000/status-${status}`)
+      );
+      assert.equal(res.status, status);
+      assert.equal((await res.arrayBuffer()).byteLength, 0);
+    }
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');
