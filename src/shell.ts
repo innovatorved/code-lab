@@ -690,68 +690,226 @@ function expandGlob(pattern, cwd, vfs) {
   if (!/[*?\[]/.test(pattern)) {
     return [pattern];
   }
+  if (typeof vfs.readdirSync !== 'function') {
+    return [pattern];
+  }
 
   const isAbs = pattern.startsWith('/');
-  const searchRoot = isAbs ? '/' : cwd;
-  const allPaths = [];
+  const hasDotSlash = !isAbs && pattern.startsWith('./');
+  const targetGlob = isAbs ? pattern : hasDotSlash ? pattern.slice(2) : pattern;
 
-  // Helper to traverse VFS tree recursively
-  function traverse(currentDir, relPrefix) {
-    let entries = [];
-    try {
-      if (typeof vfs.readdirSync === 'function') {
-        entries = vfs.readdirSync(currentDir);
-      }
-    } catch (_) {
-      return;
+  // Preserve MAX_GLOB_PATTERN_LENGTH and MAX_REGEX_WILDCARDS guards on the full pattern
+  const fullRegex = globToRegExp(targetGlob, true);
+  if (fullRegex.source === '(?!)') {
+    return [pattern];
+  }
+
+  // Trailing slash, empty segments ('//'), or '.'/'..' segments can never match VFS entry paths
+  const body = isAbs ? targetGlob.slice(1) : targetGlob;
+  const rawSegments = body.split('/');
+  if (rawSegments.length === 0 || rawSegments.some((s) => s === '' || s === '.' || s === '..')) {
+    return [pattern];
+  }
+
+  // Normalize redundant consecutive stars (*** -> **) and consecutive ** segments
+  const segments = [];
+  for (const rawSeg of rawSegments) {
+    const normSeg = rawSeg.replace(/\*{3,}/g, '**');
+    if (normSeg === '**' && segments[segments.length - 1] === '**') {
+      continue;
     }
+    segments.push(normSeg);
+  }
 
-    for (const entry of entries) {
-      const full = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
-      const rel = relPrefix ? relPrefix + '/' + entry : entry;
-      allPaths.push({ full, rel });
+  // Separate leading literal directory segments from the first wildcard segment
+  let firstWildcardIdx = 0;
+  while (firstWildcardIdx < segments.length && !/[*?\[]/.test(segments[firstWildcardIdx])) {
+    firstWildcardIdx++;
+  }
 
-      let isDir = false;
-      try {
-        if (typeof vfs.statSync === 'function') {
-          isDir = vfs.statSync(full).isDirectory();
-        }
-      } catch (err) {
-        _shellLogger.debug('Glob statSync failed.', full, err);
+  const rawRoot = isAbs ? '/' : cwd || '/';
+  const baseRoot = rawRoot.length > 1 && rawRoot.endsWith('/') ? rawRoot.slice(0, -1) : rawRoot;
+  const literalPrefix = segments.slice(0, firstWildcardIdx);
+  const prefixStr = literalPrefix.join('/');
+  const startDir =
+    literalPrefix.length > 0
+      ? baseRoot === '/'
+        ? '/' + prefixStr
+        : baseRoot + '/' + prefixStr
+      : baseRoot;
+  const startRel = prefixStr;
+
+  const dirCache = new Map();
+  const statCache = new Map();
+
+  function readDirCached(dirPath) {
+    if (dirCache.has(dirPath)) return dirCache.get(dirPath);
+    let entries = null;
+    try {
+      const result = vfs.readdirSync(dirPath);
+      entries = Array.isArray(result) ? result : null;
+    } catch (err) {
+      _shellLogger.debug('Glob readdirSync failed.', dirPath, err);
+      entries = null;
+    }
+    dirCache.set(dirPath, entries);
+    return entries;
+  }
+
+  function isDirCached(fullPath) {
+    const cached = statCache.get(fullPath);
+    if (cached !== undefined) return cached;
+    let isDir = false;
+    try {
+      if (typeof vfs.statSync === 'function') {
+        const st = vfs.statSync(fullPath);
+        isDir = Boolean(st && typeof st.isDirectory === 'function' && st.isDirectory());
       }
+    } catch (err) {
+      _shellLogger.debug('Glob statSync failed.', fullPath, err);
+    }
+    statCache.set(fullPath, isDir);
+    return isDir;
+  }
 
-      if (isDir) {
-        traverse(full, rel);
-      }
+  const remainingSegments = segments.slice(firstWildcardIdx);
+  const hasEmbeddedGlobstar = remainingSegments.some((s) => s !== '**' && s.includes('**'));
+
+  const seenMatches = new Set();
+  const matches = [];
+
+  function recordMatch(fullPath, relPath) {
+    const formatted = isAbs ? fullPath : hasDotSlash ? './' + relPath : relPath;
+    if (!seenMatches.has(formatted)) {
+      seenMatches.add(formatted);
+      matches.push(formatted);
     }
   }
 
-  traverse(searchRoot, '');
-
-  const targetGlob = isAbs ? pattern : pattern.startsWith('./') ? pattern.slice(2) : pattern;
-  const regex = globToRegExp(targetGlob, true);
-
-  const matches = [];
-  for (const item of allPaths) {
-    const candidate = isAbs ? item.full : item.rel;
-    if (regex.test(candidate)) {
-      // POSIX dotfile protection: * wildcard must NOT match dotfiles starting with .
-      // unless pattern component explicitly starts with .
-      const candParts = candidate.split('/').filter(Boolean);
-      const patParts = targetGlob.split('/').filter(Boolean);
-      let dotMismatch = false;
-      for (let idx = 0; idx < candParts.length; idx++) {
-        const cp = candParts[idx];
-        const pp = patParts[idx] !== undefined ? patParts[idx] : patParts[patParts.length - 1];
-        if (cp && cp.startsWith('.') && pp && !pp.startsWith('.')) {
-          dotMismatch = true;
-          break;
+  if (hasEmbeddedGlobstar) {
+    // Rare case: '**' embedded inside a segment (e.g. 'src/**.ts').
+    // Still prune to the resolved literal prefix directory before recursive matching.
+    const patParts = targetGlob.split('/').filter(Boolean);
+    const walkEmbedded = (currentDir, relPrefix) => {
+      const entries = readDirCached(currentDir);
+      if (!entries) return;
+      for (const entry of entries) {
+        const full = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+        const rel = relPrefix ? relPrefix + '/' + entry : entry;
+        const candidate = isAbs ? full : rel;
+        if (fullRegex.test(candidate)) {
+          const candParts = candidate.split('/').filter(Boolean);
+          let dotMismatch = false;
+          for (let idx = 0; idx < candParts.length; idx++) {
+            const cp = candParts[idx];
+            const pp = patParts[idx] !== undefined ? patParts[idx] : patParts[patParts.length - 1];
+            if (cp && cp.startsWith('.') && pp && !pp.startsWith('.')) {
+              dotMismatch = true;
+              break;
+            }
+          }
+          if (!dotMismatch) {
+            recordMatch(full, rel);
+          }
+        }
+        if (isDirCached(full)) {
+          walkEmbedded(full, rel);
         }
       }
-      if (!dotMismatch) {
-        matches.push(isAbs ? item.full : pattern.startsWith('./') ? './' + item.rel : item.rel);
+    };
+    walkEmbedded(startDir, startRel);
+  } else {
+    const compiledSegments = remainingSegments.map((seg) => {
+      if (seg === '**') {
+        return { type: 'globstar' };
       }
-    }
+      if (!/[*?\[]/.test(seg)) {
+        return { type: 'literal', value: seg };
+      }
+      return {
+        type: 'pattern',
+        regex: globToRegExp(seg, true),
+        allowDot: seg.startsWith('.')
+      };
+    });
+
+    const visited = new Set();
+
+    const walk = (currentDir, currentRel, segIdx) => {
+      const visitKey = `${segIdx}\0${currentDir}`;
+      if (visited.has(visitKey)) return;
+      visited.add(visitKey);
+
+      const seg = compiledSegments[segIdx];
+      const isLast = segIdx === compiledSegments.length - 1;
+
+      if (seg.type === 'literal') {
+        const nextFull = currentDir === '/' ? '/' + seg.value : currentDir + '/' + seg.value;
+        const nextRel = currentRel ? currentRel + '/' + seg.value : seg.value;
+        if (isLast) {
+          const entries = readDirCached(currentDir);
+          if (entries && entries.includes(seg.value)) {
+            recordMatch(nextFull, nextRel);
+          }
+        } else {
+          // Jump directly to literal child; subsequent readdirSync handles ENOENT/ENOTDIR
+          walk(nextFull, nextRel, segIdx + 1);
+        }
+        return;
+      }
+
+      if (seg.type === 'globstar') {
+        if (isLast) {
+          // Trailing '**': match all non-dotfile entries at this level and recursively below
+          const entries = readDirCached(currentDir);
+          if (!entries) return;
+          for (const entry of entries) {
+            if (entry.startsWith('.')) continue;
+            const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+            const nextRel = currentRel ? currentRel + '/' + entry : entry;
+            recordMatch(nextFull, nextRel);
+            if (isDirCached(nextFull)) {
+              walk(nextFull, nextRel, segIdx);
+            }
+          }
+          return;
+        }
+
+        // Non-trailing '**': match zero directory levels first
+        walk(currentDir, currentRel, segIdx + 1);
+
+        // Then match one or more non-dotfile directory levels
+        const entries = readDirCached(currentDir);
+        if (!entries) return;
+        for (const entry of entries) {
+          if (entry.startsWith('.')) continue;
+          const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+          const nextRel = currentRel ? currentRel + '/' + entry : entry;
+          if (isDirCached(nextFull)) {
+            walk(nextFull, nextRel, segIdx);
+          }
+        }
+        return;
+      }
+
+      // Pattern segment (wildcards *, ?, [...])
+      const entries = readDirCached(currentDir);
+      if (!entries) return;
+      for (const entry of entries) {
+        if (entry.startsWith('.') && !seg.allowDot) continue;
+        if (!seg.regex.test(entry)) continue;
+        const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+        const nextRel = currentRel ? currentRel + '/' + entry : entry;
+        if (isLast) {
+          // Leaf match: avoid statSync
+          recordMatch(nextFull, nextRel);
+        } else if (isDirCached(nextFull)) {
+          walk(nextFull, nextRel, segIdx + 1);
+        }
+      }
+    };
+
+    walk(startDir, startRel, 0);
   }
 
   matches.sort();
