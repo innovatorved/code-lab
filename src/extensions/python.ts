@@ -32,6 +32,15 @@ export interface PythonVfsStatLike {
   isDirectory?: () => boolean;
 }
 
+export interface PythonVfsDeltaLike {
+  fromRevision: number;
+  toRevision: number;
+  modifiedFiles?: Record<string, string | Uint8Array>;
+  deletedFiles?: string[];
+  createdDirs?: string[];
+  deletedDirs?: string[];
+}
+
 export interface PythonVfsLike {
   existsSync: (path: string) => boolean;
   mkdirSync?: (path: string, options?: { recursive?: boolean }) => void;
@@ -41,6 +50,9 @@ export interface PythonVfsLike {
   readdirSync: (path: string) => string[];
   statSync: (path: string) => PythonVfsStatLike;
   unlinkSync?: (path: string) => void;
+  _getVfsId?: () => string;
+  _getRevision?: () => number;
+  _getDeltaSince?: (fromRevision: number) => PythonVfsDeltaLike | null;
 }
 
 export interface PythonSeedableVfsLike {
@@ -50,6 +62,12 @@ export interface PythonSeedableVfsLike {
   [path: string]: unknown;
 }
 
+export interface PyodideFsStatLike {
+  mode: number;
+  size?: number;
+  mtime?: Date | number;
+}
+
 export interface PyodideFsLike {
   files?: Map<string, Uint8Array>;
   dirs?: Set<string>;
@@ -57,8 +75,9 @@ export interface PyodideFsLike {
   writeFile: (path: string, content: string | Uint8Array | ArrayBufferView) => void;
   readFile: (path: string, opts?: { encoding?: string }) => string | Uint8Array;
   unlink?: (path: string) => void;
+  rmdir?: (path: string) => void;
   readdir?: (dirPath: string) => string[];
-  stat?: (path: string) => { mode: number };
+  stat?: (path: string) => PyodideFsStatLike;
   isDir?: (mode: number) => boolean;
 }
 
@@ -1272,6 +1291,129 @@ export function formatPythonSource(code: string): string {
   return formatted.join('\n') + '\n';
 }
 
+interface SyncedFileSnapshot {
+  size: number;
+  hash1: number;
+  hash2: number;
+}
+
+interface PythonPyodideSyncState {
+  builtinsSeeded: boolean;
+  bootstrapped: boolean;
+  vfsRef: PythonVfsLike | null;
+  vfsId: string | null;
+  lastSyncedRevision: number | null;
+  syncedFiles: Map<string, SyncedFileSnapshot>;
+}
+
+const PYTHON_UTF8_ENCODER = new TextEncoder();
+
+function toPythonBytes(content: string | Uint8Array | ArrayBufferView): Uint8Array {
+  if (content instanceof Uint8Array) {
+    return content;
+  }
+  if (ArrayBuffer.isView(content)) {
+    return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
+  }
+  return PYTHON_UTF8_ENCODER.encode(typeof content === 'string' ? content : String(content ?? ''));
+}
+
+function createSyncedFileSnapshot(bytes: Uint8Array): SyncedFileSnapshot {
+  // Dual 32-bit FNV-1a / Murmur-style hash pair over raw bytes (4 bytes/iter, binary-safe, low memory)
+  const len = bytes.byteLength;
+  let h1 = 0x811c9dc5 ^ len;
+  let h2 = 0x9e3779b1 ^ len;
+  let i = 0;
+  const limit = len - 3;
+  while (i < limit) {
+    const w = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24);
+    h1 = Math.imul(h1 ^ w, 0x01000193);
+    h2 = Math.imul(h2 ^ (w + i), 0x85ebca6b);
+    i += 4;
+  }
+  while (i < len) {
+    const b = bytes[i];
+    h1 = Math.imul(h1 ^ b, 0x01000193);
+    h2 = Math.imul(h2 ^ (b + i), 0x85ebca6b);
+    i++;
+  }
+  return {
+    size: len,
+    hash1: h1 >>> 0,
+    hash2: h2 >>> 0
+  };
+}
+
+function isWorkspaceFilePath(filePath: string): boolean {
+  return typeof filePath === 'string' && filePath.startsWith('/workspace/');
+}
+
+function isWorkspaceDirPath(dirPath: string): boolean {
+  return (
+    dirPath === '/workspace' || (typeof dirPath === 'string' && dirPath.startsWith('/workspace/'))
+  );
+}
+
+function getPyodideStatMtimeMs(st: PyodideFsStatLike | null | undefined): number | null {
+  if (!st || st.mtime === undefined || st.mtime === null) return null;
+  if (st.mtime instanceof Date) {
+    const ms = st.mtime.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof st.mtime === 'number' && Number.isFinite(st.mtime)) {
+    return st.mtime;
+  }
+  return null;
+}
+
+function removePyodideDirRecursive(
+  fs: PyodideFsLike,
+  dirPath: string,
+  syncedFiles: Map<string, SyncedFileSnapshot>
+): void {
+  const prefix = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
+  for (const existingPath of Array.from(syncedFiles.keys())) {
+    if (existingPath.startsWith(prefix)) {
+      syncedFiles.delete(existingPath);
+    }
+  }
+  if (typeof fs.readdir === 'function') {
+    try {
+      const entries = fs.readdir(dirPath);
+      for (const entry of entries) {
+        if (!entry || entry === '.' || entry === '..') continue;
+        const childPath = `${dirPath}/${entry}`;
+        let isDir = false;
+        if (typeof fs.stat === 'function' && typeof fs.isDir === 'function') {
+          try {
+            isDir = Boolean(fs.isDir(fs.stat(childPath).mode));
+          } catch (err) {
+            void err;
+          }
+        }
+        if (isDir) {
+          removePyodideDirRecursive(fs, childPath, syncedFiles);
+        } else if (typeof fs.unlink === 'function') {
+          try {
+            fs.unlink(childPath);
+          } catch (err) {
+            void err;
+          }
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+  }
+  if (typeof fs.rmdir === 'function') {
+    try {
+      fs.rmdir(dirPath);
+    } catch (err) {
+      void err;
+    }
+  }
+}
+
 /**
  * Pyodide (CPython 3.12 WebAssembly) Toolchain Manager with IndexedDB cache.
  */
@@ -1280,6 +1422,23 @@ export class PythonToolchainManager {
   public pyodide: PyodideInstanceLike | null = null;
   private _loadingPromise: Promise<PyodideInstanceLike> | null = null;
   private _micropipLoadedFor: PyodideInstanceLike | null = null;
+  private _syncStates = new WeakMap<PyodideInstanceLike, PythonPyodideSyncState>();
+
+  private _getSyncState(pyodide: PyodideInstanceLike): PythonPyodideSyncState {
+    let state = this._syncStates.get(pyodide);
+    if (!state) {
+      state = {
+        builtinsSeeded: false,
+        bootstrapped: false,
+        vfsRef: null,
+        vfsId: null,
+        lastSyncedRevision: null,
+        syncedFiles: new Map<string, SyncedFileSnapshot>()
+      };
+      this._syncStates.set(pyodide, state);
+    }
+    return state;
+  }
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = parsePythonOptions(options);
@@ -1664,6 +1823,9 @@ export class PythonToolchainManager {
               },
               unlink(p: string) {
                 files.delete(p);
+              },
+              rmdir(p: string) {
+                dirs.delete(p);
               },
               readdir(dirPath: string) {
                 const prefix = dirPath === '/' ? '/' : dirPath.replace(/\/+$/, '') + '/';
@@ -2057,85 +2219,179 @@ export class PythonToolchainManager {
       };
     }
 
-    // 1. Sync VFS files into Pyodide FS (binary-safe + prune files deleted in VFS)
-    const vfsSnapshotFiles = new Set<string>();
+    const syncState = this._getSyncState(pyodide);
+
+    // 1. Sync VFS files into Pyodide FS (incremental revision delta when possible, else full bootstrap + prune)
     const vfs = req.vfs;
     if (vfs && pyodide.FS) {
-      const syncVfsDir = (dirPath: string) => {
-        try {
-          if (typeof pyodide.FS.mkdirTree === 'function') {
-            pyodide.FS.mkdirTree(dirPath);
-          }
-          const entries = vfs.readdirSync(dirPath);
-          for (const entry of entries) {
-            if (!entry || entry === '.' || entry === '..') continue;
-            const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
-            try {
-              const st = vfs.statSync(fullPath);
-              if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
-                syncVfsDir(fullPath);
-              } else {
-                const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/workspace';
-                if (typeof pyodide.FS.mkdirTree === 'function') {
-                  pyodide.FS.mkdirTree(parentDir);
-                }
-                const rawContent = vfs.readFileSync(fullPath);
-                pyodide.FS.writeFile(fullPath, rawContent);
-                vfsSnapshotFiles.add(fullPath);
+      const pyFs = pyodide.FS;
+      const vfsId = typeof vfs._getVfsId === 'function' ? vfs._getVfsId() : null;
+      const hasDeltaApi =
+        typeof vfs._getRevision === 'function' && typeof vfs._getDeltaSince === 'function';
+      const vfsMatches =
+        syncState.bootstrapped &&
+        (vfsId !== null ? syncState.vfsId === vfsId : syncState.vfsRef === vfs);
+
+      let appliedDelta = false;
+      if (vfsMatches && hasDeltaApi && syncState.lastSyncedRevision !== null) {
+        const delta = vfs._getDeltaSince!(syncState.lastSyncedRevision);
+        if (delta !== null) {
+          const deletedFiles = Array.isArray(delta.deletedFiles) ? delta.deletedFiles : [];
+          for (const filePath of deletedFiles) {
+            if (!isWorkspaceFilePath(filePath)) continue;
+            if (typeof pyFs.unlink === 'function') {
+              try {
+                pyFs.unlink(filePath);
+              } catch (err) {
+                void err;
               }
+            }
+            syncState.syncedFiles.delete(filePath);
+          }
+
+          const deletedDirs = Array.isArray(delta.deletedDirs)
+            ? delta.deletedDirs
+                .filter((d) => isWorkspaceFilePath(d))
+                .sort((a, b) => b.length - a.length)
+            : [];
+          for (const dirPath of deletedDirs) {
+            removePyodideDirRecursive(pyFs, dirPath, syncState.syncedFiles);
+          }
+
+          const createdDirs = Array.isArray(delta.createdDirs) ? delta.createdDirs : [];
+          if (typeof pyFs.mkdirTree === 'function') {
+            for (const dirPath of createdDirs) {
+              if (!isWorkspaceDirPath(dirPath)) continue;
+              try {
+                pyFs.mkdirTree(dirPath);
+              } catch (err) {
+                void err;
+              }
+            }
+          }
+
+          const modifiedFiles =
+            delta.modifiedFiles && typeof delta.modifiedFiles === 'object'
+              ? delta.modifiedFiles
+              : {};
+          for (const [filePath, rawContent] of Object.entries(modifiedFiles)) {
+            if (!isWorkspaceFilePath(filePath)) continue;
+            try {
+              const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
+              if (typeof pyFs.mkdirTree === 'function') {
+                pyFs.mkdirTree(parentDir);
+              }
+              const bytes = toPythonBytes(rawContent);
+              pyFs.writeFile(filePath, bytes);
+              syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
             } catch (err) {
               void err;
             }
           }
-        } catch (err) {
-          void err;
-        }
-      };
-      syncVfsDir('/workspace');
 
-      // Prune stale files in Pyodide FS that no longer exist in VFS before execution
-      if (typeof pyodide.FS.readdir === 'function' && typeof pyodide.FS.unlink === 'function') {
-        const readdir = pyodide.FS.readdir.bind(pyodide.FS);
-        const unlink = pyodide.FS.unlink.bind(pyodide.FS);
-        const pruneStalePyodideFiles = (dirPath: string) => {
+          syncState.lastSyncedRevision =
+            typeof delta.toRevision === 'number' ? delta.toRevision : vfs._getRevision!();
+          appliedDelta = true;
+        }
+      }
+
+      if (!appliedDelta) {
+        const bootstrapRev = typeof vfs._getRevision === 'function' ? vfs._getRevision() : null;
+        const nextSyncedFiles = new Map<string, SyncedFileSnapshot>();
+        const nextSyncedDirs = new Set<string>(['/workspace']);
+
+        const syncVfsDir = (dirPath: string) => {
           try {
-            const pyEntries = readdir(dirPath);
-            for (const f of pyEntries) {
-              if (!f || f === '.' || f === '..') continue;
-              const p = `${dirPath}/${f}`;
-              let isDir = false;
-              if (typeof pyodide.FS.stat === 'function' && typeof pyodide.FS.isDir === 'function') {
-                try {
-                  isDir = Boolean(pyodide.FS.isDir(pyodide.FS.stat(p).mode));
-                } catch (err) {
-                  void err;
+            if (typeof pyFs.mkdirTree === 'function') {
+              pyFs.mkdirTree(dirPath);
+            }
+            const entries = vfs.readdirSync(dirPath);
+            for (const entry of entries) {
+              if (!entry || entry === '.' || entry === '..') continue;
+              const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
+              try {
+                const st = vfs.statSync(fullPath);
+                if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
+                  nextSyncedDirs.add(fullPath);
+                  syncVfsDir(fullPath);
+                } else {
+                  const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/workspace';
+                  if (typeof pyFs.mkdirTree === 'function') {
+                    pyFs.mkdirTree(parentDir);
+                  }
+                  const rawContent = vfs.readFileSync(fullPath);
+                  const bytes = toPythonBytes(rawContent);
+                  pyFs.writeFile(fullPath, bytes);
+                  nextSyncedFiles.set(fullPath, createSyncedFileSnapshot(bytes));
                 }
-              }
-              if (isDir) {
-                pruneStalePyodideFiles(p);
-              } else if (!vfsSnapshotFiles.has(p)) {
-                try {
-                  unlink(p);
-                } catch (err) {
-                  void err;
-                }
+              } catch (err) {
+                void err;
               }
             }
           } catch (err) {
             void err;
           }
         };
-        pruneStalePyodideFiles('/workspace');
+        syncVfsDir('/workspace');
+
+        // Prune stale files and directories in Pyodide FS that no longer exist in VFS before execution
+        if (typeof pyFs.readdir === 'function' && typeof pyFs.unlink === 'function') {
+          const readdir = pyFs.readdir.bind(pyFs);
+          const unlink = pyFs.unlink.bind(pyFs);
+          const pruneStalePyodideFiles = (dirPath: string) => {
+            try {
+              const pyEntries = readdir(dirPath);
+              for (const f of pyEntries) {
+                if (!f || f === '.' || f === '..') continue;
+                const p = `${dirPath}/${f}`;
+                let isDir = false;
+                if (typeof pyFs.stat === 'function' && typeof pyFs.isDir === 'function') {
+                  try {
+                    isDir = Boolean(pyFs.isDir(pyFs.stat(p).mode));
+                  } catch (err) {
+                    void err;
+                  }
+                }
+                if (isDir) {
+                  pruneStalePyodideFiles(p);
+                  if (!nextSyncedDirs.has(p) && typeof pyFs.rmdir === 'function') {
+                    try {
+                      pyFs.rmdir(p);
+                    } catch (err) {
+                      void err;
+                    }
+                  }
+                } else if (!nextSyncedFiles.has(p)) {
+                  try {
+                    unlink(p);
+                  } catch (err) {
+                    void err;
+                  }
+                }
+              }
+            } catch (err) {
+              void err;
+            }
+          };
+          pruneStalePyodideFiles('/workspace');
+        }
+
+        syncState.bootstrapped = true;
+        syncState.vfsRef = vfs;
+        syncState.vfsId = vfsId;
+        syncState.lastSyncedRevision = bootstrapRev;
+        syncState.syncedFiles = nextSyncedFiles;
       }
     }
 
-    // Seed builtin /usr/lib/python modules
-    if (pyodide.FS) {
+    // Seed builtin /usr/lib/python modules once per loaded Pyodide instance
+    if (pyodide.FS && !syncState.builtinsSeeded) {
       try {
         pyodide.FS.mkdirTree('/usr/lib/python');
         for (const [p, content] of Object.entries(BUILTIN_PYTHON_MODULES)) {
           pyodide.FS.writeFile(p, content);
         }
+        syncState.builtinsSeeded = true;
       } catch (err) {
         void err;
       }
@@ -2166,6 +2422,7 @@ export class PythonToolchainManager {
 
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
+    const execStartMs = Date.now();
 
     try {
       if (typeof window !== 'undefined' && pyodide.setStdout) {
@@ -2276,9 +2533,11 @@ finally:
       }
     }
 
-    // 2. Sync back files from Pyodide FS into VFS (binary-safe + propagate Python deletions)
-    if (vfs && pyodide.FS && typeof pyodide.FS.readdir === 'function') {
-      const readdir = pyodide.FS.readdir.bind(pyodide.FS);
+    // 2. Selectively sync back changed/new files from Pyodide FS into VFS + propagate Python deletions
+    const postPyFs = pyodide.FS;
+    if (vfs && postPyFs && typeof postPyFs.readdir === 'function') {
+      const pyFs = postPyFs;
+      const readdir = postPyFs.readdir.bind(postPyFs);
       const pyFilesAfter = new Set<string>();
       const syncBackPyodideDir = (dirPath: string) => {
         try {
@@ -2288,9 +2547,12 @@ finally:
             const p = `${dirPath}/${f}`;
             try {
               let isDir = false;
-              if (typeof pyodide.FS.stat === 'function' && typeof pyodide.FS.isDir === 'function') {
-                const st = pyodide.FS.stat(p);
-                isDir = Boolean(pyodide.FS.isDir(st.mode));
+              let st: PyodideFsStatLike | null = null;
+              if (typeof pyFs.stat === 'function') {
+                st = pyFs.stat(p);
+                if (typeof pyFs.isDir === 'function') {
+                  isDir = Boolean(pyFs.isDir(st.mode));
+                }
               }
               if (isDir) {
                 if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(p)) {
@@ -2298,13 +2560,36 @@ finally:
                 }
                 syncBackPyodideDir(p);
               } else {
+                pyFilesAfter.add(p);
+                const prevSnap = syncState.syncedFiles.get(p);
+                if (prevSnap && st) {
+                  const mtimeMs = getPyodideStatMtimeMs(st);
+                  if (
+                    typeof st.size === 'number' &&
+                    st.size === prevSnap.size &&
+                    mtimeMs !== null &&
+                    mtimeMs < execStartMs
+                  ) {
+                    continue;
+                  }
+                }
+                const rawBytes = pyFs.readFile(p);
+                const bytes = toPythonBytes(rawBytes);
+                const nextSnap = createSyncedFileSnapshot(bytes);
+                if (
+                  prevSnap &&
+                  prevSnap.size === nextSnap.size &&
+                  prevSnap.hash1 === nextSnap.hash1 &&
+                  prevSnap.hash2 === nextSnap.hash2
+                ) {
+                  continue;
+                }
                 const parentDir = p.slice(0, p.lastIndexOf('/')) || '/workspace';
                 if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
                   vfs.mkdirSync(parentDir, { recursive: true });
                 }
-                const rawBytes = pyodide.FS.readFile(p);
-                vfs.writeFileSync(p, rawBytes);
-                pyFilesAfter.add(p);
+                vfs.writeFileSync(p, bytes);
+                syncState.syncedFiles.set(p, nextSnap);
               }
             } catch (err) {
               void err;
@@ -2316,16 +2601,21 @@ finally:
       };
       syncBackPyodideDir('/workspace');
 
-      if (typeof vfs.unlinkSync === 'function') {
-        for (const existedBefore of vfsSnapshotFiles) {
-          if (!pyFilesAfter.has(existedBefore)) {
+      for (const existedBefore of Array.from(syncState.syncedFiles.keys())) {
+        if (!pyFilesAfter.has(existedBefore)) {
+          if (typeof vfs.unlinkSync === 'function') {
             try {
               vfs.unlinkSync(existedBefore);
             } catch (err) {
               void err;
             }
           }
+          syncState.syncedFiles.delete(existedBefore);
         }
+      }
+
+      if (typeof vfs._getRevision === 'function') {
+        syncState.lastSyncedRevision = vfs._getRevision();
       }
     }
 
