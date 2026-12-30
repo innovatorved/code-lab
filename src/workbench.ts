@@ -11297,14 +11297,17 @@ class CodeLabWorkbench {
                                  );
                              return `<tr>${cells
                                .map((val, idx) => {
-                                 const colLabel = String(cols[idx] ?? '').replace(/['"\\]/g, '');
+                                 const colLabel = String(cols[idx] ?? '').replace(
+                                   /[\r\n\f\u0000-\u001f]+/g,
+                                   ' '
+                                 );
                                  const display =
                                    val === null || val === undefined
                                      ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
                                      : escapeHtml(
                                          typeof val === 'object' ? JSON.stringify(val) : String(val)
                                        );
-                                 return `<td style="--col-label: '${escapeHtml(colLabel)}'">${display}</td>`;
+                                 return `<td data-col-label="${escapeHtml(colLabel)}">${display}</td>`;
                                })
                                .join('')}</tr>`;
                            })

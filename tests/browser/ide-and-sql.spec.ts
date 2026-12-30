@@ -221,6 +221,97 @@ test.describe('Modular IDE Workbench in Chromium', () => {
     await expect(page.locator('.cl-sql-results-table')).toContainText('grace@compiler.org');
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL results table uses data-col-label instead of inline style to prevent CSS injection from multiline column labels', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+
+    const cssCheck = await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      const inertSql = "SELECT 'a\n; outline: 2px solid magenta;'";
+      const wb = (window as any).CodeLab.mount('#app', {
+        id: 'sql-css-check',
+        mode: 'sandbox',
+        language: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        entry: 'query.sql',
+        files: { 'query.sql': inertSql }
+      });
+      await wb.runSql();
+      const td = document.querySelector('.cl-sql-results-table tbody td') as HTMLElement | null;
+      return {
+        hasTd: Boolean(td),
+        styleAttr: td ? td.getAttribute('style') : 'missing',
+        inlineOutlineStyle: td ? td.style.outlineStyle : 'missing',
+        computedOutlineStyle: td ? window.getComputedStyle(td).outlineStyle : 'missing',
+        dataColLabel: td ? td.getAttribute('data-col-label') : null
+      };
+    });
+
+    expect(cssCheck.hasTd).toBe(true);
+    expect(cssCheck.styleAttr).toBeNull();
+    expect(cssCheck.inlineOutlineStyle).toBe('');
+    expect(cssCheck.computedOutlineStyle).toBe('none');
+    expect(cssCheck.dataColLabel).not.toBeNull();
+    expect(cssCheck.dataColLabel).not.toMatch(/[\r\n\f\u0000-\u001f]/);
+    expect(cssCheck.dataColLabel).toContain('outline: 2px solid magenta;');
+
+    // Verify normal, empty/missing, and quote/backslash/HTML-metacharacter column labels in narrow container (< 520px)
+    await page.setViewportSize({ width: 420, height: 800 });
+    const edgeCheck = await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      const wb = (window as any).CodeLab.mount('#app', {
+        id: 'sql-col-label-edges',
+        mode: 'sandbox',
+        language: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT 1;',
+        sqlRunner: async () => ({
+          columns: ['email', '', undefined, 'a"b\'c\\d<e>\n\t;color:red'],
+          rows: [['ada@example.org', 'empty-label', 'missing-label', 'special-label']],
+          rowCount: 1,
+          durationMs: 0.5
+        })
+      });
+      await wb.runSql();
+      const tds = Array.from(
+        document.querySelectorAll('.cl-sql-results-table tbody td')
+      ) as HTMLElement[];
+      return tds.map((td) => ({
+        styleAttr: td.getAttribute('style'),
+        dataColLabel: td.getAttribute('data-col-label'),
+        beforeContent: window.getComputedStyle(td, '::before').content
+      }));
+    });
+
+    // Chromium serializes `content: attr(data-col-label) ': '` as `"label: "`,
+    // whereas Firefox and WebKit serialize each CSS string token separately (`"label" ": "`).
+    const parseCssContentStrings = (raw: string): string => {
+      const tokens = raw.match(/"(?:\\.|[^"\\])*"/g);
+      if (!tokens || tokens.join(' ') !== raw) return raw;
+      return tokens.map((token) => JSON.parse(token) as string).join('');
+    };
+
+    expect(edgeCheck).toHaveLength(4);
+    for (const cell of edgeCheck) {
+      expect(cell.styleAttr).toBeNull();
+    }
+    expect(edgeCheck[0].dataColLabel).toBe('email');
+    expect(parseCssContentStrings(edgeCheck[0].beforeContent)).toBe('email: ');
+    expect(edgeCheck[1].dataColLabel).toBe('');
+    expect(parseCssContentStrings(edgeCheck[1].beforeContent)).toBe(': ');
+    expect(edgeCheck[2].dataColLabel).toBe('');
+    expect(parseCssContentStrings(edgeCheck[2].beforeContent)).toBe(': ');
+    expect(edgeCheck[3].dataColLabel).toBe('a"b\'c\\d<e> ;color:red');
+    expect(parseCssContentStrings(edgeCheck[3].beforeContent)).toBe('a"b\'c\\d<e> ;color:red: ');
+    expect(pageErrors).toEqual([]);
+  });
 });
 
 test.describe('Standalone @innovatorved/code-lab/sql in Chromium', () => {
