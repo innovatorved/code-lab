@@ -9189,38 +9189,472 @@ const COREUTILS = {
   },
 
   async pip(args, ctx) {
-    if (args.length === 0 || args[0] === '--version' || args[0] === '-V') {
+    const PIP_HELP = [
+      'Usage:',
+      '  pip <command> [options]',
+      '',
+      'Commands:',
+      '  install      Install packages (PyPI pure-Python wheels & Pyodide packages)',
+      '  uninstall    Uninstall packages',
+      '  list         List installed packages',
+      '  freeze       Output installed packages in requirements format',
+      '  show         Show information about installed packages',
+      '',
+      'General Options:',
+      '  -h, --help      Show help',
+      '  -V, --version   Show version and exit',
+      ''
+    ].join('\n');
+
+    if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
+      return { code: 0, stdout: PIP_HELP, stderr: '' };
+    }
+
+    if (args[0] === '--version' || args[0] === '-V') {
       return { code: 0, stdout: 'pip 24.0 from /usr/lib/python/pip (python 3.12)\n', stderr: '' };
     }
-    if (args[0] === 'install') {
-      const pkgs = args.slice(1).filter((p) => !p.startsWith('-'));
-      const toolchain =
-        (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
-        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
-        (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
-      if (toolchain && typeof toolchain.installPackages === 'function') {
-        const res = await toolchain.installPackages(pkgs);
-        if (res.ok) {
+
+    const sub = args[0];
+    const rest = args.slice(1);
+
+    const resolveReqPath = (reqPath: string, baseDir?: string): string => {
+      if (PosixPath.isAbsolute(reqPath)) return PosixPath.normalize(reqPath);
+      if (!baseDir && typeof ctx.resolvePath === 'function') {
+        return ctx.resolvePath(reqPath);
+      }
+      const cwd = baseDir || ctx.cwd || '/workspace';
+      return PosixPath.normalize(PosixPath.join(cwd, reqPath));
+    };
+
+    const readVfsFile = (resolvedPath: string, rawPath: string): string | null => {
+      if (!ctx.vfs) return null;
+      if (typeof ctx.vfs.existsSync === 'function' && typeof ctx.vfs.readFileSync === 'function') {
+        if (ctx.vfs.existsSync(resolvedPath)) {
+          return String(ctx.vfs.readFileSync(resolvedPath, 'utf8'));
+        }
+        return null;
+      }
+      const files = ctx.vfs.files;
+      if (files instanceof Map) {
+        const candidate =
+          files.get(resolvedPath) ??
+          files.get(resolvedPath.replace(/^\/+/, '')) ??
+          files.get(rawPath);
+        if (candidate !== undefined) return String(candidate);
+      } else if (files && typeof files === 'object') {
+        const noLead = resolvedPath.replace(/^\/+/, '');
+        if (Object.prototype.hasOwnProperty.call(files, resolvedPath)) {
+          return String(files[resolvedPath]);
+        }
+        if (Object.prototype.hasOwnProperty.call(files, noLead)) {
+          return String(files[noLead]);
+        }
+        if (Object.prototype.hasOwnProperty.call(files, rawPath)) {
+          return String(files[rawPath]);
+        }
+      }
+      return null;
+    };
+
+    const loadRequirementsFile = (
+      reqPath: string,
+      baseDir?: string,
+      visited: Set<string> = new Set()
+    ): { ok: boolean; specs: string[]; error?: string } => {
+      const resolved = resolveReqPath(reqPath, baseDir);
+      if (visited.has(resolved)) return { ok: true, specs: [] };
+      visited.add(resolved);
+      const content = readVfsFile(resolved, reqPath);
+      if (content === null) {
+        return {
+          ok: false,
+          specs: [],
+          error: `ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${reqPath}'\n`
+        };
+      }
+      const specs: string[] = [];
+      const fileDir = PosixPath.dirname(resolved);
+      for (const rawLine of content.split(/\r?\n/)) {
+        const withoutComment = rawLine.replace(/(?:^|\s)#.*$/, '').trim();
+        if (!withoutComment) continue;
+        const nestedMatch = /^(?:-r|--requirement)(?:=|\s+)(.+)$/.exec(withoutComment);
+        if (nestedMatch) {
+          const nested = loadRequirementsFile(nestedMatch[1].trim(), fileDir, visited);
+          if (!nested.ok) return nested;
+          specs.push(...nested.specs);
+          continue;
+        }
+        specs.push(withoutComment);
+      }
+      return { ok: true, specs };
+    };
+
+    const getToolchain = () =>
+      (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
+      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+      (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
+
+    const noToolchainResult = () => ({
+      code: 1,
+      stdout: '',
+      stderr:
+        'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
+    });
+
+    if (sub === 'install') {
+      let upgrade = false;
+      let noDeps = false;
+      let quiet = false;
+      const specs: string[] = [];
+
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
           return {
             code: 0,
-            stdout: `Successfully installed ${res.installed.join(', ') || 'packages'}\n`,
+            stdout:
+              'Usage: pip install [options] <requirement specifier> ...\n\nOptions:\n  -r, --requirement <file>  Install from the given requirements file\n  -U, --upgrade             Upgrade all specified packages\n  --no-deps                 Do not install package dependencies\n  -q, --quiet               Give less output\n',
             stderr: ''
           };
         }
+        if (arg === '-U' || arg === '--upgrade') {
+          upgrade = true;
+          continue;
+        }
+        if (arg === '--no-deps') {
+          noDeps = true;
+          continue;
+        }
+        if (arg === '-q' || arg === '--quiet') {
+          quiet = true;
+          continue;
+        }
+        if (arg === '-r' || arg === '--requirement') {
+          const reqFile = rest[++i];
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `ERROR: ${arg} option requires an argument\n`
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('--requirement=')) {
+          const reqFile = arg.slice('--requirement='.length);
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: 'ERROR: --requirement option requires an argument\n'
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-r') && arg.length > 2) {
+          const reqFile = arg.slice(2);
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        specs.push(arg);
+      }
+
+      if (specs.length === 0) {
         return {
           code: 1,
           stdout: '',
-          stderr: `ERROR: Could not find a version that satisfies the requirement ${res.error || pkgs.join(', ')}\n`
+          stderr: 'ERROR: You must give at least one requirement to install (see "pip --help")\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.installPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.installPackages(specs, { upgrade, noDeps });
+      if (res.ok) {
+        return {
+          code: 0,
+          stdout: quiet ? '' : `Successfully installed ${res.installed.join(' ') || 'packages'}\n`,
+          stderr: ''
         };
       }
       return {
         code: 1,
         stdout: '',
-        stderr:
-          'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
+        stderr: `ERROR: ${res.error || `Could not find a version that satisfies the requirement ${specs.join(', ')}`}\n`
       };
     }
-    return { code: 0, stdout: 'pip 24.0 (Pyodide micropip)\n', stderr: '' };
+
+    if (sub === 'list') {
+      let format = 'columns';
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout:
+              'Usage: pip list [options]\n\nOptions:\n  --format <columns|freeze>  Select the output format\n',
+            stderr: ''
+          };
+        }
+        if (arg === '--format' && rest[i + 1]) {
+          format = rest[++i];
+          continue;
+        }
+        if (arg.startsWith('--format=')) {
+          format = arg.slice('--format='.length);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.listPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.listPackages();
+      if (!res.ok) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `ERROR: ${res.error || 'Failed to list packages'}\n`
+        };
+      }
+      if (res.packages.length === 0) {
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      if (format === 'freeze') {
+        return {
+          code: 0,
+          stdout: res.packages.map((p: any) => `${p.name}==${p.version}`).join('\n') + '\n',
+          stderr: ''
+        };
+      }
+      const nameWidth = Math.max(
+        'Package'.length,
+        ...res.packages.map((p: any) => String(p.name || '').length)
+      );
+      const verWidth = Math.max(
+        'Version'.length,
+        ...res.packages.map((p: any) => String(p.version || '').length)
+      );
+      const lines = [
+        `${'Package'.padEnd(nameWidth)} ${'Version'.padEnd(verWidth)}`,
+        `${'-'.repeat(nameWidth)} ${'-'.repeat(verWidth)}`,
+        ...res.packages.map(
+          (p: any) => `${String(p.name || '').padEnd(nameWidth)} ${String(p.version || '')}`
+        )
+      ];
+      return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
+    }
+
+    if (sub === 'freeze') {
+      for (const arg of rest) {
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout: 'Usage: pip freeze\n\nOutput installed packages in requirements format.\n',
+            stderr: ''
+          };
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.freezePackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.freezePackages();
+      if (!res.ok) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `ERROR: ${res.error || 'Failed to freeze packages'}\n`
+        };
+      }
+      return {
+        code: 0,
+        stdout: res.lines.length > 0 ? res.lines.join('\n') + '\n' : '',
+        stderr: ''
+      };
+    }
+
+    if (sub === 'show') {
+      const names: string[] = [];
+      for (const arg of rest) {
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout: 'Usage: pip show <package> ...\n\nShow information about installed packages.\n',
+            stderr: ''
+          };
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        names.push(arg);
+      }
+
+      if (names.length === 0) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERROR: Please provide a package name or names.\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.showPackage !== 'function') {
+        return noToolchainResult();
+      }
+
+      const blocks: string[] = [];
+      const missing: string[] = [];
+      for (const pkg of names) {
+        const res = await toolchain.showPackage(pkg);
+        if (res.ok && res.info) {
+          const info = res.info;
+          blocks.push(
+            [
+              `Name: ${info.name}`,
+              `Version: ${info.version}`,
+              `Summary: ${info.summary || ''}`,
+              `Home-page: ${info.homePage || ''}`,
+              `Author: ${info.author || ''}`,
+              `License: ${info.license || ''}`,
+              `Location: ${info.location || '/lib/python3.12/site-packages'}`,
+              `Requires: ${Array.isArray(info.requires) ? info.requires.join(', ') : ''}`
+            ].join('\n') + '\n'
+          );
+        } else {
+          missing.push(pkg);
+        }
+      }
+
+      if (missing.length > 0) {
+        return {
+          code: 1,
+          stdout: blocks.join('---\n'),
+          stderr: `WARNING: Package(s) not found: ${missing.join(', ')}\n`
+        };
+      }
+
+      return { code: 0, stdout: blocks.join('---\n'), stderr: '' };
+    }
+
+    if (sub === 'uninstall') {
+      let quiet = false;
+      const names: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout:
+              'Usage: pip uninstall [options] <package> ...\n\nOptions:\n  -y, --yes                 Do not ask for confirmation of uninstall deletions\n  -r, --requirement <file>  Uninstall all the packages listed in the given requirements file\n  -q, --quiet               Give less output\n',
+            stderr: ''
+          };
+        }
+        if (arg === '-y' || arg === '--yes') {
+          continue;
+        }
+        if (arg === '-q' || arg === '--quiet') {
+          quiet = true;
+          continue;
+        }
+        if (arg === '-r' || arg === '--requirement') {
+          const reqFile = rest[++i];
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `ERROR: ${arg} option requires an argument\n`
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          names.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('--requirement=')) {
+          const reqFile = arg.slice('--requirement='.length);
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          names.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        names.push(arg);
+      }
+
+      if (names.length === 0) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERROR: You must give at least one requirement to uninstall (see "pip --help")\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.uninstallPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.uninstallPackages(names);
+      if (res.ok) {
+        return {
+          code: 0,
+          stdout: quiet ? '' : `Successfully uninstalled ${res.uninstalled.join(' ')}\n`,
+          stderr: ''
+        };
+      }
+      return {
+        code: 1,
+        stdout: '',
+        stderr: `ERROR: ${res.error || `Cannot uninstall ${names.join(', ')}`}\n`
+      };
+    }
+
+    return {
+      code: 1,
+      stdout: '',
+      stderr: `ERROR: unknown command "${sub}"\nUse "pip --help" for a list of available commands.\n`
+    };
+  },
+
+  async pip3(args, ctx) {
+    return COREUTILS['pip'](args, ctx);
   },
 
   async bun(args, ctx) {

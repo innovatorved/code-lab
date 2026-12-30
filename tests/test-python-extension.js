@@ -578,6 +578,239 @@ ZeroDivisionError: division by zero
     }
   });
 
+  await test('pip3 alias and --help/--version/unknown subcommands work accurately', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    assert.equal(typeof COREUTILS['pip3'], 'function');
+
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    const verRes = await COREUTILS['pip3'](['--version'], context);
+    assert.equal(verRes.code, 0);
+    assert.match(verRes.stdout, /pip 24\./);
+
+    const helpRes = await COREUTILS['pip'](['--help'], context);
+    assert.equal(helpRes.code, 0);
+    assert.match(helpRes.stdout, /Usage:/);
+    assert.match(helpRes.stdout, /install/);
+    assert.match(helpRes.stdout, /uninstall/);
+    assert.match(helpRes.stdout, /freeze/);
+
+    const installRes = await COREUTILS['pip3'](['install', 'tabulate==0.9.0'], context);
+    assert.equal(installRes.code, 0);
+    assert.match(installRes.stdout, /Successfully installed tabulate==0\.9\.0/);
+
+    const bogusRes = await COREUTILS['pip'](['bogus'], context);
+    assert.equal(bogusRes.code, 1);
+    assert.match(bogusRes.stderr, /unknown command "bogus"/);
+    assert.match(bogusRes.stderr, /pip --help/);
+
+    const badFlagRes = await COREUTILS['pip'](
+      ['install', '--not-a-real-flag', 'requests'],
+      context
+    );
+    assert.equal(badFlagRes.code, 1);
+    assert.match(badFlagRes.stderr, /no such option: --not-a-real-flag/);
+  });
+
+  await test('pip install -r requirements.txt parses comments, blank lines, inline comments, and fails on missing files', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const vfsFiles = {
+      '/workspace/project/requirements.txt': [
+        '# Core dependencies',
+        '',
+        '   ',
+        'requests==2.32.3 # HTTP client',
+        'numpy   # numerical arrays',
+        'colorama>=0.4.6'
+      ].join('\n')
+    };
+    const context = {
+      cwd: '/workspace/project',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: {
+        existsSync: (p) => Object.prototype.hasOwnProperty.call(vfsFiles, p),
+        readFileSync: (p) => vfsFiles[p]
+      }
+    };
+
+    const reqRes = await COREUTILS['pip'](['install', '-r', 'requirements.txt'], context);
+    assert.equal(reqRes.code, 0);
+    assert.match(reqRes.stdout, /requests==2\.32\.3/);
+    assert.match(reqRes.stdout, /numpy/);
+    assert.match(reqRes.stdout, /colorama>=0\.4\.6/);
+    assert.doesNotMatch(reqRes.stdout, /requirements\.txt/);
+
+    const showReq = await COREUTILS['pip'](['show', 'requests'], context);
+    assert.equal(showReq.code, 0);
+    assert.match(showReq.stdout, /Name: requests/);
+    assert.match(showReq.stdout, /Version: 2\.32\.3/);
+
+    const missingRes = await COREUTILS['pip'](['install', '-r', 'does-not-exist.txt'], context);
+    assert.equal(missingRes.code, 1);
+    assert.match(missingRes.stderr, /Could not open requirements file/);
+    assert.match(missingRes.stderr, /does-not-exist\.txt/);
+  });
+
+  await test('pip list, freeze, show, uninstall, -U, and --no-deps reflect live package registry state', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    // Install with --upgrade and --no-deps
+    const upRes = await COREUTILS['pip'](
+      ['install', '-U', '--no-deps', 'httpx==0.27.0', 'rich==13.7.1'],
+      context
+    );
+    assert.equal(upRes.code, 0);
+    assert.match(upRes.stdout, /httpx==0\.27\.0/);
+    assert.match(upRes.stdout, /rich==13\.7\.1/);
+
+    // pip list
+    const listRes = await COREUTILS['pip'](['list'], context);
+    assert.equal(listRes.code, 0);
+    assert.match(listRes.stdout, /Package\s+Version/);
+    assert.match(listRes.stdout, /httpx\s+0\.27\.0/);
+    assert.match(listRes.stdout, /rich\s+13\.7\.1/);
+
+    // pip freeze
+    const freezeRes = await COREUTILS['pip'](['freeze'], context);
+    assert.equal(freezeRes.code, 0);
+    assert.match(freezeRes.stdout, /httpx==0\.27\.0/);
+    assert.match(freezeRes.stdout, /rich==13\.7\.1/);
+
+    // pip show (installed and missing)
+    const showRes = await COREUTILS['pip'](['show', 'httpx'], context);
+    assert.equal(showRes.code, 0);
+    assert.match(showRes.stdout, /Name: httpx/);
+    assert.match(showRes.stdout, /Version: 0\.27\.0/);
+
+    const showMissing = await COREUTILS['pip'](['show', 'nonexistent-pkg'], context);
+    assert.equal(showMissing.code, 1);
+    assert.match(showMissing.stderr, /Package\(s\) not found: nonexistent-pkg/);
+
+    // pip uninstall -y
+    const uninstRes = await COREUTILS['pip'](['uninstall', '-y', 'httpx'], context);
+    assert.equal(uninstRes.code, 0);
+    assert.match(uninstRes.stdout, /Successfully uninstalled httpx/);
+
+    // Verify removed from freeze and show
+    const freezeAfter = await COREUTILS['pip'](['freeze'], context);
+    assert.equal(freezeAfter.code, 0);
+    assert.doesNotMatch(freezeAfter.stdout, /httpx==/);
+    assert.match(freezeAfter.stdout, /rich==13\.7\.1/);
+
+    const uninstMissing = await COREUTILS['pip'](['uninstall', '-y', 'httpx'], context);
+    assert.equal(uninstMissing.code, 1);
+    assert.match(uninstMissing.stderr, /not installed/i);
+  });
+
+  await test('unsupported native C-extension wheel fails with exit code 1 and WebAssembly explanation', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    const res = await COREUTILS['pip'](['install', 'psycopg2'], context);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /psycopg2/);
+    assert.match(res.stderr, /WebAssembly/i);
+    assert.match(res.stderr, /pure-Python wheel/i);
+  });
+
+  await test('PythonToolchainManager loads micropip lazily and invokes micropip API on real Pyodide instances', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const loadedPackages = [];
+    const pythonCalls = [];
+
+    // Inject a Pyodide-like instance without _mockMicropip to verify lazy loading and runPythonAsync calls
+    mgr.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      loadPackage: async (pkg) => {
+        loadedPackages.push(pkg);
+        if (pkg !== 'micropip' && pkg !== 'numpy') {
+          throw new Error(`No known package with name '${pkg}'`);
+        }
+      },
+      runPythonAsync: async (code) => {
+        pythonCalls.push(code);
+        if (code.includes('micropip.freeze()')) {
+          return JSON.stringify({
+            packages: { requests: { name: 'requests', version: '2.32.3' } }
+          });
+        }
+        if (code.includes('micropip.list()') && code.includes('importlib.metadata')) {
+          return JSON.stringify({
+            name: 'requests',
+            version: '2.32.3',
+            summary: 'Python HTTP for Humans.'
+          });
+        }
+        if (code.includes('micropip.list()') && code.includes('micropip.uninstall')) {
+          return JSON.stringify(['requests']);
+        }
+        if (code.includes('micropip.list()')) {
+          return JSON.stringify([{ name: 'requests', version: '2.32.3', source: 'pypi' }]);
+        }
+        return '';
+      }
+    };
+
+    // micropip is not loaded yet before package operations
+    assert.equal(loadedPackages.includes('micropip'), false);
+
+    // Prebuilt package uses loadPackage directly without needing micropip
+    const npRes = await mgr.installPackages(['numpy']);
+    assert.equal(npRes.ok, true);
+    assert.deepEqual(loadedPackages, ['numpy']);
+
+    // PyPI package triggers lazy loadPackage('micropip') and micropip.install()
+    const reqRes = await mgr.installPackages(['requests==2.32.3'], { noDeps: true });
+    assert.equal(reqRes.ok, true);
+    assert.equal(loadedPackages.filter((p) => p === 'micropip').length, 1);
+    assert.ok(
+      pythonCalls.some((c) => c.includes('micropip.install') && c.includes('deps=False')),
+      'expected micropip.install with deps=False'
+    );
+
+    const listRes = await mgr.listPackages();
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.packages[0].name, 'requests');
+
+    const freezeRes = await mgr.freezePackages();
+    assert.equal(freezeRes.ok, true);
+    assert.deepEqual(freezeRes.lines, ['requests==2.32.3']);
+
+    const showRes = await mgr.showPackage('requests');
+    assert.equal(showRes.ok, true);
+    assert.equal(showRes.info.version, '2.32.3');
+
+    const uninstRes = await mgr.uninstallPackages(['requests']);
+    assert.equal(uninstRes.ok, true);
+    assert.deepEqual(uninstRes.uninstalled, ['requests']);
+
+    // micropip was only loaded once across all operations
+    assert.equal(loadedPackages.filter((p) => p === 'micropip').length, 1);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

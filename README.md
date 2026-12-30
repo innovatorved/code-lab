@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Live Cloud IDE](https://img.shields.io/badge/Live_Demo-code--lab.vedgupta.in-000000)](https://code-lab.vedgupta.in/)
 
-Modular browser-native IDE workbench (`v0.9.0`), Web Worker runtime for Node.js, Bun, TypeScript, C++20 WebAssembly, and Python 3.12 WebAssembly, POSIX shell with 73 UNIX coreutils, and lightweight SQL playground built with strict TypeScript and Zod schemas — zero backend servers or cross-origin isolation headers required.
+Modular browser-native IDE workbench (`v0.9.0`), Web Worker runtime for Node.js, Bun, TypeScript, C++20 WebAssembly, and Python 3.12 WebAssembly, POSIX shell with 74 UNIX coreutils, and lightweight SQL playground built with strict TypeScript and Zod schemas — zero backend servers or cross-origin isolation headers required.
 
 **[Try the Live Cloud IDE →](https://code-lab.vedgupta.in/)**
 
@@ -15,7 +15,7 @@ Modular browser-native IDE workbench (`v0.9.0`), Web Worker runtime for Node.js,
 - **VS Code Compact Layout (new in 0.8)**: No top navbar. The File, Edit, View and Help menus open from the ☰ button at the top of the Activity Bar, and Run, Verify, Guided/Sandbox and the language switch sit beside the editor tabs. The Cursor Light theme uses cool neutral chrome around a white editor, and host pages that define `--ds-*` design tokens keep their own colors.
 - **SQL Editor & Playground (~22.7 KB gzipped)**: Standalone PostgreSQL 18 and SQLite 3 editor supporting inline lesson blocks, split-pane query studios, SQL formatting, schema-aware alias autocomplete, inline wavy diagnostics, and accessible keyboard navigation.
 - **Node.js, Bun & WebAssembly Toolchains**: Built-in JavaScript and JSX runtime with 50 Node.js built-in modules and native Bun APIs, plus opt-in TypeScript, Clang/LLVM C++20 WebAssembly, and Pyodide Python 3.12 extensions.
-- **POSIX Shell & 73 Coreutils**: Multi-session terminal with pipelines, stream redirection, background servers, public GitHub repository cloning, package installation, HTTP load testing, and 73 UNIX commands.
+- **POSIX Shell & 74 Coreutils**: Multi-session terminal with pipelines, stream redirection, background servers, public GitHub repository cloning, package installation, HTTP load testing, and 74 UNIX commands.
 - **Guided Labs & Headless Grading**: Step-by-step coding and SQL challenges with progressive hints, side-by-side solution diffs, and zero-UI headless worker execution.
 - **Real Linux Terminal (opt-in, new in 0.8)**: A real Linux kernel in WebAssembly ([unkernel](https://github.com/pithings/unkernel)) boots Alpine in the browser. Terminals become real ptys (`vi`, `top`, `Ctrl+C`), `language: 'sh'` guided steps are graded by `check` scripts, and Reset machine restores each step's snapshot. ~6.5 KB gzipped; the kernel loads lazily.
 
@@ -125,7 +125,7 @@ const sql = createSqlEditor(document.getElementById('sql')!, {
 | `@innovatorved/code-lab/sql`              | Zero-dependency PostgreSQL 18 and SQLite 3 inline and playground editor (~22.7 KB gzipped)    |
 | `@innovatorved/code-lab/sql.css`          | Standalone SQL editor stylesheet                                                              |
 | `@innovatorved/code-lab/runtime`          | Headless Web Worker runtime for programmatic code and test execution                          |
-| `@innovatorved/code-lab/shell`            | Pure-JavaScript POSIX shell interpreter and 73 UNIX utilities                                 |
+| `@innovatorved/code-lab/shell`            | Pure-JavaScript POSIX shell interpreter and 74 UNIX utilities                                 |
 | `@innovatorved/code-lab/terminal`         | 256-color PTY terminal emulator engine                                                        |
 | `@innovatorved/code-lab/schemas`          | Zod runtime validation schemas and TypeScript types                                           |
 | `@innovatorved/code-lab/extensions/*`     | Opt-in extensions for Guided Labs, TypeScript, C++20 WebAssembly, and Python 3.12 WebAssembly |
