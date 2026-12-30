@@ -15,7 +15,7 @@ export interface FsChangeEvent {
 }
 
 export interface IFsBackend {
-  readonly name: 'memory' | 'indexeddb' | 'opfs';
+  readonly name: 'memory' | 'indexeddb' | 'opfs' | 'local-fs';
   loadAll(): Promise<Map<string, Uint8Array>>;
   writeEntry(path: string, bytes: Uint8Array): Promise<void>;
   deleteEntry(path: string): Promise<void>;

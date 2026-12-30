@@ -32,6 +32,15 @@ export interface PythonVfsStatLike {
   isDirectory?: () => boolean;
 }
 
+export interface PythonVfsDeltaLike {
+  fromRevision: number;
+  toRevision: number;
+  modifiedFiles?: Record<string, string | Uint8Array>;
+  deletedFiles?: string[];
+  createdDirs?: string[];
+  deletedDirs?: string[];
+}
+
 export interface PythonVfsLike {
   existsSync: (path: string) => boolean;
   mkdirSync?: (path: string, options?: { recursive?: boolean }) => void;
@@ -41,6 +50,9 @@ export interface PythonVfsLike {
   readdirSync: (path: string) => string[];
   statSync: (path: string) => PythonVfsStatLike;
   unlinkSync?: (path: string) => void;
+  _getVfsId?: () => string;
+  _getRevision?: () => number;
+  _getDeltaSince?: (fromRevision: number) => PythonVfsDeltaLike | null;
 }
 
 export interface PythonSeedableVfsLike {
@@ -50,6 +62,12 @@ export interface PythonSeedableVfsLike {
   [path: string]: unknown;
 }
 
+export interface PyodideFsStatLike {
+  mode: number;
+  size?: number;
+  mtime?: Date | number;
+}
+
 export interface PyodideFsLike {
   files?: Map<string, Uint8Array>;
   dirs?: Set<string>;
@@ -57,9 +75,35 @@ export interface PyodideFsLike {
   writeFile: (path: string, content: string | Uint8Array | ArrayBufferView) => void;
   readFile: (path: string, opts?: { encoding?: string }) => string | Uint8Array;
   unlink?: (path: string) => void;
+  rmdir?: (path: string) => void;
   readdir?: (dirPath: string) => string[];
-  stat?: (path: string) => { mode: number };
+  stat?: (path: string) => PyodideFsStatLike;
   isDir?: (mode: number) => boolean;
+}
+
+export interface PythonPackageInfo {
+  name: string;
+  version: string;
+  source?: string;
+  summary?: string;
+  homePage?: string;
+  author?: string;
+  license?: string;
+  location?: string;
+  requires?: string[];
+}
+
+export interface PythonInstallPackagesOptions {
+  upgrade?: boolean;
+  noDeps?: boolean;
+}
+
+export interface PyodideMicropipMockLike {
+  install: (specs: string[], options?: PythonInstallPackagesOptions) => Promise<void>;
+  list: () => PythonPackageInfo[];
+  freeze: () => string;
+  show: (name: string) => PythonPackageInfo | null;
+  uninstall: (packages: string[]) => Promise<string[]>;
 }
 
 export interface PyodideInstanceLike {
@@ -70,12 +114,15 @@ export interface PyodideInstanceLike {
   setStderr?: (options: { batched: (msg: string) => void }) => void;
   setStdin?: (options: { stdin: () => number | null }) => void;
   globals?: { get?: (name: string) => unknown };
+  _mockMicropip?: PyodideMicropipMockLike;
 }
 
 export interface PythonExecuteRequest {
   entry?: string;
   source?: string;
   vfs?: PythonVfsLike;
+  cwd?: string;
+  repl?: boolean;
   stdin?: string;
   testFilter?: string | string[];
   signal?: AbortSignal;
@@ -89,6 +136,8 @@ export interface PythonExecuteRequest {
 export interface PythonDiagnosticsStoreLike {
   clear?: (source?: string) => void;
   add?: (item: DiagnosticItem) => void;
+  setMany?: (items: ReadonlyArray<DiagnosticItem>, clearSource?: string) => void;
+  batch?: (fn: () => void) => void;
   setFileDiagnostics?: (file: string, source: string, items: DiagnosticItem[]) => void;
 }
 
@@ -506,6 +555,12 @@ export interface ExtendedPythonExtensionOptions extends PythonExtensionOptions {
   [key: string]: unknown;
 }
 
+export interface PythonVfsChanges {
+  createdDirs: string[];
+  modifiedFiles: Record<string, Uint8Array>;
+  deletedFiles: string[];
+}
+
 export interface PythonCompileResult {
   ok: boolean;
   exitCode: number;
@@ -514,6 +569,29 @@ export interface PythonCompileResult {
   peakMemoryBytes: number;
   durationMs: number;
   testResults?: TestResultItem[];
+  vfsChanges?: PythonVfsChanges;
+}
+
+function normalizeWorkspaceCwd(rawCwd?: string): string {
+  if (typeof rawCwd !== 'string') return '/workspace';
+  const trimmed = rawCwd.trim();
+  if (!trimmed) return '/workspace';
+  const replaced = trimmed.replace(/\\/g, '/');
+  const prefixed = replaced.startsWith('/') ? replaced : `/workspace/${replaced}`;
+  const resolved: string[] = [];
+  for (const seg of prefixed.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (resolved.length > 0) resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  const normalized = '/' + resolved.join('/');
+  if (normalized === '/workspace' || normalized.startsWith('/workspace/')) {
+    return normalized;
+  }
+  return '/workspace';
 }
 
 export interface PythonSymbolDoc {
@@ -1126,10 +1204,6 @@ export function applyPythonTracebackDiagnostics(
   const diagnostics: PythonDiagnosticItem[] = [];
   if (!stderrText || typeof stderrText !== 'string') return diagnostics;
 
-  if (diagnosticsStore && typeof diagnosticsStore.clear === 'function') {
-    diagnosticsStore.clear('python');
-  }
-
   // Regex matching Python File ".../workspace/<file>.py", line <N>
   const tbRegex =
     /File\s+["'](?:(?:\/workspace\/)?([^"']+))["'],\s+line\s+(\d+)(?:,\s+in\s+([A-Za-z0-9_<>]+))?/g;
@@ -1159,8 +1233,27 @@ export function applyPythonTracebackDiagnostics(
       source: 'python'
     };
     diagnostics.push(item);
-    if (diagnosticsStore && typeof diagnosticsStore.add === 'function') {
-      diagnosticsStore.add(item);
+  }
+
+  if (diagnosticsStore) {
+    if (typeof diagnosticsStore.setMany === 'function') {
+      diagnosticsStore.setMany(diagnostics, 'python');
+    } else {
+      const applyFallback = () => {
+        if (typeof diagnosticsStore.clear === 'function') {
+          diagnosticsStore.clear('python');
+        }
+        if (typeof diagnosticsStore.add === 'function') {
+          for (const item of diagnostics) {
+            diagnosticsStore.add(item);
+          }
+        }
+      };
+      if (typeof diagnosticsStore.batch === 'function') {
+        diagnosticsStore.batch(applyFallback);
+      } else {
+        applyFallback();
+      }
     }
   }
 
@@ -1229,6 +1322,129 @@ export function formatPythonSource(code: string): string {
   return formatted.join('\n') + '\n';
 }
 
+interface SyncedFileSnapshot {
+  size: number;
+  hash1: number;
+  hash2: number;
+}
+
+interface PythonPyodideSyncState {
+  builtinsSeeded: boolean;
+  bootstrapped: boolean;
+  vfsRef: PythonVfsLike | null;
+  vfsId: string | null;
+  lastSyncedRevision: number | null;
+  syncedFiles: Map<string, SyncedFileSnapshot>;
+}
+
+const PYTHON_UTF8_ENCODER = new TextEncoder();
+
+function toPythonBytes(content: string | Uint8Array | ArrayBufferView): Uint8Array {
+  if (content instanceof Uint8Array) {
+    return content;
+  }
+  if (ArrayBuffer.isView(content)) {
+    return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
+  }
+  return PYTHON_UTF8_ENCODER.encode(typeof content === 'string' ? content : String(content ?? ''));
+}
+
+function createSyncedFileSnapshot(bytes: Uint8Array): SyncedFileSnapshot {
+  // Dual 32-bit FNV-1a / Murmur-style hash pair over raw bytes (4 bytes/iter, binary-safe, low memory)
+  const len = bytes.byteLength;
+  let h1 = 0x811c9dc5 ^ len;
+  let h2 = 0x9e3779b1 ^ len;
+  let i = 0;
+  const limit = len - 3;
+  while (i < limit) {
+    const w = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24);
+    h1 = Math.imul(h1 ^ w, 0x01000193);
+    h2 = Math.imul(h2 ^ (w + i), 0x85ebca6b);
+    i += 4;
+  }
+  while (i < len) {
+    const b = bytes[i];
+    h1 = Math.imul(h1 ^ b, 0x01000193);
+    h2 = Math.imul(h2 ^ (b + i), 0x85ebca6b);
+    i++;
+  }
+  return {
+    size: len,
+    hash1: h1 >>> 0,
+    hash2: h2 >>> 0
+  };
+}
+
+function isWorkspaceFilePath(filePath: string): boolean {
+  return typeof filePath === 'string' && filePath.startsWith('/workspace/');
+}
+
+function isWorkspaceDirPath(dirPath: string): boolean {
+  return (
+    dirPath === '/workspace' || (typeof dirPath === 'string' && dirPath.startsWith('/workspace/'))
+  );
+}
+
+function getPyodideStatMtimeMs(st: PyodideFsStatLike | null | undefined): number | null {
+  if (!st || st.mtime === undefined || st.mtime === null) return null;
+  if (st.mtime instanceof Date) {
+    const ms = st.mtime.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof st.mtime === 'number' && Number.isFinite(st.mtime)) {
+    return st.mtime;
+  }
+  return null;
+}
+
+function removePyodideDirRecursive(
+  fs: PyodideFsLike,
+  dirPath: string,
+  syncedFiles: Map<string, SyncedFileSnapshot>
+): void {
+  const prefix = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
+  for (const existingPath of Array.from(syncedFiles.keys())) {
+    if (existingPath.startsWith(prefix)) {
+      syncedFiles.delete(existingPath);
+    }
+  }
+  if (typeof fs.readdir === 'function') {
+    try {
+      const entries = fs.readdir(dirPath);
+      for (const entry of entries) {
+        if (!entry || entry === '.' || entry === '..') continue;
+        const childPath = `${dirPath}/${entry}`;
+        let isDir = false;
+        if (typeof fs.stat === 'function' && typeof fs.isDir === 'function') {
+          try {
+            isDir = Boolean(fs.isDir(fs.stat(childPath).mode));
+          } catch (err) {
+            void err;
+          }
+        }
+        if (isDir) {
+          removePyodideDirRecursive(fs, childPath, syncedFiles);
+        } else if (typeof fs.unlink === 'function') {
+          try {
+            fs.unlink(childPath);
+          } catch (err) {
+            void err;
+          }
+        }
+      }
+    } catch (err) {
+      void err;
+    }
+  }
+  if (typeof fs.rmdir === 'function') {
+    try {
+      fs.rmdir(dirPath);
+    } catch (err) {
+      void err;
+    }
+  }
+}
+
 /**
  * Pyodide (CPython 3.12 WebAssembly) Toolchain Manager with IndexedDB cache.
  */
@@ -1236,6 +1452,24 @@ export class PythonToolchainManager {
   public readonly options: ExtendedPythonExtensionOptions;
   public pyodide: PyodideInstanceLike | null = null;
   private _loadingPromise: Promise<PyodideInstanceLike> | null = null;
+  private _micropipLoadedFor: PyodideInstanceLike | null = null;
+  private _syncStates = new WeakMap<PyodideInstanceLike, PythonPyodideSyncState>();
+
+  private _getSyncState(pyodide: PyodideInstanceLike): PythonPyodideSyncState {
+    let state = this._syncStates.get(pyodide);
+    if (!state) {
+      state = {
+        builtinsSeeded: false,
+        bootstrapped: false,
+        vfsRef: null,
+        vfsId: null,
+        lastSyncedRevision: null,
+        syncedFiles: new Map<string, SyncedFileSnapshot>()
+      };
+      this._syncStates.set(pyodide, state);
+    }
+    return state;
+  }
 
   constructor(options: ExtendedPythonExtensionOptions = {}) {
     const parsed = parsePythonOptions(options);
@@ -1466,6 +1700,126 @@ export class PythonToolchainManager {
               dirs.add(cur);
             }
           };
+
+          const normalizePkgName = (raw: string): string =>
+            raw
+              .trim()
+              .toLowerCase()
+              .replace(/[-_.]+/g, '-');
+
+          const parseRequirementSpec = (spec: string): { name: string; version?: string } => {
+            const cleaned = spec.trim().split(';')[0].trim();
+            const match =
+              /^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?(?:\s*(==|>=|<=|~=|!=|>|<)\s*([^\s,;]+))?/.exec(
+                cleaned
+              );
+            if (!match) {
+              return { name: cleaned };
+            }
+            const name = match[1];
+            const version = match[3] ? match[3].trim() : undefined;
+            return { name, version };
+          };
+
+          const prebuiltPackages: Record<string, { version: string; summary: string }> = {
+            micropip: { version: '0.6.0', summary: 'Package installer for Pyodide' },
+            numpy: {
+              version: '1.26.4',
+              summary: 'Fundamental package for array computing in Python'
+            },
+            scipy: {
+              version: '1.12.0',
+              summary: 'Fundamental algorithms for scientific computing in Python'
+            },
+            pandas: {
+              version: '2.2.0',
+              summary: 'Powerful data structures for data analysis, time series, and statistics'
+            },
+            matplotlib: { version: '3.8.3', summary: 'Python plotting package' },
+            pytest: { version: '8.3.4', summary: 'pytest: simple powerful testing with Python' },
+            sympy: { version: '1.12', summary: 'Computer algebra system (CAS) in Python' },
+            pillow: { version: '10.2.0', summary: 'Python Imaging Library (Fork)' },
+            'scikit-learn': {
+              version: '1.4.1',
+              summary: 'A set of python modules for machine learning and data mining'
+            },
+            pyyaml: { version: '6.0.1', summary: 'YAML parser and emitter for Python' },
+            packaging: { version: '24.0', summary: 'Core utilities for Python packages' }
+          };
+
+          const nativeOnlyPackages = new Set<string>([
+            'psycopg2',
+            'psycopg2-binary',
+            'uvloop',
+            'grpcio',
+            'cx-oracle',
+            'pywin32'
+          ]);
+
+          const installedRegistry = new Map<string, PythonPackageInfo>();
+
+          const registerMockPackage = (info: PythonPackageInfo) => {
+            installedRegistry.set(normalizePkgName(info.name), info);
+          };
+
+          const mockMicropip: PyodideMicropipMockLike = {
+            async install(specs: string[], _opts?: PythonInstallPackagesOptions) {
+              for (const spec of specs) {
+                const { name, version } = parseRequirementSpec(spec);
+                const norm = normalizePkgName(name);
+                if (!norm) continue;
+                if (nativeOnlyPackages.has(norm) || norm.startsWith('native-only-')) {
+                  throw new Error(
+                    `ValueError: Can't find a pure Python 3 wheel for '${name}'. See: https://pyodide.org/en/stable/usage/faq.html#why-can-t-micropip-find-a-pure-python-wheel-for-a-package`
+                  );
+                }
+                const prebuilt = prebuiltPackages[norm];
+                registerMockPackage({
+                  name,
+                  version: version || (prebuilt ? prebuilt.version : '1.0.0'),
+                  source: prebuilt ? 'pyodide' : 'pypi',
+                  summary: prebuilt ? prebuilt.summary : `${name} package installed via micropip`,
+                  homePage: `https://pypi.org/project/${norm}/`,
+                  author: 'PyPI',
+                  license: 'MIT',
+                  location: '/lib/python3.12/site-packages',
+                  requires: []
+                });
+              }
+            },
+            list(): PythonPackageInfo[] {
+              return Array.from(installedRegistry.values()).sort((a, b) =>
+                a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+              );
+            },
+            freeze(): string {
+              const packages: Record<string, { name: string; version: string }> = {};
+              for (const pkg of mockMicropip.list()) {
+                packages[normalizePkgName(pkg.name)] = {
+                  name: pkg.name,
+                  version: pkg.version
+                };
+              }
+              return JSON.stringify({ info: { arch: 'wasm32', platform: 'emscripten' }, packages });
+            },
+            show(name: string): PythonPackageInfo | null {
+              return installedRegistry.get(normalizePkgName(name)) || null;
+            },
+            async uninstall(packages: string[]): Promise<string[]> {
+              const removed: string[] = [];
+              for (const pkg of packages) {
+                const norm = normalizePkgName(pkg);
+                const existing = installedRegistry.get(norm);
+                if (!existing) {
+                  throw new Error(`ValueError: Package '${pkg}' is not installed`);
+                }
+                installedRegistry.delete(norm);
+                removed.push(existing.name);
+              }
+              return removed;
+            }
+          };
+
           this.pyodide = {
             FS: {
               files,
@@ -1501,6 +1855,9 @@ export class PythonToolchainManager {
               unlink(p: string) {
                 files.delete(p);
               },
+              rmdir(p: string) {
+                dirs.delete(p);
+              },
               readdir(dirPath: string) {
                 const prefix = dirPath === '/' ? '/' : dirPath.replace(/\/+$/, '') + '/';
                 const children = new Set<string>(['.', '..']);
@@ -1527,6 +1884,25 @@ export class PythonToolchainManager {
                 return (mode & 0o170000) === 0o040000;
               }
             },
+            loadPackage: async (pkg: string) => {
+              const norm = normalizePkgName(pkg);
+              const prebuilt = prebuiltPackages[norm];
+              if (!prebuilt) {
+                throw new Error(`No known package with name '${pkg}'`);
+              }
+              registerMockPackage({
+                name: pkg,
+                version: prebuilt.version,
+                source: 'pyodide',
+                summary: prebuilt.summary,
+                homePage: `https://pypi.org/project/${norm}/`,
+                author: 'Pyodide',
+                license: 'BSD',
+                location: '/lib/python3.12/site-packages',
+                requires: []
+              });
+            },
+            _mockMicropip: mockMicropip,
             runPythonAsync: async (code: string) => {
               return `Execution mock: ${code.slice(0, 30)}`;
             }
@@ -1569,25 +1945,236 @@ export class PythonToolchainManager {
     return this._loadingPromise;
   }
 
+  private async _ensureMicropip(pyodide: PyodideInstanceLike): Promise<void> {
+    if (this._micropipLoadedFor === pyodide) return;
+    if (typeof pyodide.loadPackage === 'function') {
+      await pyodide.loadPackage('micropip');
+    }
+    this._micropipLoadedFor = pyodide;
+  }
+
+  private _isBarePackageName(spec: string): boolean {
+    return /^[A-Za-z0-9_.-]+$/.test(spec.trim());
+  }
+
+  private _extractPackageName(spec: string): string {
+    const trimmed = spec.trim();
+    const base = trimmed.split(/[\s[<>=!~;]/)[0];
+    return base || trimmed;
+  }
+
+  private _formatInstallError(spec: string, err: unknown): string {
+    const raw = getPythonErrorMessage(err);
+    const pkgName = this._extractPackageName(spec);
+    if (
+      /pure\s+python/i.test(raw) ||
+      /can't find a.*wheel/i.test(raw) ||
+      /not a supported wheel/i.test(raw)
+    ) {
+      return `Package '${pkgName}' cannot be installed in WebAssembly: no pure-Python wheel (py3-none-any) or Pyodide prebuilt package is available. Native C-extension wheels are not supported in browser Pyodide.`;
+    }
+    return raw;
+  }
+
   public async installPackages(
-    packages: string[]
+    packages: string[],
+    options: PythonInstallPackagesOptions = {}
   ): Promise<{ ok: boolean; installed: string[]; error?: string }> {
     const pyodide = await this.ensureLoaded();
+    const specs = packages
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && !p.startsWith('-'));
+    if (specs.length === 0) {
+      return { ok: true, installed: [] };
+    }
+
     const installed: string[] = [];
-    for (const pkg of packages) {
-      if (!pkg || pkg.startsWith('-')) continue;
-      try {
-        if (typeof pyodide.loadPackage === 'function') {
-          await pyodide.loadPackage(pkg);
-          installed.push(pkg);
-        } else if (pyodide.FS) {
-          installed.push(pkg);
+    const useMicropipDirectly = Boolean(options.noDeps || options.upgrade);
+
+    for (const spec of specs) {
+      const canTryLoadPackage =
+        !useMicropipDirectly &&
+        this._isBarePackageName(spec) &&
+        typeof pyodide.loadPackage === 'function';
+
+      if (canTryLoadPackage) {
+        try {
+          await pyodide.loadPackage!(spec);
+          installed.push(spec);
+          continue;
+        } catch (loadErr: unknown) {
+          void loadErr;
         }
+      }
+
+      try {
+        await this._ensureMicropip(pyodide);
+        if (pyodide._mockMicropip) {
+          await pyodide._mockMicropip.install([spec], options);
+        } else {
+          const depsFlag = options.noDeps ? 'False' : 'True';
+          const pyCode = [
+            'import micropip, json',
+            `await micropip.install(${JSON.stringify([spec])}, deps=${depsFlag})`
+          ].join('\n');
+          await pyodide.runPythonAsync(pyCode);
+        }
+        installed.push(spec);
       } catch (err: unknown) {
-        return { ok: false, installed, error: getPythonErrorMessage(err) };
+        return { ok: false, installed, error: this._formatInstallError(spec, err) };
       }
     }
+
     return { ok: true, installed };
+  }
+
+  public async listPackages(): Promise<{
+    ok: boolean;
+    packages: PythonPackageInfo[];
+    error?: string;
+  }> {
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        return { ok: true, packages: pyodide._mockMicropip.list() };
+      }
+      const pyCode = [
+        'import micropip, json',
+        '_pkgs = sorted(micropip.list().values(), key=lambda p: p.name.lower())',
+        'json.dumps([{"name": p.name, "version": str(p.version), "source": str(getattr(p, "source", ""))} for p in _pkgs])'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const parsed = JSON.parse(String(raw || '[]')) as PythonPackageInfo[];
+      return { ok: true, packages: Array.isArray(parsed) ? parsed : [] };
+    } catch (err: unknown) {
+      return { ok: false, packages: [], error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async freezePackages(): Promise<{ ok: boolean; lines: string[]; error?: string }> {
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      let rawFreeze: string;
+      if (pyodide._mockMicropip) {
+        rawFreeze = pyodide._mockMicropip.freeze();
+      } else {
+        const pyCode = [
+          'import micropip, json',
+          'try:',
+          '    _out = micropip.freeze()',
+          'except Exception:',
+          '    _pkgs = {p.name.lower(): {"name": p.name, "version": str(p.version)} for p in micropip.list().values()}',
+          '    _out = json.dumps({"packages": _pkgs})',
+          '_out'
+        ].join('\n');
+        rawFreeze = String((await pyodide.runPythonAsync(pyCode)) || '{}');
+      }
+      const parsed = JSON.parse(rawFreeze) as {
+        packages?: Record<string, { name?: string; version?: string }>;
+      };
+      const entries = Object.entries(parsed.packages || {})
+        .map(([key, meta]) => ({
+          name: (meta && meta.name) || key,
+          version: (meta && meta.version) || '0.0.0'
+        }))
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+      return { ok: true, lines: entries.map((e) => `${e.name}==${e.version}`) };
+    } catch (err: unknown) {
+      return { ok: false, lines: [], error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async showPackage(
+    name: string
+  ): Promise<{ ok: boolean; info?: PythonPackageInfo; error?: string }> {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Package name is required' };
+    }
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        const info = pyodide._mockMicropip.show(trimmed);
+        if (!info) {
+          return { ok: false, error: `Package(s) not found: ${trimmed}` };
+        }
+        return { ok: true, info };
+      }
+      const pyCode = [
+        'import micropip, json, re',
+        'import importlib.metadata as _im',
+        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
+        `_target = _norm(${JSON.stringify(trimmed)})`,
+        '_found = None',
+        'for _p in micropip.list().values():',
+        '    if _norm(_p.name) == _target:',
+        '        _found = _p',
+        '        break',
+        'if _found is None:',
+        '    _res = json.dumps(None)',
+        'else:',
+        '    _info = {"name": _found.name, "version": str(_found.version), "source": str(getattr(_found, "source", "")), "summary": "", "homePage": "", "author": "", "license": "", "location": "/lib/python3.12/site-packages", "requires": []}',
+        '    try:',
+        '        _dist = _im.distribution(_found.name)',
+        '        _meta = _dist.metadata',
+        '        _info["summary"] = _meta.get("Summary", "") or ""',
+        '        _info["homePage"] = _meta.get("Home-page", "") or ""',
+        '        _info["author"] = _meta.get("Author", "") or ""',
+        '        _info["license"] = _meta.get("License", "") or ""',
+        '        _info["requires"] = list(_dist.requires or [])',
+        '    except Exception:',
+        '        pass',
+        '    _res = json.dumps(_info)',
+        '_res'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const parsed = JSON.parse(String(raw || 'null')) as PythonPackageInfo | null;
+      if (!parsed) {
+        return { ok: false, error: `Package(s) not found: ${trimmed}` };
+      }
+      return { ok: true, info: parsed };
+    } catch (err: unknown) {
+      return { ok: false, error: getPythonErrorMessage(err) };
+    }
+  }
+
+  public async uninstallPackages(
+    packages: string[]
+  ): Promise<{ ok: boolean; uninstalled: string[]; error?: string }> {
+    const names = packages
+      .map((p) => String(p || '').trim())
+      .filter((p) => p && !p.startsWith('-'));
+    if (names.length === 0) {
+      return { ok: false, uninstalled: [], error: 'No packages specified to uninstall' };
+    }
+    try {
+      const pyodide = await this.ensureLoaded();
+      await this._ensureMicropip(pyodide);
+      if (pyodide._mockMicropip) {
+        const uninstalled = await pyodide._mockMicropip.uninstall(names);
+        return { ok: true, uninstalled };
+      }
+      const pyCode = [
+        'import micropip, json, re',
+        'def _norm(s): return re.sub(r"[-_.]+", "-", s.strip().lower())',
+        '_installed = {_norm(p.name): p.name for p in micropip.list().values()}',
+        `_targets = ${JSON.stringify(names)}`,
+        '_missing = [t for t in _targets if _norm(t) not in _installed]',
+        'if _missing:',
+        '    raise ValueError("Package(s) not installed: " + ", ".join(_missing))',
+        '_resolved = [_installed[_norm(t)] for t in _targets]',
+        'micropip.uninstall(_resolved)',
+        'json.dumps(_resolved)'
+      ].join('\n');
+      const raw = await pyodide.runPythonAsync(pyCode);
+      const uninstalled = JSON.parse(String(raw || '[]')) as string[];
+      return { ok: true, uninstalled: Array.isArray(uninstalled) ? uninstalled : names };
+    } catch (err: unknown) {
+      return { ok: false, uninstalled: [], error: getPythonErrorMessage(err) };
+    }
   }
 
   public async execute(req: PythonExecuteRequest): Promise<PythonCompileResult> {
@@ -1663,85 +2250,189 @@ export class PythonToolchainManager {
       };
     }
 
-    // 1. Sync VFS files into Pyodide FS (binary-safe + prune files deleted in VFS)
-    const vfsSnapshotFiles = new Set<string>();
+    const targetCwd = normalizeWorkspaceCwd(req.cwd);
+    const syncState = this._getSyncState(pyodide);
+
+    // 1. Sync VFS files into Pyodide FS (incremental revision delta when possible, else full bootstrap + prune)
     const vfs = req.vfs;
     if (vfs && pyodide.FS) {
-      const syncVfsDir = (dirPath: string) => {
-        try {
-          if (typeof pyodide.FS.mkdirTree === 'function') {
-            pyodide.FS.mkdirTree(dirPath);
-          }
-          const entries = vfs.readdirSync(dirPath);
-          for (const entry of entries) {
-            if (!entry || entry === '.' || entry === '..') continue;
-            const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
-            try {
-              const st = vfs.statSync(fullPath);
-              if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
-                syncVfsDir(fullPath);
-              } else {
-                const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/workspace';
-                if (typeof pyodide.FS.mkdirTree === 'function') {
-                  pyodide.FS.mkdirTree(parentDir);
-                }
-                const rawContent = vfs.readFileSync(fullPath);
-                pyodide.FS.writeFile(fullPath, rawContent);
-                vfsSnapshotFiles.add(fullPath);
+      const pyFs = pyodide.FS;
+      const vfsId = typeof vfs._getVfsId === 'function' ? vfs._getVfsId() : null;
+      const hasDeltaApi =
+        typeof vfs._getRevision === 'function' && typeof vfs._getDeltaSince === 'function';
+      const vfsMatches =
+        syncState.bootstrapped &&
+        (vfsId !== null ? syncState.vfsId === vfsId : syncState.vfsRef === vfs);
+
+      let appliedDelta = false;
+      if (vfsMatches && hasDeltaApi && syncState.lastSyncedRevision !== null) {
+        const delta = vfs._getDeltaSince!(syncState.lastSyncedRevision);
+        if (delta !== null) {
+          const deletedFiles = Array.isArray(delta.deletedFiles) ? delta.deletedFiles : [];
+          for (const filePath of deletedFiles) {
+            if (!isWorkspaceFilePath(filePath)) continue;
+            if (typeof pyFs.unlink === 'function') {
+              try {
+                pyFs.unlink(filePath);
+              } catch (err) {
+                void err;
               }
+            }
+            syncState.syncedFiles.delete(filePath);
+          }
+
+          const deletedDirs = Array.isArray(delta.deletedDirs)
+            ? delta.deletedDirs
+                .filter((d) => isWorkspaceFilePath(d))
+                .sort((a, b) => b.length - a.length)
+            : [];
+          for (const dirPath of deletedDirs) {
+            removePyodideDirRecursive(pyFs, dirPath, syncState.syncedFiles);
+          }
+
+          const createdDirs = Array.isArray(delta.createdDirs) ? delta.createdDirs : [];
+          if (typeof pyFs.mkdirTree === 'function') {
+            for (const dirPath of createdDirs) {
+              if (!isWorkspaceDirPath(dirPath)) continue;
+              try {
+                pyFs.mkdirTree(dirPath);
+              } catch (err) {
+                void err;
+              }
+            }
+          }
+
+          const modifiedFiles =
+            delta.modifiedFiles && typeof delta.modifiedFiles === 'object'
+              ? delta.modifiedFiles
+              : {};
+          for (const [filePath, rawContent] of Object.entries(modifiedFiles)) {
+            if (!isWorkspaceFilePath(filePath)) continue;
+            try {
+              const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
+              if (typeof pyFs.mkdirTree === 'function') {
+                pyFs.mkdirTree(parentDir);
+              }
+              const bytes = toPythonBytes(rawContent);
+              pyFs.writeFile(filePath, bytes);
+              syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
             } catch (err) {
               void err;
             }
           }
-        } catch (err) {
-          void err;
-        }
-      };
-      syncVfsDir('/workspace');
 
-      // Prune stale files in Pyodide FS that no longer exist in VFS before execution
-      if (typeof pyodide.FS.readdir === 'function' && typeof pyodide.FS.unlink === 'function') {
-        const readdir = pyodide.FS.readdir.bind(pyodide.FS);
-        const unlink = pyodide.FS.unlink.bind(pyodide.FS);
-        const pruneStalePyodideFiles = (dirPath: string) => {
+          syncState.lastSyncedRevision =
+            typeof delta.toRevision === 'number' ? delta.toRevision : vfs._getRevision!();
+          appliedDelta = true;
+        }
+      }
+
+      if (!appliedDelta) {
+        const bootstrapRev = typeof vfs._getRevision === 'function' ? vfs._getRevision() : null;
+        const nextSyncedFiles = new Map<string, SyncedFileSnapshot>();
+        const nextSyncedDirs = new Set<string>(['/workspace']);
+
+        const syncVfsDir = (dirPath: string) => {
           try {
-            const pyEntries = readdir(dirPath);
-            for (const f of pyEntries) {
-              if (!f || f === '.' || f === '..') continue;
-              const p = `${dirPath}/${f}`;
-              let isDir = false;
-              if (typeof pyodide.FS.stat === 'function' && typeof pyodide.FS.isDir === 'function') {
-                try {
-                  isDir = Boolean(pyodide.FS.isDir(pyodide.FS.stat(p).mode));
-                } catch (err) {
-                  void err;
+            if (typeof pyFs.mkdirTree === 'function') {
+              pyFs.mkdirTree(dirPath);
+            }
+            const entries = vfs.readdirSync(dirPath);
+            for (const entry of entries) {
+              if (!entry || entry === '.' || entry === '..') continue;
+              const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
+              try {
+                const st = vfs.statSync(fullPath);
+                if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
+                  nextSyncedDirs.add(fullPath);
+                  syncVfsDir(fullPath);
+                } else {
+                  const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/workspace';
+                  if (typeof pyFs.mkdirTree === 'function') {
+                    pyFs.mkdirTree(parentDir);
+                  }
+                  const rawContent = vfs.readFileSync(fullPath);
+                  const bytes = toPythonBytes(rawContent);
+                  pyFs.writeFile(fullPath, bytes);
+                  nextSyncedFiles.set(fullPath, createSyncedFileSnapshot(bytes));
                 }
-              }
-              if (isDir) {
-                pruneStalePyodideFiles(p);
-              } else if (!vfsSnapshotFiles.has(p)) {
-                try {
-                  unlink(p);
-                } catch (err) {
-                  void err;
-                }
+              } catch (err) {
+                void err;
               }
             }
           } catch (err) {
             void err;
           }
         };
-        pruneStalePyodideFiles('/workspace');
+        syncVfsDir('/workspace');
+
+        // Prune stale files and directories in Pyodide FS that no longer exist in VFS before execution
+        if (typeof pyFs.readdir === 'function' && typeof pyFs.unlink === 'function') {
+          const readdir = pyFs.readdir.bind(pyFs);
+          const unlink = pyFs.unlink.bind(pyFs);
+          const pruneStalePyodideFiles = (dirPath: string) => {
+            try {
+              const pyEntries = readdir(dirPath);
+              for (const f of pyEntries) {
+                if (!f || f === '.' || f === '..') continue;
+                const p = `${dirPath}/${f}`;
+                let isDir = false;
+                if (typeof pyFs.stat === 'function' && typeof pyFs.isDir === 'function') {
+                  try {
+                    isDir = Boolean(pyFs.isDir(pyFs.stat(p).mode));
+                  } catch (err) {
+                    void err;
+                  }
+                }
+                if (isDir) {
+                  pruneStalePyodideFiles(p);
+                  if (!nextSyncedDirs.has(p) && typeof pyFs.rmdir === 'function') {
+                    try {
+                      pyFs.rmdir(p);
+                    } catch (err) {
+                      void err;
+                    }
+                  }
+                } else if (!nextSyncedFiles.has(p)) {
+                  try {
+                    unlink(p);
+                  } catch (err) {
+                    void err;
+                  }
+                }
+              }
+            } catch (err) {
+              void err;
+            }
+          };
+          pruneStalePyodideFiles('/workspace');
+        }
+
+        syncState.bootstrapped = true;
+        syncState.vfsRef = vfs;
+        syncState.vfsId = vfsId;
+        syncState.lastSyncedRevision = bootstrapRev;
+        syncState.syncedFiles = nextSyncedFiles;
       }
     }
 
-    // Seed builtin /usr/lib/python modules
-    if (pyodide.FS) {
+    // Ensure resolved working directory exists in Pyodide FS before executing user code
+    if (pyodide.FS && typeof pyodide.FS.mkdirTree === 'function') {
+      try {
+        pyodide.FS.mkdirTree(targetCwd);
+      } catch (err) {
+        void err;
+      }
+    }
+
+    // Seed builtin /usr/lib/python modules once per loaded Pyodide instance
+    if (pyodide.FS && !syncState.builtinsSeeded) {
       try {
         pyodide.FS.mkdirTree('/usr/lib/python');
         for (const [p, content] of Object.entries(BUILTIN_PYTHON_MODULES)) {
           pyodide.FS.writeFile(p, content);
         }
+        syncState.builtinsSeeded = true;
       } catch (err) {
         void err;
       }
@@ -1751,7 +2442,7 @@ export class PythonToolchainManager {
     if (!codeToRun && req.entry && vfs) {
       try {
         codeToRun = vfs.readFileSync(
-          req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`,
+          req.entry.startsWith('/') ? req.entry : `${targetCwd}/${req.entry}`,
           'utf8'
         );
       } catch (_err: unknown) {
@@ -1772,6 +2463,7 @@ export class PythonToolchainManager {
 
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
+    const execStartMs = Date.now();
 
     try {
       if (typeof window !== 'undefined' && pyodide.setStdout) {
@@ -1800,29 +2492,79 @@ export class PythonToolchainManager {
             prePromptedInteractive = true;
           }
         }
-        if (effectiveStdin && pyodide.setStdin) {
-          let pos = 0;
-          pyodide.setStdin({
-            stdin: () => {
-              if (pos < effectiveStdin.length) {
-                return effectiveStdin.charCodeAt(pos++);
+        if (pyodide.setStdin) {
+          if (effectiveStdin) {
+            const stdinBytes = new TextEncoder().encode(effectiveStdin);
+            let pos = 0;
+            pyodide.setStdin({
+              stdin: () => {
+                if (pos < stdinBytes.length) {
+                  return stdinBytes[pos++];
+                }
+                return null;
               }
-              return null;
-            }
-          });
+            });
+          } else {
+            pyodide.setStdin({
+              stdin: () => null
+            });
+          }
         }
 
         const fileLabel = JSON.stringify(req.entry || '<exec>');
         const encodedCode = JSON.stringify(codeToRun);
+        const encodedCwd = JSON.stringify(targetCwd);
         const encodedFilter = JSON.stringify(
           normalizedFilters.length > 0 ? normalizedFilters : null
         );
+        const evictWorkspaceModulesBlock = req.repl
+          ? ''
+          : `
+_cl_evict = []
+for _cl_mod_name, _cl_mod in list(sys.modules.items()):
+    if _cl_mod is None:
+        continue
+    _cl_in_ws = False
+    _cl_mod_file = getattr(_cl_mod, '__file__', None)
+    if isinstance(_cl_mod_file, str):
+        _cl_norm_file = os.path.normpath(_cl_mod_file)
+        if _cl_norm_file == '/workspace' or _cl_norm_file.startswith('/workspace/'):
+            _cl_in_ws = True
+    if not _cl_in_ws:
+        _cl_mod_path = getattr(_cl_mod, '__path__', None)
+        if _cl_mod_path is not None:
+            try:
+                for _cl_p in _cl_mod_path:
+                    if isinstance(_cl_p, str):
+                        _cl_norm_p = os.path.normpath(_cl_p)
+                        if _cl_norm_p == '/workspace' or _cl_norm_p.startswith('/workspace/'):
+                            _cl_in_ws = True
+                            break
+            except Exception:
+                pass
+    if _cl_in_ws:
+        _cl_evict.append(_cl_mod_name)
+for _cl_mod_name in _cl_evict:
+    sys.modules.pop(_cl_mod_name, None)
+importlib.invalidate_caches()
+`;
         const runnerWrapper = `
-import sys, builtins, tracemalloc
+import os, sys, builtins, importlib, tracemalloc
+_cl_target_cwd = ${encodedCwd}
+try:
+    if not os.path.isdir(_cl_target_cwd):
+        os.makedirs(_cl_target_cwd, exist_ok=True)
+    os.chdir(_cl_target_cwd)
+except Exception:
+    os.makedirs('/workspace', exist_ok=True)
+    os.chdir('/workspace')
 if '/usr/lib/python' not in sys.path:
     sys.path.insert(0, '/usr/lib/python')
 if '/workspace' not in sys.path:
     sys.path.insert(0, '/workspace')
+if _cl_target_cwd != '/workspace' and _cl_target_cwd not in sys.path:
+    sys.path.insert(0, _cl_target_cwd)
+${evictWorkspaceModulesBlock}
 try:
     import codelab_test as _cl_test_mod
     if hasattr(_cl_test_mod, '_reset_codelab_test'):
@@ -1882,9 +2624,16 @@ finally:
       }
     }
 
-    // 2. Sync back files from Pyodide FS into VFS (binary-safe + propagate Python deletions)
-    if (vfs && pyodide.FS && typeof pyodide.FS.readdir === 'function') {
-      const readdir = pyodide.FS.readdir.bind(pyodide.FS);
+    // 2. Selectively sync back changed/new files from Pyodide FS into VFS + propagate Python deletions
+    const vfsChanges: PythonVfsChanges = {
+      createdDirs: [],
+      modifiedFiles: {},
+      deletedFiles: []
+    };
+    const postPyFs = pyodide.FS;
+    if (vfs && postPyFs && typeof postPyFs.readdir === 'function') {
+      const pyFs = postPyFs;
+      const readdir = postPyFs.readdir.bind(postPyFs);
       const pyFilesAfter = new Set<string>();
       const syncBackPyodideDir = (dirPath: string) => {
         try {
@@ -1894,23 +2643,55 @@ finally:
             const p = `${dirPath}/${f}`;
             try {
               let isDir = false;
-              if (typeof pyodide.FS.stat === 'function' && typeof pyodide.FS.isDir === 'function') {
-                const st = pyodide.FS.stat(p);
-                isDir = Boolean(pyodide.FS.isDir(st.mode));
+              let st: PyodideFsStatLike | null = null;
+              if (typeof pyFs.stat === 'function') {
+                st = pyFs.stat(p);
+                if (typeof pyFs.isDir === 'function') {
+                  isDir = Boolean(pyFs.isDir(st.mode));
+                }
               }
               if (isDir) {
-                if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(p)) {
-                  vfs.mkdirSync(p, { recursive: true });
+                const existedInVfs =
+                  typeof vfs.existsSync === 'function' ? vfs.existsSync(p) : false;
+                if (!existedInVfs) {
+                  vfsChanges.createdDirs.push(p);
+                  if (typeof vfs.mkdirSync === 'function') {
+                    vfs.mkdirSync(p, { recursive: true });
+                  }
                 }
                 syncBackPyodideDir(p);
               } else {
+                pyFilesAfter.add(p);
+                const prevSnap = syncState.syncedFiles.get(p);
+                if (prevSnap && st) {
+                  const mtimeMs = getPyodideStatMtimeMs(st);
+                  if (
+                    typeof st.size === 'number' &&
+                    st.size === prevSnap.size &&
+                    mtimeMs !== null &&
+                    mtimeMs < execStartMs
+                  ) {
+                    continue;
+                  }
+                }
+                const rawBytes = pyFs.readFile(p);
+                const bytes = toPythonBytes(rawBytes);
+                const nextSnap = createSyncedFileSnapshot(bytes);
+                if (
+                  prevSnap &&
+                  prevSnap.size === nextSnap.size &&
+                  prevSnap.hash1 === nextSnap.hash1 &&
+                  prevSnap.hash2 === nextSnap.hash2
+                ) {
+                  continue;
+                }
                 const parentDir = p.slice(0, p.lastIndexOf('/')) || '/workspace';
                 if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
                   vfs.mkdirSync(parentDir, { recursive: true });
                 }
-                const rawBytes = pyodide.FS.readFile(p);
-                vfs.writeFileSync(p, rawBytes);
-                pyFilesAfter.add(p);
+                vfs.writeFileSync(p, bytes);
+                syncState.syncedFiles.set(p, nextSnap);
+                vfsChanges.modifiedFiles[p] = bytes;
               }
             } catch (err) {
               void err;
@@ -1922,16 +2703,22 @@ finally:
       };
       syncBackPyodideDir('/workspace');
 
-      if (typeof vfs.unlinkSync === 'function') {
-        for (const existedBefore of vfsSnapshotFiles) {
-          if (!pyFilesAfter.has(existedBefore)) {
+      for (const existedBefore of Array.from(syncState.syncedFiles.keys())) {
+        if (!pyFilesAfter.has(existedBefore)) {
+          if (typeof vfs.unlinkSync === 'function') {
             try {
               vfs.unlinkSync(existedBefore);
+              vfsChanges.deletedFiles.push(existedBefore);
             } catch (err) {
               void err;
             }
           }
+          syncState.syncedFiles.delete(existedBefore);
         }
+      }
+
+      if (typeof vfs._getRevision === 'function') {
+        syncState.lastSyncedRevision = vfs._getRevision();
       }
     }
 
@@ -1944,7 +2731,8 @@ finally:
       stderr: stderrAcc,
       peakMemoryBytes,
       durationMs,
-      testResults
+      testResults,
+      vfsChanges
     };
   }
 }

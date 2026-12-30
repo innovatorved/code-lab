@@ -1060,10 +1060,57 @@ export function syncTsConfigToMonaco(
  */
 const ATA_DB_NAME = 'codelab_ata_cache_v1';
 const ATA_STORE_NAME = 'dts';
+const DEFAULT_ATA_CONCURRENCY = 4;
+const DEFAULT_ATA_NEGATIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const ATA_FETCH_TIMEOUT_MS = 4500;
+const ATA_MAX_DTS_CHARS = 600_000;
 
-function readAtaCache(pkgName: string): Promise<string | null> {
+interface AtaNegativeCacheRecord {
+  kind: 'miss';
+  expiresAt: number;
+}
+
+type AtaCacheLookupResult =
+  { kind: 'hit'; dts: string } | { kind: 'miss'; expiresAt: number } | null;
+
+export interface WorkspaceAtaControllerOptions {
+  concurrency?: number;
+  negativeCacheTtlMs?: number;
+}
+
+let sharedAtaDb: IDBDatabase | null = null;
+let sharedAtaDbPromise: Promise<IDBDatabase | null> | null = null;
+let ataDbEpoch = 0;
+const activeAtaControllers = new Set<WorkspaceAtaController>();
+
+function resetSharedAtaDb(db: IDBDatabase): void {
+  if (sharedAtaDb === db) {
+    sharedAtaDb = null;
+    sharedAtaDbPromise = null;
+  }
+}
+
+function closeSharedAtaDb(): void {
+  ataDbEpoch++;
+  const db = sharedAtaDb;
+  sharedAtaDb = null;
+  sharedAtaDbPromise = null;
+  if (db) {
+    try {
+      db.close();
+    } catch (_err) {
+      void _err;
+    }
+  }
+}
+
+function openSharedAtaDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (sharedAtaDb) return Promise.resolve(sharedAtaDb);
+  if (sharedAtaDbPromise) return sharedAtaDbPromise;
+
+  const epoch = ataDbEpoch;
+  const promise = new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(ATA_DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -1072,60 +1119,225 @@ function readAtaCache(pkgName: string): Promise<string | null> {
           db.createObjectStore(ATA_STORE_NAME);
         }
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => {
+        if (sharedAtaDbPromise === promise) sharedAtaDbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        if (sharedAtaDbPromise === promise) sharedAtaDbPromise = null;
+        resolve(null);
+      };
       req.onsuccess = () => {
-        try {
-          const db = req.result;
-          const tx = db.transaction(ATA_STORE_NAME, 'readonly');
-          const getReq = tx.objectStore(ATA_STORE_NAME).get(pkgName);
-          getReq.onsuccess = () =>
-            resolve(typeof getReq.result === 'string' ? getReq.result : null);
-          getReq.onerror = () => resolve(null);
-        } catch {
+        const db = req.result;
+        if (epoch !== ataDbEpoch) {
+          try {
+            db.close();
+          } catch (_err) {
+            void _err;
+          }
           resolve(null);
+          return;
         }
+        db.onversionchange = () => {
+          resetSharedAtaDb(db);
+          try {
+            db.close();
+          } catch (_err) {
+            void _err;
+          }
+        };
+        db.onclose = () => {
+          resetSharedAtaDb(db);
+        };
+        sharedAtaDb = db;
+        if (sharedAtaDbPromise === promise) sharedAtaDbPromise = null;
+        resolve(db);
       };
     } catch {
+      if (sharedAtaDbPromise === promise) sharedAtaDbPromise = null;
+      resolve(null);
+    }
+  });
+
+  sharedAtaDbPromise = promise;
+  return promise;
+}
+
+function isAtaNegativeCacheRecord(val: unknown): val is AtaNegativeCacheRecord {
+  if (!val || typeof val !== 'object') return false;
+  const rec = val as Record<string, unknown>;
+  return rec.kind === 'miss' && typeof rec.expiresAt === 'number' && Number.isFinite(rec.expiresAt);
+}
+
+async function readAtaCache(pkgName: string): Promise<AtaCacheLookupResult> {
+  const db = await openSharedAtaDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(ATA_STORE_NAME, 'readonly');
+      const getReq = tx.objectStore(ATA_STORE_NAME).get(pkgName);
+      getReq.onsuccess = () => {
+        const result: unknown = getReq.result;
+        if (typeof result === 'string') {
+          resolve({ kind: 'hit', dts: result });
+          return;
+        }
+        if (isAtaNegativeCacheRecord(result)) {
+          if (result.expiresAt > Date.now()) {
+            resolve({ kind: 'miss', expiresAt: result.expiresAt });
+            return;
+          }
+          resolve(null);
+          return;
+        }
+        resolve(null);
+      };
+      getReq.onerror = () => resolve(null);
+    } catch {
+      resetSharedAtaDb(db);
       resolve(null);
     }
   });
 }
 
-function writeAtaCache(pkgName: string, dts: string): Promise<void> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve();
+async function writeAtaCache(pkgName: string, dts: string): Promise<void> {
+  const db = await openSharedAtaDb();
+  if (!db) return;
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(ATA_DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(ATA_STORE_NAME)) {
-          db.createObjectStore(ATA_STORE_NAME);
-        }
-      };
-      req.onerror = () => resolve();
-      req.onsuccess = () => {
-        try {
-          const db = req.result;
-          const tx = db.transaction(ATA_STORE_NAME, 'readwrite');
-          tx.objectStore(ATA_STORE_NAME).put(dts, pkgName);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-        } catch {
-          resolve();
-        }
-      };
+      const tx = db.transaction(ATA_STORE_NAME, 'readwrite');
+      tx.objectStore(ATA_STORE_NAME).put(dts, pkgName);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
+      resetSharedAtaDb(db);
       resolve();
     }
   });
 }
 
+async function writeAtaNegativeCache(pkgName: string, expiresAt: number): Promise<void> {
+  const db = await openSharedAtaDb();
+  if (!db) return;
+  const record: AtaNegativeCacheRecord = { kind: 'miss', expiresAt };
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(ATA_STORE_NAME, 'readwrite');
+      tx.objectStore(ATA_STORE_NAME).put(record, pkgName);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resetSharedAtaDb(db);
+      resolve();
+    }
+  });
+}
+
+async function clearAtaNegativeCache(pkgName: string): Promise<void> {
+  const db = await openSharedAtaDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(ATA_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(ATA_STORE_NAME);
+      const getReq = store.get(pkgName);
+      getReq.onsuccess = () => {
+        if (isAtaNegativeCacheRecord(getReq.result)) {
+          try {
+            store.delete(pkgName);
+          } catch (_err) {
+            void _err;
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resetSharedAtaDb(db);
+      resolve();
+    }
+  });
+}
+
+interface PathAliasMatcher {
+  exact: Set<string>;
+  wildcards: Array<{ prefix: string; suffix: string }>;
+}
+
+function buildPathAliasMatcher(files: Record<string, string>): PathAliasMatcher {
+  const exact = new Set<string>();
+  const wildcards: Array<{ prefix: string; suffix: string }> = [];
+
+  for (const [path, content] of Object.entries(files || {})) {
+    const lower = path.toLowerCase();
+    if (
+      lower !== 'tsconfig.json' &&
+      lower !== 'jsconfig.json' &&
+      !lower.endsWith('/tsconfig.json') &&
+      !lower.endsWith('/jsconfig.json')
+    ) {
+      continue;
+    }
+    const parsed = parseJsoncSafe(content);
+    const compilerOptions =
+      parsed &&
+      parsed.compilerOptions &&
+      typeof parsed.compilerOptions === 'object' &&
+      !Array.isArray(parsed.compilerOptions)
+        ? (parsed.compilerOptions as Record<string, unknown>)
+        : null;
+    const paths =
+      compilerOptions &&
+      compilerOptions.paths &&
+      typeof compilerOptions.paths === 'object' &&
+      !Array.isArray(compilerOptions.paths)
+        ? (compilerOptions.paths as Record<string, unknown>)
+        : null;
+    if (!paths) continue;
+
+    for (const rawPattern of Object.keys(paths)) {
+      const pattern = rawPattern.trim();
+      if (!pattern) continue;
+      const starIdx = pattern.indexOf('*');
+      if (starIdx === -1) {
+        exact.add(pattern);
+      } else {
+        const prefix = pattern.slice(0, starIdx);
+        const suffix = pattern.slice(starIdx + 1);
+        // Ignore catch-all "*" so bare npm imports are not excluded.
+        if (prefix.length === 0 && suffix.length === 0) continue;
+        wildcards.push({ prefix, suffix });
+      }
+    }
+  }
+
+  return { exact, wildcards };
+}
+
+function matchesPathAlias(spec: string, matcher: PathAliasMatcher): boolean {
+  if (matcher.exact.has(spec)) return true;
+  for (const { prefix, suffix } of matcher.wildcards) {
+    if (
+      spec.length >= prefix.length + suffix.length &&
+      spec.startsWith(prefix) &&
+      spec.endsWith(suffix)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function extractBarePackageSpecifiers(files: Record<string, string>): string[] {
   const packages = new Set<string>();
+  const pathAliases = buildPathAliasMatcher(files);
   const importRegex =
     /(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|require\(\s*['"]([^'"]+)['"]\s*\)|import\(\s*['"]([^'"]+)['"]\s*\)/g;
 
-  const normalizePkg = (spec: string): string | null => {
+  const normalizePkg = (spec: string, checkAliases: boolean): string | null => {
     const trimmed = String(spec || '').trim();
     if (
       !trimmed ||
@@ -1137,10 +1349,17 @@ export function extractBarePackageSpecifiers(files: Record<string, string>): str
     ) {
       return null;
     }
+    if (checkAliases && matchesPathAlias(trimmed, pathAliases)) {
+      return null;
+    }
     if (trimmed.startsWith('@')) {
       const parts = trimmed.split('/');
       if (parts.length < 2) return null;
-      return `${parts[0]}/${parts[1]}`;
+      const scope = parts[0];
+      const pkg = parts[1];
+      if (!/^@[a-zA-Z0-9._-]+$/.test(scope)) return null;
+      if (!pkg || pkg === '.' || pkg === '..' || !/^[a-zA-Z0-9._-]+$/.test(pkg)) return null;
+      return `${scope}/${pkg}`;
     }
     const root = trimmed.split('/')[0];
     if (!root || BUILTIN_NODE_MODULES.has(root)) return null;
@@ -1156,7 +1375,7 @@ export function extractBarePackageSpecifiers(files: Record<string, string>): str
         for (const section of [pkg.dependencies, pkg.devDependencies]) {
           if (section && typeof section === 'object') {
             for (const name of Object.keys(section)) {
-              const normalized = normalizePkg(name);
+              const normalized = normalizePkg(name, false);
               if (normalized) packages.add(normalized);
             }
           }
@@ -1169,7 +1388,7 @@ export function extractBarePackageSpecifiers(files: Record<string, string>): str
     let m: RegExpExecArray | null;
     while ((m = importRegex.exec(String(content || ''))) !== null) {
       const spec = m[1] || m[2] || m[3] || '';
-      const normalized = normalizePkg(spec);
+      const normalized = normalizePkg(spec, true);
       if (normalized) packages.add(normalized);
     }
   }
@@ -1177,115 +1396,306 @@ export function extractBarePackageSpecifiers(files: Record<string, string>): str
   return Array.from(packages);
 }
 
-async function fetchPackageDtsFromCdn(pkgName: string): Promise<string | null> {
-  if (typeof fetch !== 'function') return null;
+class AtaFetchLimiter {
+  private readonly limit: number;
+  private active = 0;
+  private waiters: Array<{
+    signal: AbortSignal | undefined;
+    resolve: (acquired: boolean) => void;
+    onAbort: () => void;
+  }> = [];
+
+  constructor(limit: number) {
+    this.limit = Math.max(1, Math.floor(limit));
+  }
+
+  public acquire(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
+    if (this.active < this.limit) {
+      this.active++;
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      const waiter = {
+        signal,
+        resolve,
+        onAbort: () => {
+          const idx = this.waiters.indexOf(waiter);
+          if (idx !== -1) this.waiters.splice(idx, 1);
+          resolve(false);
+        }
+      };
+      if (signal) {
+        signal.addEventListener('abort', waiter.onAbort, { once: true });
+      }
+      this.waiters.push(waiter);
+    });
+  }
+
+  public release(): void {
+    while (this.waiters.length > 0) {
+      const next = this.waiters.shift();
+      if (!next) break;
+      if (next.signal) {
+        next.signal.removeEventListener('abort', next.onAbort);
+      }
+      if (next.signal?.aborted) {
+        continue;
+      }
+      next.resolve(true);
+      return;
+    }
+    this.active = Math.max(0, this.active - 1);
+  }
+}
+
+async function fetchPackageDtsFromCdn(
+  pkgName: string,
+  parentSignal?: AbortSignal,
+  limiter?: AtaFetchLimiter
+): Promise<string | null> {
+  if (typeof fetch !== 'function' || parentSignal?.aborted) return null;
+
+  const raceCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const onParentAbort = () => {
+    raceCtrl?.abort();
+  };
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      raceCtrl?.abort();
+      return null;
+    }
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  const activeSignal = raceCtrl?.signal ?? parentSignal;
 
   const fetchWithTimeout = async (
     url: string,
     method: 'GET' | 'HEAD' = 'GET'
   ): Promise<Response | null> => {
-    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = setTimeout(() => ctrl?.abort(), 4500);
+    if (activeSignal?.aborted) return null;
+
+    if (limiter) {
+      const acquired = await limiter.acquire(activeSignal);
+      if (!acquired) return null;
+    }
+
+    const reqCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const onRaceAbort = () => {
+      reqCtrl?.abort();
+    };
+    if (activeSignal && reqCtrl) {
+      if (activeSignal.aborted) {
+        limiter?.release();
+        return null;
+      }
+      activeSignal.addEventListener('abort', onRaceAbort, { once: true });
+    }
+    const timer = setTimeout(() => reqCtrl?.abort(), ATA_FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { method, signal: ctrl?.signal });
+      const res = await fetch(url, { method, signal: reqCtrl?.signal });
       return res;
     } catch {
       return null;
     } finally {
       clearTimeout(timer);
+      if (activeSignal && reqCtrl) {
+        activeSignal.removeEventListener('abort', onRaceAbort);
+      }
+      limiter?.release();
     }
   };
 
   // Strategy 1: esm.sh X-TypeScript-Types header
-  const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'HEAD');
-  if (esmHead) {
+  const probeEsmSh = async (): Promise<string | null> => {
+    const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'HEAD');
+    if (!esmHead || activeSignal?.aborted) return null;
     const typesUrl =
       esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
-    if (typesUrl) {
-      const resolvedUrl = typesUrl.startsWith('http')
-        ? typesUrl
-        : `https://esm.sh${typesUrl.startsWith('/') ? '' : '/'}${typesUrl}`;
-      const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
-      if (dtsRes && dtsRes.ok) {
-        const text = await dtsRes.text();
-        if (text && text.length < 600_000) return text;
-      }
-    }
-  }
+    if (!typesUrl) return null;
+    const resolvedUrl = typesUrl.startsWith('http')
+      ? typesUrl
+      : `https://esm.sh${typesUrl.startsWith('/') ? '' : '/'}${typesUrl}`;
+    const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
+    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    const text = await dtsRes.text().catch(() => '');
+    if (text && text.length < ATA_MAX_DTS_CHARS) return text;
+    return null;
+  };
 
-  // Strategy 2: jsDelivr package.json -> types / typings or @types/<pkg>
-  const tryJsDelivr = async (targetPkg: string): Promise<string | null> => {
+  // Strategy 2 & 3: jsDelivr package.json -> types / typings or @types/<pkg>
+  const probeJsDelivr = async (targetPkg: string): Promise<string | null> => {
     const pkgJsonRes = await fetchWithTimeout(
       `https://cdn.jsdelivr.net/npm/${targetPkg}/package.json`,
       'GET'
     );
-    if (!pkgJsonRes || !pkgJsonRes.ok) return null;
+    if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal?.aborted) return null;
     const meta = await pkgJsonRes.json().catch(() => null);
-    if (!meta || typeof meta !== 'object') return null;
-    const typesRel = String(meta.types || meta.typings || 'index.d.ts')
+    if (!meta || typeof meta !== 'object' || activeSignal?.aborted) return null;
+    const metaObj = meta as Record<string, unknown>;
+    const typesRel = String(metaObj.types || metaObj.typings || 'index.d.ts')
       .replace(/^\.\//, '')
       .replace(/^\/+/, '');
     const dtsRes = await fetchWithTimeout(
       `https://cdn.jsdelivr.net/npm/${targetPkg}/${typesRel}`,
       'GET'
     );
-    if (dtsRes && dtsRes.ok) {
-      const text = await dtsRes.text();
-      if (text && text.length < 600_000) return text;
-    }
+    if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
+    const text = await dtsRes.text().catch(() => '');
+    if (text && text.length < ATA_MAX_DTS_CHARS) return text;
     return null;
   };
 
-  const direct = await tryJsDelivr(pkgName);
-  if (direct) return direct;
+  const probes: Array<Promise<string | null>> = [probeEsmSh(), probeJsDelivr(pkgName)];
+  if (!pkgName.startsWith('@types/')) {
+    const typesPkgName = pkgName.startsWith('@')
+      ? `@types/${pkgName.slice(1).replace('/', '__')}`
+      : `@types/${pkgName}`;
+    probes.push(probeJsDelivr(typesPkgName));
+  }
 
-  const typesPkgName = pkgName.startsWith('@')
-    ? `@types/${pkgName.slice(1).replace('/', '__')}`
-    : `@types/${pkgName}`;
-  return tryJsDelivr(typesPkgName);
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let remaining = probes.length;
+    for (const probe of probes) {
+      probe
+        .then((result) => {
+          if (settled) return;
+          if (result) {
+            settled = true;
+            raceCtrl?.abort();
+            resolve(result);
+            return;
+          }
+          remaining--;
+          if (remaining === 0) {
+            settled = true;
+            resolve(null);
+          }
+        })
+        .catch(() => {
+          if (settled) return;
+          remaining--;
+          if (remaining === 0) {
+            settled = true;
+            resolve(null);
+          }
+        });
+    }
+  }).finally(() => {
+    parentSignal?.removeEventListener('abort', onParentAbort);
+  });
 }
 
 export class WorkspaceAtaController {
   private monaco: MonacoNamespaceLike | null | undefined;
   private acquired = new Set<string>();
   private inFlight = new Set<string>();
+  private queued = new Set<string>();
+  private queue: string[] = [];
+  private negativeCache = new Map<string, number>();
   private disposables: Array<{ dispose?: () => void }> = [];
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private activeWorkers = 0;
+  private readonly maxConcurrency: number;
+  private readonly negativeCacheTtlMs: number;
+  private readonly fetchLimiter: AtaFetchLimiter;
+  private readonly abortController: AbortController | null;
 
-  constructor(monaco: MonacoNamespaceLike | null | undefined) {
+  constructor(
+    monaco: MonacoNamespaceLike | null | undefined,
+    options?: WorkspaceAtaControllerOptions
+  ) {
     this.monaco = monaco;
+    this.maxConcurrency = Math.max(1, Math.floor(options?.concurrency ?? DEFAULT_ATA_CONCURRENCY));
+    this.negativeCacheTtlMs = Math.max(
+      0,
+      options?.negativeCacheTtlMs ?? DEFAULT_ATA_NEGATIVE_CACHE_TTL_MS
+    );
+    this.fetchLimiter = new AtaFetchLimiter(this.maxConcurrency);
+    this.abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeAtaControllers.add(this);
   }
 
   public scheduleScan(files: Record<string, string>, delayMs = 450): void {
+    if (this.disposed) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
+      if (this.disposed) return;
       void this.scanNow(files);
     }, delayMs);
   }
 
   public async scanNow(files: Record<string, string>): Promise<void> {
+    if (this.disposed) return;
     const tsLang = this.monaco?.languages?.typescript;
     if (!tsLang?.typescriptDefaults?.addExtraLib) return;
 
     // Also inspect installed VFS /workspace/node_modules/<pkg>/.d.ts first if present in workspace map
     const specs = extractBarePackageSpecifiers(files);
     for (const pkgName of specs) {
-      if (this.acquired.has(pkgName) || this.inFlight.has(pkgName)) continue;
+      if (
+        this.acquired.has(pkgName) ||
+        this.inFlight.has(pkgName) ||
+        this.queued.has(pkgName) ||
+        this.isNegativelyCached(pkgName)
+      ) {
+        continue;
+      }
+      this.queued.add(pkgName);
+      this.queue.push(pkgName);
+    }
+    this.drainQueue();
+  }
+
+  public registerLocalPackageTypes(pkgName: string, dtsContent: string): void {
+    if (this.disposed || !pkgName || !dtsContent) return;
+    this.negativeCache.delete(pkgName);
+    void clearAtaNegativeCache(pkgName);
+    if (this.acquired.has(pkgName)) return;
+    this.injectExtraLib(pkgName, dtsContent);
+  }
+
+  private isNegativelyCached(pkgName: string): boolean {
+    const expiresAt = this.negativeCache.get(pkgName);
+    if (expiresAt === undefined) return false;
+    if (expiresAt > Date.now()) return true;
+    this.negativeCache.delete(pkgName);
+    return false;
+  }
+
+  private drainQueue(): void {
+    if (this.disposed) {
+      this.queue.length = 0;
+      this.queued.clear();
+      return;
+    }
+    while (this.activeWorkers < this.maxConcurrency && this.queue.length > 0) {
+      const pkgName = this.queue.shift();
+      if (!pkgName) break;
+      this.queued.delete(pkgName);
+      if (
+        this.acquired.has(pkgName) ||
+        this.inFlight.has(pkgName) ||
+        this.isNegativelyCached(pkgName)
+      ) {
+        continue;
+      }
       this.inFlight.add(pkgName);
+      this.activeWorkers++;
       void this.acquireOne(pkgName).finally(() => {
         this.inFlight.delete(pkgName);
+        this.activeWorkers = Math.max(0, this.activeWorkers - 1);
+        this.drainQueue();
       });
     }
   }
 
-  public registerLocalPackageTypes(pkgName: string, dtsContent: string): void {
-    if (!pkgName || !dtsContent || this.acquired.has(pkgName)) return;
-    this.injectExtraLib(pkgName, dtsContent);
-  }
-
   private injectExtraLib(pkgName: string, rawDts: string): void {
+    if (this.disposed) return;
     const tsLang = this.monaco?.languages?.typescript;
     if (!tsLang?.typescriptDefaults?.addExtraLib) return;
     this.acquired.add(pkgName);
@@ -1310,19 +1720,32 @@ export class WorkspaceAtaController {
   }
 
   private async acquireOne(pkgName: string): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.acquired.has(pkgName) || this.isNegativelyCached(pkgName)) return;
     const cached = await readAtaCache(pkgName);
-    if (this.disposed) return;
-    if (cached) {
-      this.injectExtraLib(pkgName, cached);
+    if (this.disposed || this.acquired.has(pkgName)) return;
+    if (cached?.kind === 'hit') {
+      this.negativeCache.delete(pkgName);
+      this.injectExtraLib(pkgName, cached.dts);
       return;
     }
-    const fetched = await fetchPackageDtsFromCdn(pkgName);
-    if (this.disposed) return;
+    if (cached?.kind === 'miss') {
+      this.negativeCache.set(pkgName, cached.expiresAt);
+      return;
+    }
+    const signal = this.abortController?.signal;
+    const fetched = await fetchPackageDtsFromCdn(pkgName, signal, this.fetchLimiter);
+    if (this.disposed || this.acquired.has(pkgName)) return;
     if (fetched) {
+      this.negativeCache.delete(pkgName);
       await writeAtaCache(pkgName, fetched);
-      if (this.disposed) return;
+      if (this.disposed || this.acquired.has(pkgName)) return;
       this.injectExtraLib(pkgName, fetched);
+      return;
+    }
+    if (!signal?.aborted && this.negativeCacheTtlMs > 0) {
+      const expiresAt = Date.now() + this.negativeCacheTtlMs;
+      this.negativeCache.set(pkgName, expiresAt);
+      await writeAtaNegativeCache(pkgName, expiresAt);
     }
   }
 
@@ -1332,6 +1755,9 @@ export class WorkspaceAtaController {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    this.queue.length = 0;
+    this.queued.clear();
+    this.abortController?.abort();
     for (const d of this.disposables) {
       try {
         d?.dispose?.();
@@ -1340,6 +1766,10 @@ export class WorkspaceAtaController {
       }
     }
     this.disposables = [];
+    activeAtaControllers.delete(this);
+    if (activeAtaControllers.size === 0) {
+      closeSharedAtaDb();
+    }
   }
 }
 

@@ -315,14 +315,53 @@ export function buildPreviewShims(): string {
       console.warn('[code-lab] preview: could not report CSP violation', err);
     }
   });
-  function serializeArg(arg) {
-    if (typeof arg !== 'object' || arg === null) return String(arg);
+  function describeElement(el) {
+    var tag = el.tagName ? String(el.tagName).toLowerCase() : 'element';
+    var id = el.id ? '#' + String(el.id) : '';
+    var cls = typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
+      : '';
+    return '<' + tag + id + cls + '>';
+  }
+  function serializeValue(arg, replMode) {
+    if (arg === undefined) return 'undefined';
+    if (arg === null) return 'null';
+    var t = typeof arg;
+    if (t === 'string') return replMode ? JSON.stringify(arg) : arg;
+    if (t === 'number' || t === 'boolean' || t === 'symbol') return String(arg);
+    if (t === 'bigint') return String(arg) + 'n';
+    if (t === 'function') return '[Function' + (arg.name ? ': ' + arg.name : '') + ']';
+    if (arg instanceof Error) {
+      return arg.stack ? String(arg.stack) : String(arg.name || 'Error') + ': ' + String(arg.message || '');
+    }
+    if (arg && typeof arg.nodeType === 'number' && arg.nodeType === 1) {
+      return describeElement(arg);
+    }
+    var seen = typeof WeakSet === 'function' ? new WeakSet() : null;
     try {
-      return JSON.stringify(arg);
+      var out = JSON.stringify(arg, function (_key, val) {
+        if (typeof val === 'bigint') return String(val) + 'n';
+        if (typeof val === 'function') return '[Function' + (val.name ? ': ' + val.name : '') + ']';
+        if (typeof val === 'symbol') return String(val);
+        if (val instanceof Error) return String(val.name || 'Error') + ': ' + String(val.message || '');
+        if (val && typeof val.nodeType === 'number' && val.nodeType === 1) return describeElement(val);
+        if (typeof val === 'object' && val !== null) {
+          if (seen) {
+            if (seen.has(val)) return '[Circular]';
+            seen.add(val);
+          }
+        }
+        return val;
+      });
+      if (typeof out !== 'string') return String(arg);
+      return out.length > 4000 ? out.slice(0, 4000) + '…' : out;
     } catch (err) {
       void err;
       return '[Circular/Unserializable]';
     }
+  }
+  function serializeArg(arg) {
+    return serializeValue(arg, false);
   }
   ['log', 'warn', 'error', 'info'].forEach(function (level) {
     var orig = console[level];
@@ -452,6 +491,35 @@ export function buildPreviewShims(): string {
     return { port: null, path: pathPart };
   }
 
+  function formatEvalError(err) {
+    if (err instanceof Error) {
+      var name = err.name ? String(err.name) : 'Error';
+      var message = err.message ? String(err.message) : '';
+      return {
+        error: message ? name + ': ' + message : name,
+        stack: err.stack ? String(err.stack) : null
+      };
+    }
+    return {
+      error: serializeValue(err, false),
+      stack: null
+    };
+  }
+  function postEvalResult(reqId, ok, payload) {
+    try {
+      parent.postMessage({
+        type: 'codelab:preview-eval-result',
+        reqId: reqId,
+        ok: ok,
+        value: ok ? payload.value : undefined,
+        error: ok ? undefined : payload.error,
+        stack: ok ? null : (payload.stack || null)
+      }, '*');
+    } catch (err) {
+      void err;
+    }
+  }
+
   window.addEventListener('message', function (event) {
     if (event && event.source && event.source !== window.parent) return;
     var data = event && event.data;
@@ -461,6 +529,42 @@ export function buildPreviewShims(): string {
       if (!entry) return;
       pendingFetches.delete(data.reqId);
       entry.resolve(data);
+    } else if (data.type === 'codelab:preview-eval' && data.reqId && typeof data.code === 'string') {
+      var reqId = String(data.reqId);
+      var code = data.code;
+      var settled = false;
+      var finish = function (ok, payload) {
+        if (settled) return;
+        settled = true;
+        postEvalResult(reqId, ok, payload);
+      };
+      try {
+        var result;
+        try {
+          result = (0, eval)(code);
+        } catch (syntaxErr) {
+          var trimmed = code.trim();
+          if (syntaxErr instanceof SyntaxError && trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') {
+            result = (0, eval)('(' + code + ')');
+          } else {
+            throw syntaxErr;
+          }
+        }
+        if (result && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function') {
+          result.then(
+            function (resolved) {
+              finish(true, { value: serializeValue(resolved, true) });
+            },
+            function (rejected) {
+              finish(false, formatEvalError(rejected));
+            }
+          );
+        } else {
+          finish(true, { value: serializeValue(result, true) });
+        }
+      } catch (evalErr) {
+        finish(false, formatEvalError(evalErr));
+      }
     }
   });
 
@@ -511,17 +615,39 @@ export function buildPreviewShims(): string {
             }
             var status = Number(payload && payload.status) || 200;
             var resHeaders = (payload && payload.headers) || { 'content-type': 'text/plain; charset=utf-8' };
-            var body = payload && payload.body !== undefined ? String(payload.body) : '';
+            var isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+            var rawBody = payload ? payload.body : undefined;
+            var isBinaryBody = rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody) || Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]';
+            var body = (isNullBodyStatus || rawBody === null) ? null : (isBinaryBody ? rawBody : (rawBody !== undefined ? String(rawBody) : ''));
             try {
-              resolve(new Response(body, { status: status, statusText: String(payload.statusText || 'OK'), headers: resHeaders }));
+              resolve(new Response(body, { status: status, statusText: String((payload && payload.statusText) || 'OK'), headers: resHeaders }));
             } catch (err) {
               void err;
+              var decodeText = function () {
+                if (body === null || body === undefined) return '';
+                if (typeof body === 'string') return body;
+                if (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
+                  return new TextDecoder('utf-8').decode(body);
+                }
+                return String(body);
+              };
+              var toArrayBuffer = function () {
+                if (body instanceof ArrayBuffer || Object.prototype.toString.call(body) === '[object ArrayBuffer]') {
+                  return body.slice(0);
+                }
+                if (ArrayBuffer.isView(body)) {
+                  return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+                }
+                if (body === null || body === undefined) return new ArrayBuffer(0);
+                return new TextEncoder().encode(String(body)).buffer;
+              };
               resolve({
                 ok: status >= 200 && status < 300,
                 status: status,
                 headers: { get: function (k) { return resHeaders[String(k).toLowerCase()] || resHeaders[k] || null; } },
-                text: function () { return Promise.resolve(body); },
-                json: function () { return Promise.resolve(JSON.parse(body)); }
+                text: function () { return Promise.resolve(decodeText()); },
+                json: function () { return Promise.resolve().then(function () { return JSON.parse(decodeText()); }); },
+                arrayBuffer: function () { return Promise.resolve(toArrayBuffer()); }
               });
             }
           }

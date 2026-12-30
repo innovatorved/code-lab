@@ -25,8 +25,7 @@
   </script>
   
   <link rel="stylesheet" href="/dist/code-lab.css">
-  <link rel="stylesheet" href="/dist/code-lab-sql.css">
-  <script is:inline src="/dist/code-lab.js"></script>
+  <script is:inline defer src="/dist/code-lab.js"></script>
 
   <style is:global>
     @font-face {
@@ -1268,8 +1267,90 @@
       const topbarWorkspaceLabel = document.getElementById('cloud-topbar-workspace');
       const chipItems = document.querySelectorAll('.chip-item');
       const versionStatusLabel = document.getElementById('version-status-label');
-      if (versionStatusLabel && window.CodeLab && window.CodeLab.version) {
-        versionStatusLabel.textContent = `v${window.CodeLab.version}`;
+      function syncVersionStatusLabel() {
+        if (versionStatusLabel && window.CodeLab && window.CodeLab.version) {
+          versionStatusLabel.textContent = `v${window.CodeLab.version}`;
+        }
+      }
+      syncVersionStatusLabel();
+
+      let codeLabReadyPromise = null;
+      let pendingLaunchSeq = 0;
+
+      function whenCodeLabReady() {
+        if (window.CodeLab) {
+          return Promise.resolve(window.CodeLab);
+        }
+        if (!codeLabReadyPromise) {
+          codeLabReadyPromise = new Promise((resolve, reject) => {
+            const finish = () => {
+              if (window.CodeLab) {
+                resolve(window.CodeLab);
+                return true;
+              }
+              return false;
+            };
+            if (finish()) return;
+
+            const scriptEl = document.querySelector('script[src*="/dist/code-lab.js"]');
+            const cleanup = () => {
+              document.removeEventListener('DOMContentLoaded', onDomContentLoaded);
+              if (scriptEl) {
+                scriptEl.removeEventListener('load', onScriptLoad);
+                scriptEl.removeEventListener('error', onScriptError);
+              }
+            };
+            const onScriptLoad = () => {
+              if (finish()) cleanup();
+            };
+            const onDomContentLoaded = () => {
+              if (finish()) {
+                cleanup();
+              } else {
+                cleanup();
+                reject(new Error('CodeLab SDK failed to initialize'));
+              }
+            };
+            const onScriptError = () => {
+              cleanup();
+              reject(new Error('Failed to load /dist/code-lab.js'));
+            };
+
+            if (scriptEl) {
+              scriptEl.addEventListener('load', onScriptLoad);
+              scriptEl.addEventListener('error', onScriptError);
+            }
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', onDomContentLoaded);
+            } else {
+              setTimeout(() => {
+                if (finish()) {
+                  cleanup();
+                } else {
+                  cleanup();
+                  reject(new Error('CodeLab SDK failed to initialize'));
+                }
+              }, 0);
+            }
+          });
+        }
+        return codeLabReadyPromise;
+      }
+
+      function runWhenCodeLabReady(task) {
+        const seq = ++pendingLaunchSeq;
+        if (window.CodeLab) {
+          return task();
+        }
+        return whenCodeLabReady()
+          .then(() => {
+            if (seq !== pendingLaunchSeq) return null;
+            return task();
+          })
+          .catch((err) => {
+            console.error('[code-lab] Deferred runtime initialization failed:', err);
+            return null;
+          });
       }
 
       let ideInstance = null;
@@ -1281,6 +1362,7 @@
       let sessionGitHubToken = '';
       let rateLimitTimerId = null;
       let lastAttemptedRepo = '';
+      let lastAttemptedIsolate = false;
 
       function updateTopbarWorkspaceLabel(label) {
         if (!topbarWorkspaceLabel) return;
@@ -1452,7 +1534,16 @@
           sessionGitHubToken = enteredToken;
           const repoToClone = (repoInput && repoInput.value.trim()) || lastAttemptedRepo;
           if (repoToClone) {
-            executeClone(repoToClone, { forceClone: true, skipConfirm: true, token: sessionGitHubToken });
+            const sameRepoAsLastAttempt = repoToClone === lastAttemptedRepo;
+            if (!sameRepoAsLastAttempt) {
+              lastAttemptedIsolate = false;
+            }
+            executeClone(repoToClone, {
+              forceClone: true,
+              skipConfirm: true,
+              isolate: sameRepoAsLastAttempt ? lastAttemptedIsolate : false,
+              token: sessionGitHubToken
+            });
           }
         });
       }
@@ -1527,43 +1618,13 @@
       }
 
       function openLauncherOverlay() {
-        const launcherBtn = mountEl.querySelector('#cloud-ide-launcher-btn');
         const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        const returnFocusEl =
-          launcherBtn && launcherBtn.offsetParent !== null
-            ? launcherBtn
-            : activeEl || openLauncherBtn || undefined;
+        const returnFocusEl = activeEl || openLauncherBtn || undefined;
         launcherOpenedByButton = true;
         showLandingOverlay({
           initialFocus: repoInput,
           returnFocusEl
         });
-      }
-
-      function mountLauncherButton() {
-        const actionsBar = mountEl.querySelector('.codelab-editor-actions__run');
-        if (!actionsBar) return;
-        if (actionsBar.querySelector('#cloud-ide-launcher-btn')) return;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.id = 'cloud-ide-launcher-btn';
-        btn.className = 'codelab-btn cl-launcher-btn';
-        btn.setAttribute('title', 'Open Launcher');
-        btn.setAttribute('aria-label', 'Open Launcher');
-        btn.innerHTML =
-          '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor">' +
-          '<rect x="2" y="2" width="5" height="5" rx="1"/>' +
-          '<rect x="9" y="2" width="5" height="5" rx="1"/>' +
-          '<rect x="2" y="9" width="5" height="5" rx="1"/>' +
-          '<rect x="9" y="9" width="5" height="5" rx="1"/>' +
-          '</svg><span>Launcher</span>';
-        btn.addEventListener('click', openLauncherOverlay);
-        const stopBtn = actionsBar.querySelector('#cl-stop-btn');
-        if (stopBtn) {
-          actionsBar.insertBefore(btn, stopBtn);
-        } else {
-          actionsBar.prepend(btn);
-        }
       }
 
       function saveSessionMeta(meta) {
@@ -1725,7 +1786,6 @@
               }
             });
           }
-          mountLauncherButton();
         }
         updateTopbarWorkspaceLabel(options.title || (ideInstance && ideInstance.title) || targetLabId);
         // Exposed for the demo console and for end-to-end tests that need the
@@ -1736,9 +1796,19 @@
 
       async function executeClone(targetRepo, options = {}) {
         if (!targetRepo) return;
+        const launchSeq = ++pendingLaunchSeq;
         const cleanRepoName = targetRepo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
         const labId = 'repo-' + cleanRepoName;
         if (!options.forceClone && hasSavedFilesForLab(labId)) {
+          if (!window.CodeLab) {
+            try {
+              await whenCodeLabReady();
+            } catch (err) {
+              renderCloneError(err, targetRepo);
+              return;
+            }
+            if (launchSeq !== pendingLaunchSeq) return;
+          }
           const ide = ensureIde({ labId });
           saveSessionMeta({ mode: 'repo', repo: targetRepo, labId });
           hideLandingOverlay({ restoreFocus: false });
@@ -1751,8 +1821,18 @@
           return;
         }
 
+        let shouldIsolate = Boolean(options.isolate);
         let targetLabId = labId;
         if (!options.skipConfirm && options.forceClone && (hasSavedFilesForLab(labId) || (ideInstance && ideInstance._needsWorkspaceConfirm()))) {
+          if (!window.CodeLab) {
+            try {
+              await whenCodeLabReady();
+            } catch (err) {
+              renderCloneError(err, targetRepo);
+              return;
+            }
+            if (launchSeq !== pendingLaunchSeq) return;
+          }
           const ide = ensureIde();
           if (ide && typeof ide._showWorkspaceConfirmModal === 'function') {
             hideLandingOverlay({ restoreFocus: false });
@@ -1766,6 +1846,7 @@
               return;
             }
             if (choice === 'isolated') {
+              shouldIsolate = true;
               targetLabId = `${labId}-${Date.now().toString(36)}`;
             }
             showLandingOverlay();
@@ -1776,6 +1857,7 @@
         hideCloneError();
         hideTruncationBanner();
         lastAttemptedRepo = targetRepo;
+        lastAttemptedIsolate = shouldIsolate;
         progressBox.innerHTML = '';
         if (progressWrapper) progressWrapper.classList.add('active');
         if (cancelBtn) cancelBtn.classList.add('active');
@@ -1793,6 +1875,14 @@
         const effectiveToken = typeof options.token === 'string' ? options.token.trim() : sessionGitHubToken;
 
         try {
+          if (!window.CodeLab) {
+            await whenCodeLabReady();
+          }
+          if (controller.signal.aborted) {
+            const abortErr = new Error('Clone cancelled');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+          }
           // If an IDE instance already exists, reuse it so transactional staging VFS
           // rollback preserves the previous workspace if the clone is cancelled or fails.
           const ide = ideInstance || ensureIde({ labId: targetLabId });
@@ -1817,6 +1907,8 @@
           let latestTruncation = null;
           const result = await cloneFn(targetRepo, {
             intoRoot: true,
+            isolate: shouldIsolate,
+            replace: !shouldIsolate,
             signal: controller.signal,
             token: effectiveToken || undefined,
             onProgress: (evt) => {
@@ -1843,8 +1935,10 @@
             hideTruncationBanner();
           }
 
+          lastAttemptedIsolate = false;
+
           // Update URL without full reload (never include auth tokens in URL or storage)
-          replaceUrlParams({ repo: targetRepo });
+          replaceUrlParams({ repo: targetRepo, workspace: ide.labId || undefined });
           saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: ide.labId || targetLabId });
           updateTopbarWorkspaceLabel(targetRepo);
 
@@ -1881,7 +1975,10 @@
       landingForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const val = repoInput.value.trim();
-        if (val) executeClone(val, { forceClone: true });
+        if (val) {
+          lastAttemptedIsolate = false;
+          executeClone(val, { forceClone: true });
+        }
       });
 
       chipItems.forEach(chip => {
@@ -1924,6 +2021,9 @@
       };
 
       function openSystemDesignDemo(kind, opts = {}) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openSystemDesignDemo(kind, opts));
+        }
         const isShortener = kind === 'sd-shortener';
         const labId = isShortener ? 'sd-shortener-demo' : 'sd-cluster-demo';
         const demoFiles = isShortener ? SD_SHORTENER_DEMO_FILES : SD_CLUSTER_DEMO_FILES;
@@ -1958,6 +2058,9 @@
       };
 
       function openFrameworkDemo(opts = {}) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openFrameworkDemo(opts));
+        }
         const labId = 'react-demo';
         const hadSaved = hasSavedFilesForLab(labId);
         const ide = ensureIde({ labId, files: REACT_DEMO_FILES, entry: 'main.tsx' });
@@ -1987,6 +2090,9 @@
       };
 
       function openLanguageDemo(kind, opts = {}) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openLanguageDemo(kind, opts));
+        }
         const isCpp = kind === 'cpp';
         const labId = isCpp ? 'cpp-wasi-demo' : 'python-pyodide-demo';
         const demoFiles = isCpp ? CPP_DEMO_FILES : PYTHON_DEMO_FILES;
@@ -2134,6 +2240,9 @@
       }
 
       function openSqlDemo(opts = {}) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openSqlDemo(opts));
+        }
         const desc = getDemoDescriptorByLabId('sql-studio-demo');
         const labId = desc.labId;
         const hadSaved = hasSavedFilesForLab(labId);
@@ -2166,6 +2275,9 @@
       }
 
       function openBlankWorkspace(opts = {}) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openBlankWorkspace(opts));
+        }
         if (ideInstance && typeof ideInstance.openBlankWorkspace === 'function') {
           hideLandingOverlay({ restoreFocus: false });
           ideInstance.openBlankWorkspace({ ui: true, force: Boolean(opts && opts.force) }).then((newId) => {
@@ -2190,35 +2302,79 @@
         }
       }
 
-      const ModalDialogControllerCtor =
-        (window.CodeLab && window.CodeLab.modular && window.CodeLab.modular.ModalDialogController) ||
-        (window.CodeLabModular && window.CodeLabModular.ModalDialogController) ||
-        null;
+      let landingDialogController = null;
+      let fallbackDialogListenersAttached = false;
 
-      const landingDialogController = ModalDialogControllerCtor
-        ? new ModalDialogControllerCtor(landingOverlay, {
-            isBackdropClick: (ev) => {
-              const card = landingOverlay.querySelector('.landing-card');
-              return Boolean(card && !card.contains(ev.target));
-            },
-            onRequestClose: (reason) => {
-              if (reason === 'backdrop') {
-                if (!ideInstance) return false;
-                hideLandingOverlay({ restoreFocus: true });
-                return false;
-              }
-              if (!ideInstance) {
-                openBlankWorkspace();
-                return false;
-              }
+      function handleFallbackCancel(e) {
+        e.preventDefault();
+        if (!ideInstance) {
+          openBlankWorkspace();
+        } else {
+          hideLandingOverlay({ restoreFocus: true });
+        }
+      }
+
+      function handleFallbackBackdropClick(e) {
+        const card = document.querySelector('.landing-card');
+        if (card && !card.contains(e.target) && ideInstance) {
+          hideLandingOverlay({ restoreFocus: true });
+        }
+      }
+
+      function detachFallbackDialogListeners() {
+        if (!fallbackDialogListenersAttached) return;
+        landingOverlay.removeEventListener('cancel', handleFallbackCancel);
+        landingOverlay.removeEventListener('click', handleFallbackBackdropClick);
+        fallbackDialogListenersAttached = false;
+      }
+
+      function initLandingDialogController() {
+        if (landingDialogController) return landingDialogController;
+        const ModalDialogControllerCtor =
+          (window.CodeLab && window.CodeLab.modular && window.CodeLab.modular.ModalDialogController) ||
+          (window.CodeLabModular && window.CodeLabModular.ModalDialogController) ||
+          null;
+        if (!ModalDialogControllerCtor) return null;
+
+        detachFallbackDialogListeners();
+        landingDialogController = new ModalDialogControllerCtor(landingOverlay, {
+          isBackdropClick: (ev) => {
+            const card = landingOverlay.querySelector('.landing-card');
+            return Boolean(card && !card.contains(ev.target));
+          },
+          onRequestClose: (reason) => {
+            if (reason === 'backdrop') {
+              if (!ideInstance) return false;
               hideLandingOverlay({ restoreFocus: true });
               return false;
-            },
-            onAfterClose: () => {
-              landingOverlay.classList.add('hidden');
             }
-          })
-        : null;
+            if (!ideInstance) {
+              openBlankWorkspace();
+              return false;
+            }
+            hideLandingOverlay({ restoreFocus: true });
+            return false;
+          },
+          onAfterClose: () => {
+            landingOverlay.classList.add('hidden');
+          }
+        });
+
+        const isVisibleOpen =
+          !landingOverlay.classList.contains('hidden') &&
+          Boolean(landingOverlay.open || landingOverlay.hasAttribute('open'));
+        if (isVisibleOpen) {
+          const activeInside =
+            document.activeElement instanceof HTMLElement &&
+            landingOverlay.contains(document.activeElement)
+              ? document.activeElement
+              : repoInput;
+          landingDialogController.open({ initialFocus: activeInside });
+        }
+        return landingDialogController;
+      }
+
+      initLandingDialogController();
 
       function showLandingOverlay(opts = {}) {
         landingOverlay.classList.remove('hidden');
@@ -2259,11 +2415,13 @@
 
       if (openWelcomeBtn) {
         openWelcomeBtn.addEventListener('click', () => {
-          const ide = ensureIde();
-          closeLandingOverlay(false);
-          if (ide && typeof ide.openWelcomeTab === 'function') {
-            ide.openWelcomeTab();
-          }
+          runWhenCodeLabReady(() => {
+            const ide = ensureIde();
+            closeLandingOverlay(false);
+            if (ide && typeof ide.openWelcomeTab === 'function') {
+              ide.openWelcomeTab();
+            }
+          });
         });
       }
 
@@ -2279,23 +2437,24 @@
       }
 
       if (!landingDialogController) {
-        landingOverlay.addEventListener('cancel', (e) => {
-          e.preventDefault();
-          if (!ideInstance) {
-            openBlankWorkspace();
-          } else {
-            hideLandingOverlay({ restoreFocus: true });
-          }
-        });
-        landingOverlay.addEventListener('click', (e) => {
-          const card = document.querySelector('.landing-card');
-          if (card && !card.contains(e.target) && ideInstance) {
-            hideLandingOverlay({ restoreFocus: true });
-          }
-        });
+        landingOverlay.addEventListener('cancel', handleFallbackCancel);
+        landingOverlay.addEventListener('click', handleFallbackBackdropClick);
+        fallbackDialogListenersAttached = true;
       }
 
+      whenCodeLabReady()
+        .then(() => {
+          syncVersionStatusLabel();
+          initLandingDialogController();
+        })
+        .catch(() => {
+          // Native <dialog> fallback and static version label remain active.
+        });
+
       function hydrateWorkspaceById(targetWorkspaceId) {
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => hydrateWorkspaceById(targetWorkspaceId));
+        }
         const demoDesc = getDemoDescriptorByLabId(targetWorkspaceId);
         if (demoDesc) {
           const hadSaved = hasSavedFilesForLab(targetWorkspaceId);
@@ -2348,57 +2507,101 @@
       const urlBlank = initialParams.get('blank') === '1' || initialParams.get('blank') === 'true' || initialParams.get('empty') === '1';
       const urlWorkspace = initialParams.get('workspace') || initialParams.get('labId');
       const savedSession = loadSessionMeta();
-      if (urlBlank) {
-        openBlankWorkspace({ force: true });
-      } else if (urlWorkspace) {
-        hydrateWorkspaceById(urlWorkspace);
-      } else if (urlDemo === 'react') {
-        openFrameworkDemo({ forceReset: false });
-      } else if (urlDemo === 'sql') {
-        openSqlDemo({ forceReset: false });
-      } else if (urlDemo === 'sd-cluster' || urlDemo === 'sd-shortener') {
-        openSystemDesignDemo(urlDemo, { forceReset: false });
-      } else if (urlDemo === 'cpp' || urlDemo === 'python') {
-        openLanguageDemo(urlDemo, { forceReset: false });
-      } else if (urlRepo) {
-        repoInput.value = urlRepo;
-        executeClone(urlRepo, { forceClone: false });
-      } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'react') {
-        openFrameworkDemo({ forceReset: false });
-      } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'sql') {
-        openSqlDemo({ forceReset: false });
-      } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'sd-cluster' || savedSession.demo === 'sd-shortener')) {
-        openSystemDesignDemo(savedSession.demo, { forceReset: false });
-      } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'cpp' || savedSession.demo === 'python')) {
-        openLanguageDemo(savedSession.demo, { forceReset: false });
-      } else if (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) {
-        if (savedSession.repo) repoInput.value = savedSession.repo;
-        const ide = ensureIde({
-          labId: savedSession.labId,
-          repo: savedSession.repo || undefined,
-          title: savedSession.repo || savedSession.labId
-        });
-        landingOverlay.classList.add('hidden');
-        if (ide) {
-          setTimeout(() => {
-            const ed = ide._editor || ide.editor;
-            if (ed && typeof ed.layout === 'function') ed.layout();
-          }, 50);
+
+      const hasAutoHydrationTarget = Boolean(
+        urlBlank ||
+        urlWorkspace ||
+        urlDemo === 'react' ||
+        urlDemo === 'sql' ||
+        urlDemo === 'sd-cluster' ||
+        urlDemo === 'sd-shortener' ||
+        urlDemo === 'cpp' ||
+        urlDemo === 'python' ||
+        urlRepo ||
+        (savedSession && savedSession.mode === 'demo' && (
+          savedSession.demo === 'react' ||
+          savedSession.demo === 'sql' ||
+          savedSession.demo === 'sd-cluster' ||
+          savedSession.demo === 'sd-shortener' ||
+          savedSession.demo === 'cpp' ||
+          savedSession.demo === 'python'
+        )) ||
+        (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) ||
+        (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab('repo-' + savedSession.repo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase())) ||
+        (savedSession && savedSession.mode === 'workspace' && savedSession.labId) ||
+        (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace')))
+      );
+
+      function runInitialHydration() {
+        if (urlBlank) {
+          openBlankWorkspace({ force: true });
+        } else if (urlWorkspace) {
+          hydrateWorkspaceById(urlWorkspace);
+        } else if (urlDemo === 'react') {
+          openFrameworkDemo({ forceReset: false });
+        } else if (urlDemo === 'sql') {
+          openSqlDemo({ forceReset: false });
+        } else if (urlDemo === 'sd-cluster' || urlDemo === 'sd-shortener') {
+          openSystemDesignDemo(urlDemo, { forceReset: false });
+        } else if (urlDemo === 'cpp' || urlDemo === 'python') {
+          openLanguageDemo(urlDemo, { forceReset: false });
+        } else if (urlRepo) {
+          repoInput.value = urlRepo;
+          executeClone(urlRepo, { forceClone: false });
+        } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'react') {
+          openFrameworkDemo({ forceReset: false });
+        } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'sql') {
+          openSqlDemo({ forceReset: false });
+        } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'sd-cluster' || savedSession.demo === 'sd-shortener')) {
+          openSystemDesignDemo(savedSession.demo, { forceReset: false });
+        } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'cpp' || savedSession.demo === 'python')) {
+          openLanguageDemo(savedSession.demo, { forceReset: false });
+        } else if (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) {
+          if (savedSession.repo) repoInput.value = savedSession.repo;
+          const ide = ensureIde({
+            labId: savedSession.labId,
+            repo: savedSession.repo || undefined,
+            title: savedSession.repo || savedSession.labId
+          });
+          landingOverlay.classList.add('hidden');
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+            }, 50);
+          }
+        } else if (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab('repo-' + savedSession.repo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase())) {
+          repoInput.value = savedSession.repo;
+          executeClone(savedSession.repo, { forceClone: false });
+        } else if (savedSession && savedSession.mode === 'workspace' && savedSession.labId) {
+          hydrateWorkspaceById(savedSession.labId);
+        } else if (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace'))) {
+          const targetLabId = savedSession.labId || 'blank-workspace';
+          const ide = ensureIde({ labId: targetLabId, blank: true, title: 'Blank Workspace', files: {} });
+          hideLandingOverlay({ restoreFocus: false });
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+            }, 50);
+          }
+        } else {
+          showLandingOverlay();
         }
-      } else if (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab('repo-' + savedSession.repo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase())) {
-        repoInput.value = savedSession.repo;
-        executeClone(savedSession.repo, { forceClone: false });
-      } else if (savedSession && savedSession.mode === 'workspace' && savedSession.labId) {
-        hydrateWorkspaceById(savedSession.labId);
-      } else if (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace'))) {
-        const targetLabId = savedSession.labId || 'blank-workspace';
-        const ide = ensureIde({ labId: targetLabId, blank: true, title: 'Blank Workspace', files: {} });
-        hideLandingOverlay({ restoreFocus: false });
-        if (ide) {
-          setTimeout(() => {
-            const ed = ide._editor || ide.editor;
-            if (ed && typeof ed.layout === 'function') ed.layout();
-          }, 50);
+      }
+
+      if (hasAutoHydrationTarget) {
+        if (window.CodeLab) {
+          runInitialHydration();
+        } else {
+          whenCodeLabReady()
+            .then(() => {
+              runInitialHydration();
+            })
+            .catch((err) => {
+              console.error('[code-lab] Auto-hydration failed:', err);
+              showLandingOverlay();
+            });
         }
       } else {
         showLandingOverlay();

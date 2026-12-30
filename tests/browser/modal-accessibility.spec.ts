@@ -194,8 +194,9 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
     await page.goto('/tests/browser/fixtures/');
     await expect(page.locator('.codelab-workbench')).toBeVisible();
 
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const mod = (window as any).CodeLab.modular;
+      await mod.ensureUiDialogs();
       const host = document.createElement('div');
       host.id = 'test-settings-host';
       const trigger = document.createElement('button');
@@ -272,8 +273,9 @@ test.describe('Unified Native Dialog Keyboard Accessibility (WCAG 2.2 Level A)',
     await expect(overlay).toBeHidden();
     await expect(menuBtn).toBeFocused();
 
-    // Clicking #cloud-ide-launcher-btn reopens native <dialog id="landing-overlay"> as a top-layer modal
-    const launcherBtn = page.locator('#cloud-ide-launcher-btn');
+    // Clicking #open-launcher-btn in host topbar reopens native <dialog id="landing-overlay"> as a top-layer modal
+    await expect(page.locator('#cloud-ide-launcher-btn')).toHaveCount(0);
+    const launcherBtn = page.locator('#open-launcher-btn');
     await expect(launcherBtn).toBeVisible();
     await launcherBtn.click();
     await expect(overlay).toBeVisible();

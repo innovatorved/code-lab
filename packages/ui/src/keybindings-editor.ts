@@ -573,7 +573,7 @@ export class KeybindingsEditorController implements IDisposable {
               <span class="cl-kb-header__count" data-cl-kb-role="count"></span>
             </div>
             <div class="cl-kb-header__actions">
-              <button type="button" class="codelab-btn cl-kb-json-btn" data-cl-kb-action="open-json" title="Open Keyboard Shortcuts (JSON) (.codelab/keybindings.json)">Open Keyboard Shortcuts (JSON)</button>
+              <button type="button" class="codelab-btn cl-kb-json-btn" data-cl-kb-action="open-json" aria-label="Open Keyboard Shortcuts (JSON)" title="Open Keyboard Shortcuts (JSON) (.codelab/keybindings.json)"><span class="cl-kb-json-btn__full">Open Keyboard Shortcuts (JSON)</span><span class="cl-kb-json-btn__short" aria-hidden="true">JSON</span></button>
               <button type="button" class="codelab-modal__close" data-cl-action="close-modal" aria-label="Close" title="Close (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
           </div>
@@ -589,9 +589,9 @@ export class KeybindingsEditorController implements IDisposable {
             />
             <div class="cl-kb-chips" role="group" aria-label="Filter by source">
               <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="">All</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:user">@source:user</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:default">@source:default</button>
-              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:plugin">@source:plugin</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:user">User</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:default">Default</button>
+              <button type="button" class="cl-ui-chip cl-kb-chip" data-cl-kb-filter="@source:plugin">Plugin</button>
             </div>
           </div>
           <div class="cl-kb-warning-slot" data-cl-kb-role="warning-slot"></div>
@@ -683,16 +683,25 @@ export class KeybindingsEditorController implements IDisposable {
         const sourceClass = `cl-kb-source cl-kb-source--${escapeHtml(row.source)}`;
         const disabledAttr = disableWrites ? ' disabled' : '';
 
+        const hasWhen = Boolean(row.when);
+        const rowClasses = [
+          'cl-kb-row',
+          isSelected ? 'is-selected' : '',
+          !hasWhen ? 'cl-kb-row--no-when' : ''
+        ]
+          .filter(Boolean)
+          .join(' ');
+
         return `
-          <tr class="cl-kb-row${isSelected ? ' is-selected' : ''}" data-cl-kb-row-id="${escapeHtml(row.rowId)}" data-cl-kb-command="${escapeHtml(row.commandId)}">
-            <td class="cl-kb-cell-cmd">
+          <tr class="${rowClasses}" data-cl-kb-row-id="${escapeHtml(row.rowId)}" data-cl-kb-command="${escapeHtml(row.commandId)}">
+            <td class="cl-kb-cell-cmd" data-label="Command">
               <div class="cl-kb-cmd-title">${escapeHtml(row.title)}</div>
               <div class="cl-kb-cmd-id">${escapeHtml(row.commandId)}</div>
             </td>
-            <td class="cl-kb-cell-kbd">${kbdHtml}</td>
-            <td class="cl-kb-cell-when">${whenHtml}</td>
-            <td class="cl-kb-cell-source"><span class="${sourceClass}">${escapeHtml(sourceLabel)}</span></td>
-            <td class="cl-kb-cell-actions">
+            <td class="cl-kb-cell-kbd" data-label="Keybinding">${kbdHtml}</td>
+            <td class="cl-kb-cell-when${hasWhen ? '' : ' is-empty'}" data-label="When">${whenHtml}</td>
+            <td class="cl-kb-cell-source" data-label="Source"><span class="${sourceClass}">${escapeHtml(sourceLabel)}</span></td>
+            <td class="cl-kb-cell-actions" data-label="Actions">
               <div class="cl-kb-actions">
                 <button type="button" class="codelab-btn cl-kb-action-btn" data-cl-kb-action="edit" data-cl-kb-row-id="${escapeHtml(row.rowId)}"${disabledAttr}>Edit</button>
                 ${
@@ -941,6 +950,30 @@ export class KeybindingsEditorController implements IDisposable {
         e.preventDefault();
         e.stopPropagation();
         this.cancelRecording();
+        return;
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const recorderEl = this.host?.querySelector<HTMLElement>('[data-cl-kb-recorder="active"]');
+      const activeActionBtn =
+        activeEl && recorderEl && recorderEl.contains(activeEl)
+          ? activeEl.closest<HTMLButtonElement>('button[data-cl-kb-action]')
+          : null;
+      const isSpace = e.key === ' ' || e.key === 'Spacebar' || e.code === 'Space';
+
+      if (activeActionBtn && noMods && (e.key === 'Enter' || isSpace)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const activeAction = activeActionBtn.dataset.clKbAction;
+        if (activeAction === 'recorder-cancel') {
+          this.cancelRecording();
+        } else if (
+          activeAction === 'recorder-confirm' &&
+          !activeActionBtn.disabled &&
+          this.recordedChord
+        ) {
+          this.confirmRecording();
+        }
         return;
       }
 

@@ -84,6 +84,7 @@ const ROOT_MANIFEST_NAMES: ReadonlySet<string> = new Set([
 const MAX_ZIP_ENTRIES = 10000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
 const BINARY_SAMPLE_BYTES = 8192;
+const DEFLATE_CONCURRENCY = 8;
 
 export interface ExtractZipOptions {
   /** Skip non-UTF-8 / binary entries instead of decoding them as text. */
@@ -106,34 +107,43 @@ export interface ExtractZipDetailedResult {
 }
 
 /**
+ * Single-pass binary detection and UTF-8 text decoding.
+ * Checks for NUL bytes, excessive non-whitespace control characters (> 10% in
+ * the first 8192 bytes), and strict UTF-8 validity. Returns the decoded string
+ * if the buffer is valid UTF-8 text, or `null` if it is binary.
+ */
+function decodeTextIfNotBinary(bytes: Uint8Array): string | null {
+  if (bytes.length === 0) return '';
+
+  const sampleLen = Math.min(bytes.length, BINARY_SAMPLE_BYTES);
+  let controlCount = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i];
+    if (b === 0x00) return null;
+    if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) {
+      controlCount++;
+    }
+  }
+  if (sampleLen > 0 && controlCount / sampleLen > 0.1) {
+    return null;
+  }
+
+  try {
+    return strictTextDecoder.decode(bytes);
+  } catch (err) {
+    void err;
+    return null;
+  }
+}
+
+/**
  * Detects whether a byte buffer contains binary (non-UTF-8 text) content.
  * Checks for NUL bytes, excessive non-whitespace control characters, and
  * strict UTF-8 validity.
  */
 export function isBinaryBytes(data: Uint8Array | ArrayBuffer): boolean {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (bytes.length === 0) return false;
-
-  const sampleLen = Math.min(bytes.length, BINARY_SAMPLE_BYTES);
-  let controlCount = 0;
-  for (let i = 0; i < sampleLen; i++) {
-    const b = bytes[i];
-    if (b === 0x00) return true;
-    if (b < 0x09 || (b > 0x0d && b < 0x20) || b === 0x7f) {
-      controlCount++;
-    }
-  }
-  if (sampleLen > 0 && controlCount / sampleLen > 0.1) {
-    return true;
-  }
-
-  try {
-    strictTextDecoder.decode(bytes);
-    return false;
-  } catch (err) {
-    void err;
-    return true;
-  }
+  return decodeTextIfNotBinary(bytes) === null;
 }
 
 /**
@@ -224,44 +234,133 @@ function getNodeZlib(): NodeZlibLike | null {
   return null;
 }
 
+interface InflateBudget {
+  readonly maxTotalBytes: number;
+  liveTotalBytes: number;
+  fatalError: Error | null;
+  readonly activeReaders: Set<ReadableStreamDefaultReader<Uint8Array>>;
+  fail(err: Error): void;
+}
+
+function createInflateBudget(maxTotalBytes: number): InflateBudget {
+  const activeReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>();
+  const budget: InflateBudget = {
+    maxTotalBytes,
+    liveTotalBytes: 0,
+    fatalError: null,
+    activeReaders,
+    fail(err: Error): void {
+      if (budget.fatalError === null) {
+        budget.fatalError = err;
+      }
+      if (activeReaders.size > 0) {
+        const readers = Array.from(activeReaders);
+        activeReaders.clear();
+        for (const r of readers) {
+          r.cancel().catch((cancelErr: unknown) => {
+            void cancelErr;
+          });
+        }
+      }
+    }
+  };
+  return budget;
+}
+
+type InflateOutcome =
+  { status: 'ok'; bytes: Uint8Array } | { status: 'oversized' } | { status: 'aborted' };
+
 async function inflateRawWithDecompressionStream(
   compressed: Uint8Array,
-  maxBytes: number,
-  entryName: string
-): Promise<Uint8Array> {
-  const copy = new Uint8Array(compressed.byteLength);
-  copy.set(compressed);
-  const inputStream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(copy);
-      controller.close();
-    }
-  });
+  maxFileBytes: number | null,
+  budget: InflateBudget
+): Promise<InflateOutcome> {
+  if (budget.fatalError !== null) {
+    return { status: 'aborted' };
+  }
+
   const ds = new DecompressionStream('deflate-raw');
-  const decompressedStream = inputStream.pipeThrough(
-    ds as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
-  );
-  const reader = decompressedStream.getReader();
+  const writer = (ds.writable as WritableStream<Uint8Array>).getWriter();
+  const reader = (ds.readable as ReadableStream<Uint8Array>).getReader();
+
+  if (budget.fatalError !== null) {
+    try {
+      await reader.cancel();
+    } catch (err) {
+      void err;
+    }
+    try {
+      await writer.abort();
+    } catch (err) {
+      void err;
+    }
+    return { status: 'aborted' };
+  }
+
+  const writePromise = writer.write(compressed).then(() => writer.close());
+  writePromise.catch((err: unknown) => {
+    void err;
+  });
+
+  budget.activeReaders.add(reader);
   const chunks: Uint8Array[] = [];
   let totalLen = 0;
 
-  while (true) {
-    const step = await reader.read();
-    if (step.done) break;
-    if (step.value) {
-      totalLen += step.value.byteLength;
-      if (totalLen > maxBytes) {
-        try {
-          await reader.cancel();
-        } catch (err) {
-          void err;
-        }
-        throw new Error(
-          `ZIP entry "${entryName}" exceeds maximum uncompressed size limit (${maxBytes} bytes)`
-        );
+  try {
+    while (true) {
+      const step = await reader.read();
+      if (budget.fatalError !== null) {
+        return { status: 'aborted' };
       }
-      chunks.push(step.value);
+      if (step.done) break;
+      if (step.value) {
+        const chunkLen = step.value.byteLength;
+        const nextEntryBytes = totalLen + chunkLen;
+        const nextLiveTotal = budget.liveTotalBytes + chunkLen;
+
+        if (maxFileBytes !== null && nextEntryBytes > maxFileBytes) {
+          const remainingAtEntryStart = budget.maxTotalBytes - (budget.liveTotalBytes - totalLen);
+          if (maxFileBytes < remainingAtEntryStart) {
+            budget.liveTotalBytes -= totalLen;
+            try {
+              await reader.cancel();
+            } catch (err) {
+              void err;
+            }
+            return { status: 'oversized' };
+          }
+          budget.fail(
+            new Error(
+              `ZIP archive exceeds maximum uncompressed size limit (${budget.maxTotalBytes} bytes)`
+            )
+          );
+          return { status: 'aborted' };
+        }
+
+        if (nextLiveTotal > budget.maxTotalBytes) {
+          budget.fail(
+            new Error(
+              `ZIP archive exceeds maximum uncompressed size limit (${budget.maxTotalBytes} bytes)`
+            )
+          );
+          return { status: 'aborted' };
+        }
+
+        totalLen = nextEntryBytes;
+        budget.liveTotalBytes = nextLiveTotal;
+        chunks.push(step.value);
+      }
     }
+    await writePromise;
+  } finally {
+    budget.activeReaders.delete(reader);
+  }
+
+  if (chunks.length === 0) {
+    return { status: 'ok', bytes: new Uint8Array(0) };
+  }
+  if (chunks.length === 1) {
+    return { status: 'ok', bytes: chunks[0] };
   }
 
   const out = new Uint8Array(totalLen);
@@ -270,41 +369,97 @@ async function inflateRawWithDecompressionStream(
     out.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return out;
+  return { status: 'ok', bytes: out };
+}
+
+function inflateRawWithNodeZlib(
+  zlib: NodeZlibLike,
+  compressed: Uint8Array,
+  maxFileBytes: number | null,
+  entryName: string,
+  budget: InflateBudget
+): InflateOutcome {
+  if (budget.fatalError !== null) {
+    return { status: 'aborted' };
+  }
+  const remainingTotal = Math.max(0, budget.maxTotalBytes - budget.liveTotalBytes);
+  const inflateCap =
+    maxFileBytes !== null ? Math.min(maxFileBytes, remainingTotal) : remainingTotal;
+  try {
+    const inflated = zlib.inflateRawSync!(compressed, { maxOutputLength: inflateCap });
+    const bytes = new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+    budget.liveTotalBytes += bytes.byteLength;
+    if (budget.liveTotalBytes > budget.maxTotalBytes) {
+      budget.fail(
+        new Error(
+          `ZIP archive exceeds maximum uncompressed size limit (${budget.maxTotalBytes} bytes)`
+        )
+      );
+      return { status: 'aborted' };
+    }
+    return { status: 'ok', bytes };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isLimitErr =
+      msg.includes('maxOutputLength') ||
+      msg.includes('Cannot create a Buffer larger than') ||
+      msg.includes('ERR_BUFFER_OUT_OF_BOUNDS') ||
+      err instanceof RangeError;
+    if (isLimitErr) {
+      if (maxFileBytes !== null && inflateCap === maxFileBytes && maxFileBytes < remainingTotal) {
+        return { status: 'oversized' };
+      }
+      budget.fail(
+        new Error(
+          `ZIP archive exceeds maximum uncompressed size limit (${budget.maxTotalBytes} bytes)`
+        )
+      );
+      return { status: 'aborted' };
+    }
+    budget.fail(new Error(`Failed to inflate DEFLATE entry "${entryName}": ${msg}`));
+    return { status: 'aborted' };
+  }
 }
 
 async function inflateRawBytes(
   compressed: Uint8Array,
-  maxBytes: number,
-  entryName: string
-): Promise<Uint8Array> {
+  maxFileBytes: number | null,
+  entryName: string,
+  budget: InflateBudget
+): Promise<InflateOutcome> {
+  if (budget.fatalError !== null) {
+    return { status: 'aborted' };
+  }
+
   if (typeof DecompressionStream !== 'undefined' && typeof ReadableStream !== 'undefined') {
     try {
-      return await inflateRawWithDecompressionStream(compressed, maxBytes, entryName);
+      return await inflateRawWithDecompressionStream(compressed, maxFileBytes, budget);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('exceeds maximum uncompressed size limit')) {
-        throw err;
+      if (budget.fatalError !== null) {
+        return { status: 'aborted' };
       }
+      const msg = err instanceof Error ? err.message : String(err);
       // Fall back to Node/Bun zlib if runtime does not support 'deflate-raw'
       const zlib = getNodeZlib();
       if (zlib && typeof zlib.inflateRawSync === 'function') {
-        const inflated = zlib.inflateRawSync(compressed, { maxOutputLength: maxBytes });
-        return new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+        return inflateRawWithNodeZlib(zlib, compressed, maxFileBytes, entryName, budget);
       }
-      throw new Error(`Failed to inflate DEFLATE entry "${entryName}": ${msg}`);
+      budget.fail(new Error(`Failed to inflate DEFLATE entry "${entryName}": ${msg}`));
+      return { status: 'aborted' };
     }
   }
 
   const zlib = getNodeZlib();
   if (zlib && typeof zlib.inflateRawSync === 'function') {
-    const inflated = zlib.inflateRawSync(compressed, { maxOutputLength: maxBytes });
-    return new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+    return inflateRawWithNodeZlib(zlib, compressed, maxFileBytes, entryName, budget);
   }
 
-  throw new Error(
-    `DEFLATE decompression is unavailable in this runtime for "${entryName}" (missing DecompressionStream and node:zlib)`
+  budget.fail(
+    new Error(
+      `DEFLATE decompression is unavailable in this runtime for "${entryName}" (missing DecompressionStream and node:zlib)`
+    )
   );
+  return { status: 'aborted' };
 }
 
 /**
@@ -611,16 +766,15 @@ function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
   return { entries, hasDeflate, skippedUnsafe, totalEntries };
 }
 
-/**
- * Extracts a PKZip v2.0 archive asynchronously (supporting both Store=0 and
- * DEFLATE=8) and returns detailed extraction counts including skipped binary,
- * oversized, and unsafe entries.
- */
-export async function extractZipDetailed(
-  data: Uint8Array | ArrayBuffer,
+type ExtractedEntryOutcome =
+  | { kind: 'file'; safeName: string; content: string; byteLength: number }
+  | { kind: 'skippedBinary'; byteLength: number }
+  | { kind: 'skippedOversized' };
+
+async function extractParsedZipDetailed(
+  parsed: ParsedZipArchive,
   options: ExtractZipOptions = {}
 ): Promise<ExtractZipDetailedResult> {
-  const parsed = parseZipArchive(data);
   const maxTotalBytes =
     typeof options.maxTotalBytes === 'number' && options.maxTotalBytes > 0
       ? options.maxTotalBytes
@@ -631,72 +785,132 @@ export async function extractZipDetailed(
       : null;
   const skipBinary = Boolean(options.skipBinary);
 
+  const entryCount = parsed.entries.length;
+  const outcomes: Array<ExtractedEntryOutcome | undefined> = new Array(entryCount);
+  const budget = createInflateBudget(maxTotalBytes);
+
+  const processEntry = async (index: number): Promise<void> => {
+    if (budget.fatalError !== null) return;
+    const entry = parsed.entries[index];
+
+    if (maxFileBytes !== null && entry.uncompressedSize > maxFileBytes) {
+      outcomes[index] = { kind: 'skippedOversized' };
+      return;
+    }
+
+    if (entry.uncompressedSize > maxTotalBytes) {
+      budget.fail(
+        new Error(`ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`)
+      );
+      return;
+    }
+
+    let fileBytes: Uint8Array;
+    if (entry.compressionMethod === METHOD_DEFLATE) {
+      const outcome = await inflateRawBytes(entry.rawData, maxFileBytes, entry.safeName, budget);
+      if (outcome.status === 'aborted') {
+        return;
+      }
+      if (outcome.status === 'oversized') {
+        outcomes[index] = { kind: 'skippedOversized' };
+        return;
+      }
+      fileBytes = outcome.bytes;
+    } else {
+      fileBytes = entry.rawData;
+      if (maxFileBytes !== null && fileBytes.byteLength > maxFileBytes) {
+        outcomes[index] = { kind: 'skippedOversized' };
+        return;
+      }
+      budget.liveTotalBytes += fileBytes.byteLength;
+      if (budget.liveTotalBytes > maxTotalBytes) {
+        budget.fail(
+          new Error(`ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`)
+        );
+        return;
+      }
+    }
+
+    if (budget.fatalError !== null) return;
+
+    const actualCrc = computeCrc32(fileBytes);
+    if (actualCrc !== entry.expectedCrc) {
+      budget.fail(
+        new Error(
+          `CRC32 integrity mismatch for ${entry.safeName}: expected 0x${entry.expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`
+        )
+      );
+      return;
+    }
+
+    if (skipBinary) {
+      const decoded = decodeTextIfNotBinary(fileBytes);
+      if (decoded === null) {
+        outcomes[index] = { kind: 'skippedBinary', byteLength: fileBytes.byteLength };
+        return;
+      }
+      outcomes[index] = {
+        kind: 'file',
+        safeName: entry.safeName,
+        content: decoded,
+        byteLength: fileBytes.byteLength
+      };
+      return;
+    }
+
+    outcomes[index] = {
+      kind: 'file',
+      safeName: entry.safeName,
+      content: textDecoder.decode(fileBytes),
+      byteLength: fileBytes.byteLength
+    };
+  };
+
+  if (entryCount > 0) {
+    let nextIndex = 0;
+    const workerCount = parsed.hasDeflate ? Math.min(DEFLATE_CONCURRENCY, entryCount) : 1;
+    const workers: Array<Promise<void>> = [];
+    for (let w = 0; w < workerCount; w++) {
+      workers.push(
+        (async () => {
+          while (budget.fatalError === null) {
+            const current = nextIndex++;
+            if (current >= entryCount) break;
+            await processEntry(current);
+          }
+        })()
+      );
+    }
+    await Promise.all(workers);
+  }
+
+  if (budget.fatalError !== null) {
+    throw budget.fatalError;
+  }
+
   const result: Record<string, string> = Object.create(null) as Record<string, string>;
   let totalExtractedBytes = 0;
   let skippedBinary = 0;
   let skippedOversized = 0;
 
-  for (const entry of parsed.entries) {
-    if (maxFileBytes !== null && entry.uncompressedSize > maxFileBytes) {
+  for (let i = 0; i < entryCount; i++) {
+    const outcome = outcomes[i];
+    if (!outcome) continue;
+    if (outcome.kind === 'skippedOversized') {
       skippedOversized++;
       continue;
     }
-
-    const remainingTotal = maxTotalBytes - totalExtractedBytes;
-    if (remainingTotal < 0 || entry.uncompressedSize > remainingTotal) {
-      throw new Error(
-        `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
-      );
-    }
-
-    const inflateCap =
-      maxFileBytes !== null ? Math.min(maxFileBytes, remainingTotal) : remainingTotal;
-
-    let fileBytes: Uint8Array;
-    if (entry.compressionMethod === METHOD_DEFLATE) {
-      try {
-        fileBytes = await inflateRawBytes(entry.rawData, inflateCap, entry.safeName);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (
-          maxFileBytes !== null &&
-          inflateCap === maxFileBytes &&
-          maxFileBytes < remainingTotal &&
-          msg.includes('exceeds maximum uncompressed size limit')
-        ) {
-          skippedOversized++;
-          continue;
-        }
-        throw err;
-      }
-    } else {
-      fileBytes = entry.rawData;
-      if (maxFileBytes !== null && fileBytes.byteLength > maxFileBytes) {
-        skippedOversized++;
-        continue;
-      }
-    }
-
-    totalExtractedBytes += fileBytes.byteLength;
+    totalExtractedBytes += outcome.byteLength;
     if (totalExtractedBytes > maxTotalBytes) {
       throw new Error(
         `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
       );
     }
-
-    const actualCrc = computeCrc32(fileBytes);
-    if (actualCrc !== entry.expectedCrc) {
-      throw new Error(
-        `CRC32 integrity mismatch for ${entry.safeName}: expected 0x${entry.expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`
-      );
-    }
-
-    if (skipBinary && isBinaryBytes(fileBytes)) {
+    if (outcome.kind === 'skippedBinary') {
       skippedBinary++;
       continue;
     }
-
-    result[entry.safeName] = textDecoder.decode(fileBytes);
+    result[outcome.safeName] = outcome.content;
   }
 
   const rawFiles: Record<string, string> = { ...result };
@@ -712,6 +926,19 @@ export async function extractZipDetailed(
     strippedRoot: stripped.strippedRoot,
     totalEntries: parsed.totalEntries
   };
+}
+
+/**
+ * Extracts a PKZip v2.0 archive asynchronously (supporting both Store=0 and
+ * DEFLATE=8) and returns detailed extraction counts including skipped binary,
+ * oversized, and unsafe entries.
+ */
+export async function extractZipDetailed(
+  data: Uint8Array | ArrayBuffer,
+  options: ExtractZipOptions = {}
+): Promise<ExtractZipDetailedResult> {
+  const parsed = parseZipArchive(data);
+  return extractParsedZipDetailed(parsed, options);
 }
 
 /**
@@ -738,7 +965,7 @@ export function extractZip(
 ): Record<string, string> | Promise<Record<string, string>> {
   const parsed = parseZipArchive(data);
   if (parsed.hasDeflate) {
-    return extractZipAsync(data, options);
+    return extractParsedZipDetailed(parsed, options).then((detailed) => detailed.files);
   }
 
   const maxTotalBytes =
@@ -774,11 +1001,15 @@ export function extractZip(
       );
     }
 
-    if (skipBinary && isBinaryBytes(fileBytes)) {
-      continue;
+    if (skipBinary) {
+      const decoded = decodeTextIfNotBinary(fileBytes);
+      if (decoded === null) {
+        continue;
+      }
+      result[entry.safeName] = decoded;
+    } else {
+      result[entry.safeName] = textDecoder.decode(fileBytes);
     }
-
-    result[entry.safeName] = textDecoder.decode(fileBytes);
   }
 
   const rawFiles: Record<string, string> = { ...result };

@@ -317,7 +317,13 @@ async function proxyVirtualRequest(event, port, targetPath) {
     );
   });
 
-  let responseBody = response && response.body;
+  const status = (response && response.status) || 200;
+  const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+  let responseBody = isNullBodyStatus
+    ? null
+    : response && response.body !== undefined
+      ? response.body
+      : null;
   const responseHeaders = new Headers((response && response.headers) || {});
   const contentType = (responseHeaders.get('content-type') || '').trim();
   const isHtmlLike = /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType);
@@ -335,7 +341,11 @@ async function proxyVirtualRequest(event, port, targetPath) {
   // Decode Uint8Array / ArrayBuffer HTML/XHTML bodies so head injection always applies.
   if (isHtmlLike && responseBody && typeof responseBody !== 'string') {
     try {
-      if (responseBody instanceof ArrayBuffer || ArrayBuffer.isView(responseBody)) {
+      if (
+        responseBody instanceof ArrayBuffer ||
+        ArrayBuffer.isView(responseBody) ||
+        Object.prototype.toString.call(responseBody) === '[object ArrayBuffer]'
+      ) {
         responseBody = new TextDecoder('utf-8').decode(responseBody);
       }
     } catch (err) {
@@ -356,7 +366,7 @@ async function proxyVirtualRequest(event, port, targetPath) {
   }
 
   return new Response(responseBody, {
-    status: (response && response.status) || 200,
+    status,
     statusText: (response && response.statusText) || 'OK',
     headers: responseHeaders
   });

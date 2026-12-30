@@ -1324,6 +1324,817 @@ async function main() {
     }
   });
 
+  await test('applyClangStderrDiagnostics batches 500 errors into 1 store notification via setMany and falls back cleanly', () => {
+    const diagMod = require(path.join(DIST, 'code-lab.js')).CodeLabDiagnostics;
+    const store = diagMod.createDiagnosticsStore();
+
+    // Seed stale clang diagnostic + unrelated diagnostic
+    store.add({
+      id: 'clang-stale',
+      file: 'old.cpp',
+      line: 1,
+      col: 1,
+      message: 'stale',
+      severity: 'error',
+      source: 'clang'
+    });
+    store.add({
+      id: 'other-1',
+      file: 'main.ts',
+      line: 1,
+      col: 1,
+      message: 'keep me',
+      severity: 'warning',
+      source: 'monaco'
+    });
+
+    const lines = [];
+    for (let i = 1; i <= 500; i++) {
+      const kind = i % 3 === 0 ? 'warning' : i % 5 === 0 ? 'note' : 'error';
+      lines.push(`/workspace/main.cpp:${i}:4: ${kind}: synthetic clang diagnostic ${i}`);
+    }
+    const stderr = lines.join('\n');
+
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount++;
+    });
+
+    const diags = cppExtMod.applyClangStderrDiagnostics(stderr, store);
+    unsub();
+
+    assert.equal(diags.length, 500, 'must parse all 500 Clang diagnostics');
+    assert.equal(
+      notifyCount,
+      1,
+      `applyClangStderrDiagnostics must emit 1 notification, got ${notifyCount}`
+    );
+    assert.equal(
+      store.getAll().filter((d) => d.source === 'clang').length,
+      500,
+      'stale clang diagnostics must be replaced by 500 new diagnostics'
+    );
+    assert.equal(
+      store.getAll().filter((d) => d.source === 'monaco').length,
+      1,
+      'non-clang diagnostics must remain untouched'
+    );
+
+    // Verify fallback path for mock store without setMany
+    const calls = [];
+    const mockStore = {
+      clear(src) {
+        calls.push(['clear', src]);
+      },
+      add(item) {
+        calls.push(['add', item.id]);
+      }
+    };
+    const smallStderr = '/workspace/app.cpp:10:2: error: missing semicolon\n';
+    const fallbackDiags = cppExtMod.applyClangStderrDiagnostics(smallStderr, mockStore);
+    assert.equal(fallbackDiags.length, 1);
+    assert.deepEqual(calls, [
+      ['clear', 'clang'],
+      ['add', 'clang-app.cpp-10-2-0']
+    ]);
+  });
+
+  await test('5.8 Cold ensureLoaded fetches all 3 assets concurrently, opens IDB once, pipelines lld compile, and emits monotonic progress', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    const store = new Map();
+    let idbOpens = 0;
+    let idbCloses = 0;
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+        setTimeout(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() {},
+            close() {
+              idbCloses++;
+            },
+            transaction() {
+              const tx = { oncomplete: null, onerror: null };
+              tx.objectStore = () => ({
+                get(key) {
+                  const getReq = { result: undefined, onsuccess: null, onerror: null };
+                  setTimeout(() => {
+                    getReq.result = store.get(key);
+                    if (getReq.onsuccess) getReq.onsuccess();
+                  }, 5);
+                  return getReq;
+                },
+                put(val, key) {
+                  setTimeout(() => {
+                    store.set(key, val);
+                    if (tx.oncomplete) tx.oncomplete();
+                  }, 5);
+                }
+              });
+              return tx;
+            }
+          };
+          if (req.onsuccess) req.onsuccess();
+        }, 5);
+        return req;
+      }
+    };
+
+    const validWasm = buildWasiPrintWasm('', 0);
+    const lldWasmBytes = new Uint8Array(validWasm);
+    const clangWasmBytes = new Uint8Array(validWasm);
+    const sysrootBytes = cppExtMod.createTarArchive({});
+
+    let activeFetches = 0;
+    let maxFetchConcurrency = 0;
+    let clangDownloadFinished = false;
+    let lldCompileStartedBeforeClangFinished = false;
+
+    globalThis.fetch = async (url) => {
+      activeFetches++;
+      maxFetchConcurrency = Math.max(maxFetchConcurrency, activeFetches);
+
+      const isClang = url.includes('clang.wasm');
+      const isLld = url.includes('lld.wasm');
+      const payload = isClang ? clangWasmBytes : isLld ? lldWasmBytes : sysrootBytes;
+      const chunkDelay = isClang ? 35 : isLld ? 8 : 12;
+      const totalChunks = isClang ? 4 : 2;
+      let chunkIdx = 0;
+
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (k) => (k.toLowerCase() === 'content-length' ? String(payload.byteLength) : null)
+        },
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (chunkIdx >= totalChunks) {
+                  activeFetches--;
+                  if (isClang) clangDownloadFinished = true;
+                  return { done: true, value: undefined };
+                }
+                await new Promise((r) => setTimeout(r, chunkDelay));
+                const start = Math.floor((chunkIdx * payload.byteLength) / totalChunks);
+                const end = Math.floor(((chunkIdx + 1) * payload.byteLength) / totalChunks);
+                chunkIdx++;
+                return { done: false, value: payload.subarray(start, end) };
+              },
+              async cancel() {
+                activeFetches = Math.max(0, activeFetches - 1);
+              }
+            };
+          }
+        }
+      };
+    };
+
+    let compileCalls = 0;
+    WebAssembly.compile = async function (bytes) {
+      compileCalls++;
+      // lld arrives much earlier than clang; verify its compile begins before clang finishes downloading
+      if (!clangDownloadFinished) {
+        lldCompileStartedBeforeClangFinished = true;
+      }
+      return origCompile.call(this, bytes);
+    };
+
+    const downloadingPercents = [];
+    const stages = [];
+    try {
+      const coldBase = `https://parallel-cold-${Date.now()}.invalid/clang`;
+      const toolchain = new cppExtMod.CppToolchainManager({
+        toolchainUrl: coldBase,
+        clangUrl: `${coldBase}/clang.wasm`,
+        lldUrl: `${coldBase}/lld.wasm`,
+        sysrootUrl: `${coldBase}/sysroot.tar`,
+        onProgress: (ev) => {
+          stages.push(ev.stage);
+          if (ev.stage === 'downloading') {
+            downloadingPercents.push(ev.percent);
+          }
+        }
+      });
+
+      await toolchain.ensureLoaded();
+
+      assert.equal(maxFetchConcurrency, 3, 'all 3 asset fetches must run concurrently');
+      assert.equal(idbOpens, 1, 'IndexedDB must be opened exactly once on cold start');
+      assert.equal(idbCloses, 1, 'IndexedDB connection must be closed once in finally');
+      assert.equal(
+        lldCompileStartedBeforeClangFinished,
+        true,
+        'lld.wasm compilation must start before clang.wasm finishes downloading'
+      );
+      assert.equal(compileCalls, 2);
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+      assert.ok(downloadingPercents.length >= 2, 'must emit downloading progress events');
+      for (let i = 1; i < downloadingPercents.length; i++) {
+        assert.ok(
+          downloadingPercents[i] >= downloadingPercents[i - 1],
+          `downloading percent must be monotonic (${downloadingPercents.join(', ')})`
+        );
+      }
+      assert.equal(
+        downloadingPercents[downloadingPercents.length - 1],
+        100,
+        'final downloading progress must reach 100%'
+      );
+      assert.equal(stages[stages.length - 1], 'ready');
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
+  await test('5.9 Warm IndexedDB ensureLoaded opens IDB once, skips fetch, and compiles clang + lld concurrently', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    const baseUrl = `https://parallel-warm-${Date.now()}.invalid/clang`;
+    const validWasm = buildWasiPrintWasm('', 0);
+    const store = new Map([
+      [`sysroot:${baseUrl}/sysroot.tar`, cppExtMod.createTarArchive({})],
+      [`clang:${baseUrl}/clang.wasm`, new Uint8Array(validWasm)],
+      [`lld:${baseUrl}/lld.wasm`, new Uint8Array(validWasm)]
+    ]);
+
+    let idbOpens = 0;
+    let idbCloses = 0;
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+        setTimeout(() => {
+          req.result = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() {},
+            close() {
+              idbCloses++;
+            },
+            transaction() {
+              const tx = { oncomplete: null, onerror: null };
+              tx.objectStore = () => ({
+                get(key) {
+                  const getReq = { result: undefined, onsuccess: null, onerror: null };
+                  setTimeout(() => {
+                    getReq.result = store.get(key);
+                    if (getReq.onsuccess) getReq.onsuccess();
+                  }, 5);
+                  return getReq;
+                },
+                put() {}
+              });
+              return tx;
+            }
+          };
+          if (req.onsuccess) req.onsuccess();
+        }, 5);
+        return req;
+      }
+    };
+
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      throw new Error('fetch must not be called on warm cache');
+    };
+
+    let activeCompiles = 0;
+    let maxCompileConcurrency = 0;
+    WebAssembly.compile = async function (bytes) {
+      activeCompiles++;
+      maxCompileConcurrency = Math.max(maxCompileConcurrency, activeCompiles);
+      await new Promise((r) => setTimeout(r, 25));
+      const mod = await origCompile.call(this, bytes);
+      activeCompiles--;
+      return mod;
+    };
+
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        toolchainUrl: baseUrl,
+        clangUrl: `${baseUrl}/clang.wasm`,
+        lldUrl: `${baseUrl}/lld.wasm`,
+        sysrootUrl: `${baseUrl}/sysroot.tar`
+      });
+      await toolchain.ensureLoaded();
+
+      assert.equal(fetchCalls, 0, 'warm cache must not invoke fetch');
+      assert.equal(idbOpens, 1, 'warm cache must open IndexedDB exactly once');
+      assert.equal(idbCloses, 1, 'warm cache must close IndexedDB once');
+      assert.equal(
+        maxCompileConcurrency,
+        2,
+        'clang.wasm and lld.wasm must compile concurrently on warm start'
+      );
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
+  await test('5.10 Multi-fetch abort propagation cancels all sibling fetches on caller abort and on single-asset failure', async () => {
+    const origFetch = globalThis.fetch;
+
+    try {
+      // Case A: Caller AbortSignal cancels all 3 active fetches
+      let abortedCountA = 0;
+      let startedCountA = 0;
+      globalThis.fetch = async (_url, init) => {
+        startedCountA++;
+        const sig = init && init.signal;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => String(4 * 1024 * 1024) },
+          body: {
+            getReader() {
+              return {
+                async read() {
+                  return new Promise((_resolve, reject) => {
+                    const onAbort = () => {
+                      abortedCountA++;
+                      const err = new Error('aborted');
+                      err.name = 'AbortError';
+                      reject(err);
+                    };
+                    if (sig) {
+                      if (sig.aborted) onAbort();
+                      else sig.addEventListener('abort', onAbort, { once: true });
+                    }
+                  });
+                },
+                async cancel() {}
+              };
+            }
+          }
+        };
+      };
+
+      const abortBaseA = `https://abort-all-${Date.now()}.invalid/clang`;
+      const toolchainA = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: abortBaseA,
+        clangUrl: `${abortBaseA}/clang.wasm`,
+        lldUrl: `${abortBaseA}/lld.wasm`,
+        sysrootUrl: `${abortBaseA}/sysroot.tar`
+      });
+      const ctrl = new AbortController();
+      const promiseA = toolchainA.ensureLoaded(ctrl.signal);
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(startedCountA, 3, 'all 3 fetches should be in-flight');
+
+      ctrl.abort('cancelled');
+      await assert.rejects(
+        () => promiseA,
+        (err) => err && err.name === 'AbortError'
+      );
+      assert.equal(abortedCountA, 3, 'all 3 active fetches must receive abort');
+      assert.equal(toolchainA._loadingPromise, null);
+      assert.equal(toolchainA.nativeToolchainUnavailable, false);
+
+      // Case B: Single asset failure aborts sibling fetches and emits one error progress event
+      let siblingAbortsB = 0;
+      const errorEventsB = [];
+      globalThis.fetch = async (url, init) => {
+        const sig = init && init.signal;
+        if (url.includes('sysroot.tar')) {
+          await new Promise((r) => setTimeout(r, 10));
+          return { ok: false, status: 503, headers: { get: () => null } };
+        }
+        return new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            siblingAbortsB++;
+            const err = new Error('sibling aborted');
+            err.name = 'AbortError';
+            reject(err);
+          };
+          if (sig) {
+            if (sig.aborted) onAbort();
+            else sig.addEventListener('abort', onAbort, { once: true });
+          }
+        });
+      };
+
+      const abortBaseB = `https://sibling-abort-${Date.now()}.invalid/clang`;
+      const toolchainB = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: abortBaseB,
+        clangUrl: `${abortBaseB}/clang.wasm`,
+        lldUrl: `${abortBaseB}/lld.wasm`,
+        sysrootUrl: `${abortBaseB}/sysroot.tar`,
+        onProgress: (ev) => {
+          if (ev.stage === 'error') errorEventsB.push(ev);
+        }
+      });
+      await toolchainB.ensureLoaded();
+      assert.equal(siblingAbortsB, 2, 'both sibling fetches must be aborted when one asset fails');
+      assert.equal(toolchainB.nativeToolchainUnavailable, true);
+      assert.ok(toolchainB.loadError);
+      assert.equal(errorEventsB.length, 1, 'must emit exactly one error progress event');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.11 Pre-injected assets skip network and IndexedDB and compile both WASM modules concurrently', async () => {
+    const origFetch = globalThis.fetch;
+    const origIdb = globalThis.indexedDB;
+    const origCompile = WebAssembly.compile;
+
+    let fetchCalls = 0;
+    let idbOpens = 0;
+    let activeCompiles = 0;
+    let maxCompileConcurrency = 0;
+
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      throw new Error('fetch must not be called when assets are pre-injected');
+    };
+    globalThis.indexedDB = {
+      open() {
+        idbOpens++;
+        throw new Error('indexedDB.open must not be called when assets are pre-injected');
+      }
+    };
+    WebAssembly.compile = async function (bytes) {
+      activeCompiles++;
+      maxCompileConcurrency = Math.max(maxCompileConcurrency, activeCompiles);
+      await new Promise((r) => setTimeout(r, 20));
+      const mod = await origCompile.call(this, bytes);
+      activeCompiles--;
+      return mod;
+    };
+
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        clangWasm: buildWasiPrintWasm('', 0),
+        lldWasm: buildWasiPrintWasm('', 0),
+        sysrootTar: cppExtMod.createTarArchive({})
+      });
+      await toolchain.ensureLoaded();
+
+      assert.equal(fetchCalls, 0);
+      assert.equal(idbOpens, 0);
+      assert.equal(maxCompileConcurrency, 2, 'pre-injected WASM modules must compile concurrently');
+      assert.ok(toolchain.clangModule instanceof WebAssembly.Module);
+      assert.ok(toolchain.lldModule instanceof WebAssembly.Module);
+    } finally {
+      globalThis.fetch = origFetch;
+      globalThis.indexedDB = origIdb;
+      WebAssembly.compile = origCompile;
+    }
+  });
+
+  await test('5.12 DEFAULT_CPP_CDN_BASE_URL is pinned to an exact @yowasp/clang version', () => {
+    assert.equal(
+      cppExtMod.DEFAULT_CPP_CDN_BASE_URL,
+      'https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20695-13'
+    );
+    assert.match(cppExtMod.DEFAULT_CPP_CDN_BASE_URL, /@yowasp\/clang@\d+\.\d+\.\d+/);
+  });
+
+  await test('5.9 @yowasp/clang adapter bridges VirtualFS to YoWASP Tree, forwards fetchProgress, streams output, and writes WASI binary', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync(
+      '/workspace/src/helper.hpp',
+      '#pragma once\ninline int square(int x) { return x * x; }\n'
+    );
+    vfs.writeFileSync(
+      '/workspace/src/main.cpp',
+      '#include <bits/stdc++.h>\n#include <codelab/dsa.hpp>\n#include <codelab/test.hpp>\n#include "helper.hpp"\nint main() { return 0; }\n'
+    );
+    vfs.writeFileSync('/workspace/src/extra.cpp', 'int extra_fn() { return 7; }\n');
+
+    const expectedWasm = buildWasiPrintWasm('YoWASP C++20 OK\n', 0);
+    const progressEvents = [];
+    let loadedBundleUrl = '';
+    let capturedArgs = null;
+    let capturedTree = null;
+    let prefetchCount = 0;
+
+    const fakeYoWaspModule = {
+      version: '22.0.0-git20695-13',
+      commands: {
+        'clang++': async (args, files, options) => {
+          if (args === null) {
+            prefetchCount++;
+            if (options && typeof options.fetchProgress === 'function') {
+              options.fetchProgress({ totalLength: 100 * 1024 * 1024, doneLength: 0 });
+              options.fetchProgress({
+                totalLength: 100 * 1024 * 1024,
+                doneLength: 50 * 1024 * 1024
+              });
+              options.fetchProgress({
+                totalLength: 100 * 1024 * 1024,
+                doneLength: 100 * 1024 * 1024
+              });
+            }
+            return undefined;
+          }
+          capturedArgs = args;
+          capturedTree = files;
+          if (options && typeof options.stdout === 'function') {
+            options.stdout(new TextEncoder().encode('clang-info\n'));
+            options.stdout(null);
+          }
+          if (options && typeof options.stderr === 'function') {
+            options.stderr(new TextEncoder().encode('note: compiled\n'));
+            options.stderr(null);
+          }
+          return {
+            workspace: {
+              bin: {
+                'app.wasm': expectedWasm
+              }
+            }
+          };
+        }
+      }
+    };
+
+    const toolchain = new cppExtMod.CppToolchainManager({
+      std: 'c++20',
+      optLevel: '-O2',
+      extraHeaders: {
+        'custom/util.hpp': '#pragma once\nint util_val();\n'
+      },
+      onProgress: (ev) => progressEvents.push(ev),
+      yowaspLoader: async (bundleUrl) => {
+        loadedBundleUrl = bundleUrl;
+        return fakeYoWaspModule;
+      }
+    });
+
+    let streamedOut = '';
+    let streamedErr = '';
+    const res = await toolchain.compile({
+      sourceFiles: ['/workspace/src/main.cpp', '/workspace/src/extra.cpp'],
+      outputPath: '/workspace/bin/app.wasm',
+      extraFlags: ['-Wall'],
+      vfs,
+      onStdout: (chunk) => {
+        streamedOut += chunk;
+      },
+      onStderr: (chunk) => {
+        streamedErr += chunk;
+      }
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.exitCode, 0);
+    assert.equal(
+      loadedBundleUrl,
+      'https://cdn.jsdelivr.net/npm/@yowasp/clang@22.0.0-git20695-13/gen/bundle.js'
+    );
+    assert.equal(prefetchCount, 1);
+    assert.ok(progressEvents.some((ev) => ev.stage === 'downloading' && ev.percent === 100));
+    assert.ok(progressEvents.some((ev) => ev.stage === 'compiling'));
+    assert.ok(progressEvents.some((ev) => ev.stage === 'ready'));
+    assert.equal(streamedOut, 'clang-info\n');
+    assert.equal(streamedErr, 'note: compiled\n');
+
+    // Verify compiler args
+    assert.ok(capturedArgs.includes('-std=c++20'));
+    assert.ok(capturedArgs.includes('-O2'));
+    assert.ok(capturedArgs.includes('-fno-exceptions'));
+    assert.ok(capturedArgs.includes('-isystem'));
+    assert.ok(capturedArgs.includes('/codelab-include'));
+    assert.ok(capturedArgs.includes('-Wall'));
+    assert.ok(capturedArgs.includes('/workspace/src/main.cpp'));
+    assert.ok(capturedArgs.includes('/workspace/src/extra.cpp'));
+    assert.ok(capturedArgs.includes('/workspace/bin/app.wasm'));
+
+    // Verify VirtualFS -> YoWASP Tree bridging (workspace + built-in headers + extraHeaders)
+    assert.ok(capturedTree.workspace.src['main.cpp'], 'main.cpp mounted in tree');
+    assert.ok(capturedTree.workspace.src['extra.cpp'], 'extra.cpp mounted in tree');
+    assert.ok(capturedTree.workspace.src['helper.hpp'], 'project header mounted in tree');
+    assert.ok(
+      capturedTree['codelab-include'].bits['stdc++.h'],
+      '<bits/stdc++.h> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].codelab['dsa.hpp'],
+      '<codelab/dsa.hpp> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].codelab['test.hpp'],
+      '<codelab/test.hpp> mounted under /codelab-include'
+    );
+    assert.ok(
+      capturedTree['codelab-include'].custom['util.hpp'],
+      'extraHeaders mounted under /codelab-include'
+    );
+
+    // Verify compiled WASI binary written back to VFS and runnable
+    assert.ok(vfs.existsSync('/workspace/bin/app.wasm'));
+    const runRes = await runtime.executeWasiModule(res.wasmBinary, {
+      vfs,
+      args: ['app.wasm']
+    });
+    assert.equal(runRes.exitCode, 0);
+    assert.equal(runRes.stdout, 'YoWASP C++20 OK\n');
+  });
+
+  await test('5.10 @yowasp/clang Exit errors translate to non-zero CppCompileResult with streamed diagnostics', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return undeclared_var; }\n');
+
+    class FakeYoWaspExit extends Error {
+      constructor(code) {
+        super(`Exited with status ${code}`);
+        this.code = code;
+      }
+    }
+
+    const toolchain = new cppExtMod.CppToolchainManager({
+      yowaspLoader: async () => ({
+        Exit: FakeYoWaspExit,
+        commands: {
+          'clang++': async (args, _files, options) => {
+            if (args === null) return undefined;
+            if (options && typeof options.stderr === 'function') {
+              options.stderr(
+                new TextEncoder().encode(
+                  "/workspace/src/main.cpp:1:21: error: use of undeclared identifier 'undeclared_var'\n"
+                )
+              );
+              options.stderr(null);
+            }
+            throw new FakeYoWaspExit(1);
+          }
+        }
+      })
+    });
+
+    let streamedErr = '';
+    const res = await toolchain.compile({
+      entry: '/workspace/src/main.cpp',
+      vfs,
+      onStderr: (chunk) => {
+        streamedErr += chunk;
+      }
+    });
+
+    assert.equal(res.ok, false);
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.wasmBinary, null);
+    assert.match(res.stderr, /use of undeclared identifier 'undeclared_var'/);
+    assert.equal(streamedErr, res.stderr);
+  });
+
+  await test('5.11 Simulated HTTP 404 emits asset-missing diagnostic naming URL and omits network retry prompt', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => ({
+      ok: false,
+      status: 404,
+      url,
+      headers: { get: () => null }
+    });
+
+    const progressEvents = [];
+    try {
+      const toolchain = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://cdn.example.invalid/@yowasp/clang@0.0.0-missing',
+        onProgress: (ev) => progressEvents.push(ev)
+      });
+
+      const res = await toolchain.compile({
+        entry: '/workspace/src/main.cpp',
+        vfs
+      });
+
+      assert.equal(res.ok, false);
+      assert.equal(res.exitCode, 1);
+      assert.match(
+        res.stderr,
+        /https:\/\/cdn\.example\.invalid\/@yowasp\/clang@0\.0\.0-missing\/gen\/bundle\.js/
+      );
+      assert.match(res.stderr, /HTTP 404/);
+      assert.ok(
+        !res.stderr.includes('Check your network connection and run again to retry'),
+        'HTTP 404 must not blame the user network connection'
+      );
+
+      const errorProgress = progressEvents.find((ev) => ev.stage === 'error');
+      assert.ok(errorProgress, 'expected error progress event');
+      assert.match(errorProgress.message, /HTTP 404/);
+      assert.match(errorProgress.message, /toolchain configuration/i);
+      assert.ok(
+        !errorProgress.message.includes('Run again to retry'),
+        'HTTP 404 progress must not advise retrying endlessly'
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.12 Simulated offline TypeError and HTTP 503 emit network-specific retry messages', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const origFetch = globalThis.fetch;
+    try {
+      // Case A: Offline TypeError
+      globalThis.fetch = async () => {
+        throw new TypeError('Failed to fetch');
+      };
+      const tcOffline = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://offline.invalid/@yowasp/clang'
+      });
+      const offlineRes = await tcOffline.compile({ entry: '/workspace/src/main.cpp', vfs });
+      assert.equal(offlineRes.ok, false);
+      assert.match(offlineRes.stderr, /Failed to fetch/i);
+      assert.match(offlineRes.stderr, /Check your network connection and run again to retry/);
+
+      // Case B: HTTP 503 Service Unavailable
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 503,
+        headers: { get: () => null }
+      });
+      const tc503 = new cppExtMod.CppToolchainManager({
+        cacheInIndexedDB: false,
+        toolchainUrl: 'https://cdn-down.invalid/@yowasp/clang'
+      });
+      const res503 = await tc503.compile({ entry: '/workspace/src/main.cpp', vfs });
+      assert.equal(res503.ok, false);
+      assert.match(res503.stderr, /HTTP 503/);
+      assert.match(res503.stderr, /Check your network connection and run again to retry/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await test('5.13 Invalid @yowasp/clang bundle emits invalid-module diagnostic without network retry prompt', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const progressEvents = [];
+    const toolchain = new cppExtMod.CppToolchainManager({
+      toolchainUrl: 'https://bad-bundle.invalid/custom.js',
+      onProgress: (ev) => progressEvents.push(ev),
+      yowaspLoader: async () => ({})
+    });
+
+    const res = await toolchain.compile({ entry: '/workspace/src/main.cpp', vfs });
+    assert.equal(res.ok, false);
+    assert.equal(res.exitCode, 1);
+    assert.match(res.stderr, /bundle is invalid/i);
+    assert.match(res.stderr, /https:\/\/bad-bundle\.invalid\/custom\.js/);
+    assert.ok(!res.stderr.includes('Check your network connection and run again to retry'));
+
+    const errEv = progressEvents.find((ev) => ev.stage === 'error');
+    assert.ok(errEv);
+    assert.match(errEv.message, /toolchain configuration/i);
+  });
+
+  await test('5.14 AbortSignal cancels YoWASP resource prefetch cleanly without poisoning toolchain state', async () => {
+    const abortCtrl = new AbortController();
+    const toolchain = new cppExtMod.CppToolchainManager({
+      yowaspLoader: async () => ({
+        commands: {
+          'clang++': async () => new Promise(() => {})
+        }
+      })
+    });
+
+    const loadPromise = toolchain.ensureLoaded(abortCtrl.signal);
+    await new Promise((r) => setTimeout(r, 15));
+    abortCtrl.abort('cancelled-by-user');
+
+    await assert.rejects(
+      () => loadPromise,
+      (err) => err && err.name === 'AbortError'
+    );
+    assert.equal(toolchain._loadingPromise, null);
+    assert.equal(toolchain.nativeToolchainUnavailable, false);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`

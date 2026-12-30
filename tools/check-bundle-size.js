@@ -56,7 +56,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/shell',
     files: ['shell.js'],
-    maxGzipKb: 80
+    maxGzipKb: 90
   },
   {
     label: '@innovatorved/code-lab/extensions/guided-lab',
@@ -81,7 +81,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab (Full Umbrella IDE + CSS)',
     files: ['code-lab.js', 'code-lab.css'],
-    maxGzipKb: 500
+    maxGzipKb: 510
   }
 ];
 

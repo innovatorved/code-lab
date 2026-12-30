@@ -609,7 +609,20 @@ async function runSuite() {
           return r;
         });
 
-      await new Promise((r) => setTimeout(r, 40));
+      const waitForReady = async (pred, isDone, timeoutMs = 2000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!pred() && !isDone() && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      };
+
+      await waitForReady(
+        () =>
+          nodeOut.includes('NODE_READY') &&
+          portTable.listServers().some((s) => Number(s.port) === 4411),
+        () => nodeDone
+      );
       assert.equal(nodeDone, false, 'foreground node server must stay alive until Ctrl+C');
       assert.ok(nodeOut.includes('NODE_READY'), 'server printed startup log');
       assert.ok(
@@ -647,7 +660,12 @@ async function runSuite() {
           return r;
         });
 
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForReady(
+        () =>
+          bunOut.includes('BUN_READY') &&
+          portTable.listServers().some((s) => Number(s.port) === 4412),
+        () => bunDone
+      );
       assert.equal(bunDone, false, 'foreground Bun.serve must stay alive until Ctrl+C');
       assert.ok(bunOut.includes('BUN_READY'), 'bun server printed startup log');
       assert.ok(

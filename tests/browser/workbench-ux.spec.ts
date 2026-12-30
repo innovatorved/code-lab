@@ -2011,7 +2011,7 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     for (const item of dialogCases) {
       await page.evaluate((fnSrc) => {
         const fn = new Function(`return (${fnSrc})`)();
-        fn();
+        return fn();
       }, item.open.toString());
 
       const info = await page.evaluate(() => {
@@ -2321,6 +2321,193 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
 
     const execCalls: string[] = await page.evaluate(() => (window as any).__execCommandCalls);
     expect(execCalls.filter((c) => c === 'undo' || c === 'redo')).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('integrated terminal Find bar searches scrollback with shortcuts, toggles, navigation, and Escape dismissal', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // Switch to Terminal tab and wait for xterm + SearchAddon to mount
+    await page.click('[data-cl-drawertab="terminal"]');
+    await expect(page.locator('#cl-terminal-surface')).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const ide = (window as any).__codelabTest?.ide;
+          const eng = ide?._getActiveXtermEngine?.();
+          return Boolean(eng && eng.xterm && eng.searchAddon);
+        })
+      )
+      .toBe(true);
+
+    // Write deterministic scrollback output for search assertions
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      const eng = ide._getActiveXtermEngine();
+      eng.clear();
+      eng.writeStreamChunk('alpha beta alpha\n', 'stdout');
+      eng.writeStreamChunk('ALPHA gamma alpha123\n', 'stdout');
+      eng.writeStreamChunk('delta epsilon 404\n', 'stdout');
+    });
+
+    const findBar = page.locator('#cl-terminal-find-bar');
+    const findInput = page.locator('#cl-terminal-find-input');
+    const findCount = page.locator('#cl-terminal-find-count');
+    const findBtn = page.locator('[data-cl-action="find-in-terminal"]');
+    const caseBtn = page.locator('[data-cl-term-find-opt="caseSensitive"]');
+    const wordBtn = page.locator('[data-cl-term-find-opt="wholeWord"]');
+    const regexBtn = page.locator('[data-cl-term-find-opt="regex"]');
+    const nextBtn = page.locator('[data-cl-term-find-action="next"]');
+    const prevBtn = page.locator('[data-cl-term-find-action="prev"]');
+
+    // 1. Open via Ctrl+F / Cmd+F while terminal is focused
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide._getActiveXtermEngine().focus();
+    });
+    const modKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.keyboard.press(`${modKey}+f`);
+    await expect(findBar).toBeVisible();
+    await expect(findInput).toBeFocused();
+    await expect(findBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // 2. Search for "alpha" (case-insensitive: matches alpha, alpha, ALPHA, alpha in alpha123 => 4 matches)
+    await findInput.fill('alpha');
+    await expect(findCount).toHaveText(/^\d+ of 4$/);
+    const firstMatchText = await findCount.textContent();
+
+    // 3. Next and Previous navigation update the match index
+    await nextBtn.click();
+    await expect(findCount).not.toHaveText(firstMatchText || '');
+    const afterNextText = await findCount.textContent();
+    await prevBtn.click();
+    await expect(findCount).toHaveText(firstMatchText || '');
+    expect(afterNextText).not.toBe(firstMatchText);
+
+    // 4. Case-sensitive toggle ("alpha" now excludes "ALPHA" => 3 matches)
+    await caseBtn.click();
+    await expect(caseBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(findCount).toHaveText(/^\d+ of 3$/);
+
+    // 5. Whole-word toggle ("alpha" now excludes "alpha123" => 2 matches)
+    await wordBtn.click();
+    await expect(wordBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(findCount).toHaveText(/^\d+ of 2$/);
+
+    // Reset case & whole-word, then test regex mode and invalid regex safety
+    await caseBtn.click();
+    await wordBtn.click();
+    await regexBtn.click();
+    await expect(regexBtn).toHaveAttribute('aria-pressed', 'true');
+    await findInput.fill('epsilon\\s+\\d+');
+    await expect(findCount).toHaveText('1 of 1');
+
+    // Invalid regex should not throw uncaught errors and should show 0 of 0
+    await findInput.fill('[unterminated');
+    await expect(findInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(findCount).toHaveText('0 of 0');
+
+    // 6. Escape dismisses the Find bar and clears active state
+    await findInput.press('Escape');
+    await expect(findBar).toBeHidden();
+    await expect(findBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // 7. Toolbar button toggles the Find bar open and closed
+    await findBtn.click();
+    await expect(findBar).toBeVisible();
+    await findBtn.click();
+    await expect(findBar).toBeHidden();
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('formatActiveDocument preserves undo state, syncs split editors, and formats web, Markdown, and YAML files', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.configuration.setUserSetting('files.autoSave', 'off');
+      ide.configuration.setUserSetting('editor.formatOnSave', true);
+      ide.setFile('config.json', '{\n\n\n  "b": 1,\n  "a": 2\n\n\n}', { open: true });
+      ide.setFile('index.html', '<div><span>hi</span></div>   \r\n<p>ok</p>  ', { open: false });
+      ide.setFile('theme.css', 'body { color: red; }   \r\n.btn { padding: 4px; }\t', {
+        open: false
+      });
+      ide.setFile('vars.scss', '$primary: #09f;   \r\n.card { color: $primary; }  ', {
+        open: false
+      });
+      ide.setFile('mixins.less', '@gap: 8px;  \r\n.box { margin: @gap; }  ', { open: false });
+      ide.setFile(
+        'README.md',
+        '# Title   \r\nLine with hard break  \r\nLine with single space \r\n```js  \r\nconst x = 1;  \r\n```  \r\n\r\n',
+        { open: false }
+      );
+      ide.setFile('deploy.yaml', 'name: app   \r\nreplicas: 2\t\r\n\r\n', { open: false });
+    });
+
+    // Split config.json across primary and secondary panes
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.splitEditor('horizontal', 'config.json');
+      ide.focusEditorGroup('primary');
+    });
+
+    // Format JSON via Mod+S (editor.formatOnSave) and verify both panes sync + undo restores pre-format
+    await page.keyboard.press('Control+s');
+    await expect
+      .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.files['config.json']))
+      .toBe('{\n  "b": 1,\n  "a": 2\n}\n');
+
+    const usingFallback = await page.evaluate(() => !(window as any).__codelabTest.ide.editor);
+    if (usingFallback) {
+      await expect(page.locator('#cl-fallback-editor')).toHaveValue('{\n  "b": 1,\n  "a": 2\n}\n');
+      await expect(page.locator('#cl-fallback-editor-secondary')).toHaveValue(
+        '{\n  "b": 1,\n  "a": 2\n}\n'
+      );
+
+      // Undo via menubar restores pre-format JSON instead of losing history
+      await openAppMenu(page);
+      await page.click('#cl-menubar [data-cl-menu="edit"]');
+      await page.locator('#cl-topbar-menu-slot [data-cl-menu-cmd="edit:undo"]').click();
+      await expect(page.locator('#cl-fallback-editor')).toHaveValue(
+        '{\n\n\n  "b": 1,\n  "a": 2\n\n\n}'
+      );
+    }
+
+    // Format HTML, CSS, SCSS, LESS, Markdown, and YAML
+    const results = await page.evaluate(async () => {
+      const ide = (window as any).__codelabTest.ide;
+      const targets = [
+        'index.html',
+        'theme.css',
+        'vars.scss',
+        'mixins.less',
+        'README.md',
+        'deploy.yaml'
+      ];
+      const out: Record<string, string> = {};
+      for (const name of targets) {
+        ide.openFile(name);
+        await ide.formatActiveDocument();
+        out[name] = ide.files[name];
+      }
+      return out;
+    });
+
+    expect(results['index.html']).toBe('<div><span>hi</span></div>\n<p>ok</p>\n');
+    expect(results['theme.css']).toBe('body { color: red; }\n.btn { padding: 4px; }\n');
+    expect(results['vars.scss']).toBe('$primary: #09f;\n.card { color: $primary; }\n');
+    expect(results['mixins.less']).toBe('@gap: 8px;\n.box { margin: @gap; }\n');
+    expect(results['README.md']).toBe(
+      '# Title  \nLine with hard break  \nLine with single space\n```js\nconst x = 1;\n```\n'
+    );
+    expect(results['deploy.yaml']).toBe('name: app\nreplicas: 2\n');
+
     expect(pageErrors).toEqual([]);
   });
 });

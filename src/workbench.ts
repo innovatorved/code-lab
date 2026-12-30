@@ -28,6 +28,66 @@ const _bootDebug =
     ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
     : () => {};
 
+const IMAGE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml'
+};
+
+const IMAGE_PREVIEW_ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
+
+function getRasterImageMimeType(filename: string): string | null {
+  if (!filename) return null;
+  const match = String(filename).match(/\.(png|jpe?g|gif|webp|ico)$/i);
+  if (!match) return null;
+  return IMAGE_PREVIEW_MIME_BY_EXT[match[1].toLowerCase()] || null;
+}
+
+function isSvgFile(filename: string): boolean {
+  return Boolean(filename && /\.svg$/i.test(String(filename)));
+}
+
+function formatImageByteSize(bytes: number): string {
+  const safeBytes = Number.isFinite(bytes) && bytes >= 0 ? bytes : 0;
+  if (safeBytes < 1024) return `${Math.round(safeBytes)} B`;
+  if (safeBytes < 1024 * 1024) return `${(safeBytes / 1024).toFixed(1)} KB`;
+  return `${(safeBytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeSvgMarkup(svgText: string): string {
+  if (typeof svgText !== 'string' || !svgText) return '';
+  let out = svgText;
+  // Strip <script> and <foreignObject> elements (paired and self-closing)
+  out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  out = out.replace(/<script\b[^>]*\/?>/gi, '');
+  out = out.replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject\s*>/gi, '');
+  out = out.replace(/<foreignObject\b[^>]*\/?>/gi, '');
+  // Strip inline event handler attributes (onload, onclick, onerror, etc.)
+  out = out.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Strip unsafe URL protocols from href, xlink:href, src, action, formaction
+  out = out.replace(
+    /\s+((?:xlink:)?href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (fullMatch, _attrName, dqVal, sqVal, bareVal) => {
+      const rawVal = dqVal ?? sqVal ?? bareVal ?? '';
+      const decoded = rawVal
+        .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_m, dec) => String.fromCharCode(parseInt(dec, 10)))
+        .replace(/[\u0000-\u0020]+/g, '');
+      if (/^(?:javascript|vbscript):/i.test(decoded) || /^data:text\/html/i.test(decoded)) {
+        return '';
+      }
+      return fullMatch;
+    }
+  );
+  // Neutralize javascript: inside CSS url(...)
+  out = out.replace(/url\(\s*(['"]?)\s*javascript:[^)]*\)/gi, 'none');
+  return out;
+}
+
 const terminalModule = (root && root.CodeLabTerminal) || null;
 const shellModule = (root && root.CodeLabShell) || null;
 const runtimeModule = (root && root.CodeLabRuntime) || null;
@@ -54,11 +114,65 @@ const getModular = () => {
   }
   return null;
 };
-const getSqlPack = () =>
-  (typeof CodeLabSql !== 'undefined' && CodeLabSql) ||
-  (root && (root.CodeLabSql || (root.CodeLab && (root.CodeLab.sql || root.CodeLab.CodeLabSql)))) ||
-  getModular() ||
-  null;
+const isRealSqlPack = (pack) =>
+  Boolean(
+    pack &&
+    typeof pack === 'object' &&
+    pack.__codelabSqlLazy !== true &&
+    typeof pack.createSqlEditor === 'function'
+  );
+const getSqlPack = () => {
+  if (typeof CodeLabSql !== 'undefined' && isRealSqlPack(CodeLabSql)) return CodeLabSql;
+  if (root) {
+    if (isRealSqlPack(root.CodeLabSql)) return root.CodeLabSql;
+    if (root.CodeLab) {
+      if (isRealSqlPack(root.CodeLab.sql)) return root.CodeLab.sql;
+      if (isRealSqlPack(root.CodeLab.CodeLabSql)) return root.CodeLab.CodeLabSql;
+    }
+  }
+  const mod = getModular();
+  if (mod && typeof mod.getSqlPackSync === 'function') {
+    const loaded = mod.getSqlPackSync();
+    if (isRealSqlPack(loaded)) return loaded;
+  }
+  if (isRealSqlPack(mod)) return mod;
+  return null;
+};
+const ensureSqlPack = () => {
+  const existing = getSqlPack();
+  if (existing) return Promise.resolve(existing);
+  const mod = getModular();
+  if (mod && typeof mod.ensureSqlPack === 'function') {
+    return mod.ensureSqlPack();
+  }
+  return Promise.resolve(null);
+};
+const getUiDialogsSync = () => {
+  const g = root && root.CodeLabUiDialogs;
+  if (g && typeof g.SettingsDialogController === 'function') return g;
+  const mod = getModular();
+  if (mod && typeof mod.getUiDialogsSync === 'function') {
+    const loaded = mod.getUiDialogsSync();
+    if (loaded) return loaded;
+  }
+  if (
+    mod &&
+    (typeof mod.SettingsDialogController === 'function' ||
+      typeof mod.KeybindingsEditorController === 'function')
+  ) {
+    return mod;
+  }
+  return null;
+};
+const ensureUiDialogs = () => {
+  const existing = getUiDialogsSync();
+  if (existing) return Promise.resolve(existing);
+  const mod = getModular();
+  if (mod && typeof mod.ensureUiDialogs === 'function') {
+    return mod.ensureUiDialogs();
+  }
+  return Promise.resolve(null);
+};
 const createPTYTerminalEngine =
   CodeLabTerminal.createPTYTerminalEngine ||
   CodeLabTerminal.createTerminal ||
@@ -73,6 +187,14 @@ const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl || (root && root.pars
 const cloneGitHubRepository =
   CodeLabShell.cloneGitHubRepository || (root && root.cloneGitHubRepository);
 const GitHubCloneError = CodeLabShell.GitHubCloneError || (root && root.GitHubCloneError);
+const shellSetGitHubToken = CodeLabShell.setGitHubToken || (root && root.setGitHubToken);
+const shellGetGitHubToken = CodeLabShell.getGitHubToken || (root && root.getGitHubToken);
+const shellClearGitHubToken = CodeLabShell.clearGitHubToken || (root && root.clearGitHubToken);
+const shellFetchGitHubRemote = CodeLabShell.fetchGitHubRemote || (root && root.fetchGitHubRemote);
+const shellPullGitHubRemote = CodeLabShell.pullGitHubRemote || (root && root.pullGitHubRemote);
+const shellPushGitHubRemote = CodeLabShell.pushGitHubRemote || (root && root.pushGitHubRemote);
+const shellCreateGitHubPullRequest =
+  CodeLabShell.createGitHubPullRequest || (root && root.createGitHubPullRequest);
 const createVirtualPortTable =
   (root && root.createVirtualPortTable) ||
   (root && root.CodeLabRuntime && root.CodeLabRuntime.createVirtualPortTable) ||
@@ -98,6 +220,12 @@ const STORAGE_PREFIX = 'sd-codelab-v1:';
 // The bundler rewrites this literal from package.json at build time. Keeping
 // the fallback in sync lets tests require src/workbench.ts directly.
 const CODELAB_VERSION = '0.9.0';
+
+const DEFAULT_HELP_LINKS = {
+  documentation: 'https://github.com/innovatorved/code-lab/wiki',
+  releaseNotes: 'https://github.com/innovatorved/code-lab/releases',
+  reportIssue: 'https://github.com/innovatorved/code-lab/issues'
+};
 
 const _sharedHtmlMod =
   (typeof CodeLabHtml !== 'undefined' && CodeLabHtml) || (root && root.CodeLabHtml);
@@ -1223,6 +1351,12 @@ class CodeLabWorkbench {
     CodeLabWorkbench._instances.add(this);
     this.options = options || {};
     this.persistState = options.persistState !== false && options.persist !== false;
+    this.allowAutomaticTasks = options.allowAutomaticTasks === true;
+    this._workspaceTrustRevoked = false;
+    this._pendingFolderOpenTasks = [];
+    this._pendingFolderOpenFingerprint = '';
+    this._lastFolderOpenFingerprint = '';
+    this._folderOpenApprovedFingerprint = null;
     this._explicitThemeOption = Boolean(options.theme);
     this._explicitDrawerTabOption = Boolean(options.drawerTab);
     this._explicitSqlDialectOption = Boolean(options.sqlDialect || options.dialect);
@@ -1232,6 +1366,7 @@ class CodeLabWorkbench {
     this.saveStatusError = null;
     this._dirtyFiles = new Set();
     this._userEditSeq = 0;
+    this._restoredFromUrlSnapshot = false;
     this._savedSettingsScrollTop = 0;
     this._syncingModelFromFiles = false;
     this._syncingSqlEditorFromFiles = false;
@@ -1445,6 +1580,8 @@ class CodeLabWorkbench {
     );
     this.showWebPreviewOption = Boolean(options.showWebPreview);
     this._diffManager = null;
+    this._compareSelectedFile = null;
+    this._paletteFileSelectCallback = null;
 
     // Load saved user state from localStorage (with in-memory fallback)
     this.savedState = this._loadState();
@@ -1519,16 +1656,8 @@ class CodeLabWorkbench {
     this.panelMaximized = Boolean(this.savedState?.panelMaximized);
     this._activeTopMenu = null;
     this._topbarMenuOutsideHandler = null;
-    this._searchState = {
-      query: '',
-      replaceText: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false,
-      includeGlob: '',
-      excludeGlob: '',
-      results: []
-    };
+    this._searchState = this._createDefaultSearchState();
+    this._replaceUndoStack = [];
     // 0 = use the default 44% track; otherwise a pixel width chosen by dragging
     // the preview splitter.
     this.previewSplitWidth =
@@ -1576,6 +1705,13 @@ class CodeLabWorkbench {
       maximized: false,
       consoleOpen: false,
       consoleLogs: [],
+      consoleFilter: 'all', // 'all' | 'info' | 'warn' | 'error'
+      consoleSearch: '',
+      consoleClearOnReload: true,
+      replHistory: [],
+      replHistoryIdx: -1,
+      replDraft: '',
+      runtimeError: null,
       loading: false,
       error: null,
       srcdoc: '',
@@ -1583,6 +1719,8 @@ class CodeLabWorkbench {
       stale: false,
       autoReload: true
     };
+    this._previewEvalSeq = 0;
+    this._pendingPreviewEvals = new Map();
     this.previewHistory = [];
     this.previewHistoryIdx = -1;
     this._previewSwReady = false;
@@ -1594,6 +1732,9 @@ class CodeLabWorkbench {
     this._swPorts = new Set();
     this._beforeUnloadHandler = null;
     this._portToasts = new Map();
+    this._portToastState = null;
+    this._portToastBatchTimer = null;
+    this._portToastBatchPorts = new Map();
     this._openingWebPreview = false;
     this.isFullscreen = false;
     this.isRunning = false;
@@ -1626,6 +1767,7 @@ class CodeLabWorkbench {
       {
         id: 'primary',
         openTabs: [],
+        pinnedTabs: [],
         activeFile: null,
         activeTab: null,
         editor: null,
@@ -1680,6 +1822,22 @@ class CodeLabWorkbench {
     } else {
       primaryGroup.activeFile = null;
     }
+    if (Array.isArray(this.savedState?.pinnedTabs)) {
+      const seenPinned = new Set();
+      primaryGroup.pinnedTabs = this.savedState.pinnedTabs.filter((f) => {
+        if (!primaryGroup.openTabs.includes(f) || seenPinned.has(f)) return false;
+        seenPinned.add(f);
+        return true;
+      });
+      if (primaryGroup.pinnedTabs.length > 0) {
+        const pinnedSet = new Set(primaryGroup.pinnedTabs);
+        primaryGroup.openTabs = [
+          ...primaryGroup.openTabs.filter((f) => pinnedSet.has(f)),
+          ...primaryGroup.openTabs.filter((f) => !pinnedSet.has(f))
+        ];
+        primaryGroup.pinnedTabs = primaryGroup.openTabs.filter((f) => pinnedSet.has(f));
+      }
+    }
     this.settingsTabOpen = false;
     const hasWelcomeTemplates = Boolean(
       options && Array.isArray(options.welcomeTemplates) && options.welcomeTemplates.length > 0
@@ -1707,9 +1865,28 @@ class CodeLabWorkbench {
           savedLayout.secondary.activeFile && secTabs.includes(savedLayout.secondary.activeFile)
             ? savedLayout.secondary.activeFile
             : secTabs[0];
+        let secPinned = [];
+        let orderedSecTabs = secTabs;
+        if (Array.isArray(savedLayout.secondary.pinnedTabs)) {
+          const seenSecPinned = new Set();
+          secPinned = savedLayout.secondary.pinnedTabs.filter((f) => {
+            if (!secTabs.includes(f) || seenSecPinned.has(f)) return false;
+            seenSecPinned.add(f);
+            return true;
+          });
+          if (secPinned.length > 0) {
+            const secPinnedSet = new Set(secPinned);
+            orderedSecTabs = [
+              ...secTabs.filter((f) => secPinnedSet.has(f)),
+              ...secTabs.filter((f) => !secPinnedSet.has(f))
+            ];
+            secPinned = orderedSecTabs.filter((f) => secPinnedSet.has(f));
+          }
+        }
         this.editorGroups.push({
           id: 'secondary',
-          openTabs: secTabs,
+          openTabs: orderedSecTabs,
+          pinnedTabs: secPinned,
           activeFile: secActive,
           activeTab: secActive,
           editor: null,
@@ -1803,24 +1980,26 @@ class CodeLabWorkbench {
     this._editorInitialized = false;
     this._activeSplitterCleanup = null;
     this._mdPreviewOpen = false;
+    this._svgPreviewOpen = false;
+    this._imagePreviewBlobUrl = null;
+    this._imagePreviewZoom = 'fit';
+    this._imagePreviewFile = null;
+    this._imagePreviewSignature = null;
+    this._imagePreviewNaturalSize = null;
+    this._imagePreviewByteLength = 0;
     this._fallbackHistory = new Map();
     this._activeCloneAbortController = null;
     this._cloneCancelledByUser = false;
-    this._searchState = {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    this._searchState = this._createDefaultSearchState();
+    this._replaceUndoStack = [];
     this._problemsFilterQuery = '';
     this._problemsSeverityFilter = 'all';
     this._collapsedProblemFiles = new Set();
     this._problemNavIdx = -1;
     this._lintDebounceTimer = null;
     this._gitGutterDebounceTimer = null;
+    this._scmBadgeDebounceTimer = null;
+    this._statusBarDomCache = null;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
     this._scmCreatingBranch = false;
@@ -1848,8 +2027,18 @@ class CodeLabWorkbench {
     this._applyConfigurationChanges(null);
     this._lintAllWorkspaceFiles();
     this._runInitialFolderOpenTasks();
-    this._checkUrlSnapshot();
-    this._hydrateFromAsyncStorage();
+    this._bootHydrationPromise = Promise.resolve(this._checkUrlSnapshot())
+      .then((restoredFromUrl) => {
+        if (this._destroyed || restoredFromUrl || this._restoredFromUrlSnapshot) {
+          return false;
+        }
+        return this._hydrateFromAsyncStorage();
+      })
+      .catch((err) => {
+        this.logger.debug('Boot snapshot/hydration sequence failed.', err);
+        return false;
+      });
+    this._restorePersistedLocalFolder();
     if (this.persistState && (this._isBlankBase || Object.keys(this.files || {}).length > 0)) {
       this._registerWorkspaceMetaInStorage();
     }
@@ -1876,6 +2065,7 @@ class CodeLabWorkbench {
         {
           id: 'primary',
           openTabs: [],
+          pinnedTabs: [],
           activeFile: null,
           activeTab: null,
           editor: null,
@@ -1904,6 +2094,86 @@ class CodeLabWorkbench {
       this.activeGroupId = 'primary';
     }
     return this._getPrimaryGroup();
+  }
+
+  getActiveEditorGroup() {
+    return this._getActiveGroup();
+  }
+
+  getFocusedFile() {
+    const grp = this.getActiveEditorGroup();
+    return grp && grp.activeFile ? grp.activeFile : null;
+  }
+
+  getFocusedEditor() {
+    const grp = this.getActiveEditorGroup();
+    return grp && grp.editor ? grp.editor : null;
+  }
+
+  getFocusedFallbackEditor() {
+    if (!this.container) return null;
+    const grp = this.getActiveEditorGroup();
+    return this.container.querySelector(
+      grp && grp.id === 'secondary' ? '#cl-fallback-editor-secondary' : '#cl-fallback-editor'
+    );
+  }
+
+  _syncContentToFileEditors(file, content, opts: any = {}) {
+    if (!file) return;
+    const skipFallbackEl = opts && opts.skipFallbackEl ? opts.skipFallbackEl : null;
+    if (Array.isArray(this.editorGroups)) {
+      for (const g of this.editorGroups) {
+        if (
+          g &&
+          g.editor &&
+          g.activeFile === file &&
+          typeof g.editor.getModel === 'function' &&
+          g.editor.getModel()
+        ) {
+          if (typeof g.editor.getValue !== 'function' || g.editor.getValue() !== content) {
+            g.editor.setValue(content);
+          }
+        }
+      }
+    }
+    if (
+      this._sqlWorkbenchEditor &&
+      typeof this._sqlWorkbenchEditor.setValue === 'function' &&
+      /\.sql$/i.test(file)
+    ) {
+      if (
+        typeof this._sqlWorkbenchEditor.getValue !== 'function' ||
+        this._sqlWorkbenchEditor.getValue() !== content
+      ) {
+        this._sqlWorkbenchEditor.setValue(content);
+      }
+    }
+    if (this.container) {
+      const primary = this._getPrimaryGroup();
+      if (primary && primary.activeFile === file) {
+        const primaryFb = this.container.querySelector('#cl-fallback-editor');
+        if (primaryFb && primaryFb !== skipFallbackEl) {
+          if (primaryFb.value !== content) {
+            primaryFb.value = content;
+          }
+          this._updateFallbackGutter();
+        }
+      }
+      const sec = this._getSecondaryGroup();
+      if (sec && sec.activeFile === file) {
+        const secFb = this.container.querySelector('#cl-fallback-editor-secondary');
+        if (secFb && secFb !== skipFallbackEl) {
+          if (secFb.value !== content) {
+            secFb.value = content;
+          }
+          this._updateSecondaryFallbackGutter();
+        }
+      }
+    }
+    if (opts && opts.syncHistory !== false) {
+      const hist = this._ensureFallbackHistoryEntry(file);
+      hist.current = content;
+    }
   }
 
   _isSplitOpen() {
@@ -2022,47 +2292,9 @@ class CodeLabWorkbench {
           this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
           ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
         ) {
-          this.saveActiveFile({ manual: false });
+          this.saveActiveFile({ manual: false, groupId });
         }
       });
-    }
-
-    if (m.KeyMod && m.KeyCode && typeof editorInstance.addCommand === 'function') {
-      editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
-        if (this.mode === 'guided') {
-          this.verifyCurrentStep();
-        } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
-          this.runSql('run');
-        } else {
-          this.runTests();
-        }
-      });
-      editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter, () => {
-        this.runDemo();
-      });
-      if (m.KeyCode.Comma) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Comma, () => {
-          this.openSettings();
-        });
-      }
-      if (m.KeyCode.Backslash) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Backslash, () => {
-          this.splitEditor('horizontal');
-        });
-      }
-      if (m.KeyCode.KeyP) {
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.KeyP, () => {
-          this.openCommandPalette('commands');
-        });
-        editorInstance.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyP, () => {
-          this.openCommandPalette('files');
-        });
-      }
-      if (m.KeyCode.F1) {
-        editorInstance.addCommand(m.KeyCode.F1, () => {
-          this.openCommandPalette('commands');
-        });
-      }
     }
 
     if (typeof editorInstance.onDidChangeCursorPosition === 'function') {
@@ -2074,7 +2306,7 @@ class CodeLabWorkbench {
             ln: e.position.lineNumber,
             col: e.position.column
           };
-          this._updateStatusBar();
+          this._updateCursorStatusBar();
           this._scheduleBreadcrumbs();
         }
       });
@@ -2137,6 +2369,9 @@ class CodeLabWorkbench {
       secondaryCol.classList.toggle('is-focused', secFocused);
       secondaryCol.classList.toggle('is-unfocused', !secFocused);
     }
+    if (splitterEl) {
+      this._syncSplitterAria();
+    }
   }
 
   _mountSecondaryGroupDom() {
@@ -2149,11 +2384,13 @@ class CodeLabWorkbench {
       splitter.className = 'codelab-splitter-editor';
       splitter.id = 'cl-splitter-editor';
       splitter.setAttribute('role', 'separator');
+      splitter.setAttribute('tabindex', '0');
+      splitter.setAttribute('aria-label', 'Resize editor panes');
       splitter.setAttribute(
         'aria-orientation',
         this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
       );
-      splitter.title = 'Drag to resize editor panes (double-click to reset)';
+      splitter.title = 'Drag to resize editor panes (double-click or press Enter to reset)';
 
       secCol = document.createElement('div');
       secCol.className = 'codelab-editor-col codelab-editor-col--secondary';
@@ -2161,11 +2398,11 @@ class CodeLabWorkbench {
       secCol.dataset.editorGroup = 'secondary';
       secCol.innerHTML = `
           <div class="codelab-tabs-bar">
-            <div class="codelab-tabs codelab-file-tabs" id="cl-tabs-secondary" role="tablist" aria-label="Open Files (Group 2)" data-editor-group="secondary"></div>
+            <div class="codelab-tabs codelab-file-tabs" id="cl-tabs-secondary" data-editor-group="secondary"></div>
             <div class="codelab-tabs-actions" id="cl-file-tabs-actions-secondary"></div>
           </div>
           <div class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></div>
-          <div class="codelab-editor-wrap">
+          <div class="codelab-editor-wrap" id="cl-editor-panel-secondary">
             <div class="codelab-monaco-host" id="cl-monaco-host-secondary"></div>
             <div class="codelab-fallback-wrap" id="cl-fallback-wrap-secondary" style="display:none">
               <div class="codelab-fallback-gutter" id="cl-fallback-gutter-secondary" aria-hidden="true">1</div>
@@ -2179,12 +2416,14 @@ class CodeLabWorkbench {
       groupsEl.appendChild(secCol);
       this._bindEditorSplitDivider(splitter);
       this._bindSecondaryFallbackListeners();
+      this._bindSecondaryTablistController();
     }
     this._applySplitLayoutCss();
     return secCol;
   }
 
   _unmountSecondaryGroupDom() {
+    this._disposeSecondaryTablistController();
     this._disposeSecondaryMonacoEditor();
     if (this.container) {
       const splitter = this.container.querySelector('#cl-splitter-editor');
@@ -2232,6 +2471,29 @@ class CodeLabWorkbench {
       onEnd: () => {
         this._saveState();
       }
+    });
+    this._attachSplitterKeyboard(splitterEl, {
+      orientation: () => (this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'),
+      invertDirection: () => this.splitOrientation === 'vertical',
+      getBounds: () => ({ min: 20, max: 80 }),
+      getValue: () =>
+        Math.round(
+          (typeof this.splitRatio === 'number'
+            ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+            : 0.5) * 100
+        ),
+      setValue: (pct) => {
+        this.splitRatio = Math.max(0.2, Math.min(0.8, pct / 100));
+        this._applySplitLayoutCss();
+        this._layoutAllEditors();
+      },
+      resetValue: () => {
+        this.splitRatio = 0.5;
+        this._applySplitLayoutCss();
+        this._layoutAllEditors();
+      },
+      step: 2,
+      largeStep: 10
     });
   }
 
@@ -2346,13 +2608,19 @@ class CodeLabWorkbench {
 
     const updateSecondaryCursor = () => {
       if (this.activeGroupId !== 'secondary') return;
+      const sec = this._getSecondaryGroup();
       const val = fallbackEl.value || '';
       const pos = typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : 0;
+      if (sec && sec.activeFile) {
+        const hist = this._ensureFallbackHistoryEntry(sec.activeFile);
+        hist.selStart = pos;
+        hist.selEnd = typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : pos;
+      }
       const upTo = val.slice(0, pos).split('\n');
       const lineNumber = upTo.length;
       const column = upTo[upTo.length - 1].length + 1;
       this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
-      this._updateStatusBar();
+      this._updateCursorStatusBar();
       this._renderSecondaryBreadcrumbs();
     };
 
@@ -2368,6 +2636,11 @@ class CodeLabWorkbench {
       if (!sec || !sec.activeFile) return;
       const fname = sec.activeFile;
       const nextVal = fallbackEl.value;
+      const selStart =
+        typeof fallbackEl.selectionStart === 'number' ? fallbackEl.selectionStart : nextVal.length;
+      const selEnd =
+        typeof fallbackEl.selectionEnd === 'number' ? fallbackEl.selectionEnd : selStart;
+      this._recordFallbackEdit(fname, nextVal, selStart, selEnd);
       this.files[fname] = nextVal;
       this._userEditSeq = (this._userEditSeq || 0) + 1;
       this._markFileDirty(fname);
@@ -2404,6 +2677,15 @@ class CodeLabWorkbench {
     });
     fallbackEl.addEventListener('keyup', updateSecondaryCursor);
     fallbackEl.addEventListener('click', updateSecondaryCursor);
+    fallbackEl.addEventListener('blur', () => {
+      if (
+        this.configuration &&
+        this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
+        ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
+      ) {
+        this.saveActiveFile({ manual: false, groupId: 'secondary' });
+      }
+    });
   }
 
   _renderSecondaryTabs() {
@@ -2417,10 +2699,14 @@ class CodeLabWorkbench {
     const hasCustomFileIcons = Boolean(
       _wbComponents && typeof _wbComponents.getFileIconSvg === 'function'
     );
-    tabsEl.innerHTML = openTabs
-      .map((f) => {
+    const secPinnedSet = new Set(Array.isArray(sec.pinnedTabs) ? sec.pinnedTabs : []);
+    const tabIdPrefix = this._getA11yIdPrefix();
+    const tabIds = [];
+    const tabsHtml = openTabs
+      .map((f, idx) => {
         const isActive = f === sec.activeFile;
         const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
+        const isPinned = secPinnedSet.has(f);
         const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(f)
           ? 'cpp'
           : /\.sql$/i.test(f)
@@ -2441,16 +2727,36 @@ class CodeLabWorkbench {
           : ext === 'cpp'
             ? 'C++'
             : ext.toUpperCase();
+        const pinBadgeHtml = isPinned
+          ? '<span class="codelab-tab__pin" title="Pinned" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.927 5.927 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707-.195-.195.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.922 5.922 0 0 1 1.013.16l3.134-3.133a2.772 2.772 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z"/></svg></span>'
+          : '';
+        const tabId = `${tabIdPrefix}-editor-secondary-tab-${idx}`;
+        tabIds.push(tabId);
         return `
-          <div role="tab" draggable="true" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}" data-tab-file="${escapeHtml(f)}" data-editor-group="secondary">
-            <span class="codelab-tab__ext codelab-tab__ext--${ext}">${tabIconHtml}</span>
-            <span class="codelab-tab__label">${escapeHtml(f)}</span>
-            ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
-            <span role="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" data-editor-group="secondary" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</span>
+          <div role="presentation" draggable="true"${isDirty ? ' data-dirty="true"' : ''}${isPinned ? ' data-pinned="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}${isPinned ? ' is-pinned' : ''}" data-cl-file="${escapeHtml(f)}" data-editor-group="secondary">
+            <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel-secondary" data-tab-file="${escapeHtml(f)}" data-editor-group="secondary" class="codelab-tab__btn">
+              ${pinBadgeHtml}
+              <span class="codelab-tab__ext codelab-tab__ext--${ext}" aria-hidden="true">${tabIconHtml}</span>
+              <span class="codelab-tab__label">${escapeHtml(f)}</span>
+              ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
+            </button>
+            <button type="button" tabindex="0" class="codelab-tab__close" data-action="close-tab" data-cl-close-file="${escapeHtml(f)}" data-editor-group="secondary" title="Close ${escapeHtml(f)}" aria-label="Close ${escapeHtml(f)}">×</button>
           </div>
         `;
       })
       .join('');
+    const tablistOwnerHtml =
+      tabIds.length > 0
+        ? `<div class="codelab-sr-only" role="tablist" aria-label="Open Files (Group 2)" aria-owns="${escapeHtml(tabIds.join(' '))}"></div>`
+        : '';
+    tabsEl.innerHTML = tablistOwnerHtml + tabsHtml;
+    this._syncTablistAria({
+      container: tabsEl,
+      tablistElement: tabsEl.querySelector('[role="tablist"]'),
+      panel: this.container.querySelector('#cl-editor-panel-secondary'),
+      idPrefix: `${tabIdPrefix}-editor-secondary`,
+      syncAriaOwns: true
+    });
 
     if (actionsEl) {
       const toggleOrientIcon =
@@ -2466,6 +2772,10 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-tab-action" data-cl-action="close-editor-group" data-editor-group="secondary" title="Close Editor Group" aria-label="Close Editor Group">${CL_ICONS.close || '×'}</button>
         `;
     }
+
+    this._scrollActiveTabIntoView(tabsEl);
+    this._bindTabStripOverflowMask(tabsEl);
+    this._updateTabStripOverflowMask(tabsEl);
   }
 
   _renderSecondaryBreadcrumbs() {
@@ -2481,7 +2791,7 @@ class CodeLabWorkbench {
     }
     host.hidden = false;
     if (host.style) host.style.display = '';
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
     const segments = sec.activeFile.split('/');
     for (let i = 0; i < segments.length - 1; i++) {
       const folderPath = segments.slice(0, i + 1).join('/');
@@ -2558,6 +2868,12 @@ class CodeLabWorkbench {
       if (fallbackEl.value !== desiredVal) {
         fallbackEl.value = desiredVal;
       }
+      if (sec.activeFile) {
+        const hist = this._ensureFallbackHistoryEntry(sec.activeFile);
+        if (hist.current !== desiredVal && hist.undo.length === 0 && hist.redo.length === 0) {
+          hist.current = desiredVal;
+        }
+      }
       this._applyEditorSettingsToFallback();
       this._updateSecondaryFallbackGutter();
     }
@@ -2593,6 +2909,7 @@ class CodeLabWorkbench {
       sec = {
         id: 'secondary',
         openTabs: [targetFile],
+        pinnedTabs: [],
         activeFile: targetFile,
         activeTab: targetFile,
         editor: null,
@@ -2695,6 +3012,10 @@ class CodeLabWorkbench {
     if (srcIdx !== -1) {
       src.openTabs.splice(srcIdx, 1);
     }
+    if (Array.isArray(src.pinnedTabs)) {
+      const pinIdx = src.pinnedTabs.indexOf(filename);
+      if (pinIdx !== -1) src.pinnedTabs.splice(pinIdx, 1);
+    }
     if (src.activeFile === filename) {
       src.activeFile =
         src.openTabs.length > 0 ? src.openTabs[Math.min(srcIdx, src.openTabs.length - 1)] : null;
@@ -2729,6 +3050,40 @@ class CodeLabWorkbench {
     this._syncActiveFileToView();
     this._layoutAllEditors();
     this._saveState();
+    return true;
+  }
+
+  reorderTabInGroup(groupId, fromFile, targetFile, position = 'before') {
+    const grp = this._getGroupById(groupId === 'secondary' ? 'secondary' : 'primary');
+    if (!grp || !Array.isArray(grp.openTabs)) return false;
+    if (!fromFile || !targetFile || fromFile === targetFile) return false;
+
+    const fromIdx = grp.openTabs.indexOf(fromFile);
+    const targetIdx = grp.openTabs.indexOf(targetFile);
+    if (fromIdx === -1 || targetIdx === -1) return false;
+
+    let insertIdx = targetIdx + (position === 'after' ? 1 : 0);
+    if (fromIdx < insertIdx) {
+      insertIdx -= 1;
+    }
+    if (insertIdx === fromIdx) return false;
+
+    const pinnedSet = new Set(Array.isArray(grp.pinnedTabs) ? grp.pinnedTabs : []);
+    const fromPinned = pinnedSet.has(fromFile);
+    const otherPinnedCount = grp.openTabs.filter((f) => f !== fromFile && pinnedSet.has(f)).length;
+
+    // Keep pinned tabs grouped at the left end of openTabs and prevent crossing the boundary
+    if (!fromPinned && insertIdx < otherPinnedCount) return false;
+    if (fromPinned && insertIdx > otherPinnedCount) return false;
+
+    grp.openTabs.splice(fromIdx, 1);
+    grp.openTabs.splice(insertIdx, 0, fromFile);
+    if (fromPinned && Array.isArray(grp.pinnedTabs)) {
+      grp.pinnedTabs = grp.openTabs.filter((f) => pinnedSet.has(f));
+    }
+
+    this._saveState({ uiOnly: true });
+    this._renderFileLists();
     return true;
   }
 
@@ -3025,7 +3380,27 @@ class CodeLabWorkbench {
           id: 'workbench.action.terminal.new',
           title: 'Terminal: Create New Terminal',
           category: 'Terminal',
-          handler: () => this.createTerminalSession()
+          handler: () => {
+            this.setPanelVisible(true, { skipRender: true });
+            const id = this.createTerminalSession();
+            this.switchDrawerTab('terminal', { ensureVisible: true });
+            const activeXt = this._getActiveXtermEngine();
+            if (activeXt && typeof activeXt.focus === 'function') {
+              activeXt.focus();
+            } else {
+              const termInp = this.container
+                ? this.container.querySelector('#cl-repl-input')
+                : null;
+              if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            }
+            return id;
+          }
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.terminal.focusFind',
+          title: 'Terminal: Focus Find',
+          category: 'Terminal',
+          handler: () => this.openTerminalFind()
         });
         this.commands.registerCommand({
           id: 'workbench.view.explorer',
@@ -3038,6 +3413,12 @@ class CodeLabWorkbench {
           title: 'View: Show Search',
           category: 'View',
           handler: () => this.openSearchView()
+        });
+        this.commands.registerCommand({
+          id: 'search.action.undoReplace',
+          title: 'Search: Undo Last Replace',
+          category: 'Search',
+          handler: () => this.undoLastReplace()
         });
         this.commands.registerCommand({
           id: 'workbench.view.scm',
@@ -3109,7 +3490,13 @@ class CodeLabWorkbench {
           id: 'codeLab.runCode',
           title: 'CodeLab: Run Code',
           category: 'CodeLab',
-          handler: () => this.runCode()
+          handler: () => (this.mode === 'guided' ? this.verifyCurrentStep() : this.runCode())
+        });
+        this.commands.registerCommand({
+          id: 'codeLab.runActiveFile',
+          title: 'CodeLab: Run Active File',
+          category: 'CodeLab',
+          handler: () => (this.mode === 'guided' ? this.runDemo() : this.runActiveFile())
         });
         this.commands.registerCommand({
           id: 'codeLab.runTests',
@@ -3179,6 +3566,38 @@ class CodeLabWorkbench {
           category: 'View',
           handler: () => this.closeEditorGroup()
         });
+        this.commands.registerCommand({
+          id: 'workbench.action.files.newUntitledFile',
+          title: 'New File...',
+          category: 'File',
+          handler: () => {
+            if (this.welcomeTabOpen && this.activeTab === '__welcome__') {
+              this.closeWelcomeTab();
+            }
+            this.setSidebarView('explorer', { ensureOpen: true, focus: false });
+            this.startInlineCreate('file', this.explorerFolder || '');
+          }
+        });
+        this.commands.registerCommand({
+          id: 'git.clone',
+          title: 'Clone Repository...',
+          category: 'Git',
+          handler: () => this.openCloneDialog()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.closeActiveEditor',
+          title: 'Close Editor',
+          category: 'View',
+          handler: () => {
+            if (this.welcomeTabOpen && this.activeTab === '__welcome__') {
+              this.closeWelcomeTab();
+            } else if (this.settingsTabOpen && this.activeTab === '__settings__') {
+              this.closeSettingsTab();
+            } else if (this.activeFile) {
+              this.closeTab(this.activeFile);
+            }
+          }
+        });
       }
 
       if (this.keybindings) {
@@ -3188,6 +3607,8 @@ class CodeLabWorkbench {
           { key: 'Mod+b', command: 'workbench.action.toggleSidebarVisibility' },
           { key: 'Mod+j', command: 'workbench.action.togglePanel' },
           { key: 'Mod+\\', command: 'workbench.action.splitEditorRight' },
+          { key: 'Mod+p', command: 'workbench.action.quickOpen' },
+          { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
           { key: 'Ctrl+`', command: 'workbench.action.terminal.toggleTerminal' },
           { key: 'Ctrl+Shift+`', command: 'workbench.action.terminal.new' },
           { key: 'Mod+Shift+e', command: 'workbench.view.explorer' },
@@ -3195,10 +3616,21 @@ class CodeLabWorkbench {
           { key: 'Ctrl+Shift+g', command: 'workbench.view.scm' },
           { key: 'Mod+Shift+m', command: 'workbench.actions.view.problems' },
           { key: 'F8', command: 'workbench.action.marker.next' },
-          { key: 'Shift+F8', command: 'workbench.action.marker.prev' }
+          { key: 'Shift+F8', command: 'workbench.action.marker.prev' },
+          { key: 'F1', command: 'workbench.action.showCommands' },
+          { key: 'Mod+Enter', command: 'codeLab.runCode' },
+          { key: 'Mod+Shift+Enter', command: 'codeLab.runActiveFile' },
+          { key: 'Alt+Shift+f', command: 'codeLab.formatDocument' }
         ];
         for (const kb of defaultBindings) {
           this.keybindings.registerKeybinding(kb);
+        }
+        if (typeof this.keybindings.onDidChangeKeybindings === 'function') {
+          this.keybindings.onDidChangeKeybindings(() => {
+            if (!this._destroyed) {
+              this._refreshShortcutHints();
+            }
+          });
         }
       }
 
@@ -3405,10 +3837,36 @@ class CodeLabWorkbench {
     const out = [];
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
-      if (!seg || seg === '.' || seg === '..' || seg.trim() === '') return null;
+      if (
+        !seg ||
+        seg === '.' ||
+        seg === '..' ||
+        seg === '__proto__' ||
+        seg === 'constructor' ||
+        seg === 'prototype' ||
+        seg.trim() === ''
+      ) {
+        return null;
+      }
       out.push(seg);
     }
     return out.length > 0 ? out.join('/') : null;
+  }
+
+  _buildSafeWorkspaceFilesRecord(files, { requireStringContent = false } = {}) {
+    const safe = {};
+    for (const [relPath, content] of Object.entries(files || {})) {
+      if (typeof relPath !== 'string' || relPath.startsWith('/') || relPath.startsWith('\\')) {
+        continue;
+      }
+      if (requireStringContent && typeof content !== 'string') {
+        continue;
+      }
+      const clean = this._normalizeWorkspaceRelPath(relPath);
+      if (!clean) continue;
+      safe[clean] = requireStringContent ? content : String(content ?? '');
+    }
+    return safe;
   }
 
   _vfsEnsureFolder(relFolder) {
@@ -3600,7 +4058,7 @@ class CodeLabWorkbench {
         if (typeof this.kernel.fs.rename === 'function') {
           this.kernel.fs.rename('/workspace/' + cleanOld, '/workspace/' + cleanNew);
         } else if (typeof this.kernel.fs.loadRecord === 'function') {
-          this.kernel.fs.loadRecord(this.files, '/workspace');
+          this.kernel.fs.loadRecord(this._buildSafeWorkspaceFilesRecord(this.files), '/workspace');
         }
       } catch (err) {
         void err;
@@ -3843,7 +4301,7 @@ class CodeLabWorkbench {
           }
         }
         if (typeof kfs.loadRecord === 'function') {
-          kfs.loadRecord(this.files || {}, '/workspace');
+          kfs.loadRecord(this._buildSafeWorkspaceFilesRecord(this.files), '/workspace');
         } else if (typeof kfs.writeFile === 'function') {
           for (const [relPath, content] of Object.entries(this.files || {})) {
             const clean = this._normalizeWorkspaceRelPath(relPath);
@@ -4048,15 +4506,222 @@ class CodeLabWorkbench {
     }
   }
 
-  _runInitialFolderOpenTasks() {
-    if (!Array.isArray(this._workspaceTasks) || this._workspaceTasks.length === 0) return;
-    for (const t of this._workspaceTasks) {
-      if (t && t.runOn === 'folderOpen' && (t.id || t.label)) {
-        this.runTask(t.id || t.label).catch((err) => {
-          this.logger.warn('folderOpen task failed.', err);
-        });
+  _getFolderOpenTasks() {
+    if (!Array.isArray(this._workspaceTasks) || this._workspaceTasks.length === 0) return [];
+    return this._workspaceTasks.filter(
+      (t) =>
+        t &&
+        t.runOn === 'folderOpen' &&
+        typeof t.command === 'string' &&
+        t.command.trim() !== '' &&
+        (t.id || t.label)
+    );
+  }
+
+  _computeFolderOpenTasksFingerprint(tasks) {
+    const normalized = (Array.isArray(tasks) ? tasks : []).map((t) => ({
+      id: String((t && t.id) || ''),
+      label: String((t && t.label) || ''),
+      command: String((t && t.command) || '')
+    }));
+    const payload = JSON.stringify(normalized);
+    let h1 = 0x811c9dc5;
+    let h2 = 0x84222325;
+    for (let i = 0; i < payload.length; i++) {
+      const ch = payload.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= ch ^ ((i & 0xff) + 1);
+      h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+    return `v1:${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}:${payload.length}`;
+  }
+
+  _getFolderOpenTrustStorageKey() {
+    return `codelab_auto_tasks_trust_v1:${this.labId || 'workspace'}`;
+  }
+
+  _getApprovedFolderOpenFingerprint() {
+    if (this._folderOpenApprovedFingerprint) {
+      return this._folderOpenApprovedFingerprint;
+    }
+    if (!this.persistState) {
+      return null;
+    }
+    const raw = safeStorageGet(this._getFolderOpenTrustStorageKey(), this.logger);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.version === 1 && typeof parsed.fingerprint === 'string') {
+        return parsed.fingerprint;
+      }
+    } catch (err) {
+      this.logger.debug('Ignoring malformed folderOpen trust record.', err);
+    }
+    return null;
+  }
+
+  _saveApprovedFolderOpenFingerprint(fingerprint) {
+    const fp = typeof fingerprint === 'string' ? fingerprint : '';
+    this._folderOpenApprovedFingerprint = fp || null;
+    if (!this.persistState || !fp) return;
+    safeStorageSet(
+      this._getFolderOpenTrustStorageKey(),
+      JSON.stringify({
+        version: 1,
+        fingerprint: fp,
+        approvedAt: Date.now()
+      }),
+      this.logger
+    );
+  }
+
+  _clearApprovedFolderOpenFingerprint() {
+    this._folderOpenApprovedFingerprint = null;
+    if (this.persistState) {
+      safeStorageRemove(this._getFolderOpenTrustStorageKey(), this.logger);
+    }
+  }
+
+  _revokeFolderOpenTaskTrust() {
+    this._workspaceTrustRevoked = true;
+    this._pendingFolderOpenTasks = [];
+    this._pendingFolderOpenFingerprint = '';
+    this._lastFolderOpenFingerprint = '';
+    this._clearApprovedFolderOpenFingerprint();
+  }
+
+  _canAutoRunFolderOpenTasks(fingerprint) {
+    if (!fingerprint) return false;
+    if (this.allowAutomaticTasks === true && !this._workspaceTrustRevoked) {
+      return true;
+    }
+    const approved = this._getApprovedFolderOpenFingerprint();
+    return Boolean(approved && approved === fingerprint);
+  }
+
+  _executeFolderOpenTasks(tasks) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return;
+    for (const t of tasks) {
+      if (t && t.runOn === 'folderOpen' && t.command && (t.id || t.label)) {
+        Promise.resolve()
+          .then(() => this.runTask(t.id || t.label))
+          .catch((err) => {
+            this.logger.warn(`Auto-task "${t.label || t.id}" failed on folderOpen.`, err);
+          });
       }
     }
+  }
+
+  _promptFolderOpenTasksConsent(tasks, fingerprint) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return false;
+    if (!this.container || typeof this.container.querySelector !== 'function') return false;
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return false;
+
+    const idPrefix = 'cl-folder-open-tasks';
+    const taskCount = tasks.length;
+    const heading =
+      taskCount === 1
+        ? 'Allow Automatic Workspace Task?'
+        : `Allow ${taskCount} Automatic Workspace Tasks?`;
+    const itemsHtml = tasks
+      .map((t) => {
+        const label = String((t && (t.label || t.id)) || 'Workspace Task');
+        const cmd = String((t && t.command) || '');
+        return `<li class="codelab-auto-tasks-item"><div class="codelab-auto-tasks-label">${escapeHtml(label)}</div><code class="codelab-auto-tasks-cmd">${escapeHtml(cmd)}</code></li>`;
+      })
+      .join('');
+
+    this._captureModalReturnFocus();
+    slot.innerHTML = `
+      <dialog class="codelab-dialog" closedby="any" aria-labelledby="${idPrefix}-modal-title" aria-describedby="${idPrefix}-modal-desc" style="max-width:520px;">
+        <div class="codelab-modal" role="document">
+          <div class="codelab-modal__header">
+            <span id="${idPrefix}-modal-title">${escapeHtml(heading)}</span>
+            ${this._renderModalCloseButton()}
+          </div>
+          <div class="codelab-modal__body">
+            <p id="${idPrefix}-modal-desc" class="cl-ui-modal-desc">This workspace defines ${taskCount === 1 ? 'a task' : `${taskCount} tasks`} configured to run automatically on folder open in <code>.codelab/tasks.json</code>. Only allow tasks from workspaces you trust.</p>
+            <ul class="codelab-auto-tasks-list">${itemsHtml}</ul>
+            <div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+              <button type="button" class="codelab-btn" id="${idPrefix}-cancel-btn" data-cl-action="close-modal">Do Not Run</button>
+              <button type="button" class="codelab-btn codelab-btn--danger" id="${idPrefix}-confirm-btn">Allow &amp; Run</button>
+            </div>
+          </div>
+        </div>
+      </dialog>
+    `;
+
+    const dlg = this._openModalDialog(slot, { initialFocus: `#${idPrefix}-cancel-btn` });
+    if (!dlg) {
+      slot.innerHTML = '';
+      return false;
+    }
+    dlg.addEventListener('keydown', (ev) => {
+      if (ev && ev.key === 'Escape') {
+        ev.preventDefault();
+        this.closeModal();
+      }
+    });
+    const cancelBtn = slot.querySelector(`#${idPrefix}-cancel-btn`);
+    const confirmBtn = slot.querySelector(`#${idPrefix}-confirm-btn`);
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+    }
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', () => {
+        const queued = Array.isArray(this._pendingFolderOpenTasks)
+          ? [...this._pendingFolderOpenTasks]
+          : [...tasks];
+        this._saveApprovedFolderOpenFingerprint(fingerprint);
+        this._pendingFolderOpenTasks = [];
+        this._pendingFolderOpenFingerprint = '';
+        this.closeModal({ restoreFocus: true });
+        this._executeFolderOpenTasks(queued);
+      });
+    }
+    return true;
+  }
+
+  _handleFolderOpenTasks({ trigger = 'mount' }: any = {}) {
+    const folderOpenTasks = this._getFolderOpenTasks();
+    if (folderOpenTasks.length === 0) {
+      this._pendingFolderOpenTasks = [];
+      this._pendingFolderOpenFingerprint = '';
+      this._lastFolderOpenFingerprint = '';
+      return false;
+    }
+
+    const fingerprint = this._computeFolderOpenTasksFingerprint(folderOpenTasks);
+    if (trigger === 'config-change' && fingerprint === this._lastFolderOpenFingerprint) {
+      return false;
+    }
+
+    if (trigger === 'config-change') {
+      const approved = this._getApprovedFolderOpenFingerprint();
+      if (approved && approved !== fingerprint) {
+        this._clearApprovedFolderOpenFingerprint();
+      }
+    }
+
+    this._lastFolderOpenFingerprint = fingerprint;
+
+    if (this._canAutoRunFolderOpenTasks(fingerprint)) {
+      this._pendingFolderOpenTasks = [];
+      this._pendingFolderOpenFingerprint = '';
+      this._executeFolderOpenTasks(folderOpenTasks);
+      return true;
+    }
+
+    this._pendingFolderOpenTasks = folderOpenTasks;
+    this._pendingFolderOpenFingerprint = fingerprint;
+    this._promptFolderOpenTasksConsent(folderOpenTasks, fingerprint);
+    return false;
+  }
+
+  _runInitialFolderOpenTasks() {
+    this._handleFolderOpenTasks({ trigger: 'mount' });
   }
 
   _ensureSystemColorSchemeListener() {
@@ -4732,7 +5397,7 @@ class CodeLabWorkbench {
             Number.isFinite(ssParsed.updatedAt)
               ? ssParsed.updatedAt
               : 0;
-          if (ssUpdatedAt > lsUpdatedAt) {
+          if (ssUpdatedAt > 0 && ssUpdatedAt >= lsUpdatedAt) {
             const mirrorRaw = safeStorageGet('sd_codelab_' + this.labId, this.logger);
             const mirrorObj = mirrorRaw ? JSON.parse(mirrorRaw) : null;
             const mirrorUpdatedAt =
@@ -4923,12 +5588,13 @@ class CodeLabWorkbench {
 
   _updateSaveWarningBanner() {
     if (!this.container) return;
-    const bannerEl = this.container.querySelector('#cl-save-banner');
+    const dom = this._getStatusBarDom();
+    const bannerEl = dom ? dom.saveBannerEl : null;
     if (!bannerEl) return;
     if (this.saveStatusState === 'failed') {
       bannerEl.removeAttribute('hidden');
       bannerEl.style.display = 'flex';
-      const reasonEl = bannerEl.querySelector('#cl-save-banner-reason');
+      const reasonEl = dom ? dom.saveBannerReasonEl : null;
       if (reasonEl) {
         const reason =
           this.saveStatusError && this.saveStatusError.message
@@ -5113,6 +5779,7 @@ class CodeLabWorkbench {
           localStorage.removeItem(`sd_codelab_${id}`);
           localStorage.removeItem(`codelab_${id}`);
           localStorage.removeItem(`codelab:project:${id}`);
+          localStorage.removeItem(`codelab_auto_tasks_trust_v1:${id}`);
         }
       } catch (err) {
         this.logger.debug(`localStorage cleanup skipped for ${id}.`, err);
@@ -5187,6 +5854,9 @@ class CodeLabWorkbench {
             activeGroupId: this.activeGroupId === 'secondary' ? 'secondary' : 'primary',
             secondary: {
               openTabs: [...secondaryGroup.openTabs],
+              pinnedTabs: Array.isArray(secondaryGroup.pinnedTabs)
+                ? [...secondaryGroup.pinnedTabs]
+                : [],
               activeFile: secondaryGroup.activeFile || null
             }
           }
@@ -5203,6 +5873,8 @@ class CodeLabWorkbench {
         primaryGroup && Array.isArray(primaryGroup.openTabs)
           ? [...primaryGroup.openTabs]
           : undefined,
+      pinnedTabs:
+        primaryGroup && Array.isArray(primaryGroup.pinnedTabs) ? [...primaryGroup.pinnedTabs] : [],
       activeFile: primaryGroup ? primaryGroup.activeFile : this.activeFile,
       editorLayout,
       folders: Array.from(this.folders || []),
@@ -5233,7 +5905,7 @@ class CodeLabWorkbench {
       this._buildSavedStateSnapshot({ flushFiles: true });
       this.saveStatusState = 'saved';
       this.saveStatusError = null;
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
       return;
     }
     const autoSaveMode = this.configuration
@@ -5241,7 +5913,7 @@ class CodeLabWorkbench {
       : 'afterDelay';
     if (autoSaveMode === 'off' || autoSaveMode === 'onFocusChange') {
       this.saveStatusState = 'dirty';
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
       return;
     }
     const configuredDelay = this.configuration
@@ -5257,6 +5929,9 @@ class CodeLabWorkbench {
     this._saveDebounceTimer = setTimeout(() => {
       this._saveDebounceTimer = null;
       if (!this._destroyed) {
+        if (this._localFolderBackend && this._dirtyFiles && this._dirtyFiles.size > 0) {
+          this._syncAllDirtyFilesToLocalDisk(false);
+        }
         this._saveState({ flushFiles: true });
       }
     }, effectiveDelay);
@@ -5269,7 +5944,7 @@ class CodeLabWorkbench {
     this._dirtyFiles.add(filename);
     if (!wasDirty) {
       this._renderFileLists();
-      this._updateStatusBar();
+      this._updateStatusBar({ deferScmBadge: true });
     }
   }
 
@@ -5291,8 +5966,19 @@ class CodeLabWorkbench {
   saveActiveFile(opts: any = {}) {
     const manual = !opts || opts.manual !== false;
     const saveAll = Boolean(opts && opts.all);
-    const targetFile =
-      !saveAll && this.activeTab !== '__settings__' && this.activeFile ? this.activeFile : null;
+    const grp =
+      opts && opts.groupId ? this._getGroupById(opts.groupId) : this.getActiveEditorGroup();
+    const isPrimarySpecialTab =
+      !grp ||
+      (grp.id === 'primary' &&
+        (this.activeTab === '__settings__' || this.activeTab === '__welcome__'));
+    const focusedFile =
+      opts && opts.groupId
+        ? grp && grp.activeFile
+          ? grp.activeFile
+          : null
+        : this.getFocusedFile();
+    const targetFile = !saveAll && !isPrimarySpecialTab && focusedFile ? focusedFile : null;
     let formatPromise = null;
     if (manual && targetFile) {
       const formatOnSave = this.configuration
@@ -5310,8 +5996,14 @@ class CodeLabWorkbench {
       if (targetFile && this.files[targetFile] !== undefined) {
         this._syncDotCodelabConfig();
         this._vfsWriteFile(targetFile, this.files[targetFile]);
+        if (this._localFolderBackend) {
+          void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
+        }
       } else {
         this._syncFilesToShellVfs();
+        if (this._localFolderBackend) {
+          this._syncAllDirtyFilesToLocalDisk(saveAll);
+        }
       }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       const autoSaveMode = this.configuration
@@ -5352,6 +6044,9 @@ class CodeLabWorkbench {
     if (!clean) return this.saveActiveFile({ manual: true });
     if (this.files[clean] !== undefined) {
       this._vfsWriteFile(clean, this.files[clean]);
+      if (this._localFolderBackend) {
+        void this._syncFileToLocalDisk(clean, this.files[clean]);
+      }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       this._savedSnapshot[clean] = this.files[clean];
     }
@@ -5385,6 +6080,9 @@ class CodeLabWorkbench {
       return Promise.resolve(false);
     }
     const forceHydrate = Boolean(opts && opts.force);
+    if (!forceHydrate && this._restoredFromUrlSnapshot) {
+      return Promise.resolve(false);
+    }
     const hasSavedKeys = Boolean(this.savedState && Object.keys(this.savedState).length > 0);
     const savedUpdatedAt =
       hasSavedKeys &&
@@ -5423,7 +6121,8 @@ class CodeLabWorkbench {
           // Never clobber post-mount user or programmatic content edits (T2-F11-06)
           if (
             !forceHydrate &&
-            ((this._userEditSeq || 0) !== hydrationStartSeq ||
+            (this._restoredFromUrlSnapshot ||
+              (this._userEditSeq || 0) !== hydrationStartSeq ||
               this._saveDebounceTimer ||
               (this._dirtyFiles && this._dirtyFiles.size > 0))
           ) {
@@ -6037,18 +6736,91 @@ class CodeLabWorkbench {
     }
   }
 
-  _updateStatusBar() {
+  _clearStatusBarDomCache() {
+    this._statusBarDomCache = null;
+  }
+
+  _getStatusBarDom() {
+    if (!this.container) {
+      this._statusBarDomCache = null;
+      return null;
+    }
+    if (this._statusBarDomCache && this._statusBarDomCache.container === this.container) {
+      return this._statusBarDomCache;
+    }
+    const c = this.container;
+    const saveBannerEl = c.querySelector('#cl-save-banner');
+    this._statusBarDomCache = {
+      container: c,
+      dotEl: c.querySelector('#cl-status-dot'),
+      textEl: c.querySelector('#cl-status-text'),
+      cancelEl: c.querySelector('#cl-status-cancel'),
+      fileEl: c.querySelector('#cl-status-file'),
+      saveEl: c.querySelector('#cl-status-save'),
+      durEl: c.querySelector('#cl-status-duration'),
+      curEl: c.querySelector('#cl-status-cursor'),
+      indentEl: c.querySelector('#cl-status-indent'),
+      langEl: c.querySelector('#cl-status-lang'),
+      scmTextEl: c.querySelector('#cl-status-scm-text'),
+      scmBtn: c.querySelector('[data-cl-action="statusbar-scm"]'),
+      scmBadgeEl: c.querySelector('#cl-activity-scm-badge'),
+      probsTextEl: c.querySelector('#cl-status-problems-text'),
+      probsBtn: c.querySelector('[data-cl-action="statusbar-problems"]'),
+      linuxEl: c.querySelector('#cl-status-linux'),
+      telemetryHudEl: c.querySelector('#cl-telemetry-hud'),
+      saveBannerEl,
+      saveBannerReasonEl: saveBannerEl
+        ? saveBannerEl.querySelector('#cl-save-banner-reason')
+        : null,
+      localFolderStatusEl: c.querySelector('#cl-status-local-folder'),
+      localFolderBannerEl: c.querySelector('#cl-local-folder-banner'),
+      localFolderBannerTextEl: c.querySelector('#cl-local-folder-banner-text')
+    };
+    return this._statusBarDomCache;
+  }
+
+  _updateCursorStatusBar() {
     if (!this.container) return;
-    const dotEl = this.container.querySelector('#cl-status-dot');
-    const textEl = this.container.querySelector('#cl-status-text');
-    const fileEl = this.container.querySelector('#cl-status-file');
-    const saveEl = this.container.querySelector('#cl-status-save');
-    const durEl = this.container.querySelector('#cl-status-duration');
-    const curEl = this.container.querySelector('#cl-status-cursor');
-    const indentEl = this.container.querySelector('#cl-status-indent');
-    const langEl = this.container.querySelector('#cl-status-lang');
-    const scmTextEl = this.container.querySelector('#cl-status-scm-text');
-    const probsTextEl = this.container.querySelector('#cl-status-problems-text');
+    const dom = this._getStatusBarDom();
+    const curEl = dom ? dom.curEl : null;
+    if (!curEl) return;
+    const showCursor = Boolean(
+      this.activeFile &&
+      this.openTabs &&
+      this.openTabs.length > 0 &&
+      this.activeTab !== '__settings__' &&
+      this.activeTab !== '__welcome__'
+    );
+    curEl.style.display = showCursor ? 'inline-flex' : 'none';
+    if (showCursor && this.cursorPos) {
+      curEl.textContent = `Ln ${this.cursorPos.lineNumber || 1}, Col ${this.cursorPos.column || 1}`;
+    }
+  }
+
+  _updateStatusBar(arg: any = null) {
+    if (!this.container) return;
+    const diagnosticsSnapshot = Array.isArray(arg)
+      ? arg
+      : arg && Array.isArray(arg.diagnosticsSnapshot)
+        ? arg.diagnosticsSnapshot
+        : undefined;
+    const options = arg && !Array.isArray(arg) ? arg : null;
+    const dom = this._getStatusBarDom();
+    if (!dom) return;
+    const {
+      dotEl,
+      textEl,
+      cancelEl,
+      fileEl,
+      saveEl,
+      durEl,
+      indentEl,
+      langEl,
+      scmTextEl,
+      scmBtn,
+      probsTextEl,
+      probsBtn
+    } = dom;
 
     if (dotEl) {
       dotEl.className =
@@ -6065,7 +6837,6 @@ class CodeLabWorkbench {
         textEl.setAttribute('title', this.runtimeStatusText);
       }
     }
-    const cancelEl = this.container.querySelector('#cl-status-cancel');
     if (cancelEl) {
       const canCancel = Boolean(
         this.runtimeStatusState === 'fetching' &&
@@ -6084,19 +6855,28 @@ class CodeLabWorkbench {
           : this.shell && this.shell.gitState;
       const gitBranch = gs && gs.initialized ? gs.branch || 'main' : 'git';
       scmTextEl.textContent = gitBranch;
-      const scmBtn = this.container.querySelector('[data-cl-action="statusbar-scm"]');
       if (scmBtn && typeof scmBtn.setAttribute === 'function') {
         scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`);
       }
     }
-    if (typeof this._updateScmActivityBadge === 'function') {
+    if (options && options.deferScmBadge) {
+      if (typeof this._scheduleScmActivityBadge === 'function') {
+        this._scheduleScmActivityBadge();
+      }
+    } else if (typeof this._updateScmActivityBadge === 'function') {
       this._updateScmActivityBadge();
     }
     if (probsTextEl) {
       let errs = 0;
       let warns = 0;
       let infos = 0;
-      if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
+      if (Array.isArray(diagnosticsSnapshot)) {
+        for (const p of diagnosticsSnapshot) {
+          if (p && p.severity === 'error') errs++;
+          else if (p && p.severity === 'warning') warns++;
+          else if (p) infos++;
+        }
+      } else if (this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function') {
         const storeItems = this._diagnosticsStore.getAll();
         for (const p of storeItems) {
           if (p && p.severity === 'error') errs++;
@@ -6106,7 +6886,6 @@ class CodeLabWorkbench {
       }
       const probsText = infos > 0 ? `⊗ ${errs} ⚠ ${warns} ⓘ ${infos}` : `⊗ ${errs} ⚠ ${warns}`;
       probsTextEl.textContent = probsText;
-      const probsBtn = this.container.querySelector('[data-cl-action="statusbar-problems"]');
       if (probsBtn && typeof probsBtn.setAttribute === 'function') {
         probsBtn.setAttribute('aria-label', `${probsText} — Problems`);
       }
@@ -6146,6 +6925,7 @@ class CodeLabWorkbench {
       }
     }
     this._updateSaveWarningBanner();
+    this._updateLocalFolderStatusUi();
     if (durEl) {
       const ms =
         typeof this.lastDurationMs === 'number' && !Number.isNaN(this.lastDurationMs)
@@ -6158,19 +6938,7 @@ class CodeLabWorkbench {
         durEl.style.display = 'none';
       }
     }
-    if (curEl) {
-      const showCursor = Boolean(
-        this.activeFile &&
-        this.openTabs &&
-        this.openTabs.length > 0 &&
-        this.activeTab !== '__settings__' &&
-        this.activeTab !== '__welcome__'
-      );
-      curEl.style.display = showCursor ? 'inline-flex' : 'none';
-      if (showCursor && this.cursorPos) {
-        curEl.textContent = `Ln ${this.cursorPos.lineNumber || 1}, Col ${this.cursorPos.column || 1}`;
-      }
-    }
+    this._updateCursorStatusBar();
     if (indentEl) {
       const tabSize = this.configuration
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
@@ -6204,16 +6972,14 @@ class CodeLabWorkbench {
                 : 'JavaScript (CJS/ESM)';
       }
     }
-    if (typeof this._updateScmActivityBadge === 'function') {
-      this._updateScmActivityBadge();
-    }
     this._updateLinuxStatusItem();
     this._updateTelemetryHud();
   }
 
   _updateLinuxStatusItem() {
     if (!this.container) return;
-    const el = this.container.querySelector('#cl-status-linux');
+    const dom = this._getStatusBarDom();
+    const el = dom ? dom.linuxEl : null;
     if (!el) return;
     const linux = this.linux;
     if (!linux) {
@@ -7207,13 +7973,31 @@ class CodeLabWorkbench {
     }
   }
 
+  _isInlineToolbarControlHidden(selector) {
+    if (!this.container) return true;
+    const el = this.container.querySelector(selector);
+    if (!el) return true;
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+      return true;
+    }
+    try {
+      const computed = window.getComputedStyle(el);
+      if (!computed || !computed.display) return true;
+      return computed.display === 'none' || computed.visibility === 'hidden';
+    } catch (_err) {
+      void _err;
+      return true;
+    }
+  }
+
   _syncToolbarOverflowMenu() {
     if (!this.container) return;
     const menu = this.container.querySelector('#cl-toolbar-overflow-menu');
     if (!menu) return;
     const sections = [];
+    const labGroupHidden = this._isInlineToolbarControlHidden('.codelab-editor-actions__lab');
 
-    if (this.hasGuidedLab) {
+    if (this.hasGuidedLab && labGroupHidden) {
       sections.push(`
           <div class="codelab-toolbar-overflow__section">
             <div class="codelab-toolbar-overflow__heading">Lab Mode</div>
@@ -7232,7 +8016,7 @@ class CodeLabWorkbench {
     }
 
     const langHtml = this._renderLanguageSwitcherHtml().trim();
-    if (langHtml) {
+    if (langHtml && labGroupHidden) {
       sections.push(`
           <div class="codelab-toolbar-overflow__section">
             <div class="codelab-toolbar-overflow__heading">Language</div>
@@ -7245,7 +8029,12 @@ class CodeLabWorkbench {
     const launcherBtn = this.container.querySelector(
       '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
     );
-    if (launcherBtn) {
+    if (
+      launcherBtn &&
+      this._isInlineToolbarControlHidden(
+        '.codelab-editor-actions__run #cloud-ide-launcher-btn, .codelab-editor-actions__run .cl-launcher-btn'
+      )
+    ) {
       const launcherLabel = (launcherBtn.textContent || '').trim() || 'Launcher';
       const launcherSvg = launcherBtn.querySelector('svg');
       const launcherIconHtml = launcherSvg
@@ -7258,23 +8047,41 @@ class CodeLabWorkbench {
           </button>
         `);
     }
-    if (this.hasGuidedLab && this.mode === 'guided') {
+    if (
+      this.hasGuidedLab &&
+      this.mode === 'guided' &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='run-demo']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-demo">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.play || ''}</span>
             <span class="codelab-toolbar-overflow__label">${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
           </button>
         `);
-      if (this.lang === 'sql') {
-        actionItems.push(`
-            <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
-              <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
-              <span class="codelab-toolbar-overflow__label">Explain Plan</span>
-            </button>
-          `);
-      }
     }
-    if (this._hasWebContent()) {
+    if (
+      this.hasGuidedLab &&
+      this.mode === 'guided' &&
+      this.lang === 'sql' &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='explain-sql']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Explain Plan</span>
+          </button>
+        `);
+    }
+    if (
+      this._hasWebContent() &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='preview-app']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="preview-app">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.globe || ''}</span>
@@ -7285,7 +8092,12 @@ class CodeLabWorkbench {
     const hasJsTsFiles = Object.keys(this.files || {}).some(
       (f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f)
     );
-    if (hasJsTsFiles) {
+    if (
+      hasJsTsFiles &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-tabs-actions .codelab-pkg-btn[data-cl-action='open-packages']"
+      )
+    ) {
       const { npmPackages, builtinModules } = this._detectPackages();
       const pkgBadge =
         npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
@@ -7297,19 +8109,34 @@ class CodeLabWorkbench {
           </button>
         `);
     }
-    actionItems.push(`
-        <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="export-workspace">
-          <span class="codelab-toolbar-overflow__icon">${CL_ICONS.download || ''}</span>
-          <span class="codelab-toolbar-overflow__label">Export</span>
-        </button>
-      `);
-    actionItems.push(`
-        <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="share-snapshot">
-          <span class="codelab-toolbar-overflow__icon">${CL_ICONS.share || ''}</span>
-          <span class="codelab-toolbar-overflow__label">Share</span>
-        </button>
-      `);
-    if (this.onClose) {
+    if (
+      this._isInlineToolbarControlHidden(".codelab-breadcrumbs [data-cl-action='export-workspace']")
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="export-workspace">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.download || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Export</span>
+          </button>
+        `);
+    }
+    if (
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='share-snapshot']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="share-snapshot">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.share || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Share</span>
+          </button>
+        `);
+    }
+    if (
+      this.onClose &&
+      this._isInlineToolbarControlHidden(
+        ".codelab-editor-actions__run > [data-cl-action='close-lab']"
+      )
+    ) {
       actionItems.push(`
           <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="close-lab">
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.close || ''}</span>
@@ -7318,7 +8145,9 @@ class CodeLabWorkbench {
         `);
     }
 
-    sections.push(`<div class="codelab-toolbar-overflow__actions">${actionItems.join('')}</div>`);
+    if (actionItems.length > 0) {
+      sections.push(`<div class="codelab-toolbar-overflow__actions">${actionItems.join('')}</div>`);
+    }
     menu.innerHTML = sections.join(
       '<div class="codelab-toolbar-overflow__divider" role="separator"></div>'
     );
@@ -7582,6 +8411,7 @@ class CodeLabWorkbench {
         ? `<a class="codelab-skip-link" href="#${workbenchMainId}">Skip to main content</a>`
         : '';
 
+    this._clearStatusBarDomCache();
     this.container.innerHTML = `
         <div class="${shellClasses}" id="codelab-${escapeHtml(this.labId)}" ${themeAttr} ${explorerStyle}>
           ${standaloneSkipLinkHtml}
@@ -7600,6 +8430,18 @@ class CodeLabWorkbench {
             </div>
           </div>
 
+          <!-- Non-blocking Local Folder Reconnect Banner -->
+          <div class="codelab-save-banner codelab-local-banner" id="cl-local-folder-banner" role="status" hidden style="display:none">
+            <div class="codelab-save-banner__msg">
+              <span class="codelab-local-banner__icon" aria-hidden="true">📁</span>
+              <span class="codelab-save-banner__text" id="cl-local-folder-banner-text">Reconnect local folder to resume live disk sync.</span>
+            </div>
+            <div class="codelab-save-banner__actions">
+              <button type="button" class="codelab-save-banner__btn codelab-save-banner__btn--primary" data-cl-action="local-folder-reconnect">Reconnect Folder</button>
+              <button type="button" class="codelab-save-banner__btn" data-cl-action="local-folder-disconnect">Disconnect</button>
+            </div>
+          </div>
+
           <!-- Middle 5-Region Horizontal Flex Body -->
           <div class="codelab-body">
             <!-- Region 2: 48px Vertical Activity Bar -->
@@ -7611,13 +8453,13 @@ class CodeLabWorkbench {
               <div class="codelab-menubar codelab-menubar--compact" id="cl-menubar" role="menubar" aria-orientation="vertical" aria-label="Application Menu">
                 ${menubarHtml}
               </div>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'explorer' ? 'active' : ''}" data-cl-activity="explorer" title="Explorer (⇧⌘E)" aria-label="Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'explorer'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'explorer' ? 'active' : ''}" data-cl-activity="explorer" title="${escapeHtml(this._formatTitleWithShortcut('Explorer', 'workbench.view.explorer'))}" aria-label="Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'explorer'}">
                   ${CL_ICONS.activityExplorer || CL_ICONS.files}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'search' ? 'active' : ''}" data-cl-activity="search" title="Search (⇧⌘F)" aria-label="Search" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'search'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'search' ? 'active' : ''}" data-cl-activity="search" title="${escapeHtml(this._formatTitleWithShortcut('Search', 'workbench.view.search'))}" aria-label="Search" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'search'}">
                   ${CL_ICONS.activitySearch || CL_ICONS.search}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'scm' ? 'active' : ''}" data-cl-activity="scm" title="Source Control (⌃⇧G)" aria-label="Source Control" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'scm'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'scm' ? 'active' : ''}" data-cl-activity="scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="Source Control" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'scm'}">
                   ${CL_ICONS.activityScm || CL_ICONS.gitBranch}
                   <span class="codelab-activitybar__badge" id="cl-activity-scm-badge" hidden>0</span>
                 </button>
@@ -7636,7 +8478,7 @@ class CodeLabWorkbench {
                 <button type="button" class="codelab-activitybar__btn codelab-activitybar__item" id="cl-fullscreen-btn" data-cl-action="toggle-fullscreen" title="Toggle Fullscreen IDE (Esc to exit)" aria-label="Toggle Fullscreen IDE">
                   ${CL_ICONS.activityFullscreen || CL_ICONS.maximize}
                 </button>
-                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.activeTab === '__settings__' ? 'active' : ''}" data-cl-activity="settings" data-cl-action="open-settings" title="Settings (⌘,)" aria-label="Settings" aria-pressed="${this.activeTab === '__settings__'}">
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.activeTab === '__settings__' ? 'active' : ''}" data-cl-activity="settings" data-cl-action="open-settings" title="${escapeHtml(this._formatTitleWithShortcut('Settings', 'workbench.action.openSettings'))}" aria-label="Settings" aria-pressed="${this.activeTab === '__settings__'}">
                   ${CL_ICONS.activitySettings || CL_ICONS.settings}
                 </button>
               </div>
@@ -7717,11 +8559,15 @@ class CodeLabWorkbench {
                     <button type="button" class="codelab-search-toggle ${this._searchState?.caseSensitive ? 'active' : ''}" data-cl-search-opt="caseSensitive" aria-pressed="${Boolean(this._searchState?.caseSensitive)}" title="Match Case" aria-label="Match Case">Aa</button>
                     <button type="button" class="codelab-search-toggle ${this._searchState?.wholeWord ? 'active' : ''}" data-cl-search-opt="wholeWord" aria-pressed="${Boolean(this._searchState?.wholeWord)}" title="Match Whole Word" aria-label="Match Whole Word">ab</button>
                     <button type="button" class="codelab-search-toggle ${this._searchState?.regex ? 'active' : ''}" data-cl-search-opt="regex" aria-pressed="${Boolean(this._searchState?.regex)}" title="Use Regular Expression" aria-label="Use Regular Expression">.*</button>
+                    <button type="button" class="codelab-search-toggle codelab-search-toggle--wide ${this._searchState?.openEditorsOnly ? 'active' : ''}" data-cl-search-opt="openEditorsOnly" aria-pressed="${Boolean(this._searchState?.openEditorsOnly)}" title="Search Only in Open Editors" aria-label="Search Only in Open Editors">Open</button>
                   </div>
                   <div class="codelab-sidebar-field codelab-search-replace-row">
-                    <input type="text" class="codelab-sidebar-input" id="cl-search-replace-input" placeholder="Replace..." value="${escapeHtml(this._searchState?.replaceText || '')}" aria-label="Replace in workspace files" autocomplete="off" spellcheck="false" />
+                    <div class="codelab-search-replace-input-wrap">
+                      <input type="text" class="codelab-sidebar-input" id="cl-search-replace-input" placeholder="Replace..." value="${escapeHtml(this._searchState?.replaceText || '')}" aria-label="Replace in workspace files" autocomplete="off" spellcheck="false" />
+                      <button type="button" class="codelab-search-toggle ${this._searchState?.preserveCase ? 'active' : ''}" data-cl-search-opt="preserveCase" aria-pressed="${Boolean(this._searchState?.preserveCase)}" title="Preserve Case" aria-label="Preserve Case">AB</button>
+                    </div>
                     <div class="codelab-search-replace-actions" role="group" aria-label="Replace Actions">
-                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-one" title="Replace" aria-label="Replace next match">Replace</button>
+                      <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-one" title="Replace" aria-label="Replace selected match">Replace</button>
                       <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="search-replace-all" title="Replace All" aria-label="Replace All"${this._searchState?.query ? '' : ' disabled'}>Replace All</button>
                     </div>
                   </div>
@@ -7785,10 +8631,10 @@ class CodeLabWorkbench {
               ${
                 this.hasGuidedLab && this.mode === 'guided'
                   ? `
-                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${this.lang === 'sql' ? 'Run Query (⌘+Shift+Enter)' : 'Run demo.js (⌘+Shift+Enter)'}">
+                <button type="button" class="codelab-btn codelab-btn--run" data-cl-action="run-demo" title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run Query' : 'Run demo.js', 'codeLab.runActiveFile'))}">
                   ${CL_ICONS.play}
                   <span>${this.lang === 'sql' ? 'Run Query' : 'Run Demo'}</span>
-                  <span class="codelab-btn__kbd">⇧⌘↵</span>
+                  ${this.formatCommandShortcut('codeLab.runActiveFile') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runActiveFile'))}</span>` : ''}
                 </button>
                 ${
                   this.lang === 'sql'
@@ -7800,28 +8646,28 @@ class CodeLabWorkbench {
                 `
                     : ''
                 }
-                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="Verify Current Step (⌘+Enter)">
+                <button type="button" class="codelab-btn codelab-btn--test" id="cl-primary-exec-btn" data-cl-action="verify-step" title="${escapeHtml(this._formatTitleWithShortcut('Verify Current Step', 'codeLab.runCode'))}">
                   ${CL_ICONS.check}
                   <span>Verify Step</span>
-                  <span class="codelab-btn__kbd">⌘↵</span>
+                  ${this.formatCommandShortcut('codeLab.runCode') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</span>` : ''}
                 </button>
               `
                   : `
                 <div class="codelab-btn-split">
-                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${this.lang === 'sql' ? 'Run SQL Query (⌘↵)' : 'Run Code (⌘↵)'}">
+                  <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__main" id="cl-primary-exec-btn" data-cl-action="run-code" title="${escapeHtml(this._formatTitleWithShortcut(this.lang === 'sql' ? 'Run SQL Query' : 'Run Code', 'codeLab.runCode'))}">
                     ${CL_ICONS.play}
                     <span>${this.lang === 'sql' ? 'Run SQL' : 'Run Code'}</span>
-                    <span class="codelab-btn__kbd">⌘↵</span>
+                    ${this.formatCommandShortcut('codeLab.runCode') ? `<span class="codelab-btn__kbd">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</span>` : ''}
                   </button>
                   <button type="button" class="codelab-btn codelab-btn--run codelab-btn-split__trigger" id="cl-split-run-trigger" title="More Execution Options" aria-label="More Execution Options" aria-haspopup="true">
                     ${CL_ICONS.chevronDown}
                   </button>
                   <div class="codelab-split-menu" id="cl-split-run-menu">
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-demo">
-                      <span>▶ Run Entry / Demo</span> <kbd style="opacity:0.75">⌘↵</kbd>
+                      <span>▶ Run Entry / Demo</span>${this.formatCommandShortcut('codeLab.runCode') ? ` <kbd style="opacity:0.75">${escapeHtml(this.formatCommandShortcut('codeLab.runCode'))}</kbd>` : ''}
                     </button>
                     <button type="button" class="codelab-split-menu__item" data-cl-action="run-active-file">
-                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span> <kbd style="opacity:0.75">⇧⌘↵</kbd>
+                      <span>▶ Run Active File (${escapeHtml(this.activeFile || 'active')})</span>${this.formatCommandShortcut('codeLab.runActiveFile') ? ` <kbd style="opacity:0.75">${escapeHtml(this.formatCommandShortcut('codeLab.runActiveFile'))}</kbd>` : ''}
                     </button>
                     ${
                       this.lang === 'sql'
@@ -7883,6 +8729,7 @@ class CodeLabWorkbench {
                       <textarea class="codelab-fallback-editor" id="cl-fallback-editor" spellcheck="false" aria-label="Code Editor" aria-describedby="cl-fallback-editor-hint"></textarea>
                     </div>
                     <div class="codelab-md-preview prose" id="cl-md-preview" style="display:none"></div>
+                    <div class="codelab-image-preview" id="cl-image-preview" role="region" aria-label="Image Preview" style="display:none"></div>
                     <div class="codelab-settings-host" id="cl-settings-host" role="region" aria-label="Settings Editor" hidden style="display:none"></div>
                     <div class="codelab-welcome-host" id="cl-welcome-host" role="region" aria-label="Welcome" hidden style="display:none"></div>
                     <div class="codelab-inline-diff-host" id="cl-inline-diff-container" data-role="scm-diff-host" role="region" aria-label="Source Control Diff View" hidden style="display:none"></div>
@@ -7968,15 +8815,16 @@ class CodeLabWorkbench {
                   <div class="codelab-drawer__actions">
                     <div class="codelab-drawer__term-actions" id="cl-drawer-term-actions" style="display:${isTermDrawer ? 'inline-flex' : 'none'}">
                       <div class="codelab-terminal-sessions" id="cl-terminal-sessions"></div>
-                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-new-terminal-btn" data-cl-action="new-terminal-session" title="New Terminal (⌃⇧\`)" aria-label="New Terminal Session">${CL_ICONS.plus}</button>
-                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-split-terminal-btn" data-cl-action="split-terminal-session" title="Split Terminal (⌘\\)" aria-label="Split Terminal">${CL_ICONS.splitHorizontal}</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-find-terminal-btn" data-cl-action="find-in-terminal" title="${escapeHtml(this._formatTitleWithShortcut('Find in Terminal', null, 'Mod+f'))}" aria-label="Find in Terminal" aria-pressed="false">${CL_ICONS.search}</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-new-terminal-btn" data-cl-action="new-terminal-session" title="${escapeHtml(this._formatTitleWithShortcut('New Terminal', 'workbench.action.terminal.new'))}" aria-label="New Terminal Session">${CL_ICONS.plus}</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-split-terminal-btn" data-cl-action="split-terminal-session" title="${escapeHtml(this._formatTitleWithShortcut('Split Terminal', null, 'Mod+\\'))}" aria-label="Split Terminal">${CL_ICONS.splitHorizontal}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-kill-terminal-btn" data-cl-action="kill-terminal-session" title="Kill Terminal" aria-label="Kill Active Terminal">${CL_ICONS.trash}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon codelab-btn--ctrl-c" id="cl-ctrl-c-btn" data-cl-action="interrupt" title="Send Ctrl+C — interrupt a running command" aria-label="Send Ctrl+C interrupt">^C</button>
-                      <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="Clear Terminal (⌘K)" aria-label="Clear Terminal">Clear</button>
+                      <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="${escapeHtml(this._formatTitleWithShortcut('Clear Terminal', null, 'Mod+k'))}" aria-label="Clear Terminal">Clear</button>
                       ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset machine (Linux)">Reset machine</button>` : ''}
                     </div>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-maximize-drawer-btn" data-cl-action="maximize-drawer" title="Maximize / Restore Panel Size" aria-label="Maximize or Restore Panel Size" aria-pressed="${this.panelMaximized ? 'true' : 'false'}">${this.panelMaximized ? CL_ICONS.chevronDown : CL_ICONS.chevronUp}</button>
-                    <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="Close Panel (⌘J)" aria-label="Close Panel">${CL_ICONS.close}</button>
+                    <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Close Panel', 'workbench.action.togglePanel'))}" aria-label="Close Panel">${CL_ICONS.close}</button>
                   </div>
                 </div>
                 <div class="codelab-drawer__body" id="cl-drawer-body" role="tabpanel" aria-labelledby="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-${escapeHtml(this.drawerTab || 'terminal')}"></div>
@@ -7993,16 +8841,25 @@ class CodeLabWorkbench {
                 <button type="button" class="codelab-statusbar__btn" id="cl-status-cancel" data-cl-action="interrupt" title="Cancel runtime download" aria-label="Cancel runtime download" style="display:none">Cancel</button>
               </span>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="Source Control (⌃⇧G)" aria-label="git — Source Control">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="git — Source Control">
                 ${CL_ICONS.gitBranch}
                 <span id="cl-status-scm-text">git</span>
               </button>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="Problems (⇧⌘M)" aria-label="⊗ 0 ⚠ 0 — Problems">
+              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="${escapeHtml(this._formatTitleWithShortcut('Problems', 'workbench.actions.view.problems'))}" aria-label="⊗ 0 ⚠ 0 — Problems">
                 <span id="cl-status-problems-text">⊗ 0 ⚠ 0</span>
               </button>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
               <span class="codelab-statusbar__item" id="cl-status-file">${escapeHtml(this.activeFile || 'workspace')}</span>
+              ${(() => {
+                const initialPortCount =
+                  this.portTable && typeof this.portTable.listServers === 'function'
+                    ? this.portTable.listServers().length
+                    : 0;
+                const portUnit = initialPortCount === 1 ? 'port' : 'ports';
+                return `<button type="button" class="codelab-statusbar__btn codelab-statusbar__ports" id="cl-status-ports" data-cl-action="open-ports-panel" title="Listening Ports — Open Ports Panel" aria-label="${initialPortCount} listening ${portUnit} — Open Ports Panel" style="display:${initialPortCount > 0 ? 'inline-flex' : 'none'}">${CL_ICONS.radio}<span id="cl-status-ports-text">${initialPortCount} ${portUnit}</span></button>`;
+              })()}
               <button type="button" class="codelab-statusbar__btn codelab-statusbar__save" id="cl-status-save" data-cl-action="statusbar-save" data-save-state="saved" aria-label="Save status" aria-haspopup="dialog" aria-expanded="false" style="display:none"></button>
+              <button type="button" class="codelab-statusbar__btn codelab-statusbar__local-folder" id="cl-status-local-folder" data-cl-action="statusbar-local-folder" data-local-sync="idle" aria-label="Local folder sync status" style="display:none"></button>
               <span class="codelab-statusbar__item codelab-statusbar__tab-mode" id="cl-status-tab-mode" style="display:none"></span>
               <span class="codelab-sr-only" id="cl-status-a11y"></span>
             </div>
@@ -8013,7 +8870,7 @@ class CodeLabWorkbench {
               <span class="codelab-statusbar__item">UTF-8</span>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-linux" data-cl-action="linux-reset" title="Reset Linux machine" aria-label="${this.linux ? `${escapeHtml(this.linux.label)}. ` : ''}Reset Linux machine" data-linux-status="${this.linux ? escapeHtml(this.linux.status) : ''}" style="${this.linux ? 'display:inline-flex' : 'display:none'}">${this.linux ? escapeHtml(this.linux.label) : ''}</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="open-settings" title="Select Language Mode">${this.lang === 'sh' ? 'Shell Script' : this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
-              <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="Toggle Panel (⌘J)" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Toggle Panel', 'workbench.action.togglePanel'))}" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
             </div>
           </footer>
 
@@ -8253,7 +9110,7 @@ class CodeLabWorkbench {
       `
       : '';
 
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="Quick Open File (⌘P)">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
 
     if (primaryFile) {
       const segments = primaryFile.split('/');
@@ -8433,6 +9290,57 @@ class CodeLabWorkbench {
       }
     }
     this._httpSubtabsController = null;
+    this._disposeSecondaryTablistController();
+  }
+
+  _disposeSecondaryTablistController() {
+    if (
+      this._secondaryTablistController &&
+      typeof this._secondaryTablistController.dispose === 'function'
+    ) {
+      try {
+        this._secondaryTablistController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._secondaryTablistController = null;
+  }
+
+  _bindSecondaryTablistController() {
+    this._disposeSecondaryTablistController();
+    if (!this.container) return;
+    const secTabsEl = this.container.querySelector('#cl-tabs-secondary');
+    if (!secTabsEl) return;
+    const mod = getModular();
+    const ControllerCtor =
+      mod && typeof mod.TablistController === 'function' ? mod.TablistController : null;
+    const pfx = this._getA11yIdPrefix();
+    const cfg = {
+      container: secTabsEl,
+      getLiveContainer: () => this.container && this.container.querySelector('#cl-tabs-secondary'),
+      getLiveTablistElement: () =>
+        this.container && this.container.querySelector('#cl-tabs-secondary > [role="tablist"]'),
+      panel: () => this.container && this.container.querySelector('#cl-editor-panel-secondary'),
+      idPrefix: `${pfx}-editor-secondary`,
+      syncAriaOwns: true,
+      onActivate: (tabBtn) => {
+        const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+        const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+        if (fname) this.openFile(fname, '', { groupId: 'secondary' });
+      },
+      onDelete: (tabBtn, idx) => {
+        const owner = tabBtn.closest('.codelab-tab') || tabBtn;
+        const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
+        if (fname) this.closeTab(fname, 'secondary');
+        this._focusEditorTabAfterClose(idx, 'secondary');
+      }
+    };
+    if (ControllerCtor) {
+      this._secondaryTablistController = new ControllerCtor(cfg);
+    } else {
+      this._syncTablistAria(cfg);
+    }
   }
 
   _bindTablistControllers() {
@@ -8480,7 +9388,7 @@ class CodeLabWorkbench {
             this._syncActiveFileToView();
           } else {
             const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
-            if (fname) this.openFile(fname);
+            if (fname) this.openFile(fname, '', { groupId: 'primary' });
           }
         },
         onDelete: (tabBtn, idx) => {
@@ -8492,9 +9400,9 @@ class CodeLabWorkbench {
             this.closeWelcomeTab();
           } else {
             const fname = owner.dataset.clFile || tabBtn.dataset.clFile;
-            if (fname) this.closeTab(fname);
+            if (fname) this.closeTab(fname, 'primary');
           }
-          this._focusEditorTabAfterClose(idx);
+          this._focusEditorTabAfterClose(idx, 'primary');
         }
       });
     }
@@ -8562,9 +9470,15 @@ class CodeLabWorkbench {
     }
   }
 
-  _focusEditorTabAfterClose(closedIdx) {
+  _focusEditorTabAfterClose(closedIdx, groupId = 'primary') {
     if (!this.container) return;
-    const afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    const isSecondary = groupId === 'secondary';
+    let afterStrip = isSecondary
+      ? this.container.querySelector('#cl-tabs-secondary')
+      : this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    if (isSecondary && !afterStrip) {
+      afterStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+    }
     const afterTabs = afterStrip
       ? (Array.from(afterStrip.querySelectorAll('[role="tab"]')) as any[])
       : [];
@@ -8650,7 +9564,7 @@ class CodeLabWorkbench {
       contentEl.innerHTML = `<div class="codelab-guide-prose">${renderSimpleMarkdown(readmeContent)}</div>`;
       footerEl.innerHTML = `
           <div class="codelab-guide__footer-row codelab-guide__footer-row--secondary">
-            <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="Run full test suite (⌘+Enter)">
+            <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="${escapeHtml(this._formatTitleWithShortcut('Run full test suite', 'codeLab.runCode'))}">
               ${CL_ICONS.check}
               <span>All Tests</span>
             </button>
@@ -8782,7 +9696,7 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-btn" data-cl-step="${this.activeStepIndex + 1}" ${!hasNext ? 'disabled' : ''}>Next →</button>
         </div>
         <div class="codelab-guide__footer-row codelab-guide__footer-row--secondary">
-          <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="Run full test suite across all steps (⌘+Enter)">
+          <button type="button" class="codelab-btn codelab-btn--subtle" data-cl-action="run-tests" title="${escapeHtml(this._formatTitleWithShortcut('Run full test suite across all steps', 'codeLab.runCode'))}">
             ${CL_ICONS.check}
             <span>All Tests</span>
           </button>
@@ -9730,10 +10644,14 @@ class CodeLabWorkbench {
         `;
         })()
       : '';
+    const primaryPinnedSet = new Set(
+      Array.isArray(this._getPrimaryGroup()?.pinnedTabs) ? this._getPrimaryGroup().pinnedTabs : []
+    );
     const tabsHtml = openTabs
       .map((f, idx) => {
         const isActive = f === effectiveActiveTab;
         const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(f));
+        const isPinned = primaryPinnedSet.has(f);
         const ext = /\.(cpp|cc|cxx|hpp|h)$/i.test(f)
           ? 'cpp'
           : /\.sql$/i.test(f)
@@ -9754,11 +10672,15 @@ class CodeLabWorkbench {
           : ext === 'cpp'
             ? 'C++'
             : ext.toUpperCase();
+        const pinBadgeHtml = isPinned
+          ? '<span class="codelab-tab__pin" title="Pinned" aria-hidden="true"><svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.927 5.927 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707-.195-.195.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.922 5.922 0 0 1 1.013.16l3.134-3.133a2.772 2.772 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z"/></svg></span>'
+          : '';
         const tabId = `${tabIdPrefix}-editor-tab-${idx}`;
         tabIds.push(tabId);
         return `
-          <div role="presentation" draggable="true"${isDirty ? ' data-dirty="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}" data-cl-file="${escapeHtml(f)}" data-editor-group="primary">
+          <div role="presentation" draggable="true"${isDirty ? ' data-dirty="true"' : ''}${isPinned ? ' data-pinned="true"' : ''} class="codelab-tab ${isActive ? 'active' : ''}${isPinned ? ' is-pinned' : ''}" data-cl-file="${escapeHtml(f)}" data-editor-group="primary">
             <button type="button" role="tab" id="${escapeHtml(tabId)}" tabindex="${isActive ? '0' : '-1'}" aria-selected="${isActive}" aria-controls="cl-editor-panel" data-tab-file="${escapeHtml(f)}" data-editor-group="primary" class="codelab-tab__btn">
+              ${pinBadgeHtml}
               <span class="codelab-tab__ext codelab-tab__ext--${ext}" aria-hidden="true">${tabIconHtml}</span>
               <span class="codelab-tab__label">${escapeHtml(f)}</span>
               ${isDirty ? '<span class="codelab-tab__dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
@@ -9803,7 +10725,7 @@ class CodeLabWorkbench {
       const pkgBadge =
         npmPackages.length > 0 ? `${npmPackages.length} npm` : `${builtinModules.length} std`;
       pkgBtnHtml = `
-          <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins">
+          <button type="button" class="codelab-pkg-btn" data-cl-action="open-packages" title="Manage Dependencies &amp; Built-ins" aria-label="Packages">
             ${CL_ICONS.package}
             <span>Packages</span>
             <span class="codelab-drawer__pill">${pkgBadge}</span>
@@ -9821,9 +10743,24 @@ class CodeLabWorkbench {
           </button>`
         : '';
 
-    const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="Split Editor Right (⌘\\)" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
+    const svgToggleHtml =
+      this.activeFile &&
+      isSvgFile(this.activeFile) &&
+      effectiveActiveTab !== '__settings__' &&
+      effectiveActiveTab !== '__welcome__'
+        ? `<button type="button" class="codelab-pkg-btn ${this._svgPreviewOpen ? 'active' : ''}" data-cl-action="toggle-svg-preview" aria-pressed="${Boolean(this._svgPreviewOpen)}" title="${this._svgPreviewOpen ? 'Edit SVG Source' : 'Open SVG Preview'}">
+            <span>${this._svgPreviewOpen ? 'Edit Source' : 'Preview'}</span>
+          </button>`
+        : '';
+
+    const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="${escapeHtml(this._formatTitleWithShortcut('Split Editor Right', 'workbench.action.splitEditorRight'))}" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
 
     tabsEl.innerHTML = tablistOwnerHtml + welcomeTabHtml + tabsHtml + settingsTabHtml;
+    const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
+    if (tabsActionsEl) {
+      tabsActionsEl.innerHTML =
+        mdToggleHtml + svgToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
+    }
     this._syncTablistAria({
       container: tabsEl,
       tablistElement: tabsEl.querySelector('[role="tablist"]'),
@@ -9831,11 +10768,10 @@ class CodeLabWorkbench {
       idPrefix: `${tabIdPrefix}-editor`,
       syncAriaOwns: true
     });
+    this._scrollActiveTabIntoView(tabsEl);
+    this._bindTabStripOverflowMask(tabsEl);
+    this._updateTabStripOverflowMask(tabsEl);
     this._renderExplorerOutlineAndTimeline();
-    const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
-    if (tabsActionsEl) {
-      tabsActionsEl.innerHTML = mdToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
-    }
     if (this._isSplitOpen()) {
       this._renderSecondaryTabs();
     }
@@ -9871,6 +10807,70 @@ class CodeLabWorkbench {
             this._renderFileLists();
           }
         });
+      }
+    }
+  }
+
+  _scrollActiveTabIntoView(tabsEl) {
+    if (!tabsEl || typeof tabsEl.querySelector !== 'function') return;
+    const activeTabEl = tabsEl.querySelector('.codelab-tab.active');
+    if (activeTabEl && typeof activeTabEl.scrollIntoView === 'function') {
+      try {
+        activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch (_err) {
+        void _err;
+        activeTabEl.scrollIntoView();
+      }
+    }
+  }
+
+  _updateTabStripOverflowMask(tabsEl) {
+    if (!tabsEl || !tabsEl.classList || typeof tabsEl.classList.toggle !== 'function') return;
+    const scrollWidth = Number(tabsEl.scrollWidth || 0);
+    const clientWidth = Number(tabsEl.clientWidth || 0);
+    const scrollLeft = Number(tabsEl.scrollLeft || 0);
+    const maxScroll = Math.max(0, scrollWidth - clientWidth);
+    const hasLeft = scrollLeft > 2;
+    const hasRight = maxScroll > 2 && scrollLeft < maxScroll - 2;
+    tabsEl.classList.toggle('has-overflow-left', hasLeft);
+    tabsEl.classList.toggle('has-overflow-right', hasRight);
+  }
+
+  _bindTabStripOverflowMask(tabsEl) {
+    if (!tabsEl) return;
+    const alreadyBound =
+      (tabsEl.dataset && tabsEl.dataset.clOverflowMaskBound === '1') ||
+      (typeof tabsEl.getAttribute === 'function' &&
+        tabsEl.getAttribute('data-cl-overflow-mask-bound') === '1');
+    if (alreadyBound) return;
+    if (tabsEl.dataset) {
+      tabsEl.dataset.clOverflowMaskBound = '1';
+    } else if (typeof tabsEl.setAttribute === 'function') {
+      tabsEl.setAttribute('data-cl-overflow-mask-bound', '1');
+    }
+    if (typeof tabsEl.addEventListener === 'function') {
+      tabsEl.addEventListener(
+        'scroll',
+        () => {
+          this._updateTabStripOverflowMask(tabsEl);
+        },
+        { passive: true }
+      );
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      if (!this._tabsResizeObserver) {
+        this._tabsResizeObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry && entry.target) {
+              this._updateTabStripOverflowMask(entry.target);
+            }
+          }
+        });
+      }
+      try {
+        this._tabsResizeObserver.observe(tabsEl);
+      } catch (_err) {
+        void _err;
       }
     }
   }
@@ -10001,6 +11001,7 @@ class CodeLabWorkbench {
       this.folders.add(cur);
     }
     this._vfsEnsureFolder(clean);
+    this._mirrorLocalFolderCreate(clean);
     this._saveState({ flushSnapshotOnly: true });
     this._renderFileLists();
     return true;
@@ -10066,6 +11067,9 @@ class CodeLabWorkbench {
     const content = this.files[cleanSrc];
     delete this.files[cleanSrc];
     this.files[targetPath] = content;
+    if (this._compareSelectedFile === cleanSrc) {
+      this._compareSelectedFile = null;
+    }
 
     const wasDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(cleanSrc));
     if (this._dirtyFiles) {
@@ -10080,6 +11084,7 @@ class CodeLabWorkbench {
     }
 
     this._vfsRenamePath(cleanSrc, targetPath, false);
+    this._mirrorLocalFileRename(cleanSrc, targetPath, content);
     this._clearDiagnosticsForPath(cleanSrc, false);
 
     const oldModel = this.models.get(cleanSrc);
@@ -10094,6 +11099,12 @@ class CodeLabWorkbench {
         const idx = grp.openTabs.indexOf(cleanSrc);
         if (idx !== -1) {
           grp.openTabs.splice(idx, 1, targetPath);
+        }
+      }
+      if (Array.isArray(grp.pinnedTabs)) {
+        const pinIdx = grp.pinnedTabs.indexOf(cleanSrc);
+        if (pinIdx !== -1) {
+          grp.pinnedTabs.splice(pinIdx, 1, targetPath);
         }
       }
       if (grp.activeFile === cleanSrc) {
@@ -10294,6 +11305,9 @@ class CodeLabWorkbench {
     for (const { oldPath, newPath, content } of fileRenames) {
       delete this.files[oldPath];
       this.files[newPath] = content;
+      if (this._compareSelectedFile === oldPath) {
+        this._compareSelectedFile = null;
+      }
 
       const wasDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(oldPath));
       if (this._dirtyFiles) {
@@ -10314,22 +11328,34 @@ class CodeLabWorkbench {
       }
       this._getOrCreateModel(newPath);
 
-      if (Array.isArray(this.openTabs)) {
-        const idx = this.openTabs.indexOf(oldPath);
-        if (idx !== -1) {
-          this.openTabs.splice(idx, 1, newPath);
+      for (const grp of this.editorGroups) {
+        if (Array.isArray(grp.openTabs)) {
+          const idx = grp.openTabs.indexOf(oldPath);
+          if (idx !== -1) {
+            grp.openTabs.splice(idx, 1, newPath);
+          }
         }
-      }
-
-      if (this.activeFile === oldPath) {
-        this.activeFile = newPath;
-        if (this.activeTab !== '__settings__') {
-          this.activeTab = newPath;
+        if (Array.isArray(grp.pinnedTabs)) {
+          const pinIdx = grp.pinnedTabs.indexOf(oldPath);
+          if (pinIdx !== -1) {
+            grp.pinnedTabs.splice(pinIdx, 1, newPath);
+          }
+        }
+        if (grp.activeFile === oldPath) {
+          grp.activeFile = newPath;
+          if (grp.id === 'primary') {
+            if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+              this.activeTab = newPath;
+            }
+          } else {
+            grp.activeTab = newPath;
+          }
         }
       }
     }
 
     this._vfsRenamePath(oldPrefix, newPrefix, true);
+    this._mirrorLocalFolderRename(oldPrefix, newPrefix);
     this._clearDiagnosticsForPath(oldPrefix, true);
     for (const { newPath } of fileRenames) {
       this._lintFile(newPath);
@@ -10466,6 +11492,9 @@ class CodeLabWorkbench {
 
     for (const f of matchingFiles) {
       delete this.files[f];
+      if (this._compareSelectedFile === f) {
+        this._compareSelectedFile = null;
+      }
       if (this._dirtyFiles) this._dirtyFiles.delete(f);
       if (this._savedSnapshot) delete this._savedSnapshot[f];
       const model = this.models.get(f);
@@ -10480,10 +11509,17 @@ class CodeLabWorkbench {
             grp.openTabs.splice(idx, 1);
           }
         }
+        if (Array.isArray(grp.pinnedTabs)) {
+          const pinIdx = grp.pinnedTabs.indexOf(f);
+          if (pinIdx !== -1) {
+            grp.pinnedTabs.splice(pinIdx, 1);
+          }
+        }
       }
     }
 
     this._vfsDeleteFolder(clean);
+    this._mirrorLocalFolderDelete(clean);
 
     for (const grp of this.editorGroups) {
       if (grp.activeFile && grp.activeFile.startsWith(clean + '/')) {
@@ -10548,6 +11584,7 @@ class CodeLabWorkbench {
     if (!this._savedSnapshot) this._savedSnapshot = {};
     this._savedSnapshot[clean] = this.files[clean];
     this._vfsWriteFile(clean, this.files[clean]);
+    this._mirrorLocalFileCreate(clean, this.files[clean]);
     this._saveState({ flushSnapshotOnly: true });
     this._getOrCreateModel(clean);
     this._lintFile(clean);
@@ -10591,6 +11628,10 @@ class CodeLabWorkbench {
     }
     const idx = grp.openTabs.indexOf(filename);
     grp.openTabs.splice(idx, 1);
+    if (Array.isArray(grp.pinnedTabs)) {
+      const pinIdx = grp.pinnedTabs.indexOf(filename);
+      if (pinIdx !== -1) grp.pinnedTabs.splice(pinIdx, 1);
+    }
     if (grp.viewState && typeof grp.viewState.delete === 'function') {
       grp.viewState.delete(filename);
     }
@@ -10618,12 +11659,49 @@ class CodeLabWorkbench {
     this._syncActiveFileToView();
   }
 
+  _isTabPinned(filename, groupId = null) {
+    const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
+    return Boolean(grp && Array.isArray(grp.pinnedTabs) && grp.pinnedTabs.includes(filename));
+  }
+
+  togglePinTab(filename, groupId = null) {
+    const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
+    if (!grp || !filename || !Array.isArray(grp.openTabs) || !grp.openTabs.includes(filename)) {
+      return false;
+    }
+    if (!Array.isArray(grp.pinnedTabs)) {
+      grp.pinnedTabs = [];
+    }
+    const existingPinIdx = grp.pinnedTabs.indexOf(filename);
+    const currentTabIdx = grp.openTabs.indexOf(filename);
+    let isNowPinned = false;
+    if (existingPinIdx !== -1) {
+      grp.pinnedTabs.splice(existingPinIdx, 1);
+      grp.openTabs.splice(currentTabIdx, 1);
+      grp.openTabs.splice(grp.pinnedTabs.length, 0, filename);
+      isNowPinned = false;
+    } else {
+      grp.pinnedTabs.push(filename);
+      grp.openTabs.splice(currentTabIdx, 1);
+      grp.openTabs.splice(grp.pinnedTabs.length - 1, 0, filename);
+      isNowPinned = true;
+    }
+    this._saveState({ uiOnly: true });
+    this._renderFileLists();
+    return isNowPinned;
+  }
+
   closeOtherTabs(keepFilename, groupId = null) {
     const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
     if (!grp) return;
+    const pinnedSet = new Set(Array.isArray(grp.pinnedTabs) ? grp.pinnedTabs : []);
     if (grp.id === 'primary' && keepFilename === '__settings__') {
-      grp.openTabs = [];
-      grp.activeFile = null;
+      grp.openTabs = Array.isArray(grp.openTabs)
+        ? grp.openTabs.filter((f) => pinnedSet.has(f))
+        : [];
+      grp.activeFile = grp.openTabs.includes(grp.activeFile)
+        ? grp.activeFile
+        : grp.openTabs[0] || null;
       this.welcomeTabOpen = false;
       this.activeTab = '__settings__';
       this._saveState({ uiOnly: true });
@@ -10631,8 +11709,12 @@ class CodeLabWorkbench {
       return;
     }
     if (grp.id === 'primary' && keepFilename === '__welcome__') {
-      grp.openTabs = [];
-      grp.activeFile = null;
+      grp.openTabs = Array.isArray(grp.openTabs)
+        ? grp.openTabs.filter((f) => pinnedSet.has(f))
+        : [];
+      grp.activeFile = grp.openTabs.includes(grp.activeFile)
+        ? grp.activeFile
+        : grp.openTabs[0] || null;
       this.settingsTabOpen = false;
       this.welcomeTabOpen = true;
       this.activeTab = '__welcome__';
@@ -10645,7 +11727,11 @@ class CodeLabWorkbench {
     }
     if (!Array.isArray(grp.openTabs)) return;
     if (keepFilename && this.files[keepFilename] !== undefined) {
-      grp.openTabs = [keepFilename];
+      const nextTabs = grp.openTabs.filter((f) => f === keepFilename || pinnedSet.has(f));
+      if (!nextTabs.includes(keepFilename)) {
+        nextTabs.push(keepFilename);
+      }
+      grp.openTabs = nextTabs;
       grp.activeFile = keepFilename;
       if (grp.id === 'primary') {
         this.settingsTabOpen = false;
@@ -10662,25 +11748,176 @@ class CodeLabWorkbench {
     this._syncActiveFileToView();
   }
 
+  closeTabsToRight(filename, groupId = null) {
+    const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
+    if (!grp || !Array.isArray(grp.openTabs)) return;
+    const idx = grp.openTabs.indexOf(filename);
+    if (idx === -1) return;
+    const pinnedSet = new Set(Array.isArray(grp.pinnedTabs) ? grp.pinnedTabs : []);
+    const remaining = grp.openTabs.filter((f, i) => i <= idx || pinnedSet.has(f));
+    grp.openTabs = remaining;
+    if (grp.activeFile && !remaining.includes(grp.activeFile)) {
+      grp.activeFile = remaining.includes(filename)
+        ? filename
+        : remaining[remaining.length - 1] || null;
+    }
+    if (grp.id === 'primary') {
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = grp.activeFile;
+      }
+    } else {
+      grp.activeTab = grp.activeFile;
+      if (grp.openTabs.length === 0) {
+        this._collapseSecondaryGroup();
+      }
+    }
+    this._saveState({ uiOnly: true });
+    this._syncActiveFileToView();
+  }
+
+  closeSavedTabs(groupId = null) {
+    const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
+    if (!grp || !Array.isArray(grp.openTabs)) return;
+    const pinnedSet = new Set(Array.isArray(grp.pinnedTabs) ? grp.pinnedTabs : []);
+    const remaining = grp.openTabs.filter(
+      (f) => pinnedSet.has(f) || Boolean(this._dirtyFiles && this._dirtyFiles.has(f))
+    );
+    grp.openTabs = remaining;
+    if (grp.activeFile && !remaining.includes(grp.activeFile)) {
+      grp.activeFile = remaining.length > 0 ? remaining[0] : null;
+    }
+    if (grp.id === 'primary') {
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = grp.activeFile;
+      }
+    } else {
+      grp.activeTab = grp.activeFile;
+      if (grp.openTabs.length === 0) {
+        this._collapseSecondaryGroup();
+      }
+    }
+    this._saveState({ uiOnly: true });
+    this._syncActiveFileToView();
+  }
+
   closeAllTabs(groupId = null) {
     const grp = groupId ? this._getGroupById(groupId) : this._getActiveGroup();
     if (!grp) return;
+    const pinnedSet = new Set(Array.isArray(grp.pinnedTabs) ? grp.pinnedTabs : []);
+    const remaining = Array.isArray(grp.openTabs)
+      ? grp.openTabs.filter((f) => pinnedSet.has(f))
+      : [];
     if (grp.id === 'secondary') {
-      this._collapseSecondaryGroup();
-      this._saveState();
+      if (remaining.length === 0) {
+        this._collapseSecondaryGroup();
+        this._saveState();
+        this._syncActiveFileToView();
+        return;
+      }
+      grp.openTabs = remaining;
+      grp.activeFile = remaining.includes(grp.activeFile) ? grp.activeFile : remaining[0];
+      grp.activeTab = grp.activeFile;
+      this._saveState({ uiOnly: true });
       this._syncActiveFileToView();
       return;
     }
-    grp.openTabs = [];
-    grp.activeFile = null;
+    grp.openTabs = remaining;
+    grp.activeFile = remaining.includes(grp.activeFile) ? grp.activeFile : remaining[0] || null;
     this.settingsTabOpen = false;
     this.welcomeTabOpen = false;
-    this.activeTab = null;
+    this.activeTab = grp.activeFile;
     if (this._settingsDialog && typeof this._settingsDialog.unmountInline === 'function') {
       this._settingsDialog.unmountInline();
     }
     this._saveState({ uiOnly: true });
     this._syncActiveFileToView();
+  }
+
+  copyWorkspacePath(relPath, relative = false) {
+    const clean = this._normalizeWorkspaceRelPath(relPath);
+    if (!clean) return '';
+    const text = relative ? clean : `/workspace/${clean}`;
+    const toastMsg = relative ? `Copied relative path: ${text}` : `Copied path: ${text}`;
+
+    const copyFallback = (value) => {
+      try {
+        if (typeof document === 'undefined' || !document.body) return;
+        const textarea = document.createElement('textarea');
+        textarea.value = value;
+        if (textarea.style) {
+          textarea.style.position = 'fixed';
+          textarea.style.top = '-9999px';
+          textarea.style.left = '-9999px';
+          textarea.style.opacity = '0';
+        }
+        document.body.appendChild(textarea);
+        if (typeof textarea.select === 'function') textarea.select();
+        if (typeof document.execCommand === 'function') {
+          document.execCommand('copy');
+        }
+        if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+      } catch (err) {
+        if (this.logger && typeof this.logger.warn === 'function') {
+          this.logger.warn('Clipboard fallback (execCommand) failed.', err);
+        }
+      }
+    };
+
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      const res = navigator.clipboard.writeText(text);
+      if (res && typeof res.then === 'function') {
+        res
+          .then(() => {
+            this._showToast(toastMsg, 'info');
+          })
+          .catch(() => {
+            copyFallback(text);
+            this._showToast(toastMsg, 'info');
+          });
+      } else {
+        this._showToast(toastMsg, 'info');
+      }
+    } else {
+      copyFallback(text);
+      this._showToast(toastMsg, 'info');
+    }
+    return text;
+  }
+
+  revealInExplorer(filename) {
+    const clean = this._normalizeWorkspaceRelPath(filename);
+    if (!clean) return false;
+    const parts = clean.split('/');
+    if (this.collapsedFolders && typeof this.collapsedFolders.delete === 'function') {
+      for (let i = 1; i < parts.length; i++) {
+        this.collapsedFolders.delete(parts.slice(0, i).join('/'));
+      }
+    }
+    if (this.explorerFolder && !clean.startsWith(`${this.explorerFolder}/`)) {
+      this.explorerFolder = '';
+    }
+    this.setSidebarView('explorer', { ensureOpen: true });
+    this._renderFileLists();
+    this._saveState({ uiOnly: true });
+    if (this.container) {
+      const items = this.container.querySelectorAll('.codelab-file-item[data-cl-file]');
+      for (const el of items) {
+        if (el && el.dataset && el.dataset.clFile === clean) {
+          if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+          if (typeof el.focus === 'function') {
+            el.focus();
+          }
+          break;
+        }
+      }
+    }
+    return true;
   }
 
   deleteFile(filename, opts: any = {}) {
@@ -10691,6 +11928,9 @@ class CodeLabWorkbench {
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     delete this.files[clean];
+    if (this._compareSelectedFile === clean) {
+      this._compareSelectedFile = null;
+    }
     if (this._dirtyFiles) this._dirtyFiles.delete(clean);
     if (this._savedSnapshot) delete this._savedSnapshot[clean];
     const model = this.models.get(clean);
@@ -10704,6 +11944,12 @@ class CodeLabWorkbench {
         tabIdx = grp.openTabs.indexOf(clean);
         if (tabIdx !== -1) {
           grp.openTabs.splice(tabIdx, 1);
+        }
+      }
+      if (Array.isArray(grp.pinnedTabs)) {
+        const pinIdx = grp.pinnedTabs.indexOf(clean);
+        if (pinIdx !== -1) {
+          grp.pinnedTabs.splice(pinIdx, 1);
         }
       }
       if (grp.activeFile === clean) {
@@ -10726,6 +11972,7 @@ class CodeLabWorkbench {
       this._collapseSecondaryGroup();
     }
     this._vfsDeleteFile(clean);
+    this._mirrorLocalFileDelete(clean);
     if (clean.startsWith('.codelab/')) {
       this._syncDotCodelabConfig();
     }
@@ -10773,7 +12020,7 @@ class CodeLabWorkbench {
     this._layoutEditor();
   }
 
-  _renderDrawerBody() {
+  _renderDrawerBody(diagnosticsSnapshot?) {
     const bodyEl = this.container.querySelector('#cl-drawer-body');
     const testPill = this.container.querySelector('#cl-test-pill');
     const vfsPill = this.container.querySelector('#cl-vfs-pill');
@@ -10869,9 +12116,21 @@ class CodeLabWorkbench {
         void _err;
       }
     }
+    if (this.drawerTab !== 'terminal') {
+      if (this._terminalFindState && this._terminalFindState.open) {
+        this.closeTerminalFind({ focusTerminal: false });
+      }
+      if (this._terminalFindBarEl && this._terminalFindBarEl.parentNode === bodyEl) {
+        try {
+          bodyEl.removeChild(this._terminalFindBarEl);
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
 
     if (this.drawerTab === 'problems') {
-      this._renderProblemsPanel(bodyEl);
+      this._renderProblemsPanel(bodyEl, diagnosticsSnapshot);
       return;
     }
 
@@ -10903,9 +12162,10 @@ class CodeLabWorkbench {
 
     if (this.drawerTab === 'tests') {
       if (!this.lastTestResults.length) {
+        const runTestsShortcut = this.formatCommandShortcut('codeLab.runCode');
         bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:12px 4px;">
-              Click <strong>Run Tests</strong> (<kbd>⌘+Enter</kbd>) or <strong>Verify Step</strong> to execute the unit test suite in the Virtual Node Worker.
+              Click <strong>Run Tests</strong>${runTestsShortcut ? ` (<kbd>${escapeHtml(runTestsShortcut)}</kbd>)` : ''} or <strong>Verify Step</strong> to execute the unit test suite in the Virtual Node Worker.
             </div>
           `;
         return;
@@ -10982,6 +12242,7 @@ class CodeLabWorkbench {
         : 13;
       if (this._shouldUseXterm()) {
         this._renderXtermTerminalBody(bodyEl, termFontPx);
+        this._syncTerminalFindBar(bodyEl);
         return;
       }
       const logsHtml = this.terminalLogs
@@ -10999,6 +12260,7 @@ class CodeLabWorkbench {
       const cursorClass = this.isRunning ? 'codelab-pty__cursor' : 'codelab-pty__cursor blink';
       const cursorCharHtml = this.isRunning ? '' : '&#x2588;';
       bodyEl.innerHTML = `<div class="codelab-terminal" id="cl-terminal-surface" tabindex="-1" style="font-size:${termFontPx}px;"><span class="codelab-sr-only" id="cl-repl-input-hint">Press Escape then Tab to move focus</span><div class="codelab-terminal__log" id="cl-terminal-log">${logsHtml}</div><div class="codelab-pty__active-line" id="cl-pty-active-line"${busyAttr} style="font-size:${termFontPx}px;"><span class="codelab-pty__prompt">${promptHtml}</span><span class="codelab-pty__before">${beforeHtml}</span><span class="${cursorClass}">${cursorCharHtml}</span><span class="codelab-pty__after">${afterHtml}</span></div><form class="codelab-repl" id="cl-repl-form" style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;"><span class="codelab-repl__prompt">${escapeHtml(promptLabel)}</span><input type="text" class="codelab-repl__input" id="cl-repl-input" placeholder="ls, pwd, cat file.js, node demo.js, node test.js, or JS/TS expression…" autocomplete="off" spellcheck="false" aria-label="REPL command input" aria-describedby="cl-repl-input-hint"></form></div>`;
+      this._syncTerminalFindBar(bodyEl);
       bodyEl.scrollTop = bodyEl.scrollHeight;
       const termSurface = bodyEl.querySelector('#cl-terminal-surface');
       const input = bodyEl.querySelector('#cl-repl-input');
@@ -11251,9 +12513,10 @@ class CodeLabWorkbench {
     if (this.drawerTab === 'sql-results') {
       const res = this.lastSqlResult;
       if (!res) {
+        const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
         bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:16px;">
-              Run Query (<strong>⌘+Enter</strong>) to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
+              Run Query${runQueryShortcut ? ` (<strong>${escapeHtml(runQueryShortcut)}</strong>)` : ''} to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
             </div>
           `;
         return;
@@ -11297,14 +12560,17 @@ class CodeLabWorkbench {
                                  );
                              return `<tr>${cells
                                .map((val, idx) => {
-                                 const colLabel = String(cols[idx] ?? '').replace(/['"\\]/g, '');
+                                 const colLabel = String(cols[idx] ?? '').replace(
+                                   /[\r\n\f\u0000-\u001f]+/g,
+                                   ' '
+                                 );
                                  const display =
                                    val === null || val === undefined
                                      ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
                                      : escapeHtml(
                                          typeof val === 'object' ? JSON.stringify(val) : String(val)
                                        );
-                                 return `<td style="--col-label: '${escapeHtml(colLabel)}'">${display}</td>`;
+                                 return `<td data-col-label="${escapeHtml(colLabel)}">${display}</td>`;
                                })
                                .join('')}</tr>`;
                            })
@@ -11645,7 +12911,8 @@ class CodeLabWorkbench {
   }
 
   _updateTelemetryHud() {
-    const hud = this.container ? this.container.querySelector('#cl-telemetry-hud') : null;
+    const dom = this._getStatusBarDom();
+    const hud = dom ? dom.telemetryHudEl : null;
     if (!hud) return;
     if (this.lastDurationMs === null && this.lastPeakMemoryBytes === null) {
       hud.style.display = 'none';
@@ -11998,10 +13265,14 @@ class CodeLabWorkbench {
     });
   }
 
-  _renderProblemsPanel(bodyEl) {
+  _renderProblemsPanel(bodyEl, diagnosticsSnapshot?) {
     if (!bodyEl) return;
     const store = this._ensureDiagnosticsStore();
-    const allProblems = store && typeof store.getAll === 'function' ? store.getAll() : [];
+    const allProblems = Array.isArray(diagnosticsSnapshot)
+      ? diagnosticsSnapshot
+      : store && typeof store.getAll === 'function'
+        ? store.getAll()
+        : [];
     let errCount = 0;
     let warnCount = 0;
     let infoCount = 0;
@@ -13393,10 +14664,12 @@ class CodeLabWorkbench {
         pane.setAttribute('data-session-id', sess.id);
         pane.addEventListener('pointerdown', () => {
           if (this._activeTerminalSessionId !== sess.id) {
+            this._clearAllTerminalSearchDecorations();
             this._saveActiveTerminalSessionState();
             this._applyTerminalSessionState(sess);
             this._renderTerminalSessionsBar();
             this._renderXtermTerminalBody(bodyEl, termFontPx);
+            this._onActiveTerminalChangedForFind();
           }
         });
         wrap.appendChild(pane);
@@ -13475,6 +14748,316 @@ class CodeLabWorkbench {
       return second.id;
     }
     return null;
+  }
+
+  _ensureTerminalFindState() {
+    if (!this._terminalFindState) {
+      this._terminalFindState = {
+        open: false,
+        query: '',
+        caseSensitive: false,
+        wholeWord: false,
+        regex: false,
+        resultIndex: -1,
+        resultCount: 0,
+        invalidRegex: false
+      };
+    }
+    return this._terminalFindState;
+  }
+
+  _ensureTerminalFindBarEl() {
+    if (this._terminalFindBarEl || typeof document === 'undefined') {
+      return this._terminalFindBarEl || null;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'codelab-terminal-find';
+    bar.id = 'cl-terminal-find-bar';
+    bar.setAttribute('role', 'search');
+    bar.setAttribute('aria-label', 'Find in Terminal');
+    bar.hidden = true;
+    bar.innerHTML = `
+      <input type="text" class="codelab-terminal-find__input" id="cl-terminal-find-input" placeholder="Find" aria-label="Find in terminal" autocomplete="off" spellcheck="false" />
+      <div class="codelab-search-toggles codelab-terminal-find__toggles" role="group" aria-label="Terminal Find Options">
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="caseSensitive" aria-pressed="false" title="Match Case" aria-label="Match Case">Aa</button>
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="wholeWord" aria-pressed="false" title="Match Whole Word" aria-label="Match Whole Word">ab</button>
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="regex" aria-pressed="false" title="Use Regular Expression" aria-label="Use Regular Expression">.*</button>
+      </div>
+      <span class="codelab-terminal-find__count" id="cl-terminal-find-count" aria-live="polite">0 of 0</span>
+      <div class="codelab-terminal-find__actions">
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-prev" data-cl-term-find-action="prev" title="Previous Match (Shift+Enter)" aria-label="Previous Match">${CL_ICONS.chevronUp}</button>
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-next" data-cl-term-find-action="next" title="Next Match (Enter)" aria-label="Next Match">${CL_ICONS.chevronDown}</button>
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-close" data-cl-term-find-action="close" title="Close (Escape)" aria-label="Close Find">${CL_ICONS.close}</button>
+      </div>
+    `;
+
+    const inputEl = bar.querySelector('#cl-terminal-find-input') as HTMLInputElement | null;
+    if (inputEl) {
+      inputEl.addEventListener('input', () => {
+        const state = this._ensureTerminalFindState();
+        state.query = inputEl.value || '';
+        this._runTerminalFind('next', { incremental: true });
+      });
+    }
+
+    bar.addEventListener('keydown', (e) => {
+      if (!e) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeTerminalFind({ focusTerminal: true });
+        return;
+      }
+      if (e.key === 'Enter' && e.target === inputEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        this._runTerminalFind(e.shiftKey ? 'prev' : 'next', { incremental: false });
+      }
+    });
+
+    bar.addEventListener('click', (e) => {
+      const target = (e && e.target) as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      const optBtn = target.closest('[data-cl-term-find-opt]');
+      if (optBtn) {
+        const optKey = optBtn.getAttribute('data-cl-term-find-opt');
+        const state = this._ensureTerminalFindState();
+        if (optKey === 'caseSensitive' || optKey === 'wholeWord' || optKey === 'regex') {
+          state[optKey] = !state[optKey];
+          this._clearAllTerminalSearchDecorations();
+          this._updateTerminalFindUi();
+          this._runTerminalFind('next', { incremental: false });
+        }
+        return;
+      }
+      const actBtn = target.closest('[data-cl-term-find-action]');
+      if (actBtn) {
+        const act = actBtn.getAttribute('data-cl-term-find-action');
+        if (act === 'prev') {
+          this._runTerminalFind('prev', { incremental: false });
+        } else if (act === 'next') {
+          this._runTerminalFind('next', { incremental: false });
+        } else if (act === 'close') {
+          this.closeTerminalFind({ focusTerminal: true });
+        }
+      }
+    });
+
+    this._terminalFindBarEl = bar;
+    return bar;
+  }
+
+  _clearAllTerminalSearchDecorations() {
+    if (this._xtermEngines instanceof Map) {
+      for (const eng of this._xtermEngines.values()) {
+        if (eng && typeof eng.clearDecorations === 'function') {
+          eng.clearDecorations();
+        }
+      }
+    }
+  }
+
+  _bindTerminalFindToActiveEngine() {
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    const eng = this._getActiveXtermEngine();
+    if (eng && typeof eng.onDidChangeSearchResults === 'function') {
+      this._terminalFindResultUnsub = eng.onDidChangeSearchResults((ev) => {
+        const state = this._ensureTerminalFindState();
+        if (!state.open) return;
+        state.resultIndex = typeof ev?.resultIndex === 'number' ? ev.resultIndex : -1;
+        state.resultCount = typeof ev?.resultCount === 'number' ? ev.resultCount : 0;
+        this._updateTerminalFindUi();
+      });
+    }
+  }
+
+  _syncTerminalFindBar(bodyEl) {
+    const state = this._ensureTerminalFindState();
+    const bar = this._ensureTerminalFindBarEl();
+    if (bar && bodyEl && this.drawerTab === 'terminal') {
+      if (bar.parentNode !== bodyEl) {
+        bodyEl.appendChild(bar);
+      }
+      bar.hidden = !state.open;
+      if (state.open) {
+        this._bindTerminalFindToActiveEngine();
+      }
+    }
+    this._updateTerminalFindUi();
+  }
+
+  _updateTerminalFindUi() {
+    const state = this._ensureTerminalFindState();
+    const bar = this._terminalFindBarEl;
+    if (bar) {
+      bar.hidden = !state.open;
+      const inputEl = bar.querySelector('#cl-terminal-find-input');
+      if (inputEl) {
+        if (inputEl.value !== state.query) {
+          inputEl.value = state.query;
+        }
+        inputEl.setAttribute('aria-invalid', state.invalidRegex ? 'true' : 'false');
+        inputEl.classList.toggle('is-invalid', Boolean(state.invalidRegex));
+      }
+      const countEl = bar.querySelector('#cl-terminal-find-count');
+      if (countEl) {
+        if (!state.query || state.invalidRegex || state.resultCount <= 0) {
+          countEl.textContent = '0 of 0';
+        } else if (state.resultIndex >= 0) {
+          countEl.textContent = `${state.resultIndex + 1} of ${state.resultCount}`;
+        } else {
+          countEl.textContent = `0 of ${state.resultCount}`;
+        }
+      }
+      bar.querySelectorAll('[data-cl-term-find-opt]').forEach((btn) => {
+        const key = btn.getAttribute('data-cl-term-find-opt');
+        const active = Boolean(key && state[key]);
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    const toolbarBtn =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-find-terminal-btn')
+        : null;
+    if (toolbarBtn) {
+      toolbarBtn.classList.toggle('active', Boolean(state.open));
+      toolbarBtn.setAttribute('aria-pressed', String(Boolean(state.open)));
+    }
+  }
+
+  _onActiveTerminalChangedForFind() {
+    const state = this._ensureTerminalFindState();
+    if (!state.open) return;
+    this._bindTerminalFindToActiveEngine();
+    if (state.query) {
+      this._runTerminalFind('next', { incremental: false });
+    } else {
+      state.resultIndex = -1;
+      state.resultCount = 0;
+      this._updateTerminalFindUi();
+    }
+  }
+
+  _runTerminalFind(direction: 'next' | 'prev' = 'next', opts: { incremental?: boolean } = {}) {
+    const state = this._ensureTerminalFindState();
+    const eng = this._getActiveXtermEngine();
+    if (!state.query) {
+      state.invalidRegex = false;
+      state.resultIndex = -1;
+      state.resultCount = 0;
+      if (eng && typeof eng.clearDecorations === 'function') {
+        eng.clearDecorations();
+      }
+      this._updateTerminalFindUi();
+      return false;
+    }
+    if (state.regex) {
+      try {
+        new RegExp(state.query);
+      } catch (_err) {
+        void _err;
+        state.invalidRegex = true;
+        state.resultIndex = -1;
+        state.resultCount = 0;
+        if (eng && typeof eng.clearDecorations === 'function') {
+          eng.clearDecorations();
+        }
+        this._updateTerminalFindUi();
+        return false;
+      }
+    }
+    state.invalidRegex = false;
+    this._bindTerminalFindToActiveEngine();
+    const searchOpts = {
+      caseSensitive: Boolean(state.caseSensitive),
+      wholeWord: Boolean(state.wholeWord),
+      regex: Boolean(state.regex),
+      incremental: Boolean(opts && opts.incremental && direction === 'next')
+    };
+    if (eng && eng.searchAddon && typeof eng.findNext === 'function') {
+      const found =
+        direction === 'prev'
+          ? eng.findPrevious(state.query, searchOpts)
+          : eng.findNext(state.query, searchOpts);
+      if (!found) {
+        state.resultIndex = -1;
+        state.resultCount = 0;
+      }
+      this._updateTerminalFindUi();
+      return found;
+    }
+    state.resultIndex = -1;
+    state.resultCount = 0;
+    this._updateTerminalFindUi();
+    return false;
+  }
+
+  openTerminalFind() {
+    if (!this.panelVisible || this.drawerTab !== 'terminal') {
+      this.switchDrawerTab('terminal', { ensureVisible: true, focus: false });
+    }
+    const state = this._ensureTerminalFindState();
+    state.open = true;
+    const bodyEl =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-drawer-body')
+        : null;
+    this._syncTerminalFindBar(bodyEl);
+    const bar = this._terminalFindBarEl;
+    const inputEl = bar ? bar.querySelector('#cl-terminal-find-input') : null;
+    if (inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus();
+      if (state.query && typeof inputEl.select === 'function') {
+        inputEl.select();
+      }
+    }
+    if (state.query) {
+      this._runTerminalFind('next', { incremental: false });
+    }
+  }
+
+  closeTerminalFind(opts: { focusTerminal?: boolean } = {}) {
+    const state = this._ensureTerminalFindState();
+    state.open = false;
+    state.resultIndex = -1;
+    state.resultCount = 0;
+    state.invalidRegex = false;
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    this._clearAllTerminalSearchDecorations();
+    this._updateTerminalFindUi();
+    if (opts && opts.focusTerminal) {
+      const activeXterm = this._getActiveXtermEngine();
+      if (activeXterm && typeof activeXterm.focus === 'function') {
+        activeXterm.focus();
+      } else if (this.container && typeof this.container.querySelector === 'function') {
+        const termInput = this.container.querySelector('#cl-repl-input');
+        if (termInput && typeof termInput.focus === 'function') termInput.focus();
+      }
+    }
+  }
+
+  toggleTerminalFind() {
+    const state = this._ensureTerminalFindState();
+    if (state.open && this.panelVisible && this.drawerTab === 'terminal') {
+      this.closeTerminalFind({ focusTerminal: true });
+    } else {
+      this.openTerminalFind();
+    }
   }
 
   async _requestInteractiveTerminalStdin(promptText = '', signal = null) {
@@ -13758,7 +15341,7 @@ class CodeLabWorkbench {
               this.previewState.dockMode === 'split' &&
               (this.previewState.port != null || isSplitVisible || explicitSplitDock))
           );
-          if (entry && entry.port !== undefined && !previewOpen) this._showPortToast(entry);
+          if (entry && entry.port !== undefined && !previewOpen) this._enqueuePortToast(entry);
         })
       );
       this._portListenerUnsubs.push(
@@ -13779,41 +15362,188 @@ class CodeLabWorkbench {
   }
 
   _updatePortsPill() {
-    const pill = this.container ? this.container.querySelector('#cl-ports-pill') : null;
-    if (!pill) return;
     const count =
       this.portTable && typeof this.portTable.listServers === 'function'
         ? this.portTable.listServers().length
         : 0;
-    pill.textContent = `${count} open`;
+    const pill = this.container ? this.container.querySelector('#cl-ports-pill') : null;
+    if (pill) {
+      pill.textContent = `${count} open`;
+      if (pill.style) pill.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    const statusPorts = this.container ? this.container.querySelector('#cl-status-ports') : null;
+    if (statusPorts) {
+      const unit = count === 1 ? 'port' : 'ports';
+      const label = `${count} ${unit}`;
+      const textEl = statusPorts.querySelector('#cl-status-ports-text');
+      if (textEl) textEl.textContent = label;
+      else statusPorts.textContent = label;
+      statusPorts.setAttribute('aria-label', `${count} listening ${unit} — Open Ports Panel`);
+      if (statusPorts.style) statusPorts.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
   }
 
-  _showPortToast(entry) {
-    const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
-    if (!toastHost) return;
+  _enqueuePortToast(entry) {
+    if (!entry || entry.port === undefined) return;
     const port = Number(entry.port);
-    this._dismissPortToast(port);
-    const toast = document.createElement('div');
-    toast.className = 'codelab-toast codelab-toast--port';
-    toast.setAttribute('data-cl-port', String(port));
-    toast.innerHTML = `
+    if (!Number.isFinite(port)) return;
+    const normalized = { port, name: entry.name || 'http-server' };
+    if (!this._portToastBatchPorts) this._portToastBatchPorts = new Map();
+    this._portToastBatchPorts.set(port, normalized);
+
+    if (this._portToastBatchTimer) clearTimeout(this._portToastBatchTimer);
+    this._portToastBatchTimer = setTimeout(() => {
+      this._portToastBatchTimer = null;
+      this._portToastBatchPorts.clear();
+    }, 250);
+
+    if (this._portToastState && this._portToastState.toast) {
+      this._portToastState.ports.set(port, normalized);
+      this._renderActivePortToast();
+      return;
+    }
+
+    this._showPortToast(normalized);
+  }
+
+  _formatPortToastMarkup(entriesMap: Map<number, { port: number; name?: string }>) {
+    const entries = Array.from(entriesMap.values()).sort((a, b) => a.port - b.port);
+    if (entries.length <= 1) {
+      const single = entries[0];
+      const port = single.port;
+      return {
+        isSummary: false,
+        attrPort: String(port),
+        html: `
         <div class="codelab-toast__icon">${CL_ICONS.radio || ''}</div>
         <div class="codelab-toast__body">
           <div class="codelab-toast__title">Server listening on port ${port}</div>
-          <div class="codelab-toast__meta">${escapeHtml(entry.name || 'http-server')} · http://127.0.0.1:${port}/</div>
+          <div class="codelab-toast__meta">${escapeHtml(single.name || 'http-server')} · http://127.0.0.1:${port}/</div>
           <div class="codelab-toast__actions">
             <button type="button" class="codelab-btn codelab-btn--primary codelab-btn--sm" data-cl-action="open-web-preview" data-port="${port}">Open Web Preview</button>
           </div>
         </div>
         <button type="button" class="codelab-toast__close" data-cl-action="dismiss-toast" data-port="${port}" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
-      `;
+      `
+      };
+    }
+
+    const sortedPorts = entries.map((e) => e.port);
+    const primaryPort = sortedPorts[0];
+    const visiblePorts = sortedPorts.slice(0, 4).join(', ');
+    const extraCount = sortedPorts.length - 4;
+    const portsLabel =
+      extraCount > 0 ? `Ports ${visiblePorts} +${extraCount} more` : `Ports ${visiblePorts}`;
+
+    return {
+      isSummary: true,
+      attrPort: sortedPorts.join(','),
+      html: `
+        <div class="codelab-toast__icon">${CL_ICONS.radio || ''}</div>
+        <div class="codelab-toast__body">
+          <div class="codelab-toast__title">${sortedPorts.length} servers listening</div>
+          <div class="codelab-toast__meta">${escapeHtml(portsLabel)}</div>
+          <div class="codelab-toast__actions">
+            <button type="button" class="codelab-btn codelab-btn--primary codelab-btn--sm" data-cl-action="open-web-preview" data-port="${primaryPort}">Open Web Preview</button>
+            <button type="button" class="codelab-btn codelab-btn--subtle codelab-btn--sm" data-cl-action="open-ports-panel" data-dismiss-port-toast="true">View Ports</button>
+          </div>
+        </div>
+        <button type="button" class="codelab-toast__close" data-cl-action="dismiss-toast" data-port="all" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
+      `
+    };
+  }
+
+  _renderActivePortToast() {
+    if (!this._portToastState || !this._portToastState.toast) return;
+    const state = this._portToastState;
+    if (state.ports.size === 0) {
+      this._dismissAllPortToasts();
+      return;
+    }
+    const { isSummary, attrPort, html } = this._formatPortToastMarkup(state.ports);
+    state.isSummary = isSummary;
+    state.toast.className = isSummary
+      ? 'codelab-toast codelab-toast--port codelab-toast--port-summary'
+      : 'codelab-toast codelab-toast--port';
+    state.toast.setAttribute('data-cl-port', attrPort);
+    state.toast.innerHTML = html;
+
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = setTimeout(() => this._dismissAllPortToasts(), 8000);
+
+    this._portToasts.clear();
+    for (const port of state.ports.keys()) {
+      this._portToasts.set(port, { toast: state.toast, timer: state.timer });
+    }
+  }
+
+  _showPortToast(entry) {
+    const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
+    if (!toastHost || !entry || entry.port === undefined) return;
+    const port = Number(entry.port);
+    const normalized = { port, name: entry.name || 'http-server' };
+
+    if (this._portToastState && this._portToastState.toast) {
+      this._portToastState.ports.set(port, normalized);
+      this._renderActivePortToast();
+      return;
+    }
+
+    const toast = document.createElement('div');
+    toast.className = 'codelab-toast codelab-toast--port';
+    const ports = new Map([[port, normalized]]);
+    this._portToastState = {
+      toast,
+      timer: null,
+      ports,
+      isSummary: false
+    };
+    this._renderActivePortToast();
     toastHost.appendChild(toast);
-    const timer = setTimeout(() => this._dismissPortToast(port), 8000);
-    this._portToasts.set(port, { toast, timer });
+  }
+
+  _dismissAllPortToasts() {
+    if (this._portToastBatchTimer) {
+      clearTimeout(this._portToastBatchTimer);
+      this._portToastBatchTimer = null;
+    }
+    if (this._portToastBatchPorts) {
+      this._portToastBatchPorts.clear();
+    }
+    if (this._portToastState) {
+      if (this._portToastState.timer) clearTimeout(this._portToastState.timer);
+      const toast = this._portToastState.toast;
+      if (toast && typeof toast.remove === 'function') toast.remove();
+      else if (toast && toast.parentNode) toast.parentNode.removeChild(toast);
+      this._portToastState = null;
+    }
+    if (this._portToasts instanceof Map) {
+      for (const rec of this._portToasts.values()) {
+        if (rec && rec.timer) clearTimeout(rec.timer);
+        if (rec && rec.toast && typeof rec.toast.remove === 'function') rec.toast.remove();
+        else if (rec && rec.toast && rec.toast.parentNode)
+          rec.toast.parentNode.removeChild(rec.toast);
+      }
+      this._portToasts.clear();
+    }
   }
 
   _dismissPortToast(port) {
+    if (port === undefined || port === null || port === '' || port === 'all') {
+      this._dismissAllPortToasts();
+      return;
+    }
     const p = Number(port);
+    if (this._portToastBatchPorts) this._portToastBatchPorts.delete(p);
+    if (this._portToastState && this._portToastState.ports.has(p)) {
+      this._portToastState.ports.delete(p);
+      if (this._portToastState.ports.size === 0) {
+        this._dismissAllPortToasts();
+      } else {
+        this._renderActivePortToast();
+      }
+      return;
+    }
     const rec = this._portToasts.get(p);
     if (!rec) return;
     if (rec.timer) clearTimeout(rec.timer);
@@ -13822,7 +15552,7 @@ class CodeLabWorkbench {
     this._portToasts.delete(p);
   }
 
-  _showToast(message, kind = 'info') {
+  _showToast(message, kind = 'info', opts: any = null) {
     const toastHost = this.container ? this.container.querySelector('#cl-toast-container') : null;
     if (!toastHost || typeof document === 'undefined') return;
     const normalizedKind =
@@ -13838,10 +15568,20 @@ class CodeLabWorkbench {
       error: CL_ICONS.x || '⚠'
     };
     const icon = iconByKind[normalizedKind];
+    const hasAction = Boolean(
+      opts &&
+      typeof opts.actionLabel === 'string' &&
+      opts.actionLabel.trim() &&
+      typeof opts.onAction === 'function'
+    );
+    const actionHtml = hasAction
+      ? `<div class="codelab-toast__actions"><button type="button" class="codelab-btn codelab-btn--subtle codelab-toast__action" data-cl-toast-action="true" aria-label="${escapeHtml(opts.actionLabel)}">${escapeHtml(opts.actionLabel)}</button></div>`
+      : '';
     toast.innerHTML = `
         <div class="codelab-toast__icon">${icon}</div>
         <div class="codelab-toast__body">
           <div class="codelab-toast__meta">${escapeHtml(message)}</div>
+          ${actionHtml}
         </div>
         <button type="button" class="codelab-toast__close" aria-label="Dismiss notification">${CL_ICONS.x || '×'}</button>
       `;
@@ -13851,8 +15591,23 @@ class CodeLabWorkbench {
       else if (toast.parentNode) toast.parentNode.removeChild(toast);
     };
     if (closeBtn) closeBtn.addEventListener('click', remove);
+    if (hasAction) {
+      const actionBtn = toast.querySelector('[data-cl-toast-action="true"]');
+      if (actionBtn) {
+        actionBtn.addEventListener('click', () => {
+          remove();
+          opts.onAction();
+        });
+      }
+    }
     toastHost.appendChild(toast);
-    setTimeout(remove, 5000);
+    const duration =
+      opts && typeof opts.durationMs === 'number' && opts.durationMs > 0
+        ? opts.durationMs
+        : hasAction
+          ? 8000
+          : 5000;
+    setTimeout(remove, duration);
   }
 
   _registerPreviewServiceWorker() {
@@ -13982,7 +15737,13 @@ class CodeLabWorkbench {
     const replyPort = event.ports && event.ports[0];
     if (!replyPort) return;
     this._dispatchPreviewRequest(data)
-      .then((res) => replyPort.postMessage(res))
+      .then((res) => {
+        if (res && res.body instanceof ArrayBuffer) {
+          replyPort.postMessage(res, [res.body]);
+        } else {
+          replyPort.postMessage(res);
+        }
+      })
       .catch((err) =>
         replyPort.postMessage({
           status: 500,
@@ -14016,18 +15777,32 @@ class CodeLabWorkbench {
     } catch (err) {
       this.logger.debug('Could not copy response headers in _dispatchPreviewRequest.', err);
     }
-    let bodyText = '';
-    try {
-      bodyText =
-        res && typeof res.text === 'function' ? await res.text() : String((res && res.body) || '');
-    } catch (err) {
-      this.logger.debug('Could not read response body in _dispatchPreviewRequest.', err);
+    const status = (res && res.status) || 200;
+    const isNullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304;
+    let responseBody: ArrayBuffer | null = isNullBodyStatus ? null : new ArrayBuffer(0);
+    if (!isNullBodyStatus) {
+      try {
+        if (res && typeof res.arrayBuffer === 'function') {
+          responseBody = await res.arrayBuffer();
+        } else if (res && res.body instanceof ArrayBuffer) {
+          responseBody = res.body;
+        } else if (res && ArrayBuffer.isView(res.body)) {
+          responseBody = res.body.buffer.slice(
+            res.body.byteOffset,
+            res.body.byteOffset + res.body.byteLength
+          );
+        } else if (res && res.body !== null && res.body !== undefined) {
+          responseBody = new TextEncoder().encode(String(res.body)).buffer;
+        }
+      } catch (err) {
+        this.logger.debug('Could not read response body in _dispatchPreviewRequest.', err);
+      }
     }
     return {
-      status: (res && res.status) || 200,
+      status,
       statusText: (res && res.statusText) || 'OK',
       headers: outHeaders,
-      body: bodyText
+      body: responseBody
     };
   }
 
@@ -14161,38 +15936,72 @@ class CodeLabWorkbench {
           type: level === 'error' ? 'stderr' : 'stdout',
           text: `[Preview ${level.toUpperCase()}] ${text}`
         });
-        if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
-        this.previewState.consoleLogs.push({
+        this._pushPreviewConsoleEntry({
           level,
+          kind: 'console',
           text,
           timestamp: new Date().toLocaleTimeString()
         });
-        if (this.previewState.consoleLogs.length > 200) this.previewState.consoleLogs.shift();
         this._updatePreviewConsoleUI();
         this._emitEvent('preview-console', { level, text, args });
       } else if (data.type === 'codelab:preview-error') {
         const msg = String(data.message || 'Uncaught runtime error');
-        this.previewState.runtimeError = {
+        const runtimeErr = {
           message: msg,
           file: data.file ? String(data.file) : null,
           line: typeof data.line === 'number' ? data.line : null,
           col: typeof data.col === 'number' ? data.col : null,
           stack: data.stack ? String(data.stack) : null
         };
+        this.previewState.runtimeError = runtimeErr;
         this._pushTerminalLog({
           type: 'stderr',
-          text: `[Preview ERROR] ${msg}${data.stack ? '\n' + String(data.stack) : ''}`
+          text: `[Preview ERROR] ${msg}${runtimeErr.stack ? '\n' + runtimeErr.stack : ''}`
         });
-        if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
-        this.previewState.consoleLogs.push({
+        this._pushPreviewConsoleEntry({
           level: 'error',
-          text: `${msg}${data.stack ? '\n' + String(data.stack) : ''}`,
+          kind: 'error',
+          text: `${msg}${runtimeErr.stack ? '\n' + runtimeErr.stack : ''}`,
+          file: runtimeErr.file,
+          line: runtimeErr.line,
+          col: runtimeErr.col,
+          stack: runtimeErr.stack,
           timestamp: new Date().toLocaleTimeString()
         });
         this._updatePreviewConsoleUI();
         this._emitEvent('preview-error', this.previewState.runtimeError);
       } else if (data.type === 'codelab:preview-error-clear') {
         this.previewState.runtimeError = null;
+        this._updatePreviewConsoleUI();
+      } else if (data.type === 'codelab:preview-eval-result' && data.reqId) {
+        const reqId = String(data.reqId);
+        const pending = this._pendingPreviewEvals ? this._pendingPreviewEvals.get(reqId) : null;
+        if (!pending) return;
+        if (pending.timer) clearTimeout(pending.timer);
+        this._pendingPreviewEvals.delete(reqId);
+        if (data.ok) {
+          this._pushPreviewConsoleEntry({
+            level: 'info',
+            kind: 'repl-out',
+            text: String(data.value !== undefined ? data.value : 'undefined'),
+            timestamp: new Date().toLocaleTimeString()
+          });
+        } else {
+          this._pushPreviewConsoleEntry({
+            level: 'error',
+            kind: 'repl-error',
+            text: String(data.error || 'Evaluation error'),
+            stack: data.stack ? String(data.stack) : null,
+            timestamp: new Date().toLocaleTimeString()
+          });
+        }
+        this._updatePreviewConsoleUI();
+        this._emitEvent('preview-eval-result', {
+          reqId,
+          ok: Boolean(data.ok),
+          value: data.value,
+          error: data.error
+        });
       } else if (data.type === 'codelab:preview-fetch') {
         const reqId = data.reqId || data.id;
         const targetPort =
@@ -14221,18 +16030,20 @@ class CodeLabWorkbench {
               iframe.contentWindow &&
               typeof iframe.contentWindow.postMessage === 'function'
             ) {
-              iframe.contentWindow.postMessage(
-                {
-                  type: 'codelab:preview-fetch-res',
-                  reqId,
-                  id: reqId,
-                  status: res.status || 200,
-                  statusText: res.statusText || 'OK',
-                  headers: res.headers || {},
-                  body: res.body || ''
-                },
-                '*'
-              );
+              const payload = {
+                type: 'codelab:preview-fetch-res',
+                reqId,
+                id: reqId,
+                status: res.status || 200,
+                statusText: res.statusText || 'OK',
+                headers: res.headers || {},
+                body: res.body !== undefined ? res.body : null
+              };
+              if (res.body instanceof ArrayBuffer) {
+                iframe.contentWindow.postMessage(payload, '*', [res.body]);
+              } else {
+                iframe.contentWindow.postMessage(payload, '*');
+              }
             }
           })
           .catch((err) => {
@@ -14450,7 +16261,7 @@ class CodeLabWorkbench {
 
   _openWebPreview(port, path = '/') {
     const p = Number(port) || this._firstListeningPort() || 3000;
-    this._dismissPortToast(p);
+    this._dismissAllPortToasts();
     this._warnPreviewIsolation();
     this._installPreviewViolationListener();
     if (!this._hasExplicitPreviewDock) {
@@ -14844,14 +16655,272 @@ class CodeLabWorkbench {
     }
   }
 
-  _togglePreviewConsole() {
-    this.previewState.consoleOpen = !this.previewState.consoleOpen;
+  _pushPreviewConsoleEntry(entry) {
+    if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
+    this.previewState.consoleLogs.push(entry);
+    while (this.previewState.consoleLogs.length > 200) {
+      this.previewState.consoleLogs.shift();
+    }
+  }
+
+  _resolveWorkspacePreviewFile(rawFile) {
+    if (!rawFile || typeof rawFile !== 'string' || !this.files) return null;
+    const trimmed = rawFile.trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('data:') ||
+      lower.startsWith('blob:') ||
+      lower.startsWith('about:') ||
+      lower.startsWith('javascript:')
+    ) {
+      return null;
+    }
+
+    let candidatePath = trimmed;
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      try {
+        const u = new URL(trimmed);
+        const hostOrigin =
+          typeof window !== 'undefined' && window.location && window.location.origin
+            ? window.location.origin
+            : '';
+        const isLocalHost =
+          u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0';
+        const isHostOrigin = Boolean(
+          hostOrigin && hostOrigin !== 'null' && u.origin === hostOrigin
+        );
+        const isPreviewPath = u.pathname && u.pathname.startsWith('/__preview/');
+        if (!isLocalHost && !isHostOrigin && !isPreviewPath) {
+          return null;
+        }
+        candidatePath = u.pathname || '';
+      } catch (err) {
+        void err;
+        return null;
+      }
+    }
+
+    candidatePath = candidatePath.split('?')[0].split('#')[0];
+    if (candidatePath.startsWith('/__preview/')) {
+      const rest = candidatePath.slice('/__preview/'.length);
+      const slashIdx = rest.indexOf('/');
+      candidatePath = slashIdx === -1 ? '' : rest.slice(slashIdx + 1);
+    } else if (candidatePath.startsWith('/workspace/')) {
+      candidatePath = candidatePath.slice('/workspace/'.length);
+    }
+    candidatePath = candidatePath.replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!candidatePath) return null;
+
+    if (Object.prototype.hasOwnProperty.call(this.files, candidatePath)) {
+      return candidatePath;
+    }
+    try {
+      const decoded = decodeURIComponent(candidatePath);
+      if (Object.prototype.hasOwnProperty.call(this.files, decoded)) {
+        return decoded;
+      }
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+
+  _resolvePreviewSourceLocation(file, line, col, stack) {
+    const directWorkspaceFile = this._resolveWorkspacePreviewFile(file);
+    if (directWorkspaceFile) {
+      return {
+        file: directWorkspaceFile,
+        line: Math.max(1, Math.floor(Number(line) || 1)),
+        col: Math.max(1, Math.floor(Number(col) || 1))
+      };
+    }
+    if (typeof stack === 'string' && stack) {
+      const lines = stack.split('\n');
+      const locRe =
+        /\(?((?:https?:\/\/[^\s)]+|\/[^\s):]+|[^\s():/]+(?:\/[^\s):]+)*)):(\d+)(?::(\d+))?\)?/;
+      for (const stackLine of lines) {
+        const match = stackLine.match(locRe);
+        if (!match) continue;
+        const resolved = this._resolveWorkspacePreviewFile(match[1]);
+        if (resolved) {
+          return {
+            file: resolved,
+            line: Math.max(1, Math.floor(Number(match[2]) || 1)),
+            col: Math.max(1, Math.floor(Number(match[3]) || 1))
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  _jumpToPreviewSource(file, line, col) {
+    const resolved = this._resolveWorkspacePreviewFile(file);
+    if (!resolved) return false;
+    this.openFile(resolved);
+    if (typeof this._revealLineColInActiveEditor === 'function') {
+      this._revealLineColInActiveEditor(line || 1, col || 1);
+    }
+    return true;
+  }
+
+  _togglePreviewConsole(opts = null) {
+    const wasOpen = Boolean(this.previewState.consoleOpen);
+    this.previewState.consoleOpen = !wasOpen;
+    if (!wasOpen && opts && opts.filterErrors) {
+      this.previewState.consoleFilter = 'error';
+    }
     this._updatePreviewConsoleUI();
   }
 
   _clearPreviewConsole() {
     this.previewState.consoleLogs = [];
+    this.previewState.runtimeError = null;
     this._updatePreviewConsoleUI();
+  }
+
+  _setPreviewConsoleFilter(level) {
+    const next = ['all', 'info', 'warn', 'error'].includes(level) ? level : 'all';
+    this.previewState.consoleFilter = next;
+    this._updatePreviewConsoleUI();
+  }
+
+  _togglePreviewConsoleClearOnReload() {
+    this.previewState.consoleClearOnReload = this.previewState.consoleClearOnReload === false;
+    this._updatePreviewConsoleUI();
+  }
+
+  _cancelPendingPreviewEvals(reason = '') {
+    if (!this._pendingPreviewEvals || this._pendingPreviewEvals.size === 0) return;
+    for (const pending of this._pendingPreviewEvals.values()) {
+      if (pending && pending.timer) clearTimeout(pending.timer);
+    }
+    const hadPending = this._pendingPreviewEvals.size > 0;
+    this._pendingPreviewEvals.clear();
+    if (hadPending && reason) {
+      this._pushPreviewConsoleEntry({
+        level: 'warn',
+        kind: 'repl-error',
+        text: reason,
+        timestamp: new Date().toLocaleTimeString()
+      });
+    }
+  }
+
+  _evalPreviewExpression(rawExpr) {
+    const expr = String(rawExpr || '').trim();
+    if (!expr) return null;
+
+    if (!Array.isArray(this.previewState.replHistory)) this.previewState.replHistory = [];
+    const hist = this.previewState.replHistory;
+    if (hist.length === 0 || hist[hist.length - 1] !== expr) {
+      hist.push(expr);
+      if (hist.length > 100) hist.shift();
+    }
+    this.previewState.replHistoryIdx = -1;
+    this.previewState.replDraft = '';
+
+    this._pushPreviewConsoleEntry({
+      level: 'info',
+      kind: 'repl-in',
+      text: expr,
+      timestamp: new Date().toLocaleTimeString()
+    });
+
+    const iframe = this.container ? this.container.querySelector('#cl-preview-iframe') : null;
+    if (
+      !iframe ||
+      !iframe.contentWindow ||
+      typeof iframe.contentWindow.postMessage !== 'function'
+    ) {
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: 'No active preview frame available to evaluate expression.',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+      return null;
+    }
+
+    const reqId = `cl_eval_${++this._previewEvalSeq}_${Date.now()}`;
+    const timeoutMs =
+      Number(this._previewEvalTimeoutMs) > 0 ? Number(this._previewEvalTimeoutMs) : 4000;
+    const timer = setTimeout(() => {
+      if (!this._pendingPreviewEvals || !this._pendingPreviewEvals.has(reqId)) return;
+      this._pendingPreviewEvals.delete(reqId);
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: 'Evaluation timed out (preview frame did not respond or was reloaded).',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+    }, timeoutMs);
+
+    if (!this._pendingPreviewEvals) this._pendingPreviewEvals = new Map();
+    this._pendingPreviewEvals.set(reqId, { timer, expr });
+    this._updatePreviewConsoleUI();
+
+    try {
+      iframe.contentWindow.postMessage(
+        {
+          type: 'codelab:preview-eval',
+          reqId,
+          code: expr
+        },
+        '*'
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      this._pendingPreviewEvals.delete(reqId);
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: `Failed to send expression to preview frame: ${String((err && err.message) || err)}`,
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+      return null;
+    }
+    return reqId;
+  }
+
+  _navigatePreviewReplHistory(inputEl, direction) {
+    const hist = Array.isArray(this.previewState.replHistory) ? this.previewState.replHistory : [];
+    if (!hist.length || !inputEl) return;
+
+    if (direction < 0) {
+      if (this.previewState.replHistoryIdx === -1) {
+        this.previewState.replDraft = inputEl.value || '';
+        this.previewState.replHistoryIdx = hist.length - 1;
+      } else if (this.previewState.replHistoryIdx > 0) {
+        this.previewState.replHistoryIdx -= 1;
+      }
+      inputEl.value = hist[this.previewState.replHistoryIdx] || '';
+    } else if (direction > 0) {
+      if (this.previewState.replHistoryIdx === -1) return;
+      if (this.previewState.replHistoryIdx < hist.length - 1) {
+        this.previewState.replHistoryIdx += 1;
+        inputEl.value = hist[this.previewState.replHistoryIdx] || '';
+      } else {
+        this.previewState.replHistoryIdx = -1;
+        inputEl.value = this.previewState.replDraft || '';
+      }
+    }
+  }
+
+  _matchesPreviewConsoleFilter(entry, filter, searchLower) {
+    const level = entry && entry.level ? String(entry.level) : 'log';
+    if (filter === 'info' && level !== 'info' && level !== 'log') return false;
+    if (filter === 'warn' && level !== 'warn') return false;
+    if (filter === 'error' && level !== 'error') return false;
+    if (searchLower) {
+      const hay = `${entry.text || ''} ${entry.file || ''} ${entry.stack || ''}`.toLowerCase();
+      if (!hay.includes(searchLower)) return false;
+    }
+    return true;
   }
 
   _updatePreviewConsoleUI() {
@@ -14860,31 +16929,146 @@ class CodeLabWorkbench {
     const consoleBody = this.container.querySelector('#cl-preview-console-body');
     const consolePill = this.container.querySelector('#cl-preview-console-pill');
     const consoleBtn = this.container.querySelector('[data-cl-action="preview-console-toggle"]');
+    const errorStrip = this.container.querySelector('#cl-preview-console-error-strip');
+    const clearOnReloadBtn = this.container.querySelector('#cl-preview-console-clear-reload');
     const logs = Array.isArray(this.previewState.consoleLogs) ? this.previewState.consoleLogs : [];
+    const activeFilter = this.previewState.consoleFilter || 'all';
+    const searchQuery = String(this.previewState.consoleSearch || '').trim();
+    const searchLower = searchQuery.toLowerCase();
+
+    let errorCount = 0;
+    let warnCount = 0;
+    let infoCount = 0;
+    for (const entry of logs) {
+      if (entry.level === 'error') errorCount += 1;
+      else if (entry.level === 'warn') warnCount += 1;
+      else infoCount += 1;
+    }
+
     if (consolePill) {
-      consolePill.textContent = String(logs.length);
+      consolePill.classList.toggle('has-errors', errorCount > 0);
+      consolePill.classList.toggle('has-warnings', errorCount === 0 && warnCount > 0);
+      if (errorCount > 0 || warnCount > 0) {
+        const parts = [];
+        if (errorCount > 0) {
+          parts.push(
+            `<span class="codelab-preview-console-badge codelab-preview-console-badge--error" title="${errorCount} error${errorCount === 1 ? '' : 's'}">✕ ${errorCount}</span>`
+          );
+        }
+        if (warnCount > 0) {
+          parts.push(
+            `<span class="codelab-preview-console-badge codelab-preview-console-badge--warn" title="${warnCount} warning${warnCount === 1 ? '' : 's'}">⚠ ${warnCount}</span>`
+          );
+        }
+        consolePill.innerHTML = parts.join('');
+      } else {
+        consolePill.textContent = String(logs.length);
+      }
     }
     if (consoleBtn) {
       consoleBtn.classList.toggle('active', Boolean(this.previewState.consoleOpen));
+      consoleBtn.classList.toggle('has-errors', errorCount > 0);
+      consoleBtn.classList.toggle('has-warnings', errorCount === 0 && warnCount > 0);
     }
     if (consoleDrawer) {
       consoleDrawer.style.display = this.previewState.consoleOpen ? 'flex' : 'none';
     }
+
+    const filterBtns = this.container.querySelectorAll('[data-cl-action="preview-console-filter"]');
+    if (filterBtns && filterBtns.forEach) {
+      const counts = { all: logs.length, info: infoCount, warn: warnCount, error: errorCount };
+      filterBtns.forEach((btn) => {
+        const lvl = btn.dataset && btn.dataset.level ? btn.dataset.level : 'all';
+        const isActive = lvl === activeFilter;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        const countEl = btn.querySelector('.codelab-preview-console__filter-count');
+        if (countEl) {
+          countEl.textContent = String(counts[lvl] || 0);
+        }
+      });
+    }
+
+    if (clearOnReloadBtn) {
+      const enabled = this.previewState.consoleClearOnReload !== false;
+      clearOnReloadBtn.classList.toggle('active', enabled);
+      clearOnReloadBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    }
+
+    if (errorStrip) {
+      const rtErr = this.previewState.runtimeError;
+      if (rtErr && rtErr.message) {
+        const loc = this._resolvePreviewSourceLocation(
+          rtErr.file,
+          rtErr.line,
+          rtErr.col,
+          rtErr.stack
+        );
+        const locHtml = loc
+          ? `<button type="button" class="codelab-preview-console__source-link" data-cl-action="preview-console-jump" data-file="${escapeHtml(loc.file)}" data-line="${loc.line}" data-col="${loc.col}">${escapeHtml(loc.file)}:${loc.line}</button>`
+          : rtErr.file
+            ? `<span class="codelab-preview-console__source-external">${escapeHtml(rtErr.file)}${rtErr.line ? `:${rtErr.line}` : ''}</span>`
+            : '';
+        errorStrip.innerHTML = `<span class="codelab-preview-console__error-strip-msg">✕ ${escapeHtml(rtErr.message)}</span>${locHtml}`;
+        errorStrip.hidden = false;
+        errorStrip.style.display = 'flex';
+      } else {
+        errorStrip.innerHTML = '';
+        errorStrip.hidden = true;
+        errorStrip.style.display = 'none';
+      }
+    }
+
     if (consoleBody) {
       if (logs.length === 0) {
         consoleBody.innerHTML = `<div class="codelab-preview-console__empty">No console output from preview frame yet.</div>`;
       } else {
-        consoleBody.innerHTML = logs
-          .map(
-            (entry) => `
-            <div class="codelab-preview-console__row codelab-preview-console__row--${escapeHtml(entry.level || 'log')}">
+        const filtered = logs.filter((entry) =>
+          this._matchesPreviewConsoleFilter(entry, activeFilter, searchLower)
+        );
+        if (filtered.length === 0) {
+          consoleBody.innerHTML = `<div class="codelab-preview-console__empty">No matching console entries.</div>`;
+        } else {
+          consoleBody.innerHTML = filtered
+            .map((entry) => {
+              const kind = entry.kind || 'console';
+              const level = entry.level || 'log';
+              const rowKindClass =
+                kind !== 'console' ? ` codelab-preview-console__row--${escapeHtml(kind)}` : '';
+              const prefix =
+                kind === 'repl-in'
+                  ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--in" aria-hidden="true">&gt;</span>'
+                  : kind === 'repl-out'
+                    ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--out" aria-hidden="true">&larr;</span>'
+                    : kind === 'repl-error'
+                      ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--err" aria-hidden="true">✕</span>'
+                      : '';
+              const loc =
+                level === 'error'
+                  ? this._resolvePreviewSourceLocation(
+                      entry.file,
+                      entry.line,
+                      entry.col,
+                      entry.stack
+                    )
+                  : null;
+              const sourceHtml = loc
+                ? `<button type="button" class="codelab-preview-console__source-link" data-cl-action="preview-console-jump" data-file="${escapeHtml(loc.file)}" data-line="${loc.line}" data-col="${loc.col}">${escapeHtml(loc.file)}:${loc.line}</button>`
+                : entry.file
+                  ? `<span class="codelab-preview-console__source-external">${escapeHtml(entry.file)}${entry.line ? `:${entry.line}` : ''}</span>`
+                  : '';
+              return `
+            <div class="codelab-preview-console__row codelab-preview-console__row--${escapeHtml(level)}${rowKindClass}">
               <span class="codelab-preview-console__time">${escapeHtml(entry.timestamp || '')}</span>
+              ${prefix}
               <span class="codelab-preview-console__text">${escapeHtml(entry.text || '')}</span>
+              ${sourceHtml}
             </div>
-          `
-          )
-          .join('');
-        consoleBody.scrollTop = consoleBody.scrollHeight;
+          `;
+            })
+            .join('');
+          consoleBody.scrollTop = consoleBody.scrollHeight;
+        }
       }
     }
   }
@@ -15055,13 +17239,28 @@ class CodeLabWorkbench {
           </div>
           <div class="codelab-preview-console" id="cl-preview-console" style="display:${this.previewState.consoleOpen ? 'flex' : 'none'}">
             <div class="codelab-preview-console__bar">
-              <span>Preview Console</span>
-              <div style="display:flex;align-items:center;gap:6px;">
+              <div class="codelab-preview-console__bar-left">
+                <span class="codelab-preview-console__title">Console</span>
+                <div class="codelab-preview-console__filters" role="group" aria-label="Filter console by severity">
+                  <button type="button" class="codelab-preview-console__filter-btn ${(this.previewState.consoleFilter || 'all') === 'all' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="all" aria-pressed="${(this.previewState.consoleFilter || 'all') === 'all' ? 'true' : 'false'}">All <span class="codelab-preview-console__filter-count">${logsCount}</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'info' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="info" aria-pressed="${this.previewState.consoleFilter === 'info' ? 'true' : 'false'}">Info <span class="codelab-preview-console__filter-count">0</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'warn' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="warn" aria-pressed="${this.previewState.consoleFilter === 'warn' ? 'true' : 'false'}">Warn <span class="codelab-preview-console__filter-count">0</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'error' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="error" aria-pressed="${this.previewState.consoleFilter === 'error' ? 'true' : 'false'}">Error <span class="codelab-preview-console__filter-count">0</span></button>
+                </div>
+                <input type="search" class="codelab-preview-console__search" id="cl-preview-console-search" value="${escapeHtml(this.previewState.consoleSearch || '')}" placeholder="Filter logs..." aria-label="Filter console logs" />
+              </div>
+              <div class="codelab-preview-console__bar-right">
+                <button type="button" class="codelab-btn codelab-btn--sm codelab-preview-console__toggle ${this.previewState.consoleClearOnReload !== false ? 'active' : ''}" id="cl-preview-console-clear-reload" data-cl-action="preview-console-clear-on-reload-toggle" aria-pressed="${this.previewState.consoleClearOnReload !== false ? 'true' : 'false'}" title="Clear console logs and errors when preview reloads">Clear on reload</button>
                 <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-console-clear">Clear</button>
                 <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-console-toggle">Close</button>
               </div>
             </div>
+            <div class="codelab-preview-console__error-strip" id="cl-preview-console-error-strip" hidden style="display:none"></div>
             <div class="codelab-preview-console__body" id="cl-preview-console-body"></div>
+            <div class="codelab-preview-console__repl">
+              <span class="codelab-preview-console__repl-prompt" aria-hidden="true">&gt;</span>
+              <input type="text" class="codelab-preview-console__repl-input" id="cl-preview-console-repl" placeholder="Evaluate JS in preview (Enter to run, ↑/↓ history)..." aria-label="Preview JavaScript REPL" autocomplete="off" spellcheck="false" />
+            </div>
           </div>
           ${
             servers.length
@@ -15101,6 +17300,12 @@ class CodeLabWorkbench {
       return Promise.resolve();
     }
     this._syncFilesToShellVfs();
+    this._cancelPendingPreviewEvals();
+    if (this.previewState.consoleClearOnReload !== false) {
+      this.previewState.consoleLogs = [];
+      this.previewState.runtimeError = null;
+      this._updatePreviewConsoleUI();
+    }
     const fullUrl = this._previewUrl();
     this.previewState.loading = true;
     this.previewState.error = null;
@@ -15123,7 +17328,6 @@ class CodeLabWorkbench {
     // race conditions and 100% deterministic loading inside sandboxed iframes.
     return this._dispatchPreviewRequest({ port, url: fullUrl, method: 'GET' })
       .then((res) => {
-        let body = res && res.body != null ? String(res.body) : '';
         const headers: any = (res && res.headers) || {};
         let contentType = '';
         if (typeof headers.get === 'function') {
@@ -15138,6 +17342,33 @@ class CodeLabWorkbench {
         }
         const mimeType = contentType.split(';')[0].trim().toLowerCase();
         const isHtmlLike = mimeType === 'text/html' || mimeType === 'application/xhtml+xml';
+        const isTextLike =
+          !mimeType ||
+          mimeType.startsWith('text/') ||
+          mimeType === 'application/javascript' ||
+          mimeType === 'application/ecmascript' ||
+          mimeType === 'application/json' ||
+          mimeType === 'application/xml' ||
+          mimeType === 'application/xhtml+xml' ||
+          mimeType === 'image/svg+xml' ||
+          mimeType.endsWith('+json') ||
+          mimeType.endsWith('+xml');
+        const rawBody = res ? res.body : null;
+        let body = '';
+        if (
+          rawBody instanceof ArrayBuffer ||
+          ArrayBuffer.isView(rawBody) ||
+          Object.prototype.toString.call(rawBody) === '[object ArrayBuffer]'
+        ) {
+          if (isTextLike) {
+            body = new TextDecoder('utf-8').decode(rawBody as BufferSource);
+          } else {
+            const byteLen = (rawBody as ArrayBuffer | ArrayBufferView).byteLength || 0;
+            body = `Binary asset (${mimeType}, ${byteLen} bytes)`;
+          }
+        } else if (rawBody != null) {
+          body = String(rawBody);
+        }
         if (!isHtmlLike) {
           body = `<!doctype html><html><head><meta charset="utf-8"></head><body><pre style="margin:0;padding:12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace">${escapeHtml(body)}</pre></body></html>`;
         }
@@ -15547,10 +17778,11 @@ class CodeLabWorkbench {
   }
 
   _applyFallbackHistoryStep(direction) {
-    if (!this.activeFile || !this.container) return false;
-    const fallbackEl = this.container.querySelector('#cl-fallback-editor');
-    if (!fallbackEl) return false;
-    const entry = this._ensureFallbackHistoryEntry(this.activeFile);
+    const grp = this.getActiveEditorGroup();
+    const file = this.getFocusedFile();
+    const fallbackEl = this.getFocusedFallbackEditor();
+    if (!file || !this.container || !fallbackEl) return false;
+    const entry = this._ensureFallbackHistoryEntry(file);
     const fromStack = direction === 'redo' ? entry.redo : entry.undo;
     const toStack = direction === 'redo' ? entry.undo : entry.redo;
     if (!fromStack.length) return false;
@@ -15577,18 +17809,30 @@ class CodeLabWorkbench {
       fallbackEl.selectionStart = snap.selStart;
       fallbackEl.selectionEnd = snap.selEnd;
     }
-    this.files[this.activeFile] = snap.value;
+    this.files[file] = snap.value;
     this._userEditSeq = (this._userEditSeq || 0) + 1;
-    this._markFileDirty(this.activeFile);
-    this._updateFallbackGutter();
+    this._markFileDirty(file);
+    if (grp && grp.id === 'secondary') {
+      this._updateSecondaryFallbackGutter();
+    } else {
+      this._updateFallbackGutter();
+    }
+    this._syncContentToFileEditors(file, snap.value, {
+      skipFallbackEl: fallbackEl,
+      syncHistory: false
+    });
     const upToCursor = (snap.value || '').slice(0, snap.selStart || 0).split('\n');
     const lineNumber = upToCursor.length;
     const column = upToCursor[upToCursor.length - 1].length + 1;
     this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
     this._updateStatusBar();
-    this._renderBreadcrumbs();
+    if (grp && grp.id === 'secondary') {
+      this._renderSecondaryBreadcrumbs();
+    } else {
+      this._renderBreadcrumbs();
+    }
     this._scheduleSaveState();
-    this._notifyCodeChange(this.activeFile, snap.value);
+    this._notifyCodeChange(file, snap.value);
     return true;
   }
 
@@ -15617,7 +17861,7 @@ class CodeLabWorkbench {
       const lineNumber = upToCursor.length;
       const column = upToCursor[upToCursor.length - 1].length + 1;
       this.cursorPos = { lineNumber, column, ln: lineNumber, col: column };
-      this._updateStatusBar();
+      this._updateCursorStatusBar();
       this._renderBreadcrumbs();
     };
 
@@ -15679,7 +17923,7 @@ class CodeLabWorkbench {
         this.configuration.get('files.autoSave', 'afterDelay') === 'onFocusChange' &&
         ((this._dirtyFiles && this._dirtyFiles.size > 0) || this.saveStatusState === 'dirty')
       ) {
-        this.saveActiveFile({ manual: false });
+        this.saveActiveFile({ manual: false, groupId: 'primary' });
       }
     });
 
@@ -15824,10 +18068,17 @@ class CodeLabWorkbench {
           typeof this._diagnosticsStore.setFileDiagnostics === 'function' &&
           this.files
         ) {
-          for (const fn of Object.keys(this.files)) {
-            if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
-              this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+          const clearInitialDiagnostics = () => {
+            for (const fn of Object.keys(this.files)) {
+              if (/\.(?:m?js|cjs|ts)$/i.test(fn)) {
+                this._diagnosticsStore.setFileDiagnostics(fn, [], /\.ts$/i.test(fn) ? 'ts' : 'js');
+              }
             }
+          };
+          if (typeof this._diagnosticsStore.batch === 'function') {
+            this._diagnosticsStore.batch(clearInitialDiagnostics);
+          } else {
+            clearInitialDiagnostics();
           }
         }
         const monacoHost = this.container.querySelector('#cl-monaco-host');
@@ -15950,8 +18201,8 @@ class CodeLabWorkbench {
         this._applyConfigurationChanges(null);
 
         if (m.editor && typeof m.editor.onDidChangeMarkers === 'function') {
-          this._markerDisposable = m.editor.onDidChangeMarkers(() => {
-            this._syncMonacoMarkersToDiagnostics();
+          this._markerDisposable = m.editor.onDidChangeMarkers((uris) => {
+            this._syncMonacoMarkersToDiagnostics(uris);
           });
         }
 
@@ -15998,7 +18249,9 @@ class CodeLabWorkbench {
         if (
           liveFallbackWrap &&
           this.activeFile &&
-          !(this.activeFile.endsWith('.md') && this._mdPreviewOpen)
+          !(this.activeFile.endsWith('.md') && this._mdPreviewOpen) &&
+          !(isSvgFile(this.activeFile) && this._svgPreviewOpen) &&
+          !getRasterImageMimeType(this.activeFile)
         ) {
           this._syncActiveFileToView();
         }
@@ -16135,7 +18388,7 @@ class CodeLabWorkbench {
     const detail = { labId: this.labId, filename, path: filename, code, content: code };
     this._emitEvent('codelab:change', detail);
     this._emitEvent('codelab:code-change', detail);
-    this._updateStatusBar();
+    this._updateStatusBar({ deferScmBadge: true });
     this._renderBreadcrumbs();
   }
 
@@ -16153,7 +18406,7 @@ class CodeLabWorkbench {
     });
   }
 
-  _syncMonacoMarkersToDiagnostics() {
+  _syncMonacoMarkersToDiagnostics(changedUris?) {
     if (
       !this.monaco ||
       !this.monaco.editor ||
@@ -16165,42 +18418,92 @@ class CodeLabWorkbench {
       return;
     const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
     const prefix = `file://${wsPrefix}/`;
-    for (const [filename, model] of this.models.entries()) {
-      const uri = model && model.uri ? model.uri : null;
-      let markers = [];
-      try {
-        markers = uri
-          ? this.monaco.editor.getModelMarkers({ resource: uri })
-          : this.monaco.editor
-              .getModelMarkers({})
-              .filter(
-                (mk) =>
-                  String(mk.resource || '').startsWith(prefix) &&
-                  String(mk.resource || '').endsWith('/' + filename)
-              );
-      } catch (err) {
-        this.logger.debug('getModelMarkers failed during diagnostics sync.', err);
+    let targets;
+    if (Array.isArray(changedUris) && changedUris.length > 0) {
+      const matched = new Map();
+      const unmatched = new Set();
+      for (const rawUri of changedUris) {
+        const uriStr =
+          typeof rawUri === 'string'
+            ? rawUri
+            : rawUri && typeof rawUri.toString === 'function'
+              ? rawUri.toString()
+              : String(rawUri || '');
+        if (!uriStr) continue;
+        if (uriStr.startsWith(prefix)) {
+          const rel = uriStr.slice(prefix.length);
+          if (this.models.has(rel)) {
+            matched.set(rel, this.models.get(rel));
+            continue;
+          }
+          try {
+            const decodedRel = decodeURIComponent(rel);
+            if (this.models.has(decodedRel)) {
+              matched.set(decodedRel, this.models.get(decodedRel));
+              continue;
+            }
+          } catch (err) {
+            this.logger.debug('decodeURIComponent failed for marker URI.', err);
+          }
+        }
+        unmatched.add(uriStr);
       }
-      const mapped = (markers || []).map((mk) => ({
-        file: filename,
-        line: mk.startLineNumber || 1,
-        column: mk.startColumn || 1,
-        endLine: mk.endLineNumber || mk.startLineNumber || 1,
-        endColumn: mk.endColumn || mk.startColumn || 1,
-        severity: mk.severity === 8 ? 'error' : mk.severity === 4 ? 'warning' : 'info',
-        message: String(mk.message || ''),
-        source: String(mk.source || 'monaco')
-      }));
-      this._diagnosticsStore.setFileDiagnostics(filename, mapped, 'monaco');
+      if (unmatched.size > 0) {
+        for (const [filename, model] of this.models.entries()) {
+          if (matched.has(filename)) continue;
+          const modelUri = model && model.uri ? model.uri : null;
+          const modelUriStr =
+            typeof modelUri === 'string'
+              ? modelUri
+              : modelUri && typeof modelUri.toString === 'function'
+                ? modelUri.toString()
+                : String(modelUri || '');
+          if (modelUriStr && unmatched.has(modelUriStr)) {
+            matched.set(filename, model);
+          }
+        }
+      }
+      if (matched.size === 0) return;
+      targets = matched.entries();
+    } else {
+      targets = this.models.entries();
     }
-    const badgeEl = this.container ? this.container.querySelector('#cl-problems-count') : null;
-    if (badgeEl && typeof this._diagnosticsStore.getAll === 'function') {
-      const total = this._diagnosticsStore.getAll().length;
-      badgeEl.textContent = String(total);
-      badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
-    }
-    if (this.drawerTab === 'problems') {
-      this._renderDrawerBody();
+
+    const syncTargets = () => {
+      for (const [filename, model] of targets) {
+        const uri = model && model.uri ? model.uri : null;
+        let markers = [];
+        try {
+          markers = uri
+            ? this.monaco.editor.getModelMarkers({ resource: uri })
+            : this.monaco.editor
+                .getModelMarkers({})
+                .filter(
+                  (mk) =>
+                    String(mk.resource || '').startsWith(prefix) &&
+                    String(mk.resource || '').endsWith('/' + filename)
+                );
+        } catch (err) {
+          this.logger.debug('getModelMarkers failed during diagnostics sync.', err);
+        }
+        const mapped = (markers || []).map((mk) => ({
+          file: filename,
+          line: mk.startLineNumber || 1,
+          column: mk.startColumn || 1,
+          endLine: mk.endLineNumber || mk.startLineNumber || 1,
+          endColumn: mk.endColumn || mk.startColumn || 1,
+          severity: mk.severity === 8 ? 'error' : mk.severity === 4 ? 'warning' : 'info',
+          message: String(mk.message || ''),
+          source: String(mk.source || 'monaco')
+        }));
+        this._diagnosticsStore.setFileDiagnostics(filename, mapped, 'monaco');
+      }
+    };
+
+    if (typeof this._diagnosticsStore.batch === 'function') {
+      this._diagnosticsStore.batch(syncTargets);
+    } else {
+      syncTargets();
     }
   }
 
@@ -16486,16 +18789,16 @@ class CodeLabWorkbench {
                 <h3 class="codelab-welcome__heading">Start</h3>
                 <div class="codelab-welcome__actions">
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-new-file">
-                    ${CL_ICONS.newFile || ''}<span>New File...</span><kbd>⌘N</kbd>
+                    ${CL_ICONS.newFile || ''}<span>New File...</span>${this._renderShortcutKbd('workbench.action.files.newUntitledFile')}
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="welcome-clone-repo">
-                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span><kbd>⌘⇧G</kbd>
+                    ${CL_ICONS.gitBranch || ''}<span>Clone Git Repository...</span>${this._renderShortcutKbd('git.clone')}
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="new-blank-workspace">
                     ${CL_ICONS.newFolder || ''}<span>New Blank Workspace...</span>
                   </button>
                   <button type="button" class="codelab-welcome__action" data-cl-action="command-palette">
-                    ${CL_ICONS.search || ''}<span>Show All Commands...</span><kbd>⌘⇧P</kbd>
+                    ${CL_ICONS.search || ''}<span>Show All Commands...</span>${this._renderShortcutKbd('workbench.action.showCommands')}
                   </button>
                 </div>
               </div>
@@ -16524,7 +18827,16 @@ class CodeLabWorkbench {
                     </div>
                     <div class="codelab-welcome__walkthrough">
                       <strong>Integrated xterm.js &amp; POSIX Shell</strong>
-                      <span>Press <kbd>⌃\`</kbd> or <kbd>⌘J</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.</span>
+                      <span>${
+                        this.formatCommandShortcut('workbench.action.terminal.toggleTerminal') &&
+                        this.formatCommandShortcut('workbench.action.togglePanel')
+                          ? `Press <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'))}</kbd> or <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.togglePanel'))}</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                          : this.formatCommandShortcut(
+                                'workbench.action.terminal.toggleTerminal'
+                              ) || this.formatCommandShortcut('workbench.action.togglePanel')
+                            ? `Press <kbd>${escapeHtml(this.formatCommandShortcut('workbench.action.terminal.toggleTerminal') || this.formatCommandShortcut('workbench.action.togglePanel'))}</kbd> to toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                            : `Toggle the panel, split terminals, or run <code>node</code>, <code>python3</code>, <code>clang++</code>, and <code>git</code>.`
+                      }</span>
                     </div>
                     <div class="codelab-welcome__walkthrough">
                       <strong>Real Git &amp; Side-by-Side Diffs</strong>
@@ -16562,6 +18874,7 @@ class CodeLabWorkbench {
     const fallbackWrap = this.container.querySelector('#cl-fallback-wrap');
     const fallbackEl = this.container.querySelector('#cl-fallback-editor');
     const mdPreview = this.container.querySelector('#cl-md-preview');
+    const imagePreview = this.container.querySelector('#cl-image-preview');
     const settingsHost = this.container.querySelector('#cl-settings-host');
     const welcomeHost = this.container.querySelector('#cl-welcome-host');
     const inlineDiffHost = this.container.querySelector('#cl-inline-diff-container');
@@ -16574,6 +18887,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       if (settingsHost) {
         settingsHost.hidden = true;
@@ -16606,6 +18920,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       if (inlineDiffHost) {
         inlineDiffHost.hidden = true;
@@ -16657,6 +18972,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (emptyEl) emptyEl.style.display = 'none';
       inlineDiffHost.hidden = false;
       if (inlineDiffHost.style) inlineDiffHost.style.display = 'flex';
@@ -16673,7 +18989,7 @@ class CodeLabWorkbench {
         void _err;
       }
     }
-    if (inlineDiffHost) {
+    if (inlineDiffHost && !(this._diffManager && this._diffManager.isActive)) {
       inlineDiffHost.hidden = true;
       if (inlineDiffHost.style) inlineDiffHost.style.display = 'none';
     }
@@ -16697,6 +19013,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (primaryEditor) {
         try {
           primaryEditor.setModel(null);
@@ -16708,6 +19025,28 @@ class CodeLabWorkbench {
         emptyEl.style.display = 'flex';
         this._renderEmptyEditorContent(emptyEl);
       }
+      finishSync();
+      return;
+    }
+
+    const rasterMime = getRasterImageMimeType(primaryFile);
+    if (rasterMime && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (sqlHost) sqlHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (primaryEditor) {
+        try {
+          primaryEditor.setModel(null);
+        } catch (err) {
+          this.logger.debug('editor.setModel(null) failed.', err);
+        }
+      }
+      this._renderImagePreview(imagePreview, primaryFile, {
+        mimeType: rasterMime,
+        isSvg: false
+      });
       finishSync();
       return;
     }
@@ -16725,6 +19064,7 @@ class CodeLabWorkbench {
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview);
       if (primaryEditor) {
         try {
           primaryEditor.setModel(null);
@@ -16761,18 +19101,36 @@ class CodeLabWorkbench {
 
     const isMd = /\.md$/i.test(primaryFile);
     const isSqlFile = /\.sql$/i.test(primaryFile);
-    const sqlPack = getSqlPack();
-    const useLightweightSqlEditor = Boolean(
+    const wantsLightweightSqlEditor = Boolean(
       isSqlFile &&
       sqlHost &&
-      sqlPack &&
-      typeof sqlPack.createSqlEditor === 'function' &&
       (this._isSingleFileSqlMode() ||
         !primaryEditor ||
         (this.options && this.options.editorEngine === 'sql'))
     );
+    const sqlPack = wantsLightweightSqlEditor ? getSqlPack() : null;
+    if (wantsLightweightSqlEditor && !sqlPack && !this._sqlPackLoadPending) {
+      this._sqlPackLoadPending = true;
+      ensureSqlPack()
+        .then((loaded) => {
+          this._sqlPackLoadPending = false;
+          if (loaded && !this._destroyed && this.activeTab === primaryFile) {
+            this._syncActiveFileToView();
+          }
+        })
+        .catch((err) => {
+          this._sqlPackLoadPending = false;
+          if (this.logger && typeof this.logger.debug === 'function') {
+            this.logger.debug('Lazy SQL pack load failed.', err);
+          }
+        });
+    }
+    const useLightweightSqlEditor = Boolean(
+      wantsLightweightSqlEditor && sqlPack && typeof sqlPack.createSqlEditor === 'function'
+    );
 
     if (isMd && this._mdPreviewOpen) {
+      this._hideImagePreview(imagePreview);
       if (monacoHost) monacoHost.style.display = 'none';
       if (sqlHost) sqlHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -16780,7 +19138,17 @@ class CodeLabWorkbench {
         mdPreview.style.display = 'block';
         mdPreview.innerHTML = renderSimpleMarkdown(this.files[primaryFile] || '');
       }
+    } else if (isSvgFile(primaryFile) && this._svgPreviewOpen && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (sqlHost) sqlHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      this._renderImagePreview(imagePreview, primaryFile, {
+        mimeType: 'image/svg+xml',
+        isSvg: true
+      });
     } else if (useLightweightSqlEditor) {
+      this._hideImagePreview(imagePreview);
       if (mdPreview) mdPreview.style.display = 'none';
       if (monacoHost) monacoHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
@@ -16843,6 +19211,7 @@ class CodeLabWorkbench {
         }
       }
     } else {
+      this._hideImagePreview(imagePreview);
       if (mdPreview) {
         mdPreview.style.display = 'none';
         if (isMd) {
@@ -16936,16 +19305,16 @@ class CodeLabWorkbench {
           <div class="codelab-empty-editor__watermark" aria-hidden="true">code-lab</div>
           <div class="codelab-empty-editor__shortcuts" role="group" aria-label="Quick actions">
             <button type="button" class="codelab-empty-shortcut" data-cl-action="new-file-root">
-              <span>New File</span><kbd>⌘N</kbd>
+              <span>New File</span>${this._renderShortcutKbd('workbench.action.files.newUntitledFile')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="open-clone-modal">
-              <span>Clone Repository</span><kbd>⌘⇧G</kbd>
+              <span>Clone Repository</span>${this._renderShortcutKbd('git.clone')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette-files">
-              <span>Go to File</span><kbd>⌘P</kbd>
+              <span>Go to File</span>${this._renderShortcutKbd('workbench.action.quickOpen')}
             </button>
             <button type="button" class="codelab-empty-shortcut" data-cl-action="command-palette">
-              <span>Show All Commands</span><kbd>⌘⇧P</kbd>
+              <span>Show All Commands</span>${this._renderShortcutKbd('workbench.action.showCommands')}
             </button>
           </div>
           ${templatesHtml}
@@ -17201,6 +19570,9 @@ class CodeLabWorkbench {
         typeof tgt.closest === 'function' &&
         tgt.closest('#cl-terminal-surface, .xterm, .codelab-terminal-pane')
       );
+      const inTerminalFind = Boolean(
+        tgt && typeof tgt.closest === 'function' && tgt.closest('#cl-terminal-find-bar')
+      );
       const inCustomContentEditable = Boolean(
         tgt &&
         (tgt.isContentEditable ||
@@ -17217,6 +19589,21 @@ class CodeLabWorkbench {
         e.preventDefault();
         e.stopPropagation();
         this.splitActiveTerminalSession();
+        return;
+      }
+      if ((inTerminal || inTerminalFind) && mod && !e.shiftKey && !e.altKey && keyLower === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openTerminalFind();
+        return;
+      }
+      if (
+        mod &&
+        e.key === 'Enter' &&
+        tgt &&
+        typeof tgt.closest === 'function' &&
+        tgt.closest('#cl-sql-editor-host')
+      ) {
         return;
       }
       if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
@@ -17294,46 +19681,49 @@ class CodeLabWorkbench {
           this.openProblemsPanel();
           return;
         }
-      }
-      if (
-        e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        ((e.shiftKey && (e.key === '~' || e.code === 'Backquote')) ||
-          (!this.keybindings && (e.key === '`' || e.code === 'Backquote')))
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.shiftKey) {
-          this.setPanelVisible(true, { skipRender: true });
-          this.createTerminalSession();
-          this.switchDrawerTab('terminal', { ensureVisible: true });
-          const activeXt = this._getActiveXtermEngine();
-          if (activeXt && typeof activeXt.focus === 'function') {
-            activeXt.focus();
+        if (
+          e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          ((e.shiftKey && (e.key === '~' || e.code === 'Backquote')) ||
+            e.key === '`' ||
+            e.code === 'Backquote')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.shiftKey) {
+            this.setPanelVisible(true, { skipRender: true });
+            this.createTerminalSession();
+            this.switchDrawerTab('terminal', { ensureVisible: true });
+            const activeXt = this._getActiveXtermEngine();
+            if (activeXt && typeof activeXt.focus === 'function') {
+              activeXt.focus();
+            } else {
+              const termInp = this.container
+                ? this.container.querySelector('#cl-repl-input')
+                : null;
+              if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            }
           } else {
-            const termInp = this.container ? this.container.querySelector('#cl-repl-input') : null;
-            if (termInp && typeof termInp.focus === 'function') termInp.focus();
+            this.toggleTerminal();
           }
-        } else {
-          this.toggleTerminal();
+          return;
         }
-        return;
-      }
-      if (
-        (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
-        (mod && e.shiftKey && !e.altKey && keyLower === 'p')
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openCommandPalette('commands');
-        return;
-      }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.openCommandPalette('files');
-        return;
+        if (
+          (!mod && !e.shiftKey && !e.altKey && e.key === 'F1') ||
+          (mod && e.shiftKey && !e.altKey && keyLower === 'p')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openCommandPalette('commands');
+          return;
+        }
+        if (mod && !e.shiftKey && !e.altKey && keyLower === 'p') {
+          e.preventDefault();
+          e.stopPropagation();
+          this.openCommandPalette('files');
+          return;
+        }
       }
     };
     onContainer('keydown', this._captureKeydownHandler, true);
@@ -17448,7 +19838,7 @@ class CodeLabWorkbench {
       }
     });
 
-    // Drag-and-drop tabs between primary and secondary editor groups
+    // Drag-and-drop tabs within or between primary and secondary editor groups
     const clearTabDropTargets = () => {
       if (!this.container) return;
       this.container
@@ -17456,6 +19846,18 @@ class CodeLabWorkbench {
         .forEach((el) => {
           el.classList.remove('is-drop-target');
         });
+      this.container
+        .querySelectorAll('.codelab-tab.is-drop-before, .codelab-tab.is-drop-after')
+        .forEach((el) => {
+          el.classList.remove('is-drop-before');
+          el.classList.remove('is-drop-after');
+        });
+    };
+    const resolveTabDropPosition = (tabEl, clientX) => {
+      if (!tabEl || typeof tabEl.getBoundingClientRect !== 'function') return 'before';
+      const rect = tabEl.getBoundingClientRect();
+      const midpoint = rect.left + rect.width / 2;
+      return typeof clientX === 'number' && clientX >= midpoint ? 'after' : 'before';
     };
     onContainer('dragstart', (e) => {
       const tabEl =
@@ -17494,6 +19896,27 @@ class CodeLabWorkbench {
         e.target.closest('.codelab-tabs[data-editor-group]') ||
         e.target.closest('.codelab-editor-col[data-editor-group]');
       if (!targetTabs) return;
+      const toGroupId =
+        targetTabs.dataset.editorGroup ||
+        targetTabs.closest('[data-editor-group]')?.dataset.editorGroup ||
+        'primary';
+      const hoveredTab = e.target.closest('.codelab-tab[data-cl-file]');
+      if (this._draggedTab && this._draggedTab.fromGroupId === toGroupId) {
+        const targetFile = hoveredTab
+          ? hoveredTab.dataset.clFile || hoveredTab.dataset.tabFile
+          : null;
+        if (hoveredTab && targetFile && targetFile !== this._draggedTab.file) {
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+          clearTabDropTargets();
+          const position = resolveTabDropPosition(hoveredTab, e.clientX);
+          hoveredTab.classList.add(position === 'after' ? 'is-drop-after' : 'is-drop-before');
+        } else {
+          clearTabDropTargets();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        }
+        return;
+      }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       clearTabDropTargets();
@@ -17506,6 +19929,12 @@ class CodeLabWorkbench {
         e.target.closest('.codelab-editor-col[data-editor-group]');
       if (targetTabs && (!e.relatedTarget || !targetTabs.contains(e.relatedTarget))) {
         targetTabs.classList.remove('is-drop-target');
+        targetTabs
+          .querySelectorAll('.codelab-tab.is-drop-before, .codelab-tab.is-drop-after')
+          .forEach((el) => {
+            el.classList.remove('is-drop-before');
+            el.classList.remove('is-drop-after');
+          });
       }
     });
     onContainer('dragend', () => {
@@ -17527,6 +19956,8 @@ class CodeLabWorkbench {
           void _err;
         }
       }
+      const hoveredTab = e.target.closest('.codelab-tab[data-cl-file]');
+      const dropPos = hoveredTab ? resolveTabDropPosition(hoveredTab, e.clientX) : 'before';
       clearTabDropTargets();
       this._draggedTab = null;
       if (!payload || !payload.file) return;
@@ -17537,6 +19968,11 @@ class CodeLabWorkbench {
         'primary';
       if (toGroupId !== payload.fromGroupId) {
         this.moveTabToGroup(payload.file, payload.fromGroupId, toGroupId);
+      } else if (hoveredTab) {
+        const targetFile = hoveredTab.dataset.clFile || hoveredTab.dataset.tabFile;
+        if (targetFile && targetFile !== payload.file) {
+          this.reorderTabInGroup(toGroupId, payload.file, targetFile, dropPos);
+        }
       }
     });
     onContainer('focusin', () => {
@@ -17583,57 +20019,38 @@ class CodeLabWorkbench {
     onContainer('input', (e) => {
       if (!e || !e.target) return;
       const t = e.target;
+      if (t.id === 'cl-preview-console-search') {
+        this.previewState.consoleSearch = t.value || '';
+        this._updatePreviewConsoleUI();
+        return;
+      }
       if (t.id === 'cl-search-input') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
+        const state = this._ensureSearchState();
+        const nextQuery = t.value || '';
+        if (state.query !== nextQuery) {
+          state.dismissedFiles.clear();
+          state.dismissedMatches.clear();
+          state.activeMatch = null;
         }
-        this._searchState.query = t.value || '';
+        state.query = nextQuery;
         this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-replace-input') {
-        if (this._searchState) {
-          this._searchState.replaceText = t.value || '';
-        }
+        const state = this._ensureSearchState();
+        state.replaceText = t.value || '';
+        this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-include') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
-        }
-        this._searchState.include = t.value || '';
+        const state = this._ensureSearchState();
+        state.include = t.value || '';
         this._renderSearchSidebarResults();
         return;
       }
       if (t.id === 'cl-search-exclude') {
-        if (!this._searchState) {
-          this._searchState = {
-            query: '',
-            replaceText: '',
-            include: '',
-            exclude: '',
-            regex: false,
-            caseSensitive: false,
-            wholeWord: false
-          };
-        }
-        this._searchState.exclude = t.value || '';
+        const state = this._ensureSearchState();
+        state.exclude = t.value || '';
         this._renderSearchSidebarResults();
         return;
       }
@@ -17642,10 +20059,17 @@ class CodeLabWorkbench {
         typeof t.closest === 'function' &&
         t.closest('#cl-sidebar-scm')
       ) {
+        const hasStaged = this.getGitStatus().some((s) => s && s.staged);
+        const canCommit = hasStaged && String(t.value || '').trim().length > 0;
         const commitBtn = this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-btn');
         if (commitBtn) {
-          const hasStaged = this.getGitStatus().some((s) => s && s.staged);
-          commitBtn.disabled = !(hasStaged && String(t.value || '').trim().length > 0);
+          commitBtn.disabled = !canCommit;
+        }
+        const commitPushBtn = this.container.querySelector(
+          '#cl-sidebar-scm #cl-scm-commit-push-btn'
+        );
+        if (commitPushBtn) {
+          commitPushBtn.disabled = !canCommit || Boolean(this._scmRemoteBusy);
         }
       }
       if (
@@ -17903,13 +20327,14 @@ class CodeLabWorkbench {
         }
       }
 
-      // Editor tab sibling close button keyboard activation (#cl-tabs, #cl-file-tabs)
-      if (hasClosest && target.closest('#cl-tabs, #cl-file-tabs')) {
-        const tabStrip = this.container.querySelector('#cl-tabs, #cl-file-tabs');
+      // Editor tab sibling close button keyboard activation (#cl-tabs, #cl-file-tabs, #cl-tabs-secondary)
+      if (hasClosest && target.closest('#cl-tabs, #cl-file-tabs, #cl-tabs-secondary')) {
+        const tabStrip = target.closest('#cl-tabs, #cl-file-tabs, #cl-tabs-secondary');
         const closeBtn = target.closest('[data-action="close-tab"], .codelab-tab__close');
         if (closeBtn && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           e.stopPropagation();
+          const groupId = tabStrip && tabStrip.id === 'cl-tabs-secondary' ? 'secondary' : 'primary';
           const ownerTab = closeBtn.closest('.codelab-tab');
           const beforeTabs = tabStrip ? Array.from(tabStrip.querySelectorAll('.codelab-tab')) : [];
           const closedIdx = ownerTab ? Math.max(0, beforeTabs.indexOf(ownerTab)) : 0;
@@ -17920,9 +20345,9 @@ class CodeLabWorkbench {
             this.closeWelcomeTab();
           } else {
             const fname = closeBtn.dataset.clCloseFile || (ownerTab && ownerTab.dataset.clFile);
-            if (fname) this.closeTab(fname);
+            if (fname) this.closeTab(fname, groupId);
           }
-          this._focusEditorTabAfterClose(closedIdx);
+          this._focusEditorTabAfterClose(closedIdx, groupId);
           return;
         }
       }
@@ -18018,6 +20443,27 @@ class CodeLabWorkbench {
         this._previewGo(previewInput.value);
         return;
       }
+      const previewReplInput = hasClosest ? target.closest('#cl-preview-console-repl') : null;
+      if (previewReplInput) {
+        if (e.key === 'Enter') {
+          if (e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          const expr = previewReplInput.value || '';
+          previewReplInput.value = '';
+          this._evalPreviewExpression(expr);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this._navigatePreviewReplHistory(previewReplInput, -1);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this._navigatePreviewReplHistory(previewReplInput, 1);
+          return;
+        }
+      }
       if (!this.keybindings && (e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
         this.openSettings();
@@ -18057,7 +20503,10 @@ class CodeLabWorkbench {
         this._renderBreadcrumbs();
         return;
       }
-      if (e.key === 'F1' || ((e.metaKey || e.ctrlKey) && e.shiftKey && keyLower === 'p')) {
+      if (
+        !this.keybindings &&
+        (e.key === 'F1' || ((e.metaKey || e.ctrlKey) && e.shiftKey && keyLower === 'p'))
+      ) {
         e.preventDefault();
         this.openCommandPalette('commands');
         return;
@@ -18117,17 +20566,17 @@ class CodeLabWorkbench {
           }
         }
       }
-      if ((e.metaKey || e.ctrlKey) && keyLower === 'k') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && keyLower === 'k') {
         e.preventDefault();
         this.openCommandPalette('commands');
         return;
       }
-      if (e.altKey && e.shiftKey && keyLower === 'f') {
+      if (!this.keybindings && e.altKey && e.shiftKey && keyLower === 'f') {
         e.preventDefault();
         this.formatActiveDocument();
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && keyLower === 'p') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && !e.shiftKey && keyLower === 'p') {
         e.preventDefault();
         this.openCommandPalette('files');
         return;
@@ -18165,7 +20614,7 @@ class CodeLabWorkbench {
           }
         }
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (!this.keybindings && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         if (
           e.defaultPrevented ||
           (e.target &&
@@ -18303,7 +20752,14 @@ class CodeLabWorkbench {
         if (act === 'open-file' && target) this.openFile(target);
         else if (act === 'rename-file' && target) this.startInlineRename('file', target);
         else if (act === 'duplicate-file' && target) this.duplicateFile(target);
-        else if (act === 'compare-solution' && target) {
+        else if (act === 'select-for-compare' && target) {
+          this._compareSelectedFile = target;
+          this._showToast(`Selected "${target}" for compare.`, 'info');
+        } else if (act === 'compare-with-selected' && target) {
+          if (this._compareSelectedFile) {
+            this.compareFiles(this._compareSelectedFile, target);
+          }
+        } else if (act === 'compare-solution' && target) {
           this.openFile(target);
           this.showDiffModal(target, 'solution');
         } else if (act === 'compare-starter' && target) {
@@ -18319,8 +20775,19 @@ class CodeLabWorkbench {
           this.closeTab(target, this._contextMenuGroupId || null);
         else if (act === 'close-other-tabs' && target)
           this.closeOtherTabs(target, this._contextMenuGroupId || null);
+        else if (act === 'close-tabs-to-right' && target)
+          this.closeTabsToRight(target, this._contextMenuGroupId || null);
+        else if (act === 'close-saved-tabs') this.closeSavedTabs(this._contextMenuGroupId || null);
         else if (act === 'close-all-tabs') this.closeAllTabs(this._contextMenuGroupId || null);
-        else if (act === 'split-tab-right' && target) this.splitEditor('horizontal', target);
+        else if (act === 'toggle-pin-tab' && target)
+          this.togglePinTab(target, this._contextMenuGroupId || null);
+        else if (act === 'copy-path' && target) this.copyWorkspacePath(target, false);
+        else if (act === 'copy-relative-path' && target) this.copyWorkspacePath(target, true);
+        else if (act === 'reveal-in-explorer' && target) this.revealInExplorer(target);
+        else if (act === 'find-in-folder' && target) {
+          const cleanFolder = this._normalizeWorkspaceRelPath(target);
+          this.openSearchView({ include: cleanFolder ? `${cleanFolder}/**` : '' });
+        } else if (act === 'split-tab-right' && target) this.splitEditor('horizontal', target);
         else if (act === 'split-tab-down' && target) this.splitEditor('vertical', target);
         return;
       }
@@ -18558,13 +21025,10 @@ class CodeLabWorkbench {
       const searchOptBtn = e.target.closest('[data-cl-search-opt]');
       if (searchOptBtn) {
         const opt = searchOptBtn.dataset.clSearchOpt;
-        if (
-          opt &&
-          this._searchState &&
-          Object.prototype.hasOwnProperty.call(this._searchState, opt)
-        ) {
-          this._searchState[opt] = !this._searchState[opt];
-          const active = Boolean(this._searchState[opt]);
+        const state = this._ensureSearchState();
+        if (opt && Object.prototype.hasOwnProperty.call(state, opt)) {
+          state[opt] = !state[opt];
+          const active = Boolean(state[opt]);
           searchOptBtn.classList.toggle('active', active);
           searchOptBtn.setAttribute('aria-pressed', String(active));
           this._renderSearchSidebarResults();
@@ -18604,6 +21068,11 @@ class CodeLabWorkbench {
         }
         const fromSidebarSearch = Boolean(searchMatch.closest('#cl-sidebar'));
         if (sFile) {
+          if (fromSidebarSearch) {
+            const state = this._ensureSearchState();
+            state.activeMatch = { file: sFile, line: sLine, col: sCol };
+            this._syncActiveSearchMatchHighlight();
+          }
           this.openFile(sFile);
           this._revealLineColInActiveEditor(sLine, sCol);
           if (this._isNarrowLayout && fromSidebarSearch) {
@@ -18805,7 +21274,7 @@ class CodeLabWorkbench {
             this._pickDefaultFile();
           this.showDiffModal(file, target);
         } else if (action === 'apply-diff-solution') {
-          this.applyReferenceSolution();
+          this.applyReferenceSolution(actionBtn.dataset.diffFile || this._lastDiffFile || null);
         } else if (action === 'command-palette') {
           this.openCommandPalette('commands');
         } else if (action === 'command-palette-files') {
@@ -18839,9 +21308,16 @@ class CodeLabWorkbench {
             }
           }
         } else if (action === 'add-package') {
-          const input = this.container.querySelector('#cl-pkg-input');
-          if (input && input.value.trim()) {
-            this.addNpmPackage(input.value.trim());
+          this._submitPkgModalInput();
+        } else if (action === 'remove-package') {
+          const pkgName = actionBtn && actionBtn.dataset ? actionBtn.dataset.pkgName : '';
+          if (pkgName) {
+            this.removeNpmPackage(pkgName);
+          }
+        } else if (action === 'install-detected-package') {
+          const pkgName = actionBtn && actionBtn.dataset ? actionBtn.dataset.pkgName : '';
+          if (pkgName) {
+            this.addNpmPackage(pkgName);
           }
         } else if (action === 'open-package-json') {
           this.closeModal();
@@ -18936,6 +21412,16 @@ class CodeLabWorkbench {
           this._handleSaveRecoveryExport();
         } else if (action === 'save-recovery-clear-old') {
           void this._handleSaveRecoveryClearOld();
+        } else if (action === 'local-folder-reconnect') {
+          void this.reconnectLocalFolder();
+        } else if (action === 'local-folder-disconnect') {
+          void this.closeLocalFolder();
+        } else if (action === 'statusbar-local-folder') {
+          if (this._pendingLocalFolderHandle && !this._localFolderBackend) {
+            void this.reconnectLocalFolder();
+          } else if (this._localFolderBackend) {
+            void this.refreshLocalFolder();
+          }
         } else if (action === 'go-to-line') {
           this.promptGoToLine();
         } else if (action === 'toggle-problem-group') {
@@ -18971,6 +21457,50 @@ class CodeLabWorkbench {
         } else if (action === 'replace-file') {
           e.stopPropagation();
           this._executeSidebarReplaceFile(actionBtn.dataset.clSearchTargetFile);
+        } else if (action === 'search-toggle-group') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchGroupFile;
+          if (fKey) {
+            const state = this._ensureSearchState();
+            if (state.collapsedFiles.has(fKey)) state.collapsedFiles.delete(fKey);
+            else state.collapsedFiles.add(fKey);
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-dismiss-file') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchTargetFile;
+          if (fKey) {
+            const state = this._ensureSearchState();
+            state.dismissedFiles.add(fKey);
+            if (state.activeMatch && state.activeMatch.file === fKey) {
+              state.activeMatch = null;
+            }
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-dismiss-match') {
+          e.stopPropagation();
+          const fKey = actionBtn.dataset.clSearchTargetFile;
+          const mLine = Math.max(1, Number(actionBtn.dataset.clSearchLine || 1));
+          const mCol = Math.max(1, Number(actionBtn.dataset.clSearchCol || 1));
+          if (fKey) {
+            const state = this._ensureSearchState();
+            state.dismissedMatches.add(`${fKey}\0${mLine}\0${mCol}`);
+            if (
+              state.activeMatch &&
+              state.activeMatch.file === fKey &&
+              state.activeMatch.line === mLine &&
+              state.activeMatch.col === mCol
+            ) {
+              state.activeMatch = null;
+            }
+            this._renderSearchSidebarResults();
+          }
+        } else if (action === 'search-clear-dismissed') {
+          e.stopPropagation();
+          const state = this._ensureSearchState();
+          state.dismissedFiles.clear();
+          state.dismissedMatches.clear();
+          this._renderSearchSidebarResults();
         } else if (action === 'clear-terminal') {
           if (this.drawerTab === 'output' && Array.isArray(this.outputLogs)) {
             this.outputLogs.length = 0;
@@ -18978,6 +21508,8 @@ class CodeLabWorkbench {
             this._clearTerminalLogs();
           }
           this._renderDrawerBody();
+        } else if (action === 'find-in-terminal') {
+          this.toggleTerminalFind();
         } else if (action === 'new-terminal-session') {
           this.createTerminalSession();
           if (this.drawerTab !== 'terminal') this.switchDrawerTab('terminal');
@@ -19057,8 +21589,22 @@ class CodeLabWorkbench {
             }
           }
         } else if (action === 'scm-toggle-diff-mode') {
-          this._scmForceUnifiedDiff = !this._scmForceUnifiedDiff;
-          this._syncActiveFileToView();
+          const nextSideBySide =
+            this._scmDiffManager && typeof this._scmDiffManager.toggleDiffLayout === 'function'
+              ? this._scmDiffManager.toggleDiffLayout()
+              : !this._getDiffRenderSideBySide();
+          this._setDiffRenderSideBySide(nextSideBySide);
+          const toggleBtn = this.container?.querySelector(
+            '[data-cl-action="scm-toggle-diff-mode"]'
+          );
+          if (toggleBtn) {
+            toggleBtn.textContent = nextSideBySide ? 'Inline' : 'Side-by-Side';
+            toggleBtn.setAttribute('aria-pressed', String(!nextSideBySide));
+          }
+        } else if (action === 'scm-diff-prev') {
+          this._scmDiffManager?.navigateDiff?.('previous');
+        } else if (action === 'scm-diff-next') {
+          this._scmDiffManager?.navigateDiff?.('next');
         } else if (action === 'scm-init') {
           this._initGitRepoInScm();
         } else if (action === 'scm-stage-file' || action === 'scm-stage') {
@@ -19103,6 +21649,85 @@ class CodeLabWorkbench {
             this._renderScmSidebar();
             this._updateStatusBar();
           }
+        } else if (action === 'scm-commit-and-push') {
+          const msgInput = this.container.querySelector('#cl-scm-commit-input');
+          const msg = msgInput ? msgInput.value.trim() : '';
+          if (msg) {
+            if (msgInput) msgInput.value = '';
+            void this.commitAndPushGitChanges(msg).then((ok) => {
+              const curInput = this.container.querySelector('#cl-scm-commit-input');
+              if (curInput) curInput.value = ok ? '' : msg;
+            });
+          }
+        } else if (action === 'scm-github-connect-toggle') {
+          this._scmConnectingGitHub = !this._scmConnectingGitHub;
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
+          if (this._scmConnectingGitHub) {
+            const tokInp = this.container.querySelector('#cl-scm-github-token-input');
+            if (tokInp && typeof tokInp.focus === 'function') tokInp.focus();
+          }
+        } else if (action === 'scm-github-connect-submit') {
+          const tokInp = this.container.querySelector('#cl-scm-github-token-input');
+          const tokVal = tokInp ? String(tokInp.value || '').trim() : '';
+          if (!tokVal) {
+            this._scmRemoteNotice = {
+              kind: 'error',
+              message: 'Please enter a GitHub Personal Access Token.'
+            };
+            this._renderScmSidebar();
+          } else {
+            this.setGitHubToken(tokVal);
+            this._scmConnectingGitHub = false;
+            this._scmRemoteNotice = {
+              kind: 'success',
+              message: 'GitHub token connected for this session (stored in memory only).'
+            };
+            this._renderScmSidebar();
+          }
+        } else if (action === 'scm-github-connect-cancel') {
+          this._scmConnectingGitHub = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-github-disconnect') {
+          this.clearGitHubToken();
+          this._scmConnectingGitHub = false;
+          this._scmRemoteNotice = {
+            kind: 'info',
+            message: 'Disconnected GitHub token from session memory.'
+          };
+          this._renderScmSidebar();
+        } else if (action === 'scm-fetch') {
+          void this.fetchGitHubChanges();
+        } else if (action === 'scm-pull') {
+          void this.pullGitHubChanges();
+        } else if (action === 'scm-push') {
+          void this.pushGitHubChanges();
+        } else if (action === 'scm-open-pr-toggle') {
+          this._scmOpeningPr = !this._scmOpeningPr;
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
+          if (this._scmOpeningPr) {
+            const titleInp = this.container.querySelector('#cl-scm-pr-title-input');
+            if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+          }
+        } else if (action === 'scm-open-pr-cancel') {
+          this._scmOpeningPr = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-create-pr-submit') {
+          const baseEl = this.container.querySelector('#cl-scm-pr-base-input');
+          const titleEl = this.container.querySelector('#cl-scm-pr-title-input');
+          const bodyEl = this.container.querySelector('#cl-scm-pr-body-input');
+          void this.openGitHubPullRequest({
+            base: baseEl ? String(baseEl.value || '').trim() : undefined,
+            title: titleEl ? String(titleEl.value || '').trim() : '',
+            body: bodyEl ? String(bodyEl.value || '') : ''
+          });
+        } else if (action === 'scm-dismiss-pr-banner') {
+          this._scmCreatedPr = null;
+          this._renderScmSidebar();
+        } else if (action === 'scm-dismiss-remote-notice') {
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
         } else if (action === 'scm-open-file') {
           e.stopPropagation();
           const p =
@@ -19146,6 +21771,11 @@ class CodeLabWorkbench {
         } else if (action === 'open-web-preview') {
           const port = Number(actionBtn.dataset.port || actionBtn.dataset.clPort);
           if (port) this._openWebPreview(port);
+        } else if (action === 'open-ports-panel') {
+          if (actionBtn.dataset && actionBtn.dataset.dismissPortToast === 'true') {
+            this._dismissAllPortToasts();
+          }
+          this.openPortsPanel();
         } else if (action === 'preview-app') {
           this.previewApp();
         } else if (action === 'dismiss-toast') {
@@ -19167,9 +21797,29 @@ class CodeLabWorkbench {
         } else if (action === 'preview-maximize') {
           this._togglePreviewMaximize();
         } else if (action === 'preview-console-toggle') {
-          this._togglePreviewConsole();
+          const clickedPill =
+            e &&
+            e.target &&
+            typeof e.target.closest === 'function' &&
+            Boolean(e.target.closest('#cl-preview-console-pill'));
+          const hasErrors =
+            Array.isArray(this.previewState.consoleLogs) &&
+            this.previewState.consoleLogs.some((entry) => entry.level === 'error');
+          this._togglePreviewConsole({
+            filterErrors: Boolean(clickedPill && !this.previewState.consoleOpen && hasErrors)
+          });
         } else if (action === 'preview-console-clear') {
           this._clearPreviewConsole();
+        } else if (action === 'preview-console-filter') {
+          this._setPreviewConsoleFilter(actionBtn.dataset.level || 'all');
+        } else if (action === 'preview-console-clear-on-reload-toggle') {
+          this._togglePreviewConsoleClearOnReload();
+        } else if (action === 'preview-console-jump') {
+          this._jumpToPreviewSource(
+            actionBtn.dataset.file || '',
+            Number(actionBtn.dataset.line) || 1,
+            Number(actionBtn.dataset.col) || 1
+          );
         } else if (action === 'open-port-client') {
           const port = actionBtn.dataset.port || actionBtn.dataset.clPort;
           if (port) {
@@ -19328,6 +21978,19 @@ class CodeLabWorkbench {
           }
         } else if (action === 'toggle-md-preview') {
           this.toggleMarkdownPreview();
+        } else if (action === 'toggle-svg-preview') {
+          this.toggleSvgPreview();
+        } else if (action === 'image-zoom-fit') {
+          this._setImagePreviewZoom('fit');
+        } else if (action === 'image-zoom-100') {
+          this._setImagePreviewZoom(100);
+        } else if (action === 'image-zoom-in') {
+          this._setImagePreviewZoom('in');
+        } else if (action === 'image-zoom-out') {
+          this._setImagePreviewZoom('out');
+        } else if (action === 'image-preview-download') {
+          const targetFile = actionBtn.dataset.clFile || this.activeFile;
+          if (targetFile) this._downloadImagePreviewFile(targetFile);
         }
         return;
       }
@@ -19551,6 +22214,125 @@ class CodeLabWorkbench {
     }
   }
 
+  // ── Shared Shortcut Badges & Lab Diff Visibility ────────────────────────
+  _isMacPlatform() {
+    return (
+      typeof navigator !== 'undefined' &&
+      /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''))
+    );
+  }
+
+  _resolveShortcutBadge(commandId) {
+    if (typeof this.formatCommandShortcut === 'function') {
+      return this.formatCommandShortcut(commandId);
+    }
+    if (
+      !commandId ||
+      !this.keybindings ||
+      typeof this.keybindings.lookupKeybinding !== 'function'
+    ) {
+      return '';
+    }
+    const kbRaw = this.keybindings.lookupKeybinding(commandId);
+    if (!kbRaw) return '';
+    const mod = getModular();
+    if (mod && typeof mod.formatShortcutBadge === 'function') {
+      return mod.formatShortcutBadge(kbRaw, this._isMacPlatform());
+    }
+    return kbRaw;
+  }
+
+  _renderShortcutKbd(commandId) {
+    const badge = this._resolveShortcutBadge(commandId);
+    return badge ? `<kbd>${escapeHtml(badge)}</kbd>` : '';
+  }
+
+  _refreshShortcutHints() {
+    if (!this.container) return;
+    const welcomeHost = this.container.querySelector('#cl-welcome-host');
+    if (welcomeHost && welcomeHost.innerHTML && welcomeHost.innerHTML.trim() !== '') {
+      this._renderWelcomeHost(welcomeHost);
+    }
+    const emptyEl = this.container.querySelector('#cl-empty-editor');
+    if (emptyEl && emptyEl.innerHTML && emptyEl.innerHTML.trim() !== '') {
+      this._renderEmptyEditorContent(emptyEl);
+    }
+    const secondaryEmptyEl = this.container.querySelector('#cl-empty-editor-secondary');
+    if (
+      secondaryEmptyEl &&
+      secondaryEmptyEl.innerHTML &&
+      secondaryEmptyEl.innerHTML.trim() !== ''
+    ) {
+      this._renderEmptyEditorContent(secondaryEmptyEl);
+    }
+  }
+
+  _isGuidedMode() {
+    return Boolean(this.hasGuidedLab && this.mode === 'guided');
+  }
+
+  _hasBaseSnapshotForFile(file, target = 'solution') {
+    if (!file) return false;
+    const mode = target === 'starter' ? 'guided' : 'sandbox';
+    const baseFiles = this._getBaseFilesForModeAndLang(mode, this.lang);
+    return Boolean(
+      baseFiles &&
+      Object.prototype.hasOwnProperty.call(baseFiles, file) &&
+      typeof baseFiles[file] === 'string'
+    );
+  }
+
+  _canCompareFileWithSnapshot(file, target = 'solution') {
+    return this._isGuidedMode() && this._hasBaseSnapshotForFile(file, target);
+  }
+
+  _getLabDiffCommandDefs() {
+    return [
+      {
+        id: 'compare-solution',
+        paletteLabel: 'CodeLab: Compare Active File with Reference Solution (Diff)',
+        menuLabel: 'Compare with Solution',
+        inContextMenu: true,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'solution'),
+        action: (file) =>
+          this.showDiffModal(file || this.activeFile || this._pickDefaultFile(), 'solution')
+      },
+      {
+        id: 'compare-starter',
+        paletteLabel: 'CodeLab: Compare Active File with Starter Template (Diff)',
+        menuLabel: 'Compare with Starter',
+        inContextMenu: true,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'starter'),
+        action: (file) =>
+          this.showDiffModal(file || this.activeFile || this._pickDefaultFile(), 'starter')
+      },
+      {
+        id: 'apply-solution',
+        paletteLabel: 'CodeLab: Apply Reference Solution to Active File',
+        inContextMenu: false,
+        when: (file) => this._canCompareFileWithSnapshot(file, 'solution'),
+        action: (file) => this.applyReferenceSolution(file || this.activeFile || null)
+      }
+    ];
+  }
+
+  _normalizeContextMenuItems(items = []) {
+    const normalized = [];
+    for (const item of items) {
+      if (!item) continue;
+      if (item.divider) {
+        if (normalized.length === 0 || normalized[normalized.length - 1].divider) continue;
+        normalized.push(item);
+      } else {
+        normalized.push(item);
+      }
+    }
+    while (normalized.length > 0 && normalized[normalized.length - 1].divider) {
+      normalized.pop();
+    }
+    return normalized;
+  }
+
   // ── Right-Click & Keyboard Context Menu ─────────────────────────────────
   _openContextMenuForTarget(targetEl, coords = null) {
     if (!targetEl || typeof targetEl.closest !== 'function') return false;
@@ -19571,6 +22353,34 @@ class CodeLabWorkbench {
       return { x: fallbackX, y: fallbackY };
     };
 
+    const buildCompareMenuItems = (fname) => {
+      const items: any[] = [
+        { label: 'Select for Compare', action: 'select-for-compare', target: fname }
+      ];
+      if (
+        this._compareSelectedFile &&
+        this._compareSelectedFile !== fname &&
+        Object.prototype.hasOwnProperty.call(this.files, this._compareSelectedFile)
+      ) {
+        items.push({
+          label: 'Compare with Selected',
+          shortcut: this._compareSelectedFile,
+          action: 'compare-with-selected',
+          target: fname
+        });
+      }
+      return items;
+    };
+
+    const getDiffMenuItems = (fname) =>
+      this._getLabDiffCommandDefs()
+        .filter((cmd) => cmd.inContextMenu && cmd.when(fname))
+        .map((cmd) => ({
+          label: cmd.menuLabel,
+          action: cmd.id,
+          target: fname
+        }));
+
     const tabEl = targetEl.closest('.codelab-tab');
     if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
       const fname = tabEl.dataset.clFile || tabEl.dataset.tabFile;
@@ -19578,20 +22388,40 @@ class CodeLabWorkbench {
         tabEl.dataset.editorGroup ||
         tabEl.closest('[data-editor-group]')?.dataset.editorGroup ||
         'primary';
+      const isPinned = this._isTabPinned(fname, this._contextMenuGroupId);
       const pos = resolveCoords(tabEl, 120, 80);
+      const diffItems = getDiffMenuItems(fname);
       this.openContextMenu(
         pos.x,
         pos.y,
         [
-          { label: 'Close', shortcut: '⌘W', action: 'close-tab', target: fname },
+          {
+            label: 'Close',
+            shortcut: this._resolveShortcutBadge('workbench.action.closeActiveEditor'),
+            action: 'close-tab',
+            target: fname
+          },
           { label: 'Close Others', action: 'close-other-tabs', target: fname },
+          { label: 'Close to the Right', action: 'close-tabs-to-right', target: fname },
+          { label: 'Close Saved', action: 'close-saved-tabs', target: fname },
           { label: 'Close All', action: 'close-all-tabs', target: fname },
           { divider: true },
-          { label: 'Split Right', shortcut: '⌘\\', action: 'split-tab-right', target: fname },
+          { label: isPinned ? 'Unpin' : 'Pin', action: 'toggle-pin-tab', target: fname },
+          { divider: true },
+          { label: 'Copy Path', action: 'copy-path', target: fname },
+          { label: 'Copy Relative Path', action: 'copy-relative-path', target: fname },
+          { label: 'Reveal in Explorer', action: 'reveal-in-explorer', target: fname },
+          { divider: true },
+          {
+            label: 'Split Right',
+            shortcut: this._resolveShortcutBadge('workbench.action.splitEditorRight'),
+            action: 'split-tab-right',
+            target: fname
+          },
           { label: 'Split Down', action: 'split-tab-down', target: fname },
           { divider: true },
-          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-          { label: 'Compare with Starter', action: 'compare-starter', target: fname }
+          ...buildCompareMenuItems(fname),
+          ...diffItems
         ],
         { returnFocusEl: tabEl.querySelector('[role="tab"]') || tabEl }
       );
@@ -19602,6 +22432,7 @@ class CodeLabWorkbench {
     if (fileEl && (fileEl.dataset.clFile || fileEl.dataset.file)) {
       const fname = fileEl.dataset.clFile || fileEl.dataset.file;
       const pos = resolveCoords(fileEl, 120, 120);
+      const diffItems = getDiffMenuItems(fname);
       this.openContextMenu(
         pos.x,
         pos.y,
@@ -19616,8 +22447,11 @@ class CodeLabWorkbench {
           },
           { label: 'Duplicate File', action: 'duplicate-file', target: fname },
           { divider: true },
-          { label: 'Compare with Solution', action: 'compare-solution', target: fname },
-          { label: 'Compare with Starter', action: 'compare-starter', target: fname },
+          { label: 'Copy Path', action: 'copy-path', target: fname },
+          { label: 'Copy Relative Path', action: 'copy-relative-path', target: fname },
+          { divider: true },
+          ...buildCompareMenuItems(fname),
+          ...diffItems,
           { divider: true },
           { label: 'Download File', action: 'download-file', target: fname },
           {
@@ -19643,6 +22477,10 @@ class CodeLabWorkbench {
         [
           { label: 'New File in Folder...', action: 'new-file-in-folder', target: folder },
           { label: 'New Subfolder...', action: 'new-subfolder', target: folder },
+          { divider: true },
+          { label: 'Find in Folder...', action: 'find-in-folder', target: folder },
+          { label: 'Copy Path', action: 'copy-path', target: folder },
+          { label: 'Copy Relative Path', action: 'copy-relative-path', target: folder },
           { divider: true },
           {
             label: 'Rename Folder...',
@@ -19689,7 +22527,8 @@ class CodeLabWorkbench {
     const safeY = Math.max(8, Number(y) || 80);
 
     let assignedInitialTabStop = false;
-    const itemsHtml = items
+    const normalizedItems = this._normalizeContextMenuItems(items);
+    const itemsHtml = normalizedItems
       .map((item) => {
         if (item.divider) {
           return '<div class="codelab-context-menu__divider" role="separator"></div>';
@@ -19806,20 +22645,20 @@ class CodeLabWorkbench {
   _getPaletteCommands() {
     const isSqlMode = () =>
       Boolean(this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile)));
-    const isGuidedMode = () => Boolean(this.hasGuidedLab && this.mode === 'guided');
+    const isGuidedMode = () => this._isGuidedMode();
     const hasActiveFile = () => Boolean(this.activeFile);
 
     const builtin = [
       {
         id: 'run-code',
         label: 'CodeLab: Run Code (Entry or Active File)',
-        shortcut: '⌘↵',
+        shortcut: this.formatCommandShortcut('codeLab.runCode'),
         action: () => this.runCode()
       },
       {
         id: 'run-active',
         label: 'CodeLab: Run Active File',
-        shortcut: '⇧⌘↵',
+        shortcut: this.formatCommandShortcut('codeLab.runActiveFile'),
         when: hasActiveFile,
         action: () => this.runActiveFile()
       },
@@ -19827,7 +22666,7 @@ class CodeLabWorkbench {
       {
         id: 'run-tests',
         label: 'CodeLab: Run Unit Tests',
-        shortcut: '⌥⌘T',
+        shortcut: this.formatCommandShortcut('codeLab.runTests'),
         action: () => this.runTests()
       },
       {
@@ -19846,14 +22685,14 @@ class CodeLabWorkbench {
       {
         id: 'format-document',
         label: 'Editor: Format Document',
-        shortcut: '⇧⌥F',
+        shortcut: this.formatCommandShortcut('codeLab.formatDocument'),
         when: hasActiveFile,
         action: () => this.formatActiveDocument()
       },
       {
         id: 'open-settings',
         label: 'Preferences: Open Settings (UI)',
-        shortcut: '⌘,',
+        shortcut: this.formatCommandShortcut('workbench.action.openSettings'),
         action: () => this.openSettings()
       },
       {
@@ -19906,27 +22745,31 @@ class CodeLabWorkbench {
         label: 'View: Focus Problems Drawer Tab',
         action: () => this.switchDrawerTab('problems')
       },
+      ...this._getLabDiffCommandDefs().map((cmd) => ({
+        id: cmd.id,
+        label: cmd.paletteLabel,
+        shortcut: '',
+        when: () => cmd.when(this.activeFile),
+        action: () => cmd.action(this.activeFile)
+      })),
       {
-        id: 'compare-solution',
-        label: 'CodeLab: Compare Active File with Reference Solution (Diff)',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'solution')
+        id: 'compare-active-with-file',
+        label: 'File: Compare Active File With...',
+        when: () => hasActiveFile(),
+        action: () => this.compareActiveFileWith()
       },
       {
-        id: 'compare-starter',
-        label: 'CodeLab: Compare Active File with Starter Template (Diff)',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter')
-      },
-      {
-        id: 'apply-solution',
-        label: 'CodeLab: Apply Reference Solution to Active File',
-        when: () => isGuidedMode() && hasActiveFile(),
-        action: () => this.applyReferenceSolution()
+        id: 'compare-active-with-clipboard',
+        label: 'File: Compare Active File with Clipboard',
+        when: () => hasActiveFile(),
+        action: () => {
+          void this.compareActiveFileWithClipboard();
+        }
       },
       {
         id: 'new-file',
         label: 'File: New File...',
+        shortcut: this._resolveShortcutBadge('workbench.action.files.newUntitledFile'),
         action: () => this.startInlineCreate('file', '')
       },
       {
@@ -19962,6 +22805,31 @@ class CodeLabWorkbench {
         action: () => this.showOpenRecentWorkspaceModal()
       },
       { id: 'help-welcome', label: 'Help: Welcome', action: () => this.openWelcomeTab() },
+      {
+        id: 'open-local-folder',
+        label: 'File: Open Local Folder...',
+        action: () => {
+          void this.openLocalFolder();
+        }
+      },
+      ...(this._localFolderBackend
+        ? [
+            {
+              id: 'refresh-local-folder',
+              label: 'File: Refresh from Disk',
+              action: () => {
+                void this.refreshLocalFolder();
+              }
+            },
+            {
+              id: 'close-local-folder',
+              label: 'File: Close Local Folder',
+              action: () => {
+                void this.closeLocalFolder();
+              }
+            }
+          ]
+        : []),
       {
         id: 'import-workspace-zip',
         label: 'File: Import Workspace from ZIP...',
@@ -20019,20 +22887,20 @@ class CodeLabWorkbench {
       {
         id: 'toggle-sidebar',
         label: 'View: Toggle Primary Side Bar Visibility',
-        shortcut: '⌘B',
+        shortcut: this.formatCommandShortcut('workbench.action.toggleSidebarVisibility'),
         action: () => this.toggleSidebar()
       },
       { id: 'toggle-guide', label: 'View: Toggle Guide Sidebar', action: () => this.toggleGuide() },
       {
         id: 'toggle-drawer',
         label: 'View: Toggle Panel Visibility',
-        shortcut: '⌘J',
+        shortcut: this.formatCommandShortcut('workbench.action.togglePanel'),
         action: () => this.togglePanel()
       },
       {
         id: 'toggle-terminal',
         label: 'View: Toggle Terminal',
-        shortcut: '⌃`',
+        shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
         action: () => this.toggleTerminal()
       },
       { id: 'toggle-zen-mode', label: 'View: Toggle Zen Mode', action: () => this.toggleZenMode() },
@@ -20044,7 +22912,7 @@ class CodeLabWorkbench {
       {
         id: 'split-editor-right',
         label: 'View: Split Editor Right',
-        shortcut: '⌘\\',
+        shortcut: this.formatCommandShortcut('workbench.action.splitEditorRight'),
         action: () => this.splitEditor('horizontal')
       },
       {
@@ -20075,31 +22943,36 @@ class CodeLabWorkbench {
       {
         id: 'search-workspace',
         label: 'Search: Find & Replace Across Files...',
-        shortcut: '⇧⌘F',
+        shortcut: this.formatCommandShortcut('workbench.view.search'),
         action: () => this.openSearchView()
+      },
+      {
+        id: 'undo-replace',
+        label: 'Search: Undo Last Replace',
+        action: () => this.undoLastReplace()
       },
       {
         id: 'open-scm',
         label: 'Git: Source Control (Status, Stage & Commit)...',
-        shortcut: '⌃⇧G',
+        shortcut: this.formatCommandShortcut('workbench.view.scm'),
         action: () => this.openScmView()
       },
       {
         id: 'open-problems',
         label: 'View: Show Problems & Diagnostics...',
-        shortcut: '⇧⌘M',
+        shortcut: this.formatCommandShortcut('workbench.actions.view.problems'),
         action: () => this.openProblemsPanel()
       },
       {
         id: 'next-problem',
         label: 'Go: Next Problem (Error, Warning, Info)',
-        shortcut: 'F8',
+        shortcut: this.formatCommandShortcut('workbench.action.marker.next'),
         action: () => this.goToNextProblem(false)
       },
       {
         id: 'prev-problem',
         label: 'Go: Previous Problem (Error, Warning, Info)',
-        shortcut: '⇧F8',
+        shortcut: this.formatCommandShortcut('workbench.action.marker.prev'),
         action: () => this.goToNextProblem(true)
       },
       {
@@ -20110,6 +22983,7 @@ class CodeLabWorkbench {
       {
         id: 'git-clone',
         label: 'Git: Clone Public GitHub Repository...',
+        shortcut: this._resolveShortcutBadge('git.clone'),
         action: () => this.openCloneDialog()
       }
     ];
@@ -20144,6 +23018,7 @@ class CodeLabWorkbench {
         'workbench.action.marker.next',
         'workbench.action.marker.prev',
         'codeLab.runCode',
+        'codeLab.runActiveFile',
         'codeLab.runTests',
         'codeLab.runSql',
         'codeLab.explainSql',
@@ -20154,17 +23029,14 @@ class CodeLabWorkbench {
         'workbench.action.focusFirstEditorGroup',
         'workbench.action.focusSecondEditorGroup',
         'workbench.action.moveEditorToNextGroup',
-        'workbench.action.closeEditorGroup'
+        'workbench.action.closeEditorGroup',
+        'workbench.action.files.newUntitledFile',
+        'git.clone'
       ]);
       const contributed = this.commands.getCommands(this.contextKeys || undefined);
-      const mod = getModular();
       for (const cmd of contributed) {
         if (builtinIds.has(cmd.id)) continue;
-        const kbRaw = this.keybindings ? this.keybindings.lookupKeybinding(cmd.id) : undefined;
-        const shortcut =
-          kbRaw && mod && typeof mod.formatShortcutBadge === 'function'
-            ? mod.formatShortcutBadge(kbRaw, true)
-            : kbRaw || '';
+        const shortcut = this._resolveShortcutBadge(cmd.id);
         builtin.push({
           id: cmd.id,
           label: cmd.category ? `${cmd.category}: ${cmd.title}` : cmd.title,
@@ -20199,20 +23071,28 @@ class CodeLabWorkbench {
     }
   }
 
-  openCommandPalette(mode = 'commands') {
+  openCommandPalette(mode = 'commands', opts: any = null) {
     const slot = this.container.querySelector('#cl-modal-slot');
     if (!slot) return;
     this._captureModalReturnFocus();
-    this.paletteMode = mode === 'files' ? 'files' : 'commands';
+    this._paletteFileSelectCallback =
+      opts && typeof opts.onSelectFile === 'function' ? opts.onSelectFile : null;
+    this.paletteMode = mode === 'files' || this._paletteFileSelectCallback ? 'files' : 'commands';
     this.paletteSelectedIndex = 0;
     const initialVal = this.paletteMode === 'commands' ? '> ' : '';
+    const placeholderText =
+      opts && typeof opts.placeholder === 'string' && opts.placeholder
+        ? opts.placeholder
+        : this.paletteMode === 'commands'
+          ? 'Type a command or remove > to search files…'
+          : 'Search files by name (type > for commands)…';
 
     slot.innerHTML = `
         <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
           <div class="codelab-palette" role="document">
             <div class="codelab-palette__header">
               <span class="codelab-palette__icon">${CL_ICONS.search}</span>
-              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${this.paletteMode === 'commands' ? 'Type a command or remove > to search files…' : 'Search files by name (type > for commands)…'}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
+              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${escapeHtml(placeholderText)}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
               ${this._renderModalCloseButton()}
             </div>
             <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
@@ -20295,10 +23175,12 @@ class CodeLabWorkbench {
     const listEl = this.container.querySelector('#cl-palette-list');
     if (!listEl) return;
     const trimmed = String(rawValue || '').trim();
+    const isFilePickerMode = typeof this._paletteFileSelectCallback === 'function';
     const isCommandQuery =
-      trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>'));
-    const isDocSymbolQuery = !isCommandQuery && trimmed.startsWith('@');
-    const isWsSymbolQuery = !isCommandQuery && trimmed.startsWith('#');
+      !isFilePickerMode &&
+      (trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>')));
+    const isDocSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('@');
+    const isWsSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('#');
     const rawQuery = isCommandQuery
       ? trimmed.replace(/^>\s*/, '')
       : isDocSymbolQuery || isWsSymbolQuery
@@ -20423,6 +23305,15 @@ class CodeLabWorkbench {
         ...(Array.isArray(searchExcl) ? searchExcl : []),
         ...this._getExcludePatterns()
       ];
+      const paletteFileCallback = this._paletteFileSelectCallback;
+      const selectFileAction = (f) => {
+        this._paletteFileSelectCallback = null;
+        if (typeof paletteFileCallback === 'function') {
+          paletteFileCallback(f);
+        } else {
+          this.openFile(f);
+        }
+      };
       if (query && fuzzyScore) {
         const scored = [];
         for (const f of files) {
@@ -20441,7 +23332,7 @@ class CodeLabWorkbench {
           label: f,
           labelHtml: fuzzyHl && indices.length > 0 ? fuzzyHl(f, indices) : escapeHtml(f),
           shortcut: f === this.activeFile ? 'Active' : '',
-          action: () => this.openFile(f)
+          action: () => selectFileAction(f)
         }));
       } else {
         const ranked =
@@ -20454,7 +23345,7 @@ class CodeLabWorkbench {
           label: f,
           labelHtml: escapeHtml(f),
           shortcut: f === this.activeFile ? 'Active' : '',
-          action: () => this.openFile(f)
+          action: () => selectFileAction(f)
         }));
       }
     }
@@ -20587,8 +23478,27 @@ class CodeLabWorkbench {
     return { hunks, added, removed };
   }
 
-  showDiffModal(targetFile = null, compareTarget = 'solution') {
-    const file = targetFile || this.activeFile || this._pickDefaultFile();
+  _getDiffRenderSideBySide() {
+    const raw = safeStorageGet('codelab:diff:renderSideBySide', this.logger);
+    if (raw !== null && raw !== undefined) {
+      const normalized = String(raw).trim().toLowerCase();
+      if (normalized === 'false' || normalized === '0' || normalized === 'inline') {
+        return false;
+      }
+      if (normalized === 'true' || normalized === '1' || normalized === 'side-by-side') {
+        return true;
+      }
+    }
+    return true;
+  }
+
+  _setDiffRenderSideBySide(sideBySide) {
+    const next = Boolean(sideBySide);
+    safeStorageSet('codelab:diff:renderSideBySide', next ? 'true' : 'false', this.logger);
+    return next;
+  }
+
+  _ensureDiffManager() {
     if (!this._diffManager) {
       let DiffManagerCls =
         (root &&
@@ -20610,6 +23520,95 @@ class CodeLabWorkbench {
         this._diffManager = new DiffManagerCls(this);
       }
     }
+    return this._diffManager;
+  }
+
+  compareFiles(originalFile, modifiedFile) {
+    if (
+      !originalFile ||
+      !modifiedFile ||
+      !Object.prototype.hasOwnProperty.call(this.files, originalFile) ||
+      !Object.prototype.hasOwnProperty.call(this.files, modifiedFile)
+    ) {
+      this._showToast('Unable to compare: one or both selected files no longer exist.', 'error');
+      return false;
+    }
+    const manager = this._ensureDiffManager();
+    if (!manager || typeof manager.openCustomDiff !== 'function') {
+      return false;
+    }
+    return manager.openCustomDiff({
+      originalLabel: originalFile,
+      modifiedLabel: modifiedFile,
+      originalText: String(this.files[originalFile] ?? ''),
+      modifiedText: String(this.files[modifiedFile] ?? ''),
+      modifiedFile,
+      languageFile: modifiedFile,
+      title: `${originalFile} ↔ ${modifiedFile}`
+    });
+  }
+
+  compareActiveFileWith() {
+    const activeFile =
+      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+        ? this.activeFile
+        : this._pickDefaultFile();
+    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+      this._showToast('No active file to compare.', 'info');
+      return false;
+    }
+    this.openCommandPalette('files', {
+      placeholder: `Select a file to compare with ${activeFile}…`,
+      onSelectFile: (selectedFile) => {
+        this.compareFiles(selectedFile, activeFile);
+      }
+    });
+    return true;
+  }
+
+  async compareActiveFileWithClipboard() {
+    const activeFile =
+      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+        ? this.activeFile
+        : this._pickDefaultFile();
+    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+      this._showToast('No active file to compare.', 'info');
+      return false;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.readText !== 'function'
+    ) {
+      this._showToast('Clipboard access is unavailable in this browser context.', 'error');
+      return false;
+    }
+    let clipboardText = '';
+    try {
+      clipboardText = await navigator.clipboard.readText();
+    } catch (err) {
+      const detail = err && (err as any).message ? ` (${(err as any).message})` : '';
+      this._showToast(`Unable to read clipboard. Please allow clipboard access${detail}.`, 'error');
+      return false;
+    }
+    const manager = this._ensureDiffManager();
+    if (!manager || typeof manager.openCustomDiff !== 'function') {
+      return false;
+    }
+    return manager.openCustomDiff({
+      originalLabel: 'Clipboard',
+      modifiedLabel: activeFile,
+      originalText: String(clipboardText ?? ''),
+      modifiedText: String(this.files[activeFile] ?? ''),
+      modifiedFile: activeFile,
+      languageFile: activeFile,
+      title: `Clipboard ↔ ${activeFile}`
+    });
+  }
+
+  showDiffModal(targetFile = null, compareTarget = 'solution') {
+    const file = targetFile || this.activeFile || this._pickDefaultFile();
+    this._ensureDiffManager();
     if (
       this._diffManager &&
       typeof window !== 'undefined' &&
@@ -20633,6 +23632,10 @@ class CodeLabWorkbench {
     const baseFiles = this._getBaseFilesForModeAndLang(isStarter ? 'guided' : 'sandbox', this.lang);
     const refCode = baseFiles[file] !== undefined ? baseFiles[file] : '';
     const currentCode = this.files[file] !== undefined ? this.files[file] : '';
+    const hasSolutionSnapshot = this._hasBaseSnapshotForFile(file, 'solution');
+    const applySolutionTitle = hasSolutionSnapshot
+      ? 'Apply reference solution to this file'
+      : 'No reference solution snapshot is available for this file';
 
     // When comparing with starter: old = starter, new = current editor code
     // When comparing with solution: old = current editor code, new = reference solution
@@ -20724,7 +23727,7 @@ class CodeLabWorkbench {
                   <button type="button" class="codelab-seg__btn ${viewMode === 'unified' ? 'active' : ''}" data-cl-action="diff-mode" data-diff-mode="unified" data-diff-file="${escapeHtml(file)}" data-diff-target="${escapeHtml(compareTarget)}">Unified</button>
                   <button type="button" class="codelab-seg__btn ${viewMode === 'split' ? 'active' : ''}" data-cl-action="diff-mode" data-diff-mode="split" data-diff-file="${escapeHtml(file)}" data-diff-target="${escapeHtml(compareTarget)}">Split</button>
                 </div>
-                <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-diff-solution">Apply Reference Solution</button>
+                <button type="button" class="codelab-btn codelab-btn--test" data-cl-action="apply-diff-solution" data-diff-file="${escapeHtml(file)}" title="${escapeHtml(applySolutionTitle)}"${hasSolutionSnapshot ? '' : ' disabled'}>Apply Reference Solution</button>
                 ${this._renderModalCloseButton()}
               </div>
             </div>
@@ -20876,8 +23879,10 @@ class CodeLabWorkbench {
           ? Boolean(invertDirection(curShell))
           : Boolean(invertDirection);
 
+      const resolvedOrientation =
+        typeof orientation === 'function' ? orientation(curShell) : orientation;
       let handled = false;
-      if (orientation === 'vertical') {
+      if (resolvedOrientation === 'vertical') {
         if (e.key === 'ArrowRight') {
           const delta = inverted ? -deltaSize : deltaSize;
           setValue(Math.min(maxVal, Math.max(minVal, curVal + delta)), curShell);
@@ -20915,7 +23920,7 @@ class CodeLabWorkbench {
       if (handled) {
         e.preventDefault();
         e.stopPropagation();
-        if (this.editor && typeof this.editor.layout === 'function') this.editor.layout();
+        this._layoutAllEditors();
         const xt = this._getActiveXtermEngine();
         if (xt && typeof xt.fit === 'function') xt.fit();
         this._syncSplitterAria();
@@ -20929,7 +23934,7 @@ class CodeLabWorkbench {
     const shell = this.container.querySelector('.codelab');
     if (!shell) return;
 
-    const setRange = (el, min, max, now, visible = true) => {
+    const setRange = (el, min, max, now, visible = true, unit = 'px') => {
       if (!el) return;
       const safeMin = Math.round(min);
       const safeMax = Math.max(safeMin, Math.round(max));
@@ -20937,7 +23942,7 @@ class CodeLabWorkbench {
       el.setAttribute('aria-valuemin', String(safeMin));
       el.setAttribute('aria-valuemax', String(safeMax));
       el.setAttribute('aria-valuenow', String(safeNow));
-      el.setAttribute('aria-valuetext', `${safeNow}px`);
+      el.setAttribute('aria-valuetext', `${safeNow}${unit}`);
       el.setAttribute('tabindex', visible ? '0' : '-1');
     };
 
@@ -21008,6 +24013,23 @@ class CodeLabWorkbench {
         !shell.classList.contains('panel-collapsed') &&
         !shell.classList.contains('panel-maximized');
       setRange(hSplitter, minH, maxH, curH, visible);
+    }
+
+    const eSplitter = this.container.querySelector('#cl-splitter-editor');
+    if (eSplitter) {
+      const ratioPct = Math.round(
+        (typeof this.splitRatio === 'number'
+          ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+          : 0.5) * 100
+      );
+      eSplitter.setAttribute(
+        'aria-orientation',
+        this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
+      );
+      if (!eSplitter.getAttribute('aria-label')) {
+        eSplitter.setAttribute('aria-label', 'Resize editor panes');
+      }
+      setRange(eSplitter, 20, 80, ratioPct, this._isSplitOpen(), '%');
     }
   }
 
@@ -21503,18 +24525,31 @@ class CodeLabWorkbench {
 
     const primaryBtn = this.container.querySelector('#cl-primary-exec-btn');
     if (primaryBtn) {
+      const runCodeShortcut = this.formatCommandShortcut('codeLab.runCode');
+      const kbdHtml = runCodeShortcut
+        ? `<span class="codelab-btn__kbd">${escapeHtml(runCodeShortcut)}</span>`
+        : '';
       if (this.mode === 'guided') {
         primaryBtn.setAttribute('data-cl-action', 'verify-step');
-        primaryBtn.setAttribute('title', 'Verify Current Step (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Verify Step</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Verify Current Step', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Verify Step</span>${kbdHtml}`;
       } else if (this.lang === 'sql') {
         primaryBtn.setAttribute('data-cl-action', 'run-code');
-        primaryBtn.setAttribute('title', 'Run SQL Query (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.play}<span>Run Query</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Run SQL Query', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.play}<span>Run Query</span>${kbdHtml}`;
       } else {
         primaryBtn.setAttribute('data-cl-action', 'run-tests');
-        primaryBtn.setAttribute('title', 'Run Test Suite (⌘+Enter)');
-        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Run Tests</span><span class="codelab-btn__kbd">⌘↵</span>`;
+        primaryBtn.setAttribute(
+          'title',
+          this._formatTitleWithShortcut('Run Test Suite', 'codeLab.runCode')
+        );
+        primaryBtn.innerHTML = `${CL_ICONS.check}<span>Run Tests</span>${kbdHtml}`;
       }
     }
 
@@ -21828,6 +24863,707 @@ class CodeLabWorkbench {
     input.value = '';
     if (typeof input.click === 'function') input.click();
     return true;
+  }
+
+  isLocalFolderSupported() {
+    const mod = getModular();
+    const win = typeof window !== 'undefined' ? window : globalThis;
+    if (mod && typeof mod.isFileSystemAccessSupported === 'function') {
+      return mod.isFileSystemAccessSupported(win);
+    }
+    if (!win) return false;
+    if ((win as any).isSecureContext === false) return false;
+    return typeof (win as any).showDirectoryPicker === 'function';
+  }
+
+  getLocalFolderState() {
+    return {
+      mounted: Boolean(this._localFolderBackend),
+      folderName: this._localFolderBackend
+        ? this._localFolderName || this._localFolderBackend.folderName
+        : this._pendingLocalFolderName || '',
+      syncState: this._localFolderSyncState || 'idle',
+      pendingReconnect: Boolean(this._pendingLocalFolderHandle && !this._localFolderBackend),
+      lastError: this._localFolderLastError || null
+    };
+  }
+
+  _setLocalFolderSyncState(state, errMsg = null) {
+    this._localFolderSyncState = state;
+    this._localFolderLastError = errMsg;
+    this._updateLocalFolderStatusUi();
+  }
+
+  _updateLocalFolderStatusUi() {
+    if (!this.container) return;
+    const dom = this._getStatusBarDom();
+    const statusEl = dom ? dom.localFolderStatusEl : null;
+    const bannerEl = dom ? dom.localFolderBannerEl : null;
+    const bannerTextEl = dom ? dom.localFolderBannerTextEl : null;
+    const hasMounted = Boolean(this._localFolderBackend);
+    const hasPending = Boolean(this._pendingLocalFolderHandle && !hasMounted);
+    const folderName = hasMounted
+      ? this._localFolderName || this._localFolderBackend.folderName || 'local-folder'
+      : this._pendingLocalFolderName || '';
+    const syncState = this._localFolderSyncState || (hasPending ? 'reconnect' : 'idle');
+
+    if (bannerEl) {
+      if (hasPending) {
+        bannerEl.removeAttribute('hidden');
+        bannerEl.style.display = 'flex';
+        if (bannerTextEl) {
+          bannerTextEl.textContent = `Local folder "${folderName || 'workspace'}" needs permission to resume live disk sync.`;
+        }
+      } else {
+        bannerEl.setAttribute('hidden', '');
+        bannerEl.style.display = 'none';
+      }
+    }
+
+    if (statusEl) {
+      if (hasMounted) {
+        statusEl.style.display = 'inline-flex';
+        statusEl.setAttribute('data-local-sync', syncState);
+        const stateLabel =
+          syncState === 'syncing' ? 'Syncing…' : syncState === 'error' ? 'Sync Error' : 'Synced';
+        statusEl.textContent = `📁 ${folderName} · ${stateLabel}`;
+        const title =
+          syncState === 'error' && this._localFolderLastError
+            ? `Local folder "${folderName}" — ${this._localFolderLastError}. Click to refresh from disk.`
+            : `Mounted local folder "${folderName}" (${stateLabel}). Click to refresh from disk.`;
+        statusEl.setAttribute('title', title);
+        statusEl.setAttribute('aria-label', `Local folder ${folderName}: ${stateLabel}`);
+        statusEl.className =
+          'codelab-statusbar__btn codelab-statusbar__local-folder' +
+          (syncState === 'error'
+            ? ' is-error'
+            : syncState === 'syncing'
+              ? ' is-syncing'
+              : ' is-synced');
+      } else if (hasPending) {
+        statusEl.style.display = 'inline-flex';
+        statusEl.setAttribute('data-local-sync', 'reconnect');
+        statusEl.textContent = `📁 ${folderName || 'Local Folder'} · Reconnect`;
+        statusEl.setAttribute(
+          'title',
+          `Click to reconnect local folder "${folderName || 'workspace'}"`
+        );
+        statusEl.setAttribute('aria-label', `Reconnect local folder ${folderName || 'workspace'}`);
+        statusEl.className = 'codelab-statusbar__btn codelab-statusbar__local-folder is-reconnect';
+      } else {
+        statusEl.style.display = 'none';
+        statusEl.setAttribute('data-local-sync', 'idle');
+        statusEl.textContent = '';
+        statusEl.removeAttribute('title');
+      }
+    }
+  }
+
+  _showLocalFolderUnsupportedModal() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    const message =
+      'Live local folder mounting requires a Chromium browser (Chrome or Edge) in a secure context (HTTPS or localhost). You can still import a local folder as a one-shot copy.';
+    if (!slot) {
+      if (typeof this._showToast === 'function') {
+        this._showToast(message, 'warning');
+      }
+      return Promise.resolve(false);
+    }
+    this._captureModalReturnFocus();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (useFallback) => {
+        if (settled) return;
+        settled = true;
+        this._onModalClosedCallback = null;
+        this.closeModal();
+        if (useFallback) {
+          this.promptImportFolder();
+        }
+        resolve(Boolean(useFallback));
+      };
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      };
+      slot.innerHTML = `
+          <dialog class="codelab-dialog" id="local-folder-unsupported-modal" data-cl-modal="local-folder-unsupported" data-cl-backdrop="local-folder-unsupported" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-local-unsupported-title" aria-describedby="cl-local-unsupported-desc" style="max-width:460px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
+              <div class="codelab-modal__header">
+                <h3 id="cl-local-unsupported-title" class="codelab-modal__title">Live Disk Sync Unavailable</h3>
+                ${this._renderModalCloseButton()}
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-local-unsupported-desc" class="codelab-confirm-modal__desc">${escapeHtml(message)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="cancel-local-fallback">Cancel</button>
+                  <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="use-import-folder-fallback" autofocus>Import Local Folder (One-Shot)</button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        `;
+      this._openModalDialog(slot, {
+        initialFocus: '[data-cl-action="use-import-folder-fallback"]'
+      });
+      const cancelBtn = slot.querySelector('[data-cl-action="cancel-local-fallback"]');
+      const importBtn = slot.querySelector('[data-cl-action="use-import-folder-fallback"]');
+      const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+      if (cancelBtn) cancelBtn.addEventListener('click', () => finish(false));
+      if (closeBtn) closeBtn.addEventListener('click', () => finish(false));
+      if (importBtn) importBtn.addEventListener('click', () => finish(true));
+    });
+  }
+
+  _promptLocalFileConflict(relPath, conflictInfo) {
+    if (!this._activeLocalConflictPrompts) {
+      this._activeLocalConflictPrompts = new Map();
+    }
+    const existingPrompt = this._activeLocalConflictPrompts.get(relPath);
+    if (existingPrompt) return existingPrompt;
+
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) {
+      return Promise.resolve('cancel');
+    }
+
+    this._captureModalReturnFocus();
+    const isDeleted = conflictInfo && conflictInfo.reason === 'deleted';
+    const titleText = isDeleted
+      ? `File Deleted on Disk: "${relPath}"`
+      : `External Change Detected: "${relPath}"`;
+    const descText = isDeleted
+      ? `"${relPath}" was removed from the local folder by another program. Choose whether to recreate it with your editor content or cancel the save.`
+      : `"${relPath}" was modified on disk outside CodeLab. Overwriting will replace the disk version with your editor content, or you can reload the disk version.`;
+
+    const promptPromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice) => {
+        if (settled) return;
+        settled = true;
+        this._activeLocalConflictPrompts.delete(relPath);
+        this._onModalClosedCallback = null;
+        this.closeModal();
+        resolve(choice);
+      };
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          this._activeLocalConflictPrompts.delete(relPath);
+          resolve('cancel');
+        }
+      };
+
+      slot.innerHTML = `
+          <dialog class="codelab-dialog" id="local-conflict-modal" data-cl-modal="local-conflict" data-cl-backdrop="local-conflict" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-local-conflict-title" aria-describedby="cl-local-conflict-desc" style="max-width:480px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
+              <div class="codelab-modal__header">
+                <h3 id="cl-local-conflict-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
+                ${this._renderModalCloseButton()}
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-local-conflict-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="local-conflict-cancel" autofocus>Cancel</button>
+                  ${isDeleted ? '' : '<button type="button" class="codelab-btn" data-cl-action="local-conflict-reload">Reload from Disk</button>'}
+                  <button type="button" class="codelab-btn codelab-btn--danger" data-cl-action="local-conflict-overwrite">Overwrite Disk</button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        `;
+      this._openModalDialog(slot, { initialFocus: '[data-cl-action="local-conflict-cancel"]' });
+      const cancelBtn = slot.querySelector('[data-cl-action="local-conflict-cancel"]');
+      const reloadBtn = slot.querySelector('[data-cl-action="local-conflict-reload"]');
+      const overwriteBtn = slot.querySelector('[data-cl-action="local-conflict-overwrite"]');
+      const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+      if (cancelBtn) cancelBtn.addEventListener('click', () => finish('cancel'));
+      if (closeBtn) closeBtn.addEventListener('click', () => finish('cancel'));
+      if (reloadBtn) reloadBtn.addEventListener('click', () => finish('reload'));
+      if (overwriteBtn) overwriteBtn.addEventListener('click', () => finish('overwrite'));
+    });
+
+    this._activeLocalConflictPrompts.set(relPath, promptPromise);
+    return promptPromise;
+  }
+
+  _getOrCreateIdbStorage() {
+    if (this._idbStorage) return this._idbStorage;
+    const wsMod = this._getWorkspaceStorageMod();
+    if (wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
+      this._idbStorage = wsMod.createWorkspaceStorage();
+    }
+    return this._idbStorage || null;
+  }
+
+  async _restorePersistedLocalFolder() {
+    if (this._destroyed) return false;
+    const storage = this._getOrCreateIdbStorage();
+    if (!storage || typeof storage.loadDirectoryHandle !== 'function') return false;
+    try {
+      const rec = await storage.loadDirectoryHandle(this.labId);
+      if (this._destroyed || !rec || !rec.handle) return false;
+      const handle = rec.handle as any;
+      if (handle.kind !== 'directory') return false;
+      let perm = 'prompt';
+      if (typeof handle.queryPermission === 'function') {
+        try {
+          perm = await handle.queryPermission({ mode: 'readwrite' });
+        } catch (err) {
+          this.logger.debug('Local folder queryPermission failed.', err);
+          perm = 'prompt';
+        }
+      } else {
+        perm = 'granted';
+      }
+      if (this._destroyed) return false;
+      if (perm === 'granted') {
+        return await this._mountLocalDirectoryHandle(handle, { persist: false, silent: true });
+      }
+      if (perm === 'prompt') {
+        this._pendingLocalFolderHandle = handle;
+        this._pendingLocalFolderName = rec.name || handle.name || 'local-folder';
+        this._setLocalFolderSyncState('reconnect', null);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.logger.debug('Restoring persisted local folder skipped.', err);
+      return false;
+    }
+  }
+
+  async openLocalFolder(options: any = {}) {
+    let handle = options && options.handle ? options.handle : null;
+    if (!handle) {
+      if (!this.isLocalFolderSupported()) {
+        await this._showLocalFolderUnsupportedModal();
+        return false;
+      }
+      const win = (typeof window !== 'undefined' ? window : globalThis) as any;
+      try {
+        handle = await win.showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err: any) {
+        if (err && err.name === 'AbortError') {
+          return false;
+        }
+        const msg = err && err.message ? err.message : String(err);
+        this.logger.warn('showDirectoryPicker failed.', msg);
+        if (typeof this._showToast === 'function') {
+          this._showToast(
+            `Could not open local folder: ${msg}. You can use Import Local Folder for a one-shot copy.`,
+            'error'
+          );
+        }
+        return false;
+      }
+    }
+    if (!handle) return false;
+    return this._mountLocalDirectoryHandle(handle, {
+      persist: options.persist !== false,
+      silent: Boolean(options.silent),
+      maxFiles: options.maxFiles
+    });
+  }
+
+  async reconnectLocalFolder() {
+    const handle = this._pendingLocalFolderHandle;
+    if (!handle) {
+      return this.openLocalFolder();
+    }
+    try {
+      let perm = 'granted';
+      if (typeof handle.requestPermission === 'function') {
+        perm = await handle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm !== 'granted') {
+        if (typeof this._showToast === 'function') {
+          this._showToast(
+            'Permission was not granted for the local folder. Use Import Local Folder for a one-shot copy.',
+            'warning'
+          );
+        }
+        return false;
+      }
+      return await this._mountLocalDirectoryHandle(handle, { persist: true, silent: false });
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this.logger.error('Failed to reconnect local folder.', msg);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Failed to reconnect local folder: ${msg}`, 'error');
+      }
+      return false;
+    }
+  }
+
+  async _mountLocalDirectoryHandle(handle, opts: any = {}) {
+    const mod = getModular();
+    if (!mod || typeof mod.LocalDirectoryBackend !== 'function') {
+      if (typeof this._showToast === 'function') {
+        this._showToast('Local filesystem backend is unavailable.', 'error');
+      }
+      return false;
+    }
+    try {
+      const backendOpts: any = {};
+      if (typeof opts.maxFiles === 'number' && opts.maxFiles > 0) {
+        backendOpts.maxFiles = opts.maxFiles;
+      }
+      const backend = new mod.LocalDirectoryBackend(handle, backendOpts);
+      this._setLocalFolderSyncState('syncing', null);
+      const scan = await backend.scanWorkspace();
+      if (this._destroyed) return false;
+
+      this._localFolderBackend = backend;
+      this._localFolderName = backend.folderName;
+      this._pendingLocalFolderHandle = null;
+      this._pendingLocalFolderName = '';
+      this._applyLocalWorkspaceScan(scan);
+      this._setLocalFolderSyncState('synced', null);
+
+      if (opts.persist !== false) {
+        const storage = this._getOrCreateIdbStorage();
+        if (storage && typeof storage.saveDirectoryHandle === 'function') {
+          await storage.saveDirectoryHandle(this.labId, handle, backend.folderName);
+        }
+      }
+
+      if (scan.truncatedByFileLimit && typeof this._showToast === 'function') {
+        this._showToast(
+          `Mounted "${backend.folderName}" (limited to ${scan.maxFiles} files; some files were skipped).`,
+          'warning'
+        );
+      } else if (!opts.silent && typeof this._showToast === 'function') {
+        const count = Object.keys(scan.textFiles || {}).length;
+        this._showToast(
+          `Mounted local folder "${backend.folderName}" (${count} file${count === 1 ? '' : 's'})`,
+          'success'
+        );
+      }
+      this._emitEvent('codelab:local-folder-mounted', {
+        labId: this.labId,
+        folderName: backend.folderName,
+        fileCount: Object.keys(scan.textFiles || {}).length,
+        truncatedByFileLimit: Boolean(scan.truncatedByFileLimit)
+      });
+      return true;
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this.logger.error('Failed to mount local folder.', msg);
+      this._setLocalFolderSyncState('error', msg);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Failed to mount local folder: ${msg}`, 'error');
+      }
+      return false;
+    }
+  }
+
+  _applyLocalWorkspaceScan(scan) {
+    const nextFiles = { ...(scan.textFiles || {}) };
+    const nextFolders = new Set(scan.folders || []);
+    for (const rel of Object.keys(nextFiles)) {
+      const parts = rel.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        nextFolders.add(parts.slice(0, i).join('/'));
+      }
+    }
+
+    // Dispose models for removed files
+    if (this.models) {
+      for (const [f, model] of Array.from(this.models.entries()) as [string, any][]) {
+        if (nextFiles[f] === undefined) {
+          try {
+            model.dispose();
+          } catch (err) {
+            void err;
+          }
+          this.models.delete(f);
+        }
+      }
+    }
+
+    this._isBlankBase = false;
+    this.files = nextFiles;
+    this.folders = nextFolders;
+    this._savedSnapshot = { ...nextFiles };
+    if (this._dirtyFiles) this._dirtyFiles.clear();
+
+    const fileList = Object.keys(nextFiles).sort();
+    const keepActive =
+      this.activeFile && nextFiles[this.activeFile] !== undefined
+        ? this.activeFile
+        : fileList.length > 0 && typeof this._pickPrimaryCloneFile === 'function'
+          ? this._pickPrimaryCloneFile(fileList) || fileList[0]
+          : fileList[0] || null;
+
+    for (const grp of this.editorGroups || []) {
+      if (Array.isArray(grp.openTabs)) {
+        grp.openTabs = grp.openTabs.filter((t) => nextFiles[t] !== undefined);
+      }
+      if (grp.activeFile && nextFiles[grp.activeFile] === undefined) {
+        grp.activeFile = grp.openTabs && grp.openTabs.length > 0 ? grp.openTabs[0] : null;
+      }
+    }
+
+    const primary = this._getPrimaryGroup();
+    if (primary && keepActive) {
+      if (!primary.openTabs.includes(keepActive)) {
+        primary.openTabs.push(keepActive);
+      }
+      primary.activeFile = keepActive;
+      this.activeFile = keepActive;
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = keepActive;
+      }
+    } else if (primary && !keepActive) {
+      primary.activeFile = null;
+      this.activeFile = null;
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = null;
+      }
+    }
+
+    this._syncFilesToShellVfs({ pruneExtraneous: true });
+    if (this.kernel && this.kernel.fs && typeof this.kernel.fs.loadRecord === 'function') {
+      try {
+        this.kernel.fs.loadRecord(nextFiles);
+      } catch (err) {
+        void err;
+      }
+    }
+    this._syncAllModels();
+    this._renderFileLists();
+    this._syncActiveFileToView();
+    this._lintAllWorkspaceFiles();
+    this._saveState({ flushFiles: true });
+    this._updateStatusBar();
+  }
+
+  async refreshLocalFolder() {
+    if (!this._localFolderBackend) return false;
+    try {
+      this._setLocalFolderSyncState('syncing', null);
+      const scan = await this._localFolderBackend.scanWorkspace();
+      if (this._destroyed) return false;
+      this._applyLocalWorkspaceScan(scan);
+      this._setLocalFolderSyncState('synced', null);
+      if (typeof this._showToast === 'function') {
+        this._showToast(`Refreshed "${this._localFolderName}" from disk`, 'info');
+      }
+      return true;
+    } catch (err: any) {
+      const msg = err && err.message ? err.message : String(err);
+      this._reportLocalDiskError('refresh', this._localFolderName, err);
+      this._setLocalFolderSyncState('error', msg);
+      return false;
+    }
+  }
+
+  async closeLocalFolder() {
+    const prevName = this._localFolderName || this._pendingLocalFolderName || '';
+    if (this._localFolderBackend && typeof this._localFolderBackend.flush === 'function') {
+      try {
+        await this._localFolderBackend.flush();
+      } catch (err) {
+        this.logger.debug('Flush before closing local folder failed.', err);
+      }
+    }
+    this._localFolderBackend = null;
+    this._localFolderName = '';
+    this._pendingLocalFolderHandle = null;
+    this._pendingLocalFolderName = '';
+    this._setLocalFolderSyncState('idle', null);
+
+    const storage = this._getOrCreateIdbStorage();
+    if (storage && typeof storage.deleteDirectoryHandle === 'function') {
+      try {
+        await storage.deleteDirectoryHandle(this.labId);
+      } catch (err) {
+        this.logger.debug('Removing persisted directory handle failed.', err);
+      }
+    }
+    if (prevName && typeof this._showToast === 'function') {
+      this._showToast(`Closed local folder "${prevName}"`, 'info');
+    }
+    this._emitEvent('codelab:local-folder-closed', { labId: this.labId, folderName: prevName });
+    return true;
+  }
+
+  async flushLocalFolderWrites() {
+    if (this._pendingLocalSyncPromises && this._pendingLocalSyncPromises.size > 0) {
+      await Promise.allSettled(Array.from(this._pendingLocalSyncPromises));
+    }
+    if (this._localFolderBackend && typeof this._localFolderBackend.flush === 'function') {
+      await this._localFolderBackend.flush();
+    }
+  }
+
+  _reportLocalDiskError(actionLabel, relPath, err) {
+    const msg = err && err.message ? err.message : String(err);
+    this.logger.error(`Local disk ${actionLabel} failed for "${relPath}".`, msg);
+    this._setLocalFolderSyncState('error', `${actionLabel} failed for ${relPath}: ${msg}`);
+    if (typeof this._showToast === 'function') {
+      this._showToast(
+        `Disk ${actionLabel} failed for "${relPath}": ${msg}. In-memory edits were preserved.`,
+        'error'
+      );
+    }
+  }
+
+  _syncFileToLocalDisk(relPath, content, opts: any = {}) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return Promise.resolve(false);
+    const clean = this._normalizeWorkspaceRelPath(relPath);
+    if (!clean) return Promise.resolve(false);
+    if (!this._pendingLocalSyncPromises) {
+      this._pendingLocalSyncPromises = new Set();
+    }
+
+    const run = (async () => {
+      try {
+        this._setLocalFolderSyncState('syncing', null);
+        if (!opts.force && typeof backend.checkConflict === 'function') {
+          const conflict = await backend.checkConflict(clean);
+          if (conflict && conflict.conflict) {
+            const decision =
+              typeof opts.onConflict === 'function'
+                ? await opts.onConflict(clean, conflict)
+                : await this._promptLocalFileConflict(clean, conflict);
+            if (decision === 'reload') {
+              const { content: diskContent } = await backend.readTextFile(clean);
+              this.files[clean] = diskContent;
+              if (!this._savedSnapshot) this._savedSnapshot = {};
+              this._savedSnapshot[clean] = diskContent;
+              this._vfsWriteFile(clean, diskContent);
+              const model = this.models ? this.models.get(clean) : null;
+              if (
+                model &&
+                typeof model.setValue === 'function' &&
+                model.getValue() !== diskContent
+              ) {
+                model.setValue(diskContent);
+              }
+              if (this.activeFile === clean && typeof this._syncActiveFileToView === 'function') {
+                this._syncActiveFileToView();
+              }
+              this._clearFileDirty(clean);
+              this._setLocalFolderSyncState('synced', null);
+              if (typeof this._showToast === 'function') {
+                this._showToast(`Reloaded "${clean}" from disk`, 'info');
+              }
+              return true;
+            }
+            if (decision !== 'overwrite') {
+              this._markFileDirty(clean);
+              this._setLocalFolderSyncState('synced', null);
+              return false;
+            }
+          }
+        }
+
+        await backend.writeTextFile(clean, String(content ?? ''));
+        if (!this._destroyed) {
+          this._setLocalFolderSyncState('synced', null);
+        }
+        return true;
+      } catch (err) {
+        this._markFileDirty(clean);
+        this._reportLocalDiskError('write', clean, err);
+        return false;
+      }
+    })();
+
+    this._pendingLocalSyncPromises.add(run);
+    run.finally(() => {
+      this._pendingLocalSyncPromises.delete(run);
+    });
+    return run;
+  }
+
+  _syncAllDirtyFilesToLocalDisk(includeAll = false) {
+    if (!this._localFolderBackend) return;
+    const targets: string[] = includeAll
+      ? Object.keys(this.files || {})
+      : (Array.from(this._dirtyFiles || []) as string[]);
+    for (const rel of targets) {
+      if (rel && this.files[rel] !== undefined) {
+        void this._syncFileToLocalDisk(rel, this.files[rel]);
+      }
+    }
+  }
+
+  _mirrorLocalFileCreate(relPath, content) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .writeTextFile(relPath, String(content ?? ''))
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('create', relPath, err));
+  }
+
+  _mirrorLocalFolderCreate(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .createDirectory(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('mkdir', relPath, err));
+  }
+
+  _mirrorLocalFileRename(oldRel, newRel, content) {
+    const backend = this._localFolderBackend;
+    if (!backend || !oldRel || !newRel) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .renameFile(oldRel, newRel, String(content ?? ''))
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('rename', `${oldRel} → ${newRel}`, err));
+  }
+
+  _mirrorLocalFolderRename(oldRel, newRel) {
+    const backend = this._localFolderBackend;
+    if (!backend || !oldRel || !newRel) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .renameDirectory(oldRel, newRel)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('rename folder', `${oldRel} → ${newRel}`, err));
+  }
+
+  _mirrorLocalFileDelete(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .deleteEntry(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('delete', relPath, err));
+  }
+
+  _mirrorLocalFolderDelete(relPath) {
+    const backend = this._localFolderBackend;
+    if (!backend || !relPath) return;
+    this._setLocalFolderSyncState('syncing', null);
+    backend
+      .deleteDirectory(relPath)
+      .then(() => {
+        if (!this._destroyed) this._setLocalFolderSyncState('synced', null);
+      })
+      .catch((err) => this._reportLocalDiskError('delete folder', relPath, err));
   }
 
   async importZipFile(file, options: any = {}) {
@@ -22367,6 +26103,8 @@ class CodeLabWorkbench {
       }
     }
     this._mdPreviewOpen = false;
+    this._svgPreviewOpen = false;
+    this._revokeImagePreviewUrl();
     this.completedSteps = new Set();
     this.folders = new Set();
     this.collapsedFolders = new Set();
@@ -22410,30 +26148,550 @@ class CodeLabWorkbench {
     return true;
   }
 
-  showPackagesModal() {
-    const slot = this.container.querySelector('#cl-modal-slot');
-    if (!slot) return;
-    this._captureModalReturnFocus();
+  _cleanupPackagesModalState() {
+    if (this._pkgSearchTimer) {
+      clearTimeout(this._pkgSearchTimer);
+      this._pkgSearchTimer = null;
+    }
+    if (this._pkgSearchAbort) {
+      try {
+        this._pkgSearchAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted stale package search request.', err);
+      }
+      this._pkgSearchAbort = null;
+    }
+    if (this._pkgVersionAbort) {
+      try {
+        this._pkgVersionAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted stale package version request.', err);
+      }
+      this._pkgVersionAbort = null;
+    }
+    this._pkgSuggestions = [];
+    this._pkgSuggestionIndex = -1;
+    this._pkgDropdownOpen = false;
+  }
+
+  _collectPackagesModalRows() {
     const rawDetected = this._detectPackages();
+    const pkgJsonDeps =
+      rawDetected && rawDetected.pkgJsonDeps && typeof rawDetected.pkgJsonDeps === 'object'
+        ? rawDetected.pkgJsonDeps
+        : {};
     const rawPkgs = Array.isArray(rawDetected)
       ? rawDetected
       : rawDetected && Array.isArray(rawDetected.npmPackages)
         ? rawDetected.npmPackages
         : [];
-    const pkgs = rawPkgs.map((p) => {
+    const byName = new Map();
+
+    const isInstalledInVfs = (name) => {
+      try {
+        const vfs = this.shell && this.shell.vfs;
+        if (!vfs || typeof vfs.existsSync !== 'function') return false;
+        return Boolean(
+          vfs.existsSync(`/workspace/node_modules/${name}/package.json`) ||
+          vfs.existsSync(`/workspace/node_modules/${name}/index.js`)
+        );
+      } catch (err) {
+        this.logger.debug('Could not check virtual node_modules for package.', name, err);
+        return false;
+      }
+    };
+
+    for (const [depName, depVer] of Object.entries(pkgJsonDeps)) {
+      byName.set(depName, {
+        name: depName,
+        version: String(depVer || 'latest'),
+        declared: true,
+        installedInVfs: isInstalledInVfs(depName)
+      });
+    }
+
+    for (const p of rawPkgs) {
+      let name = '';
+      let version = 'latest';
       if (typeof p === 'string') {
         const atIdx = p.lastIndexOf('@');
         if (atIdx > 0) {
-          return { name: p.slice(0, atIdx), version: p.slice(atIdx + 1) || 'latest' };
+          name = p.slice(0, atIdx);
+          version = p.slice(atIdx + 1) || 'latest';
+        } else {
+          name = p;
+          version = (pkgJsonDeps && pkgJsonDeps[p]) || 'latest';
         }
-        return {
-          name: p,
-          version:
-            (rawDetected && rawDetected.pkgJsonDeps && rawDetected.pkgJsonDeps[p]) || 'latest'
-        };
+      } else if (p && typeof p === 'object' && p.name) {
+        name = String(p.name);
+        version = String(p.version || 'latest');
       }
-      return p;
-    });
+      if (!name || byName.has(name)) continue;
+      byName.set(name, {
+        name,
+        version,
+        declared: false,
+        installedInVfs: isInstalledInVfs(name)
+      });
+    }
+
+    return Array.from(byName.values());
+  }
+
+  _buildVersionSelectOptionsHtml(currentVersion, cachedInfo = null) {
+    const cur = String(currentVersion || 'latest').trim() || 'latest';
+    const seen = new Set();
+    const opts = [];
+    const pushOpt = (val, label) => {
+      if (!val || seen.has(val)) return;
+      seen.add(val);
+      const selected = val === cur ? ' selected' : '';
+      opts.push(`<option value="${escapeHtml(val)}"${selected}>${escapeHtml(label)}</option>`);
+    };
+    const latestLabel =
+      cachedInfo && cachedInfo.latest ? `latest (${cachedInfo.latest})` : 'latest';
+    if (cur !== 'latest') {
+      pushOpt(cur, cur);
+    }
+    pushOpt('latest', latestLabel);
+    if (cachedInfo && Array.isArray(cachedInfo.versions)) {
+      for (const ver of cachedInfo.versions) {
+        pushOpt(ver, ver);
+      }
+    }
+    return opts.join('');
+  }
+
+  _renderPackagesListMarkup() {
+    const pkgs = this._collectPackagesModalRows();
+    const versionCache = this._pkgVersionCache || (this._pkgVersionCache = new Map());
+    const busy = Boolean(this._pkgMutationInFlight);
+    const disabledAttr = busy ? ' disabled' : '';
+
+    if (pkgs.length === 0) {
+      return `
+        <div class="cl-ui-section-label">
+          External NPM Packages (0)
+        </div>
+        <div class="cl-ui-card-note">
+          No external npm packages installed yet. Search above to install into virtual <code>node_modules</code>, or <code>import</code> a package in your code.
+        </div>
+      `;
+    }
+
+    return `
+      <div class="cl-ui-section-label">
+        External NPM Packages (${pkgs.length})
+      </div>
+      <div class="cl-ui-stack-xs">
+        ${pkgs
+          .map((p) => {
+            const cached = versionCache.get(p.name) || null;
+            const statusLabel = p.installedInVfs
+              ? 'VFS'
+              : p.declared
+                ? 'package.json'
+                : 'auto-import';
+            if (p.declared) {
+              return `
+                <div class="cl-ui-pkg-row" data-pkg-row="${escapeHtml(p.name)}">
+                  <div class="cl-ui-pkg-row__info">
+                    <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
+                    <span class="cl-ui-pkg-row__meta">${escapeHtml(statusLabel)}</span>
+                  </div>
+                  <div class="cl-ui-pkg-row__actions">
+                    <select class="cl-ui-select cl-ui-pkg-row__version" data-pkg-version-select="${escapeHtml(p.name)}" data-prev-version="${escapeHtml(p.version)}" aria-label="Version for ${escapeHtml(p.name)}"${disabledAttr}>
+                      ${this._buildVersionSelectOptionsHtml(p.version, cached)}
+                    </select>
+                    <button type="button" class="codelab-btn codelab-btn--danger cl-ui-pkg-row__remove" data-cl-action="remove-package" data-pkg-name="${escapeHtml(p.name)}" aria-label="Remove ${escapeHtml(p.name)}" title="Remove ${escapeHtml(p.name)}"${disabledAttr}>Remove</button>
+                  </div>
+                </div>
+              `;
+            }
+            return `
+              <div class="cl-ui-pkg-row" data-pkg-row="${escapeHtml(p.name)}">
+                <div class="cl-ui-pkg-row__info">
+                  <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
+                  <span class="cl-ui-pkg-row__meta">${escapeHtml(p.version)} · ${escapeHtml(statusLabel)}</span>
+                </div>
+                <div class="cl-ui-pkg-row__actions">
+                  <button type="button" class="codelab-btn cl-ui-pkg-row__install" data-cl-action="install-detected-package" data-pkg-name="${escapeHtml(p.name)}" aria-label="Install ${escapeHtml(p.name)}" title="Install ${escapeHtml(p.name)} into node_modules"${disabledAttr}>Install</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  _refreshPackagesModalList() {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const listSection = slot && slot.querySelector('#cl-pkg-list-section');
+    if (!listSection) return;
+    listSection.innerHTML = this._renderPackagesListMarkup();
+  }
+
+  _setPackagesModalStatus(message, isBusy = false) {
+    this._pkgMutationInFlight = Boolean(isBusy);
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const statusEl = slot.querySelector('#cl-pkg-status');
+    if (statusEl) {
+      const text = String(message || '').trim();
+      statusEl.textContent = text;
+      statusEl.hidden = !text;
+      if (text) statusEl.removeAttribute('hidden');
+      else statusEl.setAttribute('hidden', '');
+    }
+    const addBtn = slot.querySelector('#cl-pkg-add-btn');
+    const inputEl = slot.querySelector('#cl-pkg-input');
+    const verSel = slot.querySelector('#cl-pkg-version-select');
+    if (addBtn) addBtn.disabled = Boolean(isBusy);
+    if (inputEl) inputEl.disabled = Boolean(isBusy);
+    if (verSel) verSel.disabled = Boolean(isBusy);
+    if (typeof slot.querySelectorAll === 'function') {
+      const rowControls = slot.querySelectorAll(
+        '[data-pkg-version-select], [data-cl-action="remove-package"], [data-cl-action="install-detected-package"]'
+      );
+      for (const el of Array.from(rowControls) as any[]) {
+        el.disabled = Boolean(isBusy);
+      }
+    }
+  }
+
+  _setPackagesModalError(message) {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const errEl = slot.querySelector('#cl-pkg-error');
+    if (!errEl) return;
+    const text = String(message || '').trim();
+    errEl.textContent = text;
+    errEl.hidden = !text;
+    if (text) errEl.removeAttribute('hidden');
+    else errEl.setAttribute('hidden', '');
+  }
+
+  _closePkgSuggestions(cancelPending = false) {
+    if (cancelPending) {
+      if (this._pkgSearchTimer) {
+        clearTimeout(this._pkgSearchTimer);
+        this._pkgSearchTimer = null;
+      }
+      if (this._pkgSearchAbort) {
+        try {
+          this._pkgSearchAbort.abort();
+        } catch (err) {
+          this.logger.debug('Aborted pending package search on close.', err);
+        }
+        this._pkgSearchAbort = null;
+      }
+      this._pkgSearchSeq = (this._pkgSearchSeq || 0) + 1;
+    }
+    this._pkgDropdownOpen = false;
+    this._pkgSuggestionIndex = -1;
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const input = slot.querySelector('#cl-pkg-input');
+    const list = slot.querySelector('#cl-pkg-suggestions');
+    if (input) {
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    }
+    if (list) {
+      list.innerHTML = '';
+      list.hidden = true;
+      list.setAttribute('hidden', '');
+    }
+  }
+
+  _renderPkgSuggestions(items, emptyMessage = '') {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    const input = slot.querySelector('#cl-pkg-input');
+    const list = slot.querySelector('#cl-pkg-suggestions');
+    if (!input || !list) return;
+
+    const listItems = Array.isArray(items) ? items : [];
+    this._pkgSuggestions = listItems;
+    if (listItems.length === 0 && !emptyMessage) {
+      this._closePkgSuggestions();
+      return;
+    }
+
+    this._pkgDropdownOpen = true;
+    input.setAttribute('aria-expanded', 'true');
+    list.hidden = false;
+    list.removeAttribute('hidden');
+
+    if (listItems.length === 0) {
+      this._pkgSuggestionIndex = -1;
+      input.removeAttribute('aria-activedescendant');
+      list.innerHTML = `<div class="cl-pkg-suggestion__empty" role="presentation">${escapeHtml(emptyMessage)}</div>`;
+      return;
+    }
+
+    if (this._pkgSuggestionIndex >= listItems.length) {
+      this._pkgSuggestionIndex = 0;
+    }
+
+    list.innerHTML = listItems
+      .map((item, idx) => {
+        const isActive = idx === this._pkgSuggestionIndex;
+        const optId = `cl-pkg-opt-${idx}`;
+        const desc = item.description ? String(item.description).slice(0, 110) : '';
+        return `
+          <div
+            id="${optId}"
+            class="cl-pkg-suggestion${isActive ? ' active' : ''}"
+            role="option"
+            aria-selected="${isActive ? 'true' : 'false'}"
+            data-pkg-opt-index="${idx}"
+          >
+            <div class="cl-pkg-suggestion__top">
+              <span class="cl-pkg-suggestion__name">${escapeHtml(item.name)}</span>
+              <span class="cl-pkg-suggestion__ver">${escapeHtml(item.version || 'latest')}</span>
+            </div>
+            ${desc ? `<div class="cl-pkg-suggestion__desc">${escapeHtml(desc)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    if (this._pkgSuggestionIndex >= 0) {
+      const activeId = `cl-pkg-opt-${this._pkgSuggestionIndex}`;
+      input.setAttribute('aria-activedescendant', activeId);
+      const activeEl = list.querySelector(`#${activeId}`);
+      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({ block: 'nearest' });
+      }
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  _selectPkgSuggestion(index) {
+    const items = Array.isArray(this._pkgSuggestions) ? this._pkgSuggestions : [];
+    const chosen = items[index];
+    if (!chosen || !chosen.name) return;
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const input = slot && slot.querySelector('#cl-pkg-input');
+    const verSel = slot && slot.querySelector('#cl-pkg-version-select');
+    if (input) {
+      input.value = chosen.name;
+    }
+    this._closePkgSuggestions();
+    this._setPackagesModalError('');
+    if (verSel) {
+      this._populatePkgVersionSelect(verSel, chosen.name, 'latest', chosen.version || null);
+    }
+    if (input && typeof input.focus === 'function') {
+      input.focus();
+    }
+  }
+
+  async _searchNpmRegistry(rawQuery) {
+    const query = String(rawQuery || '').trim();
+    const baseQuery = query.startsWith('@')
+      ? query.indexOf('@', 1) > 0
+        ? query.slice(0, query.indexOf('@', 1))
+        : query
+      : query.includes('@')
+        ? query.slice(0, query.indexOf('@'))
+        : query;
+
+    if (baseQuery.length < 2) {
+      this._closePkgSuggestions();
+      return;
+    }
+
+    if (this._pkgSearchAbort) {
+      try {
+        this._pkgSearchAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted previous npm registry search.', err);
+      }
+      this._pkgSearchAbort = null;
+    }
+
+    const seq = (this._pkgSearchSeq = (this._pkgSearchSeq || 0) + 1);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    this._pkgSearchAbort = controller;
+
+    const fetchFn =
+      this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function'
+        ? this.shell.options.fetchImpl
+        : typeof fetch === 'function'
+          ? fetch.bind(globalThis)
+          : null;
+    if (!fetchFn) return;
+
+    this._renderPkgSuggestions([], `Searching npm registry for "${baseQuery}"...`);
+
+    try {
+      const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(baseQuery)}&size=8`;
+      const res = await fetchFn(url, controller ? { signal: controller.signal } : undefined);
+      if (seq !== this._pkgSearchSeq) return;
+      if (!res || !res.ok) {
+        const status = res && res.status ? `HTTP ${res.status}` : 'network error';
+        this._renderPkgSuggestions(
+          [],
+          `Registry search unavailable (${status}). Press Enter to install directly.`
+        );
+        return;
+      }
+      const data = await res.json();
+      if (seq !== this._pkgSearchSeq) return;
+      const objects = Array.isArray(data && data.objects) ? data.objects : [];
+      const results = objects
+        .map((entry) => {
+          const pkg = (entry && entry.package) || entry || {};
+          return {
+            name: String(pkg.name || ''),
+            version: String(pkg.version || 'latest'),
+            description: String(pkg.description || '')
+          };
+        })
+        .filter((item) => Boolean(item.name));
+      this._pkgSuggestionIndex = -1;
+      if (results.length === 0) {
+        this._renderPkgSuggestions([], `No npm packages found matching "${baseQuery}".`);
+      } else {
+        this._renderPkgSuggestions(results);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (seq !== this._pkgSearchSeq) return;
+      this.logger.debug('npm registry search failed.', err);
+      this._renderPkgSuggestions(
+        [],
+        'Could not reach npm registry (offline?). You can still enter an exact package name.'
+      );
+    }
+  }
+
+  async _fetchNpmPackageVersions(pkgName, signal = undefined) {
+    const clean = String(pkgName || '').trim();
+    if (!clean) return null;
+    const cache = this._pkgVersionCache || (this._pkgVersionCache = new Map());
+    if (cache.has(clean)) return cache.get(clean);
+
+    const fetchFn =
+      this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function'
+        ? this.shell.options.fetchImpl
+        : typeof fetch === 'function'
+          ? fetch.bind(globalThis)
+          : null;
+    if (!fetchFn) return null;
+
+    const encodedPath = clean.split('/').map(encodeURIComponent).join('/');
+    try {
+      const jsdUrl = `https://data.jsdelivr.com/v1/packages/npm/${encodedPath}`;
+      const res = await fetchFn(jsdUrl, signal ? { signal } : undefined);
+      if (res && res.ok) {
+        const data = await res.json();
+        const latest =
+          (data && data.tags && data.tags.latest) ||
+          (Array.isArray(data && data.versions) && data.versions[0]
+            ? typeof data.versions[0] === 'string'
+              ? data.versions[0]
+              : data.versions[0].version
+            : '');
+        const rawVersions = Array.isArray(data && data.versions) ? data.versions : [];
+        const versions = rawVersions
+          .map((v) => (typeof v === 'string' ? v : v && v.version ? String(v.version) : ''))
+          .filter(Boolean)
+          .slice(0, 25);
+        const info = { latest: latest || versions[0] || '', versions };
+        cache.set(clean, info);
+        return info;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return null;
+      this.logger.debug('jsDelivr version lookup failed; trying npm registry.', clean, err);
+    }
+
+    try {
+      const npmUrl = `https://registry.npmjs.org/${encodeURIComponent(clean)}`;
+      const res = await fetchFn(npmUrl, {
+        headers: { Accept: 'application/vnd.npm.install-v1+json' },
+        ...(signal ? { signal } : {})
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        const latest = (data && data['dist-tags'] && data['dist-tags'].latest) || '';
+        const allKeys =
+          data && data.versions && typeof data.versions === 'object'
+            ? Object.keys(data.versions).reverse().slice(0, 25)
+            : [];
+        const info = { latest: latest || allKeys[0] || '', versions: allKeys };
+        cache.set(clean, info);
+        return info;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return null;
+      this.logger.debug('npm registry version lookup failed.', clean, err);
+    }
+    return null;
+  }
+
+  async _populatePkgVersionSelect(
+    selectEl,
+    pkgName,
+    currentVersion = 'latest',
+    fallbackLatest = null
+  ) {
+    if (!selectEl || !pkgName) return;
+    if (fallbackLatest) {
+      selectEl.innerHTML = this._buildVersionSelectOptionsHtml(currentVersion, {
+        latest: fallbackLatest,
+        versions: [fallbackLatest]
+      });
+    }
+    const info = await this._fetchNpmPackageVersions(pkgName);
+    if (!info) return;
+    const desired = selectEl.value || currentVersion || 'latest';
+    selectEl.innerHTML = this._buildVersionSelectOptionsHtml(desired, info);
+    selectEl.dataset.versionsLoaded = '1';
+  }
+
+  _submitPkgModalInput() {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const input = slot
+      ? slot.querySelector('#cl-pkg-input')
+      : this.container.querySelector('#cl-pkg-input');
+    const verSel = slot ? slot.querySelector('#cl-pkg-version-select') : null;
+    if (!input) return;
+    const raw = String(input.value || '').trim();
+    if (!raw) return;
+    const hasExplicitVer = raw.startsWith('@') ? raw.indexOf('@', 1) > 0 : raw.indexOf('@') > 0;
+    const chosenVer = verSel && verSel.value ? String(verSel.value).trim() : 'latest';
+    const spec =
+      hasExplicitVer || !chosenVer || chosenVer === 'latest' ? raw : `${raw}@${chosenVer}`;
+    this._closePkgSuggestions(true);
+    this.addNpmPackage(spec);
+  }
+
+  _syncAfterPackageMutation() {
+    if (this.shell && this.shell.vfs) {
+      this._syncVfsSnapshot(null, true, { suppressAutoOpenTabs: true });
+    }
+    this._saveState();
+    this._syncAllModels();
+    if (this.activeFile === 'package.json' || this.activeFile === 'package-lock.json') {
+      this._syncActiveFileToView();
+    }
+    this._renderFileLists();
+    this._renderTabs();
+    this._updateStatusBar();
+    this._refreshPackagesModalList();
+  }
+
+  showPackagesModal() {
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return;
+    this._cleanupPackagesModalState();
+    this._captureModalReturnFocus();
     const builtins = [
       'node:fs',
       'node:path',
@@ -22459,36 +26717,20 @@ class CodeLabWorkbench {
               </div>
             </div>
             <div class="codelab-modal__body">
-              <div class="cl-ui-form-row">
-                <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package" placeholder="Add npm package (e.g. zod, lru-cache, nanoid@5.0.0)..." />
-                <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="add-package">+ Add Dependency</button>
-              </div>
-              <div style="margin-bottom:16px;">
-                <div class="cl-ui-section-label">
-                  External NPM Packages (${pkgs.length})
+              <div class="cl-ui-form-row cl-pkg-add-row">
+                <div class="cl-pkg-combobox">
+                  <input id="cl-pkg-input" class="cl-ui-input cl-ui-input--mono" type="text" aria-label="Add npm package" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cl-pkg-suggestions" autocomplete="off" spellcheck="false" placeholder="Search npm registry (e.g. zod, nanoid, lodash)..." />
+                  <div id="cl-pkg-suggestions" class="cl-pkg-suggestions" role="listbox" aria-label="npm package search results" hidden></div>
                 </div>
-                ${
-                  pkgs.length === 0
-                    ? `
-                  <div class="cl-ui-card-note">
-                    No external npm packages imported yet. Any <code>import ... from 'pkg'</code> or <code>require('pkg')</code> in your code is automatically resolved via <strong>jsDelivr</strong> when you run or test.
-                  </div>
-                `
-                    : `
-                  <div class="cl-ui-stack-xs">
-                    ${pkgs
-                      .map(
-                        (p) => `
-                      <div class="cl-ui-pkg-row">
-                        <span class="cl-ui-pkg-row__name">${escapeHtml(p.name)}</span>
-                        <span class="cl-ui-pkg-row__meta">${escapeHtml(p.version)} · jsDelivr</span>
-                      </div>
-                    `
-                      )
-                      .join('')}
-                  </div>
-                `
-                }
+                <select id="cl-pkg-version-select" class="cl-ui-select cl-pkg-version-select" aria-label="Package version">
+                  <option value="latest" selected>latest</option>
+                </select>
+                <button type="button" id="cl-pkg-add-btn" class="codelab-btn codelab-btn--primary" data-cl-action="add-package">+ Add Dependency</button>
+              </div>
+              <div id="cl-pkg-status" class="cl-pkg-status" role="status" aria-live="polite" hidden></div>
+              <div id="cl-pkg-error" class="cl-pkg-error" role="alert" hidden></div>
+              <div id="cl-pkg-list-section" style="margin-bottom:16px;">
+                ${this._renderPackagesListMarkup()}
               </div>
               <div>
                 <div class="cl-ui-section-label">
@@ -22508,49 +26750,237 @@ class CodeLabWorkbench {
           </div>
         </dialog>
       `;
-    this._openModalDialog(slot, { initialFocus: '#cl-pkg-input' });
+    this._openModalDialog(slot, {
+      initialFocus: '#cl-pkg-input',
+      onRequestClose: (reason) => {
+        if (reason === 'escape' && this._pkgDropdownOpen) {
+          this._closePkgSuggestions();
+          return false;
+        }
+        return true;
+      }
+    });
 
     const input = slot.querySelector('#cl-pkg-input');
+    const suggestionsEl = slot.querySelector('#cl-pkg-suggestions');
+    const listSection = slot.querySelector('#cl-pkg-list-section');
+
     if (input) {
       input.focus();
+      input.addEventListener('input', () => {
+        this._pkgSuggestionIndex = -1;
+        this._setPackagesModalError('');
+        if (this._pkgSearchTimer) {
+          clearTimeout(this._pkgSearchTimer);
+          this._pkgSearchTimer = null;
+        }
+        const val = String(input.value || '').trim();
+        if (val.length < 2) {
+          this._closePkgSuggestions();
+          return;
+        }
+        this._pkgSearchTimer = setTimeout(() => {
+          this._pkgSearchTimer = null;
+          this._searchNpmRegistry(input.value);
+        }, 250);
+      });
+
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && input.value.trim()) {
+        const items = Array.isArray(this._pkgSuggestions) ? this._pkgSuggestions : [];
+        if (e.key === 'ArrowDown') {
+          if (this._pkgDropdownOpen && items.length > 0) {
+            e.preventDefault();
+            this._pkgSuggestionIndex = (this._pkgSuggestionIndex + 1) % items.length;
+            this._renderPkgSuggestions(items);
+          }
+        } else if (e.key === 'ArrowUp') {
+          if (this._pkgDropdownOpen && items.length > 0) {
+            e.preventDefault();
+            this._pkgSuggestionIndex =
+              this._pkgSuggestionIndex <= 0 ? items.length - 1 : this._pkgSuggestionIndex - 1;
+            this._renderPkgSuggestions(items);
+          }
+        } else if (e.key === 'Escape') {
+          if (this._pkgDropdownOpen) {
+            e.preventDefault();
+            if (typeof e.stopPropagation === 'function') e.stopPropagation();
+            this._closePkgSuggestions();
+          }
+        } else if (e.key === 'Enter') {
           if (e.isComposing || e.keyCode === 229) return;
           e.preventDefault();
-          this.addNpmPackage(input.value.trim());
+          if (
+            this._pkgDropdownOpen &&
+            this._pkgSuggestionIndex >= 0 &&
+            items[this._pkgSuggestionIndex]
+          ) {
+            this._selectPkgSuggestion(this._pkgSuggestionIndex);
+          } else if (input.value.trim()) {
+            this._submitPkgModalInput();
+          }
         }
+      });
+    }
+
+    if (suggestionsEl) {
+      suggestionsEl.addEventListener('mousedown', (e) => {
+        const opt =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-opt-index]')
+            : null;
+        if (!opt) return;
+        e.preventDefault();
+        const idx = Number(opt.dataset ? opt.dataset.pkgOptIndex : -1);
+        if (idx >= 0) this._selectPkgSuggestion(idx);
+      });
+    }
+
+    if (listSection) {
+      const handleLazyVersions = (e) => {
+        const sel =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-version-select]')
+            : null;
+        if (!sel || (sel.dataset && sel.dataset.versionsLoaded === '1')) return;
+        const pkgName = sel.dataset ? sel.dataset.pkgVersionSelect : '';
+        if (pkgName) {
+          this._populatePkgVersionSelect(sel, pkgName, sel.value || 'latest');
+        }
+      };
+      listSection.addEventListener('focusin', handleLazyVersions);
+      listSection.addEventListener('pointerdown', handleLazyVersions);
+      listSection.addEventListener('change', (e) => {
+        const sel =
+          e.target && typeof e.target.closest === 'function'
+            ? e.target.closest('[data-pkg-version-select]')
+            : null;
+        if (!sel) return;
+        const pkgName = sel.dataset ? sel.dataset.pkgVersionSelect : '';
+        const prevVer = sel.dataset ? sel.dataset.prevVersion : '';
+        const nextVer = sel.value;
+        if (!pkgName || !nextVer || nextVer === prevVer) return;
+        this.changeNpmPackageVersion(pkgName, nextVer, sel, prevVer);
       });
     }
   }
 
-  addNpmPackage(rawSpec) {
-    const spec = rawSpec.trim();
-    if (!spec) return;
-    let name = spec;
-    let version = 'latest';
-    const atIdx = spec.lastIndexOf('@');
-    if (atIdx > 0) {
-      name = spec.slice(0, atIdx);
-      version = spec.slice(atIdx + 1) || 'latest';
-    }
-    let pkgJson = { name: this.labId, version: '1.0.0', dependencies: {} };
-    if (this.files['package.json']) {
-      try {
-        pkgJson = JSON.parse(this.files['package.json']);
-      } catch (err) {
-        this.logger.warn('Malformed package.json when adding dependency; reinitializing.', err);
+  async addNpmPackage(rawSpec, opts: any = {}) {
+    const spec = String(rawSpec || '').trim();
+    if (!spec) return { ok: false, error: 'Package name cannot be empty.' };
+
+    this._setPackagesModalError('');
+    this._setPackagesModalStatus(`Installing ${spec}...`, true);
+
+    try {
+      if (!this.shell && typeof createPosixShell === 'function') {
+        this._initShell();
       }
+      if (!this.shell || typeof this.shell.installPackages !== 'function') {
+        const errMsg = 'Built-in shell package engine is unavailable.';
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      this._syncFilesToShellVfs();
+      const res = await this.shell.installPackages([spec], {
+        strict: true,
+        replaceExisting: Boolean(opts && opts.replaceExisting),
+        onLine: (info) => {
+          if (!info) return;
+          if (info.error) {
+            this._setPackagesModalError(info.error);
+          } else if (info.name) {
+            this._setPackagesModalStatus(
+              `Installing ${spec}... (+ ${info.name}@${info.version || 'latest'})`,
+              true
+            );
+          }
+        }
+      });
+
+      if (!res || !res.ok) {
+        const errMsg =
+          (res && res.failed && res.failed[0] && res.failed[0].reason) ||
+          (res && res.warning) ||
+          `Failed to install "${spec}". Check the package name or network connection.`;
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      const installedSpec =
+        res.directSpecs && res.directSpecs[0]
+          ? `${res.directSpecs[0].name}@${res.directSpecs[0].version || res.directSpecs[0].range || 'latest'}`
+          : spec;
+
+      this._syncAfterPackageMutation();
+      const slot = this.container && this.container.querySelector('#cl-modal-slot');
+      const input = slot && slot.querySelector('#cl-pkg-input');
+      const verSel = slot && slot.querySelector('#cl-pkg-version-select');
+      if (input && !opts.replaceExisting) {
+        input.value = '';
+      }
+      if (verSel && !opts.replaceExisting) {
+        verSel.innerHTML = '<option value="latest" selected>latest</option>';
+        verSel.value = 'latest';
+      }
+      this._setPackagesModalStatus(`Installed ${installedSpec} into virtual node_modules.`, false);
+      this._setPackagesModalError('');
+      return { ok: true, result: res };
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : String(err);
+      this.logger.warn('addNpmPackage failed.', err);
+      this._setPackagesModalStatus('', false);
+      this._setPackagesModalError(`Failed to install "${spec}": ${errMsg}`);
+      return { ok: false, error: errMsg };
     }
-    if (!pkgJson.dependencies || typeof pkgJson.dependencies !== 'object') {
-      pkgJson.dependencies = {};
+  }
+
+  async changeNpmPackageVersion(pkgName, version, selectEl = null, prevVersion = '') {
+    const cleanName = String(pkgName || '').trim();
+    const cleanVer = String(version || '').trim();
+    if (!cleanName) return { ok: false, error: 'Missing package name.' };
+    const spec = !cleanVer || cleanVer === 'latest' ? cleanName : `${cleanName}@${cleanVer}`;
+    const res = await this.addNpmPackage(spec, { replaceExisting: true });
+    if (!res.ok && selectEl && prevVersion) {
+      selectEl.value = prevVersion;
     }
-    pkgJson.dependencies[name] = version;
-    this.files['package.json'] = JSON.stringify(pkgJson, null, 2) + '\n';
-    this._saveState();
-    this._syncAllModels();
-    this._renderFileLists();
-    this._updateStatusBar();
-    this.showPackagesModal();
+    return res;
+  }
+
+  async removeNpmPackage(pkgName) {
+    const cleanName = String(pkgName || '').trim();
+    if (!cleanName) return { ok: false, error: 'Missing package name.' };
+    this._setPackagesModalError('');
+    this._setPackagesModalStatus(`Removing ${cleanName}...`, true);
+
+    try {
+      if (!this.shell && typeof createPosixShell === 'function') {
+        this._initShell();
+      }
+      if (!this.shell || typeof this.shell.uninstallPackage !== 'function') {
+        const errMsg = 'Built-in shell package engine is unavailable.';
+        this._setPackagesModalStatus('', false);
+        this._setPackagesModalError(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      this._syncFilesToShellVfs();
+      this.shell.uninstallPackage(cleanName);
+      this._syncAfterPackageMutation();
+      this._setPackagesModalStatus(
+        `Removed ${cleanName} from package.json and node_modules.`,
+        false
+      );
+      return { ok: true, name: cleanName };
+    } catch (err) {
+      const errMsg = err && err.message ? err.message : String(err);
+      this.logger.warn('removeNpmPackage failed.', err);
+      this._setPackagesModalStatus('', false);
+      this._setPackagesModalError(`Failed to remove "${cleanName}": ${errMsg}`);
+      return { ok: false, error: errMsg };
+    }
   }
 
   showSolutionModal() {
@@ -22727,6 +27157,8 @@ class CodeLabWorkbench {
 
   closeModal(opts: any = {}) {
     this._lastBackdropPointerDownTarget = null;
+    this._cleanupPackagesModalState();
+    this._paletteFileSelectCallback = null;
     if (this._paletteAria) {
       this._paletteAria.collapse();
       this._paletteAria = null;
@@ -22786,17 +27218,24 @@ class CodeLabWorkbench {
     this.closeModal();
   }
 
-  applyReferenceSolution() {
+  applyReferenceSolution(targetFile = null) {
     const refFiles = this._getBaseFilesForModeAndLang('sandbox', this.lang);
-    const targetFile = refFiles[this.activeFile] ? this.activeFile : this._pickDefaultFile();
-    if (refFiles[targetFile]) {
-      this.files[targetFile] = refFiles[targetFile];
-      this._saveState();
-      this._syncAllModels();
-      this._syncActiveFileToView();
+    const file = targetFile || this.activeFile || this._pickDefaultFile();
+    if (
+      !file ||
+      !refFiles ||
+      !Object.prototype.hasOwnProperty.call(refFiles, file) ||
+      typeof refFiles[file] !== 'string'
+    ) {
+      return false;
     }
+    this.files[file] = refFiles[file];
+    this._saveState();
+    this._syncAllModels();
+    this._syncActiveFileToView();
     this.closeModal();
     this.runTests();
+    return true;
   }
 
   // ── Execution Engine (Web Worker + Virtual Node Runtime) ───────────────
@@ -22845,32 +27284,10 @@ class CodeLabWorkbench {
         : this.shell && this.shell.vfs
           ? this.shell.vfs
           : undefined;
-    const entrySource =
-      execOptions &&
-      execOptions.entry &&
-      execOptions.files &&
-      typeof execOptions.files[execOptions.entry] === 'string'
-        ? execOptions.files[execOptions.entry]
-        : execOptions && typeof execOptions.replCode === 'string'
-          ? execOptions.replCode
-          : '';
-    const hasActivePortServers = Boolean(
-      this.portTable &&
-      typeof this.portTable.listServers === 'function' &&
-      this.portTable.listServers().length > 0
-    );
-    const needsPortTable = Boolean(
-      (execOptions && (execOptions.activePortTable || execOptions.portTable)) ||
-      hasActivePortServers ||
-      /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(
-        entrySource
-      )
-    );
     const payload = {
       ...execOptions,
       ...(liveVfs ? { vfs: liveVfs } : {}),
-      ...(needsPortTable &&
-      this.portTable &&
+      ...(this.portTable &&
       (!execOptions || (!execOptions.activePortTable && !execOptions.portTable))
         ? { activePortTable: this.portTable }
         : {}),
@@ -22915,9 +27332,19 @@ class CodeLabWorkbench {
             `Fetching ${detectedList.map((d) => (typeof d === 'string' ? d : d.name)).join(', ')}...`
           );
         }
-        const preloaded = await root.CodeLabRuntime.preloadNpmPackages(payload.files, (pkgName) => {
-          this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
-        });
+        const preloaded = await root.CodeLabRuntime.preloadNpmPackages(
+          payload.files,
+          (pkgName) => {
+            this._setRuntimeStatus('fetching', `Fetching ${pkgName} from jsDelivr CDN...`);
+          },
+          (_spec, errMsg) => {
+            this._pushTerminalLog({
+              type: 'stderr',
+              text: `[npm] ${errMsg}`
+            });
+            this._renderDrawerBody();
+          }
+        );
         // Hand the fetched module sources to the runtime so the Web Worker
         // (which has an isolated module cache) can resolve them from node_modules.
         if (preloaded && typeof preloaded === 'object' && Object.keys(preloaded).length > 0) {
@@ -22954,10 +27381,8 @@ class CodeLabWorkbench {
         res = await root.CodeLabRuntime.executeInVirtualRuntime(payload);
       } else if (typeof root.CodeLabRuntime?.executeInWorker === 'function') {
         res = await root.CodeLabRuntime.executeInWorker(payload);
-      } else if (typeof root.CodeLabRuntime?.executeInVirtualRuntime === 'function') {
-        res = await root.CodeLabRuntime.executeInVirtualRuntime(payload);
       } else {
-        throw new Error('CodeLabRuntime is not loaded.');
+        throw new Error('CodeLabRuntime isolated worker execution is not available.');
       }
       const elapsed = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
@@ -23238,7 +27663,7 @@ class CodeLabWorkbench {
   }
 
   async runActiveFile() {
-    const file = this.activeFile || this._pickDefaultFile();
+    const file = this.getFocusedFile() || this._pickDefaultFile();
     if (!file) {
       this._pushTerminalLog({ type: 'stderr', text: 'No active file to run.' });
       this.drawerTab = 'terminal';
@@ -23390,16 +27815,168 @@ class CodeLabWorkbench {
   }
 
   async formatActiveDocument() {
-    if (!this.activeFile) return;
-    const file = this.activeFile;
+    const file = this.getFocusedFile();
+    if (!file) return;
     const code = this.files[file] || '';
     if (!code) return;
 
     const syncFormattedToEditors = (formatted) => {
       if (formatted === code) return;
+      const primaryFb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+      const secFb = this.container
+        ? this.container.querySelector('#cl-fallback-editor-secondary')
+        : null;
+      const primaryGroup =
+        typeof this._getPrimaryGroup === 'function' ? this._getPrimaryGroup() : null;
+      const secGroup =
+        typeof this._getSecondaryGroup === 'function' ? this._getSecondaryGroup() : null;
+      const syncPrimaryFb = Boolean(
+        primaryFb && (primaryGroup ? primaryGroup.activeFile === file : this.activeFile === file)
+      );
+      const syncSecondaryFb = Boolean(secFb && secGroup && secGroup.activeFile === file);
+
+      // Ensure fallback history captures the pre-format content before mutating this.files[file].
+      if (syncPrimaryFb || syncSecondaryFb) {
+        this._ensureFallbackHistoryEntry(file);
+      }
+
       this.files[file] = formatted;
-      if (this.editor && this.editor.getModel()) {
-        this.editor.setValue(formatted);
+
+      const targetEditor =
+        (typeof this.getFocusedEditor === 'function' ? this.getFocusedEditor() : null) ||
+        this.editor;
+      const model =
+        targetEditor && typeof targetEditor.getModel === 'function'
+          ? targetEditor.getModel()
+          : this.editor && typeof this.editor.getModel === 'function'
+            ? this.editor.getModel()
+            : null;
+      if (model) {
+        const modelAlreadySynced =
+          typeof model.getValue === 'function' && model.getValue() === formatted;
+        if (!modelAlreadySynced) {
+          const boundEditors = [];
+          const groups = Array.isArray(this.editorGroups) ? this.editorGroups : [];
+          for (const grp of groups) {
+            if (
+              grp &&
+              grp.editor &&
+              typeof grp.editor.getModel === 'function' &&
+              grp.editor.getModel() === model &&
+              !boundEditors.includes(grp.editor)
+            ) {
+              boundEditors.push(grp.editor);
+            }
+          }
+          if (this.editor && !boundEditors.includes(this.editor)) {
+            boundEditors.push(this.editor);
+          }
+
+          const savedStates = boundEditors.map((ed) => {
+            const rawSelections =
+              typeof ed.getSelections === 'function'
+                ? ed.getSelections()
+                : typeof ed.getSelection === 'function' && ed.getSelection()
+                  ? [ed.getSelection()]
+                  : null;
+            const selections =
+              Array.isArray(rawSelections) && rawSelections.length > 0 ? rawSelections : null;
+            const position = typeof ed.getPosition === 'function' ? ed.getPosition() : null;
+            const scrollTop = typeof ed.getScrollTop === 'function' ? ed.getScrollTop() : null;
+            const scrollLeft = typeof ed.getScrollLeft === 'function' ? ed.getScrollLeft() : null;
+            return { ed, selections, position, scrollTop, scrollLeft };
+          });
+
+          if (
+            typeof model.pushEditOperations === 'function' &&
+            typeof model.getFullModelRange === 'function'
+          ) {
+            const primaryState =
+              savedStates.find((s) => s.ed === this.editor) || savedStates[0] || null;
+            const beforeCursorState = primaryState ? primaryState.selections : null;
+            if (typeof model.pushStackElement === 'function') {
+              model.pushStackElement();
+            }
+            model.pushEditOperations(
+              beforeCursorState,
+              [
+                {
+                  range: model.getFullModelRange(),
+                  text: formatted,
+                  forceMoveMarkers: true
+                }
+              ],
+              () => beforeCursorState
+            );
+            if (typeof model.pushStackElement === 'function') {
+              model.pushStackElement();
+            }
+          } else {
+            this.editor.setValue(formatted);
+          }
+
+          const formattedLines = formatted.split('\n');
+          const maxLine =
+            typeof model.getLineCount === 'function'
+              ? Math.max(1, model.getLineCount())
+              : Math.max(1, formattedLines.length);
+          const clampPos = (lineNumber, column) => {
+            const line = Math.max(1, Math.min(maxLine, Math.floor(Number(lineNumber) || 1)));
+            const maxCol =
+              typeof model.getLineMaxColumn === 'function'
+                ? Math.max(1, model.getLineMaxColumn(line))
+                : (formattedLines[line - 1] || '').length + 1;
+            const col = Math.max(1, Math.min(maxCol, Math.floor(Number(column) || 1)));
+            return { lineNumber: line, column: col };
+          };
+
+          for (const state of savedStates) {
+            const { ed, selections, position, scrollTop, scrollLeft } = state;
+            let restoredPos = null;
+            if (selections && typeof ed.setSelections === 'function') {
+              const clampedSelections = selections.map((sel) => {
+                const start = clampPos(
+                  sel.selectionStartLineNumber ?? sel.startLineNumber ?? 1,
+                  sel.selectionStartColumn ?? sel.startColumn ?? 1
+                );
+                const end = clampPos(
+                  sel.positionLineNumber ?? sel.endLineNumber ?? start.lineNumber,
+                  sel.positionColumn ?? sel.endColumn ?? start.column
+                );
+                return {
+                  selectionStartLineNumber: start.lineNumber,
+                  selectionStartColumn: start.column,
+                  positionLineNumber: end.lineNumber,
+                  positionColumn: end.column
+                };
+              });
+              ed.setSelections(clampedSelections);
+              if (clampedSelections[0]) {
+                restoredPos = {
+                  lineNumber: clampedSelections[0].positionLineNumber,
+                  column: clampedSelections[0].positionColumn
+                };
+              }
+            } else if (position && typeof ed.setPosition === 'function') {
+              restoredPos = clampPos(position.lineNumber, position.column);
+              ed.setPosition(restoredPos);
+            }
+            if (typeof scrollTop === 'number' && typeof ed.setScrollTop === 'function') {
+              ed.setScrollTop(scrollTop);
+            }
+            if (typeof scrollLeft === 'number' && typeof ed.setScrollLeft === 'function') {
+              ed.setScrollLeft(scrollLeft);
+            }
+            if (ed === this.editor && restoredPos) {
+              this.cursorPos = {
+                lineNumber: restoredPos.lineNumber,
+                column: restoredPos.column,
+                ln: restoredPos.lineNumber,
+                col: restoredPos.column
+              };
+            }
+          }
+        }
       }
       if (
         this._sqlWorkbenchEditor &&
@@ -23413,13 +27990,52 @@ class CodeLabWorkbench {
           this._sqlWorkbenchEditor.setValue(formatted);
         }
       }
-      const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
-      if (fb && this.activeFile === file) {
-        fb.value = formatted;
-        const hist = this._ensureFallbackHistoryEntry(file);
-        hist.current = formatted;
+
+      const syncFallbackTextarea = (ta) => {
+        const prevStart = typeof ta.selectionStart === 'number' ? ta.selectionStart : 0;
+        const prevEnd = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : prevStart;
+        const prevScrollTop = typeof ta.scrollTop === 'number' ? ta.scrollTop : 0;
+        const prevScrollLeft = typeof ta.scrollLeft === 'number' ? ta.scrollLeft : 0;
+        ta.value = formatted;
+        const clampedStart = Math.max(0, Math.min(formatted.length, prevStart));
+        const clampedEnd = Math.max(clampedStart, Math.min(formatted.length, prevEnd));
+        if (typeof ta.setSelectionRange === 'function') {
+          try {
+            ta.setSelectionRange(clampedStart, clampedEnd);
+          } catch (_err) {
+            void _err;
+          }
+        } else {
+          ta.selectionStart = clampedStart;
+          ta.selectionEnd = clampedEnd;
+        }
+        ta.scrollTop = prevScrollTop;
+        if (typeof ta.scrollLeft === 'number') ta.scrollLeft = prevScrollLeft;
+        return { selStart: clampedStart, selEnd: clampedEnd };
+      };
+
+      let recordedSel = null;
+      if (syncPrimaryFb && primaryFb) {
+        const sel = syncFallbackTextarea(primaryFb);
+        if (this.activeGroupId !== 'secondary') recordedSel = sel;
         this._updateFallbackGutter();
       }
+      if (syncSecondaryFb && secFb) {
+        const sel = syncFallbackTextarea(secFb);
+        if (this.activeGroupId === 'secondary' || !recordedSel) recordedSel = sel;
+        if (typeof this._updateSecondaryFallbackGutter === 'function') {
+          this._updateSecondaryFallbackGutter();
+        }
+      }
+      if (syncPrimaryFb || syncSecondaryFb) {
+        this._recordFallbackEdit(
+          file,
+          formatted,
+          recordedSel ? recordedSel.selStart : formatted.length,
+          recordedSel ? recordedSel.selEnd : formatted.length
+        );
+      }
+
       this._saveState();
       this._notifyCodeChange(file, formatted);
     };
@@ -23439,7 +28055,7 @@ class CodeLabWorkbench {
     }
 
     if (file.endsWith('.sql')) {
-      const sqlPack = getSqlPack();
+      const sqlPack = getSqlPack() || (await ensureSqlPack());
       const tabSize = this.configuration ? this.configuration.get('editor.tabSize', 2) : 2;
       const formatted = this._sqlWorkbenchEditor
         ? this._sqlWorkbenchEditor.format()
@@ -23454,27 +28070,57 @@ class CodeLabWorkbench {
       return;
     }
 
-    if (
-      file.endsWith('.js') ||
-      file.endsWith('.ts') ||
-      file.endsWith('.jsx') ||
-      file.endsWith('.tsx')
-    ) {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const action = this.editor.getAction('editor.action.formatDocument');
+    if (/\.(?:js|ts|jsx|tsx|html|htm|css|scss|less)$/i.test(file)) {
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const action = focusedEditor.getAction('editor.action.formatDocument');
         if (action && typeof action.run === 'function') {
           await action.run();
-          const newCode = this.editor.getValue();
+          const newCode = focusedEditor.getValue();
           syncFormattedToEditors(newCode);
           return;
         }
       }
       // Lightweight indentation/trailing-whitespace normalization fallback when Monaco formatter is unavailable
       const normalized = code
+        .replace(/\r\n?/g, '\n')
         .split('\n')
         .map((line) => line.replace(/[ \t]+$/, ''))
         .join('\n');
       syncFormattedToEditors(normalized.endsWith('\n') ? normalized : normalized + '\n');
+    } else if (/\.(?:md|markdown|yaml|yml)$/i.test(file)) {
+      const isMarkdown = /\.(?:md|markdown)$/i.test(file);
+      const lines = code.replace(/\r\n?/g, '\n').split('\n');
+      let inFence = false;
+      let fenceChar = '';
+      let fenceLen = 0;
+      const formattedLines = lines.map((line) => {
+        if (isMarkdown) {
+          if (!inFence) {
+            const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+            if (openMatch) {
+              inFence = true;
+              fenceChar = openMatch[1][0];
+              fenceLen = openMatch[1].length;
+              return line.replace(/[ \t]+$/, '');
+            }
+            if (/\S[ ]{2,}$/.test(line)) {
+              return line.replace(/[ ]{2,}$/, '  ');
+            }
+            return line.replace(/[ \t]+$/, '');
+          }
+          const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+          if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+            inFence = false;
+            fenceChar = '';
+            fenceLen = 0;
+          }
+          return line.replace(/[ \t]+$/, '');
+        }
+        return line.replace(/[ \t]+$/, '');
+      });
+      const normalized = formattedLines.join('\n').replace(/\n+$/, '') + '\n';
+      syncFormattedToEditors(normalized);
     } else if (
       file.endsWith('.cpp') ||
       file.endsWith('.hpp') ||
@@ -23941,16 +28587,17 @@ class CodeLabWorkbench {
   }
 
   async _checkUrlSnapshot() {
-    if (typeof window === 'undefined' || !window.location || !window.location.hash) return;
+    if (this._destroyed) return false;
+    if (typeof window === 'undefined' || !window.location || !window.location.hash) return false;
     const hash = window.location.hash;
     const match = hash.match(/#(?:codelab|snapshot)=([^&]*)/);
-    if (!match) return;
+    if (!match) return false;
     const token = match[1];
     const {
       decompressWorkspaceSnapshotDetailed: detailedDecompressor,
       decompressWorkspaceSnapshot: legacyDecompressor
     } = this._getShareHelpers();
-    if (!detailedDecompressor && !legacyDecompressor) return;
+    if (!detailedDecompressor && !legacyDecompressor) return false;
     try {
       let result;
       if (detailedDecompressor) {
@@ -23967,53 +28614,107 @@ class CodeLabWorkbench {
             };
       }
 
+      if (this._destroyed) return false;
+
       if (!result || !result.ok) {
         const errorCode = (result && result.code) || 'corrupted_or_truncated';
         const errorMessage = (result && result.message) || '';
         this.logger.warn(`Failed to restore URL snapshot (${errorCode}).`, errorMessage);
         this._showSnapshotRestoreErrorBanner(errorCode, errorMessage);
-        return;
+        return false;
       }
 
       const snapshot = result.payload;
-      if (snapshot && snapshot.files && typeof snapshot.files === 'object') {
+      if (
+        snapshot &&
+        snapshot.files &&
+        typeof snapshot.files === 'object' &&
+        !Array.isArray(snapshot.files)
+      ) {
+        const rawEntries = Object.entries(snapshot.files);
+        const sanitizedFiles = this._buildSafeWorkspaceFilesRecord(snapshot.files, {
+          requireStringContent: true
+        });
+        if (rawEntries.length > 0 && Object.keys(sanitizedFiles).length === 0) {
+          this._showSnapshotRestoreErrorBanner(
+            'invalid_payload',
+            'Shared snapshot link decoded, but the workspace payload is invalid.'
+          );
+          return false;
+        }
         this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
-        this.files = { ...snapshot.files };
+        this._revokeFolderOpenTaskTrust();
+        this._restoredFromUrlSnapshot = true;
+        this._userEditSeq = (this._userEditSeq || 0) + 1;
+        const snapshotLang = snapshot.lang;
         if (
-          snapshot.lang &&
-          (snapshot.lang === 'js' ||
-            snapshot.lang === 'ts' ||
-            snapshot.lang === 'cpp' ||
-            snapshot.lang === 'py' ||
-            snapshot.lang === 'sql' ||
-            snapshot.lang === 'sh')
+          snapshotLang &&
+          (snapshotLang === 'js' ||
+            snapshotLang === 'ts' ||
+            snapshotLang === 'cpp' ||
+            snapshotLang === 'py' ||
+            snapshotLang === 'sql' ||
+            snapshotLang === 'sh') &&
+          snapshotLang !== this.lang
         ) {
-          this.lang = snapshot.lang;
+          this.setLanguage(snapshotLang);
+        }
+        this.files = sanitizedFiles;
+        this._savedSnapshot = { ...this.files };
+        if (this._dirtyFiles) this._dirtyFiles.clear();
+        this.folders = new Set();
+        for (const filePath of Object.keys(this.files)) {
+          const parts = filePath.split('/');
+          for (let i = 1; i < parts.length; i++) {
+            this.folders.add(parts.slice(0, i).join('/'));
+          }
         }
         if (snapshot.stdin) {
           this.customStdin = snapshot.stdin;
         }
-        if (snapshot.activeFile && this.files[snapshot.activeFile]) {
-          this.activeFile = snapshot.activeFile;
-        }
         this.openTabs = Object.keys(this.files);
+        const cleanActive =
+          typeof snapshot.activeFile === 'string' &&
+          !snapshot.activeFile.startsWith('/') &&
+          !snapshot.activeFile.startsWith('\\')
+            ? this._normalizeWorkspaceRelPath(snapshot.activeFile)
+            : null;
+        if (cleanActive && Object.prototype.hasOwnProperty.call(this.files, cleanActive)) {
+          this.activeFile = cleanActive;
+        } else {
+          this.activeFile =
+            this.openTabs.length > 0 ? this._pickDefaultFile() || this.openTabs[0] : null;
+        }
+        this.activeTab = this.activeFile;
+        this._syncFilesToShellVfs({ pruneExtraneous: true });
+        this._syncDotCodelabConfig({ isInitialMount: false });
+        this._lintAllWorkspaceFiles();
         this._renderFileLists();
         this._renderBreadcrumbs();
         this._syncAllModels();
-        if (this.activeFile) this.openFile(this.activeFile);
+        if (this.activeFile) {
+          this.openFile(this.activeFile);
+        } else {
+          this._syncActiveFileToView();
+        }
+        this._updateStatusBar();
         this._showToast('Restored workspace from snapshot URL', 'success');
+        return true;
       } else {
         this._showSnapshotRestoreErrorBanner(
           'invalid_payload',
           'Shared snapshot link decoded, but the workspace payload is invalid.'
         );
+        return false;
       }
     } catch (err) {
+      if (this._destroyed) return false;
       this.logger.warn('Failed to decompress URL snapshot.', err);
       this._showSnapshotRestoreErrorBanner(
         'corrupted_or_truncated',
         'Shared snapshot link appears truncated or corrupted and could not be restored.'
       );
+      return false;
     }
   }
 
@@ -24391,7 +29092,7 @@ class CodeLabWorkbench {
       runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...'
     );
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const sqlPack = getSqlPack();
+    const sqlPack = getSqlPack() || (await ensureSqlPack());
 
     let res = null;
     let caughtErr = null;
@@ -25519,18 +30220,23 @@ class CodeLabWorkbench {
     ) {
       this._diagnosticsStore = diagMod.createDiagnosticsStore();
       if (typeof this._diagnosticsStore.subscribe === 'function') {
-        this._diagnosticsUnsub = this._diagnosticsStore.subscribe(() => {
+        this._diagnosticsUnsub = this._diagnosticsStore.subscribe((items) => {
           if (this._destroyed || !this.container) return;
+          const snapshot = Array.isArray(items)
+            ? items
+            : typeof this._diagnosticsStore.getAll === 'function'
+              ? this._diagnosticsStore.getAll()
+              : [];
           const badgeEl = this.container.querySelector('#cl-problems-count');
-          if (badgeEl && typeof this._diagnosticsStore.getAll === 'function') {
-            const total = this._diagnosticsStore.getAll().length;
+          if (badgeEl) {
+            const total = snapshot.length;
             badgeEl.textContent = String(total);
             badgeEl.style.display = total > 0 ? 'inline-block' : 'none';
           }
           if (this.drawerTab === 'problems') {
-            this._renderDrawerBody();
+            this._renderDrawerBody(snapshot);
           }
-          this._updateStatusBar();
+          this._updateStatusBar(snapshot);
         });
       }
     }
@@ -25629,19 +30335,16 @@ class CodeLabWorkbench {
           'tasks'
         );
       }
-      if (isInitialMount) {
-        for (const task of this._workspaceTasks) {
-          if (task.runOn === 'folderOpen' && task.command) {
-            Promise.resolve()
-              .then(() => this.runTask(task.id))
-              .catch((err) => {
-                this.logger.warn(`Auto-task "${task.label}" failed on folderOpen.`, err);
-              });
-          }
-        }
+      if (!this._isBooting) {
+        this._handleFolderOpenTasks({ trigger: isInitialMount ? 'mount' : 'config-change' });
       }
     } else {
       this._workspaceTasks = [];
+      if (!this._isBooting) {
+        this._pendingFolderOpenTasks = [];
+        this._pendingFolderOpenFingerprint = '';
+        this._lastFolderOpenFingerprint = '';
+      }
       if (
         this._diagnosticsStore &&
         typeof this._diagnosticsStore.setFileDiagnostics === 'function'
@@ -26016,12 +30719,16 @@ class CodeLabWorkbench {
 
   _mountSettingsInline(settingsHost) {
     if (!settingsHost) return;
-    const mod = getModular();
-    if (!mod || typeof mod.SettingsDialogController !== 'function' || !this.configuration) {
+    const uiDialogs = getUiDialogsSync();
+    if (
+      !uiDialogs ||
+      typeof uiDialogs.SettingsDialogController !== 'function' ||
+      !this.configuration
+    ) {
       return;
     }
     if (!this._settingsDialog) {
-      this._settingsDialog = new mod.SettingsDialogController({
+      this._settingsDialog = new uiDialogs.SettingsDialogController({
         configuration: this.configuration,
         themes: this.themes || undefined,
         onOpenSettingsJson: () => this.openWorkspaceSettingsJson(),
@@ -26092,9 +30799,18 @@ class CodeLabWorkbench {
   }
 
   openSettings(opts: any = {}) {
-    const mod = getModular();
-    if (!mod || typeof mod.SettingsDialogController !== 'function' || !this.configuration) {
+    if (!this.configuration) {
       return this.openWorkspaceSettingsJson();
+    }
+    const uiDialogs = getUiDialogsSync();
+    if (!uiDialogs || typeof uiDialogs.SettingsDialogController !== 'function') {
+      return ensureUiDialogs().then((loaded) => {
+        if (this._destroyed) return undefined;
+        if (loaded && typeof loaded.SettingsDialogController === 'function') {
+          return this.openSettings(opts);
+        }
+        return this.openWorkspaceSettingsJson();
+      });
     }
     this._activeScmDiffFile = null;
     this.settingsTabOpen = true;
@@ -26889,6 +31605,7 @@ class CodeLabWorkbench {
     const count = Object.keys(report.files).length;
     const nextFiles =
       options && options.merge === true ? { ...(this.files || {}), ...report.files } : report.files;
+    this._revokeFolderOpenTaskTrust();
     this.setFiles(nextFiles, options);
     this._syncFilesToShellVfs();
     if (options && options.showToast && typeof this._showToast === 'function') {
@@ -26995,7 +31712,21 @@ class CodeLabWorkbench {
         if (m && typeof m.getValue === 'function' && m.getValue() !== content) {
           this._syncingModelFromFiles = true;
           try {
-            m.setValue(content);
+            if (
+              typeof m.pushEditOperations === 'function' &&
+              typeof m.getFullModelRange === 'function'
+            ) {
+              if (typeof m.pushUndoStop === 'function') m.pushUndoStop();
+              const fullRange = m.getFullModelRange();
+              m.pushEditOperations(
+                [],
+                [{ range: fullRange, text: content, forceMoveMarkers: true }],
+                () => null
+              );
+              if (typeof m.pushUndoStop === 'function') m.pushUndoStop();
+            } else {
+              m.setValue(content);
+            }
           } finally {
             this._syncingModelFromFiles = false;
           }
@@ -27074,7 +31805,8 @@ class CodeLabWorkbench {
         : [];
       optObj.exclude = Array.from(new Set([...existingEx, ...cfgExclude]));
     }
-    const res = searchMod.replaceInFiles(this.files || {}, optObj, optObj.replacement);
+    const prevFiles = { ...(this.files || {}) };
+    const res = searchMod.replaceInFiles(prevFiles, optObj, optObj.replacement);
     const nextFiles = res && (res.updatedFiles || res.files);
     const modifiedCount =
       res &&
@@ -27084,9 +31816,235 @@ class CodeLabWorkbench {
           ? res.filesAffected.length
           : 0);
     if (nextFiles && modifiedCount > 0) {
-      this._applyInPlaceWorkspaceUpdates(nextFiles, res.filesAffected);
+      const affected = Array.isArray(res.filesAffected)
+        ? res.filesAffected
+        : Object.keys(nextFiles).filter((k) => nextFiles[k] !== prevFiles[k]);
+      this._applyInPlaceWorkspaceUpdates(nextFiles, affected);
+      if (optObj.recordUndo !== false) {
+        const tx = this._recordReplaceTransaction({
+          query: String(optObj.query || ''),
+          replacement: String(optObj.replacement ?? ''),
+          replacedCount:
+            typeof res.replacedCount === 'number' ? res.replacedCount : affected.length,
+          filesAffected: affected,
+          beforeFiles: prevFiles,
+          afterFiles: nextFiles
+        });
+        if (tx) {
+          res.transactionId = tx.id;
+        }
+      }
     }
     return res;
+  }
+
+  _recordReplaceTransaction(params: any) {
+    if (!params || !Array.isArray(params.filesAffected) || params.filesAffected.length === 0) {
+      return null;
+    }
+    if (!Array.isArray(this._replaceUndoStack)) {
+      this._replaceUndoStack = [];
+    }
+    const snapshots: Record<string, { before: string; after: string }> = {};
+    const changedFiles: string[] = [];
+    for (const relPath of params.filesAffected) {
+      const before = String(
+        params.beforeFiles && Object.prototype.hasOwnProperty.call(params.beforeFiles, relPath)
+          ? params.beforeFiles[relPath]
+          : ''
+      );
+      const after = String(
+        params.afterFiles && Object.prototype.hasOwnProperty.call(params.afterFiles, relPath)
+          ? params.afterFiles[relPath]
+          : ''
+      );
+      if (before !== after) {
+        snapshots[relPath] = { before, after };
+        changedFiles.push(relPath);
+      }
+    }
+    if (changedFiles.length === 0) return null;
+    const tx = {
+      id: `replace-tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: Date.now(),
+      query: String(params.query || ''),
+      replacement: String(params.replacement ?? ''),
+      replacedCount: Number(params.replacedCount || changedFiles.length),
+      filesAffected: changedFiles,
+      snapshots
+    };
+    this._replaceUndoStack.push(tx);
+    const MAX_TRANSACTIONS = 20;
+    while (this._replaceUndoStack.length > MAX_TRANSACTIONS) {
+      this._replaceUndoStack.shift();
+    }
+    return tx;
+  }
+
+  _getCurrentFileContentForUndo(relPath: string): string {
+    if (this.models && typeof this.models.has === 'function' && this.models.has(relPath)) {
+      const m = this.models.get(relPath);
+      if (m && typeof m.getValue === 'function') {
+        return String(m.getValue());
+      }
+    }
+    if (this.files && Object.prototype.hasOwnProperty.call(this.files, relPath)) {
+      return String(this.files[relPath] ?? '');
+    }
+    return '';
+  }
+
+  _applyUndoReplaceFiles(tx: any, filesToRestore: string[]) {
+    if (!tx || !Array.isArray(filesToRestore) || filesToRestore.length === 0) {
+      return [];
+    }
+    const nextFiles = { ...(this.files || {}) };
+    const restored: string[] = [];
+    for (const relPath of filesToRestore) {
+      const snap = tx.snapshots && tx.snapshots[relPath];
+      if (!snap) continue;
+      nextFiles[relPath] = snap.before;
+      restored.push(relPath);
+    }
+    if (restored.length > 0) {
+      this._applyInPlaceWorkspaceUpdates(nextFiles, restored);
+    }
+    if (Array.isArray(this._replaceUndoStack)) {
+      const idx = this._replaceUndoStack.findIndex((item) => item && item.id === tx.id);
+      if (idx !== -1) this._replaceUndoStack.splice(idx, 1);
+    }
+    if (this._searchState && this._searchState.query) {
+      this._renderSearchSidebarResults();
+    }
+    this._showToast(
+      `Undid replacement across ${restored.length} ${restored.length === 1 ? 'file' : 'files'}.`,
+      'info'
+    );
+    return restored;
+  }
+
+  _openUndoReplaceConflictDialog(
+    tx: any,
+    unchangedFiles: string[],
+    conflictedFiles: string[],
+    triggerEl?: any
+  ) {
+    if (!this.container) return false;
+    const slot = this.container.querySelector('#cl-modal-slot');
+    if (!slot) return false;
+
+    const idPrefix = 'cl-undo-replace';
+    const conflictWord = conflictedFiles.length === 1 ? 'file has' : 'files have';
+    const listedFiles = conflictedFiles.slice(0, 5).join(', ');
+    const moreSuffix = conflictedFiles.length > 5 ? ` and ${conflictedFiles.length - 5} more` : '';
+    const desc = `${conflictedFiles.length} ${conflictWord} been modified since the replacement (${listedFiles}${moreSuffix}). Choose how to proceed to avoid losing manual edits.`;
+
+    this._captureModalReturnFocus();
+    if (triggerEl && typeof triggerEl.focus === 'function') {
+      this._modalReturnFocusEl = triggerEl;
+    }
+
+    const revertUnchangedBtnHtml =
+      unchangedFiles.length > 0
+        ? `<button type="button" class="codelab-btn" id="${idPrefix}-unchanged-btn">Revert Unchanged (${unchangedFiles.length})</button>`
+        : '';
+
+    slot.innerHTML = `
+        <dialog class="codelab-dialog" closedby="any" aria-labelledby="${idPrefix}-modal-title" aria-describedby="${idPrefix}-modal-desc" style="max-width:480px;">
+          <div class="codelab-modal" role="document">
+            <div class="codelab-modal__header">
+              <span id="${idPrefix}-modal-title">Undo Replace Conflict</span>
+              ${this._renderModalCloseButton()}
+            </div>
+            <div class="codelab-modal__body">
+              <p id="${idPrefix}-modal-desc" class="cl-ui-modal-desc">${escapeHtml(desc)}</p>
+              <div class="codelab-confirm-modal__actions" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="codelab-btn" id="${idPrefix}-cancel-btn" data-cl-action="close-modal">Cancel</button>
+                ${revertUnchangedBtnHtml}
+                <button type="button" class="codelab-btn codelab-btn--danger" id="${idPrefix}-force-btn">Force Restore All</button>
+              </div>
+            </div>
+          </div>
+        </dialog>
+      `;
+
+    const dlg = this._openModalDialog(slot, { initialFocus: `#${idPrefix}-cancel-btn` });
+    if (dlg) {
+      dlg.addEventListener('keydown', (ev) => {
+        if (ev && ev.key === 'Escape') {
+          ev.preventDefault();
+          this.closeModal();
+        }
+      });
+    }
+    const cancelBtn = slot.querySelector(`#${idPrefix}-cancel-btn`);
+    if (cancelBtn && typeof cancelBtn.focus === 'function') {
+      cancelBtn.focus();
+    }
+    const unchangedBtn = slot.querySelector(`#${idPrefix}-unchanged-btn`);
+    if (unchangedBtn) {
+      unchangedBtn.addEventListener('click', () => {
+        this.closeModal({ restoreFocus: true });
+        this._applyUndoReplaceFiles(tx, unchangedFiles);
+      });
+    }
+    const forceBtn = slot.querySelector(`#${idPrefix}-force-btn`);
+    if (forceBtn) {
+      forceBtn.addEventListener('click', () => {
+        this.closeModal({ restoreFocus: true });
+        this._applyUndoReplaceFiles(tx, tx.filesAffected);
+      });
+    }
+    return true;
+  }
+
+  undoLastReplace(options: any = {}) {
+    if (!Array.isArray(this._replaceUndoStack) || this._replaceUndoStack.length === 0) {
+      this._showToast('No workspace replacement to undo.', 'info');
+      return { undone: false, reason: 'empty', restoredFiles: [], conflictedFiles: [] };
+    }
+    let tx = null;
+    if (options && typeof options.transactionId === 'string' && options.transactionId) {
+      tx = this._replaceUndoStack.find((item) => item && item.id === options.transactionId) || null;
+    } else {
+      tx = this._replaceUndoStack[this._replaceUndoStack.length - 1];
+    }
+    if (!tx) {
+      this._showToast('That replacement has already been undone.', 'info');
+      return { undone: false, reason: 'not-found', restoredFiles: [], conflictedFiles: [] };
+    }
+
+    const conflictedFiles: string[] = [];
+    const unchangedFiles: string[] = [];
+    for (const relPath of tx.filesAffected) {
+      const snap = tx.snapshots[relPath];
+      if (!snap) continue;
+      const current = this._getCurrentFileContentForUndo(relPath);
+      if (current !== snap.after) {
+        conflictedFiles.push(relPath);
+      } else {
+        unchangedFiles.push(relPath);
+      }
+    }
+
+    if (conflictedFiles.length > 0 && !options.force) {
+      this._openUndoReplaceConflictDialog(tx, unchangedFiles, conflictedFiles, options.triggerEl);
+      return {
+        undone: false,
+        conflict: true,
+        restoredFiles: [],
+        unchangedFiles,
+        conflictedFiles
+      };
+    }
+
+    const restored = this._applyUndoReplaceFiles(tx, tx.filesAffected);
+    return {
+      undone: true,
+      conflict: false,
+      restoredFiles: restored,
+      conflictedFiles: []
+    };
   }
 
   _getGitState() {
@@ -27589,7 +32547,7 @@ class CodeLabWorkbench {
       } catch (_err) {
         void _err;
       }
-      if (scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
+      if (!checkout && scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
         Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch((_e) => {
           void _e;
         });
@@ -27683,7 +32641,7 @@ class CodeLabWorkbench {
       } catch (_err) {
         void _err;
       }
-      if (scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
+      if (!switchedViaScm && scmMod && typeof scmMod.syncToIsoGitRepo === 'function') {
         Promise.resolve(scmMod.syncToIsoGitRepo(this.shell.vfs, gs, '/workspace')).catch((_e) => {
           void _e;
         });
@@ -27787,13 +32745,13 @@ class CodeLabWorkbench {
     const diff = this._computeLineDiff(leftText, rightText);
     const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
     const canUseMonacoDiff = Boolean(
-      !this._scmForceUnifiedDiff &&
       this.monaco &&
       this.monaco.editor &&
       typeof this.monaco.editor.createDiffEditor === 'function' &&
       _wbComponents &&
       typeof _wbComponents.CodeLabDiffEditorManager === 'function'
     );
+    const sideBySide = this._getDiffRenderSideBySide();
 
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
@@ -27803,6 +32761,7 @@ class CodeLabWorkbench {
       }
     }
 
+    const navDisabledAttr = canUseMonacoDiff ? '' : ' disabled';
     const headerHtml = `
         <div class="codelab-scm-diff-header">
           <div class="codelab-scm-diff-header__title">
@@ -27814,11 +32773,11 @@ class CodeLabWorkbench {
             </span>
           </div>
           <div class="codelab-scm-diff-header__actions">
+            <button type="button" class="codelab-btn" data-cl-action="scm-diff-prev" title="Previous Change" aria-label="Previous Change"${navDisabledAttr}>${CL_ICONS.chevronUp}</button>
+            <button type="button" class="codelab-btn" data-cl-action="scm-diff-next" title="Next Change" aria-label="Next Change"${navDisabledAttr}>${CL_ICONS.chevronDown}</button>
             ${
-              this.monaco &&
-              this.monaco.editor &&
-              typeof this.monaco.editor.createDiffEditor === 'function'
-                ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff">${this._scmForceUnifiedDiff ? 'Side-by-Side' : 'Inline'}</button>`
+              canUseMonacoDiff
+                ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff" aria-pressed="${String(!sideBySide)}">${sideBySide ? 'Inline' : 'Side-by-Side'}</button>`
                 : ''
             }
             ${hasFileInWorktree ? `<button type="button" class="codelab-btn" data-cl-action="scm-diff-open-editor" data-scm-path="${escapeHtml(relPath)}" title="Open File in Editor">Open File</button>` : ''}
@@ -27840,7 +32799,7 @@ class CodeLabWorkbench {
                 relPath,
                 originalContent: leftText,
                 modifiedContent: rightText,
-                sideBySide: true,
+                sideBySide,
                 readOnly: true
               })
             : false;
@@ -28096,9 +33055,27 @@ class CodeLabWorkbench {
     }
   }
 
+  _scheduleScmActivityBadge(delayMs = 150) {
+    if (this._destroyed) return;
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+    }
+    this._scmBadgeDebounceTimer = setTimeout(() => {
+      this._scmBadgeDebounceTimer = null;
+      if (!this._destroyed && typeof this._updateScmActivityBadge === 'function') {
+        this._updateScmActivityBadge();
+      }
+    }, delayMs);
+  }
+
   _updateScmActivityBadge() {
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+      this._scmBadgeDebounceTimer = null;
+    }
     if (!this.container) return;
-    const badgeEl = this.container.querySelector('#cl-activity-scm-badge');
+    const dom = this._getStatusBarDom();
+    const badgeEl = dom ? dom.scmBadgeEl : null;
     if (!badgeEl) return;
     const gs = this._getGitState();
     const isInit = Boolean(
@@ -28125,19 +33102,160 @@ class CodeLabWorkbench {
     }
   }
 
-  _renderSearchSidebarResults() {
-    if (!this.container) return;
-    const resultsEl = this.container.querySelector('#cl-search-results');
-    if (!resultsEl) return;
-    const state = this._searchState || {
+  _createDefaultSearchState() {
+    return {
       query: '',
       replaceText: '',
       include: '',
       exclude: '',
       regex: false,
       caseSensitive: false,
-      wholeWord: false
+      wholeWord: false,
+      preserveCase: false,
+      openEditorsOnly: false,
+      collapsedFiles: new Set(),
+      dismissedFiles: new Set(),
+      dismissedMatches: new Set(),
+      activeMatch: null
     };
+  }
+
+  _ensureSearchState() {
+    if (!this._searchState || typeof this._searchState !== 'object') {
+      this._searchState = this._createDefaultSearchState();
+      return this._searchState;
+    }
+    if (typeof this._searchState.preserveCase !== 'boolean') {
+      this._searchState.preserveCase = false;
+    }
+    if (typeof this._searchState.openEditorsOnly !== 'boolean') {
+      this._searchState.openEditorsOnly = false;
+    }
+    if (!(this._searchState.collapsedFiles instanceof Set)) {
+      this._searchState.collapsedFiles = new Set();
+    }
+    if (!(this._searchState.dismissedFiles instanceof Set)) {
+      this._searchState.dismissedFiles = new Set();
+    }
+    if (!(this._searchState.dismissedMatches instanceof Set)) {
+      this._searchState.dismissedMatches = new Set();
+    }
+    if (!Object.prototype.hasOwnProperty.call(this._searchState, 'activeMatch')) {
+      this._searchState.activeMatch = null;
+    }
+    return this._searchState;
+  }
+
+  _getSidebarSearchOptions(state: any) {
+    const opts: any = {
+      query: String(state.query || ''),
+      isRegex: Boolean(state.regex),
+      caseSensitive: Boolean(state.caseSensitive),
+      wholeWord: Boolean(state.wholeWord),
+      preserveCase: Boolean(state.preserveCase),
+      include: state.include ? String(state.include).trim() : undefined,
+      exclude: state.exclude ? String(state.exclude).trim() : undefined
+    };
+    if (state.openEditorsOnly) {
+      opts.targetFiles = Array.isArray(this.openTabs) ? [...this.openTabs] : [];
+    }
+    return opts;
+  }
+
+  _computeSidebarReplacementPreview(matchText: string, state: any): string {
+    const repStr = String(state.replaceText || '');
+    const searchMod = root.CodeLabSearch;
+    if (searchMod && typeof searchMod.computeMatchReplacement === 'function') {
+      return searchMod.computeMatchReplacement(matchText, String(state.query || ''), repStr, {
+        regex: Boolean(state.regex),
+        caseSensitive: Boolean(state.caseSensitive),
+        wholeWord: Boolean(state.wholeWord),
+        preserveCase: Boolean(state.preserveCase)
+      });
+    }
+    return repStr;
+  }
+
+  _getFilteredSidebarSearchResults(state: any) {
+    const searchOpts = this._getSidebarSearchOptions(state);
+    const res = this.searchWorkspace(searchOpts);
+    if (res && res.error) {
+      return { groups: [], totalMatches: 0, filesCount: 0, dismissedCount: 0, error: res.error };
+    }
+    const rawGroups = res && Array.isArray(res.matches) ? res.matches : [];
+    const groups: any[] = [];
+    let totalMatches = 0;
+    let dismissedCount = 0;
+    for (const group of rawGroups) {
+      const fileName = String(group.file || '');
+      const innerMatches = Array.isArray(group.matches)
+        ? group.matches
+        : [
+            {
+              line: group.line || 1,
+              col: group.col || group.column || 1,
+              length: group.length || 0,
+              lineText: group.lineText || ''
+            }
+          ];
+      if (state.dismissedFiles && state.dismissedFiles.has(fileName)) {
+        dismissedCount += innerMatches.length;
+        continue;
+      }
+      const visibleMatches = innerMatches.filter((m) => {
+        const ln = Number(m.line || 1);
+        const col = Number(m.col || m.column || 1);
+        const key = `${fileName}\0${ln}\0${col}`;
+        if (state.dismissedMatches && state.dismissedMatches.has(key)) {
+          dismissedCount++;
+          return false;
+        }
+        return true;
+      });
+      if (visibleMatches.length > 0) {
+        groups.push({ file: fileName, matches: visibleMatches });
+        totalMatches += visibleMatches.length;
+      }
+    }
+    return {
+      groups,
+      totalMatches,
+      filesCount: groups.length,
+      dismissedCount,
+      error: undefined
+    };
+  }
+
+  _syncActiveSearchMatchHighlight() {
+    if (!this.container) return;
+    const resultsEl = this.container.querySelector('#cl-search-results');
+    if (!resultsEl) return;
+    const state = this._ensureSearchState();
+    const active = state.activeMatch;
+    const rows = resultsEl.querySelectorAll('.codelab-search-match');
+    for (const row of rows) {
+      const jump = row.querySelector('[data-cl-search-file]');
+      if (!jump) continue;
+      const isMatch = Boolean(
+        active &&
+        jump.dataset.clSearchFile === active.file &&
+        Number(jump.dataset.clSearchLine || 1) === active.line &&
+        Number(jump.dataset.clSearchCol || 1) === active.col
+      );
+      row.classList.toggle('is-active', isMatch);
+      if (isMatch) {
+        jump.setAttribute('aria-current', 'true');
+      } else {
+        jump.removeAttribute('aria-current');
+      }
+    }
+  }
+
+  _renderSearchSidebarResults() {
+    if (!this.container) return;
+    const resultsEl = this.container.querySelector('#cl-search-results');
+    if (!resultsEl) return;
+    const state = this._ensureSearchState();
     const queryText = String(state.query || '');
     if (!queryText) {
       this._setReplaceAllButtonEnabled(false);
@@ -28145,58 +33263,46 @@ class CodeLabWorkbench {
         '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
       return;
     }
-    let res;
+    let filtered;
     try {
-      res = this.searchWorkspace({
-        query: queryText,
-        isRegex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        include: state.include ? String(state.include).trim() : undefined,
-        exclude: state.exclude ? String(state.exclude).trim() : undefined
-      });
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (err) {
       this._setReplaceAllButtonEnabled(false);
       resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String((err && err.message) || err))}</div>`;
       return;
     }
-    if (res && res.error) {
+    if (filtered && filtered.error) {
       this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(res.error))}</div>`;
+      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(filtered.error))}</div>`;
       return;
     }
-    const groups = res && Array.isArray(res.matches) ? res.matches : [];
+    const { groups, totalMatches, filesCount, dismissedCount } = filtered;
     if (groups.length === 0) {
       this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML = '<div class="codelab-sidebar-empty">No results found.</div>';
+      const clearDismissedHtml =
+        dismissedCount > 0
+          ? `<div class="codelab-search-summary"><span>All matches dismissed (${dismissedCount})</span><button type="button" class="codelab-search-clear-dismissed" data-cl-action="search-clear-dismissed" aria-label="Clear dismissed results">Restore</button></div>`
+          : '';
+      resultsEl.innerHTML =
+        clearDismissedHtml +
+        `<div class="codelab-sidebar-empty">${state.openEditorsOnly ? 'No results found in open editors.' : 'No results found.'}</div>`;
       return;
     }
-    const totalMatches =
-      typeof res.totalMatches === 'number'
-        ? res.totalMatches
-        : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
-    const filesCount =
-      typeof res.filesMatched === 'number'
-        ? res.filesMatched
-        : typeof res.fileCount === 'number'
-          ? res.fileCount
-          : groups.length;
+
+    const hasReplacePreview = String(state.replaceText || '').length > 0;
+    const active = state.activeMatch;
     this._setReplaceAllButtonEnabled(totalMatches > 0);
-    const summaryHtml = `<div class="codelab-search-summary">${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</div>`;
+    const dismissedActionHtml =
+      dismissedCount > 0
+        ? `<button type="button" class="codelab-search-clear-dismissed" data-cl-action="search-clear-dismissed" title="Restore ${dismissedCount} dismissed match${dismissedCount === 1 ? '' : 'es'}" aria-label="Restore dismissed results">Restore (${dismissedCount})</button>`
+        : '';
+    const summaryHtml = `<div class="codelab-search-summary"><span>${totalMatches} result${totalMatches === 1 ? '' : 's'} in ${filesCount} file${filesCount === 1 ? '' : 's'}</span>${dismissedActionHtml}</div>`;
 
     const groupsHtml = groups
       .map((group) => {
         const fileName = String(group.file || '');
-        const innerMatches = Array.isArray(group.matches)
-          ? group.matches
-          : [
-              {
-                line: group.line || 1,
-                col: group.col || group.column || 1,
-                length: group.length || 0,
-                lineText: group.lineText || ''
-              }
-            ];
+        const innerMatches = group.matches;
+        const isCollapsed = state.collapsedFiles.has(fileName);
         const rowsHtml = innerMatches
           .map((m) => {
             const ln = Number(m.line || 1);
@@ -28210,29 +33316,42 @@ class CodeLabWorkbench {
               const before = lineStr.slice(0, col - 1).trimStart();
               const mid = lineStr.slice(col - 1, col - 1 + matchLen);
               const after = lineStr.slice(col - 1 + matchLen).trimEnd();
-              snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
+              if (hasReplacePreview) {
+                const previewRep = this._computeSidebarReplacementPreview(mid, state);
+                snippetHtml = `${escapeHtml(before)}<del class="codelab-search-replace-old">${escapeHtml(mid)}</del><ins class="codelab-search-replace-new">${escapeHtml(previewRep)}</ins>${escapeHtml(after)}`;
+              } else {
+                snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
+              }
             }
+            const isActive = Boolean(
+              active && active.file === fileName && active.line === ln && active.col === col
+            );
             return `
-            <div class="codelab-search-match" role="listitem">
-              <button type="button" class="codelab-search-match__jump" data-cl-search-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" title="${escapeHtml(fileName)}:${ln}:${col}">
+            <div class="codelab-search-match${isActive ? ' is-active' : ''}" role="listitem">
+              <button type="button" class="codelab-search-match__jump" data-cl-search-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" data-cl-search-len="${matchLen}"${isActive ? ' aria-current="true"' : ''} title="${escapeHtml(fileName)}:${ln}:${col}">
                 <span class="codelab-search-match__loc">${ln}:${col}</span>
                 <span class="codelab-search-match__text">${snippetHtml}</span>
               </button>
               <button type="button" class="codelab-explorer__btn codelab-search-match__replace" data-cl-action="replace-match" data-cl-search-target-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" data-cl-search-len="${matchLen}" title="Replace Match" aria-label="Replace match in ${escapeHtml(fileName)} at line ${ln}">⇄</button>
+              <button type="button" class="codelab-explorer__btn codelab-search-match__dismiss" data-cl-action="search-dismiss-match" data-cl-search-target-file="${escapeHtml(fileName)}" data-cl-search-line="${ln}" data-cl-search-col="${col}" title="Dismiss Match" aria-label="Dismiss match in ${escapeHtml(fileName)} at line ${ln}">×</button>
             </div>
           `;
           })
           .join('');
         return `
-          <div class="codelab-search-group" data-search-group-file="${escapeHtml(fileName)}">
+          <div class="codelab-search-group${isCollapsed ? ' is-collapsed' : ''}" data-search-group-file="${escapeHtml(fileName)}">
             <div class="codelab-search-group__header">
-              <span class="codelab-search-group__file">${escapeHtml(fileName)}</span>
+              <button type="button" class="codelab-search-group__toggle" data-cl-action="search-toggle-group" data-cl-search-group-file="${escapeHtml(fileName)}" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? 'Expand' : 'Collapse'} results for ${escapeHtml(fileName)}">
+                <span class="codelab-search-group__chevron" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+                <span class="codelab-search-group__file">${escapeHtml(fileName)}</span>
+              </button>
               <span class="codelab-search-group__actions">
                 <button type="button" class="codelab-explorer__btn codelab-search-group__replace" data-cl-action="replace-file" data-cl-search-target-file="${escapeHtml(fileName)}" title="Replace All in File" aria-label="Replace all matches in ${escapeHtml(fileName)}">⇄</button>
+                <button type="button" class="codelab-explorer__btn codelab-search-group__dismiss" data-cl-action="search-dismiss-file" data-cl-search-target-file="${escapeHtml(fileName)}" title="Dismiss File" aria-label="Dismiss ${escapeHtml(fileName)}">×</button>
                 <span class="codelab-badge">${innerMatches.length}</span>
               </span>
             </div>
-            <div class="codelab-search-group__items" role="list">${rowsHtml}</div>
+            <div class="codelab-search-group__items" role="list"${isCollapsed ? ' hidden' : ''}>${rowsHtml}</div>
           </div>
         `;
       })
@@ -28241,49 +33360,46 @@ class CodeLabWorkbench {
     resultsEl.innerHTML = summaryHtml + groupsHtml;
   }
 
+  _collectExcludedMatchesForState(state: any, fileFilter?: string) {
+    const excluded: Array<{ file: string; line: number; col: number }> = [];
+    if (!state || !(state.dismissedMatches instanceof Set) || state.dismissedMatches.size === 0) {
+      return excluded;
+    }
+    for (const key of state.dismissedMatches) {
+      const parts = String(key).split('\0');
+      if (parts.length !== 3) continue;
+      const [file, lineStr, colStr] = parts;
+      if (fileFilter && file !== fileFilter) continue;
+      excluded.push({ file, line: Number(lineStr), col: Number(colStr) });
+    }
+    return excluded;
+  }
+
   _executeSidebarReplaceAll(triggerEl?: any) {
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return null;
-    const searchOpts = {
-      query: q,
-      isRegex: Boolean(state.regex),
-      caseSensitive: Boolean(state.caseSensitive),
-      wholeWord: Boolean(state.wholeWord),
-      include: state.include ? String(state.include).trim() : undefined,
-      exclude: state.exclude ? String(state.exclude).trim() : undefined
-    };
-    let preview;
+    let filtered;
     try {
-      preview = this.searchWorkspace(searchOpts);
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (err) {
       void err;
       return null;
     }
-    if (!preview || preview.error) return null;
-    const groups = Array.isArray(preview.matches) ? preview.matches : [];
-    const totalMatches =
-      typeof preview.totalMatches === 'number'
-        ? preview.totalMatches
-        : groups.reduce((acc, g) => acc + (Array.isArray(g.matches) ? g.matches.length : 1), 0);
-    const filesCount =
-      typeof preview.filesMatched === 'number'
-        ? preview.filesMatched
-        : typeof preview.fileCount === 'number'
-          ? preview.fileCount
-          : groups.length;
+    if (!filtered || filtered.error) return null;
+    const { groups, totalMatches, filesCount } = filtered;
     if (totalMatches <= 0 || filesCount <= 0) {
       this._setReplaceAllButtonEnabled(false);
       return null;
     }
+
+    const targetFiles = groups.map((g) => g.file);
+    const excludeMatches = this._collectExcludedMatchesForState(state);
+    const searchOpts = {
+      ...this._getSidebarSearchOptions(state),
+      targetFiles,
+      excludeMatches: excludeMatches.length > 0 ? excludeMatches : undefined
+    };
 
     const fallbackTrigger = this.container
       ? this.container.querySelector('[data-cl-action="search-replace-all"]')
@@ -28294,7 +33410,7 @@ class CodeLabWorkbench {
 
     return this._openConfirmDialog({
       title: 'Replace All Matches',
-      description: `Replace ${totalMatches} ${matchWord} across ${filesCount} ${fileWord}? This action cannot be undone.`,
+      description: `Replace ${totalMatches} ${matchWord} across ${filesCount} ${fileWord}? You can undo this replacement from the notification or Command Palette.`,
       confirmLabel: 'Replace All',
       idPrefix: 'cl-replace-all',
       triggerEl: triggerEl || fallbackTrigger,
@@ -28312,9 +33428,16 @@ class CodeLabWorkbench {
             : res && Array.isArray(res.filesAffected)
               ? res.filesAffected.length
               : filesCount;
+        const txId = res && res.transactionId ? res.transactionId : undefined;
         this._showToast(
           `Replaced ${replacedMatches} ${replacedMatches === 1 ? 'match' : 'matches'} across ${replacedFiles} ${replacedFiles === 1 ? 'file' : 'files'}.`,
-          'info'
+          'info',
+          txId
+            ? {
+                actionLabel: 'Undo Replace',
+                onAction: () => this.undoLastReplace({ transactionId: txId })
+              }
+            : null
         );
       }
     });
@@ -28322,26 +33445,34 @@ class CodeLabWorkbench {
 
   _executeSidebarReplaceFile(targetFile) {
     if (!targetFile) return null;
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return null;
+    const cleanTarget = String(targetFile);
+    if (state.dismissedFiles.has(cleanTarget)) return null;
+    const excludeMatches = this._collectExcludedMatchesForState(state, cleanTarget);
     const res = this.replaceInWorkspace({
       query: q,
       replacement: String(state.replaceText || ''),
       isRegex: Boolean(state.regex),
       caseSensitive: Boolean(state.caseSensitive),
       wholeWord: Boolean(state.wholeWord),
-      targetFiles: [String(targetFile)]
+      preserveCase: Boolean(state.preserveCase),
+      targetFiles: [cleanTarget],
+      excludeMatches: excludeMatches.length > 0 ? excludeMatches : undefined
     });
     this._renderSearchSidebarResults();
+    if (res && res.replacedCount > 0 && res.transactionId) {
+      const txId = res.transactionId;
+      this._showToast(
+        `Replaced ${res.replacedCount} ${res.replacedCount === 1 ? 'match' : 'matches'} in ${cleanTarget}.`,
+        'info',
+        {
+          actionLabel: 'Undo Replace',
+          onAction: () => this.undoLastReplace({ transactionId: txId })
+        }
+      );
+    }
     return res;
   }
 
@@ -28353,15 +33484,7 @@ class CodeLabWorkbench {
     ) {
       return false;
     }
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return false;
     const raw = String(this.files[targetFile] ?? '');
@@ -28373,71 +33496,101 @@ class CodeLabWorkbench {
     const sliceLen = Math.max(0, Number(matchLen || 0));
     if (startColIdx > lineStr.length) return false;
     const matchedSlice = lineStr.slice(startColIdx, startColIdx + sliceLen);
-    const repStr = String(state.replaceText || '');
-    let computedRep = repStr;
-    if (state.regex) {
-      try {
-        const searchMod = root.CodeLabSearch;
-        const escFn =
-          searchMod && typeof searchMod.escapeRegex === 'function'
-            ? searchMod.escapeRegex
-            : (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        void escFn;
-        const pat = state.wholeWord ? `\\b${q}\\b` : q;
-        const rx = new RegExp(pat, state.caseSensitive ? '' : 'i');
-        computedRep = matchedSlice.replace(rx, repStr);
-      } catch (_err) {
-        void _err;
-        return false;
-      }
-    }
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
     lines[lineIdx] =
       lineStr.slice(0, startColIdx) + computedRep + lineStr.slice(startColIdx + sliceLen);
     const nextContent = lines.join('\n');
-    this._applyInPlaceWorkspaceUpdates({ ...this.files, [targetFile]: nextContent }, [targetFile]);
+    const prevFiles = { ...this.files };
+    const nextFiles = { ...this.files, [targetFile]: nextContent };
+    this._applyInPlaceWorkspaceUpdates(nextFiles, [targetFile]);
+    this._recordReplaceTransaction({
+      query: q,
+      replacement: String(state.replaceText || ''),
+      replacedCount: 1,
+      filesAffected: [targetFile],
+      beforeFiles: prevFiles,
+      afterFiles: nextFiles
+    });
     this._renderSearchSidebarResults();
     return true;
   }
 
   _executeSidebarReplaceOne() {
-    const state = this._searchState || {
-      query: '',
-      replaceText: '',
-      include: '',
-      exclude: '',
-      regex: false,
-      caseSensitive: false,
-      wholeWord: false
-    };
+    const state = this._ensureSearchState();
     const q = String(state.query || '');
     if (!q) return false;
-    let res;
+    let filtered;
     try {
-      res = this.searchWorkspace({
-        query: q,
-        isRegex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        include: state.include ? String(state.include).trim() : undefined,
-        exclude: state.exclude ? String(state.exclude).trim() : undefined
-      });
+      filtered = this._getFilteredSidebarSearchResults(state);
     } catch (_err) {
       void _err;
       return false;
     }
-    if (!res || res.error || !Array.isArray(res.matches) || res.matches.length === 0) {
+    if (!filtered || filtered.error || filtered.groups.length === 0) {
       return false;
     }
-    const firstGroup = res.matches[0];
-    const firstMatch =
-      firstGroup && Array.isArray(firstGroup.matches) ? firstGroup.matches[0] : null;
-    if (!firstGroup || !firstMatch) return false;
-    return this._executeSidebarReplaceMatch(
-      firstGroup.file,
-      firstMatch.line || 1,
-      firstMatch.col || firstMatch.column || 1,
-      firstMatch.length || 0
+    const flat: Array<{
+      file: string;
+      line: number;
+      col: number;
+      length: number;
+      lineText: string;
+    }> = [];
+    for (const group of filtered.groups) {
+      for (const m of group.matches) {
+        flat.push({
+          file: group.file,
+          line: Number(m.line || 1),
+          col: Number(m.col || m.column || 1),
+          length: Number(m.length || 0),
+          lineText: String(m.lineText || '')
+        });
+      }
+    }
+    if (flat.length === 0) return false;
+
+    const active = state.activeMatch;
+    let targetIdx = 0;
+    if (active) {
+      const foundIdx = flat.findIndex(
+        (item) => item.file === active.file && item.line === active.line && item.col === active.col
+      );
+      if (foundIdx !== -1) {
+        targetIdx = foundIdx;
+      }
+    }
+    const target = flat[targetIdx];
+    const matchedSlice = target.lineText.slice(target.col - 1, target.col - 1 + target.length);
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
+    const deltaCol = computedRep.length - target.length;
+
+    let nextActive: { file: string; line: number; col: number } | null = null;
+    if (flat.length > 1) {
+      const nextCandidate = flat[targetIdx + 1] || flat[0];
+      const adjustedCol =
+        nextCandidate.file === target.file &&
+        nextCandidate.line === target.line &&
+        nextCandidate.col > target.col
+          ? Math.max(1, nextCandidate.col + deltaCol)
+          : nextCandidate.col;
+      nextActive = {
+        file: nextCandidate.file,
+        line: nextCandidate.line,
+        col: adjustedCol
+      };
+    }
+
+    const ok = this._executeSidebarReplaceMatch(
+      target.file,
+      target.line,
+      target.col,
+      target.length
     );
+    if (ok) {
+      state.activeMatch = nextActive;
+      this._syncActiveSearchMatchHighlight();
+    }
+    return ok;
   }
 
   openSearchView(opts: any = {}) {
@@ -28501,6 +33654,202 @@ class CodeLabWorkbench {
     this._saveState();
     this._renderScmSidebar();
     this._updateStatusBar();
+  }
+
+  setGitHubToken(token) {
+    const clean = typeof token === 'string' ? token.trim() : '';
+    this._githubTokenSession = clean;
+    if (typeof shellSetGitHubToken === 'function') {
+      shellSetGitHubToken(clean);
+    }
+    return clean.length > 0;
+  }
+
+  getGitHubToken() {
+    if (typeof shellGetGitHubToken === 'function') {
+      const shared = shellGetGitHubToken();
+      if (shared) return shared;
+    }
+    return typeof this._githubTokenSession === 'string' ? this._githubTokenSession : '';
+  }
+
+  clearGitHubToken() {
+    this._githubTokenSession = '';
+    if (typeof shellClearGitHubToken === 'function') {
+      shellClearGitHubToken();
+    }
+  }
+
+  hasGitHubToken() {
+    return this.getGitHubToken().length > 0;
+  }
+
+  _isGitHubRemoteConfigured(gs) {
+    const remoteUrl = gs && (gs.remoteUrl || (gs.remotes && gs.remotes.origin));
+    if (!remoteUrl || typeof parseGitHubRepoUrl !== 'function') return false;
+    return Boolean(parseGitHubRepoUrl(remoteUrl));
+  }
+
+  _getRemoteFetchImpl() {
+    if (this.options && typeof this.options.fetchImpl === 'function') {
+      return this.options.fetchImpl;
+    }
+    if (this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function') {
+      return this.shell.options.fetchImpl;
+    }
+    return undefined;
+  }
+
+  async _runScmRemoteAction(busyLabel, fn) {
+    this._scmRemoteBusy = busyLabel;
+    this._scmRemoteNotice = null;
+    this._renderScmSidebar();
+    try {
+      const res = await fn();
+      this._scmRemoteBusy = '';
+      this._renderScmSidebar();
+      this._updateStatusBar();
+      return res;
+    } catch (err) {
+      this._scmRemoteBusy = '';
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: err && err.message ? String(err.message) : String(err)
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+  }
+
+  async fetchGitHubChanges() {
+    const gs = this._getGitState();
+    if (!gs || typeof shellFetchGitHubRemote !== 'function') return null;
+    return this._runScmRemoteAction('Fetching...', async () => {
+      const res = await shellFetchGitHubRemote(gs, {
+        token: this.getGitHubToken() || undefined,
+        fetchImpl: this._getRemoteFetchImpl()
+      });
+      this._scmRemoteNotice = res.unpublished
+        ? {
+            kind: 'info',
+            message: `Branch '${res.branch}' is not yet published on GitHub (ahead ${res.ahead}).`
+          }
+        : res.ahead === 0 && res.behind === 0
+          ? {
+              kind: 'success',
+              message: `Branch '${res.branch}' is up to date with origin/${res.branch}.`
+            }
+          : {
+              kind: 'info',
+              message: `Synced '${res.branch}': ahead ${res.ahead}, behind ${res.behind}.`
+            };
+      return res;
+    });
+  }
+
+  async pullGitHubChanges() {
+    const gs = this._getGitState();
+    const vfs = this.shell && this.shell.vfs ? this.shell.vfs : null;
+    if (!gs || !vfs || typeof shellPullGitHubRemote !== 'function') return null;
+    return this._runScmRemoteAction('Pulling...', async () => {
+      const res = await shellPullGitHubRemote(gs, vfs, {
+        targetDir: gs.repoRoot || '/workspace',
+        token: this.getGitHubToken() || undefined,
+        fetchImpl: this._getRemoteFetchImpl(),
+        onFile: (_abs, text, rel) => {
+          if (rel) this.files[rel] = String(text ?? '');
+        },
+        onDelete: (_abs, rel) => {
+          if (rel) delete this.files[rel];
+        }
+      });
+      if (res.status === 'up-to-date') {
+        this._scmRemoteNotice = {
+          kind: 'success',
+          message: `Already up to date with origin/${res.branch}.`
+        };
+      } else {
+        const changed = (res.updatedFiles?.length || 0) + (res.removedFiles?.length || 0);
+        this._scmRemoteNotice = {
+          kind: 'success',
+          message: `Pulled ${changed} file${changed === 1 ? '' : 's'} from origin/${res.branch} (${String(res.remoteSha || '').slice(0, 7)}).`
+        };
+        if (this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
+          this._syncActiveFileToView();
+        }
+        this._renderFileLists();
+        this._updateEditorGitGutter();
+        this._saveState({ flushFiles: true });
+      }
+      return res;
+    });
+  }
+
+  async pushGitHubChanges(opts: any = {}) {
+    const gs = this._getGitState();
+    if (!gs || typeof shellPushGitHubRemote !== 'function') return null;
+    if (!this.hasGitHubToken()) {
+      this._scmConnectingGitHub = true;
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: 'Connect a GitHub Personal Access Token before pushing.'
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+    return this._runScmRemoteAction('Pushing...', async () => {
+      const res = await shellPushGitHubRemote(gs, {
+        token: this.getGitHubToken(),
+        fetchImpl: this._getRemoteFetchImpl(),
+        message: opts && opts.message ? opts.message : undefined
+      });
+      this._scmRemoteNotice =
+        res.status === 'up-to-date'
+          ? { kind: 'info', message: `Everything up-to-date on origin/${res.branch}.` }
+          : {
+              kind: 'success',
+              message: `${res.createdBranch ? 'Published branch' : 'Pushed'} '${res.branch}' to GitHub (${String(res.remoteSha || '').slice(0, 7)}).`
+            };
+      return res;
+    });
+  }
+
+  async commitAndPushGitChanges(message) {
+    const msg = typeof message === 'string' ? message.trim() : '';
+    if (!msg) return false;
+    const hash = this.commitGitChanges(msg);
+    if (!hash) {
+      this._renderScmSidebar();
+      return false;
+    }
+    return Boolean(await this.pushGitHubChanges({ message: msg }));
+  }
+
+  async openGitHubPullRequest(opts: any = {}) {
+    const gs = this._getGitState();
+    if (!gs || typeof shellCreateGitHubPullRequest !== 'function') return null;
+    if (!this.hasGitHubToken()) {
+      this._scmConnectingGitHub = true;
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: 'Connect a GitHub Personal Access Token before opening a pull request.'
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+    return this._runScmRemoteAction('Creating PR...', async () => {
+      const pr = await shellCreateGitHubPullRequest(gs, {
+        token: this.getGitHubToken(),
+        fetchImpl: this._getRemoteFetchImpl(),
+        head: opts.head || gs.branch,
+        base: opts.base || gs.remoteDefaultBranch || 'main',
+        title: opts.title,
+        body: opts.body
+      });
+      this._scmOpeningPr = false;
+      this._scmCreatedPr = pr;
+      return pr;
+    });
   }
 
   _renderScmSidebar() {
@@ -28621,6 +33970,125 @@ class CodeLabWorkbench {
         `
       : '';
 
+    const hasToken = this.hasGitHubToken();
+    const isGitHubRemote = this._isGitHubRemoteConfigured(gs);
+    const hasAnyRemote = Boolean(gs && (gs.remoteUrl || (gs.remotes && gs.remotes.origin)));
+    const isBusy = Boolean(this._scmRemoteBusy);
+    const remoteTips = (gs && gs.remoteBranchTips) || {};
+    const isBranchPublished = Boolean(remoteTips[branch]);
+    const tracking =
+      gs && gs.remoteTracking && gs.remoteTracking.branch === branch ? gs.remoteTracking : null;
+    const aheadCount = tracking ? Number(tracking.ahead || 0) : 0;
+    const behindCount = tracking ? Number(tracking.behind || 0) : 0;
+    const pushLabel = isBranchPublished
+      ? aheadCount > 0
+        ? `Push ↑${aheadCount}`
+        : 'Push'
+      : 'Publish Branch';
+    const defaultBaseBranch = (gs && gs.remoteDefaultBranch) || 'main';
+    const latestCommitMsg = (commits[0] && commits[0].message) || branch;
+
+    const githubAuthHtml = `
+        <div class="codelab-scm-auth-bar" data-scm-auth="${hasToken ? 'connected' : 'disconnected'}">
+          ${
+            hasToken
+              ? `<span class="codelab-scm-auth-badge" id="cl-scm-github-status">GitHub Connected</span>
+                 <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-github-disconnect-btn" data-cl-action="scm-github-disconnect" title="Clear session GitHub token">Disconnect</button>`
+              : `<button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-github-connect-btn" data-cl-action="scm-github-connect-toggle" style="width:100%;justify-content:center;" title="Connect an in-memory GitHub Personal Access Token">Connect GitHub</button>`
+          }
+        </div>
+        ${
+          this._scmConnectingGitHub && !hasToken
+            ? `
+          <div class="codelab-scm-auth-form" id="cl-scm-github-auth-form">
+            <input id="cl-scm-github-token-input" class="codelab-sidebar-input" type="password" placeholder="ghp_... or github_pat_..." aria-label="GitHub Personal Access Token" autocomplete="off" spellcheck="false" />
+            <div class="codelab-scm-auth-note">Stored in memory for this session only. Never saved to localStorage or .git/config.</div>
+            <div class="codelab-scm-auth-actions">
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-github-connect-submit" data-cl-action="scm-github-connect-submit">Connect</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-github-connect-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+      `;
+
+    const remoteToolbarHtml = hasAnyRemote
+      ? `
+        <div class="codelab-scm-remote-bar" id="cl-scm-remote-bar">
+          ${
+            tracking
+              ? `<div class="codelab-scm-tracking-pill" id="cl-scm-tracking-pill">${
+                  tracking.unpublished
+                    ? `Unpublished · ↑${aheadCount}`
+                    : aheadCount === 0 && behindCount === 0
+                      ? 'Up to date'
+                      : `↑${aheadCount} ↓${behindCount}`
+                }</div>`
+              : ''
+          }
+          <div class="codelab-scm-remote-actions">
+            <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-fetch-btn" data-cl-action="scm-fetch" ${isBusy ? 'disabled' : ''} title="Fetch remote branch status">Sync</button>
+            <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-pull-btn" data-cl-action="scm-pull" ${isBusy ? 'disabled' : ''} title="Pull remote updates safely">Pull</button>
+            <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-push-btn" data-cl-action="scm-push" ${isBusy ? 'disabled' : ''} title="${isBranchPublished ? 'Push commits to GitHub' : 'Publish new branch to GitHub'}">${escapeHtml(isBusy ? this._scmRemoteBusy : pushLabel)}</button>
+          </div>
+          ${
+            isGitHubRemote
+              ? `<button type="button" class="codelab-btn codelab-scm-mini-btn codelab-scm-pr-trigger" id="cl-scm-open-pr-btn" data-cl-action="scm-open-pr-toggle" ${isBusy || !isBranchPublished ? 'disabled' : ''} title="${isBranchPublished ? 'Create a GitHub Pull Request for this branch' : 'Publish this branch first to open a Pull Request'}">Open New PR</button>`
+              : ''
+          }
+        </div>
+      `
+      : '';
+
+    const prFormHtml =
+      this._scmOpeningPr && isGitHubRemote
+        ? `
+          <div class="codelab-scm-pr-form" id="cl-scm-pr-form">
+            <div class="codelab-scm-pr-form__header">New Pull Request</div>
+            <div class="codelab-scm-pr-branches">
+              <span class="codelab-scm-pr-branch-tag" title="Head branch">${escapeHtml(branch)}</span>
+              <span>&rarr;</span>
+              <input id="cl-scm-pr-base-input" class="codelab-sidebar-input codelab-scm-pr-base-input" type="text" list="cl-scm-pr-base-list" value="${escapeHtml(defaultBaseBranch)}" aria-label="Base branch" placeholder="Base branch" autocomplete="off" />
+              <datalist id="cl-scm-pr-base-list">
+                ${Array.from(new Set([defaultBaseBranch, ...branches.map((b) => b.name)]))
+                  .map((bn) => `<option value="${escapeHtml(bn)}"></option>`)
+                  .join('')}
+              </datalist>
+            </div>
+            <input id="cl-scm-pr-title-input" class="codelab-sidebar-input" type="text" value="${escapeHtml(latestCommitMsg)}" placeholder="Pull request title" aria-label="Pull request title" autocomplete="off" />
+            <textarea id="cl-scm-pr-body-input" class="codelab-sidebar-input" rows="3" placeholder="Describe your changes (optional)" aria-label="Pull request description"></textarea>
+            <div class="codelab-scm-auth-actions">
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-pr-submit-btn" data-cl-action="scm-create-pr-submit" ${isBusy ? 'disabled' : ''}>Create PR</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-open-pr-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+        : '';
+
+    const createdPrHtml = this._scmCreatedPr
+      ? `
+        <div class="codelab-scm-status-banner codelab-scm-status-banner--success" id="cl-scm-pr-success" role="status">
+          <div class="codelab-scm-status-banner__text">
+            PR #${escapeHtml(String(this._scmCreatedPr.number))} created:
+            <a href="${escapeHtml(String(this._scmCreatedPr.url || ''))}" target="_blank" rel="noopener noreferrer" class="codelab-scm-pr-link">Open on GitHub &#x2197;</a>
+          </div>
+          <button type="button" class="codelab-explorer__btn" data-cl-action="scm-dismiss-pr-banner" aria-label="Dismiss PR link">&times;</button>
+        </div>
+      `
+      : '';
+
+    const remoteNoticeHtml = this._scmRemoteNotice
+      ? `
+        <div class="codelab-scm-status-banner codelab-scm-status-banner--${escapeHtml(this._scmRemoteNotice.kind || 'info')}" id="cl-scm-remote-notice" role="${this._scmRemoteNotice.kind === 'error' ? 'alert' : 'status'}">
+          <div class="codelab-scm-status-banner__text">${escapeHtml(this._scmRemoteNotice.message || '')}</div>
+          <button type="button" class="codelab-explorer__btn" data-cl-action="scm-dismiss-remote-notice" aria-label="Dismiss status message">&times;</button>
+        </div>
+      `
+      : '';
+
+    const canCommitNow = stagedEntries.length > 0 && draftMsg.trim().length > 0;
+
     bodyEl.innerHTML = `
         <div class="codelab-scm-branch-bar">
           ${CL_ICONS.gitBranch}
@@ -28630,11 +34098,23 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-explorer__btn" data-cl-action="scm-new-branch-toggle" title="Create New Branch" aria-label="Create New Git Branch">+</button>
         </div>
         ${newBranchFormHtml}
+        ${githubAuthHtml}
+        ${remoteToolbarHtml}
+        ${prFormHtml}
+        ${createdPrHtml}
+        ${remoteNoticeHtml}
         <div class="codelab-sidebar-field codelab-scm-commit-box">
-          <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (⌘Enter to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
-          <button type="button" id="cl-scm-commit-btn" class="codelab-btn codelab-btn--primary" data-cl-action="scm-commit" ${stagedEntries.length > 0 && draftMsg.trim().length > 0 ? '' : 'disabled'} style="width:100%;justify-content:center;">
-            Commit
-          </button>
+          <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (${escapeHtml(this._formatShortcutKey('Mod+Enter'))} to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
+          <div class="codelab-scm-commit-actions">
+            <button type="button" id="cl-scm-commit-btn" class="codelab-btn codelab-btn--primary" data-cl-action="scm-commit" ${canCommitNow ? '' : 'disabled'} style="flex:1;justify-content:center;">
+              Commit
+            </button>
+            ${
+              isGitHubRemote
+                ? `<button type="button" id="cl-scm-commit-push-btn" class="codelab-btn" data-cl-action="scm-commit-and-push" ${canCommitNow && !isBusy ? '' : 'disabled'} title="Commit staged changes and push to GitHub">Commit &amp; Push</button>`
+                : ''
+            }
+          </div>
         </div>
         ${
           stagedEntries.length > 0
@@ -28706,6 +34186,13 @@ class CodeLabWorkbench {
     this.switchDrawerTab('problems', { ensureVisible: true });
   }
 
+  openPortsPanel() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (slot && slot.innerHTML) slot.innerHTML = '';
+    this.setPanelVisible(true, { skipRender: true });
+    this.switchDrawerTab('ports', { ensureVisible: true });
+  }
+
   showProblemsModal() {
     this.openProblemsPanel();
   }
@@ -28753,14 +34240,22 @@ class CodeLabWorkbench {
         { label: 'Clone Repository...', cmd: 'file:clone-repo' },
         { label: 'Open Recent Workspace...', submenu: recentSubmenu },
         { divider: true },
-        { label: 'Save', shortcut: '⌘S', cmd: 'file:save' },
+        {
+          label: 'Save',
+          shortcut: this.formatCommandShortcut('workbench.action.files.save'),
+          cmd: 'file:save'
+        },
         { label: 'Save All', cmd: 'file:save-all' },
         { label: `${autoSaveOn ? '✓ ' : ''}Auto Save`, cmd: 'file:toggle-autosave' },
         { divider: true },
         {
           label: 'Preferences',
           submenu: [
-            { label: 'Settings', shortcut: '⌘,', cmd: 'file:settings' },
+            {
+              label: 'Settings',
+              shortcut: this.formatCommandShortcut('workbench.action.openSettings'),
+              cmd: 'file:settings'
+            },
             { label: 'Open Workspace Settings (JSON)', cmd: 'file:settings-json' },
             { label: 'Color Theme: Dark', cmd: 'view:theme-dark' },
             { label: 'Color Theme: Light', cmd: 'view:theme-light' },
@@ -28768,35 +34263,89 @@ class CodeLabWorkbench {
           ]
         },
         { divider: true },
+        { label: 'Open Local Folder...', cmd: 'file:open-local-folder' },
+        ...(this._localFolderBackend
+          ? [
+              { label: 'Refresh from Disk', cmd: 'file:refresh-local-folder' },
+              { label: 'Close Local Folder', cmd: 'file:close-local-folder' }
+            ]
+          : []),
+        { divider: true },
         { label: 'Import Workspace from ZIP...', cmd: 'file:import-zip' },
         { label: 'Import Local Folder...', cmd: 'file:import-folder' },
         { label: 'Export Workspace as ZIP', cmd: 'file:export-zip' },
         { label: 'Reset Workspace...', cmd: 'file:reset-workspace' }
       ],
       edit: [
-        { label: 'Undo', shortcut: '⌘Z', cmd: 'edit:undo' },
-        { label: 'Redo', shortcut: '⇧⌘Z', cmd: 'edit:redo' },
+        { label: 'Undo', shortcut: this._formatShortcutKey('Mod+z'), cmd: 'edit:undo' },
+        { label: 'Redo', shortcut: this._formatShortcutKey('Mod+Shift+z'), cmd: 'edit:redo' },
         { divider: true },
-        { label: 'Find', shortcut: '⌘F', cmd: 'edit:find' },
-        { label: 'Replace', shortcut: '⌥⌘F', cmd: 'edit:replace' },
+        { label: 'Find', shortcut: this._formatShortcutKey('Mod+f'), cmd: 'edit:find' },
+        { label: 'Replace', shortcut: this._formatShortcutKey('Alt+Mod+f'), cmd: 'edit:replace' },
         { divider: true },
-        { label: 'Find in Files', shortcut: '⇧⌘F', cmd: 'edit:find-in-files' },
-        { label: 'Format Document', shortcut: '⇧⌥F', cmd: 'edit:format' }
+        {
+          label: 'Find in Files',
+          shortcut: this.formatCommandShortcut('workbench.view.search'),
+          cmd: 'edit:find-in-files'
+        },
+        {
+          label: 'Format Document',
+          shortcut: this.formatCommandShortcut('codeLab.formatDocument'),
+          cmd: 'edit:format'
+        }
       ],
-      selection: [{ label: 'Select All', shortcut: '⌘A', cmd: 'selection:select-all' }],
+      selection: [
+        {
+          label: 'Select All',
+          shortcut: this._formatShortcutKey('Mod+a'),
+          cmd: 'selection:select-all'
+        }
+      ],
       view: [
-        { label: 'Command Palette...', shortcut: '⇧⌘P', cmd: 'view:command-palette' },
+        {
+          label: 'Command Palette...',
+          shortcut: this.formatCommandShortcut('workbench.action.showCommands'),
+          cmd: 'view:command-palette'
+        },
         { divider: true },
-        { label: 'Explorer', shortcut: '⇧⌘E', cmd: 'view:explorer' },
-        { label: 'Search', shortcut: '⇧⌘F', cmd: 'view:search' },
-        { label: 'Source Control', shortcut: '⌃⇧G', cmd: 'view:scm' },
+        {
+          label: 'Explorer',
+          shortcut: this.formatCommandShortcut('workbench.view.explorer'),
+          cmd: 'view:explorer'
+        },
+        {
+          label: 'Search',
+          shortcut: this.formatCommandShortcut('workbench.view.search'),
+          cmd: 'view:search'
+        },
+        {
+          label: 'Source Control',
+          shortcut: this.formatCommandShortcut('workbench.view.scm'),
+          cmd: 'view:scm'
+        },
         { divider: true },
-        { label: 'Problems', shortcut: '⇧⌘M', cmd: 'view:problems' },
+        {
+          label: 'Problems',
+          shortcut: this.formatCommandShortcut('workbench.actions.view.problems'),
+          cmd: 'view:problems'
+        },
         { label: 'Output', cmd: 'view:output' },
-        { label: 'Terminal', shortcut: '⌃`', cmd: 'view:terminal' },
+        {
+          label: 'Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
+          cmd: 'view:terminal'
+        },
         { divider: true },
-        { label: 'Toggle Primary Side Bar', shortcut: '⌘B', cmd: 'view:toggle-sidebar' },
-        { label: 'Toggle Panel', shortcut: '⌘J', cmd: 'view:toggle-panel' },
+        {
+          label: 'Toggle Primary Side Bar',
+          shortcut: this.formatCommandShortcut('workbench.action.toggleSidebarVisibility'),
+          cmd: 'view:toggle-sidebar'
+        },
+        {
+          label: 'Toggle Panel',
+          shortcut: this.formatCommandShortcut('workbench.action.togglePanel'),
+          cmd: 'view:toggle-panel'
+        },
         {
           label: 'Appearance',
           submenu: [
@@ -28812,31 +34361,79 @@ class CodeLabWorkbench {
         }
       ],
       go: [
-        { label: 'Go to File...', shortcut: '⌘P', cmd: 'go:file' },
-        { label: 'Go to Line/Column...', shortcut: '⌃G', cmd: 'go:line' },
+        {
+          label: 'Go to File...',
+          shortcut: this.formatCommandShortcut('workbench.action.quickOpen'),
+          cmd: 'go:file'
+        },
+        {
+          label: 'Go to Line/Column...',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.gotoLine') ||
+            this._formatShortcutKey('Ctrl+g'),
+          cmd: 'go:line'
+        },
         { divider: true },
-        { label: 'Next Problem', shortcut: 'F8', cmd: 'go:next-problem' },
-        { label: 'Previous Problem', shortcut: '⇧F8', cmd: 'go:prev-problem' }
+        {
+          label: 'Next Problem',
+          shortcut: this.formatCommandShortcut('workbench.action.marker.next'),
+          cmd: 'go:next-problem'
+        },
+        {
+          label: 'Previous Problem',
+          shortcut: this.formatCommandShortcut('workbench.action.marker.prev'),
+          cmd: 'go:prev-problem'
+        }
       ],
       run: [
-        { label: 'Run Code', shortcut: '⌘↵', cmd: 'run:code' },
-        { label: 'Run Active File', shortcut: '⇧⌘↵', cmd: 'run:active' },
+        {
+          label: 'Run Code',
+          shortcut: this.formatCommandShortcut('codeLab.runCode'),
+          cmd: 'run:code'
+        },
+        {
+          label: 'Run Active File',
+          shortcut: this.formatCommandShortcut('codeLab.runActiveFile'),
+          cmd: 'run:active'
+        },
         { label: 'Run Tests', cmd: 'run:tests' },
         { label: 'Stop Execution', cmd: 'run:stop' }
       ],
       terminal: [
-        { label: 'New Terminal', shortcut: '⌃⇧`', cmd: 'terminal:new' },
-        { label: 'Focus Terminal', shortcut: '⌃`', cmd: 'terminal:focus' },
+        {
+          label: 'New Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.new'),
+          cmd: 'terminal:new'
+        },
+        {
+          label: 'Focus Terminal',
+          shortcut: this.formatCommandShortcut('workbench.action.terminal.toggleTerminal'),
+          cmd: 'terminal:focus'
+        },
         { divider: true },
         { label: 'Clear Terminal', cmd: 'terminal:clear' },
         { label: 'Kill Terminal', cmd: 'terminal:kill' }
       ],
-      help: [
-        { label: 'Welcome', cmd: 'help:welcome' },
-        { label: 'Keyboard Shortcuts Reference', cmd: 'help:shortcuts' },
-        { divider: true },
-        { label: 'About CodeLab', cmd: 'help:about' }
-      ]
+      help: (() => {
+        const helpLinks = this._getHelpLinks();
+        const linkItems = [];
+        if (helpLinks.documentation) {
+          linkItems.push({ label: 'Documentation', cmd: 'help:docs' });
+        }
+        if (helpLinks.releaseNotes) {
+          linkItems.push({ label: 'Release Notes', cmd: 'help:release-notes' });
+        }
+        if (helpLinks.reportIssue) {
+          linkItems.push({ label: 'Report Issue', cmd: 'help:report-issue' });
+        }
+        return [
+          { label: 'Welcome', cmd: 'help:welcome' },
+          { label: 'Keyboard Shortcuts Reference', cmd: 'help:shortcuts' },
+          ...(linkItems.length > 0 ? [{ divider: true }, ...linkItems] : []),
+          { divider: true },
+          { label: 'About CodeLab', cmd: 'help:about' }
+        ];
+      })()
     };
   }
 
@@ -29032,6 +34629,12 @@ class CodeLabWorkbench {
       this.openSettings();
     } else if (cmd === 'file:settings-json') {
       this.openWorkspaceSettingsJson();
+    } else if (cmd === 'file:open-local-folder') {
+      void this.openLocalFolder();
+    } else if (cmd === 'file:refresh-local-folder') {
+      void this.refreshLocalFolder();
+    } else if (cmd === 'file:close-local-folder') {
+      void this.closeLocalFolder();
     } else if (cmd === 'file:import-zip') {
       this.promptImportZip();
     } else if (cmd === 'file:import-folder') {
@@ -29041,8 +34644,11 @@ class CodeLabWorkbench {
     } else if (cmd === 'file:reset-workspace') {
       this.resetLab({ ui: true });
     } else if (cmd === 'edit:undo') {
+      const grp = this.getActiveEditorGroup();
+      const focusedEditor = this.getFocusedEditor();
       const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
       if (
+        (!grp || grp.id === 'primary') &&
         this._sqlWorkbenchEditor &&
         typeof this._sqlWorkbenchEditor.undo === 'function' &&
         sqlHost &&
@@ -29050,15 +34656,18 @@ class CodeLabWorkbench {
         sqlHost.style.display !== 'none'
       ) {
         this._sqlWorkbenchEditor.undo();
-      } else if (this.editor && typeof this.editor.trigger === 'function') {
-        this.editor.focus();
-        this.editor.trigger('menubar', 'undo', null);
+      } else if (focusedEditor && typeof focusedEditor.trigger === 'function') {
+        focusedEditor.focus();
+        focusedEditor.trigger('menubar', 'undo', null);
       } else {
         this._applyFallbackHistoryStep('undo');
       }
     } else if (cmd === 'edit:redo') {
+      const grp = this.getActiveEditorGroup();
+      const focusedEditor = this.getFocusedEditor();
       const sqlHost = this.container ? this.container.querySelector('#cl-sql-editor-host') : null;
       if (
+        (!grp || grp.id === 'primary') &&
         this._sqlWorkbenchEditor &&
         typeof this._sqlWorkbenchEditor.redo === 'function' &&
         sqlHost &&
@@ -29066,15 +34675,16 @@ class CodeLabWorkbench {
         sqlHost.style.display !== 'none'
       ) {
         this._sqlWorkbenchEditor.redo();
-      } else if (this.editor && typeof this.editor.trigger === 'function') {
-        this.editor.focus();
-        this.editor.trigger('menubar', 'redo', null);
+      } else if (focusedEditor && typeof focusedEditor.trigger === 'function') {
+        focusedEditor.focus();
+        focusedEditor.trigger('menubar', 'redo', null);
       } else {
         this._applyFallbackHistoryStep('redo');
       }
     } else if (cmd === 'edit:find') {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const act = this.editor.getAction('actions.find');
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const act = focusedEditor.getAction('actions.find');
         if (act && typeof act.run === 'function') {
           act.run();
           return;
@@ -29082,8 +34692,9 @@ class CodeLabWorkbench {
       }
       this.openSearchView();
     } else if (cmd === 'edit:replace') {
-      if (this.editor && typeof this.editor.getAction === 'function') {
-        const act = this.editor.getAction('editor.action.startFindReplaceAction');
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && typeof focusedEditor.getAction === 'function') {
+        const act = focusedEditor.getAction('editor.action.startFindReplaceAction');
         if (act && typeof act.run === 'function') {
           act.run();
           return;
@@ -29095,16 +34706,17 @@ class CodeLabWorkbench {
     } else if (cmd === 'edit:format') {
       this.formatActiveDocument();
     } else if (cmd === 'selection:select-all') {
-      if (this.editor && this.editor.getModel && this.editor.getModel()) {
-        const m = this.editor.getModel();
+      const focusedEditor = this.getFocusedEditor();
+      if (focusedEditor && focusedEditor.getModel && focusedEditor.getModel()) {
+        const m = focusedEditor.getModel();
         const fullRange = m.getFullModelRange ? m.getFullModelRange() : null;
-        if (fullRange && typeof this.editor.setSelection === 'function') {
-          this.editor.setSelection(fullRange);
-          this.editor.focus();
+        if (fullRange && typeof focusedEditor.setSelection === 'function') {
+          focusedEditor.setSelection(fullRange);
+          focusedEditor.focus();
           return;
         }
       }
-      const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+      const fb = this.getFocusedFallbackEditor();
       if (fb && typeof fb.select === 'function') {
         fb.focus();
         fb.select();
@@ -29196,6 +34808,12 @@ class CodeLabWorkbench {
       this.openWelcomeTab();
     } else if (cmd === 'help:shortcuts') {
       this.showKeyboardShortcutsReference();
+    } else if (cmd === 'help:docs') {
+      this._openHelpLink('documentation');
+    } else if (cmd === 'help:release-notes') {
+      this._openHelpLink('releaseNotes');
+    } else if (cmd === 'help:report-issue') {
+      this._openHelpLink('reportIssue');
     } else if (cmd === 'help:about') {
       this.showAboutModal();
     }
@@ -30048,74 +35666,38 @@ class CodeLabWorkbench {
     }
   }
 
-  showKeyboardShortcutsReference() {
-    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
-    if (!slot) return;
-    this._captureModalReturnFocus();
-    if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
-      try {
-        this._keybindingsEditor.dispose();
-      } catch (err) {
-        this.logger.debug('keybindingsEditor dispose skipped.', err);
-      }
-      this._keybindingsEditor = null;
-    }
-    this._isRecordingKeybinding = false;
+  _formatShortcutKey(rawKey) {
+    if (!rawKey) return '';
     const mod = getModular();
-    if (
-      mod &&
-      typeof mod.KeybindingsEditorController === 'function' &&
-      this.keybindings &&
-      this.commands
-    ) {
-      const isMac =
-        typeof navigator !== 'undefined' &&
-        /mac|iphone|ipad|ipod/i.test(String(navigator.platform || navigator.userAgent || ''));
-      const controller = new mod.KeybindingsEditorController({
-        keybindings: this.keybindings,
-        commands: this.commands,
-        isMac,
-        readKeybindingsJsonc: () =>
-          Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
-            ? String(this.files['.codelab/keybindings.json'] || '')
-            : '',
-        writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
-          this._persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules);
-        },
-        onOpenJson: () => {
-          this.openWorkspaceKeybindingsJson();
-        },
-        onClose: () => {
-          this.closeModal();
-        },
-        onRecordingChange: (recording) => {
-          this._isRecordingKeybinding = Boolean(recording);
-        }
-      });
-      this._keybindingsEditor = controller;
-      this._onModalClosedCallback = () => {
-        this._isRecordingKeybinding = false;
-        if (this._keybindingsEditor === controller) {
-          this._keybindingsEditor = null;
-        }
-        try {
-          controller.dispose();
-        } catch (err) {
-          this.logger.debug('keybindingsEditor dispose skipped.', err);
-        }
-      };
-      controller.mount(slot);
-      this._openModalDialog(slot, {
-        initialFocus: '[data-cl-kb-role="search"]',
-        onRequestClose: (reason) => {
-          if (reason === 'escape' && (this._isRecordingKeybinding || controller.isRecording)) {
-            return false;
-          }
-          return undefined;
-        }
-      });
-      return;
+    if (mod && typeof mod.formatShortcutBadge === 'function') {
+      return mod.formatShortcutBadge(rawKey, this._isMacPlatform());
     }
+    return rawKey;
+  }
+
+  formatCommandShortcut(commandId) {
+    if (
+      !commandId ||
+      !this.keybindings ||
+      typeof this.keybindings.lookupKeybinding !== 'function'
+    ) {
+      return '';
+    }
+    const rawKey = this.keybindings.lookupKeybinding(commandId);
+    if (!rawKey) return '';
+    return this._formatShortcutKey(rawKey);
+  }
+
+  _formatTitleWithShortcut(label, commandId, fallbackKey?) {
+    const badge = commandId
+      ? this.formatCommandShortcut(commandId)
+      : fallbackKey
+        ? this._formatShortcutKey(fallbackKey)
+        : '';
+    return badge ? `${label} (${badge})` : label;
+  }
+
+  _renderKeyboardShortcutsFallback(slot) {
     slot.innerHTML = `
         <dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Keyboard Shortcuts">
           <div class="codelab-modal" role="document">
@@ -30134,25 +35716,271 @@ class CodeLabWorkbench {
     if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
   }
 
+  _mountKeybindingsEditorModal(slot, uiDialogs) {
+    const isMac = this._isMacPlatform();
+    const controller = new uiDialogs.KeybindingsEditorController({
+      keybindings: this.keybindings,
+      commands: this.commands,
+      isMac,
+      readKeybindingsJsonc: () =>
+        Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
+          ? String(this.files['.codelab/keybindings.json'] || '')
+          : '',
+      writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
+        this._persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules);
+      },
+      onOpenJson: () => {
+        this.openWorkspaceKeybindingsJson();
+      },
+      onClose: () => {
+        this.closeModal();
+      },
+      onRecordingChange: (recording) => {
+        this._isRecordingKeybinding = Boolean(recording);
+      }
+    });
+    this._keybindingsEditor = controller;
+    this._onModalClosedCallback = () => {
+      this._isRecordingKeybinding = false;
+      if (this._keybindingsEditor === controller) {
+        this._keybindingsEditor = null;
+      }
+      try {
+        controller.dispose();
+      } catch (err) {
+        this.logger.debug('keybindingsEditor dispose skipped.', err);
+      }
+    };
+    controller.mount(slot);
+    this._openModalDialog(slot, {
+      initialFocus: '[data-cl-kb-role="search"]',
+      onRequestClose: (reason) => {
+        if (reason === 'escape' && (this._isRecordingKeybinding || controller.isRecording)) {
+          return false;
+        }
+        return undefined;
+      }
+    });
+  }
+
+  showKeyboardShortcutsReference() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) return;
+    this._captureModalReturnFocus();
+    if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
+      try {
+        this._keybindingsEditor.dispose();
+      } catch (err) {
+        this.logger.debug('keybindingsEditor dispose skipped.', err);
+      }
+      this._keybindingsEditor = null;
+    }
+    this._isRecordingKeybinding = false;
+    if (!this.keybindings || !this.commands) {
+      this._renderKeyboardShortcutsFallback(slot);
+      return;
+    }
+    const uiDialogs = getUiDialogsSync();
+    if (uiDialogs && typeof uiDialogs.KeybindingsEditorController === 'function') {
+      this._mountKeybindingsEditorModal(slot, uiDialogs);
+      return;
+    }
+    return ensureUiDialogs().then((loaded) => {
+      if (this._destroyed) return;
+      const liveSlot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+      if (!liveSlot) return;
+      if (loaded && typeof loaded.KeybindingsEditorController === 'function') {
+        this._mountKeybindingsEditorModal(liveSlot, loaded);
+      } else {
+        this._renderKeyboardShortcutsFallback(liveSlot);
+      }
+    });
+  }
+
+  _getHelpLinks() {
+    const overrides =
+      this.options && this.options.helpLinks && typeof this.options.helpLinks === 'object'
+        ? this.options.helpLinks
+        : {};
+    const resolveLink = (key) => {
+      const hasOverride = Object.prototype.hasOwnProperty.call(overrides, key);
+      const rawUrl = hasOverride ? overrides[key] : DEFAULT_HELP_LINKS[key];
+      if (rawUrl === null || rawUrl === false) return null;
+      if (rawUrl === undefined) return DEFAULT_HELP_LINKS[key] || null;
+      if (typeof rawUrl !== 'string') return null;
+      const sanitized = sanitizeUrl(rawUrl);
+      if (!sanitized || sanitized === '#') return null;
+      return sanitized;
+    };
+    return {
+      documentation: resolveLink('documentation'),
+      releaseNotes: resolveLink('releaseNotes'),
+      reportIssue: resolveLink('reportIssue')
+    };
+  }
+
+  _openHelpLink(key) {
+    const links = this._getHelpLinks();
+    const url = links ? links[key] : null;
+    if (!url || url === '#') return false;
+    if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      try {
+        const win = window.open(url, '_blank', 'noopener,noreferrer');
+        if (win) {
+          try {
+            win.opener = null;
+          } catch (err) {
+            if (this.logger && typeof this.logger.debug === 'function') {
+              this.logger.debug('Could not clear help link window.opener.', err);
+            }
+          }
+        }
+        return true;
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('Could not open help link URL.', err);
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  _getAboutDiagnostics() {
+    const version =
+      typeof __CODELAB_VERSION__ !== 'undefined' ? __CODELAB_VERSION__ : CODELAB_VERSION;
+    const userAgent =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.userAgent === 'string' &&
+      navigator.userAgent
+        ? navigator.userAgent
+        : 'Unavailable';
+    const sharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
+    const crossOriginIsolated =
+      typeof globalThis !== 'undefined' && Boolean((globalThis as any).crossOriginIsolated);
+    const wasmJspi =
+      typeof WebAssembly !== 'undefined' && typeof (WebAssembly as any).Suspending === 'function';
+    const previewServiceWorker = Boolean(this._previewSwReady);
+    let activePlugins = [];
+    if (this.plugins && typeof this.plugins.getPlugins === 'function') {
+      try {
+        const list = this.plugins.getPlugins();
+        if (Array.isArray(list)) {
+          activePlugins = list
+            .filter((p) => p && p.active && p.manifest && p.manifest.id)
+            .map((p) => String(p.manifest.id));
+        }
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('Could not read active plugins for About diagnostics.', err);
+        }
+      }
+    }
+    const pluginsLabel = activePlugins.length > 0 ? activePlugins.join(', ') : 'None';
+    const lines = [
+      `CodeLab: v${version}`,
+      `User Agent: ${userAgent}`,
+      `SharedArrayBuffer: ${sharedArrayBuffer ? 'Available' : 'Unavailable'}`,
+      `Cross-Origin Isolated: ${crossOriginIsolated ? 'Yes' : 'No'}`,
+      `WebAssembly JSPI: ${wasmJspi ? 'Supported' : 'Unsupported'}`,
+      `Preview ServiceWorker: ${previewServiceWorker ? 'Ready' : 'Not Ready'}`,
+      `Active Plugins: ${pluginsLabel}`
+    ];
+    return {
+      version,
+      userAgent,
+      sharedArrayBuffer,
+      crossOriginIsolated,
+      wasmJspi,
+      previewServiceWorker,
+      activePlugins,
+      text: lines.join('\n')
+    };
+  }
+
   showAboutModal() {
     const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     if (!slot) return;
     this._captureModalReturnFocus();
+    const diag = this._getAboutDiagnostics();
+    const pluginsLabel = diag.activePlugins.length > 0 ? diag.activePlugins.join(', ') : 'None';
     slot.innerHTML = `
-        <dialog class="codelab-dialog" closedby="any" aria-label="About CodeLab" style="max-width:420px;">
+        <dialog class="codelab-dialog" closedby="any" aria-label="About CodeLab" style="max-width:480px;">
           <div class="codelab-modal" role="document">
             <div class="codelab-modal__header">
               <span>About CodeLab</span>
               ${this._renderModalCloseButton()}
             </div>
             <div class="codelab-modal__body">
-              <p class="cl-ui-body-p"><strong>@innovatorved/code-lab</strong> — Full-featured in-browser IDE &amp; runtime workbench.</p>
+              <p class="cl-ui-body-p"><strong>@innovatorved/code-lab</strong> <span class="codelab-about-version">v${escapeHtml(diag.version)}</span> — Full-featured in-browser IDE &amp; runtime workbench.</p>
               <p class="cl-ui-muted-note">Node.js v22 Worker · TypeScript 5.x · C++20 WASI · Python 3.12 WASI · SQLite / PostgreSQL · Git</p>
+              <dl class="codelab-about-diagnostics" data-cl-about-diagnostics="true">
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Version</dt>
+                  <dd><code>v${escapeHtml(diag.version)}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>User Agent</dt>
+                  <dd><code>${escapeHtml(diag.userAgent)}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>SharedArrayBuffer</dt>
+                  <dd><code>${escapeHtml(diag.sharedArrayBuffer ? 'Available' : 'Unavailable')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Cross-Origin Isolated</dt>
+                  <dd><code>${escapeHtml(diag.crossOriginIsolated ? 'Yes' : 'No')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>WebAssembly JSPI</dt>
+                  <dd><code>${escapeHtml(diag.wasmJspi ? 'Supported' : 'Unsupported')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Preview ServiceWorker</dt>
+                  <dd><code>${escapeHtml(diag.previewServiceWorker ? 'Ready' : 'Not Ready')}</code></dd>
+                </div>
+                <div class="codelab-about-diagnostics__row">
+                  <dt>Active Plugins</dt>
+                  <dd><code>${escapeHtml(pluginsLabel)}</code></dd>
+                </div>
+              </dl>
+              <div class="codelab-modal__footer codelab-confirm-modal__actions codelab-about-modal__footer">
+                <button type="button" class="codelab-btn codelab-btn--primary" data-cl-action="copy-about-diagnostics">Copy Diagnostics</button>
+                <button type="button" class="codelab-btn" data-cl-action="close-modal">Close</button>
+              </div>
             </div>
           </div>
         </dialog>
       `;
     this._openModalDialog(slot);
+    const copyBtn = slot.querySelector('[data-cl-action="copy-about-diagnostics"]');
+    if (copyBtn && typeof copyBtn.addEventListener === 'function') {
+      copyBtn.addEventListener('click', async () => {
+        if (
+          typeof navigator === 'undefined' ||
+          !navigator.clipboard ||
+          typeof navigator.clipboard.writeText !== 'function'
+        ) {
+          if (typeof this._showToast === 'function') {
+            this._showToast('Could not copy diagnostics to clipboard.', 'error');
+          }
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(diag.text);
+          if (typeof this._showToast === 'function') {
+            this._showToast('Diagnostics copied to clipboard', 'success');
+          }
+        } catch (err) {
+          if (this.logger && typeof this.logger.debug === 'function') {
+            this.logger.debug('Clipboard write failed while copying About diagnostics.', err);
+          }
+          if (typeof this._showToast === 'function') {
+            this._showToast('Could not copy diagnostics to clipboard.', 'error');
+          }
+        }
+      });
+    }
     const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
     if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
   }
@@ -30173,6 +36001,12 @@ class CodeLabWorkbench {
       } catch (_err) {
         void _err;
       }
+    }
+    this._clearAllTerminalSearchDecorations();
+    if (this._terminalFindState) {
+      this._terminalFindState.resultIndex = -1;
+      this._terminalFindState.resultCount = 0;
+      this._updateTerminalFindUi();
     }
   }
 
@@ -30321,11 +36155,16 @@ class CodeLabWorkbench {
     const sessions = this._ensureTerminalSessions();
     const target = sessions.find((s) => s.id === id || s.name === id);
     if (!target) return false;
-    if (target.id !== this._activeTerminalSessionId) {
+    const changed = target.id !== this._activeTerminalSessionId;
+    if (changed) {
+      this._clearAllTerminalSearchDecorations();
       this._saveActiveTerminalSessionState();
       this._applyTerminalSessionState(target);
     }
     this._renderDrawerBody();
+    if (changed) {
+      this._onActiveTerminalChangedForFind();
+    }
     return true;
   }
 
@@ -30445,6 +36284,16 @@ class CodeLabWorkbench {
     if (!filesMap || typeof filesMap !== 'object') return;
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     if (this._fallbackHistory) this._fallbackHistory.clear();
+    this._replaceUndoStack = [];
+    if (this._searchState) {
+      if (this._searchState.dismissedFiles instanceof Set) {
+        this._searchState.dismissedFiles.clear();
+      }
+      if (this._searchState.dismissedMatches instanceof Set) {
+        this._searchState.dismissedMatches.clear();
+      }
+      this._searchState.activeMatch = null;
+    }
     for (const model of this.models.values()) {
       try {
         model.dispose();
@@ -30597,6 +36446,357 @@ class CodeLabWorkbench {
       }
     }
     return this._mdPreviewOpen;
+  }
+
+  toggleSvgPreview(force?) {
+    this._svgPreviewOpen = typeof force === 'boolean' ? force : !this._svgPreviewOpen;
+    this._syncActiveFileToView();
+    if (!this._svgPreviewOpen) {
+      if (this.editor && typeof this.editor.focus === 'function') {
+        this.editor.focus();
+      } else if (this.container) {
+        const fb = this.container.querySelector('#cl-fallback-editor');
+        if (fb && typeof fb.focus === 'function') fb.focus();
+      }
+    }
+    return this._svgPreviewOpen;
+  }
+
+  _getImageMimeType(filename) {
+    return getRasterImageMimeType(filename) || (isSvgFile(filename) ? 'image/svg+xml' : null);
+  }
+
+  _sanitizeSvgMarkup(svgText) {
+    return sanitizeSvgMarkup(svgText);
+  }
+
+  _revokeImagePreviewUrl() {
+    if (this._imagePreviewBlobUrl) {
+      const urlToRevoke = this._imagePreviewBlobUrl;
+      this._imagePreviewBlobUrl = null;
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(urlToRevoke);
+        } catch (err) {
+          this.logger.debug('URL.revokeObjectURL failed.', err);
+        }
+      }
+    }
+    this._imagePreviewSignature = null;
+  }
+
+  _hideImagePreview(imagePreviewEl?) {
+    const el =
+      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+    if (el) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    }
+    this._revokeImagePreviewUrl();
+    this._imagePreviewFile = null;
+    this._imagePreviewNaturalSize = null;
+    this._imagePreviewByteLength = 0;
+  }
+
+  _readBinaryFileBytes(filename) {
+    const cleanRel = String(filename || '').replace(/^\/+/, '');
+    if (!cleanRel) return null;
+    const vfs =
+      this.shell && this.shell.vfs && typeof this.shell.vfs.readFileSync === 'function'
+        ? this.shell.vfs
+        : null;
+    if (vfs) {
+      try {
+        const rawBuf = vfs.readFileSync('/workspace/' + cleanRel);
+        if (rawBuf instanceof Uint8Array && rawBuf.byteLength > 0) {
+          return rawBuf;
+        }
+        if (typeof rawBuf === 'string' && rawBuf.length > 0) {
+          const bytes = new Uint8Array(rawBuf.length);
+          for (let i = 0; i < rawBuf.length; i++) {
+            bytes[i] = rawBuf.charCodeAt(i) & 0xff;
+          }
+          return bytes;
+        }
+      } catch (_err) {
+        void _err;
+      }
+    }
+    if (
+      this._cachedBinaryFilesSnapshot &&
+      Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, cleanRel)
+    ) {
+      const cached = this._cachedBinaryFilesSnapshot[cleanRel];
+      if (cached instanceof Uint8Array && cached.byteLength > 0) {
+        return cached;
+      }
+    }
+    const rawFile = this.files ? this.files[filename] : undefined;
+    if (rawFile instanceof Uint8Array && rawFile.byteLength > 0) {
+      return rawFile;
+    }
+    if (typeof rawFile === 'string' && rawFile.length > 0) {
+      const bytes = new Uint8Array(rawFile.length);
+      for (let i = 0; i < rawFile.length; i++) {
+        bytes[i] = rawFile.charCodeAt(i) & 0xff;
+      }
+      return bytes;
+    }
+    return null;
+  }
+
+  _renderImagePreview(imagePreviewEl, filename, options: { mimeType: string; isSvg: boolean }) {
+    if (!imagePreviewEl) return;
+    const { mimeType, isSvg } = options;
+
+    let blobPart: BlobPart | null = null;
+    let byteLength = 0;
+    let invalidReason: string | null = null;
+
+    if (isSvg) {
+      const rawSvg = String(
+        this.files && this.files[filename] !== undefined ? this.files[filename] : ''
+      );
+      const sanitizedSvg = sanitizeSvgMarkup(rawSvg);
+      if (typeof TextEncoder !== 'undefined') {
+        byteLength = new TextEncoder().encode(rawSvg).byteLength;
+      } else {
+        byteLength = rawSvg.length;
+      }
+      if (!sanitizedSvg.trim() || !/<svg\b/i.test(sanitizedSvg)) {
+        invalidReason =
+          'Unable to preview SVG. The file is empty or does not contain a valid <svg> element.';
+      } else {
+        blobPart = sanitizedSvg;
+      }
+    } else {
+      const bytes = this._readBinaryFileBytes(filename);
+      if (!bytes || bytes.byteLength === 0) {
+        byteLength = 0;
+        invalidReason = 'Unable to preview image. The binary image data is empty or unreadable.';
+      } else {
+        byteLength = bytes.byteLength;
+        blobPart = new Uint8Array(bytes);
+      }
+    }
+
+    const signature = `${filename}|${mimeType}|${byteLength}|${isSvg ? String(blobPart || '').length : ''}|${invalidReason || ''}`;
+    if (
+      this._imagePreviewFile === filename &&
+      this._imagePreviewSignature === signature &&
+      imagePreviewEl.style.display === 'flex' &&
+      (this._imagePreviewBlobUrl || invalidReason)
+    ) {
+      this._applyImagePreviewZoom(imagePreviewEl);
+      return;
+    }
+
+    if (this._imagePreviewFile !== filename) {
+      this._imagePreviewZoom = 'fit';
+      this._imagePreviewNaturalSize = null;
+    }
+
+    this._revokeImagePreviewUrl();
+    this._imagePreviewFile = filename;
+    this._imagePreviewByteLength = byteLength;
+    this._imagePreviewSignature = signature;
+
+    let blobUrl = '';
+    if (!invalidReason && blobPart !== null) {
+      if (
+        typeof Blob !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        try {
+          const blob = new Blob([blobPart], {
+            type: isSvg ? 'image/svg+xml;charset=utf-8' : mimeType
+          });
+          blobUrl = URL.createObjectURL(blob);
+          this._imagePreviewBlobUrl = blobUrl;
+        } catch (err) {
+          this.logger.debug('Failed to create image preview blob URL.', err);
+          invalidReason = 'Unable to create preview for this image.';
+        }
+      } else {
+        invalidReason = 'Image preview is unavailable in this environment.';
+      }
+    }
+
+    const sizeLabel = formatImageByteSize(byteLength);
+    const zoomMode = this._imagePreviewZoom;
+    const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
+    const dimsText = this._imagePreviewNaturalSize
+      ? `${this._imagePreviewNaturalSize.width} × ${this._imagePreviewNaturalSize.height} px`
+      : '—';
+
+    imagePreviewEl.style.display = 'flex';
+    imagePreviewEl.innerHTML = `
+      <div class="codelab-image-preview__toolbar" role="toolbar" aria-label="Image Preview Controls">
+        <div class="codelab-image-preview__zoom-group">
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 'fit' ? 'active' : ''}" data-cl-action="image-zoom-fit" aria-pressed="${zoomMode === 'fit'}" title="Fit image to viewport">Fit</button>
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 100 ? 'active' : ''}" data-cl-action="image-zoom-100" aria-pressed="${zoomMode === 100}" title="Actual size (100%)">100%</button>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <span class="codelab-image-preview__zoom-readout" data-role="image-zoom-readout">${escapeHtml(zoomLabel)}</span>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+        </div>
+        <div class="codelab-image-preview__meta">
+          <span class="codelab-image-preview__meta-item" data-role="image-dimensions">${escapeHtml(dimsText)}</span>
+          <span class="codelab-image-preview__meta-sep" aria-hidden="true">·</span>
+          <span class="codelab-image-preview__meta-item" data-role="image-size">${escapeHtml(sizeLabel)}</span>
+        </div>
+        <div class="codelab-image-preview__actions">
+          <button type="button" class="codelab-image-preview__btn codelab-image-preview__btn--download" data-cl-action="image-preview-download" data-cl-file="${escapeHtml(filename)}" title="Download ${escapeHtml(filename)}" aria-label="Download ${escapeHtml(filename)}">${CL_ICONS.download || ''}<span>Download</span></button>
+        </div>
+      </div>
+      <div class="codelab-image-preview__stage" data-role="image-stage">
+        ${
+          invalidReason
+            ? `<div class="codelab-image-preview__error" role="status"><strong>${escapeHtml(filename)}</strong><span>${escapeHtml(invalidReason)}</span></div>`
+            : `<img class="codelab-image-preview__img" data-role="image-preview-img" src="${escapeHtml(blobUrl)}" alt="${escapeHtml(filename)}" />`
+        }
+      </div>
+    `;
+
+    const imgEl = imagePreviewEl.querySelector('[data-role="image-preview-img"]');
+    if (imgEl) {
+      const handleLoad = () => {
+        const w = Number(imgEl.naturalWidth || 0);
+        const h = Number(imgEl.naturalHeight || 0);
+        if (w > 0 && h > 0) {
+          this._imagePreviewNaturalSize = { width: w, height: h };
+          const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
+          if (dimsEl) dimsEl.textContent = `${w} × ${h} px`;
+        }
+        this._applyImagePreviewZoom(imagePreviewEl);
+      };
+      const handleError = () => {
+        this._imagePreviewNaturalSize = null;
+        const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
+        if (dimsEl) dimsEl.textContent = '—';
+        const stageEl = imagePreviewEl.querySelector('[data-role="image-stage"]');
+        if (stageEl) {
+          stageEl.innerHTML = `<div class="codelab-image-preview__error" role="status"><strong>${escapeHtml(filename)}</strong><span>Unable to decode image. The file may be corrupted or use an unsupported format.</span></div>`;
+        }
+      };
+      if (typeof imgEl.addEventListener === 'function') {
+        imgEl.addEventListener('load', handleLoad);
+        imgEl.addEventListener('error', handleError);
+      }
+      if (imgEl.complete && Number(imgEl.naturalWidth || 0) > 0) {
+        handleLoad();
+      } else {
+        this._applyImagePreviewZoom(imagePreviewEl);
+      }
+    }
+  }
+
+  _applyImagePreviewZoom(imagePreviewEl?) {
+    const el =
+      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+    if (!el) return;
+    const zoomMode = this._imagePreviewZoom;
+    const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
+    const readout = el.querySelector('[data-role="image-zoom-readout"]');
+    if (readout) readout.textContent = zoomLabel;
+
+    const fitBtn = el.querySelector('[data-cl-action="image-zoom-fit"]');
+    if (fitBtn) {
+      fitBtn.classList.toggle('active', zoomMode === 'fit');
+      fitBtn.setAttribute('aria-pressed', String(zoomMode === 'fit'));
+    }
+    const actualBtn = el.querySelector('[data-cl-action="image-zoom-100"]');
+    if (actualBtn) {
+      actualBtn.classList.toggle('active', zoomMode === 100);
+      actualBtn.setAttribute('aria-pressed', String(zoomMode === 100));
+    }
+
+    const imgEl = el.querySelector('[data-role="image-preview-img"]');
+    if (imgEl && imgEl.style) {
+      if (zoomMode === 'fit') {
+        imgEl.classList.remove('codelab-image-preview__img--zoomed');
+        imgEl.style.width = '';
+        imgEl.style.height = '';
+        imgEl.style.maxWidth = '100%';
+        imgEl.style.maxHeight = '100%';
+        imgEl.style.transform = '';
+      } else {
+        const pct = Number(zoomMode) || 100;
+        imgEl.classList.add('codelab-image-preview__img--zoomed');
+        imgEl.style.maxWidth = 'none';
+        imgEl.style.maxHeight = 'none';
+        if (this._imagePreviewNaturalSize && this._imagePreviewNaturalSize.width > 0) {
+          imgEl.style.width = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.width * pct) / 100))}px`;
+          imgEl.style.height = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.height * pct) / 100))}px`;
+          imgEl.style.transform = '';
+        } else {
+          imgEl.style.width = '';
+          imgEl.style.height = '';
+          imgEl.style.transform = pct === 100 ? '' : `scale(${pct / 100})`;
+        }
+      }
+    }
+  }
+
+  _setImagePreviewZoom(modeOrDelta) {
+    if (modeOrDelta === 'fit') {
+      this._imagePreviewZoom = 'fit';
+    } else if (typeof modeOrDelta === 'number' && Number.isFinite(modeOrDelta)) {
+      this._imagePreviewZoom = Math.min(400, Math.max(25, Math.round(modeOrDelta)));
+    } else if (modeOrDelta === 'in' || modeOrDelta === 'out') {
+      const current =
+        this._imagePreviewZoom === 'fit' ? 100 : Number(this._imagePreviewZoom) || 100;
+      if (modeOrDelta === 'in') {
+        const next = IMAGE_PREVIEW_ZOOM_STEPS.find((step) => step > current);
+        this._imagePreviewZoom =
+          next ?? IMAGE_PREVIEW_ZOOM_STEPS[IMAGE_PREVIEW_ZOOM_STEPS.length - 1];
+      } else {
+        const prev = [...IMAGE_PREVIEW_ZOOM_STEPS].reverse().find((step) => step < current);
+        this._imagePreviewZoom = prev ?? IMAGE_PREVIEW_ZOOM_STEPS[0];
+      }
+    }
+    this._applyImagePreviewZoom();
+    return this._imagePreviewZoom;
+  }
+
+  _downloadImagePreviewFile(filename) {
+    if (!filename) return false;
+    const isSvg = isSvgFile(filename);
+    const mimeType = this._getImageMimeType(filename) || 'application/octet-stream';
+    const data = isSvg
+      ? String(this.files && this.files[filename] !== undefined ? this.files[filename] : '')
+      : this._readBinaryFileBytes(filename);
+    if (data === null || data === undefined) return false;
+    try {
+      if (
+        typeof Blob !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function' &&
+        typeof document !== 'undefined'
+      ) {
+        const blobData: BlobPart = data instanceof Uint8Array ? new Uint8Array(data) : String(data);
+        const blob = new Blob([blobData], {
+          type: isSvg ? 'image/svg+xml;charset=utf-8' : mimeType
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename.split('/').pop() || filename;
+        a.click();
+        setTimeout(() => {
+          if (typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(url);
+          }
+        }, 500);
+        return true;
+      }
+    } catch (err) {
+      this.logger.error(
+        `Failed to download image "${filename}".`,
+        err && err.message ? err.message : err
+      );
+    }
+    return false;
   }
 
   _toggleMarkdownTask(filename, targetTaskIdx, newCheckedState) {
@@ -30778,6 +36978,10 @@ class CodeLabWorkbench {
                   <label for="cl-clone-branch-input" class="codelab-clone-label">Branch / Tag (optional)</label>
                   <input id="cl-clone-branch-input" name="branch" type="text" value="${escapeHtml(presetBranch)}" placeholder="Default branch (e.g. main)" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" class="codelab-clone-input" />
                 </div>
+                <div class="codelab-clone-field" style="margin-top:10px;">
+                  <label for="cl-clone-token-input" class="codelab-clone-label">GitHub Personal Access Token (optional, session-only)</label>
+                  <input id="cl-clone-token-input" name="token" type="password" value="" placeholder="${this.hasGitHubToken() ? 'Connected for this session (leave blank to reuse)' : 'ghp_... or github_pat_... (in-memory only)'}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" class="codelab-clone-input" />
+                </div>
                 <div id="cl-clone-error-banner" class="codelab-clone-error" role="alert" hidden></div>
                 <div id="cl-clone-progress-wrap" class="codelab-clone-progress" role="progressbar" aria-label="Cloning repository" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
                   <div class="codelab-clone-progress__bar"><div class="codelab-clone-progress__fill" id="cl-clone-progress-fill" style="width:12%;"></div></div>
@@ -30799,6 +37003,7 @@ class CodeLabWorkbench {
     const form = slot.querySelector('#cl-clone-repo-form');
     const repoInputEl = slot.querySelector('#cl-clone-repo-input');
     const branchInputEl = slot.querySelector('#cl-clone-branch-input');
+    const tokenInputEl = slot.querySelector('#cl-clone-token-input');
     const errBanner = slot.querySelector('#cl-clone-error-banner');
     const progWrap = slot.querySelector('#cl-clone-progress-wrap');
     const progFill = slot.querySelector('#cl-clone-progress-fill');
@@ -30844,6 +37049,7 @@ class CodeLabWorkbench {
       }
       if (repoInputEl) repoInputEl.disabled = inFlight;
       if (branchInputEl) branchInputEl.disabled = inFlight;
+      if (tokenInputEl) tokenInputEl.disabled = inFlight;
       if (submitBtn) {
         submitBtn.disabled = inFlight;
         submitBtn.textContent = inFlight ? 'Cloning...' : 'Clone Repository';
@@ -30860,13 +37066,18 @@ class CodeLabWorkbench {
       }
     };
 
-    const executeModalClone = async (repoVal, branchVal, resolution) => {
+    const executeModalClone = async (repoVal, branchVal, resolution, tokenVal = '') => {
       setError('');
       setInFlightUi(true);
+      const effectiveToken = tokenVal ? tokenVal.trim() : this.getGitHubToken();
+      if (tokenVal && tokenVal.trim()) {
+        this.setGitHubToken(tokenVal.trim());
+      }
       try {
         await this.cloneRepo(repoVal, {
           intoRoot: true,
           branch: branchVal || undefined,
+          token: effectiveToken || undefined,
           force: true,
           isolate: resolution === 'isolated',
           replace: resolution === 'replace',
@@ -30908,6 +37119,7 @@ class CodeLabWorkbench {
       if (this._cloneInFlight) return;
       const repoVal = repoInputEl ? repoInputEl.value.trim() : '';
       const branchVal = branchInputEl ? branchInputEl.value.trim() : '';
+      const tokenVal = tokenInputEl ? tokenInputEl.value.trim() : '';
       if (!repoVal) {
         setError(
           'Please enter a GitHub repository URL or owner/repo slug (for example, octocat/Hello-World).'
@@ -30960,11 +37172,11 @@ class CodeLabWorkbench {
         });
         const nextSubmit = this._activeCloneModalExecute;
         if (typeof nextSubmit === 'function') {
-          await nextSubmit(repoVal, branchVal, resolution);
+          await nextSubmit(repoVal, branchVal, resolution, tokenVal);
         }
         return;
       }
-      await executeModalClone(repoVal, branchVal, resolution);
+      await executeModalClone(repoVal, branchVal, resolution, tokenVal);
     };
     this._activeCloneModalExecute = executeModalClone;
 
@@ -31170,12 +37382,17 @@ class CodeLabWorkbench {
       : undefined;
 
     try {
+      const resolvedToken =
+        typeof options.token === 'string' && options.token.trim()
+          ? options.token.trim()
+          : this.getGitHubToken();
       const result = await cloneGitHubRepository(cleanInput, stagingVfs, {
         targetDir,
         branch: options.branch || parsed.branch || null,
-        token: typeof options.token === 'string' ? options.token : undefined,
+        token: resolvedToken || undefined,
         maxFiles: options.maxFiles || 250,
         maxFileSize: options.maxFileSize || 512 * 1024,
+        concurrency: options.concurrency,
         fetchImpl: wrappedFetch,
         signal: abortCtrl.signal,
         onProgress: options.onProgress
@@ -31244,6 +37461,7 @@ class CodeLabWorkbench {
           this._copyVfsTree(stagingVfs, this.shell.vfs, '/workspace');
         }
 
+        this._revokeFolderOpenTaskTrust();
         this.setFiles(cleanSnapshot, {
           keepGitDir: true,
           folders: stagedCleanFolders,
@@ -31272,6 +37490,26 @@ class CodeLabWorkbench {
           else gs.staged = new Map();
           if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
           gs.commits = Array.isArray(result.commits) ? result.commits : [];
+          gs.remoteBaseCommitSha = result.remoteCommitSha || null;
+          gs.remoteBaseTreeSha = result.remoteTreeSha || null;
+          gs.remoteDefaultBranch = result.defaultBranch || gs.branch;
+          gs.remoteBaseFiles = { ...cleanSnapshot };
+          gs.remoteBranchTips = result.remoteCommitSha
+            ? { [gs.branch]: result.remoteCommitSha }
+            : {};
+          gs.remoteBranchTrees = result.remoteTreeSha ? { [gs.branch]: result.remoteTreeSha } : {};
+          gs.remoteTracking = {
+            branch: gs.branch,
+            ahead: 0,
+            behind: 0,
+            remoteSha: result.remoteCommitSha || null,
+            unpublished: false,
+            status: 'identical',
+            fetchedAt: Date.now()
+          };
+          if (root.CodeLabScm && typeof root.CodeLabScm.saveBranchTip === 'function') {
+            root.CodeLabScm.saveBranchTip(gs, gs.branch);
+          }
           if (
             root.CodeLabScm &&
             typeof root.CodeLabScm.syncToIsoGitRepo === 'function' &&
@@ -31317,6 +37555,7 @@ class CodeLabWorkbench {
           }
           this._copyVfsTree(stagingVfs, this.shell.vfs, targetDir);
         }
+        this._revokeFolderOpenTaskTrust();
         this._syncVfsSnapshot(null, false, { suppressAutoOpenTabs: true });
         if (!hadOpenTabs) {
           const subPrefix = `${parsed.repo}/`;
@@ -31461,6 +37700,16 @@ class CodeLabWorkbench {
 
   destroy() {
     this._destroyed = true;
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    this._terminalFindBarEl = null;
+    this._revokeImagePreviewUrl();
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {
@@ -31542,6 +37791,11 @@ class CodeLabWorkbench {
       clearTimeout(this._gitGutterDebounceTimer);
       this._gitGutterDebounceTimer = null;
     }
+    if (this._scmBadgeDebounceTimer) {
+      clearTimeout(this._scmBadgeDebounceTimer);
+      this._scmBadgeDebounceTimer = null;
+    }
+    this._clearStatusBarDomCache();
     if (this._statusAnnounceTimer) {
       clearTimeout(this._statusAnnounceTimer);
       this._statusAnnounceTimer = null;
@@ -31567,13 +37821,7 @@ class CodeLabWorkbench {
       this._portListenerUnsubs = [];
       this._portListenersBound = false;
     }
-    if (this._portToasts instanceof Map) {
-      for (const entry of this._portToasts.values()) {
-        if (entry && entry.timer) clearTimeout(entry.timer);
-        if (entry && entry.el && typeof entry.el.remove === 'function') entry.el.remove();
-      }
-      this._portToasts.clear();
-    }
+    this._dismissAllPortToasts();
     if (typeof this._diagnosticsUnsub === 'function') {
       try {
         this._diagnosticsUnsub();
@@ -31647,9 +37895,14 @@ class CodeLabWorkbench {
       window.removeEventListener('message', this._previewViolationHandler);
     }
     this._previewViolationHandler = null;
+    this._cancelPendingPreviewEvals();
     if (this._splitterResizeObserver) {
       this._splitterResizeObserver.disconnect();
       this._splitterResizeObserver = null;
+    }
+    if (this._tabsResizeObserver) {
+      this._tabsResizeObserver.disconnect();
+      this._tabsResizeObserver = null;
     }
     if (
       this._swMessageHandler &&
@@ -32160,6 +38413,35 @@ if (typeof HTMLElement !== 'undefined') {
     getGitLog(limit) {
       return this._instance ? this._instance.getGitLog(limit) : [];
     }
+    setGitHubToken(token) {
+      return this._instance ? this._instance.setGitHubToken(token) : undefined;
+    }
+    getGitHubToken() {
+      return this._instance ? this._instance.getGitHubToken() : '';
+    }
+    clearGitHubToken() {
+      if (this._instance) this._instance.clearGitHubToken();
+    }
+    hasGitHubToken() {
+      return this._instance ? this._instance.hasGitHubToken() : false;
+    }
+    fetchGitHubChanges(opts) {
+      return this._instance ? this._instance.fetchGitHubChanges(opts) : Promise.resolve(null);
+    }
+    pullGitHubChanges(opts) {
+      return this._instance ? this._instance.pullGitHubChanges(opts) : Promise.resolve(null);
+    }
+    pushGitHubChanges(opts) {
+      return this._instance ? this._instance.pushGitHubChanges(opts) : Promise.resolve(null);
+    }
+    commitAndPushGitChanges(msg, opts) {
+      return this._instance
+        ? this._instance.commitAndPushGitChanges(msg, opts)
+        : Promise.resolve(null);
+    }
+    openGitHubPullRequest(opts) {
+      return this._instance ? this._instance.openGitHubPullRequest(opts) : Promise.resolve(null);
+    }
     openScmDiff(p, opts) {
       return this._instance ? this._instance.openScmDiff(p, opts) : false;
     }
@@ -32363,6 +38645,8 @@ const CodeLabSDK = {
   Terminal: root.CodeLabTerminal,
   Modular: getModular(),
   sql: getSqlPack(),
+  ensureSqlPack,
+  ensureUiDialogs,
   createSqlEditor: getSqlPack() ? getSqlPack().createSqlEditor : null,
   formatSql: getSqlPack() ? getSqlPack().formatSql : null,
   zip: root.CodeLabZip || null,

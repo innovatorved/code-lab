@@ -21,11 +21,29 @@ export interface DiffMonacoTextModelLike {
   dispose: () => void;
 }
 
+export interface DiffMonacoLineChangeLike {
+  originalStartLineNumber: number;
+  originalEndLineNumber: number;
+  modifiedStartLineNumber: number;
+  modifiedEndLineNumber: number;
+}
+
+export interface DiffMonacoModifiedEditorLike {
+  getPosition?: () => { lineNumber: number; column?: number } | null;
+  setPosition?: (pos: { lineNumber: number; column: number }) => void;
+  revealLineInCenter?: (lineNumber: number) => void;
+  focus?: () => void;
+}
+
 export interface DiffMonacoEditorLike {
   setModel: (model: {
     original: DiffMonacoTextModelLike;
     modified: DiffMonacoTextModelLike;
   }) => void;
+  updateOptions?: (options: Record<string, unknown>) => void;
+  goToDiff?: (target: 'previous' | 'next') => void;
+  getLineChanges?: () => DiffMonacoLineChangeLike[] | null;
+  getModifiedEditor?: () => DiffMonacoModifiedEditorLike | null;
   dispose: () => void;
 }
 
@@ -65,7 +83,7 @@ export interface DiffWorkbenchHost {
   showDiffModalFallback?: (file: string, target: 'starter' | 'solution') => void;
   setFile?: (file: string, content: string) => void;
   openFile?: (file: string) => void;
-  applyReferenceSolution?: () => void;
+  applyReferenceSolution?: (targetFile?: string | null) => void | boolean;
   _saveState?: () => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
@@ -104,6 +122,45 @@ export interface DiffComputeResult {
   removed: number;
 }
 
+export const DIFF_SIDE_BY_SIDE_STORAGE_KEY = 'codelab:diff:renderSideBySide';
+
+let _fallbackRenderSideBySide = true;
+
+export function getDiffRenderSideBySidePreference(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage !== null) {
+      const raw = localStorage.getItem(DIFF_SIDE_BY_SIDE_STORAGE_KEY);
+      if (raw !== null && raw !== undefined) {
+        const normalized = String(raw).trim().toLowerCase();
+        if (normalized === 'false' || normalized === '0' || normalized === 'inline') {
+          _fallbackRenderSideBySide = false;
+          return false;
+        }
+        if (normalized === 'true' || normalized === '1' || normalized === 'side-by-side') {
+          _fallbackRenderSideBySide = true;
+          return true;
+        }
+      }
+    }
+  } catch (_err) {
+    void _err;
+  }
+  return _fallbackRenderSideBySide;
+}
+
+export function setDiffRenderSideBySidePreference(sideBySide: boolean): boolean {
+  const next = Boolean(sideBySide);
+  _fallbackRenderSideBySide = next;
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage !== null) {
+      localStorage.setItem(DIFF_SIDE_BY_SIDE_STORAGE_KEY, next ? 'true' : 'false');
+    }
+  } catch (_err) {
+    void _err;
+  }
+  return next;
+}
+
 export interface GitDiffOpenOptions {
   staged?: boolean;
   originalText: string;
@@ -112,6 +169,16 @@ export interface GitDiffOpenOptions {
   onStage?: () => void | Promise<void>;
   onUnstage?: () => void | Promise<void>;
   onDiscard?: () => void | Promise<void>;
+}
+
+export interface CustomDiffOpenOptions {
+  originalLabel: string;
+  modifiedLabel: string;
+  originalText: string;
+  modifiedText: string;
+  modifiedFile?: string | null;
+  languageFile?: string;
+  title?: string;
 }
 
 export function computeSimpleDiff(oldText: string, newText: string): DiffComputeResult {
@@ -206,10 +273,125 @@ export class CodeLabDiffEditorManager {
   private modifiedModel: DiffMonacoTextModelLike | null = null;
   public isActive = false;
   public activeFile = '';
-  public currentTarget: 'starter' | 'solution' | 'git' = 'solution';
+  public currentTarget: 'starter' | 'solution' | 'git' | 'custom' = 'solution';
+  public renderSideBySide: boolean;
 
   constructor(workbench: DiffWorkbenchHost) {
     this.workbench = workbench;
+    this.renderSideBySide = getDiffRenderSideBySidePreference();
+  }
+
+  private _renderDiffNavAndLayoutControls(hasMonaco: boolean): string {
+    const disabledAttr = hasMonaco ? '' : ' disabled';
+    const layoutLabel = this.renderSideBySide ? 'Inline' : 'Side-by-Side';
+    const isInline = !this.renderSideBySide;
+    return `
+      <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-prev-btn" title="Previous Change" aria-label="Previous Change"${disabledAttr}>${CL_ICONS.chevronUp}</button>
+      <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-next-btn" title="Next Change" aria-label="Next Change"${disabledAttr}>${CL_ICONS.chevronDown}</button>
+      <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-layout-toggle-btn" title="Toggle Side-by-Side / Inline Diff" aria-pressed="${String(isInline)}"${disabledAttr}>${layoutLabel}</button>
+    `;
+  }
+
+  private _bindDiffNavAndLayoutControls(diffContainer: HTMLElement): void {
+    diffContainer.querySelector('#cl-diff-prev-btn')?.addEventListener('click', () => {
+      this.navigateDiff('previous');
+    });
+    diffContainer.querySelector('#cl-diff-next-btn')?.addEventListener('click', () => {
+      this.navigateDiff('next');
+    });
+    diffContainer.querySelector('#cl-diff-layout-toggle-btn')?.addEventListener('click', () => {
+      this.toggleDiffLayout();
+    });
+  }
+
+  public toggleDiffLayout(nextSideBySide?: boolean): boolean {
+    const next = typeof nextSideBySide === 'boolean' ? nextSideBySide : !this.renderSideBySide;
+    this.renderSideBySide = setDiffRenderSideBySidePreference(next);
+    if (this.diffEditor && typeof this.diffEditor.updateOptions === 'function') {
+      try {
+        this.diffEditor.updateOptions({ renderSideBySide: this.renderSideBySide });
+      } catch (_err) {
+        void _err;
+      }
+    }
+    const toggleBtn = this.workbench.container?.querySelector<HTMLElement>(
+      '#cl-diff-layout-toggle-btn'
+    );
+    if (toggleBtn) {
+      toggleBtn.textContent = this.renderSideBySide ? 'Inline' : 'Side-by-Side';
+      toggleBtn.setAttribute('aria-pressed', String(!this.renderSideBySide));
+    }
+    return this.renderSideBySide;
+  }
+
+  public navigateDiff(direction: 'previous' | 'next'): boolean {
+    if (!this.diffEditor) return false;
+
+    const lineChanges =
+      typeof this.diffEditor.getLineChanges === 'function'
+        ? this.diffEditor.getLineChanges()
+        : null;
+
+    if (Array.isArray(lineChanges) && lineChanges.length === 0) {
+      return false;
+    }
+
+    if (typeof this.diffEditor.goToDiff === 'function') {
+      try {
+        this.diffEditor.goToDiff(direction);
+        return true;
+      } catch (_err) {
+        void _err;
+      }
+    }
+
+    if (!Array.isArray(lineChanges) || lineChanges.length === 0) {
+      return false;
+    }
+
+    const getChangeLine = (change: DiffMonacoLineChangeLike): number => {
+      if (change.modifiedStartLineNumber > 0) return change.modifiedStartLineNumber;
+      if (change.modifiedEndLineNumber > 0) return change.modifiedEndLineNumber;
+      if (change.originalStartLineNumber > 0) return change.originalStartLineNumber;
+      return 1;
+    };
+
+    const modifiedEditor =
+      typeof this.diffEditor.getModifiedEditor === 'function'
+        ? this.diffEditor.getModifiedEditor()
+        : null;
+    const currentLine =
+      modifiedEditor && typeof modifiedEditor.getPosition === 'function'
+        ? (modifiedEditor.getPosition()?.lineNumber ?? 0)
+        : 0;
+
+    let targetChange: DiffMonacoLineChangeLike | undefined;
+    if (direction === 'next') {
+      targetChange = lineChanges.find((c) => getChangeLine(c) > currentLine) || lineChanges[0];
+    } else {
+      for (let idx = lineChanges.length - 1; idx >= 0; idx--) {
+        if (getChangeLine(lineChanges[idx]) < currentLine) {
+          targetChange = lineChanges[idx];
+          break;
+        }
+      }
+      if (!targetChange) {
+        targetChange = lineChanges[lineChanges.length - 1];
+      }
+    }
+
+    if (!targetChange) return false;
+    const targetLine = getChangeLine(targetChange);
+    if (modifiedEditor) {
+      try {
+        modifiedEditor.setPosition?.({ lineNumber: targetLine, column: 1 });
+        modifiedEditor.revealLineInCenter?.(targetLine);
+        modifiedEditor.focus?.();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return true;
   }
 
   private _ensureDiffContainer(): {
@@ -236,9 +418,12 @@ export class CodeLabDiffEditorManager {
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
     if (welcomeHost) welcomeHost.style.display = 'none';
 
+    const fallbackWrap =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-wrap') || null;
     diffContainer.hidden = false;
     diffContainer.style.display = 'flex';
     editorHost.style.display = 'none';
+    if (fallbackWrap) fallbackWrap.style.display = 'none';
     if (fallbackTextarea) fallbackTextarea.style.display = 'none';
 
     this._disposeEditorModels();
@@ -273,10 +458,10 @@ export class CodeLabDiffEditorManager {
   }
 
   /**
-   * Opens a VS Code Source Control side-by-side diff (`Working Tree` or `Index` vs `HEAD`).
+   * Opens a VS Code Source Control side-by-side (or inline) diff (`Working Tree` or `Index` vs `HEAD`).
    */
   public openGitDiff(file: string, opts: GitDiffOpenOptions): boolean {
-    const monaco = getGlobalMonaco();
+    const monaco = this.workbench?.monaco || getGlobalMonaco();
     const hosts = this._ensureDiffContainer();
     if (!hosts) return false;
 
@@ -284,10 +469,16 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
     this.activeFile = file;
     this.currentTarget = 'git';
+    this.renderSideBySide = getDiffRenderSideBySidePreference();
 
     const staged = Boolean(opts.staged);
     const titleLabel = opts.label || (staged ? `${file} (Index ↔ HEAD)` : `${file} (Working Tree)`);
     const safeTitle = escapeHtml(titleLabel);
+    const hasMonaco = Boolean(
+      monaco?.editor &&
+      typeof monaco.editor.createDiffEditor === 'function' &&
+      typeof monaco.editor.createModel === 'function'
+    );
 
     diffContainer.innerHTML = `
       <div class="codelab-diff-toolbar">
@@ -296,6 +487,7 @@ export class CodeLabDiffEditorManager {
           <span>${safeTitle}</span>
         </span>
         <div class="codelab-diff-toolbar__actions">
+          ${this._renderDiffNavAndLayoutControls(hasMonaco)}
           ${
             staged
               ? opts.onUnstage
@@ -313,6 +505,7 @@ export class CodeLabDiffEditorManager {
 
     const slot = diffContainer.querySelector<HTMLElement>('#cl-diff-editor-slot');
     if (
+      hasMonaco &&
       monaco?.editor &&
       typeof monaco.editor.createDiffEditor === 'function' &&
       typeof monaco.editor.createModel === 'function' &&
@@ -329,7 +522,7 @@ export class CodeLabDiffEditorManager {
         readOnly: staged,
         originalEditable: false,
         theme: monacoTheme,
-        renderSideBySide: true,
+        renderSideBySide: this.renderSideBySide,
         automaticLayout: true,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
@@ -356,6 +549,8 @@ export class CodeLabDiffEditorManager {
       slot.innerHTML = renderFallbackUnifiedDiffHtml(opts.originalText, opts.modifiedText);
     }
 
+    this._bindDiffNavAndLayoutControls(diffContainer);
+
     diffContainer.querySelector('#cl-git-diff-stage-btn')?.addEventListener('click', async () => {
       await opts.onStage?.();
       this.closeInlineDiff();
@@ -374,6 +569,122 @@ export class CodeLabDiffEditorManager {
         this.workbench.openFile(file);
       }
     });
+    diffContainer.querySelector('#cl-diff-close-btn')?.addEventListener('click', () => {
+      this.closeInlineDiff();
+    });
+
+    return true;
+  }
+
+  /**
+   * Opens an arbitrary diff comparing two workspace files or a workspace file against clipboard text.
+   * Keeps the right-hand file editable when `modifiedFile` belongs to `this.workbench.files`.
+   */
+  public openCustomDiff(opts: CustomDiffOpenOptions): boolean {
+    const monaco = this.workbench?.monaco || getGlobalMonaco();
+    const hosts = this._ensureDiffContainer();
+    if (!hosts) return false;
+
+    const { diffContainer } = hosts;
+    const editableFile =
+      opts.modifiedFile &&
+      this.workbench.files &&
+      Object.prototype.hasOwnProperty.call(this.workbench.files, opts.modifiedFile)
+        ? opts.modifiedFile
+        : null;
+
+    this.isActive = true;
+    this.activeFile = editableFile || opts.languageFile || opts.modifiedLabel || '';
+    this.currentTarget = 'custom';
+    this.renderSideBySide = getDiffRenderSideBySidePreference();
+
+    const titleLabel =
+      opts.title || `${opts.originalLabel || 'Original'} ↔ ${opts.modifiedLabel || 'Modified'}`;
+    const safeTitle = escapeHtml(titleLabel);
+    const hasMonaco = Boolean(
+      monaco?.editor &&
+      typeof monaco.editor.createDiffEditor === 'function' &&
+      typeof monaco.editor.createModel === 'function'
+    );
+
+    diffContainer.innerHTML = `
+      <div class="codelab-diff-toolbar">
+        <span class="codelab-diff-toolbar__title">
+          ${CL_ICONS.diff}
+          <span>${safeTitle}</span>
+        </span>
+        <div class="codelab-diff-toolbar__actions">
+          ${this._renderDiffNavAndLayoutControls(hasMonaco)}
+          ${
+            editableFile
+              ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-custom-diff-open-file-btn" title="Open File">Open File</button>`
+              : ''
+          }
+          <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-close-btn" title="Close Diff (Esc)" aria-label="Close Diff">${CL_ICONS.x} Close Diff</button>
+        </div>
+      </div>
+      <div class="codelab-diff-host" id="cl-diff-editor-slot"></div>
+    `;
+
+    const slot = diffContainer.querySelector<HTMLElement>('#cl-diff-editor-slot');
+    if (
+      hasMonaco &&
+      monaco?.editor &&
+      typeof monaco.editor.createDiffEditor === 'function' &&
+      typeof monaco.editor.createModel === 'function' &&
+      slot
+    ) {
+      const resolvedTheme =
+        typeof this.workbench._resolvedTheme === 'function'
+          ? this.workbench._resolvedTheme()
+          : this.workbench.theme || 'dark';
+      const monacoTheme = getMonacoThemeName(resolvedTheme, monaco);
+      const langFile = opts.languageFile || editableFile || opts.modifiedLabel || '';
+      const lang = getMonacoLanguageForFile(langFile, this.workbench.lang);
+
+      this.diffEditor = monaco.editor.createDiffEditor(slot, {
+        readOnly: !editableFile,
+        originalEditable: false,
+        theme: monacoTheme,
+        renderSideBySide: this.renderSideBySide,
+        automaticLayout: true,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        fontFamily:
+          '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+        fontSize: Number(this.workbench._editorFontSize) || 13
+      });
+
+      const originalModel = monaco.editor.createModel(String(opts.originalText ?? ''), lang);
+      const modifiedModel = monaco.editor.createModel(String(opts.modifiedText ?? ''), lang);
+      this.originalModel = originalModel;
+      this.modifiedModel = modifiedModel;
+      this.diffEditor.setModel({
+        original: originalModel,
+        modified: modifiedModel
+      });
+
+      if (editableFile) {
+        modifiedModel.onDidChangeContent(() => {
+          this.syncFileToWorkbench(editableFile, modifiedModel.getValue());
+        });
+      }
+    } else if (slot) {
+      slot.innerHTML = renderFallbackUnifiedDiffHtml(opts.originalText, opts.modifiedText);
+    }
+
+    this._bindDiffNavAndLayoutControls(diffContainer);
+
+    if (editableFile) {
+      diffContainer
+        .querySelector('#cl-custom-diff-open-file-btn')
+        ?.addEventListener('click', () => {
+          this.closeInlineDiff();
+          if (typeof this.workbench.openFile === 'function') {
+            this.workbench.openFile(editableFile);
+          }
+        });
+    }
     diffContainer.querySelector('#cl-diff-close-btn')?.addEventListener('click', () => {
       this.closeInlineDiff();
     });
@@ -408,6 +719,8 @@ export class CodeLabDiffEditorManager {
     this.isActive = true;
     this.activeFile = opts.relPath;
     this.currentTarget = 'git';
+    this.renderSideBySide =
+      typeof opts.sideBySide === 'boolean' ? opts.sideBySide : getDiffRenderSideBySidePreference();
 
     const resolvedTheme =
       typeof this.workbench?._resolvedTheme === 'function'
@@ -421,7 +734,7 @@ export class CodeLabDiffEditorManager {
       readOnly: opts.readOnly !== false,
       originalEditable: false,
       theme: monacoTheme,
-      renderSideBySide: opts.sideBySide !== false,
+      renderSideBySide: this.renderSideBySide,
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
@@ -440,9 +753,10 @@ export class CodeLabDiffEditorManager {
   }
 
   public openInlineDiff(file: string, target: 'starter' | 'solution' = 'solution'): boolean {
-    const monaco = getGlobalMonaco();
+    const monaco = this.workbench?.monaco || getGlobalMonaco();
     this.activeFile = file;
     this.currentTarget = target;
+    this.renderSideBySide = getDiffRenderSideBySidePreference();
 
     const isStarter = target === 'starter';
     const baseFiles = this.workbench._getBaseFilesForModeAndLang
@@ -486,6 +800,17 @@ export class CodeLabDiffEditorManager {
     const revertTitle = hasStarterSnapshot
       ? 'Revert file to its original starter version'
       : 'No starter snapshot is available for this file';
+    const solutionMap =
+      this.workbench.solutionFiles ||
+      (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
+        ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
+        : {});
+    const hasSolutionSnapshot = Boolean(
+      solutionMap && Object.prototype.hasOwnProperty.call(solutionMap, file)
+    );
+    const applyTitle = hasSolutionSnapshot
+      ? 'Apply reference solution to this file'
+      : 'No reference solution snapshot is available for this file';
     diffContainer.innerHTML = `
       <div class="codelab-diff-toolbar">
         <span class="codelab-diff-toolbar__title">
@@ -497,8 +822,9 @@ export class CodeLabDiffEditorManager {
           <button type="button" class="codelab-segmented__btn ${target === 'solution' ? 'active' : ''}" id="cl-diff-toggle-solution">Solution</button>
         </div>
         <div class="codelab-diff-toolbar__actions">
+          ${this._renderDiffNavAndLayoutControls(true)}
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-revert-btn" title="${escapeHtml(revertTitle)}"${hasStarterSnapshot ? '' : ' disabled'}>${CL_ICONS.refresh} Revert File</button>
-          <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-diff-apply-btn">${CL_ICONS.check} Apply Solution</button>
+          <button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-diff-apply-btn" title="${escapeHtml(applyTitle)}"${hasSolutionSnapshot ? '' : ' disabled'}>${CL_ICONS.check} Apply Solution</button>
           <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-close-btn">${CL_ICONS.x} Close Diff</button>
         </div>
       </div>
@@ -516,7 +842,7 @@ export class CodeLabDiffEditorManager {
       readOnly: false,
       originalEditable: false,
       theme: monacoTheme,
-      renderSideBySide: true,
+      renderSideBySide: this.renderSideBySide,
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
@@ -539,6 +865,8 @@ export class CodeLabDiffEditorManager {
     modifiedModel.onDidChangeContent(() => {
       this.syncFileToWorkbench(file, modifiedModel.getValue());
     });
+
+    this._bindDiffNavAndLayoutControls(diffContainer);
 
     diffContainer.querySelector('#cl-diff-toggle-starter')?.addEventListener('click', () => {
       this.openInlineDiff(file, 'starter');
@@ -581,17 +909,20 @@ export class CodeLabDiffEditorManager {
       }
     });
     diffContainer.querySelector('#cl-diff-apply-btn')?.addEventListener('click', () => {
-      if (typeof this.workbench.applyReferenceSolution === 'function') {
-        this.closeInlineDiff();
-        this.workbench.applyReferenceSolution();
-        return;
-      }
-      const solutionMap =
+      const currentSolutionMap =
         this.workbench.solutionFiles ||
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
           : {});
-      const solutionCode = (solutionMap && solutionMap[file]) || '';
+      if (!currentSolutionMap || !Object.prototype.hasOwnProperty.call(currentSolutionMap, file)) {
+        return;
+      }
+      if (typeof this.workbench.applyReferenceSolution === 'function') {
+        this.closeInlineDiff();
+        this.workbench.applyReferenceSolution(file);
+        return;
+      }
+      const solutionCode = currentSolutionMap[file];
       if (typeof this.workbench.setFile === 'function') {
         this.workbench.setFile(file, solutionCode);
       } else {

@@ -61,17 +61,28 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/tests/browser/fixtures/');
 
-    // 1. Open via Command Palette and verify live rules + unbound commands (> 13 hardcoded rows)
+    // 1. Open via Command Palette and verify live rules + unbound commands
     await openShortcutsViaPalette(page);
     const totalCommands = await page.evaluate(
       () => (window as unknown as TestWindow).__codelabTest.ide.commands.getCommands().length
     );
     expect(totalCommands).toBeGreaterThan(15);
 
+    // workbench.action.showCommands has 2 default rules (F1 and Mod+Shift+p), so rows >= totalCommands
     const rows = page.locator('tr[data-cl-kb-row-id]');
-    await expect(rows).toHaveCount(totalCommands);
+    await expect(rows).toHaveCount(totalCommands + 1);
 
-    // Unbound command like codeLab.runCode should appear in the table
+    // Source filter chips display plain-language labels while preserving @source:* filter values
+    await expect(page.locator('.cl-kb-chip[data-cl-kb-filter=""]')).toHaveText('All');
+    await expect(page.locator('.cl-kb-chip[data-cl-kb-filter="@source:user"]')).toHaveText('User');
+    await expect(page.locator('.cl-kb-chip[data-cl-kb-filter="@source:default"]')).toHaveText(
+      'Default'
+    );
+    await expect(page.locator('.cl-kb-chip[data-cl-kb-filter="@source:plugin"]')).toHaveText(
+      'Plugin'
+    );
+
+    // Core command like codeLab.runCode should appear in the table
     const runCodeRow = page.locator('tr[data-cl-kb-command="codeLab.runCode"]');
     await expect(runCodeRow).toBeVisible();
     await expect(runCodeRow).toContainText('CodeLab: Run Code');
@@ -281,5 +292,146 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
       () => (window as unknown as TestWindow).__codelabTest.ide.activeFile
     );
     expect(activeFile).toBe('.codelab/keybindings.json');
+  });
+
+  test('recorder Cancel/Save buttons activate cleanly with Enter and Space via keyboard', async ({
+    page
+  }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/tests/browser/fixtures/');
+
+    await page.evaluate(() => {
+      (window as unknown as TestWindow).__codelabTest.ide.showKeyboardShortcutsReference();
+    });
+    const dialog = page.locator('[data-cl-kb-dialog="true"]');
+    await expect(dialog).toBeVisible();
+
+    await dialog.locator('[data-cl-kb-role="search"]').fill('workbench.action.togglePanel');
+    const row = page.locator('tr[data-cl-kb-command="workbench.action.togglePanel"]');
+    await expect(row).toHaveCount(1);
+
+    // 1. Record a chord, Tab to Cancel (Esc), press Enter -> cancels without saving
+    await row.locator('[data-cl-kb-action="edit"]').click();
+    const recorder = page.locator('[data-cl-kb-recorder="active"]');
+    await expect(recorder).toBeVisible();
+    await page.keyboard.press('Alt+Shift+k');
+    await expect(recorder.locator('[data-cl-kb-action="recorder-confirm"]')).toBeEnabled();
+
+    await page.keyboard.press('Tab');
+    await expect(recorder.locator('[data-cl-kb-action="recorder-cancel"]')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(recorder).toHaveCount(0);
+
+    const kbAfterCancelEnter = await page.evaluate(
+      () => (window as unknown as TestWindow).__codelabTest.ide.files['.codelab/keybindings.json']
+    );
+    expect(kbAfterCancelEnter).toBeUndefined();
+
+    // 2. Record a chord, Tab to Cancel (Esc), press Space -> cancels without saving
+    await row.locator('[data-cl-kb-action="edit"]').click();
+    await expect(recorder).toBeVisible();
+    await page.keyboard.press('Alt+Shift+k');
+    await page.keyboard.press('Tab');
+    await expect(recorder.locator('[data-cl-kb-action="recorder-cancel"]')).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(recorder).toHaveCount(0);
+
+    const kbAfterCancelSpace = await page.evaluate(
+      () => (window as unknown as TestWindow).__codelabTest.ide.files['.codelab/keybindings.json']
+    );
+    expect(kbAfterCancelSpace).toBeUndefined();
+
+    // 3. Record a chord, Tab twice to Save Keybinding (Enter), press Space -> saves recorded chord (not Space)
+    await row.locator('[data-cl-kb-action="edit"]').click();
+    await expect(recorder).toBeVisible();
+    await page.keyboard.press('Alt+Shift+k');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(recorder.locator('[data-cl-kb-action="recorder-confirm"]')).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(recorder).toHaveCount(0);
+
+    const kbAfterSaveSpace = await page.evaluate(
+      () => (window as unknown as TestWindow).__codelabTest.ide.files['.codelab/keybindings.json']
+    );
+    expect(kbAfterSaveSpace).toContain('"Alt+Shift+k"');
+    expect(kbAfterSaveSpace).not.toContain('"Space"');
+  });
+
+  test('unbinding and rebinding core shortcuts routes through KeybindingService and updates OS-accurate badges', async ({
+    page
+  }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/tests/browser/fixtures/');
+
+    // Verify tooltips on Linux/non-Mac use Ctrl/Alt/Shift (no macOS glyphs)
+    const explorerTitle = await page
+      .locator('#cl-activitybar [data-cl-activity="explorer"]')
+      .getAttribute('title');
+    expect(explorerTitle).toBe('Explorer (Ctrl+Shift+E)');
+
+    const settingsTitle = await page
+      .locator('#cl-activitybar [data-cl-activity="settings"]')
+      .getAttribute('title');
+    expect(settingsTitle).toBe('Settings (Ctrl+,)');
+
+    // Unbind Mod+P (Quick Open), Mod+Shift+P & F1 (Show Commands), and rebind Quick Open to Alt+Shift+Q
+    await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide;
+      ide.setFile(
+        '.codelab/keybindings.json',
+        JSON.stringify(
+          [
+            { key: 'Mod+p', command: '-workbench.action.quickOpen' },
+            { key: 'Alt+Shift+q', command: 'workbench.action.quickOpen' },
+            { key: 'Mod+Shift+p', command: '-workbench.action.showCommands' },
+            { key: 'F1', command: '-workbench.action.showCommands' },
+            { key: 'Mod+,', command: '-workbench.action.openSettings' }
+          ],
+          null,
+          2
+        )
+      );
+    });
+
+    // Pressing unbound Ctrl+P, Ctrl+Shift+P, F1 must NOT open Command Palette
+    await page.keyboard.press('Control+p');
+    await expect(page.locator('#cl-palette-input')).toHaveCount(0);
+
+    await page.keyboard.press('Control+Shift+p');
+    await expect(page.locator('#cl-palette-input')).toHaveCount(0);
+
+    await page.keyboard.press('F1');
+    await expect(page.locator('#cl-palette-input')).toHaveCount(0);
+
+    // Pressing rebound Alt+Shift+Q opens Quick Open immediately
+    await page.keyboard.press('Alt+Shift+q');
+    await expect(page.locator('#cl-palette-input')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Open Command Palette programmatically to verify OS-accurate badges and omitted unbound badge
+    await page.evaluate(() => {
+      (window as unknown as TestWindow).__codelabTest.ide.toggleCommandPalette(true, 'commands');
+    });
+    const paletteInput = page.locator('#cl-palette-input');
+    await expect(paletteInput).toBeVisible();
+
+    // Unbound Open Settings should omit its shortcut badge
+    await paletteInput.fill('> Preferences: Open Settings (UI)');
+    const settingsOption = page
+      .locator('.codelab-palette__item', { hasText: 'Preferences: Open Settings (UI)' })
+      .first();
+    await expect(settingsOption).toBeVisible();
+    await expect(settingsOption.locator('.codelab-palette__kbd')).toHaveCount(0);
+
+    // Bound Toggle Panel should display Linux Ctrl+J badge
+    await paletteInput.fill('> View: Toggle Panel Visibility');
+    const panelOption = page
+      .locator('.codelab-palette__item', { hasText: 'View: Toggle Panel Visibility' })
+      .first();
+    await expect(panelOption).toBeVisible();
+    await expect(panelOption).toContainText('Ctrl+J');
   });
 });

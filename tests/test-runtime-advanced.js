@@ -723,6 +723,91 @@ async function runTests() {
     }
   );
 
+  await check(
+    'preloadNpmPackages: honors pinned version ranges from package.json and surfaces fetch errors',
+    async () => {
+      const prevFetch = globalThis.fetch;
+      try {
+        const urls = [];
+        globalThis.fetch = async (url) => {
+          const u = String(url);
+          urls.push(u);
+          if (u === 'https://cdn.jsdelivr.net/npm/pinned-pkg@1.2.3/package.json') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ name: 'pinned-pkg', version: '1.2.3', dependencies: {} }),
+              text: async () => '{}'
+            };
+          }
+          if (u === 'https://cdn.jsdelivr.net/npm/pinned-pkg@1.2.3') {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => 'module.exports = "v1.2.3";',
+              json: async () => ({})
+            };
+          }
+          if (u === 'https://cdn.jsdelivr.net/npm/pinned-pkg@2.0.0/package.json') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ name: 'pinned-pkg', version: '2.0.0', dependencies: {} }),
+              text: async () => '{}'
+            };
+          }
+          if (u === 'https://cdn.jsdelivr.net/npm/pinned-pkg@2.0.0') {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => 'module.exports = "v2.0.0";',
+              json: async () => ({})
+            };
+          }
+          return { ok: false, status: 404, text: async () => '', json: async () => ({}) };
+        };
+
+        const cache = new Map();
+        const loadedV1 = await runtime.preloadNpmPackages(
+          { 'package.json': JSON.stringify({ dependencies: { 'pinned-pkg': '1.2.3' } }) },
+          cache
+        );
+        assert.equal(loadedV1['pinned-pkg'], 'module.exports = "v1.2.3";');
+        assert.ok(
+          urls.includes('https://cdn.jsdelivr.net/npm/pinned-pkg@1.2.3'),
+          'must fetch pinned version URL from jsDelivr'
+        );
+
+        const loadedV2 = await runtime.preloadNpmPackages(
+          { 'package.json': JSON.stringify({ dependencies: { 'pinned-pkg': '2.0.0' } }) },
+          cache
+        );
+        assert.equal(loadedV2['pinned-pkg'], 'module.exports = "v2.0.0";');
+        assert.ok(
+          urls.includes('https://cdn.jsdelivr.net/npm/pinned-pkg@2.0.0'),
+          'changing pinned version must fetch the new version rather than returning stale cache'
+        );
+
+        const errors = [];
+        const loadedMissing = await runtime.preloadNpmPackages(
+          {
+            'package.json': JSON.stringify({ dependencies: { 'definitely-missing-pkg': '9.9.9' } })
+          },
+          {
+            cache: new Map(),
+            onError: (spec, msg) => errors.push({ spec, msg })
+          }
+        );
+        assert.equal(loadedMissing['definitely-missing-pkg'], undefined);
+        assert.equal(errors.length, 1, 'onError must be invoked when package fetch fails');
+        assert.equal(errors[0].spec, 'definitely-missing-pkg@9.9.9');
+        assert.match(errors[0].msg, /HTTP 404/);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    }
+  );
+
   // 17. JSX / TSX transpilation (classic createElement runtime)
   await check(
     'JSX: TSX element is rewritten to React.createElement with an auto React binding',

@@ -239,19 +239,21 @@ test('mobile toolbar overflow menu, status bar panel toggle, and 390px -> 1280px
   await expect(page.locator('#cl-guide-pane')).toBeVisible();
 });
 
-test('Cloud IDE at 390px collapses #cloud-ide-launcher-btn into toolbar overflow menu without pushing overflow button off-screen', async ({
+test('Cloud IDE omits duplicate #cloud-ide-launcher-btn in tab bar and fits overflow button inside 390px viewport', async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/cloud-ide?blank=1');
   await expect(page.locator('.codelab-workbench')).toBeVisible();
 
-  const inlineLauncherBtn = page.locator('#cloud-ide-launcher-btn');
+  const duplicateLauncherBtn = page.locator('#cloud-ide-launcher-btn');
+  const topbarProjectsBtn = page.locator('#open-launcher-btn');
   const overflowBtn = page.locator('#cl-toolbar-overflow-btn');
   const overflowMenu = page.locator('#cl-toolbar-overflow-menu');
 
-  // Inline launcher button collapses on mobile so overflow button fits inside 390px viewport.
-  await expect(inlineLauncherBtn).toBeHidden();
+  // Duplicate tab-bar launcher button is removed; host topbar Projects button remains available.
+  await expect(duplicateLauncherBtn).toHaveCount(0);
+  await expect(topbarProjectsBtn).toBeVisible();
   await expect(overflowBtn).toBeVisible();
   const overflowBox = await overflowBtn.boundingBox();
   expect(overflowBox).not.toBeNull();
@@ -260,20 +262,213 @@ test('Cloud IDE at 390px collapses #cloud-ide-launcher-btn into toolbar overflow
     expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(390);
   }
 
-  // Opening overflow menu exposes Launcher action and opens the native landing dialog.
+  // Opening overflow menu exposes secondary actions without duplicating visible controls.
   await overflowBtn.click();
   await expect(overflowMenu).toBeVisible();
-  const overflowLauncherItem = overflowMenu.locator('[data-cl-action="open-cloud-launcher"]');
-  await expect(overflowLauncherItem).toBeVisible();
-  await overflowLauncherItem.click();
+  await expect(overflowMenu.locator('[data-cl-action="share-snapshot"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(overflowMenu).toBeHidden();
 
+  // Host topbar Projects button opens the native landing dialog.
+  await topbarProjectsBtn.click();
   const overlay = page.locator('#landing-overlay');
   await expect(overlay).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(overlay).toBeHidden();
 
-  // Resizing back to 1280px desktop restores inline #cloud-ide-launcher-btn and hides overflow button.
+  // Resizing back to 1280px desktop hides overflow button and still has no duplicate launcher button.
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(inlineLauncherBtn).toBeVisible();
+  await expect(duplicateLauncherBtn).toHaveCount(0);
   await expect(overflowBtn).toBeHidden();
 });
+
+for (const vp of [
+  { width: 375, height: 812 },
+  { width: 390, height: 844 }
+]) {
+  test(`Keyboard Shortcuts renders stacked cards without horizontal overflow at ${vp.width}x${vp.height} and restores 5-column table on desktop`, async ({
+    page
+  }) => {
+    await page.setViewportSize(vp);
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide.setFile(
+        '.codelab/keybindings.json',
+        JSON.stringify(
+          [
+            {
+              key: 'Ctrl+Alt+S',
+              command: 'workbench.action.files.save',
+              when: 'editorTextFocus'
+            }
+          ],
+          null,
+          2
+        )
+      );
+      (window as any).__codelabTest.ide.showKeyboardShortcutsReference();
+    });
+
+    const dialog = page.locator('[data-cl-kb-dialog="true"]');
+    await expect(dialog).toBeVisible();
+    await page.evaluate(async () => {
+      const dlg = document.querySelector('dialog.codelab-dialog--keybindings');
+      if (dlg && typeof dlg.getAnimations === 'function') {
+        await Promise.all(
+          dlg.getAnimations({ subtree: true }).map((anim) => anim.finished.catch(() => {}))
+        );
+      }
+    });
+
+    const mobileMetrics = await page.evaluate(() => {
+      const wrap = document.querySelector('.cl-kb-table-wrap') as HTMLElement;
+      const modal = document.querySelector('.cl-kb-modal') as HTMLElement;
+      const modalRect = modal.getBoundingClientRect();
+      const jsonBtn = document.querySelector('[data-cl-kb-action="open-json"]') as HTMLElement;
+      const jsonFull = jsonBtn.querySelector('.cl-kb-json-btn__full') as HTMLElement;
+      const jsonShort = jsonBtn.querySelector('.cl-kb-json-btn__short') as HTMLElement;
+      const closeBtn = document.querySelector('.cl-kb-header .codelab-modal__close') as HTMLElement;
+      const userRow = document.querySelector(
+        'tr[data-cl-kb-command="workbench.action.files.save"]:has(.cl-kb-source--user)'
+      ) as HTMLElement;
+      const rowButtons = Array.from(userRow.querySelectorAll('button')).map((btn) => {
+        const r = btn.getBoundingClientRect();
+        return {
+          text: (btn.textContent || '').trim(),
+          height: r.height,
+          left: r.left,
+          right: r.right,
+          inBounds: r.left >= modalRect.left - 1 && r.right <= modalRect.right + 1
+        };
+      });
+      return {
+        scrollWidth: wrap.scrollWidth,
+        clientWidth: wrap.clientWidth,
+        jsonFullVisible: getComputedStyle(jsonFull).display !== 'none',
+        jsonShortVisible: getComputedStyle(jsonShort).display !== 'none',
+        jsonAriaLabel: jsonBtn.getAttribute('aria-label'),
+        jsonBtnHeight: jsonBtn.getBoundingClientRect().height,
+        closeBtnHeight: closeBtn.getBoundingClientRect().height,
+        whenVisible:
+          getComputedStyle(userRow.querySelector('.cl-kb-cell-when') as HTMLElement).display !==
+          'none',
+        rowButtons
+      };
+    });
+
+    expect(mobileMetrics.scrollWidth).toBeLessThanOrEqual(mobileMetrics.clientWidth);
+    expect(mobileMetrics.jsonFullVisible).toBe(false);
+    expect(mobileMetrics.jsonShortVisible).toBe(true);
+    expect(mobileMetrics.jsonAriaLabel).toBe('Open Keyboard Shortcuts (JSON)');
+    expect(mobileMetrics.jsonBtnHeight).toBeGreaterThanOrEqual(36);
+    expect(mobileMetrics.closeBtnHeight).toBeGreaterThanOrEqual(36);
+    expect(mobileMetrics.whenVisible).toBe(true);
+    expect(mobileMetrics.rowButtons.map((b) => b.text)).toEqual(['Edit', 'Unbind', 'Reset']);
+    for (const btn of mobileMetrics.rowButtons) {
+      expect(btn.inBounds, `Button ${btn.text} should stay within modal bounds`).toBe(true);
+      expect(btn.height, `Button ${btn.text} height should be >= 36px`).toBeGreaterThanOrEqual(36);
+    }
+
+    // Resize to desktop and verify 5-column table & full JSON button label are restored
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const desktopMetrics = await page.evaluate(() => {
+      const thead = document.querySelector('.cl-kb-table thead') as HTMLElement;
+      const jsonFull = document.querySelector('.cl-kb-json-btn__full') as HTMLElement;
+      const jsonShort = document.querySelector('.cl-kb-json-btn__short') as HTMLElement;
+      const row = document.querySelector('.cl-kb-row') as HTMLElement;
+      return {
+        theadWidth: thead.getBoundingClientRect().width,
+        jsonFullVisible: getComputedStyle(jsonFull).display !== 'none',
+        jsonShortVisible: getComputedStyle(jsonShort).display !== 'none',
+        rowDisplay: getComputedStyle(row).display
+      };
+    });
+    expect(desktopMetrics.theadWidth).toBeGreaterThan(200);
+    expect(desktopMetrics.jsonFullVisible).toBe(true);
+    expect(desktopMetrics.jsonShortVisible).toBe(false);
+    expect(desktopMetrics.rowDisplay).toBe('table-row');
+  });
+
+  test(`Settings compacts header, scopes, and category selector without overflow at ${vp.width}x${vp.height} and restores sidebar on desktop`, async ({
+    page
+  }) => {
+    await page.setViewportSize(vp);
+    await page.goto('/cloud-ide?blank=1');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    const settingsBtn = page
+      .locator('#cl-activitybar [data-cl-activity="settings"], button[aria-label="Settings"]')
+      .first();
+    await settingsBtn.click();
+    await expect(page.locator('.cl-settings-inline')).toBeVisible();
+
+    const mobileMetrics = await page.evaluate(() => {
+      const scopes = document.querySelector('.cl-settings-scopes') as HTMLElement;
+      const cats = document.querySelector('.cl-settings-categories') as HTMLElement;
+      const list = document.querySelector('.cl-settings-list') as HTMLElement;
+      const select = document.querySelector(
+        '[data-role="settings-category-select"]'
+      ) as HTMLSelectElement;
+      const tabs = Array.from(scopes.querySelectorAll('[role="tab"]')).map((t) => ({
+        text: (t as HTMLElement).innerText.trim(),
+        title: t.getAttribute('title') || '',
+        height: t.getBoundingClientRect().height
+      }));
+      const headerBtns = Array.from(document.querySelectorAll('.cl-settings-actions button')).map(
+        (b) => ({
+          text: (b as HTMLElement).innerText.trim(),
+          ariaLabel: b.getAttribute('aria-label') || '',
+          height: b.getBoundingClientRect().height
+        })
+      );
+      return {
+        scopesScrollW: scopes.scrollWidth,
+        scopesClientW: scopes.clientWidth,
+        catsScrollW: cats.scrollWidth,
+        catsClientW: cats.clientWidth,
+        listHeight: list.getBoundingClientRect().height,
+        selectVisible: getComputedStyle(select).display !== 'none',
+        selectHeight: select.getBoundingClientRect().height,
+        tabs,
+        headerBtns
+      };
+    });
+
+    expect(mobileMetrics.scopesScrollW).toBeLessThanOrEqual(mobileMetrics.scopesClientW);
+    expect(mobileMetrics.catsScrollW).toBeLessThanOrEqual(mobileMetrics.catsClientW);
+    expect(mobileMetrics.listHeight).toBeGreaterThanOrEqual(260);
+    expect(mobileMetrics.selectVisible).toBe(true);
+    expect(mobileMetrics.selectHeight).toBeGreaterThanOrEqual(36);
+    expect(mobileMetrics.tabs.map((t) => t.text)).toEqual(['User', 'Workspace']);
+    expect(mobileMetrics.tabs[1]?.title).toContain('.codelab/settings.json');
+    for (const tab of mobileMetrics.tabs) {
+      expect(tab.height).toBeGreaterThanOrEqual(36);
+    }
+    expect(mobileMetrics.headerBtns.map((b) => b.text)).toEqual(['JSON', 'Export', 'Reset']);
+    for (const btn of mobileMetrics.headerBtns) {
+      expect(btn.height).toBeGreaterThanOrEqual(36);
+    }
+
+    // Switch scope to Workspace and select Terminal, Preview, Runtime, SQL via compact category select
+    const wsTab = page.locator('[data-settings-scope="workspace"]');
+    await wsTab.click();
+    await expect(wsTab).toHaveAttribute('aria-selected', 'true');
+
+    const catSelect = page.locator('[data-role="settings-category-select"]');
+    for (const category of ['Terminal', 'Preview', 'Runtime', 'SQL']) {
+      await catSelect.selectOption(category);
+      await expect(catSelect).toHaveValue(category);
+      await expect(
+        page.locator(`[data-role="settings-categories"] [data-settings-cat="${category}"]`)
+      ).toHaveAttribute('aria-current', 'true');
+    }
+
+    // Resize back to desktop and verify left-rail category sidebar and full Workspace tab label return
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(catSelect).toBeHidden();
+    await expect(
+      page.locator('[data-role="settings-categories"] [data-settings-cat="Terminal"]')
+    ).toBeVisible();
+    await expect(wsTab).toContainText('.codelab/settings.json');
+  });
+}

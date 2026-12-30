@@ -334,3 +334,102 @@ test('dual-pane layout persists across reload and legacy single-pane snapshots l
   expect(restored.ratio).toBe(0.42);
   expect(restored.secondaryActive).toBe('lib.js');
 });
+
+test('focused secondary group routes save, format, undo/redo, select-all, and secondary a11y controls work', async ({
+  page
+}) => {
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.setFiles({
+      'main.js': 'const primary = 1;\n',
+      'data.json': '{"z":1,"a":2}',
+      'notes.js': 'const note = "initial";\n'
+    });
+    ide.openFile('main.js');
+    ide.configuration.setUserSetting('files.autoSave', 'off');
+    ide.splitEditor('horizontal', 'data.json');
+    ide.openFile('notes.js', '', { groupId: 'secondary' });
+    ide.openSettings();
+    ide.focusEditorGroup('secondary');
+  });
+
+  // 1. Secondary fallback edit + undo/redo + manual save with primary showing Settings
+  const secTa = page.locator('#cl-fallback-editor-secondary');
+  await secTa.fill('const note = "edited";\n');
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide._executeTopbarMenuCommand('edit:undo');
+  });
+  await expect(secTa).toHaveValue('const note = "initial";\n');
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide._executeTopbarMenuCommand('edit:redo');
+    ide.saveActiveFile({ manual: true });
+  });
+  await expect(secTa).toHaveValue('const note = "edited";\n');
+  const dirtyAfterSave = await page.evaluate(() =>
+    (window as any).__codelabTest.ide._dirtyFiles.has('notes.js')
+  );
+  expect(dirtyAfterSave).toBe(false);
+
+  // 2. Secondary tabs: no nested interactive elements inside role="tab", keyboard Home switches to data.json
+  const nestedCount = await page.evaluate(() => {
+    const tabs = Array.from(document.querySelectorAll('#cl-tabs-secondary [role="tab"]'));
+    return tabs.reduce(
+      (sum, tab) => sum + tab.querySelectorAll('button, [role="button"], [tabindex]').length,
+      0
+    );
+  });
+  expect(nestedCount).toBe(0);
+
+  const activeSecTab = page.locator('#cl-tabs-secondary [role="tab"][aria-selected="true"]');
+  await activeSecTab.focus();
+  await page.keyboard.press('Home');
+  await expect(page.locator('#cl-tabs-secondary [role="tab"][aria-selected="true"]')).toContainText(
+    'data.json'
+  );
+
+  // Format secondary JSON file
+  await page.evaluate(async () => {
+    await (window as any).__codelabTest.ide.formatActiveDocument();
+  });
+  await expect(secTa).toHaveValue('{\n  "z": 1,\n  "a": 2\n}\n');
+
+  // 3. Same-group dragover suppresses .is-drop-target while opposite-group dragover highlights
+  const dragHighlights = await page.evaluate(() => {
+    const tab = document.querySelector(
+      '#cl-tabs-secondary .codelab-tab[data-cl-file="data.json"]'
+    )!;
+    const secStrip = document.querySelector('#cl-tabs-secondary')!;
+    const priStrip = document.querySelector('#cl-tabs')!;
+    const dt = new DataTransfer();
+    tab.dispatchEvent(
+      new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    secStrip.dispatchEvent(
+      new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    const sameGroupHighlighted = secStrip.classList.contains('is-drop-target');
+    priStrip.dispatchEvent(
+      new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+    );
+    const oppositeGroupHighlighted = priStrip.classList.contains('is-drop-target');
+    tab.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
+    return { sameGroupHighlighted, oppositeGroupHighlighted };
+  });
+  expect(dragHighlights.sameGroupHighlighted).toBe(false);
+  expect(dragHighlights.oppositeGroupHighlighted).toBe(true);
+
+  // 4. Splitter keyboard resize and ARIA attributes
+  const splitter = page.locator('#cl-splitter-editor');
+  await expect(splitter).toHaveAttribute('tabindex', '0');
+  await expect(splitter).toHaveAttribute('aria-valuemin', '20');
+  await expect(splitter).toHaveAttribute('aria-valuemax', '80');
+  await expect(splitter).toHaveAttribute('aria-valuenow', '50');
+  await splitter.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(splitter).toHaveAttribute('aria-valuenow', '52');
+  await page.screenshot({ path: '/tmp/split-editor-a11y-focus.png' });
+  await page.keyboard.press('Enter');
+  await expect(splitter).toHaveAttribute('aria-valuenow', '50');
+});

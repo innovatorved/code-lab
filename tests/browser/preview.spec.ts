@@ -254,3 +254,256 @@ test('Pop Out button and _popoutPreview are guarded by _previewSwReady', async (
   expect(allowedResult.openedUrl).toBe('/__preview/3000/');
   await expect(popoutBtn).toBeEnabled();
 });
+
+test('concurrent port launches coalesce into one summary toast, sync status bar badge, and stay clear of toolbars and mobile activity bar', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/tests/browser/fixtures/index.html');
+  await page.waitForFunction(() => Boolean((window as any).__codelabTest?.ide));
+
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.setPanelVisible(true);
+    ide.switchDrawerTab('terminal', { ensureVisible: true });
+    for (const [port, name] of [
+      [3001, 'worker-1'],
+      [3002, 'worker-2'],
+      [3003, 'worker-3'],
+      [3000, 'load-balancer']
+    ] as const) {
+      ide.portTable.registerServer(port, {
+        name,
+        fetch: () =>
+          new Response(`<!doctype html><html><body><h1>${name} :${port}</h1></body></html>`, {
+            headers: { 'Content-Type': 'text/html' }
+          })
+      });
+    }
+  });
+
+  const toasts = page.locator('#cl-toast-container .codelab-toast--port');
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts.first()).toContainText('4 servers listening');
+  await expect(toasts.first()).toContainText('Ports 3000, 3001, 3002, 3003');
+
+  const statusPorts = page.locator('#cl-status-ports');
+  await expect(statusPorts).toBeVisible();
+  await expect(statusPorts).toContainText('4 ports');
+
+  // Desktop: toast does not overlap the terminal drawer action bar.
+  const desktopOverlap = await page.evaluate(() => {
+    const toastEl = document.querySelector('#cl-toast-container .codelab-toast--port');
+    const actionsEl = document.querySelector('.codelab-drawer__actions');
+    if (!toastEl || !actionsEl) return { ok: false };
+    const t = toastEl.getBoundingClientRect();
+    const a = actionsEl.getBoundingClientRect();
+    const overlaps = !(
+      t.right <= a.left ||
+      t.left >= a.right ||
+      t.bottom <= a.top ||
+      t.top >= a.bottom
+    );
+    return { ok: !overlaps, toastTop: t.top, actionsBottom: a.bottom };
+  });
+  expect(desktopOverlap.ok).toBe(true);
+
+  // Mobile (375x812): toast stays clear of the left activity bar and settings icon.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileClearance = await page.evaluate(() => {
+    const toastEl = document.querySelector('#cl-toast-container .codelab-toast--port');
+    const activityBar = document.querySelector('.codelab-activitybar');
+    if (!toastEl || !activityBar) return { ok: false };
+    const t = toastEl.getBoundingClientRect();
+    const ab = activityBar.getBoundingClientRect();
+    return {
+      ok: t.left >= ab.right && t.right <= window.innerWidth,
+      toastLeft: t.left,
+      activityBarRight: ab.right,
+      toastRight: t.right
+    };
+  });
+  expect(mobileClearance.ok).toBe(true);
+
+  // Return to desktop and test View Ports, status bar badge, Open Web Preview, close button, and stopping all servers.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator('#cl-toast-container [data-cl-action="open-ports-panel"]').click();
+  await expect(page.locator('#cl-toast-container .codelab-toast--port')).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.drawerTab))
+    .toBe('ports');
+
+  // Switch back to terminal and verify clicking #cl-status-ports opens Ports tab.
+  await page.evaluate(() => {
+    (window as any).__codelabTest.ide.switchDrawerTab('terminal', { ensureVisible: true });
+  });
+  await statusPorts.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.drawerTab))
+    .toBe('ports');
+
+  // Re-trigger summary toast and verify single close button dismisses immediately.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide.switchDrawerTab('terminal', { ensureVisible: true });
+    ide._enqueuePortToast({ port: 3000, name: 'load-balancer' });
+    ide._enqueuePortToast({ port: 3001, name: 'worker-1' });
+  });
+  await expect(toasts).toHaveCount(1);
+  await page.locator('#cl-toast-container [data-cl-action="dismiss-toast"]').click();
+  await expect(toasts).toHaveCount(0);
+
+  // Re-trigger summary toast and verify Open Web Preview targets primary port 3000.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    ide._enqueuePortToast({ port: 3001, name: 'worker-1' });
+    ide._enqueuePortToast({ port: 3000, name: 'load-balancer' });
+  });
+  await page.locator('#cl-toast-container [data-cl-action="open-web-preview"]').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codelabTest.ide.previewState?.port))
+    .toBe(3000);
+
+  // Stopping all servers hides #cl-status-ports.
+  await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    for (const p of [3000, 3001, 3002, 3003]) ide.portTable.unregister(p);
+  });
+  await expect(statusPorts).toBeHidden();
+});
+
+test('preview console pill badges, severity filters, search, jump links, and clear-on-reload work end-to-end', async ({
+  page
+}) => {
+  await mountPreview(
+    page,
+    `<!doctype html><html><body><h1 id="title">Console Demo</h1><script>
+      console.log("hello-info");
+      console.warn("careful-warn");
+      setTimeout(() => {
+        const err = new Error("demo-boom");
+        err.stack = "Error: demo-boom\\n    at http://127.0.0.1:3000/src/demo.js:3:7";
+        window.dispatchEvent(new ErrorEvent("error", {
+          message: "demo-boom",
+          filename: "http://127.0.0.1:3000/src/demo.js",
+          lineno: 3,
+          colno: 7,
+          error: err
+        }));
+      }, 30);
+    </script></body></html>`,
+    {
+      files: {
+        'index.js': '',
+        'src/demo.js': 'const x = 1;\nconst y = 2;\nthrow new Error("demo-boom");\n'
+      }
+    }
+  );
+
+  // Collapsed pill must show distinct error and warning badges while console drawer is closed
+  const consoleDrawer = page.locator('#cl-preview-console');
+  const pill = page.locator('#cl-preview-console-pill');
+  await expect(consoleDrawer).toBeHidden();
+  await expect(pill).toHaveClass(/has-errors/, { timeout: 5000 });
+  await expect(pill.locator('.codelab-preview-console-badge--error')).toContainText('1');
+  await expect(pill.locator('.codelab-preview-console-badge--warn')).toContainText('1');
+
+  // Clicking the red pill opens console filtered to errors
+  await pill.click();
+  await expect(consoleDrawer).toBeVisible();
+  const body = page.locator('#cl-preview-console-body');
+  await expect(body).toContainText('demo-boom');
+  await expect(body).not.toContainText('hello-info');
+
+  // Click workspace jump link -> opens src/demo.js at line 3, col 7
+  const jumpBtn = body.locator('[data-cl-action="preview-console-jump"]').first();
+  await expect(jumpBtn).toContainText('src/demo.js:3');
+  await jumpBtn.click();
+  const jumpState = await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    return { activeTab: ide.activeTab, cursorPos: ide.cursorPos };
+  });
+  expect(jumpState.activeTab).toBe('src/demo.js');
+  expect(jumpState.cursorPos.lineNumber).toBe(3);
+  expect(jumpState.cursorPos.column).toBe(7);
+
+  // Switch filter to All and search by keyword without losing buffered logs
+  await page.locator('[data-cl-action="preview-console-filter"][data-level="all"]').click();
+  await expect(body).toContainText('hello-info');
+  await expect(body).toContainText('careful-warn');
+  await expect(body).toContainText('demo-boom');
+
+  const searchInput = page.locator('#cl-preview-console-search');
+  await searchInput.fill('careful');
+  await expect(body).toContainText('careful-warn');
+  await expect(body).not.toContainText('hello-info');
+  await searchInput.fill('');
+
+  // Toggle Clear on reload off -> reload preserves buffered logs
+  const clearOnReloadBtn = page.locator('#cl-preview-console-clear-reload');
+  await expect(clearOnReloadBtn).toHaveAttribute('aria-pressed', 'true');
+  await clearOnReloadBtn.click();
+  await expect(clearOnReloadBtn).toHaveAttribute('aria-pressed', 'false');
+
+  const beforeReloadCount = await page.evaluate(
+    () => (window as any).__codelabTest.ide.previewState.consoleLogs.length
+  );
+  await page.locator('[data-cl-action="preview-reload"]').filter({ visible: true }).first().click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__codelabTest.ide.previewState.consoleLogs.length)
+    )
+    .toBeGreaterThanOrEqual(beforeReloadCount);
+});
+
+test('preview console JS REPL evaluates sync, async, circular, and throwing expressions with history', async ({
+  page
+}) => {
+  await mountPreview(
+    page,
+    '<!doctype html><html><body><h1 id="repl-heading">Hello REPL</h1><script>window.__replVal = 40;</script></body></html>'
+  );
+
+  // Open console drawer
+  await page.locator('[data-cl-action="preview-console-toggle"]').first().click();
+  const repl = page.locator('#cl-preview-console-repl');
+  const body = page.locator('#cl-preview-console-body');
+  await expect(repl).toBeVisible();
+
+  // 1. Sync expression reading live preview DOM & window state
+  await repl.fill('window.__replVal + 2');
+  await repl.press('Enter');
+  await expect(body).toContainText('42', { timeout: 5000 });
+
+  await repl.fill('document.getElementById("repl-heading").textContent');
+  await repl.press('Enter');
+  await expect(body).toContainText('"Hello REPL"', { timeout: 5000 });
+
+  // 2. Async Promise resolution
+  await repl.fill('Promise.resolve({ ok: true, n: 7 })');
+  await repl.press('Enter');
+  await expect(body).toContainText('{"ok":true,"n":7}', { timeout: 5000 });
+
+  // 3. Circular object serialization
+  await repl.fill('(() => { const o = { a: 1 }; o.self = o; return o; })()');
+  await repl.press('Enter');
+  await expect(body).toContainText('[Circular]', { timeout: 5000 });
+
+  // 4. Throwing expression renders error row without crashing
+  await repl.fill('nonExistentVar.boom()');
+  await repl.press('Enter');
+  await expect(body.locator('.codelab-preview-console__row--repl-error')).toContainText(
+    /ReferenceError/i,
+    { timeout: 5000 }
+  );
+
+  // 5. Up/Down arrow history navigation
+  await repl.press('ArrowUp');
+  await expect(repl).toHaveValue('nonExistentVar.boom()');
+  await repl.press('ArrowUp');
+  await expect(repl).toHaveValue('(() => { const o = { a: 1 }; o.self = o; return o; })()');
+  await repl.press('ArrowDown');
+  await expect(repl).toHaveValue('nonExistentVar.boom()');
+  await repl.press('ArrowDown');
+  await expect(repl).toHaveValue('');
+});

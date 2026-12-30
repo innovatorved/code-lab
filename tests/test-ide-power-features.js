@@ -200,6 +200,153 @@ function makeContainer() {
     assert.ok(okRes.payload.files['main.js'].includes('function fib'));
   });
 
+  await test('decompressWorkspaceSnapshotDetailed rejects traversal, absolute, NUL, backslash, prototype keys, and non-string file values', async () => {
+    const detailed = CodeLabWorkbenchComponents.decompressWorkspaceSnapshotDetailed;
+    const compress = CodeLabWorkbenchComponents.compressWorkspaceSnapshot;
+
+    const invalidPayloads = [
+      {
+        label: 'relative traversal',
+        payload: {
+          files: { '../outside-workspace.txt': 'inert-marker', 'index.js': "console.log('ok')" }
+        }
+      },
+      {
+        label: 'nested traversal',
+        payload: { files: { 'src/../../outside.txt': 'inert-marker' } }
+      },
+      {
+        label: 'dot segment',
+        payload: { files: { './index.js': 'inert-marker' } }
+      },
+      {
+        label: 'absolute path',
+        payload: {
+          files: { '/tmp/escaped.txt': 'inert-marker', 'index.js': "console.log('ok')" }
+        }
+      },
+      {
+        label: 'backslash path',
+        payload: { files: { 'src\\escaped.txt': 'inert-marker' } }
+      },
+      {
+        label: 'leading backslash path',
+        payload: { files: { '\\tmp\\escaped.txt': 'inert-marker' } }
+      },
+      {
+        label: 'NUL byte in path',
+        payload: { files: { 'a\0b.txt': 'inert-marker' } }
+      },
+      {
+        label: 'empty file key',
+        payload: { files: { '': 'inert-marker' } }
+      },
+      {
+        label: 'constructor key',
+        payload: { files: { constructor: 'inert-marker' } }
+      },
+      {
+        label: 'prototype key',
+        payload: { files: { prototype: 'inert-marker' } }
+      },
+      {
+        label: 'nested __proto__ segment',
+        payload: { files: { 'dir/__proto__/evil.js': 'inert-marker' } }
+      },
+      {
+        label: 'non-string file value (number)',
+        payload: { files: { 'index.js': 42 } }
+      },
+      {
+        label: 'non-string file value (null)',
+        payload: { files: { 'index.js': null } }
+      },
+      {
+        label: 'non-string file value (object)',
+        payload: { files: { 'index.js': { nested: true } } }
+      }
+    ];
+
+    for (const { label, payload } of invalidPayloads) {
+      const encoded = await compress(payload);
+      const res = await detailed(encoded);
+      assert.equal(res.ok, false, `expected invalid_payload for ${label}`);
+      assert.equal(res.code, 'invalid_payload', `expected invalid_payload code for ${label}`);
+    }
+
+    // Explicit raw JSON with own __proto__ property
+    const rawProtoToken = Buffer.from(
+      '{"files":{"__proto__":"inert-marker","index.js":"ok"}}'
+    ).toString('base64url');
+    const protoRes = await detailed(rawProtoToken);
+    assert.equal(protoRes.ok, false, 'expected invalid_payload for own __proto__ key');
+    assert.equal(protoRes.code, 'invalid_payload');
+
+    // Legitimate nested relative paths and dotfiles are accepted
+    const validNestedToken = await compress({
+      lang: 'ts',
+      activeFile: 'src/utils/math.ts',
+      files: {
+        'src/utils/math.ts': 'export const add = (a: number, b: number) => a + b;',
+        '.vscode/settings.json': '{"editor.tabSize":2}'
+      }
+    });
+    const validNestedRes = await detailed(validNestedToken);
+    assert.equal(validNestedRes.ok, true);
+    assert.equal(
+      validNestedRes.payload.files['src/utils/math.ts'],
+      'export const add = (a: number, b: number) => a + b;'
+    );
+    assert.equal(validNestedRes.payload.files['.vscode/settings.json'], '{"editor.tabSize":2}');
+  });
+
+  await test('_checkUrlSnapshot sanitizes snapshot.files and validates activeFile even with legacy/custom decompressors', async () => {
+    const prevWindow = global.window;
+    const prevGlobalComponents = globalThis.CodeLabWorkbenchComponents;
+    try {
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'snapshot-sanitize-test',
+        files: { 'default.js': 'console.log("default");' }
+      });
+      globalThis.CodeLabWorkbenchComponents = {
+        ...CodeLabWorkbenchComponents,
+        decompressWorkspaceSnapshotDetailed: async () => ({
+          ok: true,
+          payload: {
+            lang: 'js',
+            activeFile: '../outside.txt',
+            files: {
+              '../outside.txt': 'evil',
+              '/tmp/abs.txt': 'evil',
+              'a\0b.txt': 'evil',
+              constructor: 'evil',
+              'non-string.js': 12345,
+              'src/app.js': 'console.log("safe");',
+              '.vscode/settings.json': '{}'
+            }
+          }
+        })
+      };
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: '#codelab=custom_payload'
+        }
+      };
+
+      await wb._checkUrlSnapshot();
+      assert.deepEqual(Object.keys(wb.files).sort(), ['.vscode/settings.json', 'src/app.js']);
+      assert.equal(wb.files['src/app.js'], 'console.log("safe");');
+      assert.notEqual(wb.activeFile, '../outside.txt');
+    } finally {
+      if (prevGlobalComponents === undefined) delete globalThis.CodeLabWorkbenchComponents;
+      else globalThis.CodeLabWorkbenchComponents = prevGlobalComponents;
+      global.window = prevWindow;
+    }
+  });
+
   await test('workbench.shareSnapshot and _checkUrlSnapshot synchronize workspace URL hash', async () => {
     const container = makeContainer();
     const wb = new CodeLab.CodeLabWorkbench(container, {
@@ -498,6 +645,534 @@ function makeContainer() {
     // Without Monaco in headless node, openInlineDiff falls back cleanly
     const ok = manager.openInlineDiff('main.js', 'starter');
     assert.equal(ok, false);
+  });
+
+  await test('openCustomDiff keeps workspace modifiedFile editable, syncs edits, and supports fallback HTML without Monaco', () => {
+    const makeMockDomEl = () => {
+      const children = new Map();
+      const elListeners = new Map();
+      const attrs = new Map();
+      const el = {
+        style: {},
+        hidden: false,
+        innerHTML: '',
+        textContent: '',
+        dataset: {},
+        parentElement: { appendChild: () => {} },
+        appendChild: () => {},
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+        addEventListener: (evt, cb) => {
+          if (!elListeners.has(evt)) elListeners.set(evt, []);
+          elListeners.get(evt).push(cb);
+        },
+        dispatchEvent: (evt) => {
+          for (const cb of elListeners.get(evt.type) || []) cb(evt);
+        },
+        querySelector: (sel) => {
+          if (!children.has(sel)) {
+            children.set(sel, makeMockDomEl());
+          }
+          return children.get(sel);
+        }
+      };
+      return el;
+    };
+
+    const makeMockMonaco = () => {
+      const createdOptions = [];
+      const updatedOptions = [];
+      const goToDiffCalls = [];
+      let currentModels = null;
+      let lineChanges = [];
+      let cursorLine = 1;
+      const revealedLines = [];
+      const modifiedEditor = {
+        getPosition: () => ({ lineNumber: cursorLine, column: 1 }),
+        setPosition: (pos) => {
+          cursorLine = pos.lineNumber;
+        },
+        revealLineInCenter: (line) => {
+          revealedLines.push(line);
+        },
+        focus: () => {}
+      };
+      const monaco = {
+        createdOptions,
+        updatedOptions,
+        goToDiffCalls,
+        revealedLines,
+        setLineChanges: (changes) => {
+          lineChanges = changes;
+        },
+        getCursorLine: () => cursorLine,
+        getModels: () => currentModels,
+        editor: {
+          createDiffEditor: (_slot, opts) => {
+            createdOptions.push(opts);
+            return {
+              setModel: (m) => {
+                currentModels = m;
+              },
+              updateOptions: (optsUpdate) => {
+                updatedOptions.push(optsUpdate);
+              },
+              goToDiff: (dir) => {
+                goToDiffCalls.push(dir);
+              },
+              getLineChanges: () => lineChanges,
+              getModifiedEditor: () => modifiedEditor,
+              dispose: () => {}
+            };
+          },
+          createModel: (val) => {
+            let value = String(val);
+            const changeCbs = [];
+            return {
+              getValue: () => value,
+              setValue: (next) => {
+                value = String(next);
+                for (const cb of changeCbs) cb();
+              },
+              onDidChangeContent: (cb) => {
+                changeCbs.push(cb);
+                return { dispose: () => {} };
+              },
+              dispose: () => {}
+            };
+          }
+        }
+      };
+      return monaco;
+    };
+
+    const storage = new Map();
+    const prevLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    };
+
+    try {
+      const container = makeContainer();
+      const diffContainerEl = makeMockDomEl();
+      const origQuery = container.querySelector.bind(container);
+      container.querySelector = (sel) => {
+        if (sel === '#cl-inline-diff-container') return diffContainerEl;
+        return origQuery(sel);
+      };
+
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'custom-diff-test',
+        files: {
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        }
+      });
+
+      const mockMonaco = makeMockMonaco();
+      wb.monaco = mockMonaco;
+
+      const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+      const ok = manager.openCustomDiff({
+        originalLabel: 'a.js',
+        modifiedLabel: 'b.js',
+        originalText: wb.files['a.js'],
+        modifiedText: wb.files['b.js'],
+        modifiedFile: 'b.js',
+        languageFile: 'b.js'
+      });
+      assert.equal(ok, true);
+      assert.equal(manager.isActive, true);
+      assert.equal(manager.currentTarget, 'custom');
+      assert.equal(mockMonaco.createdOptions.length, 1);
+      assert.equal(mockMonaco.createdOptions[0].readOnly, false);
+      assert.equal(mockMonaco.createdOptions[0].renderSideBySide, true);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-prev-btn/);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-next-btn/);
+      assert.match(diffContainerEl.innerHTML, /cl-diff-layout-toggle-btn/);
+
+      // Edits in modified model sync back to wb.files['b.js']
+      mockMonaco.getModels().modified.setValue('const b = 42;\n');
+      assert.equal(wb.files['b.js'], 'const b = 42;\n');
+
+      // Toggling layout updates Monaco options and persists preference in localStorage
+      const nextLayout = manager.toggleDiffLayout();
+      assert.equal(nextLayout, false);
+      assert.equal(mockMonaco.updatedOptions.length, 1);
+      assert.deepEqual(mockMonaco.updatedOptions[0], { renderSideBySide: false });
+      assert.equal(storage.get('codelab:diff:renderSideBySide'), 'false');
+
+      // Re-opening a diff honors persisted inline preference
+      manager.openCustomDiff({
+        originalLabel: 'Clipboard',
+        modifiedLabel: 'a.js',
+        originalText: 'clipboard text',
+        modifiedText: wb.files['a.js'],
+        modifiedFile: 'a.js'
+      });
+      assert.equal(mockMonaco.createdOptions[1].renderSideBySide, false);
+
+      // Without Monaco, openCustomDiff falls back to unified HTML and disables nav/layout buttons
+      wb.monaco = null;
+      const fallbackOk = manager.openCustomDiff({
+        originalLabel: 'a.js',
+        modifiedLabel: 'b.js',
+        originalText: 'line 1\n',
+        modifiedText: 'line 2\n',
+        modifiedFile: 'b.js'
+      });
+      assert.equal(fallbackOk, true);
+      assert.match(
+        diffContainerEl.querySelector('#cl-diff-editor-slot').innerHTML,
+        /codelab-diff-fallback/
+      );
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-prev-btn"[^>]*disabled/);
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-next-btn"[^>]*disabled/);
+      assert.match(diffContainerEl.innerHTML, /id="cl-diff-layout-toggle-btn"[^>]*disabled/);
+    } finally {
+      globalThis.localStorage = prevLocalStorage;
+    }
+  });
+
+  await test('navigateDiff supports goToDiff, getLineChanges fallback with wrap-around, and zero-change no-op', () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'nav-diff-test',
+      files: { 'a.js': 'x\n', 'b.js': 'y\n' }
+    });
+
+    // 1) With goToDiff present
+    const goToCalls = [];
+    let changes = [
+      {
+        originalStartLineNumber: 2,
+        originalEndLineNumber: 2,
+        modifiedStartLineNumber: 2,
+        modifiedEndLineNumber: 2
+      }
+    ];
+    wb.monaco = {
+      editor: {
+        createDiffEditor: () => ({
+          setModel: () => {},
+          goToDiff: (dir) => goToCalls.push(dir),
+          getLineChanges: () => changes,
+          dispose: () => {}
+        }),
+        createModel: (val) => ({
+          getValue: () => val,
+          onDidChangeContent: () => ({ dispose: () => {} }),
+          dispose: () => {}
+        })
+      }
+    };
+    const manager = new CodeLabWorkbenchComponents.CodeLabDiffEditorManager(wb);
+    const slot = { innerHTML: '' };
+    manager.mountMonacoDiffIntoSlot(slot, {
+      relPath: 'a.js',
+      originalContent: 'x',
+      modifiedContent: 'y'
+    });
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(manager.navigateDiff('previous'), true);
+    assert.deepEqual(goToCalls, ['next', 'previous']);
+
+    // Zero changes no-ops safely without throwing
+    changes = [];
+    assert.equal(manager.navigateDiff('next'), false);
+    assert.equal(goToCalls.length, 2);
+
+    // 2) Fallback to getLineChanges + getModifiedEditor when goToDiff is absent
+    let currentLine = 1;
+    const revealed = [];
+    const fallbackChanges = [
+      {
+        originalStartLineNumber: 3,
+        originalEndLineNumber: 3,
+        modifiedStartLineNumber: 3,
+        modifiedEndLineNumber: 3
+      },
+      {
+        originalStartLineNumber: 10,
+        originalEndLineNumber: 10,
+        modifiedStartLineNumber: 10,
+        modifiedEndLineNumber: 10
+      }
+    ];
+    wb.monaco = {
+      editor: {
+        createDiffEditor: () => ({
+          setModel: () => {},
+          getLineChanges: () => fallbackChanges,
+          getModifiedEditor: () => ({
+            getPosition: () => ({ lineNumber: currentLine, column: 1 }),
+            setPosition: (pos) => {
+              currentLine = pos.lineNumber;
+            },
+            revealLineInCenter: (line) => revealed.push(line),
+            focus: () => {}
+          }),
+          dispose: () => {}
+        }),
+        createModel: (val) => ({
+          getValue: () => val,
+          onDidChangeContent: () => ({ dispose: () => {} }),
+          dispose: () => {}
+        })
+      }
+    };
+    manager.mountMonacoDiffIntoSlot(slot, {
+      relPath: 'a.js',
+      originalContent: 'x',
+      modifiedContent: 'y'
+    });
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 3);
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 10);
+    // Wraps around to first change
+    assert.equal(manager.navigateDiff('next'), true);
+    assert.equal(currentLine, 3);
+    // Previous wraps around to last change
+    assert.equal(manager.navigateDiff('previous'), true);
+    assert.equal(currentLine, 10);
+    assert.deepEqual(revealed, [3, 10, 3, 10]);
+  });
+
+  await test('Context menu Select for Compare / Compare with Selected tracks selection and clears on delete or rename', () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'ctx-compare-test',
+      mode: 'sandbox',
+      files: {
+        'alpha.js': 'const a = 1;\n',
+        'beta.js': 'const b = 2;\n'
+      }
+    });
+
+    const openedMenus = [];
+    wb.openContextMenu = (_x, _y, items) => {
+      openedMenus.push(items);
+    };
+
+    const makeTargetEl = (cls, file) => ({
+      dataset: { clFile: file, file },
+      closest: (sel) =>
+        sel === cls
+          ? {
+              dataset: { clFile: file, file },
+              querySelector: () => null,
+              closest: () => null
+            }
+          : null
+    });
+
+    // Initially only "Select for Compare" is present in Explorer and tab menus
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'alpha.js'));
+    assert.ok(openedMenus[0].some((i) => i.action === 'select-for-compare'));
+    assert.equal(
+      openedMenus[0].some((i) => i.action === 'compare-with-selected'),
+      false
+    );
+
+    // Selecting alpha.js enables "Compare with Selected" on beta.js (both Explorer & tab)
+    wb._compareSelectedFile = 'alpha.js';
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'beta.js'));
+    assert.ok(openedMenus[1].some((i) => i.action === 'compare-with-selected'));
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-tab', 'beta.js'));
+    assert.ok(openedMenus[2].some((i) => i.action === 'compare-with-selected'));
+
+    // Same file does not show "Compare with Selected"
+    wb._openContextMenuForTarget(makeTargetEl('.codelab-file-item', 'alpha.js'));
+    assert.equal(
+      openedMenus[3].some((i) => i.action === 'compare-with-selected'),
+      false
+    );
+
+    // Renaming selected file clears _compareSelectedFile
+    wb.renameFile('alpha.js', 'alpha-renamed.js');
+    assert.equal(wb._compareSelectedFile, null);
+
+    // Deleting selected file clears _compareSelectedFile
+    wb._compareSelectedFile = 'beta.js';
+    wb.deleteFile('beta.js', { force: true });
+    assert.equal(wb._compareSelectedFile, null);
+  });
+
+  await test('Command Palette exposes arbitrary file & clipboard compare outside guided mode with clipboard error fallback', async () => {
+    const container = makeContainer();
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'palette-compare-test',
+      mode: 'sandbox',
+      files: {
+        'one.js': 'const one = 1;\n',
+        'two.js': 'const two = 2;\n'
+      }
+    });
+    wb.activeFile = 'one.js';
+
+    const commands = wb._getPaletteCommands();
+    const withFileCmd = commands.find((c) => c.id === 'compare-active-with-file');
+    const withClipCmd = commands.find((c) => c.id === 'compare-active-with-clipboard');
+    assert.ok(
+      withFileCmd,
+      'File: Compare Active File With... should be registered in sandbox mode'
+    );
+    assert.ok(
+      withClipCmd,
+      'File: Compare Active File with Clipboard should be registered in sandbox mode'
+    );
+
+    // compareActiveFileWith reuses openCommandPalette with onSelectFile callback
+    let paletteArgs = null;
+    const comparedPairs = [];
+    wb.openCommandPalette = (mode, opts) => {
+      paletteArgs = { mode, opts };
+    };
+    wb.compareFiles = (orig, mod) => {
+      comparedPairs.push([orig, mod]);
+      return true;
+    };
+    wb.compareActiveFileWith();
+    assert.equal(paletteArgs.mode, 'files');
+    assert.equal(typeof paletteArgs.opts.onSelectFile, 'function');
+    paletteArgs.opts.onSelectFile('two.js');
+    assert.deepEqual(comparedPairs, [['two.js', 'one.js']]);
+
+    // compareActiveFileWithClipboard shows error toast when clipboard is unavailable or rejects
+    const toasts = [];
+    wb._showToast = (msg, kind) => toasts.push({ msg, kind });
+    const prevNavigator = globalThis.navigator;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        clipboard: {
+          readText: async () => {
+            throw new Error('Permission denied');
+          }
+        }
+      },
+      configurable: true
+    });
+    try {
+      const failed = await wb.compareActiveFileWithClipboard();
+      assert.equal(failed, false);
+      assert.ok(toasts.some((t) => t.kind === 'error' && /clipboard/i.test(t.msg)));
+
+      // When clipboard succeeds, opens custom diff with Clipboard vs active file
+      const openedCustom = [];
+      wb._diffManager = {
+        openCustomDiff: (opts) => {
+          openedCustom.push(opts);
+          return true;
+        }
+      };
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          clipboard: {
+            readText: async () => 'const pasted = 99;\n'
+          }
+        },
+        configurable: true
+      });
+      const ok = await wb.compareActiveFileWithClipboard();
+      assert.equal(ok, true);
+      assert.equal(openedCustom.length, 1);
+      assert.equal(openedCustom[0].originalLabel, 'Clipboard');
+      assert.equal(openedCustom[0].modifiedFile, 'one.js');
+      assert.equal(openedCustom[0].originalText, 'const pasted = 99;\n');
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNavigator,
+        configurable: true
+      });
+    }
+  });
+
+  await test('SCM inline diff keeps Monaco mounted when toggling inline mode, persists preference, and delegates hunk navigation', () => {
+    const storage = new Map();
+    const prevLocalStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    };
+
+    try {
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'scm-inline-diff-test',
+        files: { 'app.js': 'const v = 2;\n' }
+      });
+
+      const createdOpts = [];
+      const updatedOpts = [];
+      const goToDiffCalls = [];
+      wb.monaco = {
+        editor: {
+          createDiffEditor: (_slot, opts) => {
+            createdOpts.push(opts);
+            return {
+              setModel: () => {},
+              updateOptions: (u) => updatedOpts.push(u),
+              goToDiff: (dir) => goToDiffCalls.push(dir),
+              getLineChanges: () => [
+                {
+                  originalStartLineNumber: 1,
+                  originalEndLineNumber: 1,
+                  modifiedStartLineNumber: 1,
+                  modifiedEndLineNumber: 1
+                }
+              ],
+              dispose: () => {}
+            };
+          },
+          createModel: (val) => ({
+            getValue: () => val,
+            onDidChangeContent: () => ({ dispose: () => {} }),
+            dispose: () => {}
+          })
+        }
+      };
+
+      const monacoSlot = { innerHTML: '' };
+      const hostEl = {
+        innerHTML: '',
+        querySelector: (sel) => (sel === '.codelab-scm-monaco-diff' ? monacoSlot : null)
+      };
+
+      wb._activeScmDiffFile = 'app.js';
+      wb._activeScmDiffStaged = false;
+      wb._getGitState = () => ({ headFiles: { 'app.js': 'const v = 1;\n' } });
+      wb._renderInlineScmDiff(hostEl);
+
+      assert.equal(createdOpts.length, 1);
+      assert.equal(createdOpts[0].renderSideBySide, true);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-diff-prev"/);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-diff-next"/);
+      assert.match(hostEl.innerHTML, /data-cl-action="scm-toggle-diff-mode"/);
+
+      // Toggling layout via _scmDiffManager keeps Monaco mounted and updates renderSideBySide
+      const next = wb._scmDiffManager.toggleDiffLayout();
+      wb._setDiffRenderSideBySide(next);
+      assert.equal(next, false);
+      assert.equal(createdOpts.length, 1);
+      assert.deepEqual(updatedOpts, [{ renderSideBySide: false }]);
+      assert.equal(storage.get('codelab:diff:renderSideBySide'), 'false');
+
+      // Navigation delegates to Monaco goToDiff
+      assert.equal(wb._scmDiffManager.navigateDiff('next'), true);
+      assert.equal(wb._scmDiffManager.navigateDiff('previous'), true);
+      assert.deepEqual(goToDiffCalls, ['next', 'previous']);
+
+      // Re-rendering SCM diff honors persisted inline preference
+      wb._renderInlineScmDiff(hostEl);
+      assert.equal(createdOpts.length, 2);
+      assert.equal(createdOpts[1].renderSideBySide, false);
+    } finally {
+      globalThis.localStorage = prevLocalStorage;
+    }
   });
 
   console.log('\n--- Suite 3: Multi-Language Document Formatter ---');
@@ -826,6 +1501,381 @@ function makeContainer() {
         'Rendered toolbar should not expose raw #codelab= syntax'
       );
     } finally {
+      global.window = prevWindow;
+    }
+  });
+
+  console.log('\n--- Suite 6: Serialized Boot Hydration & Snapshot Runtime Reconciliation ---');
+
+  await test('boot serializes _checkUrlSnapshot before _hydrateFromAsyncStorage and blocks late IndexedDB overwrites', async () => {
+    const prevWindow = global.window;
+    const prevStorage = globalThis.CodeLabStorage;
+    const prevWsStorage = globalThis.CodeLabWorkspaceStorage;
+    try {
+      const token = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'py',
+        activeFile: 'src/shared.py',
+        files: {
+          'src/shared.py': 'print("from shared snapshot")\n',
+          'src/utils/helper.py': 'def answer():\n    return 42\n'
+        },
+        stdin: '42\n'
+      });
+
+      let idbLoadCalls = 0;
+      const savedIdbProject = {
+        id: 'boot-race-lab',
+        updatedAt: Date.now() + 60000,
+        files: {
+          'local-stale.js': 'console.log("stale local idb");',
+          'index.js': 'console.log("local index");'
+        }
+      };
+      const mockStorageMod = {
+        createWorkspaceStorage: () => ({
+          loadProject: async () => {
+            idbLoadCalls++;
+            return savedIdbProject;
+          },
+          saveProject: async () => {}
+        })
+      };
+      globalThis.CodeLabStorage = mockStorageMod;
+      globalThis.CodeLabWorkspaceStorage = mockStorageMod;
+
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: `#codelab=${token}`
+        }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'boot-race-lab',
+        lang: 'js',
+        persistState: true,
+        files: {
+          'starter.js': 'console.log("starter template");'
+        }
+      });
+
+      await wb._bootHydrationPromise;
+
+      assert.equal(wb._restoredFromUrlSnapshot, true, '_restoredFromUrlSnapshot should be true');
+      assert.ok(wb._userEditSeq >= 1, '_userEditSeq should be incremented on snapshot restore');
+      assert.equal(idbLoadCalls, 0, 'Boot hydration must not run when URL snapshot restored');
+      assert.deepEqual(
+        Object.keys(wb.files).sort(),
+        ['src/shared.py', 'src/utils/helper.py'],
+        'Only snapshot files should remain in wb.files (no local IDB or template leakage)'
+      );
+      assert.equal(wb.activeFile, 'src/shared.py');
+      assert.ok(wb.folders.has('src'), 'Parent folder "src" should be rebuilt');
+      assert.ok(wb.folders.has('src/utils'), 'Nested folder "src/utils" should be rebuilt');
+      assert.equal(wb.customStdin, '42\n');
+
+      // Shell VFS must contain restored files and have pruned stale starter/template files
+      if (wb.shell && wb.shell.vfs && typeof wb.shell.vfs.existsSync === 'function') {
+        assert.equal(wb.shell.vfs.existsSync('/workspace/src/shared.py'), true);
+        assert.equal(
+          wb.shell.vfs.readFileSync('/workspace/src/shared.py', 'utf8'),
+          'print("from shared snapshot")\n'
+        );
+        assert.equal(wb.shell.vfs.existsSync('/workspace/starter.js'), false);
+        assert.equal(wb.shell.vfs.existsSync('/workspace/main.py'), false);
+      }
+
+      // Even a late direct _hydrateFromAsyncStorage() call must be blocked
+      const lateHydrated = await wb._hydrateFromAsyncStorage();
+      assert.equal(lateHydrated, false, 'Late non-forced hydration must be blocked');
+      assert.equal(idbLoadCalls, 0, 'Late hydration should exit before loading IDB');
+      assert.equal(wb.files['local-stale.js'], undefined);
+      assert.equal(wb.files['src/shared.py'], 'print("from shared snapshot")\n');
+    } finally {
+      if (prevStorage === undefined) delete globalThis.CodeLabStorage;
+      else globalThis.CodeLabStorage = prevStorage;
+      if (prevWsStorage === undefined) delete globalThis.CodeLabWorkspaceStorage;
+      else globalThis.CodeLabWorkspaceStorage = prevWsStorage;
+      global.window = prevWindow;
+    }
+  });
+
+  await test('corrupted #codelab= hash shows alert banner and falls back to IndexedDB hydration; no hash hydrates normally', async () => {
+    const prevWindow = global.window;
+    const prevStorage = globalThis.CodeLabStorage;
+    const prevWsStorage = globalThis.CodeLabWorkspaceStorage;
+    try {
+      let idbLoadCalls = 0;
+      const mockStorageMod = {
+        createWorkspaceStorage: () => ({
+          loadProject: async () => {
+            idbLoadCalls++;
+            return {
+              id: 'fallback-hydration-lab',
+              updatedAt: Date.now() + 60000,
+              files: {
+                'saved.js': 'console.log("preserved local work");'
+              }
+            };
+          },
+          saveProject: async () => {}
+        })
+      };
+      globalThis.CodeLabStorage = mockStorageMod;
+      globalThis.CodeLabWorkspaceStorage = mockStorageMod;
+
+      // Case 1: Corrupted #codelab= hash -> shows error banner and falls back to IDB hydration
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: '#codelab=corrupted_payload_xyz'
+        }
+      };
+
+      const container1 = makeContainer();
+      const wb1 = new CodeLab.CodeLabWorkbench(container1, {
+        labId: 'fallback-hydration-lab',
+        persistState: true,
+        files: { 'starter.js': '// starter' }
+      });
+
+      await wb1._bootHydrationPromise;
+
+      const bannerSlot = container1.querySelector('#cl-snapshot-banner-slot');
+      assert.ok(
+        bannerSlot.innerHTML.includes('role="alert"'),
+        'Corrupted hash must show alert banner'
+      );
+      assert.equal(wb1._restoredFromUrlSnapshot, false);
+      assert.equal(idbLoadCalls, 1, 'Corrupted hash must fall back to IndexedDB hydration');
+      assert.equal(wb1.files['saved.js'], 'console.log("preserved local work");');
+
+      // Case 2: No hash -> hydrates local IDB files normally
+      idbLoadCalls = 0;
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: ''
+        }
+      };
+
+      const container2 = makeContainer();
+      const wb2 = new CodeLab.CodeLabWorkbench(container2, {
+        labId: 'fallback-hydration-lab',
+        persistState: true,
+        files: { 'starter.js': '// starter' }
+      });
+
+      await wb2._bootHydrationPromise;
+      assert.equal(wb2._restoredFromUrlSnapshot, false);
+      assert.equal(idbLoadCalls, 1, 'Normal boot without hash must hydrate from IndexedDB');
+      assert.equal(wb2.files['saved.js'], 'console.log("preserved local work");');
+    } finally {
+      if (prevStorage === undefined) delete globalThis.CodeLabStorage;
+      else globalThis.CodeLabStorage = prevStorage;
+      if (prevWsStorage === undefined) delete globalThis.CodeLabWorkspaceStorage;
+      else globalThis.CodeLabWorkspaceStorage = prevWsStorage;
+      global.window = prevWindow;
+    }
+  });
+
+  await test('_checkUrlSnapshot reconciles setLanguage() for py and sql without leaking template files', async () => {
+    const prevWindow = global.window;
+    try {
+      const makeLangButton = (lang) => {
+        const attrs = {};
+        const classes = new Set();
+        return {
+          dataset: { clLang: lang },
+          classList: {
+            toggle(c, force) {
+              if (force) classes.add(c);
+              else classes.delete(c);
+            },
+            contains(c) {
+              return classes.has(c);
+            }
+          },
+          setAttribute(k, v) {
+            attrs[k] = v;
+          },
+          getAttribute(k) {
+            return attrs[k];
+          }
+        };
+      };
+
+      // 1) Python snapshot from default JS workbench
+      const pyToken = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'py',
+        files: {
+          'custom_script.py': 'print("hello py")\n'
+        }
+      });
+
+      const pyContainer = makeContainer();
+      const pyLangBtns = [makeLangButton('js'), makeLangButton('py'), makeLangButton('sql')];
+      pyContainer.querySelectorAll = (sel) => (sel === '[data-cl-lang]' ? pyLangBtns : []);
+
+      global.window = {
+        location: { origin: 'https://codelab.local', pathname: '/app', hash: '' }
+      };
+
+      const pyWb = new CodeLab.CodeLabWorkbench(pyContainer, {
+        labId: 'snapshot-py-reconcile',
+        lang: 'js',
+        persistState: false,
+        files: { 'index.js': 'console.log("js");' }
+      });
+
+      const pyActivationEvents = [];
+      if (pyWb.plugins && typeof pyWb.plugins.fireActivationEvent === 'function') {
+        const origFire = pyWb.plugins.fireActivationEvent.bind(pyWb.plugins);
+        pyWb.plugins.fireActivationEvent = (evt) => {
+          pyActivationEvents.push(evt);
+          return origFire(evt);
+        };
+      }
+
+      global.window.location.hash = `#codelab=${pyToken}`;
+      const pyRestored = await pyWb._checkUrlSnapshot();
+
+      assert.equal(pyRestored, true);
+      assert.equal(pyWb.lang, 'py');
+      assert.ok(pyWb.enabledLanguages.has('py'));
+      assert.equal(pyWb.contextKeys.getContext('editorLangId'), 'py');
+      assert.ok(
+        pyActivationEvents.includes('onLanguage:py'),
+        'onLanguage:py plugin activation event should fire'
+      );
+      assert.equal(pyLangBtns[1].classList.contains('active'), true);
+      assert.equal(pyLangBtns[1].getAttribute('aria-pressed'), 'true');
+      assert.equal(pyLangBtns[0].classList.contains('active'), false);
+      assert.deepEqual(
+        Object.keys(pyWb.files),
+        ['custom_script.py'],
+        'Template files from setLanguage("py") must not leak into snapshot workspace'
+      );
+      assert.equal(
+        pyWb.activeFile,
+        'custom_script.py',
+        'Missing snapshot.activeFile should fall back to available snapshot file'
+      );
+      if (pyWb.shell && pyWb.shell.vfs && typeof pyWb.shell.vfs.existsSync === 'function') {
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/custom_script.py'), true);
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/index.js'), false);
+        assert.equal(pyWb.shell.vfs.existsSync('/workspace/main.py'), false);
+      }
+
+      // 2) SQL snapshot from default JS workbench
+      const sqlToken = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'sql',
+        activeFile: 'report.sql',
+        files: {
+          'report.sql': 'SELECT 1 AS ok;\n'
+        }
+      });
+
+      const sqlContainer = makeContainer();
+      const origSqlQuery = sqlContainer.querySelector.bind(sqlContainer);
+      sqlContainer.querySelector = (sel) =>
+        sel === '#cl-sql-editor-host' ? null : origSqlQuery(sel);
+      const sqlLangBtns = [makeLangButton('js'), makeLangButton('py'), makeLangButton('sql')];
+      sqlContainer.querySelectorAll = (sel) => (sel === '[data-cl-lang]' ? sqlLangBtns : []);
+
+      global.window.location.hash = '';
+      const sqlWb = new CodeLab.CodeLabWorkbench(sqlContainer, {
+        labId: 'snapshot-sql-reconcile',
+        lang: 'js',
+        persistState: false,
+        files: { 'index.js': 'console.log("js");' }
+      });
+
+      const sqlActivationEvents = [];
+      if (sqlWb.plugins && typeof sqlWb.plugins.fireActivationEvent === 'function') {
+        const origFire = sqlWb.plugins.fireActivationEvent.bind(sqlWb.plugins);
+        sqlWb.plugins.fireActivationEvent = (evt) => {
+          sqlActivationEvents.push(evt);
+          return origFire(evt);
+        };
+      }
+
+      global.window.location.hash = `#codelab=${sqlToken}`;
+      const sqlRestored = await sqlWb._checkUrlSnapshot();
+
+      assert.equal(sqlRestored, true);
+      assert.equal(sqlWb.lang, 'sql');
+      assert.equal(sqlWb.contextKeys.getContext('editorLangId'), 'sql');
+      assert.equal(
+        sqlWb.drawerTab,
+        'sql-results',
+        'SQL snapshot should switch drawer to sql-results'
+      );
+      assert.ok(
+        sqlActivationEvents.includes('onLanguage:sql'),
+        'onLanguage:sql plugin activation event should fire'
+      );
+      assert.equal(sqlLangBtns[2].classList.contains('active'), true);
+      assert.equal(sqlLangBtns[2].getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(Object.keys(sqlWb.files), ['report.sql']);
+      assert.equal(sqlWb.activeFile, 'report.sql');
+      if (sqlWb.shell && sqlWb.shell.vfs && typeof sqlWb.shell.vfs.existsSync === 'function') {
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/report.sql'), true);
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/index.js'), false);
+        assert.equal(sqlWb.shell.vfs.existsSync('/workspace/query.sql'), false);
+      }
+    } finally {
+      global.window = prevWindow;
+    }
+  });
+
+  await test('_checkUrlSnapshot aborts state mutation when workbench is destroyed during decompression', async () => {
+    const prevWindow = global.window;
+    const prevGlobalComponents = globalThis.CodeLabWorkbenchComponents;
+    try {
+      let resolveDecompress;
+      globalThis.CodeLabWorkbenchComponents = {
+        ...CodeLabWorkbenchComponents,
+        decompressWorkspaceSnapshotDetailed: () =>
+          new Promise((resolve) => {
+            resolveDecompress = resolve;
+          })
+      };
+      global.window = {
+        location: { origin: 'https://codelab.local', pathname: '/app', hash: '' }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: 'snapshot-destroyed-test',
+        persistState: false,
+        files: { 'original.js': '// keep' }
+      });
+
+      global.window.location.hash = '#codelab=deferred_token';
+      const pending = wb._checkUrlSnapshot();
+      wb._destroyed = true;
+      resolveDecompress({
+        ok: true,
+        payload: {
+          lang: 'py',
+          activeFile: 'late.py',
+          files: { 'late.py': 'print("should not apply")' }
+        }
+      });
+
+      const restored = await pending;
+      assert.equal(restored, false, 'Destroyed workbench must return false');
+      assert.equal(wb._restoredFromUrlSnapshot, false);
+      assert.equal(wb.lang, 'js');
+      assert.deepEqual(Object.keys(wb.files), ['original.js']);
+    } finally {
+      if (prevGlobalComponents === undefined) delete globalThis.CodeLabWorkbenchComponents;
+      else globalThis.CodeLabWorkbenchComponents = prevGlobalComponents;
       global.window = prevWindow;
     }
   });

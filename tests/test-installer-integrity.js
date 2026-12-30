@@ -496,6 +496,76 @@ async function runSuite() {
     assert.match(r.stdout, /RESULT:function:true:false/, `got: ${r.stdout}`);
   });
 
+  await test('C5 PosixShell.installPackages (strict) writes real VFS files and rejects nonexistent packages without mutating package.json', async () => {
+    const { shell, vfs } = makeShell(makeCannedFetch({}));
+    const badRes = await shell.installPackages(['nonexistent-pkg-xyz-999'], { strict: true });
+    assert.equal(badRes.ok, false, 'nonexistent package must fail in strict mode');
+    assert.ok(
+      badRes.failed && badRes.failed.length === 1,
+      'failed array must record the missing pkg'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/nonexistent-pkg-xyz-999/index.js'),
+      false,
+      'strict mode must not write a 0.0.0 stub into node_modules'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/package.json'),
+      false,
+      'failed strict install must not create or mutate package.json'
+    );
+
+    const goodRes = await shell.installPackages(['leaf@2.0.0'], { strict: true });
+    assert.equal(goodRes.ok, true, 'valid package must install cleanly');
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/leaf/index.js'),
+      true,
+      'installed package files must exist in virtual node_modules'
+    );
+    const pkgAfterGood = JSON.parse(String(vfs.readFileSync('/workspace/package.json', 'utf8')));
+    assert.equal(pkgAfterGood.dependencies.leaf, '2.0.0');
+  });
+
+  await test('C6 PosixShell.installPackages (replaceExisting) switches version and uninstallPackage cleans VFS + manifest + cache', async () => {
+    const { shell, vfs } = makeShell(makeCannedFetch({}));
+    const r1 = await shell.installPackages(['leaf@2.0.0'], { strict: true });
+    assert.equal(r1.ok, true);
+    assert.match(
+      String(vfs.readFileSync('/workspace/node_modules/leaf/index.js', 'utf8')),
+      /leaf-v2/
+    );
+
+    const r2 = await shell.installPackages(['leaf@3.0.0'], {
+      strict: true,
+      replaceExisting: true
+    });
+    assert.equal(r2.ok, true);
+    assert.match(
+      String(vfs.readFileSync('/workspace/node_modules/leaf/index.js', 'utf8')),
+      /leaf-v3/
+    );
+    const pkgAfterSwitch = JSON.parse(String(vfs.readFileSync('/workspace/package.json', 'utf8')));
+    assert.equal(pkgAfterSwitch.dependencies.leaf, '3.0.0');
+
+    shell.uninstallPackage('leaf');
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/leaf'),
+      false,
+      'uninstallPackage must delete node_modules/leaf'
+    );
+    const pkgAfterRemove = JSON.parse(String(vfs.readFileSync('/workspace/package.json', 'utf8')));
+    assert.equal((pkgAfterRemove.dependencies || {}).leaf, undefined);
+
+    // Reinstalling the same version after uninstall must re-write files (not dedupe against deleted VFS dir).
+    const r3 = await shell.installPackages(['leaf@3.0.0'], { strict: true });
+    assert.equal(r3.ok, true);
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/leaf/index.js'),
+      true,
+      'reinstalling after uninstall must write files back into virtual node_modules'
+    );
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Package Installer Integrity Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

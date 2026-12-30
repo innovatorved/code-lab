@@ -503,4 +503,84 @@ test.describe('VS Code Browser-Native Deep Parity Suite', () => {
     expect(tokens.bg).toBe('#fffdf8');
     expect(tokens.border).toBe('#e6e4df');
   });
+
+  test('raster image preview pane and SVG Preview/Edit Source toggle with zoom, metadata, and binary guard preservation', async ({
+    page
+  }) => {
+    await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
+    await page.goto('/tests/browser/fixtures/');
+
+    // 1. Write a real 1x1 PNG to VFS and open it in the editor
+    await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide;
+      const pngBytes = new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+      ]);
+      ide.setFile('pixel.png', '');
+      (
+        ide.shell as unknown as { vfs: { writeFileSync: (p: string, d: Uint8Array) => void } }
+      ).vfs.writeFileSync('/workspace/pixel.png', pngBytes);
+      ide.openFile('pixel.png');
+    });
+
+    const imagePreview = page.locator('#cl-image-preview');
+    await expect(imagePreview).toBeVisible();
+    await expect(imagePreview.locator('[data-role="image-preview-img"]')).toBeVisible();
+    await expect(imagePreview.locator('[data-role="image-dimensions"]')).toHaveText('1 × 1 px');
+    await expect(imagePreview.locator('[data-role="image-size"]')).toHaveText('67 B');
+    await expect(imagePreview.locator('[data-cl-action="image-preview-download"]')).toBeVisible();
+
+    // Exercise zoom controls
+    await expect(imagePreview.locator('[data-role="image-zoom-readout"]')).toHaveText('Fit');
+    await imagePreview.locator('[data-cl-action="image-zoom-in"]').click();
+    await expect(imagePreview.locator('[data-role="image-zoom-readout"]')).toHaveText('125%');
+    await imagePreview.locator('[data-cl-action="image-zoom-100"]').click();
+    await expect(imagePreview.locator('[data-role="image-zoom-readout"]')).toHaveText('100%');
+    await imagePreview.locator('[data-cl-action="image-zoom-out"]').click();
+    await expect(imagePreview.locator('[data-role="image-zoom-readout"]')).toHaveText('75%');
+    await imagePreview.locator('[data-cl-action="image-zoom-fit"]').click();
+    await expect(imagePreview.locator('[data-role="image-zoom-readout"]')).toHaveText('Fit');
+
+    // 2. Open an SVG file: starts in source mode with Preview toggle, switches to visual preview
+    await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide;
+      ide.setFile(
+        'badge.svg',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" onload="window.__svgXss=true"><script>window.__svgXss=true</script><rect width="120" height="40" rx="8" fill="#2563eb"/></svg>'
+      );
+      ide.openFile('badge.svg');
+    });
+
+    await expect(imagePreview).toBeHidden();
+    const svgToggle = page.locator('[data-cl-action="toggle-svg-preview"]');
+    await expect(svgToggle).toBeVisible();
+    await expect(svgToggle).toContainText('Preview');
+
+    await svgToggle.click();
+    await expect(imagePreview).toBeVisible();
+    await expect(imagePreview.locator('[data-role="image-dimensions"]')).toHaveText('120 × 40 px');
+    await expect(svgToggle).toContainText('Edit Source');
+    const xssFlag = await page.evaluate(
+      () => (window as unknown as Record<string, unknown>).__svgXss
+    );
+    expect(xssFlag).toBeUndefined();
+
+    // Toggle back to source editor
+    await svgToggle.click();
+    await expect(imagePreview).toBeHidden();
+    await expect(svgToggle).toContainText('Preview');
+
+    // 3. Non-image binary (.wasm) still renders .codelab-file-guard
+    await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide;
+      ide.setFile('module.wasm', '\x00asm\x01\x00\x00\x00');
+      ide.openFile('module.wasm');
+    });
+    await expect(imagePreview).toBeHidden();
+    await expect(page.locator('#cl-empty-editor .codelab-file-guard')).toBeVisible();
+  });
 });

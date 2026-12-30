@@ -314,6 +314,43 @@ async function main() {
     }
   );
 
+  await runTest(
+    'eventToChord and KeybindingService.resolve normalize Ctrl+Shift+~ / Backquote to Ctrl+Shift+` and honor unbinds',
+    () => {
+      const ctx = new Modular.ContextKeyService();
+      const kb = new Modular.KeybindingService(ctx);
+
+      kb.registerKeybinding({
+        key: 'Ctrl+Shift+`',
+        command: 'workbench.action.terminal.new',
+        source: 'default'
+      });
+
+      const resolvedTilde = kb.resolve({
+        key: '~',
+        code: 'Backquote',
+        ctrlKey: true,
+        shiftKey: true
+      });
+      assert.ok(resolvedTilde, 'Ctrl+Shift+~ (Backquote) should resolve to terminal.new');
+      assert.equal(resolvedTilde.command, 'workbench.action.terminal.new');
+
+      // Unbinding Ctrl+Shift+` stops resolution
+      kb.setUserKeybindings([{ key: 'Ctrl+Shift+`', command: '-workbench.action.terminal.new' }]);
+      const afterUnbind = kb.resolve({
+        key: '~',
+        code: 'Backquote',
+        ctrlKey: true,
+        shiftKey: true
+      });
+      assert.equal(afterUnbind, undefined, 'Unbound Ctrl+Shift+` must not resolve');
+      assert.equal(kb.lookupKeybinding('workbench.action.terminal.new'), undefined);
+
+      kb.dispose();
+      ctx.dispose();
+    }
+  );
+
   console.log(`\n${passed} passed, ${failures.length} failed.`);
   if (failures.length > 0) {
     process.exit(1);

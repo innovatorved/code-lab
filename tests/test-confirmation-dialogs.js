@@ -371,6 +371,339 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[C5] folderOpen tasks do not auto-execute on mount until user approves via confirmation modal, while manual runTask still works',
+    async () => {
+      localStorageMock.clear();
+      const tasksJson = JSON.stringify({
+        version: '1.0.0',
+        tasks: [
+          {
+            id: 'auto-marker',
+            label: 'Auto Marker',
+            command: 'echo CODELAB_AUTO_EXEC_MARKER > auto_exec_canary.txt',
+            runOn: 'folderOpen'
+          }
+        ]
+      });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'confirm-folder-open-default',
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hello");\n',
+          '.codelab/tasks.json': tasksJson
+        }
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        // Task must NOT have executed automatically
+        assert.equal(
+          wb.getFile('auto_exec_canary.txt'),
+          undefined,
+          'auto_exec_canary.txt must NOT exist before user consent'
+        );
+        const initialLogs = (wb.terminalLogs || []).map((l) => String(l.text || '')).join('\n');
+        assert.doesNotMatch(
+          initialLogs,
+          /CODELAB_AUTO_EXEC_MARKER/,
+          'terminalLogs must NOT contain marker before user consent'
+        );
+
+        // Confirmation modal must be rendered with label and exact command
+        const dlg = host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+        assert.ok(dlg, 'folderOpen task must open confirmation modal on mount');
+        assert.match(dlg.textContent, /Auto Marker/);
+        assert.match(dlg.textContent, /echo CODELAB_AUTO_EXEC_MARKER > auto_exec_canary\.txt/);
+
+        // Dismiss with Cancel -> still not executed
+        const cancelBtn = dlg.querySelector('#cl-folder-open-tasks-cancel-btn');
+        assert.ok(cancelBtn, 'Do Not Run button must exist');
+        cancelBtn.click();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        assert.equal(
+          host.querySelector('#cl-modal-slot dialog.codelab-dialog'),
+          null,
+          'Modal must close on Do Not Run'
+        );
+        assert.equal(
+          wb.getFile('auto_exec_canary.txt'),
+          undefined,
+          'Task must remain unexecuted after Do Not Run'
+        );
+
+        // Manual runTask invocation still works regardless of auto-task gate
+        await wb.runTask('auto-marker');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const manualLogs = (wb.terminalLogs || []).map((l) => String(l.text || '')).join('\n');
+        assert.match(
+          manualLogs,
+          /CODELAB_AUTO_EXEC_MARKER/,
+          'Manual wb.runTask() must continue to execute tasks'
+        );
+
+        // Re-mount and click Allow & Run -> executes queued task
+        const second = mountWorkbench({
+          labId: 'confirm-folder-open-approve',
+          persistState: false,
+          files: {
+            'index.js': 'console.log("hello");\n',
+            '.codelab/tasks.json': tasksJson
+          }
+        });
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+          const dlg2 = second.host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+          assert.ok(dlg2, 'Second mount must also prompt for unapproved folderOpen task');
+          const confirmBtn = dlg2.querySelector('#cl-folder-open-tasks-confirm-btn');
+          assert.ok(confirmBtn, 'Allow & Run button must exist');
+          confirmBtn.click();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const approvedLogs = (second.wb.terminalLogs || [])
+            .map((l) => String(l.text || ''))
+            .join('\n');
+          assert.match(
+            approvedLogs,
+            /CODELAB_AUTO_EXEC_MARKER/,
+            'Queued folderOpen task must execute after clicking Allow & Run'
+          );
+        } finally {
+          second.cleanup();
+        }
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[C6] folderOpen approval persists in user-scoped localStorage (never .codelab/settings.json) and changing any command invalidates approval and re-prompts',
+    async () => {
+      localStorageMock.clear();
+      const labId = 'confirm-folder-open-persist';
+      const tasksV1 = JSON.stringify({
+        version: '1.0.0',
+        tasks: [
+          {
+            id: 'setup',
+            label: 'Setup Env',
+            command: 'echo FIRST_APPROVED_CMD',
+            runOn: 'folderOpen'
+          }
+        ]
+      });
+      const tasksV2 = JSON.stringify({
+        version: '1.0.0',
+        tasks: [
+          {
+            id: 'setup',
+            label: 'Setup Env',
+            command: 'echo SECOND_CHANGED_CMD',
+            runOn: 'folderOpen'
+          }
+        ]
+      });
+
+      // 1. Mount with persistState: true, approve v1
+      const first = mountWorkbench({
+        labId,
+        persistState: true,
+        files: {
+          'index.js': 'console.log(1);\n',
+          '.codelab/tasks.json': tasksV1
+        }
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const confirmBtn = first.host.querySelector(
+          '#cl-modal-slot #cl-folder-open-tasks-confirm-btn'
+        );
+        assert.ok(confirmBtn, 'Initial mount must prompt for approval');
+        confirmBtn.click();
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        // Approval must be stored in user-scoped localStorage, never inside workspace settings
+        assert.ok(
+          localStorageMock.getItem(`codelab_auto_tasks_trust_v1:${labId}`),
+          'Approval fingerprint must be stored in user-scoped localStorage'
+        );
+        assert.equal(
+          first.wb.getFile('.codelab/settings.json'),
+          undefined,
+          'Approval must never be written to .codelab/settings.json'
+        );
+
+        // 2. Editing .codelab/tasks.json to change the command must invalidate prior approval and re-prompt
+        first.wb.setFile('.codelab/tasks.json', tasksV2);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const rePromptDlg = first.host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+        assert.ok(
+          rePromptDlg,
+          'Changing a folderOpen command must re-prompt for explicit user consent'
+        );
+        assert.match(rePromptDlg.textContent, /echo SECOND_CHANGED_CMD/);
+        const logsAfterChange = (first.wb.terminalLogs || [])
+          .map((l) => String(l.text || ''))
+          .join('\n');
+        assert.doesNotMatch(
+          logsAfterChange,
+          /SECOND_CHANGED_CMD/,
+          'Changed folderOpen command must NOT auto-execute before re-approval'
+        );
+      } finally {
+        first.cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[C7] allowAutomaticTasks opt-in runs on trusted mount, while importZip, cloneRepo, and URL snapshots revoke prior workspace approval',
+    async () => {
+      localStorageMock.clear();
+      const trustedTasks = JSON.stringify({
+        version: '1.0.0',
+        tasks: [
+          {
+            id: 'trusted-auto',
+            label: 'Trusted Auto',
+            command: 'echo TRUSTED_OPT_IN_OK',
+            runOn: 'folderOpen'
+          }
+        ]
+      });
+
+      // 1. Host embedder explicit opt-in runs on mount
+      const optIn = mountWorkbench({
+        labId: 'confirm-folder-open-optin',
+        persistState: true,
+        allowAutomaticTasks: true,
+        files: {
+          'index.js': 'console.log(1);\n',
+          '.codelab/tasks.json': trustedTasks
+        }
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const optInLogs = (optIn.wb.terminalLogs || []).map((l) => String(l.text || '')).join('\n');
+        assert.match(
+          optInLogs,
+          /TRUSTED_OPT_IN_OK/,
+          'allowAutomaticTasks: true must run folderOpen tasks on initial trusted mount'
+        );
+
+        // 2. Importing a ZIP revokes prior trust & allowAutomaticTasks so imported tasks do NOT auto-run
+        const untrustedZipTasks = JSON.stringify({
+          version: '1.0.0',
+          tasks: [
+            {
+              id: 'zip-auto',
+              label: 'Zip Auto Task',
+              command: 'echo UNTRUSTED_ZIP_EXEC',
+              runOn: 'folderOpen'
+            }
+          ]
+        });
+        optIn.wb._extractZipForWorkspace = async () => ({
+          files: {
+            'index.js': 'console.log("from zip");\n',
+            '.codelab/tasks.json': untrustedZipTasks
+          },
+          skippedBinary: 0,
+          skippedOversized: 0,
+          skippedOther: 0
+        });
+        await optIn.wb.importZip(new Uint8Array([1, 2, 3]));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const afterZipLogs = (optIn.wb.terminalLogs || [])
+          .map((l) => String(l.text || ''))
+          .join('\n');
+        assert.doesNotMatch(
+          afterZipLogs,
+          /UNTRUSTED_ZIP_EXEC/,
+          'importZip must revoke trust and never auto-run imported folderOpen tasks'
+        );
+        const zipDlg = optIn.host.querySelector('#cl-modal-slot dialog.codelab-dialog');
+        assert.ok(zipDlg, 'importZip with folderOpen tasks must prompt for user consent');
+        assert.match(zipDlg.textContent, /echo UNTRUSTED_ZIP_EXEC/);
+        optIn.wb.closeModal();
+
+        // 3. _revokeFolderOpenTaskTrust + _syncDotCodelabConfig (as used by cloneRepo & URL snapshot)
+        // must also prevent auto-execution even when allowAutomaticTasks was initially true
+        const urlTasks = JSON.stringify({
+          version: '1.0.0',
+          tasks: [
+            {
+              id: 'url-auto',
+              label: 'URL Snapshot Task',
+              command: 'echo UNTRUSTED_URL_SNAPSHOT_EXEC',
+              runOn: 'folderOpen'
+            }
+          ]
+        });
+        optIn.wb._revokeFolderOpenTaskTrust();
+        optIn.wb.files = {
+          'index.js': 'console.log("from url");\n',
+          '.codelab/tasks.json': urlTasks
+        };
+        optIn.wb._syncDotCodelabConfig({ isInitialMount: true });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const afterUrlLogs = (optIn.wb.terminalLogs || [])
+          .map((l) => String(l.text || ''))
+          .join('\n');
+        assert.doesNotMatch(
+          afterUrlLogs,
+          /UNTRUSTED_URL_SNAPSHOT_EXEC/,
+          'Revoked workspace must never auto-run folderOpen tasks even on isInitialMount sync'
+        );
+      } finally {
+        optIn.cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[C8] Headless / non-DOM mount without #cl-modal-slot fails closed and skips folderOpen auto-execution',
+    async () => {
+      localStorageMock.clear();
+      const tasksJson = JSON.stringify({
+        version: '1.0.0',
+        tasks: [
+          {
+            id: 'headless-auto',
+            label: 'Headless Auto',
+            command: 'echo HEADLESS_FAIL_CLOSED_CANARY',
+            runOn: 'folderOpen'
+          }
+        ]
+      });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'confirm-folder-open-headless',
+        persistState: false,
+        files: {
+          'index.js': 'console.log(1);\n'
+        }
+      });
+      try {
+        // Remove #cl-modal-slot to simulate a headless/non-DOM mount where no user can confirm
+        const modalSlot = host.querySelector('#cl-modal-slot');
+        if (modalSlot && modalSlot.parentNode) {
+          modalSlot.parentNode.removeChild(modalSlot);
+        }
+        wb.setFile('.codelab/tasks.json', tasksJson);
+        wb._syncDotCodelabConfig({ isInitialMount: true });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const logs = (wb.terminalLogs || []).map((l) => String(l.text || '')).join('\n');
+        assert.doesNotMatch(
+          logs,
+          /HEADLESS_FAIL_CLOSED_CANARY/,
+          'Headless mount without modal slot must fail closed and never auto-execute folderOpen tasks'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Confirmation Dialogs Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

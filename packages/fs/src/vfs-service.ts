@@ -272,9 +272,54 @@ export class FileSystemService implements IFileSystemService {
   }
 
   public loadRecord(files: Readonly<Record<string, string>>, prefix = '/workspace'): void {
+    if (typeof prefix !== 'string' || prefix.includes('\0')) {
+      throw new CodeLabError('ERR_INVALID_ARGUMENT', `Invalid loadRecord prefix: '${prefix}'`);
+    }
     const cleanPrefix = PosixPath.normalize(prefix);
+    if (!cleanPrefix.startsWith('/')) {
+      throw new CodeLabError(
+        'ERR_INVALID_ARGUMENT',
+        `loadRecord prefix must be an absolute POSIX path: '${prefix}'`
+      );
+    }
+    if (!files || typeof files !== 'object' || Array.isArray(files)) {
+      throw new CodeLabError('ERR_INVALID_ARGUMENT', 'loadRecord files must be a plain object');
+    }
+
+    const validatedEntries: Array<[string, string]> = [];
     for (const [rel, content] of Object.entries(files)) {
-      const target = rel.startsWith('/') ? rel : `${cleanPrefix}/${rel}`;
+      if (
+        typeof rel !== 'string' ||
+        rel.length === 0 ||
+        rel.startsWith('/') ||
+        rel.includes('\0')
+      ) {
+        throw new CodeLabError(
+          'ERR_INVALID_ARGUMENT',
+          `Invalid file path in loadRecord: '${String(rel)}'`
+        );
+      }
+      if (typeof content !== 'string') {
+        throw new CodeLabError(
+          'ERR_INVALID_ARGUMENT',
+          `Invalid file content for '${rel}' in loadRecord: expected string`
+        );
+      }
+      const target = PosixPath.normalize(cleanPrefix === '/' ? `/${rel}` : `${cleanPrefix}/${rel}`);
+      if (
+        cleanPrefix === '/'
+          ? target === '/' || !target.startsWith('/')
+          : !target.startsWith(`${cleanPrefix}/`)
+      ) {
+        throw new CodeLabError(
+          'ERR_INVALID_ARGUMENT',
+          `Path '${rel}' resolves outside root '${cleanPrefix}'`
+        );
+      }
+      validatedEntries.push([target, content]);
+    }
+
+    for (const [target, content] of validatedEntries) {
       this.writeFile(target, content);
     }
   }

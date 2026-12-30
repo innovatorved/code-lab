@@ -660,6 +660,209 @@ async function run() {
     wb.destroy();
   });
 
+  // ── Tier 7: Bounded Concurrent DEFLATE Pool & Single-Pass UTF-8 ───────────
+  console.log('── Tier 7: Bounded Concurrent DEFLATE Pool & Single-Pass UTF-8 ──');
+
+  await test('T7.1: Concurrent zip-bomb rejection blocks spoofed headers across parallel DEFLATE entries', async () => {
+    if (!hasEngine) return;
+    const bombEntries = [];
+    for (let i = 0; i < 16; i++) {
+      bombEntries.push({
+        name: `bomb-${i}.txt`,
+        data: 'A'.repeat(4096),
+        method: 8,
+        uncompressedSize: 16 // Spoofed small header size
+      });
+    }
+    const bombZip = buildCustomZip(bombEntries);
+    await assert.rejects(
+      async () => zip.extractZipDetailed(bombZip, { maxTotalBytes: 8192 }),
+      /exceeds maximum uncompressed size limit/
+    );
+
+    // Spoofed per-file oversized entries should be skipped while valid concurrent entries succeed
+    const mixedEntries = [];
+    for (let i = 0; i < 12; i++) {
+      if (i % 3 === 0) {
+        mixedEntries.push({
+          name: `oversized-${i}.txt`,
+          data: 'B'.repeat(4096),
+          method: 8,
+          uncompressedSize: 10 // Spoofed below maxFileBytes
+        });
+      } else {
+        mixedEntries.push({
+          name: `ok-${i}.txt`,
+          data: `valid-entry-${i}`,
+          method: 8
+        });
+      }
+    }
+    const mixedZip = buildCustomZip(mixedEntries);
+    const detailed = await zip.extractZipDetailed(mixedZip, {
+      maxFileBytes: 1024,
+      maxTotalBytes: 100000
+    });
+    assert.equal(detailed.skippedOversized, 4);
+    assert.equal(Object.keys(detailed.files).length, 8);
+    assert.equal(detailed.files['ok-1.txt'], 'valid-entry-1');
+    assert.equal(detailed.files['oversized-0.txt'], undefined);
+  });
+
+  await test('T7.2: Duplicate paths under concurrent DEFLATE commit deterministically in Central Directory order', async () => {
+    if (!hasEngine) return;
+    const entries = [
+      // Large earlier entry vs small later entry for the same path
+      { name: 'dup-a.txt', data: 'EARLY-LARGE-'.repeat(2000), method: 8 },
+      // Filler entries to saturate the 8-worker pool
+      ...Array.from({ length: 12 }, (_, i) => ({
+        name: `pad-${i}.txt`,
+        data: `padding-${i}-`.repeat(100),
+        method: 8
+      })),
+      { name: 'dup-a.txt', data: 'LATE-SMALL-WINNER', method: 8 },
+      // Small earlier entry vs large later entry for another path
+      { name: 'dup-b.txt', data: 'EARLY-SMALL', method: 8 },
+      { name: 'dup-b.txt', data: 'LATE-LARGE-WINNER-'.repeat(1500), method: 8 }
+    ];
+    const dupZip = buildCustomZip(entries);
+
+    const detailed = await zip.extractZipDetailed(dupZip, { skipBinary: true });
+    assert.equal(detailed.files['dup-a.txt'], 'LATE-SMALL-WINNER');
+    assert.equal(detailed.files['dup-b.txt'], 'LATE-LARGE-WINNER-'.repeat(1500));
+
+    const plain = await zip.extractZip(dupZip, { skipBinary: true });
+    assert.deepEqual(plain, detailed.files);
+  });
+
+  await test('T7.3: CRC32 failure propagates cleanly from concurrent DEFLATE worker pool', async () => {
+    if (!hasEngine) return;
+    const entries = [];
+    for (let i = 0; i < 24; i++) {
+      entries.push({
+        name: `src/file-${i}.ts`,
+        data: `export const value${i} = "${'x'.repeat(2048)}";\n`,
+        method: 8,
+        crc: i === 17 ? 0xdeadbeef : undefined
+      });
+    }
+    const badZip = buildCustomZip(entries);
+
+    await assert.rejects(
+      async () => zip.extractZipDetailed(badZip, { skipBinary: true }),
+      /CRC32 integrity mismatch for src\/file-17\.ts/
+    );
+    await assert.rejects(
+      async () => zip.extractZip(badZip, { skipBinary: true }),
+      /CRC32 integrity mismatch for src\/file-17\.ts/
+    );
+  });
+
+  await test('T7.4: Single-pass UTF-8 decoding skips binary entries without double-decoding text', async () => {
+    if (!hasEngine) return;
+    const nulBinary = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]);
+    const invalidUtf8 = new Uint8Array([0x61, 0x62, 0xff, 0xfe, 0x63]);
+
+    const deflateEntries = [];
+    for (let i = 0; i < 10; i++) {
+      deflateEntries.push({ name: `text-${i}.txt`, data: `Hello UTF-8 ✨ ${i}`, method: 8 });
+    }
+    deflateEntries.push({ name: 'empty.txt', data: '', method: 8 });
+    deflateEntries.push({ name: 'nul.bin', data: nulBinary, method: 8 });
+    deflateEntries.push({ name: 'badutf8.bin', data: invalidUtf8, method: 8 });
+    const deflateZip = buildCustomZip(deflateEntries);
+
+    const storeZip = buildCustomZip([
+      { name: 's1.txt', data: 'store one', method: 0 },
+      { name: 's2.txt', data: 'store two', method: 0 },
+      { name: 's3.txt', data: 'store three', method: 0 },
+      { name: 's4.txt', data: 'store four', method: 0 },
+      { name: 's5.txt', data: 'store five', method: 0 },
+      { name: 's.bin', data: nulBinary, method: 0 }
+    ]);
+
+    const origDecode = TextDecoder.prototype.decode;
+    let decodeCalls = 0;
+    TextDecoder.prototype.decode = function (...args) {
+      decodeCalls++;
+      return origDecode.apply(this, args);
+    };
+    try {
+      decodeCalls = 0;
+      const detailed = await zip.extractZipDetailed(deflateZip, { skipBinary: true });
+      // 13 filenames + 10 text bodies + 1 invalid-UTF-8 check (empty & NUL short-circuit) = 24
+      assert.equal(
+        decodeCalls,
+        24,
+        `Expected 24 single-pass TextDecoder.decode calls in extractZipDetailed, got ${decodeCalls}`
+      );
+      assert.equal(detailed.skippedBinary, 2);
+      assert.equal(detailed.files['empty.txt'], '');
+      assert.equal(detailed.files['text-9.txt'], 'Hello UTF-8 ✨ 9');
+      assert.equal(detailed.files['nul.bin'], undefined);
+      assert.equal(detailed.files['badutf8.bin'], undefined);
+
+      decodeCalls = 0;
+      const syncResult = zip.extractZip(storeZip, { skipBinary: true });
+      assert.equal(
+        typeof syncResult.then,
+        'undefined',
+        'Store-only extractZip must remain synchronous'
+      );
+      // 6 filenames + 5 text bodies (NUL binary short-circuits) = 11
+      assert.equal(
+        decodeCalls,
+        11,
+        `Expected 11 single-pass TextDecoder.decode calls in Store extractZip, got ${decodeCalls}`
+      );
+      assert.equal(syncResult['s1.txt'], 'store one');
+      assert.equal(syncResult['s.bin'], undefined);
+    } finally {
+      TextDecoder.prototype.decode = origDecode;
+    }
+  });
+
+  await test('T7.5: extractZip parses Central Directory only once for DEFLATE archives', async () => {
+    if (!hasEngine) return;
+    const entries = Array.from({ length: 12 }, (_, i) => ({
+      name: `pkg/file-${i}.js`,
+      data: `export const n = ${i};\n`,
+      method: 8
+    }));
+    const deflateZip = buildCustomZip(entries);
+
+    const origDecode = TextDecoder.prototype.decode;
+    let decodeCalls = 0;
+    TextDecoder.prototype.decode = function (...args) {
+      decodeCalls++;
+      return origDecode.apply(this, args);
+    };
+    try {
+      decodeCalls = 0;
+      const withSkipBinary = await zip.extractZip(deflateZip, { skipBinary: true });
+      // 12 filenames (1x CD parse) + 12 bodies (1x UTF-8 decode) = 24
+      assert.equal(
+        decodeCalls,
+        24,
+        `Expected 24 TextDecoder.decode calls (1x CD parse + 1x body decode), got ${decodeCalls}`
+      );
+      assert.equal(Object.keys(withSkipBinary).length, 12);
+      assert.equal(withSkipBinary['pkg/file-11.js'], 'export const n = 11;\n');
+
+      decodeCalls = 0;
+      const withoutSkipBinary = await zip.extractZip(deflateZip, { skipBinary: false });
+      // 12 filenames (1x CD parse) + 12 bodies = 24
+      assert.equal(
+        decodeCalls,
+        24,
+        `Expected 24 TextDecoder.decode calls without skipBinary, got ${decodeCalls}`
+      );
+      assert.deepEqual(withoutSkipBinary, withSkipBinary);
+    } finally {
+      TextDecoder.prototype.decode = origDecode;
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`PKZip Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

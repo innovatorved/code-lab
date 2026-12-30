@@ -9,6 +9,13 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import {
+  captureCurrentScriptSrc,
+  loadBrowserScriptChunk,
+  loadNodeChunkAsync,
+  resolveChunkUrl
+} from './chunk-loader';
+
 export interface IsoGitLogEntry {
   oid: string;
   commit: {
@@ -26,6 +33,9 @@ export interface IsoGitRuntime {
     args: { fs: unknown; dir: string; defaultBranch?: string } & Record<string, unknown>
   ): Promise<void>;
   add(
+    args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>
+  ): Promise<void>;
+  remove?(
     args: { fs: unknown; dir: string; filepath: string } & Record<string, unknown>
   ): Promise<void>;
   commit(
@@ -49,19 +59,7 @@ let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
 let _isoGitRuntimeUrl: string | null = null;
 let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
 
-const _capturedScmScriptSrc: string | null = (() => {
-  try {
-    if (typeof document !== 'undefined') {
-      const cs = document.currentScript as HTMLScriptElement | null;
-      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
-        return cs.src;
-      }
-    }
-  } catch (_err) {
-    void _err;
-  }
-  return null;
-})();
+const _capturedScmScriptSrc: string | null = captureCurrentScriptSrc();
 
 function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   if (!candidate || typeof candidate !== 'object') return false;
@@ -96,40 +94,14 @@ export function configureIsoGitRuntimeUrl(url: string | null): void {
 }
 
 function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
-  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
-    return explicitUrl.trim();
-  }
-  if (typeof _isoGitRuntimeUrl === 'string' && _isoGitRuntimeUrl.trim().length > 0) {
-    return _isoGitRuntimeUrl.trim();
-  }
-  const g = globalThis as unknown as { __CODELAB_ISOGIT_RUNTIME_URL__?: unknown };
-  if (
-    typeof g.__CODELAB_ISOGIT_RUNTIME_URL__ === 'string' &&
-    g.__CODELAB_ISOGIT_RUNTIME_URL__.trim().length > 0
-  ) {
-    return g.__CODELAB_ISOGIT_RUNTIME_URL__.trim();
-  }
-  if (_capturedScmScriptSrc) {
-    try {
-      return new URL('./chunks/isogit-runtime.js', _capturedScmScriptSrc).href;
-    } catch (_err) {
-      void _err;
-    }
-  }
-  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-    const scripts = document.querySelectorAll('script[src]');
-    for (let i = scripts.length - 1; i >= 0; i--) {
-      const src = (scripts[i] as HTMLScriptElement).src;
-      if (src && /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
-        try {
-          return new URL('./chunks/isogit-runtime.js', src).href;
-        } catch (_err) {
-          void _err;
-        }
-      }
-    }
-  }
-  return '/dist/chunks/isogit-runtime.js';
+  return resolveChunkUrl('./chunks/isogit-runtime.js', {
+    explicitUrl,
+    configuredUrl: _isoGitRuntimeUrl,
+    globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
+    capturedScriptSrc: _capturedScmScriptSrc,
+    scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
+    defaultFallbackPath: '/dist/chunks/isogit-runtime.js'
+  });
 }
 
 function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
@@ -142,48 +114,15 @@ function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
 }
 
 async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
-  const candidates: string[] = [];
-  if (typeof __dirname === 'string' && __dirname.length > 0) {
-    candidates.push(`${__dirname}/chunks/isogit-runtime.js`);
-    candidates.push(`${__dirname}/../dist/chunks/isogit-runtime.js`);
+  const rt = await loadNodeChunkAsync<IsoGitRuntime>(
+    'chunks/isogit-runtime.js',
+    unwrapIsoGitModule,
+    readGlobalIsoGitRuntime
+  );
+  if (rt) {
+    _cachedIsoGitRuntime = rt;
   }
-  if (typeof process !== 'undefined' && typeof process.cwd === 'function') {
-    candidates.push(`${process.cwd()}/dist/chunks/isogit-runtime.js`);
-  }
-
-  // Dynamic CJS require with non-literal specifier (prevents esbuild static bundling)
-  if (typeof require === 'function') {
-    const dynRequire: (id: string) => unknown = require;
-    for (const candidate of candidates) {
-      try {
-        const mod = dynRequire(candidate);
-        const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
-        if (rt) {
-          _cachedIsoGitRuntime = rt;
-          return rt;
-        }
-      } catch (_err) {
-        void _err;
-      }
-    }
-  }
-
-  // Fallback for Node/Bun ESM where `require` is unavailable
-  for (const candidate of candidates) {
-    try {
-      const fileUrl = candidate.startsWith('file://') ? candidate : `file://${candidate}`;
-      const mod: unknown = await import(/* @vite-ignore */ fileUrl);
-      const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
-      if (rt) {
-        _cachedIsoGitRuntime = rt;
-        return rt;
-      }
-    } catch (_err) {
-      void _err;
-    }
-  }
-
-  return null;
+  return rt;
 }
 
 export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
@@ -205,81 +144,16 @@ export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime |
   }
 
   const url = resolveIsoGitRuntimeUrl(explicitUrl);
-  const promise = new Promise<IsoGitRuntime | null>((resolve) => {
-    const alreadyLoaded = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-    if (alreadyLoaded) {
-      resolve(alreadyLoaded);
-      return;
-    }
-
-    try {
-      const existingScript =
-        typeof document.querySelector === 'function'
-          ? (document.querySelector(
-              `script[data-codelab-isogit-runtime="${url}"]`
-            ) as HTMLScriptElement | null)
-          : null;
-      if (existingScript) {
-        if (existingScript.dataset.codelabLoaded === 'true') {
-          resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime());
-          return;
-        }
-        if (existingScript.dataset.codelabLoaded === 'error') {
-          resolve(null);
-          return;
-        }
-        existingScript.addEventListener(
-          'load',
-          () => resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime()),
-          { once: true }
-        );
-        existingScript.addEventListener(
-          'error',
-          () => {
-            _isoGitLoadPromise = null;
-            resolve(null);
-          },
-          { once: true }
-        );
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = url;
-      script.async = true;
-      script.dataset.codelabIsoGitRuntime = url;
-      script.setAttribute('data-codelab-isogit-runtime', url);
-      script.addEventListener(
-        'load',
-        () => {
-          script.dataset.codelabLoaded = 'true';
-          const rt = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-          if (!rt) _isoGitLoadPromise = null;
-          resolve(rt);
-        },
-        { once: true }
-      );
-      script.addEventListener(
-        'error',
-        () => {
-          script.dataset.codelabLoaded = 'error';
-          _isoGitLoadPromise = null;
-          resolve(null);
-        },
-        { once: true }
-      );
-      const parent = document.head || document.documentElement || document.body;
-      if (!parent) {
-        _isoGitLoadPromise = null;
-        resolve(null);
-        return;
-      }
-      parent.appendChild(script);
-    } catch (_err) {
-      void _err;
+  const promise = loadBrowserScriptChunk<IsoGitRuntime>(url, {
+    dataAttr: 'data-codelab-isogit-runtime',
+    readGlobal: () => _cachedIsoGitRuntime || readGlobalIsoGitRuntime()
+  }).then((rt) => {
+    if (rt) {
+      _cachedIsoGitRuntime = rt;
+    } else if (!explicitUrl) {
       _isoGitLoadPromise = null;
-      resolve(null);
     }
+    return rt;
   });
 
   if (!explicitUrl) {
@@ -338,6 +212,17 @@ export interface GitCommitRecord {
   date?: string;
   files?: Record<string, string>;
   parents?: string[];
+  remoteSha?: string;
+}
+
+export interface GitRemoteTrackingInfo {
+  branch: string;
+  ahead: number;
+  behind: number;
+  remoteSha: string | null;
+  unpublished?: boolean;
+  status?: string;
+  fetchedAt?: number;
 }
 
 export interface GitBranchTip {
@@ -345,6 +230,9 @@ export interface GitBranchTip {
   headFiles: Record<string, string>;
   headSnapshot?: Record<string, string>;
   commits: GitCommitRecord[];
+  remoteBaseCommitSha?: string | null;
+  remoteBaseTreeSha?: string | null;
+  remoteBaseFiles?: Record<string, string>;
 }
 
 export interface GitStashEntry {
@@ -368,6 +256,13 @@ export interface GitState {
   stashes?: GitStashEntry[];
   remoteUrl?: string | null;
   remotes?: Record<string, string>;
+  remoteBaseCommitSha?: string | null;
+  remoteBaseTreeSha?: string | null;
+  remoteDefaultBranch?: string | null;
+  remoteBranchTips?: Record<string, string>;
+  remoteBranchTrees?: Record<string, string>;
+  remoteBaseFiles?: Record<string, string>;
+  remoteTracking?: GitRemoteTrackingInfo | null;
   headCommit: string;
   headFiles: Record<string, string>;
   /**
@@ -812,7 +707,14 @@ export function saveBranchTip(gitState: GitState, branchName = gitState.branch):
   gitState.branchHeads[branchName] = {
     headCommit: gitState.headCommit || '',
     headFiles: headCopy,
-    commits: commitsCopy
+    commits: commitsCopy,
+    ...(gitState.remoteBaseCommitSha !== undefined
+      ? { remoteBaseCommitSha: gitState.remoteBaseCommitSha }
+      : {}),
+    ...(gitState.remoteBaseTreeSha !== undefined
+      ? { remoteBaseTreeSha: gitState.remoteBaseTreeSha }
+      : {}),
+    ...(gitState.remoteBaseFiles ? { remoteBaseFiles: { ...gitState.remoteBaseFiles } } : {})
   };
 }
 
@@ -895,7 +797,14 @@ export function createGitState(
     tags: {} as Record<string, string>,
     stashes: [] as GitStashEntry[],
     remoteUrl: null as string | null,
-    remotes: {} as Record<string, string>
+    remotes: {} as Record<string, string>,
+    remoteBaseCommitSha: null as string | null,
+    remoteBaseTreeSha: null as string | null,
+    remoteDefaultBranch: null as string | null,
+    remoteBranchTips: {} as Record<string, string>,
+    remoteBranchTrees: {} as Record<string, string>,
+    remoteBaseFiles: {} as Record<string, string>,
+    remoteTracking: null as GitRemoteTrackingInfo | null
   } as unknown as GitState;
 
   const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
@@ -2029,6 +1938,15 @@ export function checkoutBranch(
     }));
     gs.headCommit = tip.headCommit;
     syncGitHead(gs, nextHead);
+    if (tip.remoteBaseCommitSha !== undefined) {
+      gs.remoteBaseCommitSha = tip.remoteBaseCommitSha;
+    }
+    if (tip.remoteBaseTreeSha !== undefined) {
+      gs.remoteBaseTreeSha = tip.remoteBaseTreeSha;
+    }
+    if (tip.remoteBaseFiles) {
+      gs.remoteBaseFiles = { ...tip.remoteBaseFiles };
+    }
   }
   pruneStagedMapInPlace(gs, stagedMap, nextHead);
 
@@ -2279,10 +2197,246 @@ export function stashApply(
   };
 }
 
+export interface MergeBranchOptions {
+  noFf?: boolean;
+}
+
+interface LineEditHunk {
+  baseStart: number;
+  baseEnd: number;
+  lines: string[];
+}
+
+function splitNormalizedLines(text: string): { lines: string[]; hadTrailingNewline: boolean } {
+  if (!text) return { lines: [], hadTrailingNewline: false };
+  const normalized = text.replace(/\r\n/g, '\n');
+  const hadTrailingNewline = normalized.endsWith('\n');
+  const lines = normalized.split('\n');
+  if (hadTrailingNewline && lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return { lines, hadTrailingNewline };
+}
+
+function diffOpsToBaseHunks(ops: DiffLineOp[]): LineEditHunk[] {
+  const hunks: LineEditHunk[] = [];
+  let basePos = 0;
+  let i = 0;
+  while (i < ops.length) {
+    if (ops[i].type === 'common') {
+      basePos++;
+      i++;
+      continue;
+    }
+    const baseStart = basePos;
+    let removedCount = 0;
+    const addedLines: string[] = [];
+    while (i < ops.length && ops[i].type !== 'common') {
+      if (ops[i].type === 'removed') {
+        removedCount++;
+        basePos++;
+      } else if (ops[i].type === 'added') {
+        addedLines.push(ops[i].line);
+      }
+      i++;
+    }
+    hunks.push({ baseStart, baseEnd: baseStart + removedCount, lines: addedLines });
+  }
+  return hunks;
+}
+
+function isHunkStrictlyBefore(a: LineEditHunk, b: LineEditHunk): boolean {
+  if (a.baseEnd < b.baseStart) return true;
+  // Two non-empty base spans that merely abut (e.g. line 2 [1,2) and line 3 [2,3)) do not share any base line.
+  if (a.baseEnd === b.baseStart && a.baseStart < a.baseEnd && b.baseStart < b.baseEnd) {
+    return true;
+  }
+  return false;
+}
+
+function hunkOverlapsRegion(hunk: LineEditHunk, regionStart: number, regionEnd: number): boolean {
+  if (hunk.baseStart === hunk.baseEnd) {
+    return hunk.baseStart >= regionStart && hunk.baseStart <= regionEnd;
+  }
+  if (regionStart === regionEnd) {
+    return hunk.baseStart <= regionStart && hunk.baseEnd >= regionStart;
+  }
+  return hunk.baseStart < regionEnd && hunk.baseEnd > regionStart;
+}
+
+function applyHunksToRegion(
+  baseLines: string[],
+  regionStart: number,
+  regionEnd: number,
+  hunks: LineEditHunk[]
+): string[] {
+  const out: string[] = [];
+  let pos = regionStart;
+  for (const h of hunks) {
+    for (let k = pos; k < h.baseStart; k++) {
+      out.push(baseLines[k]);
+    }
+    for (const line of h.lines) {
+      out.push(line);
+    }
+    pos = h.baseEnd;
+  }
+  for (let k = pos; k < regionEnd; k++) {
+    out.push(baseLines[k]);
+  }
+  return out;
+}
+
+function arraysEqualStrings(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function merge3WayLines(
+  baseText: string,
+  oursText: string,
+  theirsText: string,
+  theirsLabel: string
+): { content: string; hasConflict: boolean } {
+  const base = splitNormalizedLines(baseText);
+  const ours = splitNormalizedLines(oursText);
+  const theirs = splitNormalizedLines(theirsText);
+
+  const oursHunks = diffOpsToBaseHunks(computeMyersDiffOps(baseText, oursText));
+  const theirsHunks = diffOpsToBaseHunks(computeMyersDiffOps(baseText, theirsText));
+
+  const mergedLines: string[] = [];
+  let hasConflict = false;
+  let basePos = 0;
+  let oi = 0;
+  let ti = 0;
+
+  while (oi < oursHunks.length || ti < theirsHunks.length) {
+    const oHunk = oi < oursHunks.length ? oursHunks[oi] : null;
+    const tHunk = ti < theirsHunks.length ? theirsHunks[ti] : null;
+
+    if (oHunk && (!tHunk || isHunkStrictlyBefore(oHunk, tHunk))) {
+      for (let k = basePos; k < oHunk.baseStart; k++) {
+        mergedLines.push(base.lines[k]);
+      }
+      for (const line of oHunk.lines) {
+        mergedLines.push(line);
+      }
+      basePos = oHunk.baseEnd;
+      oi++;
+      continue;
+    }
+
+    if (tHunk && (!oHunk || isHunkStrictlyBefore(tHunk, oHunk))) {
+      for (let k = basePos; k < tHunk.baseStart; k++) {
+        mergedLines.push(base.lines[k]);
+      }
+      for (const line of tHunk.lines) {
+        mergedLines.push(line);
+      }
+      basePos = tHunk.baseEnd;
+      ti++;
+      continue;
+    }
+
+    if (!oHunk || !tHunk) break;
+
+    let oEnd = oi;
+    let tEnd = ti;
+    let regionStart = Math.min(oHunk.baseStart, tHunk.baseStart);
+    let regionEnd = Math.max(oHunk.baseEnd, tHunk.baseEnd);
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      while (
+        oEnd < oursHunks.length &&
+        hunkOverlapsRegion(oursHunks[oEnd], regionStart, regionEnd)
+      ) {
+        regionStart = Math.min(regionStart, oursHunks[oEnd].baseStart);
+        regionEnd = Math.max(regionEnd, oursHunks[oEnd].baseEnd);
+        oEnd++;
+        expanded = true;
+      }
+      while (
+        tEnd < theirsHunks.length &&
+        hunkOverlapsRegion(theirsHunks[tEnd], regionStart, regionEnd)
+      ) {
+        regionStart = Math.min(regionStart, theirsHunks[tEnd].baseStart);
+        regionEnd = Math.max(regionEnd, theirsHunks[tEnd].baseEnd);
+        tEnd++;
+        expanded = true;
+      }
+    }
+
+    for (let k = basePos; k < regionStart; k++) {
+      mergedLines.push(base.lines[k]);
+    }
+
+    const oursRegion = applyHunksToRegion(
+      base.lines,
+      regionStart,
+      regionEnd,
+      oursHunks.slice(oi, oEnd)
+    );
+    const theirsRegion = applyHunksToRegion(
+      base.lines,
+      regionStart,
+      regionEnd,
+      theirsHunks.slice(ti, tEnd)
+    );
+
+    if (arraysEqualStrings(oursRegion, theirsRegion)) {
+      for (const line of oursRegion) {
+        mergedLines.push(line);
+      }
+    } else {
+      hasConflict = true;
+      mergedLines.push('<<<<<<< HEAD');
+      for (const line of oursRegion) {
+        mergedLines.push(line);
+      }
+      mergedLines.push('=======');
+      for (const line of theirsRegion) {
+        mergedLines.push(line);
+      }
+      mergedLines.push(`>>>>>>> ${theirsLabel}`);
+    }
+
+    basePos = regionEnd;
+    oi = oEnd;
+    ti = tEnd;
+  }
+
+  for (let k = basePos; k < base.lines.length; k++) {
+    mergedLines.push(base.lines[k]);
+  }
+
+  if (mergedLines.length === 0) {
+    return { content: '', hasConflict };
+  }
+
+  const preserveTrailingNewline =
+    ours.hadTrailingNewline === theirs.hadTrailingNewline
+      ? ours.hadTrailingNewline
+      : ours.hadTrailingNewline === base.hadTrailingNewline
+        ? theirs.hadTrailingNewline
+        : ours.hadTrailingNewline;
+  const endsWithConflictMarker =
+    hasConflict && mergedLines[mergedLines.length - 1] === `>>>>>>> ${theirsLabel}`;
+  const content =
+    mergedLines.join('\n') + (preserveTrailingNewline || endsWithConflictMarker ? '\n' : '');
+
+  return { content, hasConflict };
+}
+
 export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
-  workspaceFiles?: Record<string, string>
+  workspaceFiles?: Record<string, string>,
+  options?: MergeBranchOptions
 ): {
   ok: boolean;
   fastForward: boolean;
@@ -2316,9 +2470,10 @@ export function mergeBranch(
     return { ok: true, fastForward: true, conflicts: [], message: 'Already up to date.' };
   }
 
-  // Fast-forward if sourceBranch contains our HEAD
+  // Fast-forward if sourceBranch contains our HEAD (unless --no-ff is requested)
   const srcHasOurs = !gs.headCommit || srcTip.commits.some((c) => c.hash === gs.headCommit);
-  if (srcHasOurs) {
+  if (srcHasOurs && !options?.noFf) {
+    const prevHash = gs.headCommit;
     const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
@@ -2344,7 +2499,7 @@ export function mergeBranch(
       fastForward: true,
       conflicts: [],
       commitHash: gs.headCommit,
-      message: `Updating ${srcTip.headCommit}\nFast-forward`
+      message: `Updating ${prevHash ? `${prevHash}..` : '..'}${srcTip.headCommit}\nFast-forward`
     };
   }
 
@@ -2372,7 +2527,8 @@ export function mergeBranch(
       if (t !== undefined) mergedFiles[rel] = t;
     } else if (t === b) {
       if (o !== undefined) mergedFiles[rel] = o;
-    } else {
+    } else if (o === undefined || t === undefined) {
+      // Modify-delete conflict
       conflicts.push(rel);
       mergedFiles[rel] =
         `<<<<<<< HEAD\n${o ?? ''}` +
@@ -2380,6 +2536,12 @@ export function mergeBranch(
         `=======\n${t ?? ''}` +
         (t && !t.endsWith('\n') ? '\n' : '') +
         `>>>>>>> ${srcName}\n`;
+    } else {
+      const merged = merge3WayLines(b ?? '', o, t, srcName);
+      mergedFiles[rel] = merged.content;
+      if (merged.hasConflict) {
+        conflicts.push(rel);
+      }
     }
   }
 
@@ -2705,42 +2867,238 @@ export function createIsoGitFsAdapter(vfs: GitVfsLike): {
   };
 }
 
-/**
- * Mirrors `gitState` branch & HEAD state into a real `isomorphic-git` `.git/`
- * directory inside `vfs` so real Git objects/refs/HEAD live on disk for IndexedDB persistence.
- */
-export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Promise<void> {
-  if (!vfs || !gitState.initialized || typeof vfs.writeFileSync !== 'function') return;
-  const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
+interface IsoGitMirrorSnapshot {
+  branch: string;
+  headCommit: string;
+  headFiles: Record<string, string>;
+  hasCommits: boolean;
+  latestCommitMessage: string;
+  latestCommitTimestamp: number;
+}
+
+interface IsoGitMirroredState {
+  initialized: boolean;
+  branch: string;
+  headCommit: string;
+  headFiles: Record<string, string>;
+}
+
+interface IsoGitSyncQueueEntry {
+  inFlight: boolean;
+  pending: IsoGitMirrorSnapshot | null;
+  pendingResolvers: Array<() => void>;
+  lastMirrored: IsoGitMirroredState | null;
+}
+
+const _isoGitSyncStateByVfs = new WeakMap<GitVfsLike, Map<string, IsoGitSyncQueueEntry>>();
+
+function getIsoGitSyncEntry(vfs: GitVfsLike, dir: string): IsoGitSyncQueueEntry {
+  let byDir = _isoGitSyncStateByVfs.get(vfs);
+  if (!byDir) {
+    byDir = new Map<string, IsoGitSyncQueueEntry>();
+    _isoGitSyncStateByVfs.set(vfs, byDir);
+  }
+  let entry = byDir.get(dir);
+  if (!entry) {
+    entry = {
+      inFlight: false,
+      pending: null,
+      pendingResolvers: [],
+      lastMirrored: null
+    };
+    byDir.set(dir, entry);
+  }
+  return entry;
+}
+
+function createIsoGitMirrorSnapshot(gitState: GitState): IsoGitMirrorSnapshot {
+  const rawHeadFiles = gitState.headFiles || gitState.headSnapshot || {};
+  const headFiles: Record<string, string> = {};
+  for (const key of Object.keys(rawHeadFiles)) {
+    headFiles[key] = rawHeadFiles[key];
+  }
+  const latest =
+    Array.isArray(gitState.commits) && gitState.commits.length > 0 ? gitState.commits[0] : null;
+  return {
+    branch: gitState.branch || 'main',
+    headCommit: gitState.headCommit || latest?.hash || '',
+    headFiles,
+    hasCommits: latest !== null,
+    latestCommitMessage: latest?.message || 'commit',
+    latestCommitTimestamp: latest?.timestamp || Date.now()
+  };
+}
+
+function areFileMapsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isMirrorUpToDate(prev: IsoGitMirroredState, snapshot: IsoGitMirrorSnapshot): boolean {
+  return (
+    prev.initialized &&
+    prev.branch === snapshot.branch &&
+    prev.headCommit === snapshot.headCommit &&
+    areFileMapsEqual(prev.headFiles, snapshot.headFiles)
+  );
+}
+
+async function runSingleIsoGitSyncPass(
+  vfs: GitVfsLike,
+  dir: string,
+  entry: IsoGitSyncQueueEntry,
+  snapshot: IsoGitMirrorSnapshot
+): Promise<void> {
+  const headPath = `${dir}/.git/HEAD`;
+  const headExists = Boolean(vfs.existsSync?.(headPath));
+
+  if (!headExists) {
+    entry.lastMirrored = null;
+  }
+
+  const prev = entry.lastMirrored;
+  if (headExists && prev && isMirrorUpToDate(prev, snapshot)) {
+    return;
+  }
+
   const fsAdapter = createIsoGitFsAdapter(vfs);
   try {
     const rt = await loadIsoGitRuntime();
     if (!rt) return;
-    await rt.init({ fs: fsAdapter, dir, defaultBranch: gitState.branch || 'main' });
-    if (gitState.commits.length > 0) {
-      const latest = gitState.commits[0];
-      const headFiles = gitState.headFiles || gitState.headSnapshot || {};
-      for (const rel of Object.keys(headFiles)) {
+
+    const alreadyInitialized = headExists && Boolean(prev && prev.initialized);
+    if (!alreadyInitialized) {
+      await rt.init({ fs: fsAdapter, dir, defaultBranch: snapshot.branch || 'main' });
+    }
+
+    const prevFiles = alreadyInitialized && prev ? prev.headFiles : null;
+    const nextFiles = snapshot.headFiles;
+
+    if (snapshot.hasCommits) {
+      const pathsToAdd: string[] = [];
+      const pathsToRemove: string[] = [];
+
+      if (prevFiles === null) {
+        for (const rel of Object.keys(nextFiles)) {
+          pathsToAdd.push(rel);
+        }
+      } else {
+        for (const rel of Object.keys(nextFiles)) {
+          if (
+            !Object.prototype.hasOwnProperty.call(prevFiles, rel) ||
+            prevFiles[rel] !== nextFiles[rel]
+          ) {
+            pathsToAdd.push(rel);
+          }
+        }
+        for (const rel of Object.keys(prevFiles)) {
+          if (!Object.prototype.hasOwnProperty.call(nextFiles, rel)) {
+            pathsToRemove.push(rel);
+          }
+        }
+      }
+
+      for (const rel of pathsToAdd) {
         const abs = `${dir}/${rel}`;
         if (vfs.existsSync?.(abs)) {
           await rt.add({ fs: fsAdapter, dir, filepath: rel });
         }
       }
+
+      if (pathsToRemove.length > 0 && typeof rt.remove === 'function') {
+        for (const rel of pathsToRemove) {
+          await rt.remove({ fs: fsAdapter, dir, filepath: rel });
+        }
+      }
+
       await rt.commit({
         fs: fsAdapter,
         dir,
-        message: latest.message || 'commit',
+        message: snapshot.latestCommitMessage || 'commit',
         author: {
           name: 'CodeLab Developer',
           email: 'dev@codelab.internal',
-          timestamp: Math.floor((latest.timestamp || Date.now()) / 1000)
+          timestamp: Math.floor((snapshot.latestCommitTimestamp || Date.now()) / 1000)
         }
       });
     }
+
+    entry.lastMirrored = {
+      initialized: true,
+      branch: snapshot.branch,
+      headCommit: snapshot.headCommit,
+      headFiles: snapshot.headFiles
+    };
   } catch (err) {
     // Non-fatal mirror sync if working tree has transient mock VFS constraints
     const _ignored = err;
     void _ignored;
+  }
+}
+
+/**
+ * Mirrors `gitState` branch & HEAD state into a real `isomorphic-git` `.git/`
+ * directory inside `vfs` so real Git objects/refs/HEAD live on disk for IndexedDB persistence.
+ */
+export async function syncToIsoGitRepo(vfs: GitVfsLike, gitState: GitState): Promise<void> {
+  if (!vfs || !gitState || !gitState.initialized || typeof vfs.writeFileSync !== 'function') return;
+  const dir = (gitState.repoRoot || '/workspace').replace(/\/+$/, '') || '/workspace';
+  const snapshot = createIsoGitMirrorSnapshot(gitState);
+  const entry = getIsoGitSyncEntry(vfs, dir);
+
+  if (entry.inFlight) {
+    entry.pending = snapshot;
+    return new Promise<void>((resolve) => {
+      entry.pendingResolvers.push(resolve);
+    });
+  }
+
+  const headPath = `${dir}/.git/HEAD`;
+  const headExists = Boolean(vfs.existsSync?.(headPath));
+  if (headExists && entry.lastMirrored && isMirrorUpToDate(entry.lastMirrored, snapshot)) {
+    return;
+  }
+
+  entry.inFlight = true;
+  let current: IsoGitMirrorSnapshot | null = snapshot;
+  let currentResolvers: Array<() => void> = [];
+
+  try {
+    while (current) {
+      await runSingleIsoGitSyncPass(vfs, dir, entry, current);
+      for (const resolve of currentResolvers) {
+        resolve();
+      }
+      if (entry.pending) {
+        current = entry.pending;
+        entry.pending = null;
+        currentResolvers = entry.pendingResolvers;
+        entry.pendingResolvers = [];
+      } else {
+        current = null;
+        currentResolvers = [];
+      }
+    }
+  } finally {
+    entry.inFlight = false;
+    for (const resolve of currentResolvers) {
+      resolve();
+    }
+    if (entry.pendingResolvers.length > 0) {
+      const leftover = entry.pendingResolvers;
+      entry.pendingResolvers = [];
+      entry.pending = null;
+      for (const resolve of leftover) {
+        resolve();
+      }
+    }
   }
 }
 
@@ -2814,6 +3172,12 @@ const isoGit: IsoGitRuntime = {
   async add(args) {
     const rt = await requireIsoGitRuntime();
     return rt.add(args);
+  },
+  async remove(args) {
+    const rt = await requireIsoGitRuntime();
+    if (typeof rt.remove === 'function') {
+      return rt.remove(args);
+    }
   },
   async commit(args) {
     const rt = await requireIsoGitRuntime();

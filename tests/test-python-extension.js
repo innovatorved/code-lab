@@ -160,6 +160,53 @@ NameError: name 'undefined_variable' is not defined
     assert.match(diags[0].message, /NameError: name 'undefined_variable' is not defined/);
   });
 
+  await test('applyPythonTracebackDiagnostics fires 1 notification via setMany and falls back for mock stores', () => {
+    const store = CodeLab.CodeLabDiagnostics.createDiagnosticsStore();
+    store.add({
+      id: 'python-stale',
+      file: 'main.py',
+      line: 1,
+      col: 1,
+      message: 'stale error',
+      severity: 'error',
+      source: 'python'
+    });
+
+    const stderr = `Traceback (most recent call last):
+  File "/workspace/app.py", line 12, in run
+    return 1 / 0
+ZeroDivisionError: division by zero
+`;
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount++;
+    });
+
+    const diags = pyExtMod.applyPythonTracebackDiagnostics(stderr, store);
+    unsub();
+
+    assert.equal(diags.length, 1);
+    assert.equal(notifyCount, 1, 'applyPythonTracebackDiagnostics must emit 1 notification');
+    assert.equal(store.getAll().length, 1);
+    assert.equal(store.getAll()[0].id, 'python-error-app.py-12');
+
+    // Fallback for mock store without setMany
+    const calls = [];
+    const mockStore = {
+      clear(src) {
+        calls.push(['clear', src]);
+      },
+      add(item) {
+        calls.push(['add', item.id]);
+      }
+    };
+    pyExtMod.applyPythonTracebackDiagnostics(stderr, mockStore);
+    assert.deepEqual(calls, [
+      ['clear', 'python'],
+      ['add', 'python-error-app.py-12']
+    ]);
+  });
+
   await test('formatPythonSource collapses empty lines and trims whitespace', () => {
     const raw = `def solve(n):   \n\n\n\n    return n * 2  \n\n\n\n`;
     const formatted = pyExtMod.formatPythonSource(raw);
@@ -529,6 +576,802 @@ NameError: name 'undefined_variable' is not defined
       globalThis.window = origWindow;
       globalThis.document = origDocument;
     }
+  });
+
+  await test('pip3 alias and --help/--version/unknown subcommands work accurately', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    assert.equal(typeof COREUTILS['pip3'], 'function');
+
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    const verRes = await COREUTILS['pip3'](['--version'], context);
+    assert.equal(verRes.code, 0);
+    assert.match(verRes.stdout, /pip 24\./);
+
+    const helpRes = await COREUTILS['pip'](['--help'], context);
+    assert.equal(helpRes.code, 0);
+    assert.match(helpRes.stdout, /Usage:/);
+    assert.match(helpRes.stdout, /install/);
+    assert.match(helpRes.stdout, /uninstall/);
+    assert.match(helpRes.stdout, /freeze/);
+
+    const installRes = await COREUTILS['pip3'](['install', 'tabulate==0.9.0'], context);
+    assert.equal(installRes.code, 0);
+    assert.match(installRes.stdout, /Successfully installed tabulate==0\.9\.0/);
+
+    const bogusRes = await COREUTILS['pip'](['bogus'], context);
+    assert.equal(bogusRes.code, 1);
+    assert.match(bogusRes.stderr, /unknown command "bogus"/);
+    assert.match(bogusRes.stderr, /pip --help/);
+
+    const badFlagRes = await COREUTILS['pip'](
+      ['install', '--not-a-real-flag', 'requests'],
+      context
+    );
+    assert.equal(badFlagRes.code, 1);
+    assert.match(badFlagRes.stderr, /no such option: --not-a-real-flag/);
+  });
+
+  await test('pip install -r requirements.txt parses comments, blank lines, inline comments, and fails on missing files', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const vfsFiles = {
+      '/workspace/project/requirements.txt': [
+        '# Core dependencies',
+        '',
+        '   ',
+        'requests==2.32.3 # HTTP client',
+        'numpy   # numerical arrays',
+        'colorama>=0.4.6'
+      ].join('\n')
+    };
+    const context = {
+      cwd: '/workspace/project',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: {
+        existsSync: (p) => Object.prototype.hasOwnProperty.call(vfsFiles, p),
+        readFileSync: (p) => vfsFiles[p]
+      }
+    };
+
+    const reqRes = await COREUTILS['pip'](['install', '-r', 'requirements.txt'], context);
+    assert.equal(reqRes.code, 0);
+    assert.match(reqRes.stdout, /requests==2\.32\.3/);
+    assert.match(reqRes.stdout, /numpy/);
+    assert.match(reqRes.stdout, /colorama>=0\.4\.6/);
+    assert.doesNotMatch(reqRes.stdout, /requirements\.txt/);
+
+    const showReq = await COREUTILS['pip'](['show', 'requests'], context);
+    assert.equal(showReq.code, 0);
+    assert.match(showReq.stdout, /Name: requests/);
+    assert.match(showReq.stdout, /Version: 2\.32\.3/);
+
+    const missingRes = await COREUTILS['pip'](['install', '-r', 'does-not-exist.txt'], context);
+    assert.equal(missingRes.code, 1);
+    assert.match(missingRes.stderr, /Could not open requirements file/);
+    assert.match(missingRes.stderr, /does-not-exist\.txt/);
+  });
+
+  await test('pip list, freeze, show, uninstall, -U, and --no-deps reflect live package registry state', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    // Install with --upgrade and --no-deps
+    const upRes = await COREUTILS['pip'](
+      ['install', '-U', '--no-deps', 'httpx==0.27.0', 'rich==13.7.1'],
+      context
+    );
+    assert.equal(upRes.code, 0);
+    assert.match(upRes.stdout, /httpx==0\.27\.0/);
+    assert.match(upRes.stdout, /rich==13\.7\.1/);
+
+    // pip list
+    const listRes = await COREUTILS['pip'](['list'], context);
+    assert.equal(listRes.code, 0);
+    assert.match(listRes.stdout, /Package\s+Version/);
+    assert.match(listRes.stdout, /httpx\s+0\.27\.0/);
+    assert.match(listRes.stdout, /rich\s+13\.7\.1/);
+
+    // pip freeze
+    const freezeRes = await COREUTILS['pip'](['freeze'], context);
+    assert.equal(freezeRes.code, 0);
+    assert.match(freezeRes.stdout, /httpx==0\.27\.0/);
+    assert.match(freezeRes.stdout, /rich==13\.7\.1/);
+
+    // pip show (installed and missing)
+    const showRes = await COREUTILS['pip'](['show', 'httpx'], context);
+    assert.equal(showRes.code, 0);
+    assert.match(showRes.stdout, /Name: httpx/);
+    assert.match(showRes.stdout, /Version: 0\.27\.0/);
+
+    const showMissing = await COREUTILS['pip'](['show', 'nonexistent-pkg'], context);
+    assert.equal(showMissing.code, 1);
+    assert.match(showMissing.stderr, /Package\(s\) not found: nonexistent-pkg/);
+
+    // pip uninstall -y
+    const uninstRes = await COREUTILS['pip'](['uninstall', '-y', 'httpx'], context);
+    assert.equal(uninstRes.code, 0);
+    assert.match(uninstRes.stdout, /Successfully uninstalled httpx/);
+
+    // Verify removed from freeze and show
+    const freezeAfter = await COREUTILS['pip'](['freeze'], context);
+    assert.equal(freezeAfter.code, 0);
+    assert.doesNotMatch(freezeAfter.stdout, /httpx==/);
+    assert.match(freezeAfter.stdout, /rich==13\.7\.1/);
+
+    const uninstMissing = await COREUTILS['pip'](['uninstall', '-y', 'httpx'], context);
+    assert.equal(uninstMissing.code, 1);
+    assert.match(uninstMissing.stderr, /not installed/i);
+  });
+
+  await test('unsupported native C-extension wheel fails with exit code 1 and WebAssembly explanation', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const context = {
+      cwd: '/workspace',
+      shell: { options: { pythonToolchain: mgr } },
+      vfs: { files: {} }
+    };
+
+    const res = await COREUTILS['pip'](['install', 'psycopg2'], context);
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /psycopg2/);
+    assert.match(res.stderr, /WebAssembly/i);
+    assert.match(res.stderr, /pure-Python wheel/i);
+  });
+
+  await test('PythonToolchainManager loads micropip lazily and invokes micropip API on real Pyodide instances', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const loadedPackages = [];
+    const pythonCalls = [];
+
+    // Inject a Pyodide-like instance without _mockMicropip to verify lazy loading and runPythonAsync calls
+    mgr.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      loadPackage: async (pkg) => {
+        loadedPackages.push(pkg);
+        if (pkg !== 'micropip' && pkg !== 'numpy') {
+          throw new Error(`No known package with name '${pkg}'`);
+        }
+      },
+      runPythonAsync: async (code) => {
+        pythonCalls.push(code);
+        if (code.includes('micropip.freeze()')) {
+          return JSON.stringify({
+            packages: { requests: { name: 'requests', version: '2.32.3' } }
+          });
+        }
+        if (code.includes('micropip.list()') && code.includes('importlib.metadata')) {
+          return JSON.stringify({
+            name: 'requests',
+            version: '2.32.3',
+            summary: 'Python HTTP for Humans.'
+          });
+        }
+        if (code.includes('micropip.list()') && code.includes('micropip.uninstall')) {
+          return JSON.stringify(['requests']);
+        }
+        if (code.includes('micropip.list()')) {
+          return JSON.stringify([{ name: 'requests', version: '2.32.3', source: 'pypi' }]);
+        }
+        return '';
+      }
+    };
+
+    // micropip is not loaded yet before package operations
+    assert.equal(loadedPackages.includes('micropip'), false);
+
+    // Prebuilt package uses loadPackage directly without needing micropip
+    const npRes = await mgr.installPackages(['numpy']);
+    assert.equal(npRes.ok, true);
+    assert.deepEqual(loadedPackages, ['numpy']);
+
+    // PyPI package triggers lazy loadPackage('micropip') and micropip.install()
+    const reqRes = await mgr.installPackages(['requests==2.32.3'], { noDeps: true });
+    assert.equal(reqRes.ok, true);
+    assert.equal(loadedPackages.filter((p) => p === 'micropip').length, 1);
+    assert.ok(
+      pythonCalls.some((c) => c.includes('micropip.install') && c.includes('deps=False')),
+      'expected micropip.install with deps=False'
+    );
+
+    const listRes = await mgr.listPackages();
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.packages[0].name, 'requests');
+
+    const freezeRes = await mgr.freezePackages();
+    assert.equal(freezeRes.ok, true);
+    assert.deepEqual(freezeRes.lines, ['requests==2.32.3']);
+
+    const showRes = await mgr.showPackage('requests');
+    assert.equal(showRes.ok, true);
+    assert.equal(showRes.info.version, '2.32.3');
+
+    const uninstRes = await mgr.uninstallPackages(['requests']);
+    assert.equal(uninstRes.ok, true);
+    assert.deepEqual(uninstRes.uninstalled, ['requests']);
+
+    // micropip was only loaded once across all operations
+    assert.equal(loadedPackages.filter((p) => p === 'micropip').length, 1);
+  });
+
+  console.log('\n--- Suite 6: VFS Revision Delta Sync & Selective Write-Back ---');
+
+  await test('warm zero-mutation execute at 1,000 files performs 0 pyodide writes, 0 VFS writes, and 0 revision increments', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const initialFiles = { 'main.py': 'print("ok")\n' };
+    for (let i = 0; i < 999; i++) {
+      initialFiles[`pkg_${Math.floor(i / 50)}/mod_${i}.py`] = `VAL = ${i}\n`;
+    }
+    const vfs = runtimeMod.createVirtualFs(initialFiles);
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    let pyWriteCalls = 0;
+    let builtinWriteCalls = 0;
+    let vfsWriteCalls = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      pyWriteCalls++;
+      if (String(p).startsWith('/usr/lib/python/')) builtinWriteCalls++;
+      return origPyWrite(p, content);
+    };
+    const origVfsWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (p, content) => {
+      vfsWriteCalls++;
+      return origVfsWrite(p, content);
+    };
+
+    // Run 1: cold bootstrap syncs all 1,000 workspace files + built-in modules once
+    const revBefore1 = vfs._getRevision();
+    const res1 = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res1.ok, true);
+    assert.equal(pyWriteCalls, 1000 + Object.keys(pyExtMod.CODELAB_PYTHON_LIBS).length);
+    assert.equal(builtinWriteCalls, Object.keys(pyExtMod.CODELAB_PYTHON_LIBS).length);
+    assert.equal(vfsWriteCalls, 0, 'unchanged files must not be written back to VFS on run 1');
+    assert.equal(vfs._getRevision(), revBefore1, 'run 1 must emit 0 spurious VFS revisions');
+
+    // Run 2 & 3: warm zero-mutation runs perform 0 pyodide writes, 0 VFS writes, 0 revision increments
+    for (let run = 2; run <= 3; run++) {
+      pyWriteCalls = 0;
+      builtinWriteCalls = 0;
+      vfsWriteCalls = 0;
+      const revBefore = vfs._getRevision();
+      const res = await mgr.execute({ entry: 'main.py', vfs });
+      assert.equal(res.ok, true);
+      assert.equal(pyWriteCalls, 0, `warm run ${run} must execute 0 pyodide.FS.writeFile calls`);
+      assert.equal(builtinWriteCalls, 0, `warm run ${run} must not rewrite BUILTIN_PYTHON_MODULES`);
+      assert.equal(vfsWriteCalls, 0, `warm run ${run} must execute 0 vfs.writeFileSync calls`);
+      assert.equal(
+        vfs._getRevision(),
+        revBefore,
+        `warm run ${run} must emit 0 VFS revision increments`
+      );
+    }
+  });
+
+  await test('editing 1 file in host VFS writes only that 1 file into pyodide.FS and ignores non-workspace paths', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'print(1)\n',
+      'a.py': 'A = 1\n',
+      'b.py': 'B = 2\n',
+      'sub/delete_me.py': 'DEL = 1\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    await mgr.execute({ entry: 'main.py', vfs });
+
+    const writtenPaths = [];
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      writtenPaths.push(p);
+      return origPyWrite(p, content);
+    };
+
+    // Edit 1 workspace file, delete 1 workspace subdir, and write outside /workspace
+    vfs.writeFileSync('/workspace/a.py', 'A = 42\n');
+    vfs.writeFileSync('/tmp/outside.txt', 'ignore me');
+    vfs.rmSync('/workspace/sub', { recursive: true });
+
+    const revBeforeExec = vfs._getRevision();
+    const res = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res.ok, true);
+    assert.deepEqual(writtenPaths, ['/workspace/a.py']);
+    assert.equal(pyodide.FS.readFile('/workspace/a.py', { encoding: 'utf8' }), 'A = 42\n');
+    assert.equal(pyodide.FS.files.has('/tmp/outside.txt'), false);
+    assert.equal(pyodide.FS.files.has('/workspace/sub/delete_me.py'), false);
+    assert.equal(pyodide.FS.dirs.has('/workspace/sub'), false);
+    assert.equal(vfs._getRevision(), revBeforeExec, 'no spurious VFS revisions after delta run');
+  });
+
+  await test('Python-initiated create, binary update, empty dir, and deletion propagate selectively to VFS', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const origBytes = new Uint8Array([0, 1, 2, 3]);
+    const updatedBytes = new Uint8Array([0, 127, 128, 254, 255]);
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'pass\n',
+      'untouched.py': 'KEEP = True\n',
+      'data.bin': origBytes,
+      'temp.txt': 'remove me'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    // First run bootstraps cleanly
+    await mgr.execute({ entry: 'main.py', vfs });
+
+    const writtenToVfs = [];
+    const unlinkedFromVfs = [];
+    const origVfsWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (p, content) => {
+      writtenToVfs.push(p);
+      return origVfsWrite(p, content);
+    };
+    const origVfsUnlink = vfs.unlinkSync.bind(vfs);
+    vfs.unlinkSync = (p) => {
+      unlinkedFromVfs.push(p);
+      return origVfsUnlink(p);
+    };
+
+    // Simulate browser Pyodide run mutating files inside pyodide.FS
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    pyodide.setStdout = () => {};
+    pyodide.setStderr = () => {};
+    pyodide.runPythonAsync = async () => {
+      pyodide.FS.mkdirTree('/workspace/empty_dir');
+      pyodide.FS.writeFile('/workspace/out.csv', 'k,v\na,1\n');
+      pyodide.FS.writeFile('/workspace/data.bin', updatedBytes);
+      pyodide.FS.unlink('/workspace/temp.txt');
+    };
+    try {
+      const res = await mgr.execute({ entry: 'main.py', vfs });
+      assert.equal(res.ok, true);
+    } finally {
+      globalThis.window = origWindow;
+      delete pyodide.setStdout;
+      delete pyodide.setStderr;
+    }
+
+    assert.deepEqual(writtenToVfs.sort(), ['/workspace/data.bin', '/workspace/out.csv']);
+    assert.deepEqual(unlinkedFromVfs, ['/workspace/temp.txt']);
+    assert.equal(vfs.existsSync('/workspace/empty_dir'), true);
+    assert.equal(vfs.existsSync('/workspace/temp.txt'), false);
+    assert.equal(vfs.readFileSync('/workspace/out.csv', 'utf8'), 'k,v\na,1\n');
+    assert.deepEqual(Array.from(vfs.readFileSync('/workspace/data.bin')), Array.from(updatedBytes));
+
+    // Next zero-mutation run must not echo Python-created files back into pyodide.FS
+    let nextPyWrites = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      nextPyWrites++;
+      return origPyWrite(p, content);
+    };
+    writtenToVfs.length = 0;
+    const res2 = await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(res2.ok, true);
+    assert.equal(nextPyWrites, 0, 'lastSyncedRevision must advance after post-run write-back');
+    assert.equal(writtenToVfs.length, 0);
+  });
+
+  await test('post-run write-back skips pyodide.FS.readFile when stat exposes unchanged size and older mtime', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs = runtimeMod.createVirtualFs({
+      'main.py': 'print("hi")\n',
+      'lib.py': 'X = 123\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    // Augment mock FS.stat with Emscripten-like size + mtime
+    const mtimes = new Map();
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      mtimes.set(p, new Date(Date.now() - 5000));
+      return origPyWrite(p, content);
+    };
+    const origStat = pyodide.FS.stat.bind(pyodide.FS);
+    pyodide.FS.stat = (p) => {
+      const base = origStat(p);
+      if (pyodide.FS.files.has(p)) {
+        return { ...base, size: pyodide.FS.files.get(p).byteLength, mtime: mtimes.get(p) };
+      }
+      return base;
+    };
+
+    let pyReadCalls = 0;
+    const origPyRead = pyodide.FS.readFile.bind(pyodide.FS);
+    pyodide.FS.readFile = (p, opts) => {
+      pyReadCalls++;
+      return origPyRead(p, opts);
+    };
+
+    await mgr.execute({ entry: 'main.py', vfs });
+    pyReadCalls = 0;
+    await mgr.execute({ entry: 'main.py', vfs });
+    assert.equal(
+      pyReadCalls,
+      0,
+      'unchanged files with size + mtime < execStartMs must skip pyodide.FS.readFile'
+    );
+  });
+
+  await test('switching VFS instances or exceeding MAX_MUTATION_LOG triggers clean fallback bootstrap and prunes stale files', async () => {
+    const runtimeMod = require(path.join(DIST, 'runtime.js'));
+    const vfs1 = runtimeMod.createVirtualFs({
+      'main.py': 'print("vfs1")\n',
+      'only_in_vfs1.py': 'OLD = 1\n'
+    });
+    const vfs2 = runtimeMod.createVirtualFs({
+      'main.py': 'print("vfs2")\n',
+      'only_in_vfs2.py': 'NEW = 2\n'
+    });
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const pyodide = await mgr.ensureLoaded();
+
+    await mgr.execute({ entry: 'main.py', vfs: vfs1 });
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs1.py'), true);
+
+    // Switch to vfs2 -> must bootstrap and prune vfs1's stale file
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs1.py'), false);
+    assert.equal(pyodide.FS.files.has('/workspace/only_in_vfs2.py'), true);
+
+    // Exceed MAX_MUTATION_LOG (4096) on vfs2 so _getDeltaSince returns null
+    vfs2.writeFileSync('/workspace/stale_before_overflow.py', 'STALE = 1\n');
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/stale_before_overflow.py'), true);
+
+    vfs2.unlinkSync('/workspace/stale_before_overflow.py');
+    for (let i = 0; i < 4105; i++) {
+      vfs2.writeFileSync('/workspace/main.py', `print(${i})\n`);
+    }
+
+    let pyWrites = 0;
+    const origPyWrite = pyodide.FS.writeFile.bind(pyodide.FS);
+    pyodide.FS.writeFile = (p, content) => {
+      pyWrites++;
+      return origPyWrite(p, content);
+    };
+
+    // Overflow triggers fallback bootstrap + prune
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyodide.FS.files.has('/workspace/stale_before_overflow.py'), false);
+    assert.equal(pyodide.FS.readFile('/workspace/main.py', { encoding: 'utf8' }), 'print(4104)\n');
+    assert.ok(pyWrites >= 2, 'overflow must trigger full bootstrap sync');
+
+    // Subsequent run resumes incremental delta sync with 0 writes
+    pyWrites = 0;
+    await mgr.execute({ entry: 'main.py', vfs: vfs2 });
+    assert.equal(pyWrites, 0, 'incremental delta sync must resume after fallback bootstrap');
+  });
+
+  await test('legacy PythonVfsLike without delta API falls back safely and still skips unchanged write-backs', async () => {
+    const store = new Map([['/workspace/main.py', 'print("legacy")\n']]);
+    let legacyWrites = 0;
+    const legacyVfs = {
+      existsSync: (p) => p === '/workspace' || store.has(p),
+      readdirSync: (dir) => (dir === '/workspace' ? ['main.py'] : []),
+      statSync: (p) => ({ isDirectory: () => p === '/workspace' }),
+      readFileSync: (p) => store.get(p) || '',
+      writeFileSync: (p, content) => {
+        legacyWrites++;
+        store.set(p, content);
+      }
+    };
+    const mgr = new pyExtMod.PythonToolchainManager({ headlessMock: true });
+    const res = await mgr.execute({ entry: 'main.py', vfs: legacyVfs });
+    assert.equal(res.ok, true);
+    assert.equal(legacyWrites, 0, 'unchanged file must not be written back on legacy VFS');
+  });
+
+  console.log('\n--- Suite 7: CWD, Module Cache Eviction, UTF-8 Stdin & VFS Diff ---');
+
+  function createMockPyodideEnv() {
+    const dirs = new Set(['/', '/workspace', '/usr', '/usr/lib', '/usr/lib/python']);
+    const files = new Map();
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder('utf-8', { fatal: false });
+    const ensureDirs = (p) => {
+      const parts = p.split('/').filter(Boolean);
+      let cur = '';
+      for (const seg of parts) {
+        cur += '/' + seg;
+        dirs.add(cur);
+      }
+    };
+    let capturedStdinCb = null;
+    let capturedScripts = [];
+    let onRunHook = null;
+    const pyodide = {
+      FS: {
+        files,
+        dirs,
+        mkdirTree(p) {
+          ensureDirs(p);
+        },
+        writeFile(p, content) {
+          const slashIdx = p.lastIndexOf('/');
+          if (slashIdx > 0) ensureDirs(p.slice(0, slashIdx));
+          if (content instanceof Uint8Array) {
+            files.set(p, content.slice());
+          } else if (ArrayBuffer.isView(content)) {
+            files.set(
+              p,
+              new Uint8Array(content.buffer, content.byteOffset, content.byteLength).slice()
+            );
+          } else {
+            files.set(p, encoder.encode(String(content ?? '')));
+          }
+        },
+        readFile(p, opts) {
+          const raw = files.get(p);
+          if (!raw) return opts && opts.encoding === 'utf8' ? '' : new Uint8Array(0);
+          if (opts && opts.encoding === 'utf8') return decoder.decode(raw);
+          return raw.slice();
+        },
+        unlink(p) {
+          files.delete(p);
+        },
+        readdir(dirPath) {
+          const prefix = dirPath === '/' ? '/' : dirPath.replace(/\/+$/, '') + '/';
+          const children = new Set(['.', '..']);
+          for (const d of dirs) {
+            if (d.startsWith(prefix)) {
+              const rest = d.slice(prefix.length);
+              if (rest && !rest.includes('/')) children.add(rest);
+            }
+          }
+          for (const f of files.keys()) {
+            if (f.startsWith(prefix)) {
+              const rest = f.slice(prefix.length);
+              if (rest && !rest.includes('/')) children.add(rest);
+            }
+          }
+          return Array.from(children);
+        },
+        stat(p) {
+          if (dirs.has(p)) return { mode: 0o040755 };
+          if (files.has(p)) return { mode: 0o100644 };
+          throw new Error(`ENOENT: ${p}`);
+        },
+        isDir(mode) {
+          return (mode & 0o170000) === 0o040000;
+        }
+      },
+      setStdout() {},
+      setStderr() {},
+      setStdin(opts) {
+        capturedStdinCb = opts && typeof opts.stdin === 'function' ? opts.stdin : null;
+      },
+      async runPythonAsync(code) {
+        capturedScripts.push(code);
+        if (typeof onRunHook === 'function') {
+          await onRunHook(code, pyodide.FS);
+        }
+      }
+    };
+    return {
+      pyodide,
+      getStdinCb: () => capturedStdinCb,
+      getScripts: () => capturedScripts,
+      setOnRunHook: (fn) => {
+        onRunHook = fn;
+      }
+    };
+  }
+
+  await test('execute() sets os.chdir from sanitized req.cwd and defaults to /workspace', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const env = createMockPyodideEnv();
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = env.pyodide;
+
+      // Default cwd -> /workspace
+      await mgr.execute({ source: 'print(1)' });
+      const defaultScript = env.getScripts().at(-1);
+      assert.ok(defaultScript.includes('_cl_target_cwd = "/workspace"'));
+      assert.ok(defaultScript.includes('os.chdir(_cl_target_cwd)'));
+
+      // Subdirectory cwd -> /workspace/pkg (ensures dir exists in Pyodide FS)
+      await mgr.execute({ source: 'print(2)', cwd: '/workspace/pkg/' });
+      const subScript = env.getScripts().at(-1);
+      assert.ok(subScript.includes('_cl_target_cwd = "/workspace/pkg"'));
+      assert.ok(env.pyodide.FS.dirs.has('/workspace/pkg'), 'expected /workspace/pkg in Pyodide FS');
+
+      // Out-of-workspace paths safely fall back to /workspace
+      for (const badCwd of ['/etc', '/workspace/../etc', '/workspace2', '../../tmp', '   ']) {
+        await mgr.execute({ source: 'print(3)', cwd: badCwd });
+        const script = env.getScripts().at(-1);
+        assert.ok(
+          script.includes('_cl_target_cwd = "/workspace"'),
+          `expected ${JSON.stringify(badCwd)} to fall back to /workspace`
+        );
+      }
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('execute() evicts /workspace sys.modules and invalidates caches unless req.repl is true', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const env = createMockPyodideEnv();
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = env.pyodide;
+
+      // Normal run evicts /workspace modules by __file__ and __path__ and calls importlib.invalidate_caches()
+      await mgr.execute({ source: 'import helper' });
+      const normalScript = env.getScripts().at(-1);
+      assert.ok(normalScript.includes("getattr(_cl_mod, '__file__', None)"));
+      assert.ok(normalScript.includes("getattr(_cl_mod, '__path__', None)"));
+      assert.ok(normalScript.includes("startswith('/workspace/')"));
+      assert.ok(normalScript.includes('sys.modules.pop(_cl_mod_name, None)'));
+      assert.ok(normalScript.includes('importlib.invalidate_caches()'));
+
+      // REPL run skips sys.modules eviction to preserve interactive state
+      await mgr.execute({ source: 'x = 1', repl: true });
+      const replScript = env.getScripts().at(-1);
+      assert.equal(replScript.includes('sys.modules.pop('), false);
+      assert.equal(replScript.includes('importlib.invalidate_caches()'), false);
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('execute() streams UTF-8 bytes via pyodide.setStdin for multi-byte non-ASCII text', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const env = createMockPyodideEnv();
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = env.pyodide;
+
+      const sampleInput = 'café 🚀 日本語\n';
+      await mgr.execute({ source: 'import sys; sys.stdin.read()', stdin: sampleInput });
+      const stdinCb = env.getStdinCb();
+      assert.equal(typeof stdinCb, 'function');
+
+      const received = [];
+      while (true) {
+        const b = stdinCb();
+        if (b === null) break;
+        assert.ok(b >= 0 && b <= 255, `byte ${b} must be in 0..255`);
+        received.push(b);
+      }
+      const decoded = new TextDecoder('utf-8').decode(new Uint8Array(received));
+      assert.equal(decoded, sampleInput);
+
+      // Subsequent empty stdin resets callback to return null immediately
+      await mgr.execute({ source: 'print("no stdin")', stdin: '' });
+      const emptyCb = env.getStdinCb();
+      assert.equal(typeof emptyCb, 'function');
+      assert.equal(emptyCb(), null);
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('execute() returns vfsChanges diff and syncs created/modified/deleted files to VFS and Workbench', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+      const vfs = createVirtualFs({
+        'main.py': 'open("report.json", "w").write("{}")',
+        'unchanged.txt': 'keep me',
+        'stale.txt': 'delete me'
+      });
+
+      const env = createMockPyodideEnv();
+      env.setOnRunHook((_code, fs) => {
+        fs.writeFile('/workspace/report.json', '{"ok":true}\n');
+        fs.mkdirTree('/workspace/out');
+        fs.writeFile('/workspace/out/data.txt', 'hello');
+        fs.unlink('/workspace/stale.txt');
+      });
+
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = env.pyodide;
+
+      const res = await mgr.execute({ entry: 'main.py', vfs });
+      assert.equal(res.ok, true);
+      assert.ok(res.vfsChanges, 'execute() must return vfsChanges');
+      assert.ok(res.vfsChanges.createdDirs.includes('/workspace/out'));
+      assert.ok(res.vfsChanges.modifiedFiles['/workspace/report.json'] instanceof Uint8Array);
+      assert.ok(res.vfsChanges.modifiedFiles['/workspace/out/data.txt'] instanceof Uint8Array);
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(
+          res.vfsChanges.modifiedFiles,
+          '/workspace/unchanged.txt'
+        ),
+        false,
+        'untouched files must not be reported in modifiedFiles'
+      );
+      assert.deepEqual(res.vfsChanges.deletedFiles, ['/workspace/stale.txt']);
+
+      // Direct VFS sync also happened
+      assert.equal(vfs.readFileSync('/workspace/report.json', 'utf8'), '{"ok":true}\n');
+      assert.equal(vfs.existsSync('/workspace/stale.txt'), false);
+
+      // Workbench _applyWorkerVfsDiffToWorkspace updates files and folders
+      const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+        labId: 'py-vfs-diff-test',
+        files: {
+          'main.py': 'open("report.json", "w").write("{}")',
+          'unchanged.txt': 'keep me',
+          'stale.txt': 'delete me'
+        }
+      });
+      wb._applyWorkerVfsDiffToWorkspace(res.vfsChanges);
+      assert.equal(wb.files['report.json'], '{"ok":true}\n');
+      assert.equal(wb.files['out/data.txt'], 'hello');
+      assert.equal(Object.prototype.hasOwnProperty.call(wb.files, 'stale.txt'), false);
+      assert.ok(wb.folders.has('out'));
+      if (typeof wb.destroy === 'function') wb.destroy();
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('shell python3/pytest and runtime executeInVirtualRuntime forward cwd properly', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+    const calls = [];
+    const stubCompiler = async (req) => {
+      calls.push(req);
+      return { ok: true, exitCode: 0, stdout: '', stderr: '', peakMemoryBytes: 0, durationMs: 1 };
+    };
+
+    const vfs = createVirtualFs({
+      'pkg/test_math.py': 'assert 1 + 1 == 2\n',
+      'pkg/script.py': 'print("hi")\n'
+    });
+    const ctx = {
+      cwd: '/workspace/pkg',
+      vfs,
+      env: {},
+      stdin: '',
+      resolvePath: (p) => (p.startsWith('/') ? p : `/workspace/pkg/${p}`),
+      shell: { options: { pythonCompiler: stubCompiler } }
+    };
+
+    await COREUTILS['python3'](['script.py'], ctx);
+    assert.equal(calls.at(-1).cwd, '/workspace/pkg');
+    assert.equal(calls.at(-1).entry, '/workspace/pkg/script.py');
+
+    await COREUTILS['pytest']([], ctx);
+    assert.equal(calls.at(-1).cwd, '/workspace/pkg');
+    assert.equal(calls.at(-1).entry, '/workspace/pkg/test_math.py');
+
+    const runtime = CodeLab.CodeLabRuntime;
+    await runtime.executeInVirtualRuntime({
+      files: { 'main.py': 'print("ok")' },
+      entry: 'main.py',
+      pythonCompiler: stubCompiler
+    });
+    assert.equal(calls.at(-1).cwd, '/workspace');
   });
 
   console.log('\n════════════════════════════════════════════════════════════════════════════');

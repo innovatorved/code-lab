@@ -24,6 +24,9 @@
  */
 
 import { createLogger } from './logger';
+import type * as ScmExports from './scm';
+
+type ScmModule = typeof ScmExports;
 
 const _shellRoot: any =
   typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
@@ -42,13 +45,13 @@ function getRuntimeModule() {
   return null;
 }
 
-function getScmModule() {
-  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm;
+function getScmModule(): ScmModule | null {
+  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
   if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabScm)
-    return (globalThis as any).CodeLabScm;
+    return (globalThis as any).CodeLabScm as ScmModule;
   try {
     const scmSpec = './scm.js';
-    if (typeof require !== 'undefined') return require(scmSpec);
+    if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
   } catch (err) {
     _shellLogger.debug('Optional ./scm.js require skipped in shell.', err);
   }
@@ -178,46 +181,37 @@ async function executeJsInShellRuntime(runOpts, ctx) {
       : undefined);
 
   const portTable = ctx && ctx.shell ? ctx.shell.portTable : null;
-  const hasActivePortServers = Boolean(
-    portTable && typeof portTable.listServers === 'function' && portTable.listServers().length > 0
-  );
-  const needsPortTable = Boolean(
-    runOpts.isBackground ||
-    (ctx && ctx.isBackground) ||
-    hasActivePortServers ||
-    /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(sourceCode)
-  );
-
   const resolvedInstanceId =
     runOpts.instanceId ||
     (ctx && ctx.shell && ctx.shell.options && ctx.shell.options.instanceId
       ? ctx.shell.options.instanceId
       : undefined);
 
-  const mergedOpts = {
+  const mergedOpts: any = {
     ...runOpts,
     ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
+    ...(portTable && !runOpts.activePortTable && !runOpts.portTable
+      ? { activePortTable: portTable }
+      : {}),
     concurrent: true,
     includeFsSnapshot: false,
     npmModules: preloadedNpmModules,
     onRequestStdin
   };
 
-  if (
-    !needsPortTable &&
-    typeof Worker !== 'undefined' &&
-    typeof rm.executeInWorker === 'function'
-  ) {
-    const workerOpts = { ...mergedOpts };
-    delete workerOpts.activePortTable;
-    delete workerOpts.portTable;
-    return rm.executeInWorker(workerOpts);
+  if (typeof rm.executeInWorker === 'function') {
+    const isHeadlessNode =
+      typeof Worker === 'undefined' &&
+      typeof process !== 'undefined' &&
+      Boolean(process.versions && process.versions.node);
+    return rm.executeInWorker(
+      isHeadlessNode && mergedOpts.allowMainThreadFallback === undefined
+        ? { ...mergedOpts, allowMainThreadFallback: true }
+        : mergedOpts
+    );
   }
 
-  return rm.executeInVirtualRuntime({
-    ...mergedOpts,
-    activePortTable: portTable
-  });
+  throw new Error('Isolated Web Worker runtime is not available');
 }
 
 function createVirtualPortTable(...args) {
@@ -690,68 +684,226 @@ function expandGlob(pattern, cwd, vfs) {
   if (!/[*?\[]/.test(pattern)) {
     return [pattern];
   }
+  if (typeof vfs.readdirSync !== 'function') {
+    return [pattern];
+  }
 
   const isAbs = pattern.startsWith('/');
-  const searchRoot = isAbs ? '/' : cwd;
-  const allPaths = [];
+  const hasDotSlash = !isAbs && pattern.startsWith('./');
+  const targetGlob = isAbs ? pattern : hasDotSlash ? pattern.slice(2) : pattern;
 
-  // Helper to traverse VFS tree recursively
-  function traverse(currentDir, relPrefix) {
-    let entries = [];
-    try {
-      if (typeof vfs.readdirSync === 'function') {
-        entries = vfs.readdirSync(currentDir);
-      }
-    } catch (_) {
-      return;
+  // Preserve MAX_GLOB_PATTERN_LENGTH and MAX_REGEX_WILDCARDS guards on the full pattern
+  const fullRegex = globToRegExp(targetGlob, true);
+  if (fullRegex.source === '(?!)') {
+    return [pattern];
+  }
+
+  // Trailing slash, empty segments ('//'), or '.'/'..' segments can never match VFS entry paths
+  const body = isAbs ? targetGlob.slice(1) : targetGlob;
+  const rawSegments = body.split('/');
+  if (rawSegments.length === 0 || rawSegments.some((s) => s === '' || s === '.' || s === '..')) {
+    return [pattern];
+  }
+
+  // Normalize redundant consecutive stars (*** -> **) and consecutive ** segments
+  const segments = [];
+  for (const rawSeg of rawSegments) {
+    const normSeg = rawSeg.replace(/\*{3,}/g, '**');
+    if (normSeg === '**' && segments[segments.length - 1] === '**') {
+      continue;
     }
+    segments.push(normSeg);
+  }
 
-    for (const entry of entries) {
-      const full = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
-      const rel = relPrefix ? relPrefix + '/' + entry : entry;
-      allPaths.push({ full, rel });
+  // Separate leading literal directory segments from the first wildcard segment
+  let firstWildcardIdx = 0;
+  while (firstWildcardIdx < segments.length && !/[*?\[]/.test(segments[firstWildcardIdx])) {
+    firstWildcardIdx++;
+  }
 
-      let isDir = false;
-      try {
-        if (typeof vfs.statSync === 'function') {
-          isDir = vfs.statSync(full).isDirectory();
-        }
-      } catch (err) {
-        _shellLogger.debug('Glob statSync failed.', full, err);
+  const rawRoot = isAbs ? '/' : cwd || '/';
+  const baseRoot = rawRoot.length > 1 && rawRoot.endsWith('/') ? rawRoot.slice(0, -1) : rawRoot;
+  const literalPrefix = segments.slice(0, firstWildcardIdx);
+  const prefixStr = literalPrefix.join('/');
+  const startDir =
+    literalPrefix.length > 0
+      ? baseRoot === '/'
+        ? '/' + prefixStr
+        : baseRoot + '/' + prefixStr
+      : baseRoot;
+  const startRel = prefixStr;
+
+  const dirCache = new Map();
+  const statCache = new Map();
+
+  function readDirCached(dirPath) {
+    if (dirCache.has(dirPath)) return dirCache.get(dirPath);
+    let entries = null;
+    try {
+      const result = vfs.readdirSync(dirPath);
+      entries = Array.isArray(result) ? result : null;
+    } catch (err) {
+      _shellLogger.debug('Glob readdirSync failed.', dirPath, err);
+      entries = null;
+    }
+    dirCache.set(dirPath, entries);
+    return entries;
+  }
+
+  function isDirCached(fullPath) {
+    const cached = statCache.get(fullPath);
+    if (cached !== undefined) return cached;
+    let isDir = false;
+    try {
+      if (typeof vfs.statSync === 'function') {
+        const st = vfs.statSync(fullPath);
+        isDir = Boolean(st && typeof st.isDirectory === 'function' && st.isDirectory());
       }
+    } catch (err) {
+      _shellLogger.debug('Glob statSync failed.', fullPath, err);
+    }
+    statCache.set(fullPath, isDir);
+    return isDir;
+  }
 
-      if (isDir) {
-        traverse(full, rel);
-      }
+  const remainingSegments = segments.slice(firstWildcardIdx);
+  const hasEmbeddedGlobstar = remainingSegments.some((s) => s !== '**' && s.includes('**'));
+
+  const seenMatches = new Set();
+  const matches = [];
+
+  function recordMatch(fullPath, relPath) {
+    const formatted = isAbs ? fullPath : hasDotSlash ? './' + relPath : relPath;
+    if (!seenMatches.has(formatted)) {
+      seenMatches.add(formatted);
+      matches.push(formatted);
     }
   }
 
-  traverse(searchRoot, '');
-
-  const targetGlob = isAbs ? pattern : pattern.startsWith('./') ? pattern.slice(2) : pattern;
-  const regex = globToRegExp(targetGlob, true);
-
-  const matches = [];
-  for (const item of allPaths) {
-    const candidate = isAbs ? item.full : item.rel;
-    if (regex.test(candidate)) {
-      // POSIX dotfile protection: * wildcard must NOT match dotfiles starting with .
-      // unless pattern component explicitly starts with .
-      const candParts = candidate.split('/').filter(Boolean);
-      const patParts = targetGlob.split('/').filter(Boolean);
-      let dotMismatch = false;
-      for (let idx = 0; idx < candParts.length; idx++) {
-        const cp = candParts[idx];
-        const pp = patParts[idx] !== undefined ? patParts[idx] : patParts[patParts.length - 1];
-        if (cp && cp.startsWith('.') && pp && !pp.startsWith('.')) {
-          dotMismatch = true;
-          break;
+  if (hasEmbeddedGlobstar) {
+    // Rare case: '**' embedded inside a segment (e.g. 'src/**.ts').
+    // Still prune to the resolved literal prefix directory before recursive matching.
+    const patParts = targetGlob.split('/').filter(Boolean);
+    const walkEmbedded = (currentDir, relPrefix) => {
+      const entries = readDirCached(currentDir);
+      if (!entries) return;
+      for (const entry of entries) {
+        const full = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+        const rel = relPrefix ? relPrefix + '/' + entry : entry;
+        const candidate = isAbs ? full : rel;
+        if (fullRegex.test(candidate)) {
+          const candParts = candidate.split('/').filter(Boolean);
+          let dotMismatch = false;
+          for (let idx = 0; idx < candParts.length; idx++) {
+            const cp = candParts[idx];
+            const pp = patParts[idx] !== undefined ? patParts[idx] : patParts[patParts.length - 1];
+            if (cp && cp.startsWith('.') && pp && !pp.startsWith('.')) {
+              dotMismatch = true;
+              break;
+            }
+          }
+          if (!dotMismatch) {
+            recordMatch(full, rel);
+          }
+        }
+        if (isDirCached(full)) {
+          walkEmbedded(full, rel);
         }
       }
-      if (!dotMismatch) {
-        matches.push(isAbs ? item.full : pattern.startsWith('./') ? './' + item.rel : item.rel);
+    };
+    walkEmbedded(startDir, startRel);
+  } else {
+    const compiledSegments = remainingSegments.map((seg) => {
+      if (seg === '**') {
+        return { type: 'globstar' };
       }
-    }
+      if (!/[*?\[]/.test(seg)) {
+        return { type: 'literal', value: seg };
+      }
+      return {
+        type: 'pattern',
+        regex: globToRegExp(seg, true),
+        allowDot: seg.startsWith('.')
+      };
+    });
+
+    const visited = new Set();
+
+    const walk = (currentDir, currentRel, segIdx) => {
+      const visitKey = `${segIdx}\0${currentDir}`;
+      if (visited.has(visitKey)) return;
+      visited.add(visitKey);
+
+      const seg = compiledSegments[segIdx];
+      const isLast = segIdx === compiledSegments.length - 1;
+
+      if (seg.type === 'literal') {
+        const nextFull = currentDir === '/' ? '/' + seg.value : currentDir + '/' + seg.value;
+        const nextRel = currentRel ? currentRel + '/' + seg.value : seg.value;
+        if (isLast) {
+          const entries = readDirCached(currentDir);
+          if (entries && entries.includes(seg.value)) {
+            recordMatch(nextFull, nextRel);
+          }
+        } else {
+          // Jump directly to literal child; subsequent readdirSync handles ENOENT/ENOTDIR
+          walk(nextFull, nextRel, segIdx + 1);
+        }
+        return;
+      }
+
+      if (seg.type === 'globstar') {
+        if (isLast) {
+          // Trailing '**': match all non-dotfile entries at this level and recursively below
+          const entries = readDirCached(currentDir);
+          if (!entries) return;
+          for (const entry of entries) {
+            if (entry.startsWith('.')) continue;
+            const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+            const nextRel = currentRel ? currentRel + '/' + entry : entry;
+            recordMatch(nextFull, nextRel);
+            if (isDirCached(nextFull)) {
+              walk(nextFull, nextRel, segIdx);
+            }
+          }
+          return;
+        }
+
+        // Non-trailing '**': match zero directory levels first
+        walk(currentDir, currentRel, segIdx + 1);
+
+        // Then match one or more non-dotfile directory levels
+        const entries = readDirCached(currentDir);
+        if (!entries) return;
+        for (const entry of entries) {
+          if (entry.startsWith('.')) continue;
+          const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+          const nextRel = currentRel ? currentRel + '/' + entry : entry;
+          if (isDirCached(nextFull)) {
+            walk(nextFull, nextRel, segIdx);
+          }
+        }
+        return;
+      }
+
+      // Pattern segment (wildcards *, ?, [...])
+      const entries = readDirCached(currentDir);
+      if (!entries) return;
+      for (const entry of entries) {
+        if (entry.startsWith('.') && !seg.allowDot) continue;
+        if (!seg.regex.test(entry)) continue;
+        const nextFull = currentDir === '/' ? '/' + entry : currentDir + '/' + entry;
+        const nextRel = currentRel ? currentRel + '/' + entry : entry;
+        if (isLast) {
+          // Leaf match: avoid statSync
+          recordMatch(nextFull, nextRel);
+        } else if (isDirCached(nextFull)) {
+          walk(nextFull, nextRel, segIdx + 1);
+        }
+      }
+    };
+
+    walk(startDir, startRel, 0);
   }
 
   matches.sort();
@@ -2145,8 +2297,235 @@ const GITHUB_CLONE_ERROR_HINTS = {
     'The requested branch, tag, or commit was not found in this repository. Check the ref name or clone the default branch.',
   NETWORK_OFFLINE:
     'Unable to reach GitHub. Check your internet connection or network firewall and retry.',
-  ABORTED: 'Clone cancelled by user.'
+  ABORTED: 'Clone cancelled by user.',
+  NON_GITHUB_REMOTE:
+    'Browser-native remote sync, push, and pull requests only support GitHub repositories (github.com). Non-GitHub remotes (GitLab, Bitbucket, or custom SSH servers) are not supported.',
+  TOKEN_REQUIRED:
+    'Connect an in-memory GitHub Personal Access Token (PAT) in the Source Control sidebar or Clone modal to push commits or open pull requests.',
+  PERMISSION_DENIED:
+    'Check that your GitHub token has the required permissions (contents:write for push, pull_requests:write for PRs) and that the target branch is not protected.',
+  NON_FAST_FORWARD:
+    'Remote branch has newer commits. Run git pull (or click Pull / Sync in Source Control) to integrate upstream changes before pushing.',
+  DUPLICATE_PR:
+    'A pull request already exists for this branch pair on GitHub. Push new commits to update the existing pull request.',
+  VALIDATION_FAILED:
+    'GitHub rejected the request parameters. Verify the branch names, commit state, and repository permissions.',
+  DIRTY_WORKTREE:
+    'Commit, stash, or discard your local changes to conflicting files before pulling remote updates.'
 };
+
+// In-memory-only GitHub PAT session store (NEVER persisted to localStorage, .git/config, or logs)
+let _sessionGitHubToken = '';
+
+function setGitHubToken(token: any): void {
+  _sessionGitHubToken = typeof token === 'string' ? token.trim() : '';
+}
+
+function getGitHubToken(): string {
+  return _sessionGitHubToken;
+}
+
+function clearGitHubToken(): void {
+  _sessionGitHubToken = '';
+}
+
+function hasGitHubToken(): boolean {
+  return _sessionGitHubToken.length > 0;
+}
+
+function encodeGitRefPath(refName: string): string {
+  return String(refName || '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(clean, 'base64').toString('utf8');
+  }
+  if (typeof atob === 'function') {
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    if (typeof TextDecoder !== 'undefined') {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return bin;
+  }
+  return '';
+}
+
+async function readGitHubErrorBody(res: any): Promise<{ message: string; errors: string[] }> {
+  let message = '';
+  const errors: string[] = [];
+  if (!res) return { message, errors };
+  try {
+    let rawText = '';
+    if (typeof res.text === 'function') {
+      rawText = await res.text();
+    } else if (typeof res.json === 'function') {
+      const j = await res.json();
+      if (j && typeof j.message === 'string') message = j.message;
+      if (j && Array.isArray(j.errors)) {
+        for (const e of j.errors) {
+          if (e && typeof e.message === 'string') errors.push(e.message);
+        }
+      }
+      return { message, errors };
+    }
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed.message === 'string') message = parsed.message;
+        if (parsed && Array.isArray(parsed.errors)) {
+          for (const e of parsed.errors) {
+            if (e && typeof e.message === 'string') errors.push(e.message);
+          }
+        }
+      } catch (_parseErr) {
+        void _parseErr;
+        message = rawText;
+      }
+    }
+  } catch (err) {
+    _shellLogger.debug('Could not read GitHub API error response body.', err);
+  }
+  return { message, errors };
+}
+
+async function classifyGitHubApiResponse(
+  res: any,
+  opts: {
+    owner: string;
+    repo: string;
+    action?: 'clone' | 'fetch' | 'pull' | 'push' | 'pr';
+    refName?: string | null;
+    hasToken?: boolean;
+  }
+): Promise<GitHubCloneError | null> {
+  if (!res) return null;
+  const status = res.status;
+  const repoSlug = `${opts.owner}/${opts.repo}`;
+  const action = opts.action || 'fetch';
+  const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
+  const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
+  const remainingNum =
+    remainingHeader !== null && remainingHeader !== '' && !Number.isNaN(Number(remainingHeader))
+      ? Number(remainingHeader)
+      : null;
+  const resetSec =
+    resetHeader !== null && resetHeader !== '' && !Number.isNaN(Number(resetHeader))
+      ? Number(resetHeader)
+      : null;
+  const resetAt = resetSec !== null ? resetSec * 1000 : null;
+  const statusText = res.statusText ? String(res.statusText) : '';
+  const { message: bodyMessage, errors: bodyErrors } =
+    status === 403 || status === 404 || status === 422 || status === 401
+      ? await readGitHubErrorBody(res)
+      : { message: '', errors: [] };
+  const combinedDetail = [bodyMessage, ...bodyErrors].filter(Boolean).join(' — ');
+
+  if (status === 401) {
+    return new GitHubCloneError(
+      'PRIVATE_OR_UNAUTHORIZED',
+      opts.hasToken
+        ? `GitHub authentication failed (HTTP 401) for '${repoSlug}'. Your token may be invalid or expired; reconnect with a valid Personal Access Token.`
+        : `Authentication required (HTTP 401) for '${repoSlug}'. Connect a GitHub Personal Access Token to continue.`,
+      { status: 401, repo: repoSlug }
+    );
+  }
+
+  if (
+    status === 429 ||
+    (status === 403 &&
+      (remainingNum === 0 || /rate limit/i.test(statusText) || /rate limit/i.test(bodyMessage)))
+  ) {
+    const resetMsg = resetAt
+      ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
+      : '';
+    return new GitHubCloneError(
+      'RATE_LIMITED',
+      `GitHub API rate limit exceeded (HTTP ${status}) for '${repoSlug}'.${resetMsg}`,
+      {
+        status,
+        resetAt,
+        rateLimitRemaining: remainingNum !== null ? remainingNum : 0,
+        repo: repoSlug
+      }
+    );
+  }
+
+  if (status === 403) {
+    if (action === 'clone') {
+      return new GitHubCloneError(
+        'PRIVATE_OR_UNAUTHORIZED',
+        `Access to '${repoSlug}' was denied (HTTP 403). The repository may be private or require an authorized GitHub token.`,
+        { status: 403, rateLimitRemaining: remainingNum, resetAt, repo: repoSlug }
+      );
+    }
+    const scopeHint =
+      action === 'pr'
+        ? "Ensure your GitHub PAT includes 'pull_requests:write' (or classic 'repo') scope."
+        : action === 'push'
+          ? "Ensure your GitHub PAT includes 'contents:write' (or classic 'repo') scope and the branch is not protected."
+          : 'Check that your GitHub token has repository access.';
+    const detailSuffix = combinedDetail ? ` (${combinedDetail})` : '';
+    return new GitHubCloneError(
+      'PERMISSION_DENIED',
+      `GitHub denied permission for '${repoSlug}' (HTTP 403)${detailSuffix}. ${scopeHint}`,
+      { status: 403, rateLimitRemaining: remainingNum, resetAt, repo: repoSlug, hint: scopeHint }
+    );
+  }
+
+  if (status === 404) {
+    if (opts.refName) {
+      return new GitHubCloneError(
+        'BRANCH_NOT_FOUND',
+        `Branch or ref '${opts.refName}' was not found in '${repoSlug}' (HTTP 404). Verify the branch exists, or check repository access and branch protection rules.`,
+        { status: 404, repo: repoSlug }
+      );
+    }
+    return new GitHubCloneError(
+      'NOT_FOUND',
+      `Repository or resource in '${repoSlug}' was not found (HTTP 404). Check the URL, branch protection, or token permissions.`,
+      { status: 404, repo: repoSlug }
+    );
+  }
+
+  if (status === 422) {
+    if (/not a fast forward|fast-forward|reference already exists/i.test(combinedDetail)) {
+      return new GitHubCloneError(
+        'NON_FAST_FORWARD',
+        `Push rejected (HTTP 422): remote branch '${opts.refName || ''}' has diverged (non-fast-forward). Run 'git pull' to sync remote changes first.`,
+        { status: 422, repo: repoSlug }
+      );
+    }
+    if (action === 'pr' && /pull request already exists/i.test(combinedDetail)) {
+      return new GitHubCloneError(
+        'DUPLICATE_PR',
+        `A pull request already exists for this branch in '${repoSlug}' (HTTP 422).`,
+        { status: 422, repo: repoSlug }
+      );
+    }
+    return new GitHubCloneError(
+      'VALIDATION_FAILED',
+      `GitHub rejected the request for '${repoSlug}' (HTTP 422)${combinedDetail ? `: ${combinedDetail}` : '.'}`,
+      { status: 422, repo: repoSlug }
+    );
+  }
+
+  return new GitHubCloneError(
+    'NOT_FOUND',
+    `GitHub API request failed for '${repoSlug}' (HTTP ${status || 'unknown'})${combinedDetail ? `: ${combinedDetail}` : '.'}`,
+    { status, repo: repoSlug }
+  );
+}
 
 class GitHubCloneError extends Error {
   code: string;
@@ -2734,6 +3113,13 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
   const targetDir = PosixPath.normalize(options.targetDir || '/workspace');
   const maxFiles = options.maxFiles || 250;
   const maxFileSize = options.maxFileSize || 512 * 1024;
+  const DEFAULT_CLONE_CONCURRENCY = 12;
+  const MAX_CLONE_CONCURRENCY = 64;
+  const rawConcurrency = options.concurrency;
+  const concurrency =
+    typeof rawConcurrency === 'number' && Number.isFinite(rawConcurrency) && rawConcurrency >= 1
+      ? Math.min(MAX_CLONE_CONCURRENCY, Math.floor(rawConcurrency))
+      : DEFAULT_CLONE_CONCURRENCY;
   const authToken = typeof options.token === 'string' ? options.token.trim() : '';
   const requestedBranch = options.branch || parsed.commitSha || parsed.branch || null;
   const { owner, repo } = parsed;
@@ -2761,87 +3147,6 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
 
   const classifyGitHubResponse = async (res, contextKind, refName) => {
     const status = res ? res.status : null;
-    const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
-    const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
-    const remainingNum =
-      remainingHeader !== null && remainingHeader !== '' && !Number.isNaN(Number(remainingHeader))
-        ? Number(remainingHeader)
-        : null;
-    const resetSec =
-      resetHeader !== null && resetHeader !== '' && !Number.isNaN(Number(resetHeader))
-        ? Number(resetHeader)
-        : null;
-    const resetAt = resetSec !== null ? resetSec * 1000 : null;
-    const statusText = res && res.statusText ? String(res.statusText) : '';
-    let bodyMessage = '';
-    if (status === 403 && remainingNum !== 0 && !/rate limit/i.test(statusText) && res) {
-      try {
-        if (typeof res.text === 'function') {
-          const rawText = await res.text();
-          if (rawText) {
-            try {
-              const parsedErr = JSON.parse(rawText);
-              bodyMessage =
-                parsedErr && typeof parsedErr.message === 'string' ? parsedErr.message : rawText;
-            } catch (parseErr) {
-              _shellLogger.debug('GitHub 403 response body is not JSON.', parseErr);
-              bodyMessage = rawText;
-            }
-          }
-        } else if (typeof res.json === 'function') {
-          const errJson = await res.json();
-          if (errJson && typeof errJson.message === 'string') {
-            bodyMessage = errJson.message;
-          }
-        }
-      } catch (err) {
-        _shellLogger.debug('Could not read GitHub 403 response body.', err);
-      }
-    }
-
-    if (status === 401) {
-      return new GitHubCloneError(
-        'PRIVATE_OR_UNAUTHORIZED',
-        authToken
-          ? `GitHub authentication failed (HTTP 401) for '${cloneOwner}/${cloneRepo}'. Check that your token is valid and has repository read access.`
-          : `Repository '${cloneOwner}/${cloneRepo}' requires authentication (HTTP 401). Provide a GitHub personal access token to access private repositories.`,
-        { status: 401, repo: `${cloneOwner}/${cloneRepo}` }
-      );
-    }
-
-    if (
-      status === 429 ||
-      (status === 403 &&
-        (remainingNum === 0 || /rate limit/i.test(statusText) || /rate limit/i.test(bodyMessage)))
-    ) {
-      const resetMsg = resetAt
-        ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
-        : '';
-      return new GitHubCloneError(
-        'RATE_LIMITED',
-        `GitHub API rate limit exceeded (HTTP ${status}) for '${cloneOwner}/${cloneRepo}'.${resetMsg}`,
-        {
-          status,
-          resetAt,
-          rateLimitRemaining: remainingNum !== null ? remainingNum : 0,
-          repo: `${cloneOwner}/${cloneRepo}`
-        }
-      );
-    }
-
-    if (status === 403) {
-      return new GitHubCloneError(
-        'PRIVATE_OR_UNAUTHORIZED',
-        `Access to '${cloneOwner}/${cloneRepo}' was denied (HTTP 403). The repository may be private or require an authorized GitHub token.`,
-        {
-          status: 403,
-          rateLimitRemaining: remainingNum,
-          resetAt,
-          repo: `${cloneOwner}/${cloneRepo}`
-        }
-      );
-    }
-
     if (status === 404) {
       if (contextKind === 'branch') {
         return new GitHubCloneError(
@@ -2863,11 +3168,22 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
         { status: 404, repo: `${cloneOwner}/${cloneRepo}` }
       );
     }
-
+    if (status === 401 || status === 403 || status === 429) {
+      return classifyGitHubApiResponse(res, {
+        owner: cloneOwner,
+        repo: cloneRepo,
+        action: 'clone',
+        refName,
+        hasToken: Boolean(authToken)
+      });
+    }
     return null;
   };
 
   let resolvedBranch = requestedBranch;
+  let defaultBranch = null;
+  let remoteCommitSha = parsed.commitSha || null;
+  let remoteTreeSha = null;
   let rawTreeEntries = null;
   let repoNotFound = false;
   let repoConfirmedExists = false;
@@ -2906,6 +3222,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
           }
         }
         resolvedBranch = options.branch || headRef || headSha || resolvedBranch;
+        if (headSha) remoteCommitSha = String(headSha);
         repoConfirmedExists = true;
       } else if (prRes) {
         const classified = await classifyGitHubResponse(prRes, 'pull', `#${parsed.pullNumber}`);
@@ -2927,6 +3244,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
         repoConfirmedExists = true;
         const metaJson = await metaRes.json();
         if (metaJson && metaJson.default_branch) {
+          defaultBranch = metaJson.default_branch;
           resolvedBranch = metaJson.default_branch;
         }
       } else if (metaRes) {
@@ -2966,6 +3284,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
           const treeJson = await treeRes.json();
           if (treeJson && Array.isArray(treeJson.tree)) {
             resolvedBranch = cand;
+            if (treeJson.sha) remoteTreeSha = String(treeJson.sha);
             apiError = null;
             if (parsed.rawTreeTail && cand === parsed.rawTreeTail) {
               parsed.subpath = null;
@@ -3102,6 +3421,56 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     );
   }
 
+  throwIfAborted();
+
+  // Start best-effort recent commits fetch immediately once resolvedBranch is known,
+  // overlapping it with file downloads instead of waiting for a serial round-trip.
+  const commitsPromise = (async () => {
+    try {
+      const commitsRes = await fetchFn(
+        `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
+        { headers: apiHeaders, signal }
+      );
+      if (commitsRes && commitsRes.ok) {
+        const commitsJson = await commitsRes.json();
+        if (Array.isArray(commitsJson) && commitsJson.length > 0) {
+          if (!remoteCommitSha && commitsJson[0] && commitsJson[0].sha) {
+            remoteCommitSha = String(commitsJson[0].sha);
+          }
+          return commitsJson.map((c, idx) => {
+            const msgText =
+              c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
+            const fallbackHash = computeGitShortHash(
+              `${cloneOwner}/${cloneRepo}:${resolvedBranch}:${idx}:${msgText}`
+            );
+            const ts =
+              c.commit && c.commit.author && c.commit.author.date
+                ? Date.parse(c.commit.author.date) || Date.now()
+                : Date.now();
+            return {
+              hash: String(c.sha || fallbackHash).slice(0, 7),
+              ...(c.sha ? { remoteSha: String(c.sha) } : {}),
+              author:
+                c.commit && c.commit.author
+                  ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
+                  : `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
+              date: new Date(ts).toUTCString(),
+              timestamp: ts,
+              message: msgText
+            };
+          });
+        }
+      }
+    } catch (err) {
+      _shellLogger.debug('Optional commit history fetch skipped.', err);
+    }
+    return [];
+  })();
+  // Attach rejection handler immediately so an early abort never triggers unhandledRejection.
+  commitsPromise.catch((err) => {
+    _shellLogger.debug('Overlapped commit history fetch failed.', err);
+  });
+
   // Filter subpath if specified (e.g. /tree/main/examples)
   const subPrefix = parsed.subpath ? parsed.subpath.replace(/^\/+|\/+$/g, '') + '/' : null;
   const filtered = [];
@@ -3168,78 +3537,100 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     vfs.mkdirSync(targetDir, { recursive: true });
   }
 
-  const headSnapshot = {};
+  const downloadedTexts: Array<string | null> = new Array(selectedFiles.length).fill(null);
+  const postDownloadTooLarge: boolean[] = new Array(selectedFiles.length).fill(false);
   let filesWritten = 0;
   let totalBytes = 0;
-  const BATCH_SIZE = 12;
   const rawFetchInit = authToken
     ? { headers: { Authorization: `Bearer ${authToken}` }, signal }
     : { signal };
 
-  for (let i = 0; i < selectedFiles.length; i += BATCH_SIZE) {
-    throwIfAborted();
-    const batch = selectedFiles.slice(i, i + BATCH_SIZE);
-    await Promise.all(
-      batch.map(async (entry) => {
-        throwIfAborted();
-        const encodedPath = entry.repoPath.split('/').map(encodeURIComponent).join('/');
-        const rawUrl = `https://raw.githubusercontent.com/${cloneOwner}/${cloneRepo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
-        const cdnUrl = `https://cdn.jsdelivr.net/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+  const downloadQueue = selectedFiles.map((entry, index) => ({ entry, index }));
+  try {
+    await drainDynamicQueue(downloadQueue, concurrency, async ({ entry, index }) => {
+      throwIfAborted();
+      const encodedPath = entry.repoPath.split('/').map(encodeURIComponent).join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${cloneOwner}/${cloneRepo}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
+      const cdnUrl = `https://cdn.jsdelivr.net/gh/${cloneOwner}/${cloneRepo}@${encodeURIComponent(resolvedBranch)}/${encodedPath}`;
 
-        let text = null;
+      let text = null;
+      try {
+        const r1 = await fetchFn(rawUrl, rawFetchInit);
+        if (r1 && r1.ok) {
+          text = await r1.text();
+        }
+      } catch (err) {
+        if (isAbortErr(err)) throw err;
+      }
+
+      if (text === null && !authToken) {
+        throwIfAborted();
         try {
-          const r1 = await fetchFn(rawUrl, rawFetchInit);
-          if (r1 && r1.ok) {
-            text = await r1.text();
+          const r2 = await fetchFn(cdnUrl, { signal });
+          if (r2 && r2.ok) {
+            text = await r2.text();
           }
         } catch (err) {
           if (isAbortErr(err)) throw err;
         }
+      }
 
-        if (text === null && !authToken) {
-          try {
-            const r2 = await fetchFn(cdnUrl, { signal });
-            if (r2 && r2.ok) {
-              text = await r2.text();
-            }
-          } catch (err) {
-            if (isAbortErr(err)) throw err;
-          }
-        }
+      throwIfAborted();
 
-        if (text !== null && text.length > maxFileSize) {
-          skippedTooLarge++;
-          if (sampleTooLarge.length < MAX_SAMPLE_PATHS) sampleTooLarge.push(entry.destPath);
-          return;
-        }
+      if (text !== null && text.length > maxFileSize) {
+        skippedTooLarge++;
+        postDownloadTooLarge[index] = true;
+        return;
+      }
 
-        if (text !== null) {
-          const absPath = PosixPath.join(targetDir, entry.destPath);
-          const parentDir = PosixPath.dirname(absPath);
-          if (!vfs.existsSync(parentDir)) {
-            vfs.mkdirSync(parentDir, { recursive: true });
-          }
-          vfs.writeFileSync(absPath, text);
-          headSnapshot[entry.destPath] = text;
-          filesWritten++;
-          totalBytes += text.length;
-          if (onProgress) {
-            onProgress({
-              phase: 'downloading',
-              message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`,
-              loaded: filesWritten,
-              total: totalToDownload
-            });
-          }
-          if (typeof options.onFile === 'function') {
-            options.onFile(absPath, text, entry.destPath);
-          }
+      if (text !== null) {
+        const absPath = PosixPath.join(targetDir, entry.destPath);
+        const parentDir = PosixPath.dirname(absPath);
+        if (!vfs.existsSync(parentDir)) {
+          vfs.mkdirSync(parentDir, { recursive: true });
         }
-      })
-    );
+        vfs.writeFileSync(absPath, text);
+        downloadedTexts[index] = text;
+        filesWritten++;
+        totalBytes += text.length;
+        if (onProgress) {
+          onProgress({
+            phase: 'downloading',
+            message: `Downloading files (${filesWritten}/${totalToDownload}): ${entry.destPath}`,
+            loaded: filesWritten,
+            total: totalToDownload
+          });
+        }
+        if (typeof options.onFile === 'function') {
+          options.onFile(absPath, text, entry.destPath);
+        }
+      }
+    });
+  } catch (err) {
+    if (isAbortErr(err)) {
+      throw err instanceof GitHubCloneError
+        ? err
+        : new GitHubCloneError('ABORTED', 'fatal: clone cancelled (SIGINT)', {
+            repo: `${cloneOwner}/${cloneRepo}`,
+            cause: err
+          });
+    }
+    throw err;
   }
 
   throwIfAborted();
+
+  // Reconstruct headSnapshot and post-download too-large samples in deterministic
+  // priority-sorted selectedFiles order regardless of worker completion order.
+  const headSnapshot: Record<string, string> = {};
+  for (let i = 0; i < selectedFiles.length; i++) {
+    const content = downloadedTexts[i];
+    if (content !== null) {
+      headSnapshot[selectedFiles[i].destPath] = content;
+    } else if (postDownloadTooLarge[i] && sampleTooLarge.length < MAX_SAMPLE_PATHS) {
+      sampleTooLarge.push(selectedFiles[i].destPath);
+    }
+  }
 
   if (onProgress) {
     onProgress({
@@ -3261,42 +3652,9 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     `[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote "origin"]\n\turl = ${parsed.url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "${resolvedBranch}"]\n\tremote = origin\n\tmerge = refs/heads/${resolvedBranch}\n`
   );
 
-  // Fetch recent commits (best-effort)
-  let commits = [];
-  try {
-    const commitsRes = await fetchFn(
-      `https://api.github.com/repos/${cloneOwner}/${cloneRepo}/commits?sha=${encodeURIComponent(resolvedBranch)}&per_page=10`,
-      { headers: apiHeaders, signal }
-    );
-    if (commitsRes && commitsRes.ok) {
-      const commitsJson = await commitsRes.json();
-      if (Array.isArray(commitsJson) && commitsJson.length > 0) {
-        commits = commitsJson.map((c, idx) => {
-          const msgText =
-            c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
-          const fallbackHash = computeGitShortHash(
-            `${cloneOwner}/${cloneRepo}:${resolvedBranch}:${idx}:${msgText}`
-          );
-          const ts =
-            c.commit && c.commit.author && c.commit.author.date
-              ? Date.parse(c.commit.author.date) || Date.now()
-              : Date.now();
-          return {
-            hash: String(c.sha || fallbackHash).slice(0, 7),
-            author:
-              c.commit && c.commit.author
-                ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
-                : `${cloneOwner} <${cloneOwner}@users.noreply.github.com>`,
-            date: new Date(ts).toUTCString(),
-            timestamp: ts,
-            message: msgText
-          };
-        });
-      }
-    }
-  } catch (err) {
-    _shellLogger.debug('Optional commit history fetch skipped.', err);
-  }
+  // Await overlapped best-effort recent commits fetch
+  let commits = await commitsPromise;
+  throwIfAborted();
 
   if (commits.length === 0) {
     const cloneTs = Date.now();
@@ -3344,6 +3702,9 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     owner: cloneOwner,
     repo: cloneRepo,
     branch: resolvedBranch,
+    defaultBranch: defaultBranch || resolvedBranch,
+    remoteCommitSha,
+    remoteTreeSha,
     url: parsed.url,
     targetDir,
     count: filesWritten,
@@ -3372,6 +3733,816 @@ async function cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     }
     throw err;
   }
+}
+
+function resolveGitHubRemoteFromState(gitState: any, explicitRemote?: string | null) {
+  let remoteUrl = '';
+  if (explicitRemote && typeof explicitRemote === 'string') {
+    const trimmed = explicitRemote.trim();
+    if (gitState && gitState.remotes && gitState.remotes[trimmed]) {
+      remoteUrl = gitState.remotes[trimmed];
+    } else {
+      remoteUrl = trimmed;
+    }
+  } else if (gitState) {
+    remoteUrl = gitState.remoteUrl || (gitState.remotes && gitState.remotes.origin) || '';
+  }
+  if (!remoteUrl) {
+    throw new GitHubCloneError('NOT_FOUND', 'fatal: No remote repository specified.');
+  }
+  const parsed = parseGitHubRepoUrl(remoteUrl);
+  if (!parsed) {
+    throw new GitHubCloneError(
+      'NON_GITHUB_REMOTE',
+      `fatal: remote '${remoteUrl}' is not a GitHub repository. Browser-native fetch, pull, push, and pull requests only support GitHub (github.com) remotes.`,
+      { repo: remoteUrl }
+    );
+  }
+  return { owner: parsed.owner, repo: parsed.repo, remoteUrl: parsed.url, parsed };
+}
+
+function countLocalCommitsAhead(gitState: any, baseSha: string | null | undefined): number {
+  const commits = gitState && Array.isArray(gitState.commits) ? gitState.commits : [];
+  if (commits.length === 0) return 0;
+  if (!baseSha) return commits.length;
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i];
+    if (!c) continue;
+    if (c.remoteSha && c.remoteSha === baseSha) return i;
+    if (c.hash && baseSha.startsWith(String(c.hash))) return i;
+  }
+  return commits.length;
+}
+
+function initGitHubRemoteCtx(
+  gitState: any,
+  options: any,
+  action: 'fetch' | 'pull' | 'push' | 'pr',
+  requireToken: boolean
+) {
+  const { owner, repo, remoteUrl } = resolveGitHubRemoteFromState(gitState, options.remote);
+  const token =
+    typeof options.token === 'string' && options.token.trim()
+      ? options.token.trim()
+      : getGitHubToken();
+  if (requireToken && !token) {
+    throw new GitHubCloneError(
+      'TOKEN_REQUIRED',
+      `fatal: GitHub Personal Access Token required for '${owner}/${repo}'. Connect a GitHub PAT in the Source Control sidebar.`,
+      { status: 401, repo: `${owner}/${repo}` }
+    );
+  }
+  const fetchFn =
+    options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (!fetchFn) {
+    throw new Error('fatal: global fetch API is unavailable in this environment');
+  }
+  const branch = String(options.branch || (gitState && gitState.branch) || 'main').trim();
+  const signal = options.signal || null;
+  const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
+  const apiHeaders: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
+  if (token) apiHeaders.Authorization = `Bearer ${token}`;
+  if (action === 'push' || action === 'pr') apiHeaders['Content-Type'] = 'application/json';
+  const errCtx = { owner, repo, action, refName: branch, hasToken: Boolean(token) };
+  return { owner, repo, remoteUrl, token, fetchFn, branch, signal, apiBase, apiHeaders, errCtx };
+}
+
+async function fetchGitHubRemote(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
+    initGitHubRemoteCtx(gitState, options, 'fetch', false);
+
+  let refRes;
+  try {
+    refRes = await fetchFn(`${apiBase}/git/ref/heads/${encodeGitRefPath(branch)}`, {
+      headers: apiHeaders,
+      signal
+    });
+  } catch (err) {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: fetch cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause: err
+      });
+    }
+    throw new GitHubCloneError(
+      'NETWORK_OFFLINE',
+      `Unable to reach GitHub while fetching '${owner}/${repo}': ${err && err.message ? err.message : String(err)}`,
+      { repo: `${owner}/${repo}`, cause: err }
+    );
+  }
+
+  const baseSha =
+    gitState && gitState.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  const ahead = countLocalCommitsAhead(gitState, baseSha);
+
+  if (refRes && refRes.status === 404) {
+    const tracking = {
+      branch,
+      ahead,
+      behind: 0,
+      remoteSha: null,
+      unpublished: true,
+      status: 'unpublished',
+      fetchedAt: Date.now()
+    };
+    if (gitState) gitState.remoteTracking = tracking;
+    return {
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha: null,
+      ahead,
+      behind: 0,
+      unpublished: true,
+      status: 'unpublished',
+      compareFiles: [],
+      compareCommits: []
+    };
+  }
+
+  if (!refRes || !refRes.ok) {
+    throw await classifyGitHubApiResponse(refRes, errCtx);
+  }
+
+  const refJson = await refRes.json();
+  const remoteSha = refJson?.object?.sha ? String(refJson.object.sha) : null;
+  if (gitState && remoteSha) {
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    gitState.remoteBranchTips[branch] = remoteSha;
+  }
+
+  let behind = 0;
+  let compareFiles: any[] = [];
+  let compareCommits: any[] = [];
+
+  if (remoteSha && baseSha && remoteSha !== baseSha) {
+    const cmpRes = await fetchFn(
+      `${apiBase}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(remoteSha)}`,
+      { headers: apiHeaders, signal }
+    );
+    if (cmpRes && cmpRes.ok) {
+      const cmpJson = await cmpRes.json();
+      behind = Number((cmpJson && cmpJson.ahead_by) || 0);
+      if (Array.isArray(cmpJson && cmpJson.files)) compareFiles = cmpJson.files;
+      if (Array.isArray(cmpJson && cmpJson.commits)) compareCommits = cmpJson.commits;
+    } else if (cmpRes && cmpRes.status !== 404) {
+      throw await classifyGitHubApiResponse(cmpRes, errCtx);
+    } else {
+      behind = 1;
+    }
+  }
+
+  const status =
+    ahead > 0 && behind > 0
+      ? 'diverged'
+      : behind > 0
+        ? 'behind'
+        : ahead > 0
+          ? 'ahead'
+          : 'identical';
+  if (gitState) {
+    gitState.remoteTracking = {
+      branch,
+      ahead,
+      behind,
+      remoteSha,
+      unpublished: false,
+      status,
+      fetchedAt: Date.now()
+    };
+  }
+
+  return {
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    remoteSha,
+    ahead,
+    behind,
+    unpublished: false,
+    status,
+    compareFiles,
+    compareCommits
+  };
+}
+
+async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
+  if (!vfs) throw new Error('fatal: virtual filesystem (vfs) is required to pull');
+  const fetchRes = await fetchGitHubRemote(gitState, options);
+  const { owner, repo, remoteUrl, branch, remoteSha } = fetchRes;
+  if (fetchRes.unpublished || !remoteSha) {
+    throw new GitHubCloneError(
+      'BRANCH_NOT_FOUND',
+      `Remote branch '${branch}' does not exist on '${owner}/${repo}'. Push or publish the branch first.`,
+      { status: 404, repo: `${owner}/${repo}` }
+    );
+  }
+  const baseSha = gitState?.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  if (baseSha && remoteSha === baseSha && fetchRes.behind === 0) {
+    return {
+      status: 'up-to-date',
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha,
+      updatedFiles: [],
+      removedFiles: [],
+      skippedFiles: [],
+      ahead: fetchRes.ahead,
+      behind: 0
+    };
+  }
+
+  const { token, fetchFn, signal, apiBase, apiHeaders, errCtx } = initGitHubRemoteCtx(
+    gitState,
+    options,
+    'pull',
+    false
+  );
+  const maxFileSize = options.maxFileSize || 512 * 1024;
+
+  let remoteTreeSha = null;
+  let remoteCommitMeta: any = null;
+  try {
+    const cRes = await fetchFn(`${apiBase}/git/commits/${encodeURIComponent(remoteSha)}`, {
+      headers: apiHeaders,
+      signal
+    });
+    if (cRes && cRes.ok) {
+      remoteCommitMeta = await cRes.json();
+      if (remoteCommitMeta?.tree?.sha) remoteTreeSha = String(remoteCommitMeta.tree.sha);
+    }
+  } catch (err) {
+    _shellLogger.debug('Optional remote commit metadata fetch skipped during pull.', err);
+  }
+
+  const repoRoot = PosixPath.normalize(options.targetDir || gitState?.repoRoot || '/workspace');
+  const headFiles = Object.assign({}, gitState?.headFiles || gitState?.headSnapshot || {});
+  let changeEntries: Array<{
+    filename: string;
+    status: string;
+    sha?: string;
+    previous_filename?: string;
+  }> = [];
+
+  if (Array.isArray(fetchRes.compareFiles) && fetchRes.compareFiles.length > 0) {
+    changeEntries = fetchRes.compareFiles
+      .filter((f: any) => f && f.filename)
+      .map((f: any) => ({
+        filename: String(f.filename).replace(/^\/+/, ''),
+        status: String(f.status || 'modified'),
+        sha: f.sha ? String(f.sha) : undefined,
+        previous_filename: f.previous_filename
+          ? String(f.previous_filename).replace(/^\/+/, '')
+          : undefined
+      }));
+  } else if (!baseSha) {
+    const treeJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/trees/${encodeURIComponent(remoteTreeSha || remoteSha)}?recursive=1`,
+      { headers: apiHeaders, signal },
+      errCtx
+    );
+    if (treeJson?.sha && !remoteTreeSha) remoteTreeSha = String(treeJson.sha);
+    const remoteBlobPaths = new Set<string>();
+    for (const item of Array.isArray(treeJson?.tree) ? treeJson.tree : []) {
+      if (!item || item.type !== 'blob' || !item.path) continue;
+      const rel = String(item.path).replace(/^\/+/, '');
+      if (
+        !rel ||
+        rel.startsWith('.git/') ||
+        rel.startsWith('node_modules/') ||
+        rel.includes('/node_modules/')
+      ) {
+        continue;
+      }
+      remoteBlobPaths.add(rel);
+      changeEntries.push({
+        filename: rel,
+        status: Object.prototype.hasOwnProperty.call(headFiles, rel) ? 'modified' : 'added',
+        sha: item.sha ? String(item.sha) : undefined
+      });
+    }
+    for (const existingPath of Object.keys(headFiles)) {
+      if (!remoteBlobPaths.has(existingPath)) {
+        changeEntries.push({ filename: existingPath, status: 'removed' });
+      }
+    }
+  }
+
+  // Abort safely if any incoming remote change conflicts with dirty local or staged files
+  const liveFiles = snapshotWorktree(vfs, repoRoot);
+  const stagedMap = gitState?.staged instanceof Map ? gitState.staged : new Map<string, any>();
+  const touchedPaths = new Set<string>();
+  for (const entry of changeEntries) {
+    touchedPaths.add(entry.filename);
+    if (entry.previous_filename) touchedPaths.add(entry.previous_filename);
+  }
+  const conflicts: string[] = [];
+  for (const rel of touchedPaths) {
+    const inHead = Object.prototype.hasOwnProperty.call(headFiles, rel);
+    const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+    if (
+      stagedMap.has(rel) ||
+      (inHead && (!inLive || liveFiles[rel] !== headFiles[rel])) ||
+      (!inHead && inLive)
+    ) {
+      conflicts.push(rel);
+    }
+  }
+  if (conflicts.length > 0) {
+    conflicts.sort();
+    throw new GitHubCloneError(
+      'DIRTY_WORKTREE',
+      `error: Your local changes to the following files would be overwritten by pull:\n\t${conflicts.join('\n\t')}\nPlease commit your changes or stash them before you pull.`,
+      { repo: `${owner}/${repo}` }
+    );
+  }
+
+  const updatedFiles: string[] = [];
+  const removedFiles: string[] = [];
+  const skippedFiles: string[] = [];
+  const downloadedMap: Record<string, string> = {};
+  const toDelete = new Set<string>();
+
+  for (const entry of changeEntries) {
+    if (entry.status === 'removed') {
+      toDelete.add(entry.filename);
+      continue;
+    }
+    if (entry.status === 'renamed' && entry.previous_filename) {
+      toDelete.add(entry.previous_filename);
+    }
+    const rel = entry.filename;
+    if (
+      !rel ||
+      rel.startsWith('.git/') ||
+      rel.startsWith('node_modules/') ||
+      rel.includes('/node_modules/')
+    ) {
+      continue;
+    }
+    if (BINARY_OR_HEAVY_EXT_RE.test(rel)) {
+      skippedFiles.push(rel);
+      continue;
+    }
+    let content: string | null = null;
+    if (entry.sha) {
+      const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
+        headers: apiHeaders,
+        signal
+      });
+      if (blobRes && blobRes.ok) {
+        const blobJson = await blobRes.json();
+        if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
+          skippedFiles.push(rel);
+          continue;
+        }
+        if (typeof blobJson?.content === 'string') {
+          content =
+            blobJson.encoding === 'base64'
+              ? decodeBase64Utf8(blobJson.content)
+              : String(blobJson.content);
+        }
+      } else if (blobRes && blobRes.status !== 404) {
+        throw await classifyGitHubApiResponse(blobRes, errCtx);
+      }
+    }
+    if (content === null) {
+      const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
+      const rawRes = await fetchFn(
+        `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
+        token ? { headers: { Authorization: `Bearer ${token}` }, signal } : { signal }
+      );
+      if (rawRes && rawRes.ok) {
+        content = await rawRes.text();
+      } else if (rawRes && rawRes.status !== 404) {
+        throw await classifyGitHubApiResponse(rawRes, errCtx);
+      }
+    }
+    if (content !== null) {
+      if (content.length > maxFileSize) {
+        skippedFiles.push(rel);
+        continue;
+      }
+      downloadedMap[rel] = content;
+    }
+  }
+
+  const nextHeadFiles = Object.assign({}, headFiles);
+  const nextBaseFiles = Object.assign({}, gitState?.remoteBaseFiles || headFiles);
+
+  for (const rel of toDelete) {
+    const absPath = PosixPath.join(repoRoot, rel);
+    if (typeof vfs.rmSync === 'function') vfs.rmSync(absPath, { force: true });
+    else if (typeof vfs.unlinkSync === 'function' && vfs.existsSync?.(absPath))
+      vfs.unlinkSync(absPath);
+    delete nextHeadFiles[rel];
+    delete nextBaseFiles[rel];
+    removedFiles.push(rel);
+    if (typeof options.onDelete === 'function') options.onDelete(absPath, rel);
+  }
+
+  for (const [rel, text] of Object.entries(downloadedMap)) {
+    const absPath = PosixPath.join(repoRoot, rel);
+    const parentDir = PosixPath.dirname(absPath);
+    if (parentDir && vfs.existsSync && !vfs.existsSync(parentDir)) {
+      vfs.mkdirSync(parentDir, { recursive: true });
+    }
+    vfs.writeFileSync(absPath, text);
+    nextHeadFiles[rel] = text;
+    nextBaseFiles[rel] = text;
+    updatedFiles.push(rel);
+    if (typeof options.onFile === 'function') options.onFile(absPath, text, rel);
+  }
+
+  if (gitState) {
+    gitState.headFiles = nextHeadFiles;
+    gitState.headSnapshot = nextHeadFiles;
+    gitState.remoteBaseFiles = nextBaseFiles;
+    gitState.remoteBaseCommitSha = remoteSha;
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    gitState.remoteBranchTips[branch] = remoteSha;
+    if (remoteTreeSha) {
+      gitState.remoteBaseTreeSha = remoteTreeSha;
+      gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+      gitState.remoteBranchTrees[branch] = remoteTreeSha;
+    }
+    const shortHash = remoteSha.slice(0, 7);
+    if (!Array.isArray(gitState.commits)) gitState.commits = [];
+    if (
+      !gitState.commits.some((c: any) => c && (c.remoteSha === remoteSha || c.hash === shortHash))
+    ) {
+      const msgText =
+        (remoteCommitMeta?.message ? String(remoteCommitMeta.message).split('\n')[0] : null) ||
+        (fetchRes.compareCommits?.[fetchRes.compareCommits.length - 1]?.commit?.message
+          ? String(
+              fetchRes.compareCommits[fetchRes.compareCommits.length - 1].commit.message
+            ).split('\n')[0]
+          : `Pull ${owner}/${repo} (${branch})`);
+      const ts = remoteCommitMeta?.author?.date
+        ? Date.parse(remoteCommitMeta.author.date) || Date.now()
+        : Date.now();
+      const authorStr = remoteCommitMeta?.author
+        ? `${remoteCommitMeta.author.name || owner} <${remoteCommitMeta.author.email || `${owner}@users.noreply.github.com`}>`
+        : `${owner} <${owner}@users.noreply.github.com>`;
+      gitState.commits.unshift({
+        hash: shortHash,
+        remoteSha,
+        author: authorStr,
+        date: new Date(ts).toUTCString(),
+        timestamp: ts,
+        message: msgText,
+        files: { ...nextHeadFiles }
+      });
+    }
+    gitState.headCommit = shortHash;
+    gitState.remoteTracking = {
+      branch,
+      ahead: 0,
+      behind: 0,
+      remoteSha,
+      unpublished: false,
+      status: 'identical',
+      fetchedAt: Date.now()
+    };
+    const scmMod = getScmModule();
+    if (scmMod && typeof scmMod.saveBranchTip === 'function')
+      scmMod.saveBranchTip(gitState, branch);
+  }
+
+  return {
+    status: 'updated',
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    remoteSha,
+    remoteTreeSha,
+    updatedFiles,
+    removedFiles,
+    skippedFiles,
+    ahead: 0,
+    behind: 0
+  };
+}
+
+async function ghApiJson(
+  fetchFn: any,
+  url: string,
+  init: any,
+  errCtx: {
+    owner: string;
+    repo: string;
+    action: 'fetch' | 'pull' | 'push' | 'pr';
+    refName?: string;
+    hasToken?: boolean;
+  }
+) {
+  const res = await fetchFn(url, init);
+  if (!res || !res.ok) {
+    throw await classifyGitHubApiResponse(res, errCtx);
+  }
+  return res.json();
+}
+
+async function pushGitHubRemote(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
+    initGitHubRemoteCtx(gitState, options, 'push', true);
+
+  // 1. Check live remote branch ref
+  let refRes;
+  try {
+    refRes = await fetchFn(`${apiBase}/git/ref/heads/${encodeGitRefPath(branch)}`, {
+      headers: apiHeaders,
+      signal
+    });
+  } catch (err) {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause: err
+      });
+    }
+    throw new GitHubCloneError(
+      'NETWORK_OFFLINE',
+      `Unable to reach GitHub while pushing to '${owner}/${repo}': ${err && err.message ? err.message : String(err)}`,
+      { repo: `${owner}/${repo}`, cause: err }
+    );
+  }
+
+  let remoteExists = false;
+  let parentSha: string | null =
+    gitState && gitState.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  let baseTreeSha: string | null =
+    gitState && gitState.remoteBaseTreeSha ? String(gitState.remoteBaseTreeSha) : null;
+  let remoteTipSha: string | null = null;
+
+  const fetchCommitTree = async (sha: string) => {
+    const cRes = await fetchFn(`${apiBase}/git/commits/${encodeURIComponent(sha)}`, {
+      headers: apiHeaders,
+      signal
+    });
+    if (cRes && cRes.ok) {
+      const cj = await cRes.json();
+      if (cj && cj.tree && cj.tree.sha) return String(cj.tree.sha);
+    }
+    return null;
+  };
+
+  if (refRes && refRes.ok) {
+    const refJson = await refRes.json();
+    remoteExists = true;
+    remoteTipSha =
+      refJson && refJson.object && refJson.object.sha ? String(refJson.object.sha) : null;
+    const expectedBase =
+      parentSha ||
+      (gitState && gitState.remoteBranchTips && gitState.remoteBranchTips[branch]) ||
+      null;
+    if (expectedBase && remoteTipSha && remoteTipSha !== expectedBase) {
+      throw new GitHubCloneError(
+        'NON_FAST_FORWARD',
+        `! [rejected] ${branch} -> ${branch} (non-fast-forward)\nerror: failed to push some refs to '${remoteUrl}'\nhint: Updates were rejected because the remote contains work that you do not have locally. Run 'git pull' to integrate remote changes before pushing again.`,
+        { status: 422, repo: `${owner}/${repo}` }
+      );
+    }
+    parentSha = remoteTipSha || parentSha;
+    if (parentSha) baseTreeSha = (await fetchCommitTree(parentSha)) || baseTreeSha;
+  } else if (refRes && refRes.status === 404) {
+    remoteExists = false;
+    const fallbackBranch = (gitState && gitState.remoteDefaultBranch) || 'main';
+    if ((!parentSha || !baseTreeSha) && fallbackBranch !== branch) {
+      const defRefRes = await fetchFn(
+        `${apiBase}/git/ref/heads/${encodeGitRefPath(fallbackBranch)}`,
+        { headers: apiHeaders, signal }
+      );
+      if (defRefRes && defRefRes.ok) {
+        const defSha = (await defRefRes.json())?.object?.sha || null;
+        if (defSha && !parentSha) parentSha = String(defSha);
+        if (defSha && !baseTreeSha)
+          baseTreeSha = (await fetchCommitTree(String(defSha))) || baseTreeSha;
+      }
+    }
+  } else {
+    throw await classifyGitHubApiResponse(refRes, errCtx);
+  }
+
+  // 2. Compute minimal delta against remoteBaseFiles (partial-clone safe: never deletes skipped files)
+  const headFiles: Record<string, string> = Object.assign(
+    {},
+    (gitState && (gitState.headFiles || gitState.headSnapshot)) || {}
+  );
+  const baseFiles: Record<string, string> = Object.assign(
+    {},
+    (gitState && gitState.remoteBaseFiles) || {}
+  );
+  const addedOrModified: string[] = [];
+  const deletedPaths: string[] = [];
+
+  for (const [rel, content] of Object.entries(headFiles)) {
+    if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
+    if (!Object.prototype.hasOwnProperty.call(baseFiles, rel) || baseFiles[rel] !== content) {
+      addedOrModified.push(rel);
+    }
+  }
+  for (const rel of Object.keys(baseFiles)) {
+    if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
+    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+      deletedPaths.push(rel);
+    }
+  }
+
+  const localAhead = countLocalCommitsAhead(gitState, parentSha);
+  if (
+    remoteExists &&
+    addedOrModified.length === 0 &&
+    deletedPaths.length === 0 &&
+    localAhead === 0
+  ) {
+    return {
+      status: 'up-to-date',
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      previousSha: parentSha,
+      remoteSha: remoteTipSha || parentSha,
+      remoteTreeSha: baseTreeSha,
+      createdBranch: false,
+      filesPushed: 0,
+      filesDeleted: 0
+    };
+  }
+
+  let newCommitSha = parentSha;
+  let newTreeSha = baseTreeSha;
+
+  if (addedOrModified.length > 0 || deletedPaths.length > 0 || !parentSha) {
+    const treeEntries: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
+    for (const rel of addedOrModified) {
+      const blobJson = await ghApiJson(
+        fetchFn,
+        `${apiBase}/git/blobs`,
+        {
+          method: 'POST',
+          headers: apiHeaders,
+          body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
+          signal
+        },
+        errCtx
+      );
+      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: String(blobJson.sha) });
+    }
+    for (const rel of deletedPaths) {
+      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
+    }
+
+    const treePayload: Record<string, any> = { tree: treeEntries };
+    if (baseTreeSha) treePayload.base_tree = baseTreeSha;
+    const treeJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/trees`,
+      { method: 'POST', headers: apiHeaders, body: JSON.stringify(treePayload), signal },
+      errCtx
+    );
+    newTreeSha = String(treeJson.sha);
+
+    const commitMsg =
+      (typeof options.message === 'string' && options.message.trim()) ||
+      (gitState && Array.isArray(gitState.commits) && gitState.commits[0]?.message) ||
+      `Update ${branch} from CodeLab`;
+    const commitJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/commits`,
+      {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({
+          message: commitMsg,
+          tree: newTreeSha,
+          parents: parentSha ? [parentSha] : []
+        }),
+        signal
+      },
+      errCtx
+    );
+    newCommitSha = String(commitJson.sha);
+  }
+
+  // 6. Update existing ref (force: false) or create new branch ref
+  if (remoteExists) {
+    await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/refs/heads/${encodeGitRefPath(branch)}`,
+      {
+        method: 'PATCH',
+        headers: apiHeaders,
+        body: JSON.stringify({ sha: newCommitSha, force: false }),
+        signal
+      },
+      errCtx
+    );
+  } else {
+    await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/refs`,
+      {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: newCommitSha }),
+        signal
+      },
+      errCtx
+    );
+  }
+
+  // 7. Update local remote tracking metadata
+  if (gitState) {
+    gitState.remoteBaseCommitSha = newCommitSha;
+    if (newTreeSha) gitState.remoteBaseTreeSha = newTreeSha;
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    if (newCommitSha) gitState.remoteBranchTips[branch] = newCommitSha;
+    if (newTreeSha) {
+      gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+      gitState.remoteBranchTrees[branch] = newTreeSha;
+    }
+    gitState.remoteBaseFiles = { ...headFiles };
+    if (Array.isArray(gitState.commits) && gitState.commits[0] && newCommitSha) {
+      gitState.commits[0].remoteSha = newCommitSha;
+    }
+    gitState.remoteTracking = {
+      branch,
+      ahead: 0,
+      behind: 0,
+      remoteSha: newCommitSha,
+      unpublished: false,
+      status: 'identical',
+      fetchedAt: Date.now()
+    };
+    const scmMod = getScmModule();
+    if (scmMod && typeof scmMod.saveBranchTip === 'function') {
+      scmMod.saveBranchTip(gitState, branch);
+    }
+  }
+
+  return {
+    status: remoteExists ? 'pushed' : 'published',
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    previousSha: parentSha,
+    remoteSha: newCommitSha,
+    remoteTreeSha: newTreeSha,
+    createdBranch: !remoteExists,
+    filesPushed: addedOrModified.length,
+    filesDeleted: deletedPaths.length
+  };
+}
+
+async function createGitHubPullRequest(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, signal, apiBase, apiHeaders } = initGitHubRemoteCtx(
+    gitState,
+    options,
+    'pr',
+    true
+  );
+  const head = String(options.head || (gitState && gitState.branch) || '').trim();
+  const base = String(options.base || (gitState && gitState.remoteDefaultBranch) || 'main').trim();
+  const title = String(options.title || '').trim();
+  const body = typeof options.body === 'string' ? options.body : '';
+  if (!title || !head || !base || head === base) {
+    const msg = !title
+      ? 'Pull request title is required.'
+      : head === base
+        ? `Head branch '${head}' must differ from base branch '${base}'. Create and push a feature branch first.`
+        : 'Both head and base branch names are required to open a pull request.';
+    throw new GitHubCloneError('VALIDATION_FAILED', msg, { status: 422, repo: `${owner}/${repo}` });
+  }
+  const prJson = await ghApiJson(
+    fetchFn,
+    `${apiBase}/pulls`,
+    {
+      method: 'POST',
+      headers: apiHeaders,
+      body: JSON.stringify({ title, head, base, body }),
+      signal
+    },
+    { owner, repo, action: 'pr', refName: head, hasToken: true }
+  );
+  return {
+    number: prJson.number,
+    url: prJson.html_url || `${remoteUrl.replace(/\.git$/, '')}/pull/${prJson.number}`,
+    title: prJson.title || title,
+    state: prJson.state || 'open',
+    head,
+    base,
+    owner,
+    repo
+  };
 }
 
 // =========================================================================
@@ -3609,10 +4780,22 @@ async function fetchTextFromCdn(fetchImpl, url) {
   return null;
 }
 
-async function resolvePackageMetadata(fetchImpl, name, range) {
+function isValidNpmPackageName(name) {
+  if (typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 214) return false;
+  if (trimmed.includes('..') || /\s/.test(trimmed)) return false;
+  return /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i.test(trimmed);
+}
+
+async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
+  const strictVersion = Boolean(opts && opts.strictVersion);
+  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
   for (const base of CDN_NPM_BASES) {
-    const urls = range
-      ? [`${base}/${name}@${range}/package.json`, `${base}/${name}/package.json`]
+    const urls = effectiveRange
+      ? strictVersion
+        ? [`${base}/${name}@${effectiveRange}/package.json`]
+        : [`${base}/${name}@${effectiveRange}/package.json`, `${base}/${name}/package.json`]
       : [`${base}/${name}/package.json`];
     for (const url of urls) {
       const text = await fetchTextFromCdn(fetchImpl, url);
@@ -3633,28 +4816,39 @@ async function resolvePackageMetadata(fetchImpl, name, range) {
 
 // Download a package's entry module, its relative submodules and record its
 // declared dependencies so the caller can resolve them transitively.
-async function downloadPackageFiles(fetchImpl, name, range, seen) {
-  const meta = await resolvePackageMetadata(fetchImpl, name, range);
+async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
+  const strict = Boolean(opts && opts.strict);
+  const force = Boolean(opts && opts.force);
+  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  const meta = await resolvePackageMetadata(fetchImpl, name, effectiveRange, {
+    strictVersion: Boolean(strict && effectiveRange)
+  });
   if (!meta) {
-    const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
-    if (fallback) {
-      const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
-      return {
-        ok: true,
-        offline: true,
-        version: v,
-        entry: 'index.js',
-        files: [{ rel: 'index.js', content: fallback }],
-        deps: []
-      };
+    if (!strict) {
+      const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
+      if (fallback) {
+        const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
+        return {
+          ok: true,
+          offline: true,
+          version: v,
+          entry: 'index.js',
+          files: [{ rel: 'index.js', content: fallback }],
+          deps: []
+        };
+      }
     }
-    return { ok: false, reason: `${name}: package metadata not found on the registry (offline?)` };
+    const specLabel = effectiveRange ? `${name}@${effectiveRange}` : name;
+    return {
+      ok: false,
+      reason: `${specLabel}: package metadata not found on the registry (invalid package/version or offline)`
+    };
   }
 
   const activeCdnBase = meta._resolvedCdnBase || CDN_NPM_BASE;
   const version = meta.version;
   const key = `${name}@${version}`;
-  if (seen.has(key)) {
+  if (!force && seen.has(key)) {
     return {
       ok: true,
       deduped: true,
@@ -3946,6 +5140,8 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   const lineCb = typeof options.onLine === 'function' ? options.onLine : null;
   const isDev = Boolean(options.dev);
   const deferManifestWrite = Boolean(options.deferManifestWrite);
+  const strict = Boolean(options.strict);
+  const replaceExisting = Boolean(options.replaceExisting);
 
   const fetchImpl = packageCtxFetch(ctx);
   const seen =
@@ -3958,10 +5154,17 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   const queue = [];
   const requested = new Set();
   const directMap = new Map();
+  const failed = [];
 
   for (const rawSpec of pkgSpecs || []) {
     const { name: pkgName, range } = parsePackageSpec(rawSpec);
     if (!pkgName) continue;
+    if (strict && !isValidNpmPackageName(pkgName)) {
+      const reason = `${pkgName}: invalid npm package name`;
+      failed.push({ name: pkgName, range, reason });
+      if (lineCb) lineCb({ name: pkgName, error: reason });
+      continue;
+    }
     if (!directMap.has(pkgName)) {
       directMap.set(pkgName, { name: pkgName, range, version: null });
     }
@@ -3972,14 +5175,31 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   }
 
   const installed = [];
-  let warning = null;
+  let warning = failed.length > 0 ? failed[0].reason : null;
 
   await drainDynamicQueue(queue, PACKAGE_INSTALL_CONCURRENCY, async (item) => {
+    if (replaceExisting && item.direct) {
+      for (const key of Array.from(seen)) {
+        if (typeof key === 'string' && key.startsWith(`${item.name}@`)) {
+          seen.delete(key);
+        }
+      }
+    }
     const info = fetchImpl
-      ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen)
+      ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen, {
+          strict: Boolean(strict && item.direct),
+          force: Boolean(replaceExisting && item.direct)
+        })
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
     if (!info.ok) {
+      if (strict && item.direct) {
+        directMap.delete(item.name);
+        failed.push({ name: item.name, range: item.range, reason: info.reason });
+        if (!warning) warning = info.reason;
+        if (lineCb) lineCb({ name: item.name, error: info.reason });
+        return;
+      }
       // Final fallback: an empty stub so offline demos still resolve the module.
       writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, {
         version: '0.0.0',
@@ -3992,7 +5212,13 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
       return;
     }
 
-    writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, info);
+    const targetDirs = installTargetDirs(ctx, item.name);
+    if (replaceExisting && item.direct) {
+      for (const modDir of targetDirs) {
+        removeDirRecursive(ctx.vfs, modDir, ctx.emitMutation);
+      }
+    }
+    writeInstalledPackageFiles(ctx, targetDirs, item.name, info);
     const resolvedVersion = info.version || '1.0.0';
     installed.push({ name: item.name, version: resolvedVersion });
     if (lineCb)
@@ -4016,7 +5242,13 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     writeInstallManifests(ctx, directSpecs, installed, isDev);
   }
 
-  return { directSpecs, installed, warning };
+  return {
+    ok: failed.length === 0 && (directSpecs.length > 0 || (pkgSpecs || []).length === 0),
+    directSpecs,
+    installed,
+    failed,
+    warning
+  };
 }
 
 async function installPackage(pkgSpec, ctx, onLine, opts) {
@@ -4129,6 +5361,30 @@ function uninstallPackage(pkgName, ctx) {
   }
   if (changed) {
     writePackageJson(ctx.vfs, pkgPath, pkgData, ctx.emitMutation);
+  }
+
+  try {
+    const lockPath = PosixPath.join(PosixPath.dirname(pkgPath), 'package-lock.json');
+    if (ctx.vfs && typeof ctx.vfs.existsSync === 'function' && ctx.vfs.existsSync(lockPath)) {
+      const rawLock = String(ctx.vfs.readFileSync(lockPath, 'utf8') || '');
+      const parsedLock = JSON.parse(rawLock);
+      const lockKey = `node_modules/${pkgName}`;
+      if (parsedLock && parsedLock.packages && lockKey in parsedLock.packages) {
+        delete parsedLock.packages[lockKey];
+        ctx.vfs.writeFileSync(lockPath, JSON.stringify(parsedLock, null, 2) + '\n');
+        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('modify', lockPath);
+      }
+    }
+  } catch (err) {
+    _shellLogger.debug('Could not update package-lock.json during uninstallPackage.', err);
+  }
+
+  if (ctx.shell && ctx.shell._cdnSeen instanceof Set) {
+    for (const key of Array.from(ctx.shell._cdnSeen)) {
+      if (typeof key === 'string' && key.startsWith(`${pkgName}@`)) {
+        ctx.shell._cdnSeen.delete(key);
+      }
+    }
   }
 
   const targetDirs = ['/workspace/node_modules/' + pkgName];
@@ -7253,9 +8509,12 @@ const COREUTILS = {
       let lastProgressPct = -1;
 
       try {
+        const activeToken =
+          (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
         const result = await cloneGitHubRepository(repoArg, ctx.vfs, {
           targetDir,
           branch: branchOpt,
+          token: activeToken || undefined,
           fetchImpl: ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined,
           signal: ctx.signal,
           onFile: (absPath) => ctx.emitMutation('create', absPath),
@@ -7301,6 +8560,31 @@ const COREUTILS = {
         gitState.headFiles = clonedHead;
         gitState.commits = result.commits;
         gitState.headCommit = (result.commits && result.commits[0] && result.commits[0].hash) || '';
+        gitState.remoteBaseCommitSha = result.remoteCommitSha || null;
+        gitState.remoteBaseTreeSha = result.remoteTreeSha || null;
+        gitState.remoteDefaultBranch = result.defaultBranch || result.branch;
+        gitState.remoteBaseFiles = Object.assign({}, clonedHead);
+        if (!gitState.remoteBranchTips || typeof gitState.remoteBranchTips !== 'object') {
+          gitState.remoteBranchTips = {};
+        }
+        if (result.remoteCommitSha) {
+          gitState.remoteBranchTips[result.branch] = result.remoteCommitSha;
+        }
+        if (!gitState.remoteBranchTrees || typeof gitState.remoteBranchTrees !== 'object') {
+          gitState.remoteBranchTrees = {};
+        }
+        if (result.remoteTreeSha) {
+          gitState.remoteBranchTrees[result.branch] = result.remoteTreeSha;
+        }
+        gitState.remoteTracking = {
+          branch: result.branch,
+          ahead: 0,
+          behind: 0,
+          remoteSha: result.remoteCommitSha || null,
+          unpublished: false,
+          status: 'identical',
+          fetchedAt: Date.now()
+        };
         stagedMap.clear();
 
         const count = Math.max(1, result.filesWritten);
@@ -7847,7 +9131,7 @@ const COREUTILS = {
 
       if (gitState.branches.has(target) && !args.includes('--')) {
         if (scmMod && typeof scmMod.checkoutBranch === 'function') {
-          const chkRes = scmMod.checkoutBranch(ctx.shell, target, undefined, {
+          const chkRes = scmMod.checkoutBranch(ctx.shell, target, {
             force: forceCheckout
           });
           if (!chkRes.ok) {
@@ -7967,12 +9251,12 @@ const COREUTILS = {
           /^HEAD(?:~\d*|\^+)$/i.test(firstArg) ||
           (scmMod &&
             typeof scmMod.resolveCommitRef === 'function' &&
-            scmMod.resolveCommitRef(gitState, firstArg) !== null));
+            scmMod.resolveCommitRef(gitState, firstArg).commit !== null));
 
       if (
         isCommitRef &&
         rawPositional.length === 1 &&
-        firstArg !== 'HEAD' &&
+        (firstArg !== 'HEAD' || isHard) &&
         scmMod &&
         typeof scmMod.resetToRef === 'function'
       ) {
@@ -7984,10 +9268,7 @@ const COREUTILS = {
             stderr: (resetRes.error || `fatal: ambiguous argument '${firstArg}'`) + '\n'
           };
         }
-        const out =
-          isHard && resetRes.commit
-            ? `HEAD is now at ${resetRes.commit.hash} ${resetRes.commit.message}\n`
-            : '';
+        const out = isHard && resetRes.message ? `${resetRes.message}\n` : '';
         return { code: 0, stdout: out, stderr: '' };
       }
 
@@ -8158,31 +9439,71 @@ const COREUTILS = {
     }
 
     if (subcmd === 'pull' || subcmd === 'fetch') {
-      const remoteUrl = gitState.remoteUrl || gitState.remotes.origin;
-      if (!remoteUrl) {
-        return { code: 1, stdout: '', stderr: 'fatal: No remote repository specified.\n' };
-      }
+      const positional = args.slice(1).filter((a) => !a.startsWith('-'));
+      const explicitRemote = positional[0] || null;
+      const explicitBranch = positional[1] || null;
+      const activeToken =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
+      const fetchImpl = ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined;
       if (subcmd === 'fetch') {
-        return {
-          code: 0,
-          stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${gitState.branch} -> FETCH_HEAD\n`,
-          stderr: ''
-        };
+        try {
+          const res = await fetchGitHubRemote(gitState, {
+            remote: explicitRemote,
+            branch: explicitBranch || gitState.branch,
+            token: activeToken || undefined,
+            fetchImpl,
+            signal: ctx.signal
+          });
+          const cleanUrl = res.remoteUrl.replace(/\.git$/, '');
+          if (res.unpublished) {
+            return {
+              code: 0,
+              stdout: `From ${cleanUrl}\n * [unpublished]     ${res.branch} (not yet on origin; ahead ${res.ahead})\n`,
+              stderr: ''
+            };
+          }
+          const shortSha = res.remoteSha ? res.remoteSha.slice(0, 7) : 'HEAD';
+          const statusLine =
+            res.ahead === 0 && res.behind === 0
+              ? `Your branch '${res.branch}' is up to date with 'origin/${res.branch}'.`
+              : `Your branch '${res.branch}' is ahead ${res.ahead}, behind ${res.behind} relative to 'origin/${res.branch}' (${shortSha}).`;
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${res.branch} -> FETCH_HEAD (${shortSha})\n${statusLine}\n`,
+            stderr: ''
+          };
+        } catch (err) {
+          if (ctx.signal && ctx.signal.aborted) {
+            return { code: 130, stdout: '', stderr: '', aborted: true };
+          }
+          const msg = err && err.message ? err.message : String(err);
+          return { code: 1, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
+        }
       }
       try {
-        const result = await cloneGitHubRepository(remoteUrl, ctx.vfs, {
+        const result = await pullGitHubRemote(gitState, ctx.vfs, {
+          remote: explicitRemote,
+          branch: explicitBranch || gitState.branch,
           targetDir: repoRoot,
-          branch: gitState.branch,
-          fetchImpl: ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined,
+          token: activeToken || undefined,
+          fetchImpl,
           signal: ctx.signal,
-          onFile: (absPath) => ctx.emitMutation('change', absPath)
+          onFile: (absPath) => ctx.emitMutation('change', absPath),
+          onDelete: (absPath) => ctx.emitMutation('delete', absPath)
         });
-        const pulledHead = Object.assign({}, result.headSnapshot);
-        gitState.headSnapshot = pulledHead;
-        gitState.headFiles = pulledHead;
+        const cleanUrl = result.remoteUrl.replace(/\.git$/, '');
+        if (result.status === 'up-to-date') {
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\nAlready up to date.\n`,
+            stderr: ''
+          };
+        }
+        const totalChanged = result.updatedFiles.length + result.removedFiles.length;
+        const summary = `Updating to ${result.remoteSha.slice(0, 7)}\nFast-forward (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
         return {
           code: 0,
-          stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${result.branch} -> FETCH_HEAD\nAlready up to date.\n`,
+          stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${summary}`,
           stderr: ''
         };
       } catch (err) {
@@ -8262,25 +9583,39 @@ const COREUTILS = {
           return {
             code: 1,
             stdout: '',
-            stderr: (res.error || `merge: ${sourceBranch} - not something we can merge`) + '\n'
+            stderr: (res.message || `merge: ${sourceBranch} - not something we can merge`) + '\n'
           };
         }
         if (res.conflicts && res.conflicts.length > 0) {
           return {
             code: 1,
             stdout:
-              res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') +
-              '\nAutomatic merge failed; fix conflicts and then commit the result.\n',
+              (res.message ||
+                res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') +
+                  '\nAutomatic merge failed; fix conflicts and then commit the result.') + '\n',
             stderr: ''
           };
         }
-        if (res.fastForward && res.commit) {
-          return { code: 0, stdout: `Updating ..${res.commit.hash}\nFast-forward\n`, stderr: '' };
+        if (res.ok && !res.commitHash) {
+          return { code: 0, stdout: (res.message || 'Already up to date.') + '\n', stderr: '' };
         }
-        if (res.commit) {
+        if (res.fastForward && res.commitHash) {
           return {
             code: 0,
-            stdout: `Merge made by the 'ort' strategy.\n[${gitState.branch} ${res.commit.hash}] ${res.commit.message}\n`,
+            stdout: (res.message || `Updating ..${res.commitHash}\nFast-forward`) + '\n',
+            stderr: ''
+          };
+        }
+        if (res.commitHash) {
+          const headCommitObj =
+            Array.isArray(gitState.commits) && gitState.commits[0]?.hash === res.commitHash
+              ? gitState.commits[0]
+              : null;
+          const mergeMsg =
+            headCommitObj?.message || `Merge branch '${sourceBranch}' into ${gitState.branch}`;
+          return {
+            code: 0,
+            stdout: `${res.message || "Merge made by the 'ort' strategy."}\n[${gitState.branch} ${res.commitHash}] ${mergeMsg}\n`,
             stderr: ''
           };
         }
@@ -8317,9 +9652,15 @@ const COREUTILS = {
     if (subcmd === 'show') {
       const ref = args.slice(1).find((a) => !a.startsWith('-')) || 'HEAD';
       if (scmMod && typeof scmMod.showCommit === 'function') {
-        const out = scmMod.showCommit(gitState, ref);
-        if (!out) return { code: 128, stdout: '', stderr: `fatal: bad object ${ref}\n` };
-        return { code: 0, stdout: out, stderr: '' };
+        const showRes = scmMod.showCommit(gitState, ref);
+        if (!showRes.ok) {
+          return {
+            code: 128,
+            stdout: '',
+            stderr: showRes.output || `fatal: bad object ${ref}\n`
+          };
+        }
+        return { code: 0, stdout: showRes.output, stderr: '' };
       }
       return { code: 128, stdout: '', stderr: `fatal: bad object ${ref}\n` };
     }
@@ -8330,17 +9671,31 @@ const COREUTILS = {
       const rel = toRepoRel(fileArg);
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       if (scmMod && typeof scmMod.blameFile === 'function') {
-        const out = scmMod.blameFile(gitState, rel, liveFiles);
-        if (!out && !Object.prototype.hasOwnProperty.call(liveFiles, rel)) {
-          return { code: 128, stdout: '', stderr: `fatal: no such path '${fileArg}' in HEAD\n` };
+        const liveContent = Object.prototype.hasOwnProperty.call(liveFiles, rel)
+          ? liveFiles[rel]
+          : undefined;
+        const blameRes = scmMod.blameFile(gitState, rel, liveContent);
+        if (!blameRes.ok) {
+          return {
+            code: 128,
+            stdout: '',
+            stderr: blameRes.output || `fatal: no such path '${fileArg}' in HEAD\n`
+          };
         }
-        return { code: 0, stdout: out, stderr: '' };
+        return { code: 0, stdout: blameRes.output, stderr: '' };
       }
       return { code: 128, stdout: '', stderr: `fatal: no such path '${fileArg}' in HEAD\n` };
     }
 
     if (subcmd === 'push') {
-      const remoteUrl = gitState.remoteUrl || (gitState.remotes && gitState.remotes.origin);
+      const positional = args.slice(1).filter((a) => !a.startsWith('-'));
+      const explicitRemote = positional[0] || null;
+      const explicitBranch = positional[1] || null;
+      const remoteUrl =
+        (explicitRemote && gitState.remotes && gitState.remotes[explicitRemote]) ||
+        explicitRemote ||
+        gitState.remoteUrl ||
+        (gitState.remotes && gitState.remotes.origin);
       if (!remoteUrl) {
         return {
           code: 128,
@@ -8349,11 +9704,44 @@ const COREUTILS = {
             'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n'
         };
       }
-      return {
-        code: 128,
-        stdout: '',
-        stderr: `fatal: Authentication required to push to '${remoteUrl}' from browser sandbox.\n`
-      };
+      const activeToken =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
+      const fetchImpl = ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined;
+      try {
+        const res = await pushGitHubRemote(gitState, {
+          remote: explicitRemote,
+          branch: explicitBranch || gitState.branch,
+          token: activeToken || undefined,
+          fetchImpl,
+          signal: ctx.signal
+        });
+        const cleanUrl = res.remoteUrl.replace(/\.git$/, '');
+        if (res.status === 'up-to-date') {
+          return { code: 0, stdout: 'Everything up-to-date\n', stderr: '' };
+        }
+        if (res.createdBranch) {
+          return {
+            code: 0,
+            stdout: `To ${cleanUrl}\n * [new branch]      ${res.branch} -> ${res.branch}\n`,
+            stderr: ''
+          };
+        }
+        const oldShort = res.previousSha ? res.previousSha.slice(0, 7) : '0000000';
+        const newShort = res.remoteSha ? res.remoteSha.slice(0, 7) : 'HEAD';
+        return {
+          code: 0,
+          stdout: `To ${cleanUrl}\n   ${oldShort}..${newShort}  ${res.branch} -> ${res.branch}\n`,
+          stderr: ''
+        };
+      } catch (err) {
+        if (ctx.signal && ctx.signal.aborted) {
+          return { code: 130, stdout: '', stderr: '', aborted: true };
+        }
+        const msg = err && err.message ? err.message : String(err);
+        const exitCode =
+          err && (err.code === 'TOKEN_REQUIRED' || err.code === 'NON_GITHUB_REMOTE') ? 128 : 1;
+        return { code: exitCode, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
+      }
     }
 
     if (subcmd === 'log') {
@@ -8507,27 +9895,30 @@ const COREUTILS = {
               continue;
             }
             if (!trimmed) continue;
-            const stepRes = await executeInVirtualRuntime({
-              mode: 'repl',
-              replSessionId,
-              replCode: String(line),
-              printReplResult: true,
-              env: ctx.env,
-              cwd: ctx.cwd,
-              vfs: ctx.vfs,
-              activePortTable: ctx.shell ? ctx.shell.portTable : null,
-              pid: ctx.pid,
-              onRequestStdin,
-              onStdout: (t) => {
-                fullOut += t;
-                if (ctx.onStdout) ctx.onStdout(t);
+            const stepRes = await executeJsInShellRuntime(
+              {
+                mode: 'repl',
+                replSessionId,
+                replCode: String(line),
+                printReplResult: true,
+                env: ctx.env,
+                cwd: ctx.cwd,
+                vfs: ctx.vfs,
+                activePortTable: ctx.shell ? ctx.shell.portTable : null,
+                pid: ctx.pid,
+                onRequestStdin,
+                onStdout: (t) => {
+                  fullOut += t;
+                  if (ctx.onStdout) ctx.onStdout(t);
+                },
+                onStderr: (t) => {
+                  fullErr += t;
+                  if (ctx.onStderr) ctx.onStderr(t);
+                },
+                signal: ctx.signal
               },
-              onStderr: (t) => {
-                fullErr += t;
-                if (ctx.onStderr) ctx.onStderr(t);
-              },
-              signal: ctx.signal
-            });
+              ctx
+            );
             void stepRes;
           }
         } finally {
@@ -8974,12 +10365,38 @@ const COREUTILS = {
     let target = testFiles[0];
     if (!target && ctx.vfs) {
       try {
-        const allFiles = Object.keys(
-          typeof ctx.vfs.toSnapshot === 'function'
-            ? ctx.vfs.toSnapshot('/workspace')
-            : ctx.vfs.files || {}
-        );
-        target = allFiles.find((f) => /(?:^|\/)(?:test_.*|.*_test|test)\.py$/i.test(f));
+        const searchDir =
+          (typeof ctx.cwd === 'string' && ctx.cwd.trim() ? ctx.cwd : '/workspace').replace(
+            /\/+$/,
+            ''
+          ) || '/workspace';
+        const testFileRe = /(?:^|\/)(?:test_.*|.*_test|test)\.py$/i;
+        if (typeof ctx.vfs.toSnapshot === 'function') {
+          const cwdFiles = Object.keys(ctx.vfs.toSnapshot(searchDir));
+          target = cwdFiles.find((f) => testFileRe.test(f));
+          if (!target && searchDir !== '/workspace') {
+            const wsFiles = Object.keys(ctx.vfs.toSnapshot('/workspace'));
+            const foundInWs = wsFiles.find((f) => testFileRe.test(f));
+            if (foundInWs) {
+              target = foundInWs.startsWith('/') ? foundInWs : `/workspace/${foundInWs}`;
+            }
+          }
+        } else if (typeof ctx.vfs.getSnapshot === 'function') {
+          const entries = ctx.vfs.getSnapshot();
+          const filePaths = Array.isArray(entries)
+            ? entries
+                .filter((e: any) => e && !e.isDirectory && !e.deleted && typeof e.path === 'string')
+                .map((e: any) => e.path)
+            : [];
+          const prefix = `${searchDir}/`;
+          target =
+            filePaths.find(
+              (p: string) => p.startsWith(prefix) && testFileRe.test(p.slice(prefix.length))
+            ) || filePaths.find((p: string) => p.startsWith('/workspace/') && testFileRe.test(p));
+        } else {
+          const allFiles = Object.keys(ctx.vfs.files || {});
+          target = allFiles.find((f) => testFileRe.test(f));
+        }
       } catch (err) {
         void err;
       }
@@ -8989,38 +10406,472 @@ const COREUTILS = {
   },
 
   async pip(args, ctx) {
-    if (args.length === 0 || args[0] === '--version' || args[0] === '-V') {
+    const PIP_HELP = [
+      'Usage:',
+      '  pip <command> [options]',
+      '',
+      'Commands:',
+      '  install      Install packages (PyPI pure-Python wheels & Pyodide packages)',
+      '  uninstall    Uninstall packages',
+      '  list         List installed packages',
+      '  freeze       Output installed packages in requirements format',
+      '  show         Show information about installed packages',
+      '',
+      'General Options:',
+      '  -h, --help      Show help',
+      '  -V, --version   Show version and exit',
+      ''
+    ].join('\n');
+
+    if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
+      return { code: 0, stdout: PIP_HELP, stderr: '' };
+    }
+
+    if (args[0] === '--version' || args[0] === '-V') {
       return { code: 0, stdout: 'pip 24.0 from /usr/lib/python/pip (python 3.12)\n', stderr: '' };
     }
-    if (args[0] === 'install') {
-      const pkgs = args.slice(1).filter((p) => !p.startsWith('-'));
-      const toolchain =
-        (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
-        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
-        (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
-      if (toolchain && typeof toolchain.installPackages === 'function') {
-        const res = await toolchain.installPackages(pkgs);
-        if (res.ok) {
+
+    const sub = args[0];
+    const rest = args.slice(1);
+
+    const resolveReqPath = (reqPath: string, baseDir?: string): string => {
+      if (PosixPath.isAbsolute(reqPath)) return PosixPath.normalize(reqPath);
+      if (!baseDir && typeof ctx.resolvePath === 'function') {
+        return ctx.resolvePath(reqPath);
+      }
+      const cwd = baseDir || ctx.cwd || '/workspace';
+      return PosixPath.normalize(PosixPath.join(cwd, reqPath));
+    };
+
+    const readVfsFile = (resolvedPath: string, rawPath: string): string | null => {
+      if (!ctx.vfs) return null;
+      if (typeof ctx.vfs.existsSync === 'function' && typeof ctx.vfs.readFileSync === 'function') {
+        if (ctx.vfs.existsSync(resolvedPath)) {
+          return String(ctx.vfs.readFileSync(resolvedPath, 'utf8'));
+        }
+        return null;
+      }
+      const files = ctx.vfs.files;
+      if (files instanceof Map) {
+        const candidate =
+          files.get(resolvedPath) ??
+          files.get(resolvedPath.replace(/^\/+/, '')) ??
+          files.get(rawPath);
+        if (candidate !== undefined) return String(candidate);
+      } else if (files && typeof files === 'object') {
+        const noLead = resolvedPath.replace(/^\/+/, '');
+        if (Object.prototype.hasOwnProperty.call(files, resolvedPath)) {
+          return String(files[resolvedPath]);
+        }
+        if (Object.prototype.hasOwnProperty.call(files, noLead)) {
+          return String(files[noLead]);
+        }
+        if (Object.prototype.hasOwnProperty.call(files, rawPath)) {
+          return String(files[rawPath]);
+        }
+      }
+      return null;
+    };
+
+    const loadRequirementsFile = (
+      reqPath: string,
+      baseDir?: string,
+      visited: Set<string> = new Set()
+    ): { ok: boolean; specs: string[]; error?: string } => {
+      const resolved = resolveReqPath(reqPath, baseDir);
+      if (visited.has(resolved)) return { ok: true, specs: [] };
+      visited.add(resolved);
+      const content = readVfsFile(resolved, reqPath);
+      if (content === null) {
+        return {
+          ok: false,
+          specs: [],
+          error: `ERROR: Could not open requirements file: [Errno 2] No such file or directory: '${reqPath}'\n`
+        };
+      }
+      const specs: string[] = [];
+      const fileDir = PosixPath.dirname(resolved);
+      for (const rawLine of content.split(/\r?\n/)) {
+        const withoutComment = rawLine.replace(/(?:^|\s)#.*$/, '').trim();
+        if (!withoutComment) continue;
+        const nestedMatch = /^(?:-r|--requirement)(?:=|\s+)(.+)$/.exec(withoutComment);
+        if (nestedMatch) {
+          const nested = loadRequirementsFile(nestedMatch[1].trim(), fileDir, visited);
+          if (!nested.ok) return nested;
+          specs.push(...nested.specs);
+          continue;
+        }
+        specs.push(withoutComment);
+      }
+      return { ok: true, specs };
+    };
+
+    const getToolchain = () =>
+      (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
+      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+      (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
+
+    const noToolchainResult = () => ({
+      code: 1,
+      stdout: '',
+      stderr:
+        'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
+    });
+
+    if (sub === 'install') {
+      let upgrade = false;
+      let noDeps = false;
+      let quiet = false;
+      const specs: string[] = [];
+
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
           return {
             code: 0,
-            stdout: `Successfully installed ${res.installed.join(', ') || 'packages'}\n`,
+            stdout:
+              'Usage: pip install [options] <requirement specifier> ...\n\nOptions:\n  -r, --requirement <file>  Install from the given requirements file\n  -U, --upgrade             Upgrade all specified packages\n  --no-deps                 Do not install package dependencies\n  -q, --quiet               Give less output\n',
             stderr: ''
           };
         }
+        if (arg === '-U' || arg === '--upgrade') {
+          upgrade = true;
+          continue;
+        }
+        if (arg === '--no-deps') {
+          noDeps = true;
+          continue;
+        }
+        if (arg === '-q' || arg === '--quiet') {
+          quiet = true;
+          continue;
+        }
+        if (arg === '-r' || arg === '--requirement') {
+          const reqFile = rest[++i];
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `ERROR: ${arg} option requires an argument\n`
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('--requirement=')) {
+          const reqFile = arg.slice('--requirement='.length);
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: 'ERROR: --requirement option requires an argument\n'
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-r') && arg.length > 2) {
+          const reqFile = arg.slice(2);
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          specs.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        specs.push(arg);
+      }
+
+      if (specs.length === 0) {
         return {
           code: 1,
           stdout: '',
-          stderr: `ERROR: Could not find a version that satisfies the requirement ${res.error || pkgs.join(', ')}\n`
+          stderr: 'ERROR: You must give at least one requirement to install (see "pip --help")\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.installPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.installPackages(specs, { upgrade, noDeps });
+      if (res.ok) {
+        return {
+          code: 0,
+          stdout: quiet ? '' : `Successfully installed ${res.installed.join(' ') || 'packages'}\n`,
+          stderr: ''
         };
       }
       return {
         code: 1,
         stdout: '',
-        stderr:
-          'pip: Python WebAssembly toolchain is not enabled. Enable pythonExtension from "@innovatorved/code-lab/extensions/python".\n'
+        stderr: `ERROR: ${res.error || `Could not find a version that satisfies the requirement ${specs.join(', ')}`}\n`
       };
     }
-    return { code: 0, stdout: 'pip 24.0 (Pyodide micropip)\n', stderr: '' };
+
+    if (sub === 'list') {
+      let format = 'columns';
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout:
+              'Usage: pip list [options]\n\nOptions:\n  --format <columns|freeze>  Select the output format\n',
+            stderr: ''
+          };
+        }
+        if (arg === '--format' && rest[i + 1]) {
+          format = rest[++i];
+          continue;
+        }
+        if (arg.startsWith('--format=')) {
+          format = arg.slice('--format='.length);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.listPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.listPackages();
+      if (!res.ok) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `ERROR: ${res.error || 'Failed to list packages'}\n`
+        };
+      }
+      if (res.packages.length === 0) {
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      if (format === 'freeze') {
+        return {
+          code: 0,
+          stdout: res.packages.map((p: any) => `${p.name}==${p.version}`).join('\n') + '\n',
+          stderr: ''
+        };
+      }
+      const nameWidth = Math.max(
+        'Package'.length,
+        ...res.packages.map((p: any) => String(p.name || '').length)
+      );
+      const verWidth = Math.max(
+        'Version'.length,
+        ...res.packages.map((p: any) => String(p.version || '').length)
+      );
+      const lines = [
+        `${'Package'.padEnd(nameWidth)} ${'Version'.padEnd(verWidth)}`,
+        `${'-'.repeat(nameWidth)} ${'-'.repeat(verWidth)}`,
+        ...res.packages.map(
+          (p: any) => `${String(p.name || '').padEnd(nameWidth)} ${String(p.version || '')}`
+        )
+      ];
+      return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
+    }
+
+    if (sub === 'freeze') {
+      for (const arg of rest) {
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout: 'Usage: pip freeze\n\nOutput installed packages in requirements format.\n',
+            stderr: ''
+          };
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.freezePackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.freezePackages();
+      if (!res.ok) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `ERROR: ${res.error || 'Failed to freeze packages'}\n`
+        };
+      }
+      return {
+        code: 0,
+        stdout: res.lines.length > 0 ? res.lines.join('\n') + '\n' : '',
+        stderr: ''
+      };
+    }
+
+    if (sub === 'show') {
+      const names: string[] = [];
+      for (const arg of rest) {
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout: 'Usage: pip show <package> ...\n\nShow information about installed packages.\n',
+            stderr: ''
+          };
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        names.push(arg);
+      }
+
+      if (names.length === 0) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERROR: Please provide a package name or names.\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.showPackage !== 'function') {
+        return noToolchainResult();
+      }
+
+      const blocks: string[] = [];
+      const missing: string[] = [];
+      for (const pkg of names) {
+        const res = await toolchain.showPackage(pkg);
+        if (res.ok && res.info) {
+          const info = res.info;
+          blocks.push(
+            [
+              `Name: ${info.name}`,
+              `Version: ${info.version}`,
+              `Summary: ${info.summary || ''}`,
+              `Home-page: ${info.homePage || ''}`,
+              `Author: ${info.author || ''}`,
+              `License: ${info.license || ''}`,
+              `Location: ${info.location || '/lib/python3.12/site-packages'}`,
+              `Requires: ${Array.isArray(info.requires) ? info.requires.join(', ') : ''}`
+            ].join('\n') + '\n'
+          );
+        } else {
+          missing.push(pkg);
+        }
+      }
+
+      if (missing.length > 0) {
+        return {
+          code: 1,
+          stdout: blocks.join('---\n'),
+          stderr: `WARNING: Package(s) not found: ${missing.join(', ')}\n`
+        };
+      }
+
+      return { code: 0, stdout: blocks.join('---\n'), stderr: '' };
+    }
+
+    if (sub === 'uninstall') {
+      let quiet = false;
+      const names: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '-h' || arg === '--help') {
+          return {
+            code: 0,
+            stdout:
+              'Usage: pip uninstall [options] <package> ...\n\nOptions:\n  -y, --yes                 Do not ask for confirmation of uninstall deletions\n  -r, --requirement <file>  Uninstall all the packages listed in the given requirements file\n  -q, --quiet               Give less output\n',
+            stderr: ''
+          };
+        }
+        if (arg === '-y' || arg === '--yes') {
+          continue;
+        }
+        if (arg === '-q' || arg === '--quiet') {
+          quiet = true;
+          continue;
+        }
+        if (arg === '-r' || arg === '--requirement') {
+          const reqFile = rest[++i];
+          if (!reqFile) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: `ERROR: ${arg} option requires an argument\n`
+            };
+          }
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          names.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('--requirement=')) {
+          const reqFile = arg.slice('--requirement='.length);
+          const loaded = loadRequirementsFile(reqFile);
+          if (!loaded.ok) {
+            return { code: 1, stdout: '', stderr: loaded.error };
+          }
+          names.push(...loaded.specs);
+          continue;
+        }
+        if (arg.startsWith('-')) {
+          return { code: 1, stdout: '', stderr: `ERROR: no such option: ${arg}\n` };
+        }
+        names.push(arg);
+      }
+
+      if (names.length === 0) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: 'ERROR: You must give at least one requirement to uninstall (see "pip --help")\n'
+        };
+      }
+
+      const toolchain = getToolchain();
+      if (!toolchain || typeof toolchain.uninstallPackages !== 'function') {
+        return noToolchainResult();
+      }
+
+      const res = await toolchain.uninstallPackages(names);
+      if (res.ok) {
+        return {
+          code: 0,
+          stdout: quiet ? '' : `Successfully uninstalled ${res.uninstalled.join(' ')}\n`,
+          stderr: ''
+        };
+      }
+      return {
+        code: 1,
+        stdout: '',
+        stderr: `ERROR: ${res.error || `Cannot uninstall ${names.join(', ')}`}\n`
+      };
+    }
+
+    return {
+      code: 1,
+      stdout: '',
+      stderr: `ERROR: unknown command "${sub}"\nUse "pip --help" for a list of available commands.\n`
+    };
+  },
+
+  async pip3(args, ctx) {
+    return COREUTILS['pip'](args, ctx);
   },
 
   async bun(args, ctx) {
@@ -9579,7 +11430,33 @@ const COREUTILS = {
     if (!portTable || typeof portTable.listServers !== 'function') {
       return { code: 0, stdout: 'PORT     PID     NAME\n', stderr: '' };
     }
-    const servers = portTable.listServers();
+    let servers = portTable.listServers();
+    if (servers.length === 0 && ctx.shell && ctx.shell.jobs instanceof Map) {
+      const now = Date.now();
+      let hasFreshBgJob = false;
+      for (const job of ctx.shell.jobs.values()) {
+        if (job && job.status === 'Running' && now - (job.startTime || 0) < 500) {
+          hasFreshBgJob = true;
+          break;
+        }
+      }
+      if (hasFreshBgJob && typeof portTable.on === 'function') {
+        await new Promise((resolve) => {
+          let done = false;
+          let unsub = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(waitTimer);
+            if (typeof unsub === 'function') unsub();
+            resolve(undefined);
+          };
+          const waitTimer = setTimeout(finish, 250);
+          unsub = portTable.on('listen', finish);
+        });
+        servers = portTable.listServers();
+      }
+    }
     let out = 'PORT     PID     NAME\n';
     for (const s of servers) {
       const portStr = String(s.port || '').padEnd(8, ' ');
@@ -12425,6 +14302,38 @@ class PosixShell {
       aborted: res.aborted || (context.signal && context.signal.aborted)
     };
   }
+
+  async installPackages(pkgSpecs, opts: any = {}) {
+    const specs = Array.isArray(pkgSpecs) ? pkgSpecs : [pkgSpecs];
+    const ctx = {
+      vfs: this.vfs,
+      cwd: this.cwd || '/workspace',
+      shell: this,
+      env: this.env,
+      emitMutation: typeof opts.emitMutation === 'function' ? opts.emitMutation : undefined
+    };
+    return await installPackageBatch(specs, ctx, {
+      onLine: typeof opts.onLine === 'function' ? opts.onLine : null,
+      dev: Boolean(opts.dev),
+      deferManifestWrite: Boolean(opts.deferManifestWrite),
+      strict: opts.strict !== false,
+      replaceExisting: Boolean(opts.replaceExisting)
+    });
+  }
+
+  uninstallPackage(pkgName, opts: any = {}) {
+    const name = String(pkgName || '').trim();
+    if (!name) return { ok: false, name: '' };
+    const ctx = {
+      vfs: this.vfs,
+      cwd: this.cwd || '/workspace',
+      shell: this,
+      env: this.env,
+      emitMutation: typeof opts.emitMutation === 'function' ? opts.emitMutation : undefined
+    };
+    uninstallPackage(name, ctx);
+    return { ok: true, name };
+  }
 }
 
 function createPosixShell(options: any = {}) {
@@ -12442,7 +14351,16 @@ const CodeLabShell = {
   createVirtualPortTable,
   parseGitHubRepoUrl,
   cloneGitHubRepository,
-  GitHubCloneError
+  GitHubCloneError,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest
 };
 
 export {
@@ -12457,6 +14375,15 @@ export {
   parseGitHubRepoUrl,
   cloneGitHubRepository,
   GitHubCloneError,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest,
   CodeLabShell
 };
 

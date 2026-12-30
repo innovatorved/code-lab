@@ -16,7 +16,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { doc, localStorageMock } = require('./helpers/mock-dom.js');
+const { doc, localStorageMock, DOMEvent } = require('./helpers/mock-dom.js');
 const loader = require('./helpers/load.js');
 
 const CodeLab = loader.loadCodeLab();
@@ -38,7 +38,7 @@ async function runTest(name, fn) {
   }
 }
 
-function createMockMonaco() {
+function createMockMonaco(mockOpts = {}) {
   const models = new Map();
   const editors = [];
   let themeSet = null;
@@ -46,16 +46,35 @@ function createMockMonaco() {
   function makeModel(value, language, uri) {
     let text = String(value || '');
     const listeners = [];
+    const undoStack = [];
+    let setValueCalls = 0;
+    let pushEditCalls = 0;
+    let pushStackElementCalls = 0;
+
+    const getLines = () => text.split('\n');
+
     const model = {
       uri,
       _language: language,
       _disposed: false,
+      _getSetValueCalls: () => setValueCalls,
+      _getPushEditCalls: () => pushEditCalls,
+      _getPushStackElementCalls: () => pushStackElementCalls,
+      _getUndoDepth: () => undoStack.length,
+      _undo() {
+        if (!undoStack.length) return false;
+        text = undoStack.pop();
+        for (const cb of listeners) cb();
+        return true;
+      },
       getValue: () => text,
       setValue(v) {
+        setValueCalls++;
+        undoStack.length = 0;
         text = String(v || '');
         for (const cb of listeners) cb();
       },
-      getLineCount: () => text.split('\n').length,
+      getLineCount: () => getLines().length,
       onDidChangeContent(cb) {
         listeners.push(cb);
         return { dispose() {} };
@@ -64,6 +83,37 @@ function createMockMonaco() {
         model._disposed = true;
       }
     };
+
+    if (!mockOpts.minimalModel) {
+      model.getLineMaxColumn = (lineNumber) => {
+        const lines = getLines();
+        const idx = Math.max(0, Math.min(lines.length - 1, lineNumber - 1));
+        return (lines[idx] || '').length + 1;
+      };
+      model.getFullModelRange = () => {
+        const lines = getLines();
+        return {
+          startLineNumber: 1,
+          startColumn: 1,
+          endLineNumber: lines.length,
+          endColumn: (lines[lines.length - 1] || '').length + 1
+        };
+      };
+      model.pushStackElement = () => {
+        pushStackElementCalls++;
+      };
+      model.pushEditOperations = (beforeCursorState, edits, cursorStateComputer) => {
+        pushEditCalls++;
+        undoStack.push(text);
+        if (Array.isArray(edits) && edits.length > 0 && typeof edits[0].text === 'string') {
+          text = edits[0].text;
+        }
+        for (const cb of listeners) cb();
+        return typeof cursorStateComputer === 'function'
+          ? cursorStateComputer()
+          : beforeCursorState;
+      };
+    }
     return model;
   }
 
@@ -104,6 +154,19 @@ function createMockMonaco() {
         let currentOpts = { ...(opts || {}) };
         let disposed = false;
         let layoutCount = 0;
+        let position = { lineNumber: 1, column: 1 };
+        let selections = [
+          {
+            selectionStartLineNumber: 1,
+            selectionStartColumn: 1,
+            positionLineNumber: 1,
+            positionColumn: 1
+          }
+        ];
+        let scrollTop = 0;
+        let scrollLeft = 0;
+        let formatActionHandler = null;
+        let formatActionCalls = 0;
         const focusListeners = [];
         const changeListeners = [];
         const cursorListeners = [];
@@ -115,6 +178,10 @@ function createMockMonaco() {
           _isDisposed: () => disposed,
           _getLayoutCount: () => layoutCount,
           _getCommands: () => commands,
+          _setFormatActionHandler(fn) {
+            formatActionHandler = fn;
+          },
+          _getFormatActionCalls: () => formatActionCalls,
           _triggerFocus() {
             for (const cb of focusListeners) cb();
           },
@@ -134,17 +201,63 @@ function createMockMonaco() {
             layoutCount++;
           },
           focus() {},
-          saveViewState: () => ({ scrollTop: 0 }),
-          restoreViewState() {},
-          setPosition() {},
+          saveViewState: () => ({ scrollTop, scrollLeft }),
+          restoreViewState(vs) {
+            if (vs && typeof vs.scrollTop === 'number') scrollTop = vs.scrollTop;
+            if (vs && typeof vs.scrollLeft === 'number') scrollLeft = vs.scrollLeft;
+          },
+          setPosition(pos) {
+            if (pos) {
+              position = { lineNumber: pos.lineNumber, column: pos.column };
+              selections = [
+                {
+                  selectionStartLineNumber: pos.lineNumber,
+                  selectionStartColumn: pos.column,
+                  positionLineNumber: pos.lineNumber,
+                  positionColumn: pos.column
+                }
+              ];
+            }
+          },
           revealLineInCenter() {},
-          getPosition: () => ({ lineNumber: 1, column: 1 }),
-          getSelection: () => null,
+          getPosition: () => ({ ...position }),
+          getSelection: () => (selections[0] ? { ...selections[0] } : null),
+          getSelections: () => selections.map((s) => ({ ...s })),
+          setSelections(nextSels) {
+            if (Array.isArray(nextSels) && nextSels.length > 0) {
+              selections = nextSels.map((s) => ({ ...s }));
+              position = {
+                lineNumber: selections[0].positionLineNumber,
+                column: selections[0].positionColumn
+              };
+            }
+          },
+          getScrollTop: () => scrollTop,
+          setScrollTop(v) {
+            scrollTop = v;
+          },
+          getScrollLeft: () => scrollLeft,
+          setScrollLeft(v) {
+            scrollLeft = v;
+          },
           addCommand(binding, handler) {
             commands.push({ binding, handler });
           },
           trigger() {},
-          getAction: () => null,
+          getAction(id) {
+            if (
+              id === 'editor.action.formatDocument' &&
+              typeof formatActionHandler === 'function'
+            ) {
+              return {
+                async run() {
+                  formatActionCalls++;
+                  await formatActionHandler(instance);
+                }
+              };
+            }
+            return null;
+          },
           onDidChangeModelContent(cb) {
             changeListeners.push(cb);
             return { dispose() {} };
@@ -198,6 +311,396 @@ function mountWorkbench(options = {}) {
 }
 
 async function main() {
+  await runTest(
+    '[8] focused-group helpers and saveActiveFile target secondary even when primary shows Settings/Welcome',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': 'const a = 1;\n',
+          'utils.js': 'const b = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.splitEditor('horizontal', 'utils.js');
+        assert.equal(wb.getActiveEditorGroup().id, 'secondary');
+        assert.equal(wb.getFocusedFile(), 'utils.js');
+        assert.equal(wb.getFocusedEditor(), null);
+        assert.equal(wb.getFocusedFallbackEditor().id, 'cl-fallback-editor-secondary');
+
+        // Open Settings in primary while keeping secondary focused
+        wb.openSettings();
+        wb.focusEditorGroup('secondary');
+        assert.equal(wb.activeTab, '__settings__');
+        assert.equal(wb.getActiveEditorGroup().id, 'secondary');
+        assert.equal(wb.getFocusedFile(), 'utils.js');
+
+        // Mark both files dirty, edit secondary, and save manual
+        wb.files['main.js'] = 'const a = 10;\n';
+        wb._markFileDirty('main.js');
+        wb.files['utils.js'] = 'const b = 20;\n';
+        wb._markFileDirty('utils.js');
+
+        let toastMsg = null;
+        const origToast = wb._showToast;
+        wb._showToast = (msg) => {
+          toastMsg = msg;
+          if (typeof origToast === 'function') return origToast.call(wb, msg);
+        };
+
+        wb.saveActiveFile({ manual: true });
+        assert.equal(wb._dirtyFiles.has('utils.js'), false, 'secondary file dirty flag cleared');
+        assert.equal(wb._dirtyFiles.has('main.js'), true, 'primary file remains dirty');
+        assert.equal(toastMsg, 'Saved utils.js');
+
+        // Focus-change auto-save on secondary fallback blur
+        wb.configuration.setUserSetting('files.autoSave', 'onFocusChange');
+        wb.files['utils.js'] = 'const b = 30;\n';
+        wb._markFileDirty('utils.js');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        secFb.dispatchEvent(new DOMEvent('blur', { bubbles: false }));
+        assert.equal(
+          wb._dirtyFiles.has('utils.js'),
+          false,
+          'onFocusChange blur clears secondary dirty badge'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[9] formatActiveDocument and runActiveFile target focused secondary group in Monaco and fallback modes',
+    async () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'data.json': '{"a":1,"b":2}'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.splitEditor('horizontal', 'data.json');
+        wb.focusEditorGroup('secondary');
+        await wb.formatActiveDocument();
+        assert.equal(
+          wb.files['data.json'],
+          '{\n  "a": 1,\n  "b": 2\n}\n',
+          'secondary JSON file must be formatted'
+        );
+        assert.equal(
+          host.querySelector('#cl-fallback-editor-secondary').value,
+          '{\n  "a": 1,\n  "b": 2\n}\n',
+          'secondary fallback textarea synced with formatted content'
+        );
+        assert.equal(wb.files['main.js'], 'const primary = 1;\n', 'primary file untouched');
+
+        // Verify runActiveFile targets focused secondary file
+        let executedFile = null;
+        wb._executeEntryFile = async (entry) => {
+          executedFile = entry;
+        };
+        await wb.runActiveFile();
+        assert.equal(executedFile, 'data.json', 'runActiveFile must run focused secondary file');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[10] secondary fallback edit history, cross-pane sync, and topbar Edit/Selection commands target focused group',
+    () => {
+      // Fallback mode test
+      const fbMount = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'utils.js': 'const v = 1;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        const { host, wb } = fbMount;
+        wb.splitEditor('horizontal', 'utils.js');
+        wb.focusEditorGroup('secondary');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        secFb.value = 'const v = 2;\n';
+        secFb.selectionStart = 12;
+        secFb.selectionEnd = 12;
+        secFb.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+        assert.equal(wb.files['utils.js'], 'const v = 2;\n');
+
+        // Undo via topbar command targets secondary fallback editor
+        wb._executeTopbarMenuCommand('edit:undo');
+        assert.equal(wb.files['utils.js'], 'const v = 1;\n');
+        assert.equal(secFb.value, 'const v = 1;\n');
+        assert.equal(wb.files['main.js'], 'const primary = 1;\n');
+
+        // Redo via topbar command restores secondary edit
+        wb._executeTopbarMenuCommand('edit:redo');
+        assert.equal(wb.files['utils.js'], 'const v = 2;\n');
+        assert.equal(secFb.value, 'const v = 2;\n');
+
+        // Select All via topbar command selects secondary fallback editor
+        let secSelected = false;
+        let priSelected = false;
+        secFb.select = () => {
+          secSelected = true;
+        };
+        host.querySelector('#cl-fallback-editor').select = () => {
+          priSelected = true;
+        };
+        wb._executeTopbarMenuCommand('selection:select-all');
+        assert.equal(secSelected, true, 'select-all targets secondary fallback editor');
+        assert.equal(priSelected, false, 'select-all does not target primary fallback editor');
+      } finally {
+        fbMount.cleanup();
+      }
+
+      // Monaco mode test
+      const mockMonaco = createMockMonaco();
+      const monacoMount = mountWorkbench({
+        files: {
+          'main.js': 'const primary = 1;\n',
+          'utils.js': 'const secondary = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        const { wb } = monacoMount;
+        wb.monaco = mockMonaco;
+        const priHost = monacoMount.host.querySelector('#cl-monaco-host');
+        const priEd = mockMonaco.editor.create(priHost, {
+          model: wb._getOrCreateModel('main.js')
+        });
+        wb._getPrimaryGroup().editor = priEd;
+        wb.splitEditor('horizontal', 'utils.js');
+        const secEd = wb._getSecondaryGroup().editor;
+        assert.ok(secEd, 'secondary Monaco editor must exist');
+        wb.focusEditorGroup('secondary');
+        assert.equal(wb.getFocusedEditor(), secEd);
+
+        const calls = { pri: [], sec: [] };
+        priEd.trigger = (_src, cmd) => calls.pri.push(cmd);
+        secEd.trigger = (_src, cmd) => calls.sec.push(cmd);
+        priEd.getAction = (id) => ({ run: () => calls.pri.push(id) });
+        secEd.getAction = (id) => ({ run: () => calls.sec.push(id) });
+        priEd.setSelection = () => calls.pri.push('select-all');
+        secEd.setSelection = () => calls.sec.push('select-all');
+        priEd.getModel().getFullModelRange = () => ({ startLineNumber: 1, endLineNumber: 1 });
+        secEd.getModel().getFullModelRange = () => ({ startLineNumber: 1, endLineNumber: 1 });
+
+        wb._executeTopbarMenuCommand('edit:undo');
+        wb._executeTopbarMenuCommand('edit:redo');
+        wb._executeTopbarMenuCommand('edit:find');
+        wb._executeTopbarMenuCommand('edit:replace');
+        wb._executeTopbarMenuCommand('selection:select-all');
+
+        assert.deepEqual(
+          calls.pri,
+          [],
+          'primary Monaco editor must not receive secondary commands'
+        );
+        assert.deepEqual(calls.sec, [
+          'undo',
+          'redo',
+          'actions.find',
+          'editor.action.startFindReplaceAction',
+          'select-all'
+        ]);
+      } finally {
+        monacoMount.cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[11] secondary tabs use flattened ARIA markup, TablistController navigation, and keyboard close',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'main.js': '// main\n',
+          'utils.js': '// utils\n',
+          'styles.css': '/* css */\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        wb.openFile('styles.css', '', { groupId: 'secondary' });
+
+        const secStrip = host.querySelector('#cl-tabs-secondary');
+        assert.ok(secStrip, '#cl-tabs-secondary must exist');
+        const tablist = secStrip.querySelector('[role="tablist"]');
+        assert.ok(tablist, '#cl-tabs-secondary must have an inner role="tablist" owner');
+        const tabButtons = Array.from(secStrip.querySelectorAll('[role="tab"]'));
+        assert.equal(tabButtons.length, 2);
+        const owned = (tablist.getAttribute('aria-owns') || '').split(/\s+/).filter(Boolean);
+        assert.equal(owned.length, 2, 'aria-owns must list both secondary tab IDs');
+
+        const wrappers = Array.from(secStrip.querySelectorAll('.codelab-tab'));
+        for (const wrap of wrappers) {
+          assert.equal(wrap.getAttribute('role'), 'presentation');
+          const tabBtn = wrap.querySelector('button[role="tab"]');
+          const closeBtn = wrap.querySelector('button.codelab-tab__close');
+          assert.ok(tabBtn, 'must render <button role="tab">');
+          assert.ok(closeBtn, 'must render sibling <button class="codelab-tab__close">');
+          assert.equal(
+            tabBtn.querySelectorAll('button, [role="button"], [tabindex]').length,
+            0,
+            'no nested interactive elements inside secondary role="tab"'
+          );
+          assert.equal(tabBtn.getAttribute('aria-controls'), 'cl-editor-panel-secondary');
+        }
+
+        // Home key moves active secondary tab from styles.css to utils.js
+        const activeBtn = secStrip.querySelector('[role="tab"][aria-selected="true"]');
+        activeBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._getSecondaryGroup().activeFile, 'utils.js');
+
+        // ArrowRight moves to styles.css
+        const nowActive = secStrip.querySelector('[role="tab"][aria-selected="true"]');
+        nowActive.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._getSecondaryGroup().activeFile, 'styles.css');
+
+        // Enter on close button closes styles.css in secondary group
+        const closeBtn = secStrip.querySelector(
+          '.codelab-tab[data-cl-file="styles.css"] .codelab-tab__close'
+        );
+        closeBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+        assert.deepEqual(wb._getSecondaryGroup().openTabs, ['utils.js']);
+
+        // Delete on last secondary tab closes secondary group cleanly
+        const lastTabBtn = secStrip.querySelector('[role="tab"]');
+        lastTabBtn.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+        );
+        assert.equal(wb._isSplitOpen(), false);
+        assert.equal(wb._secondaryTablistController, null);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[12] #cl-splitter-editor exposes valid ARIA range attributes and supports orientation-synced keyboard resize',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        const splitter = host.querySelector('#cl-splitter-editor');
+        assert.ok(splitter, '#cl-splitter-editor must exist');
+        assert.equal(splitter.getAttribute('role'), 'separator');
+        assert.equal(splitter.getAttribute('tabindex'), '0');
+        assert.equal(splitter.getAttribute('aria-orientation'), 'vertical');
+        assert.equal(splitter.getAttribute('aria-valuemin'), '20');
+        assert.equal(splitter.getAttribute('aria-valuemax'), '80');
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+        assert.equal(splitter.getAttribute('aria-valuetext'), '50%');
+
+        // Horizontal split: ArrowRight increases ratio, ArrowLeft decreases, Home/End clamp, Enter resets
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '52');
+        assert.equal(splitter.getAttribute('aria-valuetext'), '52%');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '20');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'End', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '80');
+
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+
+        // Switch to vertical split: ArrowDown increases ratio, ArrowUp decreases
+        wb.splitEditor('vertical', 'utils.js');
+        assert.equal(splitter.getAttribute('aria-orientation'), 'horizontal');
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '52');
+        splitter.dispatchEvent(
+          new DOMEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+        );
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[13] same-group tab dragover suppresses .is-drop-target while opposite-group dragover highlights it',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        const priTab = host.querySelector('#cl-tabs .codelab-tab[data-cl-file="main.js"]');
+        const priStrip = host.querySelector('#cl-tabs');
+        const secStrip = host.querySelector('#cl-tabs-secondary');
+
+        const dragStartEv = new DOMEvent('dragstart', { bubbles: true, cancelable: true });
+        dragStartEv.dataTransfer = {
+          effectAllowed: '',
+          types: ['text/x-codelab-tab'],
+          setData() {}
+        };
+        priTab.dispatchEvent(dragStartEv);
+
+        // Drag over source group (primary) -> must NOT apply .is-drop-target
+        const sameOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        sameOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        priStrip.dispatchEvent(sameOver);
+        assert.equal(
+          priStrip.classList.contains('is-drop-target'),
+          false,
+          'source group must not highlight as drop target'
+        );
+
+        // Drag over opposite group (secondary) -> must apply .is-drop-target
+        const oppOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        oppOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        secStrip.dispatchEvent(oppOver);
+        assert.equal(
+          secStrip.classList.contains('is-drop-target'),
+          true,
+          'opposite group must highlight as drop target'
+        );
+
+        // Dragging back over source group clears opposite highlight
+        const backOver = new DOMEvent('dragover', { bubbles: true, cancelable: true });
+        backOver.dataTransfer = { dropEffect: '', types: ['text/x-codelab-tab'] };
+        priStrip.dispatchEvent(backOver);
+        assert.equal(priStrip.classList.contains('is-drop-target'), false);
+        assert.equal(secStrip.classList.contains('is-drop-target'), false);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log('   Dual-Pane Split Editor Groups Verification Suite');
   console.log('════════════════════════════════════════════════════════════════════════════\n');
@@ -516,6 +1019,628 @@ async function main() {
         m3.cleanup();
         localStorageMock.removeItem(storageKey);
         localStorageMock.removeItem(legacyKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[8] formatActiveDocument uses pushEditOperations (preserving undo stack) and keeps clamped cursor/scroll across split editors',
+    async () => {
+      const initialJson = '{\n\n\n\n  "b": 1,\n  "a": 2\n\n\n}';
+      const editedJson = '{\n\n\n\n  "b": 1,\n  "a": 42\n\n\n}';
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'config.json': initialJson },
+        activeFile: 'config.json'
+      });
+      try {
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('config.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // Split same file into secondary pane so both editors share `model`
+        wb.splitEditor('horizontal', 'config.json');
+        const secondaryEditor = wb._getSecondaryGroup().editor;
+        assert.strictEqual(primaryEditor.getModel(), secondaryEditor.getModel());
+
+        // Simulate a prior user edit via pushEditOperations (so undo stack has depth 1)
+        model.pushEditOperations(
+          null,
+          [{ range: model.getFullModelRange(), text: editedJson }],
+          () => null
+        );
+        assert.equal(model._getUndoDepth(), 1);
+
+        // Place cursors past the formatted line count & set distinct scroll offsets in both panes
+        primaryEditor.setPosition({ lineNumber: 8, column: 20 });
+        primaryEditor.setScrollTop(120);
+        primaryEditor.setScrollLeft(16);
+        secondaryEditor.setPosition({ lineNumber: 7, column: 12 });
+        secondaryEditor.setScrollTop(240);
+        secondaryEditor.setScrollLeft(8);
+
+        await wb.formatActiveDocument();
+
+        const expectedFormatted = '{\n  "b": 1,\n  "a": 42\n}\n';
+        assert.equal(wb.files['config.json'], expectedFormatted);
+        assert.equal(primaryEditor.getValue(), expectedFormatted);
+        assert.equal(secondaryEditor.getValue(), expectedFormatted);
+
+        // Must use pushEditOperations rather than destructive setValue
+        assert.equal(model._getSetValueCalls(), 0, 'format must not call model.setValue');
+        assert.equal(model._getPushEditCalls(), 2, '1 prior user edit + 1 format edit');
+        assert.ok(model._getPushStackElementCalls() >= 1, 'pushStackElement should bracket format');
+
+        // Cursor positions must be clamped to the shorter formatted model bounds
+        const maxLines = model.getLineCount();
+        assert.ok(primaryEditor.getPosition().lineNumber <= maxLines);
+        assert.ok(
+          primaryEditor.getPosition().column <=
+            model.getLineMaxColumn(primaryEditor.getPosition().lineNumber)
+        );
+        assert.ok(secondaryEditor.getPosition().lineNumber <= maxLines);
+        assert.ok(
+          secondaryEditor.getPosition().column <=
+            model.getLineMaxColumn(secondaryEditor.getPosition().lineNumber)
+        );
+
+        // Scroll offsets preserved across both primary and secondary split editors
+        assert.equal(primaryEditor.getScrollTop(), 120);
+        assert.equal(primaryEditor.getScrollLeft(), 16);
+        assert.equal(secondaryEditor.getScrollTop(), 240);
+        assert.equal(secondaryEditor.getScrollLeft(), 8);
+
+        // Undo stack preserved: first undo reverts format, second undo reverts prior user edit
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), editedJson);
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), initialJson);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[11] same-group tab reordering updates openTabs, toggles drop indicators, and persists order',
+    () => {
+      const labId = `reorder-persist-${Date.now()}`;
+      let storageKey = '';
+      const m1 = mountWorkbench({ labId, persistState: true });
+      try {
+        storageKey = m1.wb._storageKey();
+        localStorageMock.removeItem(storageKey);
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'utils.js', 'styles.css']);
+
+        // Direct helper reorder: move styles.css before main.js
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'styles.css', 'main.js', 'before'), true);
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'main.js', 'utils.js']);
+
+        // Move styles.css after utils.js
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'styles.css', 'utils.js', 'after'), true);
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'utils.js', 'styles.css']);
+
+        // Verify DOM dragover/drop indicators and same-group drop reordering
+        const tabs = m1.host.querySelectorAll('.codelab-tab[data-cl-file]');
+        assert.equal(tabs.length, 3);
+        const mainTab = tabs[0];
+        const stylesTab = tabs[2];
+        mainTab.getBoundingClientRect = () => ({
+          left: 0,
+          width: 100,
+          right: 100,
+          top: 0,
+          height: 35
+        });
+
+        m1.wb._draggedTab = { file: 'styles.css', fromGroupId: 'primary' };
+        let prevented = false;
+        const dragOverEvt = {
+          target: mainTab,
+          clientX: 20, // left half -> before
+          dataTransfer: { types: ['text/x-codelab-tab'], dropEffect: '' },
+          preventDefault() {
+            prevented = true;
+          }
+        };
+        m1.host.dispatchEvent({ ...dragOverEvt, type: 'dragover' });
+        assert.equal(prevented, true);
+        assert.equal(mainTab.classList.contains('is-drop-before'), true);
+        assert.equal(mainTab.classList.contains('is-drop-after'), false);
+
+        // Hover right half -> after
+        m1.host.dispatchEvent({
+          type: 'dragover',
+          target: mainTab,
+          clientX: 80,
+          dataTransfer: { types: ['text/x-codelab-tab'], dropEffect: '' },
+          preventDefault() {}
+        });
+        assert.equal(mainTab.classList.contains('is-drop-after'), true);
+        assert.equal(mainTab.classList.contains('is-drop-before'), false);
+
+        // Drop styles.css after main.js
+        m1.host.dispatchEvent({
+          type: 'drop',
+          target: mainTab,
+          clientX: 80,
+          dataTransfer: {
+            getData: () => JSON.stringify({ file: 'styles.css', fromGroupId: 'primary' })
+          },
+          preventDefault() {}
+        });
+        assert.deepEqual(m1.wb.openTabs, ['main.js', 'styles.css', 'utils.js']);
+        assert.equal(stylesTab.classList.contains('is-drop-after'), false);
+
+        // Persist and remount
+        const { state: snap } = m1.wb._buildSavedStateSnapshot();
+        localStorageMock.setItem(storageKey, JSON.stringify(snap));
+      } finally {
+        m1.cleanup();
+      }
+
+      const m2 = mountWorkbench({ labId, persistState: true });
+      try {
+        assert.deepEqual(m2.wb.openTabs, ['main.js', 'styles.css', 'utils.js']);
+      } finally {
+        m2.cleanup();
+        localStorageMock.removeItem(storageKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[9] editor.formatOnSave preserves undo history and clears dirty state on saveActiveFile',
+    async () => {
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'settings.json': '{"x":1}' },
+        activeFile: 'settings.json'
+      });
+      try {
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.configuration.setUserSetting('editor.formatOnSave', true);
+
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('settings.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // User edit makes file dirty
+        model.pushEditOperations(
+          null,
+          [{ range: model.getFullModelRange(), text: '{"x":2,"y":3}' }],
+          () => null
+        );
+        assert.equal(wb._dirtyFiles.has('settings.json'), true);
+
+        wb.saveActiveFile({ manual: true });
+        await new Promise((r) => setTimeout(r, 10));
+
+        assert.equal(wb.files['settings.json'], '{\n  "x": 2,\n  "y": 3\n}\n');
+        assert.equal(wb._dirtyFiles.has('settings.json'), false, 'dirty state cleared after save');
+        assert.equal(model._getSetValueCalls(), 0, 'formatOnSave must not wipe undo via setValue');
+        assert.equal(model._undo(), true);
+        assert.equal(model.getValue(), '{"x":2,"y":3}');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[12] tab pinning keeps pinned tabs at left, blocks unpinned drag before pinned, preserves pinned on bulk close, and cleans up on rename/delete/close',
+    () => {
+      const labId = `pin-persist-${Date.now()}`;
+      let storageKey = '';
+      const m1 = mountWorkbench({
+        labId,
+        persistState: true,
+        files: {
+          'main.js': 'console.log(1);\n',
+          'utils.js': 'export const a = 1;\n',
+          'styles.css': 'body {}\n',
+          'extra.js': 'export const b = 2;\n'
+        },
+        activeFile: 'main.js'
+      });
+      try {
+        storageKey = m1.wb._storageKey();
+        localStorageMock.removeItem(storageKey);
+
+        // Pin styles.css -> moves to left end of openTabs and renders data-pinned + pin badge
+        assert.equal(m1.wb.togglePinTab('styles.css', 'primary'), true);
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['styles.css']);
+        assert.equal(m1.wb.openTabs[0], 'styles.css');
+        const pinnedTabEl = m1.host.querySelector('.codelab-tab[data-cl-file="styles.css"]');
+        assert.ok(pinnedTabEl);
+        assert.equal(pinnedTabEl.getAttribute('data-pinned'), 'true');
+        assert.ok(pinnedTabEl.querySelector('.codelab-tab__pin'));
+
+        // Prevent dragging an unpinned tab before a pinned tab
+        assert.equal(m1.wb.reorderTabInGroup('primary', 'utils.js', 'styles.css', 'before'), false);
+        assert.equal(m1.wb.openTabs[0], 'styles.css');
+
+        // Close to the Right of main.js closes utils.js and extra.js, keeps styles.css & main.js
+        m1.wb.closeTabsToRight('main.js', 'primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'main.js']);
+
+        // Re-open utils.js and extra.js; mark utils.js dirty; Close Saved keeps pinned + dirty
+        m1.wb.openFile('utils.js');
+        m1.wb.openFile('extra.js');
+        m1.wb._dirtyFiles.add('utils.js');
+        m1.wb.closeSavedTabs('primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'utils.js']);
+
+        // Re-open main.js and extra.js; Close Others on extra.js keeps pinned styles.css + extra.js
+        m1.wb.openFile('main.js');
+        m1.wb.openFile('extra.js');
+        m1.wb.closeOtherTabs('extra.js', 'primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css', 'extra.js']);
+
+        // Close All keeps pinned styles.css open
+        m1.wb.closeAllTabs('primary');
+        assert.deepEqual(m1.wb.openTabs, ['styles.css']);
+
+        // Persist pinnedTabs snapshot before mutating via rename/close/delete
+        const { state: snap } = m1.wb._buildSavedStateSnapshot();
+        assert.deepEqual(snap.pinnedTabs, ['styles.css']);
+
+        // Rename pinned file updates pinnedTabs
+        m1.wb.moveFile('styles.css', 'theme.css');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['theme.css']);
+
+        // Closing pinned file cleans up pinnedTabs
+        m1.wb.closeTab('theme.css', 'primary');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, []);
+
+        // Pinning then deleting cleans up pinnedTabs
+        m1.wb.openFile('theme.css');
+        m1.wb.togglePinTab('theme.css', 'primary');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, ['theme.css']);
+        m1.wb.deleteFile('theme.css');
+        assert.deepEqual(m1.wb._getPrimaryGroup().pinnedTabs, []);
+
+        // Write earlier snapshot for remount restoration test
+        localStorageMock.setItem(storageKey, JSON.stringify(snap));
+      } finally {
+        m1.cleanup();
+      }
+
+      const m2 = mountWorkbench({
+        labId,
+        persistState: true,
+        files: {
+          'main.js': 'console.log(1);\n',
+          'utils.js': 'export const a = 1;\n',
+          'styles.css': 'body {}\n',
+          'extra.js': 'export const b = 2;\n'
+        }
+      });
+      try {
+        assert.deepEqual(m2.wb._getPrimaryGroup().pinnedTabs, ['styles.css']);
+        assert.equal(m2.wb.openTabs[0], 'styles.css');
+      } finally {
+        m2.cleanup();
+        localStorageMock.removeItem(storageKey);
+      }
+    }
+  );
+
+  await runTest(
+    '[10] formatActiveDocument falls back to setValue on minimal mocks without pushEditOperations',
+    async () => {
+      const { wb, cleanup } = mountWorkbench({
+        files: { 'minimal.json': '{"a":1}' },
+        activeFile: 'minimal.json'
+      });
+      try {
+        const mockMonaco = createMockMonaco({ minimalModel: true });
+        wb.monaco = mockMonaco;
+        const model = wb._getOrCreateModel('minimal.json');
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['minimal.json'], '{\n  "a": 1\n}\n');
+        assert.equal(model.getValue(), '{\n  "a": 1\n}\n');
+        assert.equal(model._getSetValueCalls(), 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[11] formatActiveDocument syncs both primary and secondary fallback textareas and preserves fallback undo',
+    async () => {
+      const raw = '{"k":1,"v":2}';
+      const { host, wb, cleanup } = mountWorkbench({
+        files: { 'split.json': raw },
+        activeFile: 'split.json'
+      });
+      try {
+        wb.splitEditor('horizontal', 'split.json');
+        const primaryFb = host.querySelector('#cl-fallback-editor');
+        const secFb = host.querySelector('#cl-fallback-editor-secondary');
+        assert.ok(primaryFb && secFb);
+
+        primaryFb.selectionStart = 5;
+        primaryFb.selectionEnd = 5;
+        primaryFb.scrollTop = 40;
+        secFb.selectionStart = 9;
+        secFb.selectionEnd = 9;
+        secFb.scrollTop = 80;
+
+        await wb.formatActiveDocument();
+
+        const formatted = '{\n  "k": 1,\n  "v": 2\n}\n';
+        assert.equal(wb.files['split.json'], formatted);
+        assert.equal(primaryFb.value, formatted);
+        assert.equal(secFb.value, formatted);
+        assert.equal(primaryFb.scrollTop, 40);
+        assert.equal(secFb.scrollTop, 80);
+
+        // Fallback undo restores pre-format JSON
+        assert.equal(wb._applyFallbackHistoryStep('undo'), true);
+        assert.equal(wb.files['split.json'], raw);
+        assert.equal(primaryFb.value, raw);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[12] formatActiveDocument delegates HTML/CSS/SCSS/LESS (case-insensitive) to Monaco without redundant writes and falls back cleanly',
+    async () => {
+      const webFiles = {
+        'index.html': '<div>hi</div>   ',
+        'page.htm': '<p>hello</p>  ',
+        'UPPER.HTML': '<span>up</span> ',
+        'styles.css': 'body{color:red}  ',
+        'theme.scss': '$c: #fff;  ',
+        'vars.less': '@c: #000;  '
+      };
+      const { wb, cleanup } = mountWorkbench({
+        files: webFiles,
+        activeFile: 'index.html'
+      });
+      try {
+        const mockMonaco = createMockMonaco();
+        wb.monaco = mockMonaco;
+        const primaryEditor = mockMonaco.editor.create(wb._primaryEditorHost, {
+          ...wb._getMonacoEditorOptions(),
+          model: wb._getOrCreateModel('index.html')
+        });
+        wb._getPrimaryGroup().editor = primaryEditor;
+        wb._attachMonacoEditorListeners(primaryEditor, 'primary');
+
+        // Configure Monaco formatDocument action to apply an undo-preserving edit directly
+        primaryEditor._setFormatActionHandler((ed) => {
+          const m = ed.getModel();
+          const formatted = m.getValue().trim() + '\n/* formatted */\n';
+          m.pushEditOperations(
+            null,
+            [{ range: m.getFullModelRange(), text: formatted }],
+            () => null
+          );
+        });
+
+        let expectedActionCalls = 0;
+        for (const name of Object.keys(webFiles)) {
+          wb.openFile(name);
+          const model = wb._getOrCreateModel(name);
+          primaryEditor.setModel(model);
+          await wb.formatActiveDocument();
+          expectedActionCalls++;
+          assert.equal(primaryEditor._getFormatActionCalls(), expectedActionCalls);
+          assert.equal(
+            model._getSetValueCalls(),
+            0,
+            `${name}: must not call setValue after Monaco formatDocument`
+          );
+          assert.equal(
+            model._getPushEditCalls(),
+            1,
+            `${name}: syncFormattedToEditors must skip redundant model write`
+          );
+          assert.ok(wb.files[name].endsWith('\n/* formatted */\n'));
+        }
+
+        // When Monaco formatDocument action is unavailable, whitespace normalization fallback runs
+        primaryEditor._setFormatActionHandler(null);
+        wb.setFile('fallback.scss', '$gap: 8px;   \r\n.box { margin: $gap; }\t', { open: true });
+        const fbModel = wb._getOrCreateModel('fallback.scss');
+        primaryEditor.setModel(fbModel);
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['fallback.scss'], '$gap: 8px;\n.box { margin: $gap; }\n');
+        assert.equal(fbModel._getSetValueCalls(), 0);
+        assert.equal(fbModel._getPushEditCalls(), 1);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[13] formatActiveDocument formats Markdown and YAML files with line-ending normalization and trailing-whitespace rules',
+    async () => {
+      const mdRaw =
+        '# Heading   \r\n' +
+        'Keep two-space break  \r\n' +
+        'Normalize three spaces   \r\n' +
+        'Strip single space \r\n' +
+        '   \r\n' +
+        '```ts  \r\n' +
+        'const a = 1;  \r\n' +
+        '```  \r\n' +
+        '~~~\r\n' +
+        'code inside tilde   \r\n' +
+        '~~~\r\n' +
+        'After fence  \r\n\r\n';
+      const mdExpected =
+        '# Heading  \n' +
+        'Keep two-space break  \n' +
+        'Normalize three spaces  \n' +
+        'Strip single space\n' +
+        '\n' +
+        '```ts\n' +
+        'const a = 1;\n' +
+        '```\n' +
+        '~~~\n' +
+        'code inside tilde\n' +
+        '~~~\n' +
+        'After fence  \n';
+
+      const yamlRaw = 'service: api   \r\nports:\t\r\n  - 8080  \r\n\r\n\r\n';
+      const yamlExpected = 'service: api\nports:\n  - 8080\n';
+
+      const { wb, cleanup } = mountWorkbench({
+        files: {
+          'README.md': mdRaw,
+          'GUIDE.markdown': 'Hello  \r\nWorld ',
+          'config.yaml': yamlRaw,
+          'ci.yml': 'on: push   '
+        },
+        activeFile: 'README.md'
+      });
+      try {
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['README.md'], mdExpected);
+
+        wb.openFile('GUIDE.markdown');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['GUIDE.markdown'], 'Hello  \nWorld\n');
+
+        wb.openFile('config.yaml');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['config.yaml'], yamlExpected);
+
+        wb.openFile('ci.yml');
+        await wb.formatActiveDocument();
+        assert.equal(wb.files['ci.yml'], 'on: push\n');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[13] tab and explorer context menus wire Copy Path, Copy Relative Path, Reveal in Explorer, and Find in Folder',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'src/nested/app.js': 'export const greeting = "hi";\n',
+          'main.js': 'console.log("root");\n'
+        },
+        activeFile: 'src/nested/app.js'
+      });
+      const prevNavigator = global.navigator;
+      try {
+        const copied = [];
+        Object.defineProperty(global, 'navigator', {
+          configurable: true,
+          value: {
+            clipboard: {
+              writeText(text) {
+                copied.push(text);
+                return Promise.resolve();
+              }
+            }
+          }
+        });
+
+        // 1. Tab context menu actions
+        const tabEl = host.querySelector('.codelab-tab[data-cl-file="src/nested/app.js"]');
+        assert.ok(tabEl);
+        wb._openContextMenuForTarget(tabEl);
+        const tabMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        for (const expected of [
+          'toggle-pin-tab',
+          'close-tabs-to-right',
+          'close-saved-tabs',
+          'copy-path',
+          'copy-relative-path',
+          'reveal-in-explorer'
+        ]) {
+          assert.ok(tabMenuActions.includes(expected), `tab menu must include ${expected}`);
+        }
+
+        // Click Copy Path & Copy Relative Path from menu
+        const copyPathBtn = host.querySelector('[data-ctx-action="copy-path"]');
+        copyPathBtn.click();
+        assert.equal(copied[copied.length - 1], '/workspace/src/nested/app.js');
+
+        wb._openContextMenuForTarget(tabEl);
+        const copyRelBtn = host.querySelector('[data-ctx-action="copy-relative-path"]');
+        copyRelBtn.click();
+        assert.equal(copied[copied.length - 1], 'src/nested/app.js');
+
+        // 2. Reveal in Explorer expands collapsed parent folders and activates Explorer view
+        wb.collapsedFolders.add('src');
+        wb.collapsedFolders.add('src/nested');
+        wb.setSidebarView('search', { ensureOpen: true });
+        assert.equal(wb.activeSidebarView, 'search');
+
+        wb._openContextMenuForTarget(tabEl);
+        const revealBtn = host.querySelector('[data-ctx-action="reveal-in-explorer"]');
+        revealBtn.click();
+        assert.equal(wb.activeSidebarView, 'explorer');
+        assert.equal(wb.collapsedFolders.has('src'), false);
+        assert.equal(wb.collapsedFolders.has('src/nested'), false);
+
+        // 3. Explorer file menu includes Copy Path and Copy Relative Path
+        const fileEl = host.querySelector('.codelab-file-item[data-cl-file="src/nested/app.js"]');
+        assert.ok(fileEl);
+        wb._openContextMenuForTarget(fileEl);
+        const fileMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        assert.ok(fileMenuActions.includes('copy-path'));
+        assert.ok(fileMenuActions.includes('copy-relative-path'));
+        wb.closeContextMenu();
+
+        // 4. Explorer folder menu includes Find in Folder, Copy Path, Copy Relative Path
+        const folderEl = host.querySelector('.codelab-folder-item[data-cl-folder="src/nested"]');
+        assert.ok(folderEl);
+        wb._openContextMenuForTarget(folderEl);
+        const folderMenuActions = Array.from(host.querySelectorAll('[data-ctx-action]')).map(
+          (el) => el.dataset.ctxAction
+        );
+        assert.ok(folderMenuActions.includes('find-in-folder'));
+        assert.ok(folderMenuActions.includes('copy-path'));
+        assert.ok(folderMenuActions.includes('copy-relative-path'));
+
+        // Click Find in Folder -> calls openSearchView with include: 'src/nested/**'
+        const findInFolderBtn = host.querySelector('[data-ctx-action="find-in-folder"]');
+        findInFolderBtn.click();
+        assert.equal(wb.activeSidebarView, 'search');
+        assert.equal(wb._searchState.include, 'src/nested/**');
+        const incInput = host.querySelector('#cl-search-include');
+        if (incInput) {
+          assert.equal(incInput.value, 'src/nested/**');
+        }
+      } finally {
+        Object.defineProperty(global, 'navigator', {
+          configurable: true,
+          value: prevNavigator
+        });
+        cleanup();
       }
     }
   );
