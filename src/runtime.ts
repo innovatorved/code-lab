@@ -11154,6 +11154,7 @@ function __initVirtualRuntime(rootScope) {
               typeof vfs.toSnapshot === 'function' ? vfs.toSnapshot('/workspace') : files || {},
             args: argv || [entryAbs],
             env: Object.assign({}, sandboxProcess.env, options.env || {}),
+            cwd: typeof options.cwd === 'string' && options.cwd.trim() ? options.cwd : '/workspace',
             stdin: options.stdin || '',
             onRequestStdin: options.onRequestStdin,
             testFilter,

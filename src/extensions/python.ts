@@ -121,6 +121,8 @@ export interface PythonExecuteRequest {
   entry?: string;
   source?: string;
   vfs?: PythonVfsLike;
+  cwd?: string;
+  repl?: boolean;
   stdin?: string;
   testFilter?: string | string[];
   signal?: AbortSignal;
@@ -553,6 +555,12 @@ export interface ExtendedPythonExtensionOptions extends PythonExtensionOptions {
   [key: string]: unknown;
 }
 
+export interface PythonVfsChanges {
+  createdDirs: string[];
+  modifiedFiles: Record<string, Uint8Array>;
+  deletedFiles: string[];
+}
+
 export interface PythonCompileResult {
   ok: boolean;
   exitCode: number;
@@ -561,6 +569,47 @@ export interface PythonCompileResult {
   peakMemoryBytes: number;
   durationMs: number;
   testResults?: TestResultItem[];
+  vfsChanges?: PythonVfsChanges;
+}
+
+function normalizeWorkspaceCwd(rawCwd?: string): string {
+  if (typeof rawCwd !== 'string') return '/workspace';
+  const trimmed = rawCwd.trim();
+  if (!trimmed) return '/workspace';
+  const replaced = trimmed.replace(/\\/g, '/');
+  const prefixed = replaced.startsWith('/') ? replaced : `/workspace/${replaced}`;
+  const resolved: string[] = [];
+  for (const seg of prefixed.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (resolved.length > 0) resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  const normalized = '/' + resolved.join('/');
+  if (normalized === '/workspace' || normalized.startsWith('/workspace/')) {
+    return normalized;
+  }
+  return '/workspace';
+}
+
+function toPythonUint8Array(data: string | Uint8Array | ArrayBufferView): Uint8Array {
+  if (data instanceof Uint8Array) {
+    return data.slice();
+  }
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+  }
+  return new TextEncoder().encode(typeof data === 'string' ? data : String(data ?? ''));
+}
+
+function pythonBytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 export interface PythonSymbolDoc {
@@ -2219,6 +2268,7 @@ export class PythonToolchainManager {
       };
     }
 
+    const targetCwd = normalizeWorkspaceCwd(req.cwd);
     const syncState = this._getSyncState(pyodide);
 
     // 1. Sync VFS files into Pyodide FS (incremental revision delta when possible, else full bootstrap + prune)
@@ -2384,6 +2434,15 @@ export class PythonToolchainManager {
       }
     }
 
+    // Ensure resolved working directory exists in Pyodide FS before executing user code
+    if (pyodide.FS && typeof pyodide.FS.mkdirTree === 'function') {
+      try {
+        pyodide.FS.mkdirTree(targetCwd);
+      } catch (err) {
+        void err;
+      }
+    }
+
     // Seed builtin /usr/lib/python modules once per loaded Pyodide instance
     if (pyodide.FS && !syncState.builtinsSeeded) {
       try {
@@ -2401,7 +2460,7 @@ export class PythonToolchainManager {
     if (!codeToRun && req.entry && vfs) {
       try {
         codeToRun = vfs.readFileSync(
-          req.entry.startsWith('/') ? req.entry : `/workspace/${req.entry}`,
+          req.entry.startsWith('/') ? req.entry : `${targetCwd}/${req.entry}`,
           'utf8'
         );
       } catch (_err: unknown) {
@@ -2451,29 +2510,79 @@ export class PythonToolchainManager {
             prePromptedInteractive = true;
           }
         }
-        if (effectiveStdin && pyodide.setStdin) {
-          let pos = 0;
-          pyodide.setStdin({
-            stdin: () => {
-              if (pos < effectiveStdin.length) {
-                return effectiveStdin.charCodeAt(pos++);
+        if (pyodide.setStdin) {
+          if (effectiveStdin) {
+            const stdinBytes = new TextEncoder().encode(effectiveStdin);
+            let pos = 0;
+            pyodide.setStdin({
+              stdin: () => {
+                if (pos < stdinBytes.length) {
+                  return stdinBytes[pos++];
+                }
+                return null;
               }
-              return null;
-            }
-          });
+            });
+          } else {
+            pyodide.setStdin({
+              stdin: () => null
+            });
+          }
         }
 
         const fileLabel = JSON.stringify(req.entry || '<exec>');
         const encodedCode = JSON.stringify(codeToRun);
+        const encodedCwd = JSON.stringify(targetCwd);
         const encodedFilter = JSON.stringify(
           normalizedFilters.length > 0 ? normalizedFilters : null
         );
+        const evictWorkspaceModulesBlock = req.repl
+          ? ''
+          : `
+_cl_evict = []
+for _cl_mod_name, _cl_mod in list(sys.modules.items()):
+    if _cl_mod is None:
+        continue
+    _cl_in_ws = False
+    _cl_mod_file = getattr(_cl_mod, '__file__', None)
+    if isinstance(_cl_mod_file, str):
+        _cl_norm_file = os.path.normpath(_cl_mod_file)
+        if _cl_norm_file == '/workspace' or _cl_norm_file.startswith('/workspace/'):
+            _cl_in_ws = True
+    if not _cl_in_ws:
+        _cl_mod_path = getattr(_cl_mod, '__path__', None)
+        if _cl_mod_path is not None:
+            try:
+                for _cl_p in _cl_mod_path:
+                    if isinstance(_cl_p, str):
+                        _cl_norm_p = os.path.normpath(_cl_p)
+                        if _cl_norm_p == '/workspace' or _cl_norm_p.startswith('/workspace/'):
+                            _cl_in_ws = True
+                            break
+            except Exception:
+                pass
+    if _cl_in_ws:
+        _cl_evict.append(_cl_mod_name)
+for _cl_mod_name in _cl_evict:
+    sys.modules.pop(_cl_mod_name, None)
+importlib.invalidate_caches()
+`;
         const runnerWrapper = `
-import sys, builtins, tracemalloc
+import os, sys, builtins, importlib, tracemalloc
+_cl_target_cwd = ${encodedCwd}
+try:
+    if not os.path.isdir(_cl_target_cwd):
+        os.makedirs(_cl_target_cwd, exist_ok=True)
+    os.chdir(_cl_target_cwd)
+except Exception:
+    os.makedirs('/workspace', exist_ok=True)
+    os.chdir('/workspace')
 if '/usr/lib/python' not in sys.path:
     sys.path.insert(0, '/usr/lib/python')
 if '/workspace' not in sys.path:
     sys.path.insert(0, '/workspace')
+if _cl_target_cwd != '/workspace' and _cl_target_cwd not in sys.path:
+    sys.path.insert(0, _cl_target_cwd)
+${evictWorkspaceModulesBlock}
 try:
     import codelab_test as _cl_test_mod
     if hasattr(_cl_test_mod, '_reset_codelab_test'):
@@ -2534,6 +2643,11 @@ finally:
     }
 
     // 2. Selectively sync back changed/new files from Pyodide FS into VFS + propagate Python deletions
+    const vfsChanges: PythonVfsChanges = {
+      createdDirs: [],
+      modifiedFiles: {},
+      deletedFiles: []
+    };
     const postPyFs = pyodide.FS;
     if (vfs && postPyFs && typeof postPyFs.readdir === 'function') {
       const pyFs = postPyFs;
@@ -2555,8 +2669,12 @@ finally:
                 }
               }
               if (isDir) {
-                if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(p)) {
-                  vfs.mkdirSync(p, { recursive: true });
+                const existedInVfs = typeof vfs.existsSync === 'function' ? vfs.existsSync(p) : false;
+                if (!existedInVfs) {
+                  vfsChanges.createdDirs.push(p);
+                  if (typeof vfs.mkdirSync === 'function') {
+                    vfs.mkdirSync(p, { recursive: true });
+                  }
                 }
                 syncBackPyodideDir(p);
               } else {
@@ -2590,6 +2708,7 @@ finally:
                 }
                 vfs.writeFileSync(p, bytes);
                 syncState.syncedFiles.set(p, nextSnap);
+                vfsChanges.modifiedFiles[p] = bytes;
               }
             } catch (err) {
               void err;
@@ -2606,6 +2725,7 @@ finally:
           if (typeof vfs.unlinkSync === 'function') {
             try {
               vfs.unlinkSync(existedBefore);
+              vfsChanges.deletedFiles.push(existedBefore);
             } catch (err) {
               void err;
             }
@@ -2628,7 +2748,8 @@ finally:
       stderr: stderrAcc,
       peakMemoryBytes,
       durationMs,
-      testResults
+      testResults,
+      vfsChanges
     };
   }
 }
