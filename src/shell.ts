@@ -2306,8 +2306,235 @@ const GITHUB_CLONE_ERROR_HINTS = {
     'The requested branch, tag, or commit was not found in this repository. Check the ref name or clone the default branch.',
   NETWORK_OFFLINE:
     'Unable to reach GitHub. Check your internet connection or network firewall and retry.',
-  ABORTED: 'Clone cancelled by user.'
+  ABORTED: 'Clone cancelled by user.',
+  NON_GITHUB_REMOTE:
+    'Browser-native remote sync, push, and pull requests only support GitHub repositories (github.com). Non-GitHub remotes (GitLab, Bitbucket, or custom SSH servers) are not supported.',
+  TOKEN_REQUIRED:
+    'Connect an in-memory GitHub Personal Access Token (PAT) in the Source Control sidebar or Clone modal to push commits or open pull requests.',
+  PERMISSION_DENIED:
+    'Check that your GitHub token has the required permissions (contents:write for push, pull_requests:write for PRs) and that the target branch is not protected.',
+  NON_FAST_FORWARD:
+    'Remote branch has newer commits. Run git pull (or click Pull / Sync in Source Control) to integrate upstream changes before pushing.',
+  DUPLICATE_PR:
+    'A pull request already exists for this branch pair on GitHub. Push new commits to update the existing pull request.',
+  VALIDATION_FAILED:
+    'GitHub rejected the request parameters. Verify the branch names, commit state, and repository permissions.',
+  DIRTY_WORKTREE:
+    'Commit, stash, or discard your local changes to conflicting files before pulling remote updates.'
 };
+
+// In-memory-only GitHub PAT session store (NEVER persisted to localStorage, .git/config, or logs)
+let _sessionGitHubToken = '';
+
+function setGitHubToken(token: any): void {
+  _sessionGitHubToken = typeof token === 'string' ? token.trim() : '';
+}
+
+function getGitHubToken(): string {
+  return _sessionGitHubToken;
+}
+
+function clearGitHubToken(): void {
+  _sessionGitHubToken = '';
+}
+
+function hasGitHubToken(): boolean {
+  return _sessionGitHubToken.length > 0;
+}
+
+function encodeGitRefPath(refName: string): string {
+  return String(refName || '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(clean, 'base64').toString('utf8');
+  }
+  if (typeof atob === 'function') {
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    if (typeof TextDecoder !== 'undefined') {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return bin;
+  }
+  return '';
+}
+
+async function readGitHubErrorBody(res: any): Promise<{ message: string; errors: string[] }> {
+  let message = '';
+  const errors: string[] = [];
+  if (!res) return { message, errors };
+  try {
+    let rawText = '';
+    if (typeof res.text === 'function') {
+      rawText = await res.text();
+    } else if (typeof res.json === 'function') {
+      const j = await res.json();
+      if (j && typeof j.message === 'string') message = j.message;
+      if (j && Array.isArray(j.errors)) {
+        for (const e of j.errors) {
+          if (e && typeof e.message === 'string') errors.push(e.message);
+        }
+      }
+      return { message, errors };
+    }
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed.message === 'string') message = parsed.message;
+        if (parsed && Array.isArray(parsed.errors)) {
+          for (const e of parsed.errors) {
+            if (e && typeof e.message === 'string') errors.push(e.message);
+          }
+        }
+      } catch (_parseErr) {
+        void _parseErr;
+        message = rawText;
+      }
+    }
+  } catch (err) {
+    _shellLogger.debug('Could not read GitHub API error response body.', err);
+  }
+  return { message, errors };
+}
+
+async function classifyGitHubApiResponse(
+  res: any,
+  opts: {
+    owner: string;
+    repo: string;
+    action?: 'clone' | 'fetch' | 'pull' | 'push' | 'pr';
+    refName?: string | null;
+    hasToken?: boolean;
+  }
+): Promise<GitHubCloneError | null> {
+  if (!res) return null;
+  const status = res.status;
+  const repoSlug = `${opts.owner}/${opts.repo}`;
+  const action = opts.action || 'fetch';
+  const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
+  const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
+  const remainingNum =
+    remainingHeader !== null && remainingHeader !== '' && !Number.isNaN(Number(remainingHeader))
+      ? Number(remainingHeader)
+      : null;
+  const resetSec =
+    resetHeader !== null && resetHeader !== '' && !Number.isNaN(Number(resetHeader))
+      ? Number(resetHeader)
+      : null;
+  const resetAt = resetSec !== null ? resetSec * 1000 : null;
+  const statusText = res.statusText ? String(res.statusText) : '';
+  const { message: bodyMessage, errors: bodyErrors } =
+    status === 403 || status === 404 || status === 422 || status === 401
+      ? await readGitHubErrorBody(res)
+      : { message: '', errors: [] };
+  const combinedDetail = [bodyMessage, ...bodyErrors].filter(Boolean).join(' — ');
+
+  if (status === 401) {
+    return new GitHubCloneError(
+      'PRIVATE_OR_UNAUTHORIZED',
+      opts.hasToken
+        ? `GitHub authentication failed (HTTP 401) for '${repoSlug}'. Your token may be invalid or expired; reconnect with a valid Personal Access Token.`
+        : `Authentication required (HTTP 401) for '${repoSlug}'. Connect a GitHub Personal Access Token to continue.`,
+      { status: 401, repo: repoSlug }
+    );
+  }
+
+  if (
+    status === 429 ||
+    (status === 403 &&
+      (remainingNum === 0 || /rate limit/i.test(statusText) || /rate limit/i.test(bodyMessage)))
+  ) {
+    const resetMsg = resetAt
+      ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
+      : '';
+    return new GitHubCloneError(
+      'RATE_LIMITED',
+      `GitHub API rate limit exceeded (HTTP ${status}) for '${repoSlug}'.${resetMsg}`,
+      {
+        status,
+        resetAt,
+        rateLimitRemaining: remainingNum !== null ? remainingNum : 0,
+        repo: repoSlug
+      }
+    );
+  }
+
+  if (status === 403) {
+    if (action === 'clone') {
+      return new GitHubCloneError(
+        'PRIVATE_OR_UNAUTHORIZED',
+        `Access to '${repoSlug}' was denied (HTTP 403). The repository may be private or require an authorized GitHub token.`,
+        { status: 403, rateLimitRemaining: remainingNum, resetAt, repo: repoSlug }
+      );
+    }
+    const scopeHint =
+      action === 'pr'
+        ? "Ensure your GitHub PAT includes 'pull_requests:write' (or classic 'repo') scope."
+        : action === 'push'
+          ? "Ensure your GitHub PAT includes 'contents:write' (or classic 'repo') scope and the branch is not protected."
+          : 'Check that your GitHub token has repository access.';
+    const detailSuffix = combinedDetail ? ` (${combinedDetail})` : '';
+    return new GitHubCloneError(
+      'PERMISSION_DENIED',
+      `GitHub denied permission for '${repoSlug}' (HTTP 403)${detailSuffix}. ${scopeHint}`,
+      { status: 403, rateLimitRemaining: remainingNum, resetAt, repo: repoSlug, hint: scopeHint }
+    );
+  }
+
+  if (status === 404) {
+    if (opts.refName) {
+      return new GitHubCloneError(
+        'BRANCH_NOT_FOUND',
+        `Branch or ref '${opts.refName}' was not found in '${repoSlug}' (HTTP 404). Verify the branch exists, or check repository access and branch protection rules.`,
+        { status: 404, repo: repoSlug }
+      );
+    }
+    return new GitHubCloneError(
+      'NOT_FOUND',
+      `Repository or resource in '${repoSlug}' was not found (HTTP 404). Check the URL, branch protection, or token permissions.`,
+      { status: 404, repo: repoSlug }
+    );
+  }
+
+  if (status === 422) {
+    if (/not a fast forward|fast-forward|reference already exists/i.test(combinedDetail)) {
+      return new GitHubCloneError(
+        'NON_FAST_FORWARD',
+        `Push rejected (HTTP 422): remote branch '${opts.refName || ''}' has diverged (non-fast-forward). Run 'git pull' to sync remote changes first.`,
+        { status: 422, repo: repoSlug }
+      );
+    }
+    if (action === 'pr' && /pull request already exists/i.test(combinedDetail)) {
+      return new GitHubCloneError(
+        'DUPLICATE_PR',
+        `A pull request already exists for this branch in '${repoSlug}' (HTTP 422).`,
+        { status: 422, repo: repoSlug }
+      );
+    }
+    return new GitHubCloneError(
+      'VALIDATION_FAILED',
+      `GitHub rejected the request for '${repoSlug}' (HTTP 422)${combinedDetail ? `: ${combinedDetail}` : '.'}`,
+      { status: 422, repo: repoSlug }
+    );
+  }
+
+  return new GitHubCloneError(
+    'NOT_FOUND',
+    `GitHub API request failed for '${repoSlug}' (HTTP ${status || 'unknown'})${combinedDetail ? `: ${combinedDetail}` : '.'}`,
+    { status, repo: repoSlug }
+  );
+}
 
 class GitHubCloneError extends Error {
   code: string;
@@ -2929,87 +3156,6 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
 
   const classifyGitHubResponse = async (res, contextKind, refName) => {
     const status = res ? res.status : null;
-    const remainingHeader = readResponseHeader(res, 'x-ratelimit-remaining');
-    const resetHeader = readResponseHeader(res, 'x-ratelimit-reset');
-    const remainingNum =
-      remainingHeader !== null && remainingHeader !== '' && !Number.isNaN(Number(remainingHeader))
-        ? Number(remainingHeader)
-        : null;
-    const resetSec =
-      resetHeader !== null && resetHeader !== '' && !Number.isNaN(Number(resetHeader))
-        ? Number(resetHeader)
-        : null;
-    const resetAt = resetSec !== null ? resetSec * 1000 : null;
-    const statusText = res && res.statusText ? String(res.statusText) : '';
-    let bodyMessage = '';
-    if (status === 403 && remainingNum !== 0 && !/rate limit/i.test(statusText) && res) {
-      try {
-        if (typeof res.text === 'function') {
-          const rawText = await res.text();
-          if (rawText) {
-            try {
-              const parsedErr = JSON.parse(rawText);
-              bodyMessage =
-                parsedErr && typeof parsedErr.message === 'string' ? parsedErr.message : rawText;
-            } catch (parseErr) {
-              _shellLogger.debug('GitHub 403 response body is not JSON.', parseErr);
-              bodyMessage = rawText;
-            }
-          }
-        } else if (typeof res.json === 'function') {
-          const errJson = await res.json();
-          if (errJson && typeof errJson.message === 'string') {
-            bodyMessage = errJson.message;
-          }
-        }
-      } catch (err) {
-        _shellLogger.debug('Could not read GitHub 403 response body.', err);
-      }
-    }
-
-    if (status === 401) {
-      return new GitHubCloneError(
-        'PRIVATE_OR_UNAUTHORIZED',
-        authToken
-          ? `GitHub authentication failed (HTTP 401) for '${cloneOwner}/${cloneRepo}'. Check that your token is valid and has repository read access.`
-          : `Repository '${cloneOwner}/${cloneRepo}' requires authentication (HTTP 401). Provide a GitHub personal access token to access private repositories.`,
-        { status: 401, repo: `${cloneOwner}/${cloneRepo}` }
-      );
-    }
-
-    if (
-      status === 429 ||
-      (status === 403 &&
-        (remainingNum === 0 || /rate limit/i.test(statusText) || /rate limit/i.test(bodyMessage)))
-    ) {
-      const resetMsg = resetAt
-        ? ` Resets at ${new Date(resetAt).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}.`
-        : '';
-      return new GitHubCloneError(
-        'RATE_LIMITED',
-        `GitHub API rate limit exceeded (HTTP ${status}) for '${cloneOwner}/${cloneRepo}'.${resetMsg}`,
-        {
-          status,
-          resetAt,
-          rateLimitRemaining: remainingNum !== null ? remainingNum : 0,
-          repo: `${cloneOwner}/${cloneRepo}`
-        }
-      );
-    }
-
-    if (status === 403) {
-      return new GitHubCloneError(
-        'PRIVATE_OR_UNAUTHORIZED',
-        `Access to '${cloneOwner}/${cloneRepo}' was denied (HTTP 403). The repository may be private or require an authorized GitHub token.`,
-        {
-          status: 403,
-          rateLimitRemaining: remainingNum,
-          resetAt,
-          repo: `${cloneOwner}/${cloneRepo}`
-        }
-      );
-    }
-
     if (status === 404) {
       if (contextKind === 'branch') {
         return new GitHubCloneError(
@@ -3031,11 +3177,22 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
         { status: 404, repo: `${cloneOwner}/${cloneRepo}` }
       );
     }
-
+    if (status === 401 || status === 403 || status === 429) {
+      return classifyGitHubApiResponse(res, {
+        owner: cloneOwner,
+        repo: cloneRepo,
+        action: 'clone',
+        refName,
+        hasToken: Boolean(authToken)
+      });
+    }
     return null;
   };
 
   let resolvedBranch = requestedBranch;
+  let defaultBranch = null;
+  let remoteCommitSha = parsed.commitSha || null;
+  let remoteTreeSha = null;
   let rawTreeEntries = null;
   let repoNotFound = false;
   let repoConfirmedExists = false;
@@ -3074,6 +3231,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
           }
         }
         resolvedBranch = options.branch || headRef || headSha || resolvedBranch;
+        if (headSha) remoteCommitSha = String(headSha);
         repoConfirmedExists = true;
       } else if (prRes) {
         const classified = await classifyGitHubResponse(prRes, 'pull', `#${parsed.pullNumber}`);
@@ -3095,6 +3253,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
         repoConfirmedExists = true;
         const metaJson = await metaRes.json();
         if (metaJson && metaJson.default_branch) {
+          defaultBranch = metaJson.default_branch;
           resolvedBranch = metaJson.default_branch;
         }
       } else if (metaRes) {
@@ -3134,6 +3293,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
           const treeJson = await treeRes.json();
           if (treeJson && Array.isArray(treeJson.tree)) {
             resolvedBranch = cand;
+            if (treeJson.sha) remoteTreeSha = String(treeJson.sha);
             apiError = null;
             if (parsed.rawTreeTail && cand === parsed.rawTreeTail) {
               parsed.subpath = null;
@@ -3283,6 +3443,9 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
       if (commitsRes && commitsRes.ok) {
         const commitsJson = await commitsRes.json();
         if (Array.isArray(commitsJson) && commitsJson.length > 0) {
+          if (!remoteCommitSha && commitsJson[0] && commitsJson[0].sha) {
+            remoteCommitSha = String(commitsJson[0].sha);
+          }
           return commitsJson.map((c, idx) => {
             const msgText =
               c.commit && c.commit.message ? String(c.commit.message).split('\n')[0] : 'Commit';
@@ -3295,6 +3458,7 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
                 : Date.now();
             return {
               hash: String(c.sha || fallbackHash).slice(0, 7),
+              ...(c.sha ? { remoteSha: String(c.sha) } : {}),
               author:
                 c.commit && c.commit.author
                   ? `${c.commit.author.name || cloneOwner} <${c.commit.author.email || `${cloneOwner}@users.noreply.github.com`}>`
@@ -3547,6 +3711,9 @@ async function _cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     owner: cloneOwner,
     repo: cloneRepo,
     branch: resolvedBranch,
+    defaultBranch: defaultBranch || resolvedBranch,
+    remoteCommitSha,
+    remoteTreeSha,
     url: parsed.url,
     targetDir,
     count: filesWritten,
@@ -3575,6 +3742,816 @@ async function cloneGitHubRepository(repoInput, vfs, options: any = {}) {
     }
     throw err;
   }
+}
+
+function resolveGitHubRemoteFromState(gitState: any, explicitRemote?: string | null) {
+  let remoteUrl = '';
+  if (explicitRemote && typeof explicitRemote === 'string') {
+    const trimmed = explicitRemote.trim();
+    if (gitState && gitState.remotes && gitState.remotes[trimmed]) {
+      remoteUrl = gitState.remotes[trimmed];
+    } else {
+      remoteUrl = trimmed;
+    }
+  } else if (gitState) {
+    remoteUrl = gitState.remoteUrl || (gitState.remotes && gitState.remotes.origin) || '';
+  }
+  if (!remoteUrl) {
+    throw new GitHubCloneError('NOT_FOUND', 'fatal: No remote repository specified.');
+  }
+  const parsed = parseGitHubRepoUrl(remoteUrl);
+  if (!parsed) {
+    throw new GitHubCloneError(
+      'NON_GITHUB_REMOTE',
+      `fatal: remote '${remoteUrl}' is not a GitHub repository. Browser-native fetch, pull, push, and pull requests only support GitHub (github.com) remotes.`,
+      { repo: remoteUrl }
+    );
+  }
+  return { owner: parsed.owner, repo: parsed.repo, remoteUrl: parsed.url, parsed };
+}
+
+function countLocalCommitsAhead(gitState: any, baseSha: string | null | undefined): number {
+  const commits = gitState && Array.isArray(gitState.commits) ? gitState.commits : [];
+  if (commits.length === 0) return 0;
+  if (!baseSha) return commits.length;
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i];
+    if (!c) continue;
+    if (c.remoteSha && c.remoteSha === baseSha) return i;
+    if (c.hash && baseSha.startsWith(String(c.hash))) return i;
+  }
+  return commits.length;
+}
+
+function initGitHubRemoteCtx(
+  gitState: any,
+  options: any,
+  action: 'fetch' | 'pull' | 'push' | 'pr',
+  requireToken: boolean
+) {
+  const { owner, repo, remoteUrl } = resolveGitHubRemoteFromState(gitState, options.remote);
+  const token =
+    typeof options.token === 'string' && options.token.trim()
+      ? options.token.trim()
+      : getGitHubToken();
+  if (requireToken && !token) {
+    throw new GitHubCloneError(
+      'TOKEN_REQUIRED',
+      `fatal: GitHub Personal Access Token required for '${owner}/${repo}'. Connect a GitHub PAT in the Source Control sidebar.`,
+      { status: 401, repo: `${owner}/${repo}` }
+    );
+  }
+  const fetchFn =
+    options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+  if (!fetchFn) {
+    throw new Error('fatal: global fetch API is unavailable in this environment');
+  }
+  const branch = String(options.branch || (gitState && gitState.branch) || 'main').trim();
+  const signal = options.signal || null;
+  const apiBase = `https://api.github.com/repos/${owner}/${repo}`;
+  const apiHeaders: Record<string, string> = { Accept: 'application/vnd.github.v3+json' };
+  if (token) apiHeaders.Authorization = `Bearer ${token}`;
+  if (action === 'push' || action === 'pr') apiHeaders['Content-Type'] = 'application/json';
+  const errCtx = { owner, repo, action, refName: branch, hasToken: Boolean(token) };
+  return { owner, repo, remoteUrl, token, fetchFn, branch, signal, apiBase, apiHeaders, errCtx };
+}
+
+async function fetchGitHubRemote(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
+    initGitHubRemoteCtx(gitState, options, 'fetch', false);
+
+  let refRes;
+  try {
+    refRes = await fetchFn(`${apiBase}/git/ref/heads/${encodeGitRefPath(branch)}`, {
+      headers: apiHeaders,
+      signal
+    });
+  } catch (err) {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: fetch cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause: err
+      });
+    }
+    throw new GitHubCloneError(
+      'NETWORK_OFFLINE',
+      `Unable to reach GitHub while fetching '${owner}/${repo}': ${err && err.message ? err.message : String(err)}`,
+      { repo: `${owner}/${repo}`, cause: err }
+    );
+  }
+
+  const baseSha =
+    gitState && gitState.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  const ahead = countLocalCommitsAhead(gitState, baseSha);
+
+  if (refRes && refRes.status === 404) {
+    const tracking = {
+      branch,
+      ahead,
+      behind: 0,
+      remoteSha: null,
+      unpublished: true,
+      status: 'unpublished',
+      fetchedAt: Date.now()
+    };
+    if (gitState) gitState.remoteTracking = tracking;
+    return {
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha: null,
+      ahead,
+      behind: 0,
+      unpublished: true,
+      status: 'unpublished',
+      compareFiles: [],
+      compareCommits: []
+    };
+  }
+
+  if (!refRes || !refRes.ok) {
+    throw await classifyGitHubApiResponse(refRes, errCtx);
+  }
+
+  const refJson = await refRes.json();
+  const remoteSha = refJson?.object?.sha ? String(refJson.object.sha) : null;
+  if (gitState && remoteSha) {
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    gitState.remoteBranchTips[branch] = remoteSha;
+  }
+
+  let behind = 0;
+  let compareFiles: any[] = [];
+  let compareCommits: any[] = [];
+
+  if (remoteSha && baseSha && remoteSha !== baseSha) {
+    const cmpRes = await fetchFn(
+      `${apiBase}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(remoteSha)}`,
+      { headers: apiHeaders, signal }
+    );
+    if (cmpRes && cmpRes.ok) {
+      const cmpJson = await cmpRes.json();
+      behind = Number((cmpJson && cmpJson.ahead_by) || 0);
+      if (Array.isArray(cmpJson && cmpJson.files)) compareFiles = cmpJson.files;
+      if (Array.isArray(cmpJson && cmpJson.commits)) compareCommits = cmpJson.commits;
+    } else if (cmpRes && cmpRes.status !== 404) {
+      throw await classifyGitHubApiResponse(cmpRes, errCtx);
+    } else {
+      behind = 1;
+    }
+  }
+
+  const status =
+    ahead > 0 && behind > 0
+      ? 'diverged'
+      : behind > 0
+        ? 'behind'
+        : ahead > 0
+          ? 'ahead'
+          : 'identical';
+  if (gitState) {
+    gitState.remoteTracking = {
+      branch,
+      ahead,
+      behind,
+      remoteSha,
+      unpublished: false,
+      status,
+      fetchedAt: Date.now()
+    };
+  }
+
+  return {
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    remoteSha,
+    ahead,
+    behind,
+    unpublished: false,
+    status,
+    compareFiles,
+    compareCommits
+  };
+}
+
+async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
+  if (!vfs) throw new Error('fatal: virtual filesystem (vfs) is required to pull');
+  const fetchRes = await fetchGitHubRemote(gitState, options);
+  const { owner, repo, remoteUrl, branch, remoteSha } = fetchRes;
+  if (fetchRes.unpublished || !remoteSha) {
+    throw new GitHubCloneError(
+      'BRANCH_NOT_FOUND',
+      `Remote branch '${branch}' does not exist on '${owner}/${repo}'. Push or publish the branch first.`,
+      { status: 404, repo: `${owner}/${repo}` }
+    );
+  }
+  const baseSha = gitState?.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  if (baseSha && remoteSha === baseSha && fetchRes.behind === 0) {
+    return {
+      status: 'up-to-date',
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha,
+      updatedFiles: [],
+      removedFiles: [],
+      skippedFiles: [],
+      ahead: fetchRes.ahead,
+      behind: 0
+    };
+  }
+
+  const { token, fetchFn, signal, apiBase, apiHeaders, errCtx } = initGitHubRemoteCtx(
+    gitState,
+    options,
+    'pull',
+    false
+  );
+  const maxFileSize = options.maxFileSize || 512 * 1024;
+
+  let remoteTreeSha = null;
+  let remoteCommitMeta: any = null;
+  try {
+    const cRes = await fetchFn(`${apiBase}/git/commits/${encodeURIComponent(remoteSha)}`, {
+      headers: apiHeaders,
+      signal
+    });
+    if (cRes && cRes.ok) {
+      remoteCommitMeta = await cRes.json();
+      if (remoteCommitMeta?.tree?.sha) remoteTreeSha = String(remoteCommitMeta.tree.sha);
+    }
+  } catch (err) {
+    _shellLogger.debug('Optional remote commit metadata fetch skipped during pull.', err);
+  }
+
+  const repoRoot = PosixPath.normalize(options.targetDir || gitState?.repoRoot || '/workspace');
+  const headFiles = Object.assign({}, gitState?.headFiles || gitState?.headSnapshot || {});
+  let changeEntries: Array<{
+    filename: string;
+    status: string;
+    sha?: string;
+    previous_filename?: string;
+  }> = [];
+
+  if (Array.isArray(fetchRes.compareFiles) && fetchRes.compareFiles.length > 0) {
+    changeEntries = fetchRes.compareFiles
+      .filter((f: any) => f && f.filename)
+      .map((f: any) => ({
+        filename: String(f.filename).replace(/^\/+/, ''),
+        status: String(f.status || 'modified'),
+        sha: f.sha ? String(f.sha) : undefined,
+        previous_filename: f.previous_filename
+          ? String(f.previous_filename).replace(/^\/+/, '')
+          : undefined
+      }));
+  } else if (!baseSha) {
+    const treeJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/trees/${encodeURIComponent(remoteTreeSha || remoteSha)}?recursive=1`,
+      { headers: apiHeaders, signal },
+      errCtx
+    );
+    if (treeJson?.sha && !remoteTreeSha) remoteTreeSha = String(treeJson.sha);
+    const remoteBlobPaths = new Set<string>();
+    for (const item of Array.isArray(treeJson?.tree) ? treeJson.tree : []) {
+      if (!item || item.type !== 'blob' || !item.path) continue;
+      const rel = String(item.path).replace(/^\/+/, '');
+      if (
+        !rel ||
+        rel.startsWith('.git/') ||
+        rel.startsWith('node_modules/') ||
+        rel.includes('/node_modules/')
+      ) {
+        continue;
+      }
+      remoteBlobPaths.add(rel);
+      changeEntries.push({
+        filename: rel,
+        status: Object.prototype.hasOwnProperty.call(headFiles, rel) ? 'modified' : 'added',
+        sha: item.sha ? String(item.sha) : undefined
+      });
+    }
+    for (const existingPath of Object.keys(headFiles)) {
+      if (!remoteBlobPaths.has(existingPath)) {
+        changeEntries.push({ filename: existingPath, status: 'removed' });
+      }
+    }
+  }
+
+  // Abort safely if any incoming remote change conflicts with dirty local or staged files
+  const liveFiles = snapshotWorktree(vfs, repoRoot);
+  const stagedMap = gitState?.staged instanceof Map ? gitState.staged : new Map<string, any>();
+  const touchedPaths = new Set<string>();
+  for (const entry of changeEntries) {
+    touchedPaths.add(entry.filename);
+    if (entry.previous_filename) touchedPaths.add(entry.previous_filename);
+  }
+  const conflicts: string[] = [];
+  for (const rel of touchedPaths) {
+    const inHead = Object.prototype.hasOwnProperty.call(headFiles, rel);
+    const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+    if (
+      stagedMap.has(rel) ||
+      (inHead && (!inLive || liveFiles[rel] !== headFiles[rel])) ||
+      (!inHead && inLive)
+    ) {
+      conflicts.push(rel);
+    }
+  }
+  if (conflicts.length > 0) {
+    conflicts.sort();
+    throw new GitHubCloneError(
+      'DIRTY_WORKTREE',
+      `error: Your local changes to the following files would be overwritten by pull:\n\t${conflicts.join('\n\t')}\nPlease commit your changes or stash them before you pull.`,
+      { repo: `${owner}/${repo}` }
+    );
+  }
+
+  const updatedFiles: string[] = [];
+  const removedFiles: string[] = [];
+  const skippedFiles: string[] = [];
+  const downloadedMap: Record<string, string> = {};
+  const toDelete = new Set<string>();
+
+  for (const entry of changeEntries) {
+    if (entry.status === 'removed') {
+      toDelete.add(entry.filename);
+      continue;
+    }
+    if (entry.status === 'renamed' && entry.previous_filename) {
+      toDelete.add(entry.previous_filename);
+    }
+    const rel = entry.filename;
+    if (
+      !rel ||
+      rel.startsWith('.git/') ||
+      rel.startsWith('node_modules/') ||
+      rel.includes('/node_modules/')
+    ) {
+      continue;
+    }
+    if (BINARY_OR_HEAVY_EXT_RE.test(rel)) {
+      skippedFiles.push(rel);
+      continue;
+    }
+    let content: string | null = null;
+    if (entry.sha) {
+      const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
+        headers: apiHeaders,
+        signal
+      });
+      if (blobRes && blobRes.ok) {
+        const blobJson = await blobRes.json();
+        if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
+          skippedFiles.push(rel);
+          continue;
+        }
+        if (typeof blobJson?.content === 'string') {
+          content =
+            blobJson.encoding === 'base64'
+              ? decodeBase64Utf8(blobJson.content)
+              : String(blobJson.content);
+        }
+      } else if (blobRes && blobRes.status !== 404) {
+        throw await classifyGitHubApiResponse(blobRes, errCtx);
+      }
+    }
+    if (content === null) {
+      const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
+      const rawRes = await fetchFn(
+        `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
+        token ? { headers: { Authorization: `Bearer ${token}` }, signal } : { signal }
+      );
+      if (rawRes && rawRes.ok) {
+        content = await rawRes.text();
+      } else if (rawRes && rawRes.status !== 404) {
+        throw await classifyGitHubApiResponse(rawRes, errCtx);
+      }
+    }
+    if (content !== null) {
+      if (content.length > maxFileSize) {
+        skippedFiles.push(rel);
+        continue;
+      }
+      downloadedMap[rel] = content;
+    }
+  }
+
+  const nextHeadFiles = Object.assign({}, headFiles);
+  const nextBaseFiles = Object.assign({}, gitState?.remoteBaseFiles || headFiles);
+
+  for (const rel of toDelete) {
+    const absPath = PosixPath.join(repoRoot, rel);
+    if (typeof vfs.rmSync === 'function') vfs.rmSync(absPath, { force: true });
+    else if (typeof vfs.unlinkSync === 'function' && vfs.existsSync?.(absPath))
+      vfs.unlinkSync(absPath);
+    delete nextHeadFiles[rel];
+    delete nextBaseFiles[rel];
+    removedFiles.push(rel);
+    if (typeof options.onDelete === 'function') options.onDelete(absPath, rel);
+  }
+
+  for (const [rel, text] of Object.entries(downloadedMap)) {
+    const absPath = PosixPath.join(repoRoot, rel);
+    const parentDir = PosixPath.dirname(absPath);
+    if (parentDir && vfs.existsSync && !vfs.existsSync(parentDir)) {
+      vfs.mkdirSync(parentDir, { recursive: true });
+    }
+    vfs.writeFileSync(absPath, text);
+    nextHeadFiles[rel] = text;
+    nextBaseFiles[rel] = text;
+    updatedFiles.push(rel);
+    if (typeof options.onFile === 'function') options.onFile(absPath, text, rel);
+  }
+
+  if (gitState) {
+    gitState.headFiles = nextHeadFiles;
+    gitState.headSnapshot = nextHeadFiles;
+    gitState.remoteBaseFiles = nextBaseFiles;
+    gitState.remoteBaseCommitSha = remoteSha;
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    gitState.remoteBranchTips[branch] = remoteSha;
+    if (remoteTreeSha) {
+      gitState.remoteBaseTreeSha = remoteTreeSha;
+      gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+      gitState.remoteBranchTrees[branch] = remoteTreeSha;
+    }
+    const shortHash = remoteSha.slice(0, 7);
+    if (!Array.isArray(gitState.commits)) gitState.commits = [];
+    if (
+      !gitState.commits.some((c: any) => c && (c.remoteSha === remoteSha || c.hash === shortHash))
+    ) {
+      const msgText =
+        (remoteCommitMeta?.message ? String(remoteCommitMeta.message).split('\n')[0] : null) ||
+        (fetchRes.compareCommits?.[fetchRes.compareCommits.length - 1]?.commit?.message
+          ? String(
+              fetchRes.compareCommits[fetchRes.compareCommits.length - 1].commit.message
+            ).split('\n')[0]
+          : `Pull ${owner}/${repo} (${branch})`);
+      const ts = remoteCommitMeta?.author?.date
+        ? Date.parse(remoteCommitMeta.author.date) || Date.now()
+        : Date.now();
+      const authorStr = remoteCommitMeta?.author
+        ? `${remoteCommitMeta.author.name || owner} <${remoteCommitMeta.author.email || `${owner}@users.noreply.github.com`}>`
+        : `${owner} <${owner}@users.noreply.github.com>`;
+      gitState.commits.unshift({
+        hash: shortHash,
+        remoteSha,
+        author: authorStr,
+        date: new Date(ts).toUTCString(),
+        timestamp: ts,
+        message: msgText,
+        files: { ...nextHeadFiles }
+      });
+    }
+    gitState.headCommit = shortHash;
+    gitState.remoteTracking = {
+      branch,
+      ahead: 0,
+      behind: 0,
+      remoteSha,
+      unpublished: false,
+      status: 'identical',
+      fetchedAt: Date.now()
+    };
+    const scmMod = getScmModule();
+    if (scmMod && typeof scmMod.saveBranchTip === 'function')
+      scmMod.saveBranchTip(gitState, branch);
+  }
+
+  return {
+    status: 'updated',
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    remoteSha,
+    remoteTreeSha,
+    updatedFiles,
+    removedFiles,
+    skippedFiles,
+    ahead: 0,
+    behind: 0
+  };
+}
+
+async function ghApiJson(
+  fetchFn: any,
+  url: string,
+  init: any,
+  errCtx: {
+    owner: string;
+    repo: string;
+    action: 'fetch' | 'pull' | 'push' | 'pr';
+    refName?: string;
+    hasToken?: boolean;
+  }
+) {
+  const res = await fetchFn(url, init);
+  if (!res || !res.ok) {
+    throw await classifyGitHubApiResponse(res, errCtx);
+  }
+  return res.json();
+}
+
+async function pushGitHubRemote(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
+    initGitHubRemoteCtx(gitState, options, 'push', true);
+
+  // 1. Check live remote branch ref
+  let refRes;
+  try {
+    refRes = await fetchFn(`${apiBase}/git/ref/heads/${encodeGitRefPath(branch)}`, {
+      headers: apiHeaders,
+      signal
+    });
+  } catch (err) {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause: err
+      });
+    }
+    throw new GitHubCloneError(
+      'NETWORK_OFFLINE',
+      `Unable to reach GitHub while pushing to '${owner}/${repo}': ${err && err.message ? err.message : String(err)}`,
+      { repo: `${owner}/${repo}`, cause: err }
+    );
+  }
+
+  let remoteExists = false;
+  let parentSha: string | null =
+    gitState && gitState.remoteBaseCommitSha ? String(gitState.remoteBaseCommitSha) : null;
+  let baseTreeSha: string | null =
+    gitState && gitState.remoteBaseTreeSha ? String(gitState.remoteBaseTreeSha) : null;
+  let remoteTipSha: string | null = null;
+
+  const fetchCommitTree = async (sha: string) => {
+    const cRes = await fetchFn(`${apiBase}/git/commits/${encodeURIComponent(sha)}`, {
+      headers: apiHeaders,
+      signal
+    });
+    if (cRes && cRes.ok) {
+      const cj = await cRes.json();
+      if (cj && cj.tree && cj.tree.sha) return String(cj.tree.sha);
+    }
+    return null;
+  };
+
+  if (refRes && refRes.ok) {
+    const refJson = await refRes.json();
+    remoteExists = true;
+    remoteTipSha =
+      refJson && refJson.object && refJson.object.sha ? String(refJson.object.sha) : null;
+    const expectedBase =
+      parentSha ||
+      (gitState && gitState.remoteBranchTips && gitState.remoteBranchTips[branch]) ||
+      null;
+    if (expectedBase && remoteTipSha && remoteTipSha !== expectedBase) {
+      throw new GitHubCloneError(
+        'NON_FAST_FORWARD',
+        `! [rejected] ${branch} -> ${branch} (non-fast-forward)\nerror: failed to push some refs to '${remoteUrl}'\nhint: Updates were rejected because the remote contains work that you do not have locally. Run 'git pull' to integrate remote changes before pushing again.`,
+        { status: 422, repo: `${owner}/${repo}` }
+      );
+    }
+    parentSha = remoteTipSha || parentSha;
+    if (parentSha) baseTreeSha = (await fetchCommitTree(parentSha)) || baseTreeSha;
+  } else if (refRes && refRes.status === 404) {
+    remoteExists = false;
+    const fallbackBranch = (gitState && gitState.remoteDefaultBranch) || 'main';
+    if ((!parentSha || !baseTreeSha) && fallbackBranch !== branch) {
+      const defRefRes = await fetchFn(
+        `${apiBase}/git/ref/heads/${encodeGitRefPath(fallbackBranch)}`,
+        { headers: apiHeaders, signal }
+      );
+      if (defRefRes && defRefRes.ok) {
+        const defSha = (await defRefRes.json())?.object?.sha || null;
+        if (defSha && !parentSha) parentSha = String(defSha);
+        if (defSha && !baseTreeSha)
+          baseTreeSha = (await fetchCommitTree(String(defSha))) || baseTreeSha;
+      }
+    }
+  } else {
+    throw await classifyGitHubApiResponse(refRes, errCtx);
+  }
+
+  // 2. Compute minimal delta against remoteBaseFiles (partial-clone safe: never deletes skipped files)
+  const headFiles: Record<string, string> = Object.assign(
+    {},
+    (gitState && (gitState.headFiles || gitState.headSnapshot)) || {}
+  );
+  const baseFiles: Record<string, string> = Object.assign(
+    {},
+    (gitState && gitState.remoteBaseFiles) || {}
+  );
+  const addedOrModified: string[] = [];
+  const deletedPaths: string[] = [];
+
+  for (const [rel, content] of Object.entries(headFiles)) {
+    if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
+    if (!Object.prototype.hasOwnProperty.call(baseFiles, rel) || baseFiles[rel] !== content) {
+      addedOrModified.push(rel);
+    }
+  }
+  for (const rel of Object.keys(baseFiles)) {
+    if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
+    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+      deletedPaths.push(rel);
+    }
+  }
+
+  const localAhead = countLocalCommitsAhead(gitState, parentSha);
+  if (
+    remoteExists &&
+    addedOrModified.length === 0 &&
+    deletedPaths.length === 0 &&
+    localAhead === 0
+  ) {
+    return {
+      status: 'up-to-date',
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      previousSha: parentSha,
+      remoteSha: remoteTipSha || parentSha,
+      remoteTreeSha: baseTreeSha,
+      createdBranch: false,
+      filesPushed: 0,
+      filesDeleted: 0
+    };
+  }
+
+  let newCommitSha = parentSha;
+  let newTreeSha = baseTreeSha;
+
+  if (addedOrModified.length > 0 || deletedPaths.length > 0 || !parentSha) {
+    const treeEntries: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
+    for (const rel of addedOrModified) {
+      const blobJson = await ghApiJson(
+        fetchFn,
+        `${apiBase}/git/blobs`,
+        {
+          method: 'POST',
+          headers: apiHeaders,
+          body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
+          signal
+        },
+        errCtx
+      );
+      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: String(blobJson.sha) });
+    }
+    for (const rel of deletedPaths) {
+      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
+    }
+
+    const treePayload: Record<string, any> = { tree: treeEntries };
+    if (baseTreeSha) treePayload.base_tree = baseTreeSha;
+    const treeJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/trees`,
+      { method: 'POST', headers: apiHeaders, body: JSON.stringify(treePayload), signal },
+      errCtx
+    );
+    newTreeSha = String(treeJson.sha);
+
+    const commitMsg =
+      (typeof options.message === 'string' && options.message.trim()) ||
+      (gitState && Array.isArray(gitState.commits) && gitState.commits[0]?.message) ||
+      `Update ${branch} from CodeLab`;
+    const commitJson = await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/commits`,
+      {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({
+          message: commitMsg,
+          tree: newTreeSha,
+          parents: parentSha ? [parentSha] : []
+        }),
+        signal
+      },
+      errCtx
+    );
+    newCommitSha = String(commitJson.sha);
+  }
+
+  // 6. Update existing ref (force: false) or create new branch ref
+  if (remoteExists) {
+    await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/refs/heads/${encodeGitRefPath(branch)}`,
+      {
+        method: 'PATCH',
+        headers: apiHeaders,
+        body: JSON.stringify({ sha: newCommitSha, force: false }),
+        signal
+      },
+      errCtx
+    );
+  } else {
+    await ghApiJson(
+      fetchFn,
+      `${apiBase}/git/refs`,
+      {
+        method: 'POST',
+        headers: apiHeaders,
+        body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: newCommitSha }),
+        signal
+      },
+      errCtx
+    );
+  }
+
+  // 7. Update local remote tracking metadata
+  if (gitState) {
+    gitState.remoteBaseCommitSha = newCommitSha;
+    if (newTreeSha) gitState.remoteBaseTreeSha = newTreeSha;
+    gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+    if (newCommitSha) gitState.remoteBranchTips[branch] = newCommitSha;
+    if (newTreeSha) {
+      gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+      gitState.remoteBranchTrees[branch] = newTreeSha;
+    }
+    gitState.remoteBaseFiles = { ...headFiles };
+    if (Array.isArray(gitState.commits) && gitState.commits[0] && newCommitSha) {
+      gitState.commits[0].remoteSha = newCommitSha;
+    }
+    gitState.remoteTracking = {
+      branch,
+      ahead: 0,
+      behind: 0,
+      remoteSha: newCommitSha,
+      unpublished: false,
+      status: 'identical',
+      fetchedAt: Date.now()
+    };
+    const scmMod = getScmModule();
+    if (scmMod && typeof scmMod.saveBranchTip === 'function') {
+      scmMod.saveBranchTip(gitState, branch);
+    }
+  }
+
+  return {
+    status: remoteExists ? 'pushed' : 'published',
+    owner,
+    repo,
+    remoteUrl,
+    branch,
+    previousSha: parentSha,
+    remoteSha: newCommitSha,
+    remoteTreeSha: newTreeSha,
+    createdBranch: !remoteExists,
+    filesPushed: addedOrModified.length,
+    filesDeleted: deletedPaths.length
+  };
+}
+
+async function createGitHubPullRequest(gitState: any, options: any = {}) {
+  const { owner, repo, remoteUrl, fetchFn, signal, apiBase, apiHeaders } = initGitHubRemoteCtx(
+    gitState,
+    options,
+    'pr',
+    true
+  );
+  const head = String(options.head || (gitState && gitState.branch) || '').trim();
+  const base = String(options.base || (gitState && gitState.remoteDefaultBranch) || 'main').trim();
+  const title = String(options.title || '').trim();
+  const body = typeof options.body === 'string' ? options.body : '';
+  if (!title || !head || !base || head === base) {
+    const msg = !title
+      ? 'Pull request title is required.'
+      : head === base
+        ? `Head branch '${head}' must differ from base branch '${base}'. Create and push a feature branch first.`
+        : 'Both head and base branch names are required to open a pull request.';
+    throw new GitHubCloneError('VALIDATION_FAILED', msg, { status: 422, repo: `${owner}/${repo}` });
+  }
+  const prJson = await ghApiJson(
+    fetchFn,
+    `${apiBase}/pulls`,
+    {
+      method: 'POST',
+      headers: apiHeaders,
+      body: JSON.stringify({ title, head, base, body }),
+      signal
+    },
+    { owner, repo, action: 'pr', refName: head, hasToken: true }
+  );
+  return {
+    number: prJson.number,
+    url: prJson.html_url || `${remoteUrl.replace(/\.git$/, '')}/pull/${prJson.number}`,
+    title: prJson.title || title,
+    state: prJson.state || 'open',
+    head,
+    base,
+    owner,
+    repo
+  };
 }
 
 // =========================================================================
@@ -7456,9 +8433,12 @@ const COREUTILS = {
       let lastProgressPct = -1;
 
       try {
+        const activeToken =
+          (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
         const result = await cloneGitHubRepository(repoArg, ctx.vfs, {
           targetDir,
           branch: branchOpt,
+          token: activeToken || undefined,
           fetchImpl: ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined,
           signal: ctx.signal,
           onFile: (absPath) => ctx.emitMutation('create', absPath),
@@ -7504,6 +8484,31 @@ const COREUTILS = {
         gitState.headFiles = clonedHead;
         gitState.commits = result.commits;
         gitState.headCommit = (result.commits && result.commits[0] && result.commits[0].hash) || '';
+        gitState.remoteBaseCommitSha = result.remoteCommitSha || null;
+        gitState.remoteBaseTreeSha = result.remoteTreeSha || null;
+        gitState.remoteDefaultBranch = result.defaultBranch || result.branch;
+        gitState.remoteBaseFiles = Object.assign({}, clonedHead);
+        if (!gitState.remoteBranchTips || typeof gitState.remoteBranchTips !== 'object') {
+          gitState.remoteBranchTips = {};
+        }
+        if (result.remoteCommitSha) {
+          gitState.remoteBranchTips[result.branch] = result.remoteCommitSha;
+        }
+        if (!gitState.remoteBranchTrees || typeof gitState.remoteBranchTrees !== 'object') {
+          gitState.remoteBranchTrees = {};
+        }
+        if (result.remoteTreeSha) {
+          gitState.remoteBranchTrees[result.branch] = result.remoteTreeSha;
+        }
+        gitState.remoteTracking = {
+          branch: result.branch,
+          ahead: 0,
+          behind: 0,
+          remoteSha: result.remoteCommitSha || null,
+          unpublished: false,
+          status: 'identical',
+          fetchedAt: Date.now()
+        };
         stagedMap.clear();
 
         const count = Math.max(1, result.filesWritten);
@@ -8358,31 +9363,71 @@ const COREUTILS = {
     }
 
     if (subcmd === 'pull' || subcmd === 'fetch') {
-      const remoteUrl = gitState.remoteUrl || gitState.remotes.origin;
-      if (!remoteUrl) {
-        return { code: 1, stdout: '', stderr: 'fatal: No remote repository specified.\n' };
-      }
+      const positional = args.slice(1).filter((a) => !a.startsWith('-'));
+      const explicitRemote = positional[0] || null;
+      const explicitBranch = positional[1] || null;
+      const activeToken =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
+      const fetchImpl = ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined;
       if (subcmd === 'fetch') {
-        return {
-          code: 0,
-          stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${gitState.branch} -> FETCH_HEAD\n`,
-          stderr: ''
-        };
+        try {
+          const res = await fetchGitHubRemote(gitState, {
+            remote: explicitRemote,
+            branch: explicitBranch || gitState.branch,
+            token: activeToken || undefined,
+            fetchImpl,
+            signal: ctx.signal
+          });
+          const cleanUrl = res.remoteUrl.replace(/\.git$/, '');
+          if (res.unpublished) {
+            return {
+              code: 0,
+              stdout: `From ${cleanUrl}\n * [unpublished]     ${res.branch} (not yet on origin; ahead ${res.ahead})\n`,
+              stderr: ''
+            };
+          }
+          const shortSha = res.remoteSha ? res.remoteSha.slice(0, 7) : 'HEAD';
+          const statusLine =
+            res.ahead === 0 && res.behind === 0
+              ? `Your branch '${res.branch}' is up to date with 'origin/${res.branch}'.`
+              : `Your branch '${res.branch}' is ahead ${res.ahead}, behind ${res.behind} relative to 'origin/${res.branch}' (${shortSha}).`;
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${res.branch} -> FETCH_HEAD (${shortSha})\n${statusLine}\n`,
+            stderr: ''
+          };
+        } catch (err) {
+          if (ctx.signal && ctx.signal.aborted) {
+            return { code: 130, stdout: '', stderr: '', aborted: true };
+          }
+          const msg = err && err.message ? err.message : String(err);
+          return { code: 1, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
+        }
       }
       try {
-        const result = await cloneGitHubRepository(remoteUrl, ctx.vfs, {
+        const result = await pullGitHubRemote(gitState, ctx.vfs, {
+          remote: explicitRemote,
+          branch: explicitBranch || gitState.branch,
           targetDir: repoRoot,
-          branch: gitState.branch,
-          fetchImpl: ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined,
+          token: activeToken || undefined,
+          fetchImpl,
           signal: ctx.signal,
-          onFile: (absPath) => ctx.emitMutation('change', absPath)
+          onFile: (absPath) => ctx.emitMutation('change', absPath),
+          onDelete: (absPath) => ctx.emitMutation('delete', absPath)
         });
-        const pulledHead = Object.assign({}, result.headSnapshot);
-        gitState.headSnapshot = pulledHead;
-        gitState.headFiles = pulledHead;
+        const cleanUrl = result.remoteUrl.replace(/\.git$/, '');
+        if (result.status === 'up-to-date') {
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\nAlready up to date.\n`,
+            stderr: ''
+          };
+        }
+        const totalChanged = result.updatedFiles.length + result.removedFiles.length;
+        const summary = `Updating to ${result.remoteSha.slice(0, 7)}\nFast-forward (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
         return {
           code: 0,
-          stdout: `From ${remoteUrl.replace(/\.git$/, '')}\n * branch            ${result.branch} -> FETCH_HEAD\nAlready up to date.\n`,
+          stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${summary}`,
           stderr: ''
         };
       } catch (err) {
@@ -8567,7 +9612,14 @@ const COREUTILS = {
     }
 
     if (subcmd === 'push') {
-      const remoteUrl = gitState.remoteUrl || (gitState.remotes && gitState.remotes.origin);
+      const positional = args.slice(1).filter((a) => !a.startsWith('-'));
+      const explicitRemote = positional[0] || null;
+      const explicitBranch = positional[1] || null;
+      const remoteUrl =
+        (explicitRemote && gitState.remotes && gitState.remotes[explicitRemote]) ||
+        explicitRemote ||
+        gitState.remoteUrl ||
+        (gitState.remotes && gitState.remotes.origin);
       if (!remoteUrl) {
         return {
           code: 128,
@@ -8576,11 +9628,44 @@ const COREUTILS = {
             'fatal: No configured push destination.\nEither specify the URL from the command-line or configure a remote repository using\n\n    git remote add <name> <url>\n'
         };
       }
-      return {
-        code: 128,
-        stdout: '',
-        stderr: `fatal: Authentication required to push to '${remoteUrl}' from browser sandbox.\n`
-      };
+      const activeToken =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.githubToken) || getGitHubToken();
+      const fetchImpl = ctx.shell && ctx.shell.options ? ctx.shell.options.fetchImpl : undefined;
+      try {
+        const res = await pushGitHubRemote(gitState, {
+          remote: explicitRemote,
+          branch: explicitBranch || gitState.branch,
+          token: activeToken || undefined,
+          fetchImpl,
+          signal: ctx.signal
+        });
+        const cleanUrl = res.remoteUrl.replace(/\.git$/, '');
+        if (res.status === 'up-to-date') {
+          return { code: 0, stdout: 'Everything up-to-date\n', stderr: '' };
+        }
+        if (res.createdBranch) {
+          return {
+            code: 0,
+            stdout: `To ${cleanUrl}\n * [new branch]      ${res.branch} -> ${res.branch}\n`,
+            stderr: ''
+          };
+        }
+        const oldShort = res.previousSha ? res.previousSha.slice(0, 7) : '0000000';
+        const newShort = res.remoteSha ? res.remoteSha.slice(0, 7) : 'HEAD';
+        return {
+          code: 0,
+          stdout: `To ${cleanUrl}\n   ${oldShort}..${newShort}  ${res.branch} -> ${res.branch}\n`,
+          stderr: ''
+        };
+      } catch (err) {
+        if (ctx.signal && ctx.signal.aborted) {
+          return { code: 130, stdout: '', stderr: '', aborted: true };
+        }
+        const msg = err && err.message ? err.message : String(err);
+        const exitCode =
+          err && (err.code === 'TOKEN_REQUIRED' || err.code === 'NON_GITHUB_REMOTE') ? 128 : 1;
+        return { code: exitCode, stdout: '', stderr: msg.endsWith('\n') ? msg : msg + '\n' };
+      }
     }
 
     if (subcmd === 'log') {
@@ -13129,7 +14214,16 @@ const CodeLabShell = {
   createVirtualPortTable,
   parseGitHubRepoUrl,
   cloneGitHubRepository,
-  GitHubCloneError
+  GitHubCloneError,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest
 };
 
 export {
@@ -13144,6 +14238,15 @@ export {
   parseGitHubRepoUrl,
   cloneGitHubRepository,
   GitHubCloneError,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest,
   CodeLabShell
 };
 

@@ -73,6 +73,14 @@ const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl || (root && root.pars
 const cloneGitHubRepository =
   CodeLabShell.cloneGitHubRepository || (root && root.cloneGitHubRepository);
 const GitHubCloneError = CodeLabShell.GitHubCloneError || (root && root.GitHubCloneError);
+const shellSetGitHubToken = CodeLabShell.setGitHubToken || (root && root.setGitHubToken);
+const shellGetGitHubToken = CodeLabShell.getGitHubToken || (root && root.getGitHubToken);
+const shellClearGitHubToken = CodeLabShell.clearGitHubToken || (root && root.clearGitHubToken);
+const shellFetchGitHubRemote = CodeLabShell.fetchGitHubRemote || (root && root.fetchGitHubRemote);
+const shellPullGitHubRemote = CodeLabShell.pullGitHubRemote || (root && root.pullGitHubRemote);
+const shellPushGitHubRemote = CodeLabShell.pushGitHubRemote || (root && root.pushGitHubRemote);
+const shellCreateGitHubPullRequest =
+  CodeLabShell.createGitHubPullRequest || (root && root.createGitHubPullRequest);
 const createVirtualPortTable =
   (root && root.createVirtualPortTable) ||
   (root && root.CodeLabRuntime && root.CodeLabRuntime.createVirtualPortTable) ||
@@ -17949,10 +17957,17 @@ class CodeLabWorkbench {
         typeof t.closest === 'function' &&
         t.closest('#cl-sidebar-scm')
       ) {
+        const hasStaged = this.getGitStatus().some((s) => s && s.staged);
+        const canCommit = hasStaged && String(t.value || '').trim().length > 0;
         const commitBtn = this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-btn');
         if (commitBtn) {
-          const hasStaged = this.getGitStatus().some((s) => s && s.staged);
-          commitBtn.disabled = !(hasStaged && String(t.value || '').trim().length > 0);
+          commitBtn.disabled = !canCommit;
+        }
+        const commitPushBtn = this.container.querySelector(
+          '#cl-sidebar-scm #cl-scm-commit-push-btn'
+        );
+        if (commitPushBtn) {
+          commitPushBtn.disabled = !canCommit || Boolean(this._scmRemoteBusy);
         }
       }
       if (
@@ -19410,6 +19425,85 @@ class CodeLabWorkbench {
             this._renderScmSidebar();
             this._updateStatusBar();
           }
+        } else if (action === 'scm-commit-and-push') {
+          const msgInput = this.container.querySelector('#cl-scm-commit-input');
+          const msg = msgInput ? msgInput.value.trim() : '';
+          if (msg) {
+            if (msgInput) msgInput.value = '';
+            void this.commitAndPushGitChanges(msg).then((ok) => {
+              const curInput = this.container.querySelector('#cl-scm-commit-input');
+              if (curInput) curInput.value = ok ? '' : msg;
+            });
+          }
+        } else if (action === 'scm-github-connect-toggle') {
+          this._scmConnectingGitHub = !this._scmConnectingGitHub;
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
+          if (this._scmConnectingGitHub) {
+            const tokInp = this.container.querySelector('#cl-scm-github-token-input');
+            if (tokInp && typeof tokInp.focus === 'function') tokInp.focus();
+          }
+        } else if (action === 'scm-github-connect-submit') {
+          const tokInp = this.container.querySelector('#cl-scm-github-token-input');
+          const tokVal = tokInp ? String(tokInp.value || '').trim() : '';
+          if (!tokVal) {
+            this._scmRemoteNotice = {
+              kind: 'error',
+              message: 'Please enter a GitHub Personal Access Token.'
+            };
+            this._renderScmSidebar();
+          } else {
+            this.setGitHubToken(tokVal);
+            this._scmConnectingGitHub = false;
+            this._scmRemoteNotice = {
+              kind: 'success',
+              message: 'GitHub token connected for this session (stored in memory only).'
+            };
+            this._renderScmSidebar();
+          }
+        } else if (action === 'scm-github-connect-cancel') {
+          this._scmConnectingGitHub = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-github-disconnect') {
+          this.clearGitHubToken();
+          this._scmConnectingGitHub = false;
+          this._scmRemoteNotice = {
+            kind: 'info',
+            message: 'Disconnected GitHub token from session memory.'
+          };
+          this._renderScmSidebar();
+        } else if (action === 'scm-fetch') {
+          void this.fetchGitHubChanges();
+        } else if (action === 'scm-pull') {
+          void this.pullGitHubChanges();
+        } else if (action === 'scm-push') {
+          void this.pushGitHubChanges();
+        } else if (action === 'scm-open-pr-toggle') {
+          this._scmOpeningPr = !this._scmOpeningPr;
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
+          if (this._scmOpeningPr) {
+            const titleInp = this.container.querySelector('#cl-scm-pr-title-input');
+            if (titleInp && typeof titleInp.focus === 'function') titleInp.focus();
+          }
+        } else if (action === 'scm-open-pr-cancel') {
+          this._scmOpeningPr = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-create-pr-submit') {
+          const baseEl = this.container.querySelector('#cl-scm-pr-base-input');
+          const titleEl = this.container.querySelector('#cl-scm-pr-title-input');
+          const bodyEl = this.container.querySelector('#cl-scm-pr-body-input');
+          void this.openGitHubPullRequest({
+            base: baseEl ? String(baseEl.value || '').trim() : undefined,
+            title: titleEl ? String(titleEl.value || '').trim() : '',
+            body: bodyEl ? String(bodyEl.value || '') : ''
+          });
+        } else if (action === 'scm-dismiss-pr-banner') {
+          this._scmCreatedPr = null;
+          this._renderScmSidebar();
+        } else if (action === 'scm-dismiss-remote-notice') {
+          this._scmRemoteNotice = null;
+          this._renderScmSidebar();
         } else if (action === 'scm-open-file') {
           e.stopPropagation();
           const p =
@@ -28837,6 +28931,202 @@ class CodeLabWorkbench {
     this._updateStatusBar();
   }
 
+  setGitHubToken(token) {
+    const clean = typeof token === 'string' ? token.trim() : '';
+    this._githubTokenSession = clean;
+    if (typeof shellSetGitHubToken === 'function') {
+      shellSetGitHubToken(clean);
+    }
+    return clean.length > 0;
+  }
+
+  getGitHubToken() {
+    if (typeof shellGetGitHubToken === 'function') {
+      const shared = shellGetGitHubToken();
+      if (shared) return shared;
+    }
+    return typeof this._githubTokenSession === 'string' ? this._githubTokenSession : '';
+  }
+
+  clearGitHubToken() {
+    this._githubTokenSession = '';
+    if (typeof shellClearGitHubToken === 'function') {
+      shellClearGitHubToken();
+    }
+  }
+
+  hasGitHubToken() {
+    return this.getGitHubToken().length > 0;
+  }
+
+  _isGitHubRemoteConfigured(gs) {
+    const remoteUrl = gs && (gs.remoteUrl || (gs.remotes && gs.remotes.origin));
+    if (!remoteUrl || typeof parseGitHubRepoUrl !== 'function') return false;
+    return Boolean(parseGitHubRepoUrl(remoteUrl));
+  }
+
+  _getRemoteFetchImpl() {
+    if (this.options && typeof this.options.fetchImpl === 'function') {
+      return this.options.fetchImpl;
+    }
+    if (this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function') {
+      return this.shell.options.fetchImpl;
+    }
+    return undefined;
+  }
+
+  async _runScmRemoteAction(busyLabel, fn) {
+    this._scmRemoteBusy = busyLabel;
+    this._scmRemoteNotice = null;
+    this._renderScmSidebar();
+    try {
+      const res = await fn();
+      this._scmRemoteBusy = '';
+      this._renderScmSidebar();
+      this._updateStatusBar();
+      return res;
+    } catch (err) {
+      this._scmRemoteBusy = '';
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: err && err.message ? String(err.message) : String(err)
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+  }
+
+  async fetchGitHubChanges() {
+    const gs = this._getGitState();
+    if (!gs || typeof shellFetchGitHubRemote !== 'function') return null;
+    return this._runScmRemoteAction('Fetching...', async () => {
+      const res = await shellFetchGitHubRemote(gs, {
+        token: this.getGitHubToken() || undefined,
+        fetchImpl: this._getRemoteFetchImpl()
+      });
+      this._scmRemoteNotice = res.unpublished
+        ? {
+            kind: 'info',
+            message: `Branch '${res.branch}' is not yet published on GitHub (ahead ${res.ahead}).`
+          }
+        : res.ahead === 0 && res.behind === 0
+          ? {
+              kind: 'success',
+              message: `Branch '${res.branch}' is up to date with origin/${res.branch}.`
+            }
+          : {
+              kind: 'info',
+              message: `Synced '${res.branch}': ahead ${res.ahead}, behind ${res.behind}.`
+            };
+      return res;
+    });
+  }
+
+  async pullGitHubChanges() {
+    const gs = this._getGitState();
+    const vfs = this.shell && this.shell.vfs ? this.shell.vfs : null;
+    if (!gs || !vfs || typeof shellPullGitHubRemote !== 'function') return null;
+    return this._runScmRemoteAction('Pulling...', async () => {
+      const res = await shellPullGitHubRemote(gs, vfs, {
+        targetDir: gs.repoRoot || '/workspace',
+        token: this.getGitHubToken() || undefined,
+        fetchImpl: this._getRemoteFetchImpl(),
+        onFile: (_abs, text, rel) => {
+          if (rel) this.files[rel] = String(text ?? '');
+        },
+        onDelete: (_abs, rel) => {
+          if (rel) delete this.files[rel];
+        }
+      });
+      if (res.status === 'up-to-date') {
+        this._scmRemoteNotice = {
+          kind: 'success',
+          message: `Already up to date with origin/${res.branch}.`
+        };
+      } else {
+        const changed = (res.updatedFiles?.length || 0) + (res.removedFiles?.length || 0);
+        this._scmRemoteNotice = {
+          kind: 'success',
+          message: `Pulled ${changed} file${changed === 1 ? '' : 's'} from origin/${res.branch} (${String(res.remoteSha || '').slice(0, 7)}).`
+        };
+        if (this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
+          this._syncActiveFileToView();
+        }
+        this._renderFileLists();
+        this._updateEditorGitGutter();
+        this._saveState({ flushFiles: true });
+      }
+      return res;
+    });
+  }
+
+  async pushGitHubChanges(opts: any = {}) {
+    const gs = this._getGitState();
+    if (!gs || typeof shellPushGitHubRemote !== 'function') return null;
+    if (!this.hasGitHubToken()) {
+      this._scmConnectingGitHub = true;
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: 'Connect a GitHub Personal Access Token before pushing.'
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+    return this._runScmRemoteAction('Pushing...', async () => {
+      const res = await shellPushGitHubRemote(gs, {
+        token: this.getGitHubToken(),
+        fetchImpl: this._getRemoteFetchImpl(),
+        message: opts && opts.message ? opts.message : undefined
+      });
+      this._scmRemoteNotice =
+        res.status === 'up-to-date'
+          ? { kind: 'info', message: `Everything up-to-date on origin/${res.branch}.` }
+          : {
+              kind: 'success',
+              message: `${res.createdBranch ? 'Published branch' : 'Pushed'} '${res.branch}' to GitHub (${String(res.remoteSha || '').slice(0, 7)}).`
+            };
+      return res;
+    });
+  }
+
+  async commitAndPushGitChanges(message) {
+    const msg = typeof message === 'string' ? message.trim() : '';
+    if (!msg) return false;
+    const hash = this.commitGitChanges(msg);
+    if (!hash) {
+      this._renderScmSidebar();
+      return false;
+    }
+    return Boolean(await this.pushGitHubChanges({ message: msg }));
+  }
+
+  async openGitHubPullRequest(opts: any = {}) {
+    const gs = this._getGitState();
+    if (!gs || typeof shellCreateGitHubPullRequest !== 'function') return null;
+    if (!this.hasGitHubToken()) {
+      this._scmConnectingGitHub = true;
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: 'Connect a GitHub Personal Access Token before opening a pull request.'
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+    return this._runScmRemoteAction('Creating PR...', async () => {
+      const pr = await shellCreateGitHubPullRequest(gs, {
+        token: this.getGitHubToken(),
+        fetchImpl: this._getRemoteFetchImpl(),
+        head: opts.head || gs.branch,
+        base: opts.base || gs.remoteDefaultBranch || 'main',
+        title: opts.title,
+        body: opts.body
+      });
+      this._scmOpeningPr = false;
+      this._scmCreatedPr = pr;
+      return pr;
+    });
+  }
+
   _renderScmSidebar() {
     if (!this.container) return;
     const bodyEl = this.container.querySelector('#cl-scm-view-body');
@@ -28955,6 +29245,125 @@ class CodeLabWorkbench {
         `
       : '';
 
+    const hasToken = this.hasGitHubToken();
+    const isGitHubRemote = this._isGitHubRemoteConfigured(gs);
+    const hasAnyRemote = Boolean(gs && (gs.remoteUrl || (gs.remotes && gs.remotes.origin)));
+    const isBusy = Boolean(this._scmRemoteBusy);
+    const remoteTips = (gs && gs.remoteBranchTips) || {};
+    const isBranchPublished = Boolean(remoteTips[branch]);
+    const tracking =
+      gs && gs.remoteTracking && gs.remoteTracking.branch === branch ? gs.remoteTracking : null;
+    const aheadCount = tracking ? Number(tracking.ahead || 0) : 0;
+    const behindCount = tracking ? Number(tracking.behind || 0) : 0;
+    const pushLabel = isBranchPublished
+      ? aheadCount > 0
+        ? `Push ↑${aheadCount}`
+        : 'Push'
+      : 'Publish Branch';
+    const defaultBaseBranch = (gs && gs.remoteDefaultBranch) || 'main';
+    const latestCommitMsg = (commits[0] && commits[0].message) || branch;
+
+    const githubAuthHtml = `
+        <div class="codelab-scm-auth-bar" data-scm-auth="${hasToken ? 'connected' : 'disconnected'}">
+          ${
+            hasToken
+              ? `<span class="codelab-scm-auth-badge" id="cl-scm-github-status">GitHub Connected</span>
+                 <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-github-disconnect-btn" data-cl-action="scm-github-disconnect" title="Clear session GitHub token">Disconnect</button>`
+              : `<button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-github-connect-btn" data-cl-action="scm-github-connect-toggle" style="width:100%;justify-content:center;" title="Connect an in-memory GitHub Personal Access Token">Connect GitHub</button>`
+          }
+        </div>
+        ${
+          this._scmConnectingGitHub && !hasToken
+            ? `
+          <div class="codelab-scm-auth-form" id="cl-scm-github-auth-form">
+            <input id="cl-scm-github-token-input" class="codelab-sidebar-input" type="password" placeholder="ghp_... or github_pat_..." aria-label="GitHub Personal Access Token" autocomplete="off" spellcheck="false" />
+            <div class="codelab-scm-auth-note">Stored in memory for this session only. Never saved to localStorage or .git/config.</div>
+            <div class="codelab-scm-auth-actions">
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-github-connect-submit" data-cl-action="scm-github-connect-submit">Connect</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-github-connect-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+      `;
+
+    const remoteToolbarHtml = hasAnyRemote
+      ? `
+        <div class="codelab-scm-remote-bar" id="cl-scm-remote-bar">
+          ${
+            tracking
+              ? `<div class="codelab-scm-tracking-pill" id="cl-scm-tracking-pill">${
+                  tracking.unpublished
+                    ? `Unpublished · ↑${aheadCount}`
+                    : aheadCount === 0 && behindCount === 0
+                      ? 'Up to date'
+                      : `↑${aheadCount} ↓${behindCount}`
+                }</div>`
+              : ''
+          }
+          <div class="codelab-scm-remote-actions">
+            <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-fetch-btn" data-cl-action="scm-fetch" ${isBusy ? 'disabled' : ''} title="Fetch remote branch status">Sync</button>
+            <button type="button" class="codelab-btn codelab-scm-mini-btn" id="cl-scm-pull-btn" data-cl-action="scm-pull" ${isBusy ? 'disabled' : ''} title="Pull remote updates safely">Pull</button>
+            <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-push-btn" data-cl-action="scm-push" ${isBusy ? 'disabled' : ''} title="${isBranchPublished ? 'Push commits to GitHub' : 'Publish new branch to GitHub'}">${escapeHtml(isBusy ? this._scmRemoteBusy : pushLabel)}</button>
+          </div>
+          ${
+            isGitHubRemote
+              ? `<button type="button" class="codelab-btn codelab-scm-mini-btn codelab-scm-pr-trigger" id="cl-scm-open-pr-btn" data-cl-action="scm-open-pr-toggle" ${isBusy || !isBranchPublished ? 'disabled' : ''} title="${isBranchPublished ? 'Create a GitHub Pull Request for this branch' : 'Publish this branch first to open a Pull Request'}">Open New PR</button>`
+              : ''
+          }
+        </div>
+      `
+      : '';
+
+    const prFormHtml =
+      this._scmOpeningPr && isGitHubRemote
+        ? `
+          <div class="codelab-scm-pr-form" id="cl-scm-pr-form">
+            <div class="codelab-scm-pr-form__header">New Pull Request</div>
+            <div class="codelab-scm-pr-branches">
+              <span class="codelab-scm-pr-branch-tag" title="Head branch">${escapeHtml(branch)}</span>
+              <span>&rarr;</span>
+              <input id="cl-scm-pr-base-input" class="codelab-sidebar-input codelab-scm-pr-base-input" type="text" list="cl-scm-pr-base-list" value="${escapeHtml(defaultBaseBranch)}" aria-label="Base branch" placeholder="Base branch" autocomplete="off" />
+              <datalist id="cl-scm-pr-base-list">
+                ${Array.from(new Set([defaultBaseBranch, ...branches.map((b) => b.name)]))
+                  .map((bn) => `<option value="${escapeHtml(bn)}"></option>`)
+                  .join('')}
+              </datalist>
+            </div>
+            <input id="cl-scm-pr-title-input" class="codelab-sidebar-input" type="text" value="${escapeHtml(latestCommitMsg)}" placeholder="Pull request title" aria-label="Pull request title" autocomplete="off" />
+            <textarea id="cl-scm-pr-body-input" class="codelab-sidebar-input" rows="3" placeholder="Describe your changes (optional)" aria-label="Pull request description"></textarea>
+            <div class="codelab-scm-auth-actions">
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-pr-submit-btn" data-cl-action="scm-create-pr-submit" ${isBusy ? 'disabled' : ''}>Create PR</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-open-pr-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+        : '';
+
+    const createdPrHtml = this._scmCreatedPr
+      ? `
+        <div class="codelab-scm-status-banner codelab-scm-status-banner--success" id="cl-scm-pr-success" role="status">
+          <div class="codelab-scm-status-banner__text">
+            PR #${escapeHtml(String(this._scmCreatedPr.number))} created:
+            <a href="${escapeHtml(String(this._scmCreatedPr.url || ''))}" target="_blank" rel="noopener noreferrer" class="codelab-scm-pr-link">Open on GitHub &#x2197;</a>
+          </div>
+          <button type="button" class="codelab-explorer__btn" data-cl-action="scm-dismiss-pr-banner" aria-label="Dismiss PR link">&times;</button>
+        </div>
+      `
+      : '';
+
+    const remoteNoticeHtml = this._scmRemoteNotice
+      ? `
+        <div class="codelab-scm-status-banner codelab-scm-status-banner--${escapeHtml(this._scmRemoteNotice.kind || 'info')}" id="cl-scm-remote-notice" role="${this._scmRemoteNotice.kind === 'error' ? 'alert' : 'status'}">
+          <div class="codelab-scm-status-banner__text">${escapeHtml(this._scmRemoteNotice.message || '')}</div>
+          <button type="button" class="codelab-explorer__btn" data-cl-action="scm-dismiss-remote-notice" aria-label="Dismiss status message">&times;</button>
+        </div>
+      `
+      : '';
+
+    const canCommitNow = stagedEntries.length > 0 && draftMsg.trim().length > 0;
+
     bodyEl.innerHTML = `
         <div class="codelab-scm-branch-bar">
           ${CL_ICONS.gitBranch}
@@ -28964,11 +29373,23 @@ class CodeLabWorkbench {
           <button type="button" class="codelab-explorer__btn" data-cl-action="scm-new-branch-toggle" title="Create New Branch" aria-label="Create New Git Branch">+</button>
         </div>
         ${newBranchFormHtml}
+        ${githubAuthHtml}
+        ${remoteToolbarHtml}
+        ${prFormHtml}
+        ${createdPrHtml}
+        ${remoteNoticeHtml}
         <div class="codelab-sidebar-field codelab-scm-commit-box">
           <textarea id="cl-scm-commit-input" class="codelab-sidebar-input codelab-scm-commit-textarea" rows="2" placeholder="Message (⌘Enter to commit on '${escapeHtml(branch)}')" aria-label="Commit message">${escapeHtml(draftMsg)}</textarea>
-          <button type="button" id="cl-scm-commit-btn" class="codelab-btn codelab-btn--primary" data-cl-action="scm-commit" ${stagedEntries.length > 0 && draftMsg.trim().length > 0 ? '' : 'disabled'} style="width:100%;justify-content:center;">
-            Commit
-          </button>
+          <div class="codelab-scm-commit-actions">
+            <button type="button" id="cl-scm-commit-btn" class="codelab-btn codelab-btn--primary" data-cl-action="scm-commit" ${canCommitNow ? '' : 'disabled'} style="flex:1;justify-content:center;">
+              Commit
+            </button>
+            ${
+              isGitHubRemote
+                ? `<button type="button" id="cl-scm-commit-push-btn" class="codelab-btn" data-cl-action="scm-commit-and-push" ${canCommitNow && !isBusy ? '' : 'disabled'} title="Commit staged changes and push to GitHub">Commit &amp; Push</button>`
+                : ''
+            }
+          </div>
         </div>
         ${
           stagedEntries.length > 0
@@ -31112,6 +31533,10 @@ class CodeLabWorkbench {
                   <label for="cl-clone-branch-input" class="codelab-clone-label">Branch / Tag (optional)</label>
                   <input id="cl-clone-branch-input" name="branch" type="text" value="${escapeHtml(presetBranch)}" placeholder="Default branch (e.g. main)" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" class="codelab-clone-input" />
                 </div>
+                <div class="codelab-clone-field" style="margin-top:10px;">
+                  <label for="cl-clone-token-input" class="codelab-clone-label">GitHub Personal Access Token (optional, session-only)</label>
+                  <input id="cl-clone-token-input" name="token" type="password" value="" placeholder="${this.hasGitHubToken() ? 'Connected for this session (leave blank to reuse)' : 'ghp_... or github_pat_... (in-memory only)'}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-invalid="false" class="codelab-clone-input" />
+                </div>
                 <div id="cl-clone-error-banner" class="codelab-clone-error" role="alert" hidden></div>
                 <div id="cl-clone-progress-wrap" class="codelab-clone-progress" role="progressbar" aria-label="Cloning repository" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
                   <div class="codelab-clone-progress__bar"><div class="codelab-clone-progress__fill" id="cl-clone-progress-fill" style="width:12%;"></div></div>
@@ -31133,6 +31558,7 @@ class CodeLabWorkbench {
     const form = slot.querySelector('#cl-clone-repo-form');
     const repoInputEl = slot.querySelector('#cl-clone-repo-input');
     const branchInputEl = slot.querySelector('#cl-clone-branch-input');
+    const tokenInputEl = slot.querySelector('#cl-clone-token-input');
     const errBanner = slot.querySelector('#cl-clone-error-banner');
     const progWrap = slot.querySelector('#cl-clone-progress-wrap');
     const progFill = slot.querySelector('#cl-clone-progress-fill');
@@ -31178,6 +31604,7 @@ class CodeLabWorkbench {
       }
       if (repoInputEl) repoInputEl.disabled = inFlight;
       if (branchInputEl) branchInputEl.disabled = inFlight;
+      if (tokenInputEl) tokenInputEl.disabled = inFlight;
       if (submitBtn) {
         submitBtn.disabled = inFlight;
         submitBtn.textContent = inFlight ? 'Cloning...' : 'Clone Repository';
@@ -31194,13 +31621,18 @@ class CodeLabWorkbench {
       }
     };
 
-    const executeModalClone = async (repoVal, branchVal, resolution) => {
+    const executeModalClone = async (repoVal, branchVal, resolution, tokenVal = '') => {
       setError('');
       setInFlightUi(true);
+      const effectiveToken = tokenVal ? tokenVal.trim() : this.getGitHubToken();
+      if (tokenVal && tokenVal.trim()) {
+        this.setGitHubToken(tokenVal.trim());
+      }
       try {
         await this.cloneRepo(repoVal, {
           intoRoot: true,
           branch: branchVal || undefined,
+          token: effectiveToken || undefined,
           force: true,
           isolate: resolution === 'isolated',
           replace: resolution === 'replace',
@@ -31242,6 +31674,7 @@ class CodeLabWorkbench {
       if (this._cloneInFlight) return;
       const repoVal = repoInputEl ? repoInputEl.value.trim() : '';
       const branchVal = branchInputEl ? branchInputEl.value.trim() : '';
+      const tokenVal = tokenInputEl ? tokenInputEl.value.trim() : '';
       if (!repoVal) {
         setError(
           'Please enter a GitHub repository URL or owner/repo slug (for example, octocat/Hello-World).'
@@ -31294,11 +31727,11 @@ class CodeLabWorkbench {
         });
         const nextSubmit = this._activeCloneModalExecute;
         if (typeof nextSubmit === 'function') {
-          await nextSubmit(repoVal, branchVal, resolution);
+          await nextSubmit(repoVal, branchVal, resolution, tokenVal);
         }
         return;
       }
-      await executeModalClone(repoVal, branchVal, resolution);
+      await executeModalClone(repoVal, branchVal, resolution, tokenVal);
     };
     this._activeCloneModalExecute = executeModalClone;
 
@@ -31504,10 +31937,14 @@ class CodeLabWorkbench {
       : undefined;
 
     try {
+      const resolvedToken =
+        typeof options.token === 'string' && options.token.trim()
+          ? options.token.trim()
+          : this.getGitHubToken();
       const result = await cloneGitHubRepository(cleanInput, stagingVfs, {
         targetDir,
         branch: options.branch || parsed.branch || null,
-        token: typeof options.token === 'string' ? options.token : undefined,
+        token: resolvedToken || undefined,
         maxFiles: options.maxFiles || 250,
         maxFileSize: options.maxFileSize || 512 * 1024,
         concurrency: options.concurrency,
@@ -31608,6 +32045,26 @@ class CodeLabWorkbench {
           else gs.staged = new Map();
           if (gs.stagedFiles && typeof gs.stagedFiles.clear === 'function') gs.stagedFiles.clear();
           gs.commits = Array.isArray(result.commits) ? result.commits : [];
+          gs.remoteBaseCommitSha = result.remoteCommitSha || null;
+          gs.remoteBaseTreeSha = result.remoteTreeSha || null;
+          gs.remoteDefaultBranch = result.defaultBranch || gs.branch;
+          gs.remoteBaseFiles = { ...cleanSnapshot };
+          gs.remoteBranchTips = result.remoteCommitSha
+            ? { [gs.branch]: result.remoteCommitSha }
+            : {};
+          gs.remoteBranchTrees = result.remoteTreeSha ? { [gs.branch]: result.remoteTreeSha } : {};
+          gs.remoteTracking = {
+            branch: gs.branch,
+            ahead: 0,
+            behind: 0,
+            remoteSha: result.remoteCommitSha || null,
+            unpublished: false,
+            status: 'identical',
+            fetchedAt: Date.now()
+          };
+          if (root.CodeLabScm && typeof root.CodeLabScm.saveBranchTip === 'function') {
+            root.CodeLabScm.saveBranchTip(gs, gs.branch);
+          }
           if (
             root.CodeLabScm &&
             typeof root.CodeLabScm.syncToIsoGitRepo === 'function' &&
@@ -32496,6 +32953,35 @@ if (typeof HTMLElement !== 'undefined') {
     }
     getGitLog(limit) {
       return this._instance ? this._instance.getGitLog(limit) : [];
+    }
+    setGitHubToken(token) {
+      return this._instance ? this._instance.setGitHubToken(token) : undefined;
+    }
+    getGitHubToken() {
+      return this._instance ? this._instance.getGitHubToken() : '';
+    }
+    clearGitHubToken() {
+      if (this._instance) this._instance.clearGitHubToken();
+    }
+    hasGitHubToken() {
+      return this._instance ? this._instance.hasGitHubToken() : false;
+    }
+    fetchGitHubChanges(opts) {
+      return this._instance ? this._instance.fetchGitHubChanges(opts) : Promise.resolve(null);
+    }
+    pullGitHubChanges(opts) {
+      return this._instance ? this._instance.pullGitHubChanges(opts) : Promise.resolve(null);
+    }
+    pushGitHubChanges(opts) {
+      return this._instance ? this._instance.pushGitHubChanges(opts) : Promise.resolve(null);
+    }
+    commitAndPushGitChanges(msg, opts) {
+      return this._instance
+        ? this._instance.commitAndPushGitChanges(msg, opts)
+        : Promise.resolve(null);
+    }
+    openGitHubPullRequest(opts) {
+      return this._instance ? this._instance.openGitHubPullRequest(opts) : Promise.resolve(null);
     }
     openScmDiff(p, opts) {
       return this._instance ? this._instance.openScmDiff(p, opts) : false;

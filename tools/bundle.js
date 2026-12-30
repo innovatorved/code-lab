@@ -804,6 +804,15 @@ const createVirtualPortTable = CodeLabShell.createVirtualPortTable;
 const parseGitHubRepoUrl = CodeLabShell.parseGitHubRepoUrl;
 const cloneGitHubRepository = CodeLabShell.cloneGitHubRepository;
 const GitHubCloneError = CodeLabShell.GitHubCloneError;
+const setGitHubToken = CodeLabShell.setGitHubToken;
+const getGitHubToken = CodeLabShell.getGitHubToken;
+const clearGitHubToken = CodeLabShell.clearGitHubToken;
+const hasGitHubToken = CodeLabShell.hasGitHubToken;
+const classifyGitHubApiResponse = CodeLabShell.classifyGitHubApiResponse;
+const fetchGitHubRemote = CodeLabShell.fetchGitHubRemote;
+const pullGitHubRemote = CodeLabShell.pullGitHubRemote;
+const pushGitHubRemote = CodeLabShell.pushGitHubRemote;
+const createGitHubPullRequest = CodeLabShell.createGitHubPullRequest;
 
 export {
   CodeLabShell,
@@ -817,7 +826,16 @@ export {
   createVirtualPortTable,
   parseGitHubRepoUrl,
   cloneGitHubRepository,
-  GitHubCloneError
+  GitHubCloneError,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest
 };
 export default CodeLabShell;
 `;

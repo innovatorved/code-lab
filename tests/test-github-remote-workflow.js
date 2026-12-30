@@ -1,0 +1,606 @@
+'use strict';
+
+/**
+ * Unit & integration tests for browser-native GitHub REST API push, sync, pull, and PR workflow:
+ * - In-memory PAT session store (never leaks into .git/config or localStorage)
+ * - Remote SHA/tree/baseFiles tracking populated by cloneGitHubRepository & git clone
+ * - Live git fetch ref + compare ahead/behind and unpublished branch detection
+ * - Safe git pull (aborts on dirty conflicting files, merges clean updates, preserves unrelated edits)
+ * - GitHub Git Data API push (blobs, base_tree anchored trees, commits, PATCH force:false / POST new branch)
+ * - Partial-clone safety (skipped binaries/large/over-limit files never deleted remotely)
+ * - Non-fast-forward rejection & non-GitHub remote rejection
+ * - HTTP 401/403/404/422/429 error classification & recovery guidance
+ * - Pull request creation via POST /repos/{owner}/{repo}/pulls
+ */
+
+const assert = require('node:assert/strict');
+const {
+  createPosixShell,
+  setGitHubToken,
+  getGitHubToken,
+  clearGitHubToken,
+  hasGitHubToken,
+  classifyGitHubApiResponse,
+  fetchGitHubRemote,
+  pullGitHubRemote,
+  pushGitHubRemote,
+  createGitHubPullRequest
+} = require('./helpers/load').shell;
+const { createVirtualFs } = require('./helpers/load').runtime;
+
+let passed = 0;
+let failed = 0;
+
+async function runTest(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  ✗ ${name}`);
+    console.error(`    ${err && err.stack ? err.stack : err}`);
+  } finally {
+    clearGitHubToken();
+  }
+}
+
+function makeJsonResponse(status, body, extraHeaders = {}) {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  const headersMap = new Map(
+    Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), String(v)])
+  );
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText: status === 200 ? 'OK' : `HTTP ${status}`,
+    headers: {
+      get(name) {
+        return headersMap.get(String(name).toLowerCase()) ?? null;
+      }
+    },
+    async json() {
+      return JSON.parse(text);
+    },
+    async text() {
+      return text;
+    }
+  };
+}
+
+function createMockGitHubServer(initialState = {}) {
+  const owner = initialState.owner || 'acme';
+  const repo = initialState.repo || 'demo';
+  const defaultBranch = initialState.defaultBranch || 'main';
+  const calls = [];
+  let shaCounter = 1;
+  const nextSha = (prefix) => `${prefix}${String(shaCounter++).padStart(36, '0')}`;
+
+  const refs = {
+    [defaultBranch]: initialState.initialCommitSha || '1111111111111111111111111111111111111111'
+  };
+  const initialTreeSha = initialState.initialTreeSha || '2222222222222222222222222222222222222222';
+  const commits = {
+    [refs[defaultBranch]]: {
+      sha: refs[defaultBranch],
+      message: 'Initial commit',
+      tree: { sha: initialTreeSha },
+      parents: [],
+      author: {
+        name: owner,
+        email: `${owner}@users.noreply.github.com`,
+        date: '2026-01-01T00:00:00Z'
+      }
+    }
+  };
+  const treeEntries = initialState.tree || [
+    { path: 'README.md', type: 'blob', size: 12, sha: 'blob-readme' },
+    { path: 'index.js', type: 'blob', size: 24, sha: 'blob-index' },
+    { path: 'logo.png', type: 'blob', size: 4096, sha: 'blob-logo' }
+  ];
+  const rawFiles = Object.assign(
+    {
+      'README.md': '# Demo\n',
+      'index.js': 'console.log("hello");\n'
+    },
+    initialState.rawFiles || {}
+  );
+  const blobs = {};
+  for (const [p, content] of Object.entries(rawFiles)) {
+    const entry = treeEntries.find((t) => t.path === p);
+    if (entry && entry.sha) {
+      blobs[entry.sha] = {
+        sha: entry.sha,
+        size: content.length,
+        encoding: 'base64',
+        content: Buffer.from(content, 'utf8').toString('base64')
+      };
+    }
+  }
+  const createdTrees = [];
+  const createdBlobs = [];
+  const createdCommits = [];
+  const refUpdates = [];
+  const createdPrs = [];
+  let compareResponse = null;
+
+  const fetchImpl = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const headers = init.headers || {};
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ method, url, headers, body });
+
+    const apiPrefix = `https://api.github.com/repos/${owner}/${repo}`;
+    if (url === apiPrefix && method === 'GET') {
+      return makeJsonResponse(200, { default_branch: defaultBranch });
+    }
+    if (url.startsWith(`${apiPrefix}/git/trees/`) && method === 'GET') {
+      return makeJsonResponse(200, { sha: initialTreeSha, tree: treeEntries });
+    }
+    if (url.startsWith(`${apiPrefix}/commits`) && method === 'GET') {
+      const tipSha = refs[defaultBranch];
+      return makeJsonResponse(200, [
+        {
+          sha: tipSha,
+          commit: {
+            message: commits[tipSha].message,
+            author: commits[tipSha].author
+          }
+        }
+      ]);
+    }
+    if (url.startsWith(`https://raw.githubusercontent.com/${owner}/${repo}/`) && method === 'GET') {
+      const parts = url.split('/').slice(6);
+      const filePath = decodeURIComponent(parts.join('/'));
+      if (Object.prototype.hasOwnProperty.call(rawFiles, filePath)) {
+        return makeJsonResponse(200, rawFiles[filePath]);
+      }
+      return makeJsonResponse(404, { message: 'Not Found' });
+    }
+    if (url.startsWith(`${apiPrefix}/git/ref/heads/`) && method === 'GET') {
+      const branch = decodeURIComponent(url.slice(`${apiPrefix}/git/ref/heads/`.length));
+      if (!refs[branch]) return makeJsonResponse(404, { message: 'Not Found' });
+      return makeJsonResponse(200, { ref: `refs/heads/${branch}`, object: { sha: refs[branch] } });
+    }
+    if (url.startsWith(`${apiPrefix}/compare/`) && method === 'GET') {
+      if (compareResponse) return makeJsonResponse(200, compareResponse);
+      return makeJsonResponse(200, { ahead_by: 0, behind_by: 0, files: [], commits: [] });
+    }
+    if (url.startsWith(`${apiPrefix}/git/commits/`) && method === 'GET') {
+      const sha = decodeURIComponent(url.slice(`${apiPrefix}/git/commits/`.length));
+      if (!commits[sha]) return makeJsonResponse(404, { message: 'Not Found' });
+      return makeJsonResponse(200, commits[sha]);
+    }
+    if (url.startsWith(`${apiPrefix}/git/blobs/`) && method === 'GET') {
+      const sha = decodeURIComponent(url.slice(`${apiPrefix}/git/blobs/`.length));
+      if (!blobs[sha]) return makeJsonResponse(404, { message: 'Not Found' });
+      return makeJsonResponse(200, blobs[sha]);
+    }
+    if (url === `${apiPrefix}/git/blobs` && method === 'POST') {
+      const sha = nextSha('blob');
+      createdBlobs.push({ sha, ...body });
+      blobs[sha] = {
+        sha,
+        size: String(body.content || '').length,
+        encoding: 'base64',
+        content: Buffer.from(String(body.content || ''), 'utf8').toString('base64')
+      };
+      return makeJsonResponse(201, { sha });
+    }
+    if (url === `${apiPrefix}/git/trees` && method === 'POST') {
+      const sha = nextSha('tree');
+      createdTrees.push({ sha, ...body });
+      return makeJsonResponse(201, { sha });
+    }
+    if (url === `${apiPrefix}/git/commits` && method === 'POST') {
+      const sha = nextSha('cmit');
+      const rec = {
+        sha,
+        message: body.message,
+        tree: { sha: body.tree },
+        parents: (body.parents || []).map((p) => ({ sha: p })),
+        author: { name: 'CodeLab', email: 'dev@codelab.internal', date: new Date().toISOString() }
+      };
+      commits[sha] = rec;
+      createdCommits.push(rec);
+      return makeJsonResponse(201, rec);
+    }
+    if (url.startsWith(`${apiPrefix}/git/refs/heads/`) && method === 'PATCH') {
+      const branch = decodeURIComponent(url.slice(`${apiPrefix}/git/refs/heads/`.length));
+      refUpdates.push({ kind: 'patch', branch, ...body });
+      refs[branch] = body.sha;
+      return makeJsonResponse(200, { ref: `refs/heads/${branch}`, object: { sha: body.sha } });
+    }
+    if (url === `${apiPrefix}/git/refs` && method === 'POST') {
+      const branch = String(body.ref || '').replace(/^refs\/heads\//, '');
+      refUpdates.push({ kind: 'create', branch, ...body });
+      refs[branch] = body.sha;
+      return makeJsonResponse(201, { ref: body.ref, object: { sha: body.sha } });
+    }
+    if (url === `${apiPrefix}/pulls` && method === 'POST') {
+      const pr = {
+        number: createdPrs.length + 1,
+        html_url: `https://github.com/${owner}/${repo}/pull/${createdPrs.length + 1}`,
+        title: body.title,
+        body: body.body,
+        head: { ref: body.head },
+        base: { ref: body.base },
+        state: 'open'
+      };
+      createdPrs.push(pr);
+      return makeJsonResponse(201, pr);
+    }
+    return makeJsonResponse(404, { message: `Unhandled mock route: ${method} ${url}` });
+  };
+
+  return {
+    fetchImpl,
+    calls,
+    refs,
+    commits,
+    blobs,
+    rawFiles,
+    createdBlobs,
+    createdTrees,
+    createdCommits,
+    refUpdates,
+    createdPrs,
+    setCompare(resp) {
+      compareResponse = resp;
+    }
+  };
+}
+
+(async () => {
+  console.log('Testing browser-native GitHub REST API push, sync, pull, and PR workflow...');
+
+  await runTest(
+    'in-memory PAT session store never persists to .git/config or localStorage',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+
+      assert.equal(hasGitHubToken(), false);
+      setGitHubToken('ghp_super_secret_session_token_123');
+      assert.equal(hasGitHubToken(), true);
+      assert.equal(getGitHubToken(), 'ghp_super_secret_session_token_123');
+
+      const res = await shell.execute('git clone acme/demo .');
+      assert.equal(res.code, 0, res.stderr);
+
+      // Verify Authorization: Bearer was sent to api.github.com
+      const apiCall = mock.calls.find((c) => c.url.startsWith('https://api.github.com/'));
+      assert.ok(apiCall);
+      assert.equal(apiCall.headers.Authorization, 'Bearer ghp_super_secret_session_token_123');
+
+      // Verify .git/config does NOT contain the token
+      const gitConfig = vfs.readFileSync('/workspace/.git/config', 'utf8');
+      assert.ok(!gitConfig.includes('ghp_super_secret_session_token_123'));
+
+      // Verify Disconnect clears token from memory
+      clearGitHubToken();
+      assert.equal(hasGitHubToken(), false);
+      assert.equal(getGitHubToken(), '');
+    }
+  );
+
+  await runTest(
+    'git clone populates remoteBaseCommitSha, remoteBaseTreeSha, and remoteBranchTips',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+
+      const res = await shell.execute('git clone acme/demo .');
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(shell.gitState.remoteBaseCommitSha, '1111111111111111111111111111111111111111');
+      assert.equal(shell.gitState.remoteBaseTreeSha, '2222222222222222222222222222222222222222');
+      assert.equal(
+        shell.gitState.remoteBranchTips.main,
+        '1111111111111111111111111111111111111111'
+      );
+      assert.equal(shell.gitState.remoteBaseFiles['index.js'], 'console.log("hello");\n');
+      // Skipped binary logo.png is NOT in remoteBaseFiles
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(shell.gitState.remoteBaseFiles, 'logo.png'),
+        false
+      );
+    }
+  );
+
+  await runTest(
+    'git fetch queries live remote ref & compare without altering working tree',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+
+      // Make a local uncommitted edit to verify fetch does NOT alter working tree
+      vfs.writeFileSync('/workspace/index.js', 'console.log("local draft");\n');
+
+      // Advance remote main by 2 commits
+      const remoteSha2 = '3333333333333333333333333333333333333333';
+      mock.refs.main = remoteSha2;
+      mock.setCompare({ ahead_by: 2, behind_by: 0, files: [], commits: [] });
+
+      const fetchRes = await shell.execute('git fetch');
+      assert.equal(fetchRes.code, 0, fetchRes.stderr);
+      assert.ok(fetchRes.stdout.includes('behind 2'), `Expected behind 2 in: ${fetchRes.stdout}`);
+      assert.equal(shell.gitState.remoteTracking.behind, 2);
+      assert.equal(shell.gitState.remoteBranchTips.main, remoteSha2);
+      // Working tree file untouched
+      assert.equal(
+        vfs.readFileSync('/workspace/index.js', 'utf8'),
+        'console.log("local draft");\n'
+      );
+    }
+  );
+
+  await runTest(
+    'git pull aborts safely on dirty conflicting edits and merges clean updates',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+
+      const remoteSha2 = '4444444444444444444444444444444444444444';
+      const remoteTree2 = '5555555555555555555555555555555555555555';
+      mock.refs.main = remoteSha2;
+      mock.commits[remoteSha2] = {
+        sha: remoteSha2,
+        message: 'Remote update',
+        tree: { sha: remoteTree2 },
+        author: { name: 'upstream', email: 'up@example.com', date: '2026-01-02T00:00:00Z' }
+      };
+      mock.blobs['blob-index-v2'] = {
+        sha: 'blob-index-v2',
+        size: 26,
+        encoding: 'base64',
+        content: Buffer.from('console.log("from remote");\n', 'utf8').toString('base64')
+      };
+      mock.blobs['blob-new-file'] = {
+        sha: 'blob-new-file',
+        size: 16,
+        encoding: 'base64',
+        content: Buffer.from('export const x = 1;\n', 'utf8').toString('base64')
+      };
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [
+          { filename: 'index.js', status: 'modified', sha: 'blob-index-v2' },
+          { filename: 'added.js', status: 'added', sha: 'blob-new-file' }
+        ],
+        commits: []
+      });
+
+      // 1. Dirty conflicting edit in index.js -> pull must abort cleanly
+      vfs.writeFileSync('/workspace/index.js', 'console.log("uncommitted local");\n');
+      const conflictRes = await shell.execute('git pull');
+      assert.equal(conflictRes.code, 1);
+      assert.ok(conflictRes.stderr.includes('overwritten by pull'));
+      assert.ok(conflictRes.stderr.includes('index.js'));
+      assert.equal(
+        vfs.readFileSync('/workspace/index.js', 'utf8'),
+        'console.log("uncommitted local");\n'
+      );
+      assert.equal(vfs.existsSync('/workspace/added.js'), false);
+
+      // 2. Restore index.js, keep an unrelated untracked file -> pull succeeds & preserves unrelated file
+      vfs.writeFileSync('/workspace/index.js', 'console.log("hello");\n');
+      vfs.writeFileSync('/workspace/notes.txt', 'keep me');
+      const cleanRes = await shell.execute('git pull');
+      assert.equal(cleanRes.code, 0, cleanRes.stderr);
+      assert.equal(
+        vfs.readFileSync('/workspace/index.js', 'utf8'),
+        'console.log("from remote");\n'
+      );
+      assert.equal(vfs.readFileSync('/workspace/added.js', 'utf8'), 'export const x = 1;\n');
+      assert.equal(vfs.readFileSync('/workspace/notes.txt', 'utf8'), 'keep me');
+      assert.equal(shell.gitState.remoteBaseCommitSha, remoteSha2);
+      assert.equal(shell.gitState.remoteBaseTreeSha, remoteTree2);
+    }
+  );
+
+  await runTest(
+    'git push creates blobs, base_tree anchored tree, commit, and updates ref with force:false (partial-clone safe)',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+
+      setGitHubToken('ghp_push_token_test');
+      // Modify index.js, delete README.md; note logo.png was skipped during clone
+      vfs.writeFileSync('/workspace/index.js', 'console.log("updated");\n');
+      vfs.rmSync('/workspace/README.md');
+      await shell.execute('git add -A');
+      const commitRes = await shell.execute('git commit -m "Update index and remove README"');
+      assert.equal(commitRes.code, 0, commitRes.stderr);
+
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      assert.ok(pushRes.stdout.includes('main -> main'), pushRes.stdout);
+
+      // Verify Git Data API calls
+      assert.equal(mock.createdBlobs.length, 1);
+      assert.equal(mock.createdBlobs[0].content, 'console.log("updated");\n');
+
+      assert.equal(mock.createdTrees.length, 1);
+      // Crucial partial-clone safety: base_tree must be set to remoteBaseTreeSha
+      assert.equal(mock.createdTrees[0].base_tree, '2222222222222222222222222222222222222222');
+      const treePaths = mock.createdTrees[0].tree
+        .map((e) => `${e.path}:${e.sha === null ? 'DEL' : 'PUT'}`)
+        .sort();
+      assert.deepEqual(treePaths, ['README.md:DEL', 'index.js:PUT']);
+      // Untouched binary logo.png is NEVER sent as a deletion
+      assert.ok(!mock.createdTrees[0].tree.some((e) => e.path === 'logo.png'));
+
+      assert.equal(mock.createdCommits.length, 1);
+      assert.equal(mock.createdCommits[0].message, 'Update index and remove README');
+
+      assert.equal(mock.refUpdates.length, 1);
+      assert.equal(mock.refUpdates[0].kind, 'patch');
+      assert.equal(mock.refUpdates[0].branch, 'main');
+      assert.equal(mock.refUpdates[0].force, false);
+    }
+  );
+
+  await runTest(
+    'git push on new feature branch publishes refs/heads/<branch> and enables PR creation',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+      setGitHubToken('ghp_feature_token');
+
+      await shell.execute('git checkout -b feat/hello');
+      vfs.writeFileSync('/workspace/feature.js', 'export const hello = true;\n');
+      await shell.execute('git add feature.js');
+      await shell.execute('git commit -m "Add feature"');
+
+      // Before push, feat/hello is not in remoteBranchTips
+      assert.equal(Boolean(shell.gitState.remoteBranchTips['feat/hello']), false);
+
+      const pushRes = await shell.execute('git push -u origin feat/hello');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      assert.ok(pushRes.stdout.includes('[new branch]'), pushRes.stdout);
+      assert.equal(mock.refUpdates[0].kind, 'create');
+      assert.equal(mock.refUpdates[0].ref, 'refs/heads/feat/hello');
+      assert.ok(shell.gitState.remoteBranchTips['feat/hello']);
+
+      // Create Pull Request via GitHub REST API
+      const pr = await createGitHubPullRequest(shell.gitState, {
+        fetchImpl: mock.fetchImpl,
+        title: 'Add feature',
+        body: 'Implements hello feature',
+        base: 'main',
+        head: 'feat/hello'
+      });
+      assert.equal(pr.number, 1);
+      assert.equal(pr.url, 'https://github.com/acme/demo/pull/1');
+      assert.equal(mock.createdPrs.length, 1);
+      assert.equal(mock.createdPrs[0].head.ref, 'feat/hello');
+      assert.equal(mock.createdPrs[0].base.ref, 'main');
+    }
+  );
+
+  await runTest(
+    'git push rejects non-fast-forward without overwriting remote commits',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+      setGitHubToken('ghp_nff_token');
+
+      // Remote advances independently
+      mock.refs.main = '9999999999999999999999999999999999999999';
+
+      vfs.writeFileSync('/workspace/index.js', 'console.log("local commit");\n');
+      await shell.execute('git add index.js');
+      await shell.execute('git commit -m "Local commit"');
+
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 1);
+      assert.ok(/non-fast-forward/i.test(pushRes.stderr), pushRes.stderr);
+      assert.ok(/git pull/i.test(pushRes.stderr), pushRes.stderr);
+      assert.equal(mock.refUpdates.length, 0);
+    }
+  );
+
+  await runTest(
+    'non-GitHub remotes display clear GitHub-only message on push and fetch',
+    async () => {
+      const vfs = createVirtualFs({ 'a.txt': 'hello' });
+      const shell = createPosixShell({ vfs });
+      await shell.execute('git init');
+      await shell.execute('git remote add origin https://gitlab.com/team/project.git');
+      setGitHubToken('ghp_token');
+
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 128);
+      assert.ok(/GitHub/i.test(pushRes.stderr), pushRes.stderr);
+
+      const fetchRes = await shell.execute('git fetch');
+      assert.equal(fetchRes.code, 1);
+      assert.ok(/GitHub/i.test(fetchRes.stderr), fetchRes.stderr);
+    }
+  );
+
+  await runTest(
+    'classifyGitHubApiResponse handles 401, 403 scopes, 404, 422 non-FF/duplicate PR, and 429',
+    async () => {
+      const e401 = await classifyGitHubApiResponse(
+        makeJsonResponse(401, { message: 'Bad credentials' }),
+        {
+          owner: 'acme',
+          repo: 'demo',
+          action: 'push',
+          hasToken: true
+        }
+      );
+      assert.equal(e401.code, 'PRIVATE_OR_UNAUTHORIZED');
+      assert.ok(/401/.test(e401.message));
+
+      const e403Push = await classifyGitHubApiResponse(
+        makeJsonResponse(403, { message: 'Resource not accessible by personal access token' }),
+        { owner: 'acme', repo: 'demo', action: 'push', hasToken: true }
+      );
+      assert.equal(e403Push.code, 'PERMISSION_DENIED');
+      assert.ok(e403Push.message.includes('contents:write'));
+
+      const e403Pr = await classifyGitHubApiResponse(
+        makeJsonResponse(403, { message: 'Resource not accessible by personal access token' }),
+        { owner: 'acme', repo: 'demo', action: 'pr', hasToken: true }
+      );
+      assert.equal(e403Pr.code, 'PERMISSION_DENIED');
+      assert.ok(e403Pr.message.includes('pull_requests:write'));
+
+      const e404 = await classifyGitHubApiResponse(
+        makeJsonResponse(404, { message: 'Not Found' }),
+        {
+          owner: 'acme',
+          repo: 'demo',
+          action: 'push',
+          refName: 'protected-branch',
+          hasToken: true
+        }
+      );
+      assert.equal(e404.code, 'BRANCH_NOT_FOUND');
+      assert.ok(/branch protection/i.test(e404.message));
+
+      const e422Nff = await classifyGitHubApiResponse(
+        makeJsonResponse(422, { message: 'Update is not a fast forward' }),
+        { owner: 'acme', repo: 'demo', action: 'push', refName: 'main', hasToken: true }
+      );
+      assert.equal(e422Nff.code, 'NON_FAST_FORWARD');
+
+      const e422DupPr = await classifyGitHubApiResponse(
+        makeJsonResponse(422, {
+          message: 'Validation Failed',
+          errors: [{ message: 'A pull request already exists for acme:feat/hello.' }]
+        }),
+        { owner: 'acme', repo: 'demo', action: 'pr', refName: 'feat/hello', hasToken: true }
+      );
+      assert.equal(e422DupPr.code, 'DUPLICATE_PR');
+
+      const e429 = await classifyGitHubApiResponse(
+        makeJsonResponse(
+          429,
+          { message: 'API rate limit exceeded' },
+          { 'x-ratelimit-remaining': '0' }
+        ),
+        { owner: 'acme', repo: 'demo', action: 'fetch', hasToken: false }
+      );
+      assert.equal(e429.code, 'RATE_LIMITED');
+    }
+  );
+
+  console.log(`\nGitHub remote workflow tests: ${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+})();
