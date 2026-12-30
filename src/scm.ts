@@ -2282,10 +2282,246 @@ export function stashApply(
   };
 }
 
+export interface MergeBranchOptions {
+  noFf?: boolean;
+}
+
+interface LineEditHunk {
+  baseStart: number;
+  baseEnd: number;
+  lines: string[];
+}
+
+function splitNormalizedLines(text: string): { lines: string[]; hadTrailingNewline: boolean } {
+  if (!text) return { lines: [], hadTrailingNewline: false };
+  const normalized = text.replace(/\r\n/g, '\n');
+  const hadTrailingNewline = normalized.endsWith('\n');
+  const lines = normalized.split('\n');
+  if (hadTrailingNewline && lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return { lines, hadTrailingNewline };
+}
+
+function diffOpsToBaseHunks(ops: DiffLineOp[]): LineEditHunk[] {
+  const hunks: LineEditHunk[] = [];
+  let basePos = 0;
+  let i = 0;
+  while (i < ops.length) {
+    if (ops[i].type === 'common') {
+      basePos++;
+      i++;
+      continue;
+    }
+    const baseStart = basePos;
+    let removedCount = 0;
+    const addedLines: string[] = [];
+    while (i < ops.length && ops[i].type !== 'common') {
+      if (ops[i].type === 'removed') {
+        removedCount++;
+        basePos++;
+      } else if (ops[i].type === 'added') {
+        addedLines.push(ops[i].line);
+      }
+      i++;
+    }
+    hunks.push({ baseStart, baseEnd: baseStart + removedCount, lines: addedLines });
+  }
+  return hunks;
+}
+
+function isHunkStrictlyBefore(a: LineEditHunk, b: LineEditHunk): boolean {
+  if (a.baseEnd < b.baseStart) return true;
+  // Two non-empty base spans that merely abut (e.g. line 2 [1,2) and line 3 [2,3)) do not share any base line.
+  if (a.baseEnd === b.baseStart && a.baseStart < a.baseEnd && b.baseStart < b.baseEnd) {
+    return true;
+  }
+  return false;
+}
+
+function hunkOverlapsRegion(hunk: LineEditHunk, regionStart: number, regionEnd: number): boolean {
+  if (hunk.baseStart === hunk.baseEnd) {
+    return hunk.baseStart >= regionStart && hunk.baseStart <= regionEnd;
+  }
+  if (regionStart === regionEnd) {
+    return hunk.baseStart <= regionStart && hunk.baseEnd >= regionStart;
+  }
+  return hunk.baseStart < regionEnd && hunk.baseEnd > regionStart;
+}
+
+function applyHunksToRegion(
+  baseLines: string[],
+  regionStart: number,
+  regionEnd: number,
+  hunks: LineEditHunk[]
+): string[] {
+  const out: string[] = [];
+  let pos = regionStart;
+  for (const h of hunks) {
+    for (let k = pos; k < h.baseStart; k++) {
+      out.push(baseLines[k]);
+    }
+    for (const line of h.lines) {
+      out.push(line);
+    }
+    pos = h.baseEnd;
+  }
+  for (let k = pos; k < regionEnd; k++) {
+    out.push(baseLines[k]);
+  }
+  return out;
+}
+
+function arraysEqualStrings(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function merge3WayLines(
+  baseText: string,
+  oursText: string,
+  theirsText: string,
+  theirsLabel: string
+): { content: string; hasConflict: boolean } {
+  const base = splitNormalizedLines(baseText);
+  const ours = splitNormalizedLines(oursText);
+  const theirs = splitNormalizedLines(theirsText);
+
+  const oursHunks = diffOpsToBaseHunks(computeMyersDiffOps(baseText, oursText));
+  const theirsHunks = diffOpsToBaseHunks(computeMyersDiffOps(baseText, theirsText));
+
+  const mergedLines: string[] = [];
+  let hasConflict = false;
+  let basePos = 0;
+  let oi = 0;
+  let ti = 0;
+
+  while (oi < oursHunks.length || ti < theirsHunks.length) {
+    const oHunk = oi < oursHunks.length ? oursHunks[oi] : null;
+    const tHunk = ti < theirsHunks.length ? theirsHunks[ti] : null;
+
+    if (oHunk && (!tHunk || isHunkStrictlyBefore(oHunk, tHunk))) {
+      for (let k = basePos; k < oHunk.baseStart; k++) {
+        mergedLines.push(base.lines[k]);
+      }
+      for (const line of oHunk.lines) {
+        mergedLines.push(line);
+      }
+      basePos = oHunk.baseEnd;
+      oi++;
+      continue;
+    }
+
+    if (tHunk && (!oHunk || isHunkStrictlyBefore(tHunk, oHunk))) {
+      for (let k = basePos; k < tHunk.baseStart; k++) {
+        mergedLines.push(base.lines[k]);
+      }
+      for (const line of tHunk.lines) {
+        mergedLines.push(line);
+      }
+      basePos = tHunk.baseEnd;
+      ti++;
+      continue;
+    }
+
+    if (!oHunk || !tHunk) break;
+
+    let oEnd = oi;
+    let tEnd = ti;
+    let regionStart = Math.min(oHunk.baseStart, tHunk.baseStart);
+    let regionEnd = Math.max(oHunk.baseEnd, tHunk.baseEnd);
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      while (
+        oEnd < oursHunks.length &&
+        hunkOverlapsRegion(oursHunks[oEnd], regionStart, regionEnd)
+      ) {
+        regionStart = Math.min(regionStart, oursHunks[oEnd].baseStart);
+        regionEnd = Math.max(regionEnd, oursHunks[oEnd].baseEnd);
+        oEnd++;
+        expanded = true;
+      }
+      while (
+        tEnd < theirsHunks.length &&
+        hunkOverlapsRegion(theirsHunks[tEnd], regionStart, regionEnd)
+      ) {
+        regionStart = Math.min(regionStart, theirsHunks[tEnd].baseStart);
+        regionEnd = Math.max(regionEnd, theirsHunks[tEnd].baseEnd);
+        tEnd++;
+        expanded = true;
+      }
+    }
+
+    for (let k = basePos; k < regionStart; k++) {
+      mergedLines.push(base.lines[k]);
+    }
+
+    const oursRegion = applyHunksToRegion(
+      base.lines,
+      regionStart,
+      regionEnd,
+      oursHunks.slice(oi, oEnd)
+    );
+    const theirsRegion = applyHunksToRegion(
+      base.lines,
+      regionStart,
+      regionEnd,
+      theirsHunks.slice(ti, tEnd)
+    );
+
+    if (arraysEqualStrings(oursRegion, theirsRegion)) {
+      for (const line of oursRegion) {
+        mergedLines.push(line);
+      }
+    } else {
+      hasConflict = true;
+      mergedLines.push('<<<<<<< HEAD');
+      for (const line of oursRegion) {
+        mergedLines.push(line);
+      }
+      mergedLines.push('=======');
+      for (const line of theirsRegion) {
+        mergedLines.push(line);
+      }
+      mergedLines.push(`>>>>>>> ${theirsLabel}`);
+    }
+
+    basePos = regionEnd;
+    oi = oEnd;
+    ti = tEnd;
+  }
+
+  for (let k = basePos; k < base.lines.length; k++) {
+    mergedLines.push(base.lines[k]);
+  }
+
+  if (mergedLines.length === 0) {
+    return { content: '', hasConflict };
+  }
+
+  const preserveTrailingNewline =
+    ours.hadTrailingNewline === theirs.hadTrailingNewline
+      ? ours.hadTrailingNewline
+      : ours.hadTrailingNewline === base.hadTrailingNewline
+        ? theirs.hadTrailingNewline
+        : ours.hadTrailingNewline;
+  const endsWithConflictMarker =
+    hasConflict && mergedLines[mergedLines.length - 1] === `>>>>>>> ${theirsLabel}`;
+  const content =
+    mergedLines.join('\n') + (preserveTrailingNewline || endsWithConflictMarker ? '\n' : '');
+
+  return { content, hasConflict };
+}
+
 export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
-  workspaceFiles?: Record<string, string>
+  workspaceFiles?: Record<string, string>,
+  options?: MergeBranchOptions
 ): {
   ok: boolean;
   fastForward: boolean;
@@ -2319,9 +2555,10 @@ export function mergeBranch(
     return { ok: true, fastForward: true, conflicts: [], message: 'Already up to date.' };
   }
 
-  // Fast-forward if sourceBranch contains our HEAD
+  // Fast-forward if sourceBranch contains our HEAD (unless --no-ff is requested)
   const srcHasOurs = !gs.headCommit || srcTip.commits.some((c) => c.hash === gs.headCommit);
-  if (srcHasOurs) {
+  if (srcHasOurs && !options?.noFf) {
+    const prevHash = gs.headCommit;
     const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
@@ -2347,7 +2584,7 @@ export function mergeBranch(
       fastForward: true,
       conflicts: [],
       commitHash: gs.headCommit,
-      message: `Updating ${srcTip.headCommit}\nFast-forward`
+      message: `Updating ${prevHash ? `${prevHash}..` : '..'}${srcTip.headCommit}\nFast-forward`
     };
   }
 
@@ -2375,7 +2612,8 @@ export function mergeBranch(
       if (t !== undefined) mergedFiles[rel] = t;
     } else if (t === b) {
       if (o !== undefined) mergedFiles[rel] = o;
-    } else {
+    } else if (o === undefined || t === undefined) {
+      // Modify-delete conflict
       conflicts.push(rel);
       mergedFiles[rel] =
         `<<<<<<< HEAD\n${o ?? ''}` +
@@ -2383,6 +2621,12 @@ export function mergeBranch(
         `=======\n${t ?? ''}` +
         (t && !t.endsWith('\n') ? '\n' : '') +
         `>>>>>>> ${srcName}\n`;
+    } else {
+      const merged = merge3WayLines(b ?? '', o, t, srcName);
+      mergedFiles[rel] = merged.content;
+      if (merged.hasConflict) {
+        conflicts.push(rel);
+      }
     }
   }
 

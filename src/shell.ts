@@ -24,6 +24,9 @@
  */
 
 import { createLogger } from './logger';
+import type * as ScmExports from './scm';
+
+type ScmModule = typeof ScmExports;
 
 const _shellRoot: any =
   typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
@@ -42,13 +45,13 @@ function getRuntimeModule() {
   return null;
 }
 
-function getScmModule() {
-  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm;
+function getScmModule(): ScmModule | null {
+  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
   if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabScm)
-    return (globalThis as any).CodeLabScm;
+    return (globalThis as any).CodeLabScm as ScmModule;
   try {
     const scmSpec = './scm.js';
-    if (typeof require !== 'undefined') return require(scmSpec);
+    if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
   } catch (err) {
     _shellLogger.debug('Optional ./scm.js require skipped in shell.', err);
   }
@@ -8047,7 +8050,7 @@ const COREUTILS = {
 
       if (gitState.branches.has(target) && !args.includes('--')) {
         if (scmMod && typeof scmMod.checkoutBranch === 'function') {
-          const chkRes = scmMod.checkoutBranch(ctx.shell, target, undefined, {
+          const chkRes = scmMod.checkoutBranch(ctx.shell, target, {
             force: forceCheckout
           });
           if (!chkRes.ok) {
@@ -8167,12 +8170,12 @@ const COREUTILS = {
           /^HEAD(?:~\d*|\^+)$/i.test(firstArg) ||
           (scmMod &&
             typeof scmMod.resolveCommitRef === 'function' &&
-            scmMod.resolveCommitRef(gitState, firstArg) !== null));
+            scmMod.resolveCommitRef(gitState, firstArg).commit !== null));
 
       if (
         isCommitRef &&
         rawPositional.length === 1 &&
-        firstArg !== 'HEAD' &&
+        (firstArg !== 'HEAD' || isHard) &&
         scmMod &&
         typeof scmMod.resetToRef === 'function'
       ) {
@@ -8184,10 +8187,7 @@ const COREUTILS = {
             stderr: (resetRes.error || `fatal: ambiguous argument '${firstArg}'`) + '\n'
           };
         }
-        const out =
-          isHard && resetRes.commit
-            ? `HEAD is now at ${resetRes.commit.hash} ${resetRes.commit.message}\n`
-            : '';
+        const out = isHard && resetRes.message ? `${resetRes.message}\n` : '';
         return { code: 0, stdout: out, stderr: '' };
       }
 
@@ -8462,25 +8462,39 @@ const COREUTILS = {
           return {
             code: 1,
             stdout: '',
-            stderr: (res.error || `merge: ${sourceBranch} - not something we can merge`) + '\n'
+            stderr: (res.message || `merge: ${sourceBranch} - not something we can merge`) + '\n'
           };
         }
         if (res.conflicts && res.conflicts.length > 0) {
           return {
             code: 1,
             stdout:
-              res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') +
-              '\nAutomatic merge failed; fix conflicts and then commit the result.\n',
+              (res.message ||
+                res.conflicts.map((f) => `CONFLICT (content): Merge conflict in ${f}`).join('\n') +
+                  '\nAutomatic merge failed; fix conflicts and then commit the result.') + '\n',
             stderr: ''
           };
         }
-        if (res.fastForward && res.commit) {
-          return { code: 0, stdout: `Updating ..${res.commit.hash}\nFast-forward\n`, stderr: '' };
+        if (res.ok && !res.commitHash) {
+          return { code: 0, stdout: (res.message || 'Already up to date.') + '\n', stderr: '' };
         }
-        if (res.commit) {
+        if (res.fastForward && res.commitHash) {
           return {
             code: 0,
-            stdout: `Merge made by the 'ort' strategy.\n[${gitState.branch} ${res.commit.hash}] ${res.commit.message}\n`,
+            stdout: (res.message || `Updating ..${res.commitHash}\nFast-forward`) + '\n',
+            stderr: ''
+          };
+        }
+        if (res.commitHash) {
+          const headCommitObj =
+            Array.isArray(gitState.commits) && gitState.commits[0]?.hash === res.commitHash
+              ? gitState.commits[0]
+              : null;
+          const mergeMsg =
+            headCommitObj?.message || `Merge branch '${sourceBranch}' into ${gitState.branch}`;
+          return {
+            code: 0,
+            stdout: `${res.message || "Merge made by the 'ort' strategy."}\n[${gitState.branch} ${res.commitHash}] ${mergeMsg}\n`,
             stderr: ''
           };
         }
@@ -8517,9 +8531,15 @@ const COREUTILS = {
     if (subcmd === 'show') {
       const ref = args.slice(1).find((a) => !a.startsWith('-')) || 'HEAD';
       if (scmMod && typeof scmMod.showCommit === 'function') {
-        const out = scmMod.showCommit(gitState, ref);
-        if (!out) return { code: 128, stdout: '', stderr: `fatal: bad object ${ref}\n` };
-        return { code: 0, stdout: out, stderr: '' };
+        const showRes = scmMod.showCommit(gitState, ref);
+        if (!showRes.ok) {
+          return {
+            code: 128,
+            stdout: '',
+            stderr: showRes.output || `fatal: bad object ${ref}\n`
+          };
+        }
+        return { code: 0, stdout: showRes.output, stderr: '' };
       }
       return { code: 128, stdout: '', stderr: `fatal: bad object ${ref}\n` };
     }
@@ -8530,11 +8550,18 @@ const COREUTILS = {
       const rel = toRepoRel(fileArg);
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       if (scmMod && typeof scmMod.blameFile === 'function') {
-        const out = scmMod.blameFile(gitState, rel, liveFiles);
-        if (!out && !Object.prototype.hasOwnProperty.call(liveFiles, rel)) {
-          return { code: 128, stdout: '', stderr: `fatal: no such path '${fileArg}' in HEAD\n` };
+        const liveContent = Object.prototype.hasOwnProperty.call(liveFiles, rel)
+          ? liveFiles[rel]
+          : undefined;
+        const blameRes = scmMod.blameFile(gitState, rel, liveContent);
+        if (!blameRes.ok) {
+          return {
+            code: 128,
+            stdout: '',
+            stderr: blameRes.output || `fatal: no such path '${fileArg}' in HEAD\n`
+          };
         }
-        return { code: 0, stdout: out, stderr: '' };
+        return { code: 0, stdout: blameRes.output, stderr: '' };
       }
       return { code: 128, stdout: '', stderr: `fatal: no such path '${fileArg}' in HEAD\n` };
     }
