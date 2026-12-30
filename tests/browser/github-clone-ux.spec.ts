@@ -284,4 +284,277 @@ test.describe('Cloud IDE GitHub Clone Ergonomics (errors, token retry, truncatio
     expect(keptContent).toBe('console.log("untouched");\n');
     expect(abortedRequests >= 0).toBe(true);
   });
+
+  test('New Isolated Workspace preserves prior workspace files in storage and retains workspace URL param', async ({
+    page
+  }) => {
+    await page.route('https://api.github.com/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/git/trees/')) {
+        await route.fulfill({
+          status: 200,
+          headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+          body: JSON.stringify({
+            tree: [
+              { path: 'README.md', type: 'blob', size: 22 },
+              { path: 'app.js', type: 'blob', size: 36 }
+            ]
+          })
+        });
+        return;
+      }
+      if (url.includes('/commits')) {
+        await route.fulfill({
+          status: 200,
+          headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+          body: JSON.stringify([])
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ default_branch: 'main' })
+      });
+    });
+
+    await page.route('https://data.jsdelivr.com/**', async (route) => {
+      await route.fulfill({ status: 404, body: 'Not Found' });
+    });
+
+    await page.route('https://raw.githubusercontent.com/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/plain', 'access-control-allow-origin': '*' },
+        body: 'export const cloned = "isolated-workspace";\n'
+      });
+    });
+
+    await page.goto('/cloud-ide?_source=astro&blank=1');
+    await page.waitForFunction(() => Boolean((window as any).__codelabIde));
+    const originalLabId = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      ide.setFiles({ 'keep-me.js': 'console.log("prior workspace edit");\n' });
+      return ide.labId as string;
+    });
+
+    await page.click('#open-launcher-btn');
+    await page.fill('#landing-repo-input', 'acme/isolated-repo');
+    await page.click('#landing-clone-btn');
+
+    const isolatedBtn = page.getByRole('button', { name: 'New Isolated Workspace' });
+    await expect(isolatedBtn).toBeVisible({ timeout: 5_000 });
+    await isolatedBtn.click();
+
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+
+    const stateAfterClone = await page.evaluate((prevLabId) => {
+      const ide = (window as any).__codelabIde;
+      const params = new URLSearchParams(window.location.search);
+      const prevRaw = localStorage.getItem(`sd-codelab-v1:${prevLabId}`);
+      const prevSaved = prevRaw ? JSON.parse(prevRaw) : null;
+      const prevBucketKey =
+        prevSaved && prevSaved.mode && prevSaved.lang ? `${prevSaved.mode}:${prevSaved.lang}` : '';
+      const prevSavedFiles =
+        prevSaved && prevSaved.customFiles && prevBucketKey
+          ? prevSaved.customFiles[prevBucketKey]
+          : null;
+      const sessionRaw = localStorage.getItem('codelab:cloud-ide:session');
+      const session = sessionRaw ? JSON.parse(sessionRaw) : null;
+      return {
+        newLabId: ide && ide.labId ? String(ide.labId) : '',
+        urlWorkspace: params.get('workspace'),
+        urlRepo: params.get('repo'),
+        activeFiles: ide && ide.files ? { ...ide.files } : {},
+        prevSavedFiles,
+        sessionLabId: session ? session.labId : null
+      };
+    }, originalLabId);
+
+    expect(stateAfterClone.newLabId).toMatch(/^repo-acme-isolated-repo-/);
+    expect(stateAfterClone.newLabId).not.toBe(originalLabId);
+    expect(stateAfterClone.urlWorkspace).toBe(stateAfterClone.newLabId);
+    expect(stateAfterClone.urlRepo).toBe('acme/isolated-repo');
+    expect(stateAfterClone.sessionLabId).toBe(stateAfterClone.newLabId);
+    expect(stateAfterClone.activeFiles['app.js']).toContain('isolated-workspace');
+    expect(stateAfterClone.activeFiles['keep-me.js']).toBeUndefined();
+    expect(stateAfterClone.prevSavedFiles?.['keep-me.js']).toBe(
+      'console.log("prior workspace edit");\n'
+    );
+
+    await page.screenshot({ path: '/tmp/github-clone-isolated-workspace.png' });
+
+    // Reloading the page with the preserved ?workspace= param reopens the isolated workspace
+    await page.reload();
+    await page.waitForFunction(() => Boolean((window as any).__codelabIde));
+    await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+    const reloaded = await page.evaluate((prevLabId) => {
+      const ide = (window as any).__codelabIde;
+      const prevRaw = localStorage.getItem(`sd-codelab-v1:${prevLabId}`);
+      const prevSaved = prevRaw ? JSON.parse(prevRaw) : null;
+      const prevBucketKey =
+        prevSaved && prevSaved.mode && prevSaved.lang ? `${prevSaved.mode}:${prevSaved.lang}` : '';
+      const prevSavedFiles =
+        prevSaved && prevSaved.customFiles && prevBucketKey
+          ? prevSaved.customFiles[prevBucketKey]
+          : null;
+      return {
+        labId: ide && ide.labId ? String(ide.labId) : '',
+        appJs: ide && ide.files ? ide.files['app.js'] : null,
+        prevKeepMe: prevSavedFiles ? prevSavedFiles['keep-me.js'] : null
+      };
+    }, originalLabId);
+
+    expect(reloaded.labId).toBe(stateAfterClone.newLabId);
+    expect(reloaded.appJs).toContain('isolated-workspace');
+    expect(reloaded.prevKeepMe).toBe('console.log("prior workspace edit");\n');
+  });
+
+  test('preserves New Isolated Workspace choice across RATE_LIMITED token retry', async ({
+    page
+  }) => {
+    const resetEpochSec = Math.floor(Date.now() / 1000) + 900;
+
+    await page.route('https://api.github.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, OPTIONS',
+            'access-control-allow-headers': 'authorization, accept, content-type',
+            'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset'
+          }
+        });
+        return;
+      }
+
+      const auth = route.request().headers()['authorization'] || '';
+      if (!auth) {
+        await route.fulfill({
+          status: 403,
+          headers: {
+            'content-type': 'application/json',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(resetEpochSec),
+            'access-control-allow-origin': '*',
+            'access-control-expose-headers': 'X-RateLimit-Remaining, X-RateLimit-Reset'
+          },
+          body: JSON.stringify({ message: 'API rate limit exceeded' })
+        });
+        return;
+      }
+
+      const url = route.request().url();
+      if (url.includes('/git/trees/')) {
+        await route.fulfill({
+          status: 200,
+          headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+          body: JSON.stringify({
+            tree: [
+              { path: 'README.md', type: 'blob', size: 22 },
+              { path: 'retried.js', type: 'blob', size: 34 }
+            ]
+          })
+        });
+        return;
+      }
+      if (url.includes('/commits')) {
+        await route.fulfill({
+          status: 200,
+          headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+          body: JSON.stringify([])
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ default_branch: 'main' })
+      });
+    });
+
+    await page.route('https://data.jsdelivr.com/**', async (route) => {
+      await route.fulfill({ status: 404, body: 'Not Found' });
+    });
+
+    await page.route('https://raw.githubusercontent.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, OPTIONS',
+            'access-control-allow-headers': 'authorization, accept, content-type'
+          }
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/plain', 'access-control-allow-origin': '*' },
+        body: '// retried into isolated workspace\n'
+      });
+    });
+
+    await page.goto('/cloud-ide?_source=astro&blank=1');
+    await page.waitForFunction(() => Boolean((window as any).__codelabIde));
+    const originalLabId = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      ide.setFiles({ 'keep-retry.js': 'export const safe = true;\n' });
+      return ide.labId as string;
+    });
+
+    await page.click('#open-launcher-btn');
+    await page.fill('#landing-repo-input', 'acme/retry-isolated-repo');
+    await page.click('#landing-clone-btn');
+
+    const isolatedBtn = page.getByRole('button', { name: 'New Isolated Workspace' });
+    await expect(isolatedBtn).toBeVisible({ timeout: 5_000 });
+    await isolatedBtn.click();
+
+    await expect(page.locator('#clone-error-panel')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#clone-error-code')).toHaveText('RATE_LIMITED');
+
+    // Original workspace must remain active and untouched after the failed attempt
+    const duringError = await page.evaluate(() => {
+      const ide = (window as any).__codelabIde;
+      return {
+        labId: ide && ide.labId ? String(ide.labId) : '',
+        kept: ide && ide.files ? ide.files['keep-retry.js'] : null
+      };
+    });
+    expect(duringError.labId).toBe(originalLabId);
+    expect(duringError.kept).toBe('export const safe = true;\n');
+
+    await page.fill('#landing-token-input', 'ghp_isolated_retry_token_12345');
+    await page.click('#landing-retry-token-btn');
+
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+
+    const afterRetry = await page.evaluate((prevLabId) => {
+      const ide = (window as any).__codelabIde;
+      const params = new URLSearchParams(window.location.search);
+      const prevRaw = localStorage.getItem(`sd-codelab-v1:${prevLabId}`);
+      const prevSaved = prevRaw ? JSON.parse(prevRaw) : null;
+      const prevBucketKey =
+        prevSaved && prevSaved.mode && prevSaved.lang ? `${prevSaved.mode}:${prevSaved.lang}` : '';
+      const prevSavedFiles =
+        prevSaved && prevSaved.customFiles && prevBucketKey
+          ? prevSaved.customFiles[prevBucketKey]
+          : null;
+      return {
+        newLabId: ide && ide.labId ? String(ide.labId) : '',
+        urlWorkspace: params.get('workspace'),
+        retriedFile: ide && ide.files ? ide.files['retried.js'] : null,
+        prevSavedFile: prevSavedFiles ? prevSavedFiles['keep-retry.js'] : null
+      };
+    }, originalLabId);
+
+    expect(afterRetry.newLabId).toMatch(/^repo-acme-retry-isolated-repo-/);
+    expect(afterRetry.newLabId).not.toBe(originalLabId);
+    expect(afterRetry.urlWorkspace).toBe(afterRetry.newLabId);
+    expect(afterRetry.retriedFile).toContain('retried into isolated workspace');
+    expect(afterRetry.prevSavedFile).toBe('export const safe = true;\n');
+  });
 });
