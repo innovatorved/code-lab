@@ -2323,4 +2323,103 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     expect(execCalls.filter((c) => c === 'undo' || c === 'redo')).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('integrated terminal Find bar searches scrollback with shortcuts, toggles, navigation, and Escape dismissal', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // Switch to Terminal tab and wait for xterm + SearchAddon to mount
+    await page.click('[data-cl-drawertab="terminal"]');
+    await expect(page.locator('#cl-terminal-surface')).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const ide = (window as any).__codelabTest?.ide;
+          const eng = ide?._getActiveXtermEngine?.();
+          return Boolean(eng && eng.xterm && eng.searchAddon);
+        })
+      )
+      .toBe(true);
+
+    // Write deterministic scrollback output for search assertions
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      const eng = ide._getActiveXtermEngine();
+      eng.clear();
+      eng.writeStreamChunk('alpha beta alpha\n', 'stdout');
+      eng.writeStreamChunk('ALPHA gamma alpha123\n', 'stdout');
+      eng.writeStreamChunk('delta epsilon 404\n', 'stdout');
+    });
+
+    const findBar = page.locator('#cl-terminal-find-bar');
+    const findInput = page.locator('#cl-terminal-find-input');
+    const findCount = page.locator('#cl-terminal-find-count');
+    const findBtn = page.locator('[data-cl-action="find-in-terminal"]');
+    const caseBtn = page.locator('[data-cl-term-find-opt="caseSensitive"]');
+    const wordBtn = page.locator('[data-cl-term-find-opt="wholeWord"]');
+    const regexBtn = page.locator('[data-cl-term-find-opt="regex"]');
+    const nextBtn = page.locator('[data-cl-term-find-action="next"]');
+    const prevBtn = page.locator('[data-cl-term-find-action="prev"]');
+
+    // 1. Open via Ctrl+F / Cmd+F while terminal is focused
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide._getActiveXtermEngine().focus();
+    });
+    const modKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await page.keyboard.press(`${modKey}+f`);
+    await expect(findBar).toBeVisible();
+    await expect(findInput).toBeFocused();
+    await expect(findBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // 2. Search for "alpha" (case-insensitive: matches alpha, alpha, ALPHA, alpha in alpha123 => 4 matches)
+    await findInput.fill('alpha');
+    await expect(findCount).toHaveText(/^\d+ of 4$/);
+    const firstMatchText = await findCount.textContent();
+
+    // 3. Next and Previous navigation update the match index
+    await nextBtn.click();
+    await expect(findCount).not.toHaveText(firstMatchText || '');
+    const afterNextText = await findCount.textContent();
+    await prevBtn.click();
+    await expect(findCount).toHaveText(firstMatchText || '');
+    expect(afterNextText).not.toBe(firstMatchText);
+
+    // 4. Case-sensitive toggle ("alpha" now excludes "ALPHA" => 3 matches)
+    await caseBtn.click();
+    await expect(caseBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(findCount).toHaveText(/^\d+ of 3$/);
+
+    // 5. Whole-word toggle ("alpha" now excludes "alpha123" => 2 matches)
+    await wordBtn.click();
+    await expect(wordBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(findCount).toHaveText(/^\d+ of 2$/);
+
+    // Reset case & whole-word, then test regex mode and invalid regex safety
+    await caseBtn.click();
+    await wordBtn.click();
+    await regexBtn.click();
+    await expect(regexBtn).toHaveAttribute('aria-pressed', 'true');
+    await findInput.fill('epsilon\\s+\\d+');
+    await expect(findCount).toHaveText('1 of 1');
+
+    // Invalid regex should not throw uncaught errors and should show 0 of 0
+    await findInput.fill('[unterminated');
+    await expect(findInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(findCount).toHaveText('0 of 0');
+
+    // 6. Escape dismisses the Find bar and clears active state
+    await findInput.press('Escape');
+    await expect(findBar).toBeHidden();
+    await expect(findBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // 7. Toolbar button toggles the Find bar open and closed
+    await findBtn.click();
+    await expect(findBar).toBeVisible();
+    await findBtn.click();
+    await expect(findBar).toBeHidden();
+
+    expect(pageErrors).toEqual([]);
+  });
 });

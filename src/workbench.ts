@@ -3054,6 +3054,12 @@ class CodeLabWorkbench {
           handler: () => this.createTerminalSession()
         });
         this.commands.registerCommand({
+          id: 'workbench.action.terminal.focusFind',
+          title: 'Terminal: Focus Find',
+          category: 'Terminal',
+          handler: () => this.openTerminalFind()
+        });
+        this.commands.registerCommand({
           id: 'workbench.view.explorer',
           title: 'View: Show Explorer',
           category: 'View',
@@ -8231,6 +8237,7 @@ class CodeLabWorkbench {
                   <div class="codelab-drawer__actions">
                     <div class="codelab-drawer__term-actions" id="cl-drawer-term-actions" style="display:${isTermDrawer ? 'inline-flex' : 'none'}">
                       <div class="codelab-terminal-sessions" id="cl-terminal-sessions"></div>
+                      <button type="button" class="codelab-btn codelab-btn--icon" id="cl-find-terminal-btn" data-cl-action="find-in-terminal" title="Find in Terminal (⌘F / Ctrl+F)" aria-label="Find in Terminal" aria-pressed="false">${CL_ICONS.search}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-new-terminal-btn" data-cl-action="new-terminal-session" title="New Terminal (⌃⇧\`)" aria-label="New Terminal Session">${CL_ICONS.plus}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-split-terminal-btn" data-cl-action="split-terminal-session" title="Split Terminal (⌘\\)" aria-label="Split Terminal">${CL_ICONS.splitHorizontal}</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" id="cl-kill-terminal-btn" data-cl-action="kill-terminal-session" title="Kill Terminal" aria-label="Kill Active Terminal">${CL_ICONS.trash}</button>
@@ -11140,6 +11147,18 @@ class CodeLabWorkbench {
         void _err;
       }
     }
+    if (this.drawerTab !== 'terminal') {
+      if (this._terminalFindState && this._terminalFindState.open) {
+        this.closeTerminalFind({ focusTerminal: false });
+      }
+      if (this._terminalFindBarEl && this._terminalFindBarEl.parentNode === bodyEl) {
+        try {
+          bodyEl.removeChild(this._terminalFindBarEl);
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
 
     if (this.drawerTab === 'problems') {
       this._renderProblemsPanel(bodyEl, diagnosticsSnapshot);
@@ -11253,6 +11272,7 @@ class CodeLabWorkbench {
         : 13;
       if (this._shouldUseXterm()) {
         this._renderXtermTerminalBody(bodyEl, termFontPx);
+        this._syncTerminalFindBar(bodyEl);
         return;
       }
       const logsHtml = this.terminalLogs
@@ -11270,6 +11290,7 @@ class CodeLabWorkbench {
       const cursorClass = this.isRunning ? 'codelab-pty__cursor' : 'codelab-pty__cursor blink';
       const cursorCharHtml = this.isRunning ? '' : '&#x2588;';
       bodyEl.innerHTML = `<div class="codelab-terminal" id="cl-terminal-surface" tabindex="-1" style="font-size:${termFontPx}px;"><span class="codelab-sr-only" id="cl-repl-input-hint">Press Escape then Tab to move focus</span><div class="codelab-terminal__log" id="cl-terminal-log">${logsHtml}</div><div class="codelab-pty__active-line" id="cl-pty-active-line"${busyAttr} style="font-size:${termFontPx}px;"><span class="codelab-pty__prompt">${promptHtml}</span><span class="codelab-pty__before">${beforeHtml}</span><span class="${cursorClass}">${cursorCharHtml}</span><span class="codelab-pty__after">${afterHtml}</span></div><form class="codelab-repl" id="cl-repl-form" style="position:absolute;width:1px;height:1px;overflow:hidden;opacity:0;"><span class="codelab-repl__prompt">${escapeHtml(promptLabel)}</span><input type="text" class="codelab-repl__input" id="cl-repl-input" placeholder="ls, pwd, cat file.js, node demo.js, node test.js, or JS/TS expression…" autocomplete="off" spellcheck="false" aria-label="REPL command input" aria-describedby="cl-repl-input-hint"></form></div>`;
+      this._syncTerminalFindBar(bodyEl);
       bodyEl.scrollTop = bodyEl.scrollHeight;
       const termSurface = bodyEl.querySelector('#cl-terminal-surface');
       const input = bodyEl.querySelector('#cl-repl-input');
@@ -13671,10 +13692,12 @@ class CodeLabWorkbench {
         pane.setAttribute('data-session-id', sess.id);
         pane.addEventListener('pointerdown', () => {
           if (this._activeTerminalSessionId !== sess.id) {
+            this._clearAllTerminalSearchDecorations();
             this._saveActiveTerminalSessionState();
             this._applyTerminalSessionState(sess);
             this._renderTerminalSessionsBar();
             this._renderXtermTerminalBody(bodyEl, termFontPx);
+            this._onActiveTerminalChangedForFind();
           }
         });
         wrap.appendChild(pane);
@@ -13753,6 +13776,316 @@ class CodeLabWorkbench {
       return second.id;
     }
     return null;
+  }
+
+  _ensureTerminalFindState() {
+    if (!this._terminalFindState) {
+      this._terminalFindState = {
+        open: false,
+        query: '',
+        caseSensitive: false,
+        wholeWord: false,
+        regex: false,
+        resultIndex: -1,
+        resultCount: 0,
+        invalidRegex: false
+      };
+    }
+    return this._terminalFindState;
+  }
+
+  _ensureTerminalFindBarEl() {
+    if (this._terminalFindBarEl || typeof document === 'undefined') {
+      return this._terminalFindBarEl || null;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'codelab-terminal-find';
+    bar.id = 'cl-terminal-find-bar';
+    bar.setAttribute('role', 'search');
+    bar.setAttribute('aria-label', 'Find in Terminal');
+    bar.hidden = true;
+    bar.innerHTML = `
+      <input type="text" class="codelab-terminal-find__input" id="cl-terminal-find-input" placeholder="Find" aria-label="Find in terminal" autocomplete="off" spellcheck="false" />
+      <div class="codelab-search-toggles codelab-terminal-find__toggles" role="group" aria-label="Terminal Find Options">
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="caseSensitive" aria-pressed="false" title="Match Case" aria-label="Match Case">Aa</button>
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="wholeWord" aria-pressed="false" title="Match Whole Word" aria-label="Match Whole Word">ab</button>
+        <button type="button" class="codelab-search-toggle" data-cl-term-find-opt="regex" aria-pressed="false" title="Use Regular Expression" aria-label="Use Regular Expression">.*</button>
+      </div>
+      <span class="codelab-terminal-find__count" id="cl-terminal-find-count" aria-live="polite">0 of 0</span>
+      <div class="codelab-terminal-find__actions">
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-prev" data-cl-term-find-action="prev" title="Previous Match (Shift+Enter)" aria-label="Previous Match">${CL_ICONS.chevronUp}</button>
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-next" data-cl-term-find-action="next" title="Next Match (Enter)" aria-label="Next Match">${CL_ICONS.chevronDown}</button>
+        <button type="button" class="codelab-btn codelab-btn--icon codelab-terminal-find__btn" id="cl-terminal-find-close" data-cl-term-find-action="close" title="Close (Escape)" aria-label="Close Find">${CL_ICONS.close}</button>
+      </div>
+    `;
+
+    const inputEl = bar.querySelector('#cl-terminal-find-input') as HTMLInputElement | null;
+    if (inputEl) {
+      inputEl.addEventListener('input', () => {
+        const state = this._ensureTerminalFindState();
+        state.query = inputEl.value || '';
+        this._runTerminalFind('next', { incremental: true });
+      });
+    }
+
+    bar.addEventListener('keydown', (e) => {
+      if (!e) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeTerminalFind({ focusTerminal: true });
+        return;
+      }
+      if (e.key === 'Enter' && e.target === inputEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        this._runTerminalFind(e.shiftKey ? 'prev' : 'next', { incremental: false });
+      }
+    });
+
+    bar.addEventListener('click', (e) => {
+      const target = (e && e.target) as HTMLElement | null;
+      if (!target || typeof target.closest !== 'function') return;
+      const optBtn = target.closest('[data-cl-term-find-opt]');
+      if (optBtn) {
+        const optKey = optBtn.getAttribute('data-cl-term-find-opt');
+        const state = this._ensureTerminalFindState();
+        if (optKey === 'caseSensitive' || optKey === 'wholeWord' || optKey === 'regex') {
+          state[optKey] = !state[optKey];
+          this._clearAllTerminalSearchDecorations();
+          this._updateTerminalFindUi();
+          this._runTerminalFind('next', { incremental: false });
+        }
+        return;
+      }
+      const actBtn = target.closest('[data-cl-term-find-action]');
+      if (actBtn) {
+        const act = actBtn.getAttribute('data-cl-term-find-action');
+        if (act === 'prev') {
+          this._runTerminalFind('prev', { incremental: false });
+        } else if (act === 'next') {
+          this._runTerminalFind('next', { incremental: false });
+        } else if (act === 'close') {
+          this.closeTerminalFind({ focusTerminal: true });
+        }
+      }
+    });
+
+    this._terminalFindBarEl = bar;
+    return bar;
+  }
+
+  _clearAllTerminalSearchDecorations() {
+    if (this._xtermEngines instanceof Map) {
+      for (const eng of this._xtermEngines.values()) {
+        if (eng && typeof eng.clearDecorations === 'function') {
+          eng.clearDecorations();
+        }
+      }
+    }
+  }
+
+  _bindTerminalFindToActiveEngine() {
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    const eng = this._getActiveXtermEngine();
+    if (eng && typeof eng.onDidChangeSearchResults === 'function') {
+      this._terminalFindResultUnsub = eng.onDidChangeSearchResults((ev) => {
+        const state = this._ensureTerminalFindState();
+        if (!state.open) return;
+        state.resultIndex = typeof ev?.resultIndex === 'number' ? ev.resultIndex : -1;
+        state.resultCount = typeof ev?.resultCount === 'number' ? ev.resultCount : 0;
+        this._updateTerminalFindUi();
+      });
+    }
+  }
+
+  _syncTerminalFindBar(bodyEl) {
+    const state = this._ensureTerminalFindState();
+    const bar = this._ensureTerminalFindBarEl();
+    if (bar && bodyEl && this.drawerTab === 'terminal') {
+      if (bar.parentNode !== bodyEl) {
+        bodyEl.appendChild(bar);
+      }
+      bar.hidden = !state.open;
+      if (state.open) {
+        this._bindTerminalFindToActiveEngine();
+      }
+    }
+    this._updateTerminalFindUi();
+  }
+
+  _updateTerminalFindUi() {
+    const state = this._ensureTerminalFindState();
+    const bar = this._terminalFindBarEl;
+    if (bar) {
+      bar.hidden = !state.open;
+      const inputEl = bar.querySelector('#cl-terminal-find-input');
+      if (inputEl) {
+        if (inputEl.value !== state.query) {
+          inputEl.value = state.query;
+        }
+        inputEl.setAttribute('aria-invalid', state.invalidRegex ? 'true' : 'false');
+        inputEl.classList.toggle('is-invalid', Boolean(state.invalidRegex));
+      }
+      const countEl = bar.querySelector('#cl-terminal-find-count');
+      if (countEl) {
+        if (!state.query || state.invalidRegex || state.resultCount <= 0) {
+          countEl.textContent = '0 of 0';
+        } else if (state.resultIndex >= 0) {
+          countEl.textContent = `${state.resultIndex + 1} of ${state.resultCount}`;
+        } else {
+          countEl.textContent = `0 of ${state.resultCount}`;
+        }
+      }
+      bar.querySelectorAll('[data-cl-term-find-opt]').forEach((btn) => {
+        const key = btn.getAttribute('data-cl-term-find-opt');
+        const active = Boolean(key && state[key]);
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    const toolbarBtn =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-find-terminal-btn')
+        : null;
+    if (toolbarBtn) {
+      toolbarBtn.classList.toggle('active', Boolean(state.open));
+      toolbarBtn.setAttribute('aria-pressed', String(Boolean(state.open)));
+    }
+  }
+
+  _onActiveTerminalChangedForFind() {
+    const state = this._ensureTerminalFindState();
+    if (!state.open) return;
+    this._bindTerminalFindToActiveEngine();
+    if (state.query) {
+      this._runTerminalFind('next', { incremental: false });
+    } else {
+      state.resultIndex = -1;
+      state.resultCount = 0;
+      this._updateTerminalFindUi();
+    }
+  }
+
+  _runTerminalFind(direction: 'next' | 'prev' = 'next', opts: { incremental?: boolean } = {}) {
+    const state = this._ensureTerminalFindState();
+    const eng = this._getActiveXtermEngine();
+    if (!state.query) {
+      state.invalidRegex = false;
+      state.resultIndex = -1;
+      state.resultCount = 0;
+      if (eng && typeof eng.clearDecorations === 'function') {
+        eng.clearDecorations();
+      }
+      this._updateTerminalFindUi();
+      return false;
+    }
+    if (state.regex) {
+      try {
+        new RegExp(state.query);
+      } catch (_err) {
+        void _err;
+        state.invalidRegex = true;
+        state.resultIndex = -1;
+        state.resultCount = 0;
+        if (eng && typeof eng.clearDecorations === 'function') {
+          eng.clearDecorations();
+        }
+        this._updateTerminalFindUi();
+        return false;
+      }
+    }
+    state.invalidRegex = false;
+    this._bindTerminalFindToActiveEngine();
+    const searchOpts = {
+      caseSensitive: Boolean(state.caseSensitive),
+      wholeWord: Boolean(state.wholeWord),
+      regex: Boolean(state.regex),
+      incremental: Boolean(opts && opts.incremental && direction === 'next')
+    };
+    if (eng && eng.searchAddon && typeof eng.findNext === 'function') {
+      const found =
+        direction === 'prev'
+          ? eng.findPrevious(state.query, searchOpts)
+          : eng.findNext(state.query, searchOpts);
+      if (!found) {
+        state.resultIndex = -1;
+        state.resultCount = 0;
+      }
+      this._updateTerminalFindUi();
+      return found;
+    }
+    state.resultIndex = -1;
+    state.resultCount = 0;
+    this._updateTerminalFindUi();
+    return false;
+  }
+
+  openTerminalFind() {
+    if (!this.panelVisible || this.drawerTab !== 'terminal') {
+      this.switchDrawerTab('terminal', { ensureVisible: true, focus: false });
+    }
+    const state = this._ensureTerminalFindState();
+    state.open = true;
+    const bodyEl =
+      this.container && typeof this.container.querySelector === 'function'
+        ? this.container.querySelector('#cl-drawer-body')
+        : null;
+    this._syncTerminalFindBar(bodyEl);
+    const bar = this._terminalFindBarEl;
+    const inputEl = bar ? bar.querySelector('#cl-terminal-find-input') : null;
+    if (inputEl && typeof inputEl.focus === 'function') {
+      inputEl.focus();
+      if (state.query && typeof inputEl.select === 'function') {
+        inputEl.select();
+      }
+    }
+    if (state.query) {
+      this._runTerminalFind('next', { incremental: false });
+    }
+  }
+
+  closeTerminalFind(opts: { focusTerminal?: boolean } = {}) {
+    const state = this._ensureTerminalFindState();
+    state.open = false;
+    state.resultIndex = -1;
+    state.resultCount = 0;
+    state.invalidRegex = false;
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    this._clearAllTerminalSearchDecorations();
+    this._updateTerminalFindUi();
+    if (opts && opts.focusTerminal) {
+      const activeXterm = this._getActiveXtermEngine();
+      if (activeXterm && typeof activeXterm.focus === 'function') {
+        activeXterm.focus();
+      } else if (this.container && typeof this.container.querySelector === 'function') {
+        const termInput = this.container.querySelector('#cl-repl-input');
+        if (termInput && typeof termInput.focus === 'function') termInput.focus();
+      }
+    }
+  }
+
+  toggleTerminalFind() {
+    const state = this._ensureTerminalFindState();
+    if (state.open && this.panelVisible && this.drawerTab === 'terminal') {
+      this.closeTerminalFind({ focusTerminal: true });
+    } else {
+      this.openTerminalFind();
+    }
   }
 
   async _requestInteractiveTerminalStdin(promptText = '', signal = null) {
@@ -18159,6 +18492,9 @@ class CodeLabWorkbench {
         typeof tgt.closest === 'function' &&
         tgt.closest('#cl-terminal-surface, .xterm, .codelab-terminal-pane')
       );
+      const inTerminalFind = Boolean(
+        tgt && typeof tgt.closest === 'function' && tgt.closest('#cl-terminal-find-bar')
+      );
       const inCustomContentEditable = Boolean(
         tgt &&
         (tgt.isContentEditable ||
@@ -18175,6 +18511,12 @@ class CodeLabWorkbench {
         e.preventDefault();
         e.stopPropagation();
         this.splitActiveTerminalSession();
+        return;
+      }
+      if ((inTerminal || inTerminalFind) && mod && !e.shiftKey && !e.altKey && keyLower === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.openTerminalFind();
         return;
       }
       if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
@@ -19969,6 +20311,8 @@ class CodeLabWorkbench {
             this._clearTerminalLogs();
           }
           this._renderDrawerBody();
+        } else if (action === 'find-in-terminal') {
+          this.toggleTerminalFind();
         } else if (action === 'new-terminal-session') {
           this.createTerminalSession();
           if (this.drawerTab !== 'terminal') this.switchDrawerTab('terminal');
@@ -31606,6 +31950,12 @@ class CodeLabWorkbench {
         void _err;
       }
     }
+    this._clearAllTerminalSearchDecorations();
+    if (this._terminalFindState) {
+      this._terminalFindState.resultIndex = -1;
+      this._terminalFindState.resultCount = 0;
+      this._updateTerminalFindUi();
+    }
   }
 
   _renderTerminalSessionsBar() {
@@ -31753,11 +32103,16 @@ class CodeLabWorkbench {
     const sessions = this._ensureTerminalSessions();
     const target = sessions.find((s) => s.id === id || s.name === id);
     if (!target) return false;
-    if (target.id !== this._activeTerminalSessionId) {
+    const changed = target.id !== this._activeTerminalSessionId;
+    if (changed) {
+      this._clearAllTerminalSearchDecorations();
       this._saveActiveTerminalSessionState();
       this._applyTerminalSessionState(target);
     }
     this._renderDrawerBody();
+    if (changed) {
+      this._onActiveTerminalChangedForFind();
+    }
     return true;
   }
 
@@ -32932,6 +33287,15 @@ class CodeLabWorkbench {
 
   destroy() {
     this._destroyed = true;
+    if (typeof this._terminalFindResultUnsub === 'function') {
+      try {
+        this._terminalFindResultUnsub();
+      } catch (_err) {
+        void _err;
+      }
+      this._terminalFindResultUnsub = null;
+    }
+    this._terminalFindBarEl = null;
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {
