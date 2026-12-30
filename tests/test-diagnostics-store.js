@@ -342,6 +342,273 @@ async function run() {
     assert.equal(currentProblems.length, 0);
   });
 
+  // ── Tier 5: Secondary Indexes & Scoped Batched Sync Regressions ──────────
+  console.log('── Tier 5: Secondary Indexes & Scoped Batched Sync Regressions ──');
+
+  await test('T5.1: Secondary indexes stay consistent across overwrite, setFileDiagnostics, setMany, remove, and clear', async () => {
+    const idxStore = diagMod.createDiagnosticsStore();
+
+    // Overwrite same ID with a different file and source
+    idxStore.add({
+      id: 'move-1',
+      file: '/workspace/src/old.ts',
+      line: 1,
+      col: 1,
+      message: 'Old error',
+      severity: 'error',
+      source: 'ts'
+    });
+    assert.equal(idxStore.getByFile('src/old.ts').length, 1);
+
+    idxStore.add({
+      id: 'move-1',
+      file: './src/new.ts',
+      line: 2,
+      col: 3,
+      message: 'Moved error',
+      severity: 'warning',
+      source: 'lint'
+    });
+    assert.equal(idxStore.getByFile('src/old.ts').length, 0, 'Old file index entry must be pruned');
+    assert.equal(idxStore.getByFile('src/new.ts').length, 1, 'New file index entry must exist');
+
+    // Clearing old source must not affect moved item
+    idxStore.clear('ts');
+    assert.equal(idxStore.getAll().length, 1);
+
+    // Dual argument order in setFileDiagnostics + path normalization
+    idxStore.setFileDiagnostics('/workspace/src/new.ts', 'monaco', [
+      { line: 5, col: 1, message: 'Monaco error', severity: 'error' }
+    ]);
+    assert.equal(idxStore.getByFile('./src/new.ts').length, 2);
+
+    idxStore.setFileDiagnostics(
+      'src/new.ts',
+      [{ line: 6, col: 2, message: 'Updated monaco error', severity: 'warning' }],
+      'monaco'
+    );
+    assert.equal(idxStore.getByFile('src/new.ts').length, 2);
+    assert.equal(
+      idxStore.getByFile('src/new.ts').filter((d) => d.source === 'monaco')[0].message,
+      'Updated monaco error'
+    );
+
+    // setMany replaces a source atomically with 1 notification
+    let notifications = 0;
+    const unsub = idxStore.subscribe(() => {
+      notifications++;
+    });
+    idxStore.setMany(
+      [
+        {
+          id: 'c-1',
+          file: 'main.cpp',
+          line: 1,
+          col: 1,
+          message: 'err 1',
+          severity: 'error',
+          source: 'clang'
+        },
+        {
+          id: 'c-2',
+          file: 'main.cpp',
+          line: 2,
+          col: 1,
+          message: 'err 2',
+          severity: 'error',
+          source: 'clang'
+        }
+      ],
+      'clang'
+    );
+    assert.equal(notifications, 1, 'setMany must fire exactly 1 notification');
+    assert.equal(idxStore.getByFile('main.cpp').length, 2);
+
+    // remove updates indexes
+    idxStore.remove('c-1');
+    assert.equal(idxStore.getByFile('main.cpp').length, 1);
+
+    // clear(source) removes remaining items for that source only
+    idxStore.clear('clang');
+    assert.equal(idxStore.getByFile('main.cpp').length, 0);
+    assert.equal(idxStore.getByFile('src/new.ts').length, 2);
+
+    unsub();
+    idxStore.clear();
+    assert.equal(idxStore.getAll().length, 0);
+  });
+
+  await test('T5.2: setFileDiagnostics, clear(source), and getByFile operate without full-map scans over items', async () => {
+    const idxStore = diagMod.createDiagnosticsStore();
+    for (let i = 0; i < 100; i++) {
+      idxStore.setFileDiagnostics(
+        `src/f${i}.ts`,
+        [
+          { line: 1, col: 1, message: `err ${i}`, severity: 'error' },
+          { line: 2, col: 1, message: `warn ${i}`, severity: 'warning' }
+        ],
+        'monaco'
+      );
+    }
+    idxStore.add({
+      id: 'clang-1',
+      file: 'main.cpp',
+      line: 10,
+      col: 1,
+      message: 'syntax error',
+      severity: 'error',
+      source: 'clang'
+    });
+
+    const origEntries = idxStore.items.entries.bind(idxStore.items);
+    const origValues = idxStore.items.values.bind(idxStore.items);
+    idxStore.items.entries = () => {
+      throw new Error('Full-map scan via items.entries() is forbidden');
+    };
+    idxStore.items.values = () => {
+      throw new Error('Full-map scan via items.values() is forbidden');
+    };
+
+    try {
+      const fileItems = idxStore.getByFile('src/f42.ts');
+      assert.equal(fileItems.length, 2);
+
+      idxStore.setFileDiagnostics(
+        'src/f42.ts',
+        [{ line: 3, col: 1, message: 'updated', severity: 'error' }],
+        'monaco'
+      );
+      assert.equal(idxStore.getByFile('src/f42.ts').length, 1);
+
+      idxStore.clear('clang');
+      assert.equal(idxStore.getByFile('main.cpp').length, 0);
+    } finally {
+      idxStore.items.entries = origEntries;
+      idxStore.items.values = origValues;
+    }
+  });
+
+  await test('T5.3: Workbench _syncMonacoMarkersToDiagnostics scopes to changed URIs, batches updates, and avoids duplicate renders', async () => {
+    const path = require('node:path');
+    const { doc } = require('./helpers/mock-dom.js');
+    const CodeLab = require(path.join(__dirname, '..', 'dist', 'code-lab.js'));
+
+    const files = {};
+    for (let i = 0; i < 20; i++) {
+      files[`src/file_${i}.ts`] = `export const v${i} = ${i};\n`;
+    }
+
+    const container = doc.createElement('div');
+    doc.body.appendChild(container);
+    const wb = new CodeLab.CodeLabWorkbench(container, {
+      labId: 'diag-sync-regression',
+      files
+    });
+
+    try {
+      const diagStore = wb._ensureDiagnosticsStore();
+      const wsPrefix = '/workspace-' + encodeURIComponent(wb.instanceId);
+      const markersByUri = new Map();
+      const queriedUris = [];
+
+      wb.monaco = {
+        editor: {
+          getModelMarkers(filter) {
+            const key = filter && filter.resource ? String(filter.resource) : '';
+            queriedUris.push(key);
+            return markersByUri.get(key) || [];
+          }
+        }
+      };
+
+      for (let i = 0; i < 20; i++) {
+        const filename = `src/file_${i}.ts`;
+        const uriStr = `file://${wsPrefix}/${filename}`;
+        const uri = { toString: () => uriStr };
+        wb.models.set(filename, { uri, dispose() {} });
+        markersByUri.set(uriStr, [
+          {
+            startLineNumber: 1,
+            startColumn: 1,
+            endLineNumber: 1,
+            endColumn: 5,
+            severity: 8,
+            message: `Error in ${filename}`,
+            source: 'ts'
+          }
+        ]);
+      }
+
+      // Full fallback sync (no URIs) must batch all 20 models into 1 notification
+      let notifyCount = 0;
+      const unsub = diagStore.subscribe(() => {
+        notifyCount++;
+      });
+
+      wb.drawerTab = 'problems';
+      let drawerRenderCount = 0;
+      const origRenderDrawer = wb._renderDrawerBody.bind(wb);
+      wb._renderDrawerBody = (...args) => {
+        drawerRenderCount++;
+        return origRenderDrawer(...args);
+      };
+
+      let scmBadgeCount = 0;
+      const origScmBadge = wb._updateScmActivityBadge.bind(wb);
+      wb._updateScmActivityBadge = (...args) => {
+        scmBadgeCount++;
+        return origScmBadge(...args);
+      };
+
+      wb._syncMonacoMarkersToDiagnostics();
+      assert.equal(notifyCount, 1, 'Full fallback sync must fire exactly 1 batched notification');
+      assert.equal(drawerRenderCount, 1, 'Full fallback sync must render drawer body once');
+      assert.equal(scmBadgeCount, 1, '_updateStatusBar must call _updateScmActivityBadge once');
+      assert.equal(diagStore.getAll().length, 20);
+
+      // Scoped single-URI sync must only query and update the changed file
+      queriedUris.length = 0;
+      notifyCount = 0;
+      drawerRenderCount = 0;
+      scmBadgeCount = 0;
+
+      const targetFile = 'src/file_7.ts';
+      const targetUriStr = `file://${wsPrefix}/${targetFile}`;
+      markersByUri.set(targetUriStr, [
+        {
+          startLineNumber: 2,
+          startColumn: 1,
+          endLineNumber: 2,
+          endColumn: 10,
+          severity: 4,
+          message: 'Updated warning',
+          source: 'ts'
+        }
+      ]);
+
+      wb._syncMonacoMarkersToDiagnostics([{ toString: () => targetUriStr }]);
+
+      assert.deepEqual(
+        queriedUris,
+        [targetUriStr],
+        'Scoped marker sync must only query getModelMarkers for the changed URI'
+      );
+      assert.equal(notifyCount, 1, 'Scoped single-URI sync must fire at most 1 notification');
+      assert.equal(
+        drawerRenderCount,
+        1,
+        'Scoped single-URI sync must not invoke _renderDrawerBody twice'
+      );
+      assert.equal(scmBadgeCount, 1, '_updateStatusBar must call _updateScmActivityBadge once');
+      assert.equal(diagStore.getByFile(targetFile)[0].message, 'Updated warning');
+      assert.equal(diagStore.getAll().length, 20);
+
+      unsub();
+    } finally {
+      wb.destroy();
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Diagnostics Store Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

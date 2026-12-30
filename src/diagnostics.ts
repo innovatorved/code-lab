@@ -50,9 +50,66 @@ export function normalizeDiagnosticFilePath(rawFile: string): string {
 
 export class DiagnosticsStore {
   private readonly items: Map<string, DiagnosticItem> = new Map();
+  private readonly byFile: Map<string, Set<string>> = new Map();
+  private readonly bySource: Map<string, Set<string>> = new Map();
   private readonly listeners: Set<DiagnosticListener> = new Set();
   private batchDepth = 0;
   private batchDirty = false;
+
+  private indexItem(item: DiagnosticItem): void {
+    let fileSet = this.byFile.get(item.file);
+    if (!fileSet) {
+      fileSet = new Set();
+      this.byFile.set(item.file, fileSet);
+    }
+    fileSet.add(item.id);
+
+    if (item.source !== undefined && item.source !== '') {
+      let sourceSet = this.bySource.get(item.source);
+      if (!sourceSet) {
+        sourceSet = new Set();
+        this.bySource.set(item.source, sourceSet);
+      }
+      sourceSet.add(item.id);
+    }
+  }
+
+  private unindexItem(item: DiagnosticItem): void {
+    const fileSet = this.byFile.get(item.file);
+    if (fileSet) {
+      fileSet.delete(item.id);
+      if (fileSet.size === 0) {
+        this.byFile.delete(item.file);
+      }
+    }
+
+    if (item.source !== undefined && item.source !== '') {
+      const sourceSet = this.bySource.get(item.source);
+      if (sourceSet) {
+        sourceSet.delete(item.id);
+        if (sourceSet.size === 0) {
+          this.bySource.delete(item.source);
+        }
+      }
+    }
+  }
+
+  private setItem(item: DiagnosticItem): void {
+    const prev = this.items.get(item.id);
+    if (prev) {
+      this.unindexItem(prev);
+    }
+    this.items.set(item.id, item);
+    this.indexItem(item);
+  }
+
+  private deleteItem(id: string): boolean {
+    const prev = this.items.get(id);
+    if (!prev) return false;
+    this.items.delete(id);
+    this.unindexItem(prev);
+    return true;
+  }
 
   private normalizeItem(item: DiagnosticItem): DiagnosticItem | null {
     if (!item || typeof item.id !== 'string' || !item.id) return null;
@@ -92,7 +149,7 @@ export class DiagnosticsStore {
   public add(item: DiagnosticItem): void {
     const normalized = this.normalizeItem(item);
     if (!normalized) return;
-    this.items.set(normalized.id, normalized);
+    this.setItem(normalized);
     this.notify();
   }
 
@@ -119,10 +176,24 @@ export class DiagnosticsStore {
     }
 
     let changed = false;
-    for (const [existingId, existingItem] of this.items.entries()) {
-      if (existingItem.file === normalizedFile && existingItem.source === resolvedSource) {
-        this.items.delete(existingId);
-        changed = true;
+    const fileSet = this.byFile.get(normalizedFile);
+    const sourceSet = this.bySource.get(resolvedSource);
+    if (fileSet && fileSet.size > 0 && sourceSet && sourceSet.size > 0) {
+      const smaller = fileSet.size <= sourceSet.size ? fileSet : sourceSet;
+      const other = smaller === fileSet ? sourceSet : fileSet;
+      for (const existingId of smaller) {
+        if (other.has(existingId)) {
+          this.items.delete(existingId);
+          smaller.delete(existingId);
+          other.delete(existingId);
+          changed = true;
+        }
+      }
+      if (fileSet.size === 0) {
+        this.byFile.delete(normalizedFile);
+      }
+      if (sourceSet.size === 0) {
+        this.bySource.delete(resolvedSource);
       }
     }
 
@@ -181,7 +252,7 @@ export class DiagnosticsStore {
         ...(Array.isArray(d.tags) ? { tags: [...d.tags] } : {})
       };
 
-      this.items.set(id, normalized);
+      this.setItem(normalized);
       inserted.push(normalized);
       changed = true;
     }
@@ -201,7 +272,7 @@ export class DiagnosticsStore {
       for (const item of items) {
         const normalized = this.normalizeItem(item);
         if (normalized) {
-          this.items.set(normalized.id, normalized);
+          this.setItem(normalized);
           this.batchDirty = true;
         }
       }
@@ -222,25 +293,35 @@ export class DiagnosticsStore {
   }
 
   public remove(id: string): void {
-    if (this.items.delete(id)) {
+    if (this.deleteItem(id)) {
       this.notify();
     }
   }
 
   public clear(source?: string): void {
     if (source !== undefined && source !== '') {
-      let changed = false;
-      for (const [id, item] of this.items.entries()) {
-        if (item.source === source) {
-          this.items.delete(id);
-          changed = true;
+      const ids = this.bySource.get(source);
+      if (ids && ids.size > 0) {
+        for (const id of ids) {
+          const existing = this.items.get(id);
+          if (existing) {
+            this.items.delete(id);
+            const fileSet = this.byFile.get(existing.file);
+            if (fileSet) {
+              fileSet.delete(id);
+              if (fileSet.size === 0) {
+                this.byFile.delete(existing.file);
+              }
+            }
+          }
         }
-      }
-      if (changed) {
+        this.bySource.delete(source);
         this.notify();
       }
     } else if (this.items.size > 0) {
       this.items.clear();
+      this.byFile.clear();
+      this.bySource.clear();
       this.notify();
     }
   }
@@ -252,9 +333,24 @@ export class DiagnosticsStore {
   public getByFile(file: string): DiagnosticItem[] {
     const normalizedTarget = normalizeDiagnosticFilePath(file);
     const out: DiagnosticItem[] = [];
-    for (const item of this.items.values()) {
-      if (item.file === normalizedTarget || item.file === file) {
-        out.push(item);
+    const ids = this.byFile.get(normalizedTarget);
+    if (ids) {
+      for (const id of ids) {
+        const item = this.items.get(id);
+        if (item) {
+          out.push(item);
+        }
+      }
+    }
+    if (file !== normalizedTarget) {
+      const rawIds = this.byFile.get(file);
+      if (rawIds) {
+        for (const id of rawIds) {
+          const item = this.items.get(id);
+          if (item) {
+            out.push(item);
+          }
+        }
       }
     }
     return out;

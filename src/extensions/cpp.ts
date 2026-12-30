@@ -48,6 +48,8 @@ export interface CppWasiRuntimeLike {
 export interface CppDiagnosticsStoreLike {
   clear?: (source?: string) => void;
   add?: (item: DiagnosticItem) => void;
+  setMany?: (items: ReadonlyArray<DiagnosticItem>, clearSource?: string) => void;
+  batch?: (fn: () => void) => void;
   setFileDiagnostics?: (file: string, source: string, items: DiagnosticItem[]) => void;
 }
 
@@ -2839,10 +2841,6 @@ export function applyClangStderrDiagnostics(
   const diagnostics: DiagnosticItem[] = [];
   if (!stderrText || typeof stderrText !== 'string') return diagnostics;
 
-  if (diagnosticsStore && typeof diagnosticsStore.clear === 'function') {
-    diagnosticsStore.clear('clang');
-  }
-
   const clangRegex =
     /(?:(?:^|\n)(?:\/workspace\/)?([^\s:\n]+)):(\d+):(\d+):\s*(fatal error|error|warning|note):\s*([^\n]+)/g;
   let match: RegExpExecArray | null;
@@ -2869,8 +2867,27 @@ export function applyClangStderrDiagnostics(
       source: 'clang'
     };
     diagnostics.push(item);
-    if (diagnosticsStore && typeof diagnosticsStore.add === 'function') {
-      diagnosticsStore.add(item);
+  }
+
+  if (diagnosticsStore) {
+    if (typeof diagnosticsStore.setMany === 'function') {
+      diagnosticsStore.setMany(diagnostics, 'clang');
+    } else {
+      const applyFallback = () => {
+        if (typeof diagnosticsStore.clear === 'function') {
+          diagnosticsStore.clear('clang');
+        }
+        if (typeof diagnosticsStore.add === 'function') {
+          for (const item of diagnostics) {
+            diagnosticsStore.add(item);
+          }
+        }
+      };
+      if (typeof diagnosticsStore.batch === 'function') {
+        diagnosticsStore.batch(applyFallback);
+      } else {
+        applyFallback();
+      }
     }
   }
 

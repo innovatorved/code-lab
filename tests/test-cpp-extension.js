@@ -1324,6 +1324,81 @@ async function main() {
     }
   });
 
+  await test('applyClangStderrDiagnostics batches 500 errors into 1 store notification via setMany and falls back cleanly', () => {
+    const diagMod = require(path.join(DIST, 'code-lab.js')).CodeLabDiagnostics;
+    const store = diagMod.createDiagnosticsStore();
+
+    // Seed stale clang diagnostic + unrelated diagnostic
+    store.add({
+      id: 'clang-stale',
+      file: 'old.cpp',
+      line: 1,
+      col: 1,
+      message: 'stale',
+      severity: 'error',
+      source: 'clang'
+    });
+    store.add({
+      id: 'other-1',
+      file: 'main.ts',
+      line: 1,
+      col: 1,
+      message: 'keep me',
+      severity: 'warning',
+      source: 'monaco'
+    });
+
+    const lines = [];
+    for (let i = 1; i <= 500; i++) {
+      const kind = i % 3 === 0 ? 'warning' : i % 5 === 0 ? 'note' : 'error';
+      lines.push(`/workspace/main.cpp:${i}:4: ${kind}: synthetic clang diagnostic ${i}`);
+    }
+    const stderr = lines.join('\n');
+
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount++;
+    });
+
+    const diags = cppExtMod.applyClangStderrDiagnostics(stderr, store);
+    unsub();
+
+    assert.equal(diags.length, 500, 'must parse all 500 Clang diagnostics');
+    assert.equal(
+      notifyCount,
+      1,
+      `applyClangStderrDiagnostics must emit 1 notification, got ${notifyCount}`
+    );
+    assert.equal(
+      store.getAll().filter((d) => d.source === 'clang').length,
+      500,
+      'stale clang diagnostics must be replaced by 500 new diagnostics'
+    );
+    assert.equal(
+      store.getAll().filter((d) => d.source === 'monaco').length,
+      1,
+      'non-clang diagnostics must remain untouched'
+    );
+
+    // Verify fallback path for mock store without setMany
+    const calls = [];
+    const mockStore = {
+      clear(src) {
+        calls.push(['clear', src]);
+      },
+      add(item) {
+        calls.push(['add', item.id]);
+      }
+    };
+    const smallStderr = '/workspace/app.cpp:10:2: error: missing semicolon\n';
+    const fallbackDiags = cppExtMod.applyClangStderrDiagnostics(smallStderr, mockStore);
+    assert.equal(fallbackDiags.length, 1);
+    assert.deepEqual(calls, [
+      ['clear', 'clang'],
+      ['add', 'clang-app.cpp-10-2-0']
+    ]);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`
