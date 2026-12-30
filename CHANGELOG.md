@@ -4,6 +4,43 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- **Python `micropip` & `pip`/`pip3` CLI (#101)**: Added Pyodide `micropip` package management backend with full `pip`/`pip3` CLI support.
+- **Browser-Native GitHub Push, Sync, Pull & PR Workflow (#93, #127)**: Typed SCM contract in shell, line-level 3-way merge, and browser-native GitHub push, sync, pull, and PR creation workflow.
+- **Integrated Terminal Output Search (#105)**: Added `@xterm/addon-search` with interactive Find bar in the terminal drawer.
+- **Image & SVG Preview Pane (#110)**: Added built-in image and SVG preview pane with tab bar toggle.
+- **Arbitrary File Compare & Inline Diff Controls (#111)**: Added file-to-file comparison, inline diff toggle, and hunk navigation.
+- **Tab Reordering, Pinning & Context Menus (#112)**: Added same-group tab drag reordering, pinning, and tab context menu actions.
+- **Multi-File Undo & Inline Replace Previews (#116)**: Added transactional multi-file undo with inline replace previews in workspace search.
+- **Live Local Folder Mounting (#117)**: Added File System Access API local folder mounting with cached status bar refs.
+- **Preview DevTools Console Filters & JS REPL (#121)**: Added console severity filters, jump links, clear-on-reload, and an interactive JS REPL.
+- **Packages Modal Registry Search & Version Picker (#125)**: Added npm registry search, version picker, and shell VFS install directly from the Packages modal.
+- **Web, Markdown & YAML Formatters (#89)**: Preserved editor undo state on format and added web, Markdown, and YAML formatters.
+- **Help Menu, About Diagnostics & Port Badges (#90, #108, #98)**: Added Help menu links, copyable About diagnostics, coalesced concurrent port toasts with status bar badge, and responsive stacked shortcut cards/compact Settings below 680px.
+
+### Changed
+
+- **Keybindings, Menu Gating & Tab Bar Collapse (#114, #115, #118, #120, #123, #124)**: Serialized boot hydration, split cursor status bar updates, deduplicated SCM badge refreshes, routed shortcuts through `KeybindingService` with OS-aware formatter, unified menu gating, routed commands to focused split group, and added container-query progressive collapse to the editor tab bar.
+- **C++20 `@yowasp/clang` ESM Migration (#100, #119)**: Migrated C++20 toolchain to pinned `@yowasp/clang` ESM bundle with structured load errors while keeping parallel asset fetches, shared IndexedDB, and pipelined WASM compilation on the legacy WASI path.
+- **Performance & Bundling (#91, #95, #97, #99, #102, #106, #107, #109, #113, #126)**: Added lazy-loaded optional feature chunks and minified inline CSS, deferred umbrella script and removed duplicate SQL CSS, delta-tracked mirror sync, bounded clone worker pool with overlapped commits, Python VFS revision delta sync and selective write-back, ATA shared IDB + TTL negative cache + parallel CDN probes, indexed `DiagnosticsStore`, prefix-pruned segment walker for `expandGlob`, bounded concurrent DEFLATE ZIP pool, and batched xterm mirror DOM ring buffers.
+- **CI Dependencies (#86)**: Bumped `actions/cache` from v4 to v6.1.0.
+
+### Security
+
+- **SQL `--col-label` CSS Injection (#88)**: Replaced inline `--col-label` style with `data-col-label` attribute.
+- **SQLite `EXPLAIN QUERY PLAN` ReDoS (#92)**: Eliminated regex injection and ReDoS in `EXPLAIN QUERY PLAN`.
+- **Share URL & VFS Path Traversal (#96)**: Validated share URL file paths and enforced VFS `loadRecord` containment.
+- **Task Execution Consent (#103)**: Gated `folderOpen` tasks behind explicit user consent.
+- **Virtual Port Table Worker RPC (#122)**: Proxied virtual port table over Web Worker RPC and failed closed.
+
+### Fixed
+
+- **Python Runner CWD, Module Cache & UTF-8 Stdin (#128)**: Honored `cwd`, evicted workspace module cache on edits, encoded UTF-8 stdin, and reported `vfsChanges`.
+- **Cloud IDE Clone Isolate Flag & Preview ArrayBuffer (#94, #104)**: Forwarded `isolate` flag and preserved workspace URL on clone; transported raw `ArrayBuffer` bodies across preview bridge.
+
 ## [0.9.0] - 2026-12-25
 
 ### Added
