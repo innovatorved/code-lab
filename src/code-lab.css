@@ -6541,11 +6541,26 @@ code-lab {
 .codelab-diff-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 12px;
   background: var(--cl-bg-panel, #252526);
   border-bottom: 1px solid var(--cl-border, #3c3c3c);
   font-size: 12px;
+}
+.codelab-diff-toolbar__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.codelab-diff-toolbar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 .codelab-diff-host {
   flex: 1;

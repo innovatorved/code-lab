@@ -1525,6 +1525,8 @@ class CodeLabWorkbench {
     );
     this.showWebPreviewOption = Boolean(options.showWebPreview);
     this._diffManager = null;
+    this._compareSelectedFile = null;
+    this._paletteFileSelectCallback = null;
 
     // Load saved user state from localStorage (with in-memory fallback)
     this.savedState = this._loadState();
@@ -10429,6 +10431,9 @@ class CodeLabWorkbench {
     const content = this.files[cleanSrc];
     delete this.files[cleanSrc];
     this.files[targetPath] = content;
+    if (this._compareSelectedFile === cleanSrc) {
+      this._compareSelectedFile = null;
+    }
 
     const wasDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(cleanSrc));
     if (this._dirtyFiles) {
@@ -10657,6 +10662,9 @@ class CodeLabWorkbench {
     for (const { oldPath, newPath, content } of fileRenames) {
       delete this.files[oldPath];
       this.files[newPath] = content;
+      if (this._compareSelectedFile === oldPath) {
+        this._compareSelectedFile = null;
+      }
 
       const wasDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(oldPath));
       if (this._dirtyFiles) {
@@ -10829,6 +10837,9 @@ class CodeLabWorkbench {
 
     for (const f of matchingFiles) {
       delete this.files[f];
+      if (this._compareSelectedFile === f) {
+        this._compareSelectedFile = null;
+      }
       if (this._dirtyFiles) this._dirtyFiles.delete(f);
       if (this._savedSnapshot) delete this._savedSnapshot[f];
       const model = this.models.get(f);
@@ -11054,6 +11065,9 @@ class CodeLabWorkbench {
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     delete this.files[clean];
+    if (this._compareSelectedFile === clean) {
+      this._compareSelectedFile = null;
+    }
     if (this._dirtyFiles) this._dirtyFiles.delete(clean);
     if (this._savedSnapshot) delete this._savedSnapshot[clean];
     const model = this.models.get(clean);
@@ -18055,7 +18069,7 @@ class CodeLabWorkbench {
         void _err;
       }
     }
-    if (inlineDiffHost) {
+    if (inlineDiffHost && !(this._diffManager && this._diffManager.isActive)) {
       inlineDiffHost.hidden = true;
       if (inlineDiffHost.style) inlineDiffHost.style.display = 'none';
     }
@@ -19763,7 +19777,14 @@ class CodeLabWorkbench {
         if (act === 'open-file' && target) this.openFile(target);
         else if (act === 'rename-file' && target) this.startInlineRename('file', target);
         else if (act === 'duplicate-file' && target) this.duplicateFile(target);
-        else if (act === 'compare-solution' && target) {
+        else if (act === 'select-for-compare' && target) {
+          this._compareSelectedFile = target;
+          this._showToast(`Selected "${target}" for compare.`, 'info');
+        } else if (act === 'compare-with-selected' && target) {
+          if (this._compareSelectedFile) {
+            this.compareFiles(this._compareSelectedFile, target);
+          }
+        } else if (act === 'compare-solution' && target) {
           this.openFile(target);
           this.showDiffModal(target, 'solution');
         } else if (act === 'compare-starter' && target) {
@@ -20526,8 +20547,22 @@ class CodeLabWorkbench {
             }
           }
         } else if (action === 'scm-toggle-diff-mode') {
-          this._scmForceUnifiedDiff = !this._scmForceUnifiedDiff;
-          this._syncActiveFileToView();
+          const nextSideBySide =
+            this._scmDiffManager && typeof this._scmDiffManager.toggleDiffLayout === 'function'
+              ? this._scmDiffManager.toggleDiffLayout()
+              : !this._getDiffRenderSideBySide();
+          this._setDiffRenderSideBySide(nextSideBySide);
+          const toggleBtn = this.container?.querySelector(
+            '[data-cl-action="scm-toggle-diff-mode"]'
+          );
+          if (toggleBtn) {
+            toggleBtn.textContent = nextSideBySide ? 'Inline' : 'Side-by-Side';
+            toggleBtn.setAttribute('aria-pressed', String(!nextSideBySide));
+          }
+        } else if (action === 'scm-diff-prev') {
+          this._scmDiffManager?.navigateDiff?.('previous');
+        } else if (action === 'scm-diff-next') {
+          this._scmDiffManager?.navigateDiff?.('next');
         } else if (action === 'scm-init') {
           this._initGitRepoInScm();
         } else if (action === 'scm-stage-file' || action === 'scm-stage') {
@@ -21157,6 +21192,25 @@ class CodeLabWorkbench {
       return { x: fallbackX, y: fallbackY };
     };
 
+    const buildCompareMenuItems = (fname) => {
+      const items: any[] = [
+        { label: 'Select for Compare', action: 'select-for-compare', target: fname }
+      ];
+      if (
+        this._compareSelectedFile &&
+        this._compareSelectedFile !== fname &&
+        Object.prototype.hasOwnProperty.call(this.files, this._compareSelectedFile)
+      ) {
+        items.push({
+          label: 'Compare with Selected',
+          shortcut: this._compareSelectedFile,
+          action: 'compare-with-selected',
+          target: fname
+        });
+      }
+      return items;
+    };
+
     const tabEl = targetEl.closest('.codelab-tab');
     if (tabEl && (tabEl.dataset.clFile || tabEl.dataset.tabFile)) {
       const fname = tabEl.dataset.clFile || tabEl.dataset.tabFile;
@@ -21176,6 +21230,7 @@ class CodeLabWorkbench {
           { label: 'Split Right', shortcut: '⌘\\', action: 'split-tab-right', target: fname },
           { label: 'Split Down', action: 'split-tab-down', target: fname },
           { divider: true },
+          ...buildCompareMenuItems(fname),
           { label: 'Compare with Solution', action: 'compare-solution', target: fname },
           { label: 'Compare with Starter', action: 'compare-starter', target: fname }
         ],
@@ -21202,6 +21257,7 @@ class CodeLabWorkbench {
           },
           { label: 'Duplicate File', action: 'duplicate-file', target: fname },
           { divider: true },
+          ...buildCompareMenuItems(fname),
           { label: 'Compare with Solution', action: 'compare-solution', target: fname },
           { label: 'Compare with Starter', action: 'compare-starter', target: fname },
           { divider: true },
@@ -21505,6 +21561,20 @@ class CodeLabWorkbench {
         action: () => this.showDiffModal(this.activeFile || this._pickDefaultFile(), 'starter')
       },
       {
+        id: 'compare-active-with-file',
+        label: 'File: Compare Active File With...',
+        when: () => hasActiveFile(),
+        action: () => this.compareActiveFileWith()
+      },
+      {
+        id: 'compare-active-with-clipboard',
+        label: 'File: Compare Active File with Clipboard',
+        when: () => hasActiveFile(),
+        action: () => {
+          void this.compareActiveFileWithClipboard();
+        }
+      },
+      {
         id: 'apply-solution',
         label: 'CodeLab: Apply Reference Solution to Active File',
         when: () => isGuidedMode() && hasActiveFile(),
@@ -21785,20 +21855,28 @@ class CodeLabWorkbench {
     }
   }
 
-  openCommandPalette(mode = 'commands') {
+  openCommandPalette(mode = 'commands', opts: any = null) {
     const slot = this.container.querySelector('#cl-modal-slot');
     if (!slot) return;
     this._captureModalReturnFocus();
-    this.paletteMode = mode === 'files' ? 'files' : 'commands';
+    this._paletteFileSelectCallback =
+      opts && typeof opts.onSelectFile === 'function' ? opts.onSelectFile : null;
+    this.paletteMode = mode === 'files' || this._paletteFileSelectCallback ? 'files' : 'commands';
     this.paletteSelectedIndex = 0;
     const initialVal = this.paletteMode === 'commands' ? '> ' : '';
+    const placeholderText =
+      opts && typeof opts.placeholder === 'string' && opts.placeholder
+        ? opts.placeholder
+        : this.paletteMode === 'commands'
+          ? 'Type a command or remove > to search files…'
+          : 'Search files by name (type > for commands)…';
 
     slot.innerHTML = `
         <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
           <div class="codelab-palette" role="document">
             <div class="codelab-palette__header">
               <span class="codelab-palette__icon">${CL_ICONS.search}</span>
-              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${this.paletteMode === 'commands' ? 'Type a command or remove > to search files…' : 'Search files by name (type > for commands)…'}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
+              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${escapeHtml(placeholderText)}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
               ${this._renderModalCloseButton()}
             </div>
             <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
@@ -21881,10 +21959,12 @@ class CodeLabWorkbench {
     const listEl = this.container.querySelector('#cl-palette-list');
     if (!listEl) return;
     const trimmed = String(rawValue || '').trim();
+    const isFilePickerMode = typeof this._paletteFileSelectCallback === 'function';
     const isCommandQuery =
-      trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>'));
-    const isDocSymbolQuery = !isCommandQuery && trimmed.startsWith('@');
-    const isWsSymbolQuery = !isCommandQuery && trimmed.startsWith('#');
+      !isFilePickerMode &&
+      (trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>')));
+    const isDocSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('@');
+    const isWsSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('#');
     const rawQuery = isCommandQuery
       ? trimmed.replace(/^>\s*/, '')
       : isDocSymbolQuery || isWsSymbolQuery
@@ -22009,6 +22089,15 @@ class CodeLabWorkbench {
         ...(Array.isArray(searchExcl) ? searchExcl : []),
         ...this._getExcludePatterns()
       ];
+      const paletteFileCallback = this._paletteFileSelectCallback;
+      const selectFileAction = (f) => {
+        this._paletteFileSelectCallback = null;
+        if (typeof paletteFileCallback === 'function') {
+          paletteFileCallback(f);
+        } else {
+          this.openFile(f);
+        }
+      };
       if (query && fuzzyScore) {
         const scored = [];
         for (const f of files) {
@@ -22027,7 +22116,7 @@ class CodeLabWorkbench {
           label: f,
           labelHtml: fuzzyHl && indices.length > 0 ? fuzzyHl(f, indices) : escapeHtml(f),
           shortcut: f === this.activeFile ? 'Active' : '',
-          action: () => this.openFile(f)
+          action: () => selectFileAction(f)
         }));
       } else {
         const ranked =
@@ -22040,7 +22129,7 @@ class CodeLabWorkbench {
           label: f,
           labelHtml: escapeHtml(f),
           shortcut: f === this.activeFile ? 'Active' : '',
-          action: () => this.openFile(f)
+          action: () => selectFileAction(f)
         }));
       }
     }
@@ -22173,8 +22262,27 @@ class CodeLabWorkbench {
     return { hunks, added, removed };
   }
 
-  showDiffModal(targetFile = null, compareTarget = 'solution') {
-    const file = targetFile || this.activeFile || this._pickDefaultFile();
+  _getDiffRenderSideBySide() {
+    const raw = safeStorageGet('codelab:diff:renderSideBySide', this.logger);
+    if (raw !== null && raw !== undefined) {
+      const normalized = String(raw).trim().toLowerCase();
+      if (normalized === 'false' || normalized === '0' || normalized === 'inline') {
+        return false;
+      }
+      if (normalized === 'true' || normalized === '1' || normalized === 'side-by-side') {
+        return true;
+      }
+    }
+    return true;
+  }
+
+  _setDiffRenderSideBySide(sideBySide) {
+    const next = Boolean(sideBySide);
+    safeStorageSet('codelab:diff:renderSideBySide', next ? 'true' : 'false', this.logger);
+    return next;
+  }
+
+  _ensureDiffManager() {
     if (!this._diffManager) {
       let DiffManagerCls =
         (root &&
@@ -22196,6 +22304,95 @@ class CodeLabWorkbench {
         this._diffManager = new DiffManagerCls(this);
       }
     }
+    return this._diffManager;
+  }
+
+  compareFiles(originalFile, modifiedFile) {
+    if (
+      !originalFile ||
+      !modifiedFile ||
+      !Object.prototype.hasOwnProperty.call(this.files, originalFile) ||
+      !Object.prototype.hasOwnProperty.call(this.files, modifiedFile)
+    ) {
+      this._showToast('Unable to compare: one or both selected files no longer exist.', 'error');
+      return false;
+    }
+    const manager = this._ensureDiffManager();
+    if (!manager || typeof manager.openCustomDiff !== 'function') {
+      return false;
+    }
+    return manager.openCustomDiff({
+      originalLabel: originalFile,
+      modifiedLabel: modifiedFile,
+      originalText: String(this.files[originalFile] ?? ''),
+      modifiedText: String(this.files[modifiedFile] ?? ''),
+      modifiedFile,
+      languageFile: modifiedFile,
+      title: `${originalFile} ↔ ${modifiedFile}`
+    });
+  }
+
+  compareActiveFileWith() {
+    const activeFile =
+      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+        ? this.activeFile
+        : this._pickDefaultFile();
+    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+      this._showToast('No active file to compare.', 'info');
+      return false;
+    }
+    this.openCommandPalette('files', {
+      placeholder: `Select a file to compare with ${activeFile}…`,
+      onSelectFile: (selectedFile) => {
+        this.compareFiles(selectedFile, activeFile);
+      }
+    });
+    return true;
+  }
+
+  async compareActiveFileWithClipboard() {
+    const activeFile =
+      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+        ? this.activeFile
+        : this._pickDefaultFile();
+    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+      this._showToast('No active file to compare.', 'info');
+      return false;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.readText !== 'function'
+    ) {
+      this._showToast('Clipboard access is unavailable in this browser context.', 'error');
+      return false;
+    }
+    let clipboardText = '';
+    try {
+      clipboardText = await navigator.clipboard.readText();
+    } catch (err) {
+      const detail = err && (err as any).message ? ` (${(err as any).message})` : '';
+      this._showToast(`Unable to read clipboard. Please allow clipboard access${detail}.`, 'error');
+      return false;
+    }
+    const manager = this._ensureDiffManager();
+    if (!manager || typeof manager.openCustomDiff !== 'function') {
+      return false;
+    }
+    return manager.openCustomDiff({
+      originalLabel: 'Clipboard',
+      modifiedLabel: activeFile,
+      originalText: String(clipboardText ?? ''),
+      modifiedText: String(this.files[activeFile] ?? ''),
+      modifiedFile: activeFile,
+      languageFile: activeFile,
+      title: `Clipboard ↔ ${activeFile}`
+    });
+  }
+
+  showDiffModal(targetFile = null, compareTarget = 'solution') {
+    const file = targetFile || this.activeFile || this._pickDefaultFile();
+    this._ensureDiffManager();
     if (
       this._diffManager &&
       typeof window !== 'undefined' &&
@@ -25008,6 +25205,7 @@ class CodeLabWorkbench {
   closeModal(opts: any = {}) {
     this._lastBackdropPointerDownTarget = null;
     this._cleanupPackagesModalState();
+    this._paletteFileSelectCallback = null;
     if (this._paletteAria) {
       this._paletteAria.collapse();
       this._paletteAria = null;
@@ -30294,13 +30492,13 @@ class CodeLabWorkbench {
     const diff = this._computeLineDiff(leftText, rightText);
     const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
     const canUseMonacoDiff = Boolean(
-      !this._scmForceUnifiedDiff &&
       this.monaco &&
       this.monaco.editor &&
       typeof this.monaco.editor.createDiffEditor === 'function' &&
       _wbComponents &&
       typeof _wbComponents.CodeLabDiffEditorManager === 'function'
     );
+    const sideBySide = this._getDiffRenderSideBySide();
 
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
@@ -30310,6 +30508,7 @@ class CodeLabWorkbench {
       }
     }
 
+    const navDisabledAttr = canUseMonacoDiff ? '' : ' disabled';
     const headerHtml = `
         <div class="codelab-scm-diff-header">
           <div class="codelab-scm-diff-header__title">
@@ -30321,11 +30520,11 @@ class CodeLabWorkbench {
             </span>
           </div>
           <div class="codelab-scm-diff-header__actions">
+            <button type="button" class="codelab-btn" data-cl-action="scm-diff-prev" title="Previous Change" aria-label="Previous Change"${navDisabledAttr}>${CL_ICONS.chevronUp}</button>
+            <button type="button" class="codelab-btn" data-cl-action="scm-diff-next" title="Next Change" aria-label="Next Change"${navDisabledAttr}>${CL_ICONS.chevronDown}</button>
             ${
-              this.monaco &&
-              this.monaco.editor &&
-              typeof this.monaco.editor.createDiffEditor === 'function'
-                ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff">${this._scmForceUnifiedDiff ? 'Side-by-Side' : 'Inline'}</button>`
+              canUseMonacoDiff
+                ? `<button type="button" class="codelab-btn" data-cl-action="scm-toggle-diff-mode" title="Toggle Side-by-Side / Inline Diff" aria-pressed="${String(!sideBySide)}">${sideBySide ? 'Inline' : 'Side-by-Side'}</button>`
                 : ''
             }
             ${hasFileInWorktree ? `<button type="button" class="codelab-btn" data-cl-action="scm-diff-open-editor" data-scm-path="${escapeHtml(relPath)}" title="Open File in Editor">Open File</button>` : ''}
@@ -30347,7 +30546,7 @@ class CodeLabWorkbench {
                 relPath,
                 originalContent: leftText,
                 modifiedContent: rightText,
-                sideBySide: true,
+                sideBySide,
                 readOnly: true
               })
             : false;
