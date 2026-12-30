@@ -181,46 +181,37 @@ async function executeJsInShellRuntime(runOpts, ctx) {
       : undefined);
 
   const portTable = ctx && ctx.shell ? ctx.shell.portTable : null;
-  const hasActivePortServers = Boolean(
-    portTable && typeof portTable.listServers === 'function' && portTable.listServers().length > 0
-  );
-  const needsPortTable = Boolean(
-    runOpts.isBackground ||
-    (ctx && ctx.isBackground) ||
-    hasActivePortServers ||
-    /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(sourceCode)
-  );
-
   const resolvedInstanceId =
     runOpts.instanceId ||
     (ctx && ctx.shell && ctx.shell.options && ctx.shell.options.instanceId
       ? ctx.shell.options.instanceId
       : undefined);
 
-  const mergedOpts = {
+  const mergedOpts: any = {
     ...runOpts,
     ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
+    ...(portTable && !runOpts.activePortTable && !runOpts.portTable
+      ? { activePortTable: portTable }
+      : {}),
     concurrent: true,
     includeFsSnapshot: false,
     npmModules: preloadedNpmModules,
     onRequestStdin
   };
 
-  if (
-    !needsPortTable &&
-    typeof Worker !== 'undefined' &&
-    typeof rm.executeInWorker === 'function'
-  ) {
-    const workerOpts = { ...mergedOpts };
-    delete workerOpts.activePortTable;
-    delete workerOpts.portTable;
-    return rm.executeInWorker(workerOpts);
+  if (typeof rm.executeInWorker === 'function') {
+    const isHeadlessNode =
+      typeof Worker === 'undefined' &&
+      typeof process !== 'undefined' &&
+      Boolean(process.versions && process.versions.node);
+    return rm.executeInWorker(
+      isHeadlessNode && mergedOpts.allowMainThreadFallback === undefined
+        ? { ...mergedOpts, allowMainThreadFallback: true }
+        : mergedOpts
+    );
   }
 
-  return rm.executeInVirtualRuntime({
-    ...mergedOpts,
-    activePortTable: portTable
-  });
+  throw new Error('Isolated Web Worker runtime is not available');
 }
 
 function createVirtualPortTable(...args) {
@@ -9819,27 +9810,30 @@ const COREUTILS = {
               continue;
             }
             if (!trimmed) continue;
-            const stepRes = await executeInVirtualRuntime({
-              mode: 'repl',
-              replSessionId,
-              replCode: String(line),
-              printReplResult: true,
-              env: ctx.env,
-              cwd: ctx.cwd,
-              vfs: ctx.vfs,
-              activePortTable: ctx.shell ? ctx.shell.portTable : null,
-              pid: ctx.pid,
-              onRequestStdin,
-              onStdout: (t) => {
-                fullOut += t;
-                if (ctx.onStdout) ctx.onStdout(t);
+            const stepRes = await executeJsInShellRuntime(
+              {
+                mode: 'repl',
+                replSessionId,
+                replCode: String(line),
+                printReplResult: true,
+                env: ctx.env,
+                cwd: ctx.cwd,
+                vfs: ctx.vfs,
+                activePortTable: ctx.shell ? ctx.shell.portTable : null,
+                pid: ctx.pid,
+                onRequestStdin,
+                onStdout: (t) => {
+                  fullOut += t;
+                  if (ctx.onStdout) ctx.onStdout(t);
+                },
+                onStderr: (t) => {
+                  fullErr += t;
+                  if (ctx.onStderr) ctx.onStderr(t);
+                },
+                signal: ctx.signal
               },
-              onStderr: (t) => {
-                fullErr += t;
-                if (ctx.onStderr) ctx.onStderr(t);
-              },
-              signal: ctx.signal
-            });
+              ctx
+            );
             void stepRes;
           }
         } finally {
@@ -11351,7 +11345,33 @@ const COREUTILS = {
     if (!portTable || typeof portTable.listServers !== 'function') {
       return { code: 0, stdout: 'PORT     PID     NAME\n', stderr: '' };
     }
-    const servers = portTable.listServers();
+    let servers = portTable.listServers();
+    if (servers.length === 0 && ctx.shell && ctx.shell.jobs instanceof Map) {
+      const now = Date.now();
+      let hasFreshBgJob = false;
+      for (const job of ctx.shell.jobs.values()) {
+        if (job && job.status === 'Running' && now - (job.startTime || 0) < 500) {
+          hasFreshBgJob = true;
+          break;
+        }
+      }
+      if (hasFreshBgJob && typeof portTable.on === 'function') {
+        await new Promise((resolve) => {
+          let done = false;
+          let unsub = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(waitTimer);
+            if (typeof unsub === 'function') unsub();
+            resolve(undefined);
+          };
+          const waitTimer = setTimeout(finish, 250);
+          unsub = portTable.on('listen', finish);
+        });
+        servers = portTable.listServers();
+      }
+    }
     let out = 'PORT     PID     NAME\n';
     for (const s of servers) {
       const portStr = String(s.port || '').padEnd(8, ' ');

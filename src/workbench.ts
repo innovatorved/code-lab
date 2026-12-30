@@ -23940,32 +23940,10 @@ class CodeLabWorkbench {
         : this.shell && this.shell.vfs
           ? this.shell.vfs
           : undefined;
-    const entrySource =
-      execOptions &&
-      execOptions.entry &&
-      execOptions.files &&
-      typeof execOptions.files[execOptions.entry] === 'string'
-        ? execOptions.files[execOptions.entry]
-        : execOptions && typeof execOptions.replCode === 'string'
-          ? execOptions.replCode
-          : '';
-    const hasActivePortServers = Boolean(
-      this.portTable &&
-      typeof this.portTable.listServers === 'function' &&
-      this.portTable.listServers().length > 0
-    );
-    const needsPortTable = Boolean(
-      (execOptions && (execOptions.activePortTable || execOptions.portTable)) ||
-      hasActivePortServers ||
-      /(?:\bcreateServer\b|\.listen\s*\(|\bBun\.serve\b|\blocalhost\b|127\.0\.0\.1)/.test(
-        entrySource
-      )
-    );
     const payload = {
       ...execOptions,
       ...(liveVfs ? { vfs: liveVfs } : {}),
-      ...(needsPortTable &&
-      this.portTable &&
+      ...(this.portTable &&
       (!execOptions || (!execOptions.activePortTable && !execOptions.portTable))
         ? { activePortTable: this.portTable }
         : {}),
@@ -24049,10 +24027,8 @@ class CodeLabWorkbench {
         res = await root.CodeLabRuntime.executeInVirtualRuntime(payload);
       } else if (typeof root.CodeLabRuntime?.executeInWorker === 'function') {
         res = await root.CodeLabRuntime.executeInWorker(payload);
-      } else if (typeof root.CodeLabRuntime?.executeInVirtualRuntime === 'function') {
-        res = await root.CodeLabRuntime.executeInVirtualRuntime(payload);
       } else {
-        throw new Error('CodeLabRuntime is not loaded.');
+        throw new Error('CodeLabRuntime isolated worker execution is not available.');
       }
       const elapsed = Math.round(
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0

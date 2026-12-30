@@ -4476,13 +4476,6 @@ function __initVirtualRuntime(rootScope) {
                 cb = encoding;
                 encoding = undefined;
               }
-              if (chunk !== undefined && chunk !== null && chunk !== '') {
-                const buf =
-                  typeof chunk === 'string'
-                    ? VirtualBuffer.from(chunk, encoding || 'utf8')
-                    : VirtualBuffer.from(chunk);
-                chunks.push(buf);
-              }
               const resObj = origEnd(chunk, encoding, cb);
               queueMicrotask(() => {
                 const totalBuf = VirtualBuffer.concat(chunks);
@@ -12308,10 +12301,208 @@ function __initVirtualRuntime(rootScope) {
 function __workerMessageLoop(workerScope) {
   const runtime = workerScope.__virtualRuntime;
   const pendingStdinResolvers = new Map();
+  const pendingPortClientRpcs = new Map();
+  const activeAbortControllers = new Map();
+  const localPortServers = new Map(); // port -> { server, fetch, stop, name, pid }
+  const knownPortServers = new Map(); // port -> { port, name, pid, local }
+  const knownChaosPorts = new Set();
   let stdinReqSeq = 1;
+  let portRpcSeq = 1;
   let persistentVfs = null;
   let persistentVfsId = null;
   let persistentVfsRevision = -1;
+  let activePortRpcRequestId = null;
+  let activePortRpcMaxBodyBytes = 16 * 1024 * 1024;
+  let activePortRpcTimeoutMs = 10000;
+  let activePortTableWrapped = false;
+  const MAX_PORT_RPC_HEADERS = 128;
+  const MAX_PORT_RPC_HEADER_BYTES = 64 * 1024;
+  const MAX_PORT_RPC_PENDING = 64;
+  const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+  function sanitizePortHeaders(rawHeaders) {
+    const out = {};
+    if (!rawHeaders || typeof rawHeaders !== 'object') return out;
+    let count = 0;
+    let totalBytes = 0;
+    const addHeader = (k, v) => {
+      if (v === undefined || v === null) return;
+      const key = String(k).toLowerCase();
+      if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+      const val = String(v);
+      count++;
+      totalBytes += key.length + val.length;
+      if (count > MAX_PORT_RPC_HEADERS || totalBytes > MAX_PORT_RPC_HEADER_BYTES) {
+        throw new Error('Port RPC headers exceed size limit');
+      }
+      out[key] = val;
+    };
+    if (typeof rawHeaders.forEach === 'function') {
+      rawHeaders.forEach((v, k) => addHeader(k, v));
+    } else if (typeof rawHeaders.entries === 'function') {
+      for (const [k, v] of rawHeaders.entries()) addHeader(k, v);
+    } else {
+      for (const [k, v] of Object.entries(rawHeaders)) addHeader(k, v);
+    }
+    return out;
+  }
+
+  function serializePortBody(rawBody, maxBytes) {
+    if (rawBody === undefined || rawBody === null) return null;
+    if (typeof rawBody === 'string') {
+      const encoded = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(rawBody) : null;
+      const byteLen = encoded ? encoded.byteLength : rawBody.length * 2;
+      if (byteLen > maxBytes) {
+        throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+      }
+      return rawBody;
+    }
+    if (rawBody instanceof Uint8Array) {
+      if (rawBody.byteLength > maxBytes) {
+        throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+      }
+      return new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength).slice();
+    }
+    if (ArrayBuffer.isView(rawBody)) {
+      if (rawBody.byteLength > maxBytes) {
+        throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+      }
+      return new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength).slice();
+    }
+    if (rawBody instanceof ArrayBuffer) {
+      if (rawBody.byteLength > maxBytes) {
+        throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+      }
+      return new Uint8Array(rawBody).slice();
+    }
+    const str = String(rawBody);
+    const encoded = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str) : null;
+    const byteLen = encoded ? encoded.byteLength : str.length * 2;
+    if (byteLen > maxBytes) {
+      throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+    }
+    return str;
+  }
+
+  function buildPortResponse(msg) {
+    const status = Number(msg.status) || 200;
+    const statusText = typeof msg.statusText === 'string' ? msg.statusText : '';
+    const headers = sanitizePortHeaders(msg.headers || {});
+    const body = NULL_BODY_STATUSES.has(status)
+      ? null
+      : msg.body !== undefined && msg.body !== null
+        ? msg.body
+        : null;
+    const res: any = new Response(body, { status, statusText, headers });
+    if (msg.chaosEffect) res._chaosEffect = msg.chaosEffect;
+    return res;
+  }
+
+  function createWorkerPortTableProxy() {
+    return {
+      get _clWrapped() {
+        return activePortTableWrapped;
+      },
+      registerServer(port, info: any = {}) {
+        const p = Number(port);
+        if (!Number.isInteger(p) || p < 1 || p > 65535) {
+          throw new Error(`Invalid port number: ${port}`);
+        }
+        if (localPortServers.has(p)) {
+          throw new Error(`Port ${p} is already in use`);
+        }
+        const entry: any = Object.assign({ port: p, registeredAt: Date.now() }, info);
+        localPortServers.set(p, entry);
+        knownPortServers.set(p, {
+          port: p,
+          name: String(entry.name || 'server'),
+          pid: entry.pid,
+          local: true
+        });
+        if (activePortRpcRequestId) {
+          workerScope.postMessage({
+            requestId: activePortRpcRequestId,
+            type: 'port-register',
+            port: p,
+            name: String(entry.name || 'server'),
+            pid: entry.pid
+          });
+        }
+        return entry;
+      },
+      unregisterServer(port) {
+        const p = Number(port);
+        const deleted = localPortServers.delete(p);
+        knownPortServers.delete(p);
+        if (deleted && activePortRpcRequestId) {
+          workerScope.postMessage({
+            requestId: activePortRpcRequestId,
+            type: 'port-unregister',
+            port: p
+          });
+        }
+        return deleted;
+      },
+      unregister(port) {
+        return this.unregisterServer(port);
+      },
+      getServer(port) {
+        const p = Number(port);
+        return localPortServers.get(p) || knownPortServers.get(p) || null;
+      },
+      listServers() {
+        return Array.from(knownPortServers.values());
+      },
+      getChaosRule(port) {
+        return knownChaosPorts.has(Number(port)) ? { port: Number(port), active: true } : null;
+      },
+      async dispatchRequest(url, init: any = {}) {
+        if (!activePortRpcRequestId) {
+          const err: any = new Error(`connect ECONNREFUSED ${url}`);
+          err.code = 'ECONNREFUSED';
+          throw err;
+        }
+        if (pendingPortClientRpcs.size >= MAX_PORT_RPC_PENDING) {
+          const err: any = new Error('Too many concurrent virtual port RPC requests');
+          err.code = 'EMFILE';
+          throw err;
+        }
+        const method = String((init && init.method) || 'GET').toUpperCase();
+        const headers = sanitizePortHeaders(init && init.headers);
+        const hasBody = method !== 'GET' && method !== 'HEAD';
+        const body = hasBody
+          ? serializePortBody(init && init.body, activePortRpcMaxBodyBytes)
+          : null;
+        const fromPort =
+          init && init._fromPort !== undefined && init._fromPort !== null
+            ? Number(init._fromPort) || null
+            : null;
+        const rpcId = `wc_${portRpcSeq++}`;
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            if (pendingPortClientRpcs.delete(rpcId)) {
+              const err: any = new Error(
+                `Virtual port RPC timed out after ${activePortRpcTimeoutMs}ms`
+              );
+              err.code = 'ETIMEDOUT';
+              reject(err);
+            }
+          }, activePortRpcTimeoutMs);
+          pendingPortClientRpcs.set(rpcId, { resolve, reject, timer });
+          workerScope.postMessage({
+            requestId: activePortRpcRequestId,
+            type: 'port-client-request',
+            rpcId,
+            url: String(url),
+            method,
+            headers,
+            body,
+            fromPort
+          });
+        });
+      }
+    };
+  }
 
   function hasVfsChanges(vfsChanges) {
     if (!vfsChanges || typeof vfsChanges !== 'object') return false;
@@ -12339,6 +12530,157 @@ function __workerMessageLoop(workerScope) {
       if (resolver) {
         pendingStdinResolvers.delete(msg.stdinId);
         resolver(msg.value);
+      }
+      return;
+    }
+    if (type === 'abort') {
+      const ac = activeAbortControllers.get(requestId);
+      if (ac) {
+        activeAbortControllers.delete(requestId);
+        try {
+          ac.abort(msg.reason || 'SIGINT');
+        } catch (err) {
+          void err;
+        }
+      }
+      return;
+    }
+    if (type === 'port-state-sync') {
+      if (Array.isArray(msg.servers)) {
+        knownPortServers.clear();
+        for (const s of msg.servers) {
+          if (s && Number.isFinite(Number(s.port))) {
+            const p = Number(s.port);
+            knownPortServers.set(p, {
+              port: p,
+              name: String(s.name || 'server'),
+              pid: s.pid,
+              local: localPortServers.has(p)
+            });
+          }
+        }
+        for (const [p, entry] of localPortServers.entries()) {
+          if (!knownPortServers.has(p)) {
+            knownPortServers.set(p, {
+              port: p,
+              name: String(entry.name || 'server'),
+              pid: entry.pid,
+              local: true
+            });
+          }
+        }
+      }
+      if (Array.isArray(msg.chaosPorts)) {
+        knownChaosPorts.clear();
+        for (const p of msg.chaosPorts) {
+          if (Number.isFinite(Number(p))) knownChaosPorts.add(Number(p));
+        }
+      }
+      return;
+    }
+    if (type === 'port-close') {
+      const p = Number(msg.port);
+      const entry = localPortServers.get(p);
+      localPortServers.delete(p);
+      knownPortServers.delete(p);
+      if (entry) {
+        try {
+          if (entry.server && typeof entry.server.close === 'function') {
+            entry.server.close();
+          } else if (typeof entry.stop === 'function') {
+            entry.stop();
+          }
+        } catch (err) {
+          void err;
+        }
+      }
+      return;
+    }
+    if (type === 'port-client-response') {
+      const pending = pendingPortClientRpcs.get(msg.rpcId);
+      if (!pending) return;
+      pendingPortClientRpcs.delete(msg.rpcId);
+      clearTimeout(pending.timer);
+      if (msg.ok) {
+        try {
+          pending.resolve(buildPortResponse(msg));
+        } catch (err) {
+          pending.reject(err);
+        }
+      } else {
+        const err: any = new Error((msg.error && msg.error.message) || 'Virtual port RPC error');
+        if (msg.error && msg.error.code) err.code = msg.error.code;
+        if (msg.error && msg.error.chaosEffect) err.chaosEffect = msg.error.chaosEffect;
+        pending.reject(err);
+      }
+      return;
+    }
+    if (type === 'port-dispatch-request') {
+      const rpcId = msg.rpcId;
+      const replyReqId = msg.requestId || activePortRpcRequestId;
+      try {
+        const parsed = new URL(String(msg.url));
+        const port = Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80));
+        const entry = localPortServers.get(port);
+        if (!entry) {
+          workerScope.postMessage({
+            requestId: replyReqId,
+            type: 'port-dispatch-response',
+            rpcId,
+            ok: false,
+            error: { message: `connect ECONNREFUSED 127.0.0.1:${port}`, code: 'ECONNREFUSED' }
+          });
+          return;
+        }
+        const method = String(msg.method || 'GET').toUpperCase();
+        const headers = sanitizePortHeaders(msg.headers || {});
+        const init: any = { method, headers };
+        if (method !== 'GET' && method !== 'HEAD' && msg.body !== undefined && msg.body !== null) {
+          init.body = msg.body;
+        }
+        if (msg.fromPort !== undefined && msg.fromPort !== null) {
+          init._fromPort = msg.fromPort;
+        }
+        let res;
+        if (typeof entry.fetch === 'function') {
+          res = await entry.fetch(new Request(String(msg.url), init));
+        } else if (entry.server && typeof entry.server.dispatchRequest === 'function') {
+          res = await entry.server.dispatchRequest(String(msg.url), init);
+        } else {
+          res = new Response('OK', { status: 200 });
+        }
+        const resHeaders = sanitizePortHeaders(res && res.headers);
+        let resBody = null;
+        if (res && typeof res.arrayBuffer === 'function') {
+          const ab = await res.arrayBuffer();
+          if (ab.byteLength > activePortRpcMaxBodyBytes) {
+            throw new Error(
+              `Port RPC response body exceeds limit (${activePortRpcMaxBodyBytes} bytes)`
+            );
+          }
+          resBody = ab.byteLength > 0 ? new Uint8Array(ab) : null;
+        }
+        workerScope.postMessage({
+          requestId: replyReqId,
+          type: 'port-dispatch-response',
+          rpcId,
+          ok: true,
+          status: (res && Number(res.status)) || 200,
+          statusText: (res && typeof res.statusText === 'string' && res.statusText) || '',
+          headers: resHeaders,
+          body: resBody
+        });
+      } catch (err) {
+        workerScope.postMessage({
+          requestId: replyReqId,
+          type: 'port-dispatch-response',
+          rpcId,
+          ok: false,
+          error: {
+            message: err && err.message ? String(err.message) : String(err),
+            code: err && err.code ? String(err.code) : undefined
+          }
+        });
       }
       return;
     }
@@ -12383,6 +12725,55 @@ function __workerMessageLoop(workerScope) {
     try {
       const execPayload = { ...payload };
       delete execPayload.vfsSync;
+      delete execPayload.hasPortTableRpc;
+      delete execPayload.portTableSnapshot;
+      delete execPayload.portRpcMaxBodyBytes;
+      delete execPayload.portRpcTimeoutMs;
+      delete execPayload.portTableWrapped;
+      delete execPayload.hasSignal;
+
+      let workerAbortController = null;
+      if (payload.hasSignal && typeof AbortController === 'function') {
+        workerAbortController = new AbortController();
+        activeAbortControllers.set(requestId, workerAbortController);
+      }
+
+      let portTableProxy = null;
+      if (payload.hasPortTableRpc) {
+        activePortRpcRequestId = requestId;
+        activePortRpcMaxBodyBytes =
+          Number.isFinite(Number(payload.portRpcMaxBodyBytes)) &&
+          Number(payload.portRpcMaxBodyBytes) > 0
+            ? Number(payload.portRpcMaxBodyBytes)
+            : 16 * 1024 * 1024;
+        activePortRpcTimeoutMs =
+          Number.isFinite(Number(payload.portRpcTimeoutMs)) && Number(payload.portRpcTimeoutMs) > 0
+            ? Number(payload.portRpcTimeoutMs)
+            : 10000;
+        activePortTableWrapped = Boolean(payload.portTableWrapped);
+        knownPortServers.clear();
+        knownChaosPorts.clear();
+        if (payload.portTableSnapshot && Array.isArray(payload.portTableSnapshot.servers)) {
+          for (const s of payload.portTableSnapshot.servers) {
+            if (s && Number.isFinite(Number(s.port))) {
+              const p = Number(s.port);
+              knownPortServers.set(p, {
+                port: p,
+                name: String(s.name || 'server'),
+                pid: s.pid,
+                local: localPortServers.has(p)
+              });
+            }
+          }
+        }
+        if (payload.portTableSnapshot && Array.isArray(payload.portTableSnapshot.chaosPorts)) {
+          for (const p of payload.portTableSnapshot.chaosPorts) {
+            if (Number.isFinite(Number(p))) knownChaosPorts.add(Number(p));
+          }
+        }
+        portTableProxy = createWorkerPortTableProxy();
+      }
+
       if (usingPersistentVfs && persistentVfs) {
         if (typeof persistentVfs._resetPerRunState === 'function') {
           persistentVfs._resetPerRunState();
@@ -12400,6 +12791,8 @@ function __workerMessageLoop(workerScope) {
 
       const result = await runtime.executeInVirtualRuntime({
         ...execPayload,
+        ...(portTableProxy ? { activePortTable: portTableProxy } : {}),
+        ...(workerAbortController ? { signal: workerAbortController.signal } : {}),
         _captureVfsDiff: true,
         ...(payload.interactiveStdin
           ? {
@@ -12451,6 +12844,8 @@ function __workerMessageLoop(workerScope) {
         type: 'error',
         error: { message: err && err.message ? err.message : String(err), stack: err && err.stack }
       });
+    } finally {
+      activeAbortControllers.delete(requestId);
     }
   };
 }
@@ -12471,6 +12866,21 @@ let _warmWorker = null;
 let _warmWorkerBusy = false;
 let _warmWorkerVfsSync = null; // { vfsId: string, revision: number } | null
 const _activeWorkerJobs = new Map();
+const _backgroundServerWorkers = new Set<() => void>();
+
+const _origClearReplSession = _hostRuntime.clearReplSession;
+_hostRuntime.clearReplSession = function clearReplSession(sessionId) {
+  if (typeof _origClearReplSession === 'function') {
+    _origClearReplSession(sessionId);
+  }
+  if (_warmWorker && typeof _warmWorker.postMessage === 'function') {
+    try {
+      _warmWorker.postMessage({ type: 'clear-repl', replSessionId: sessionId });
+    } catch (err) {
+      _hostLogger.debug('clearReplSession warmWorker postMessage failed', err);
+    }
+  }
+};
 
 function _ensureWorkerUrl() {
   if (!_cachedWorkerUrl) {
@@ -12506,6 +12916,14 @@ function _destroyWarmWorker() {
 }
 
 _hostRuntime.destroyWorkerPool = function destroyWorkerPool() {
+  for (const cleanup of Array.from(_backgroundServerWorkers)) {
+    try {
+      cleanup();
+    } catch (err) {
+      _hostLogger.debug('backgroundServerWorker cleanup failed', err);
+    }
+  }
+  _backgroundServerWorkers.clear();
   _destroyWarmWorker();
   if (_cachedWorkerUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
     try {
@@ -12683,23 +13101,145 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
   }
 }
 
+const _HOST_PORT_RPC_DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024;
+const _HOST_PORT_RPC_DEFAULT_TIMEOUT_MS = 10000;
+const _HOST_PORT_RPC_MAX_HEADERS = 128;
+const _HOST_PORT_RPC_MAX_HEADER_BYTES = 64 * 1024;
+const _HOST_PORT_RPC_MAX_PENDING = 64;
+const _HOST_PORT_RPC_NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+function _sanitizeHostPortHeaders(rawHeaders) {
+  const out: Record<string, string> = {};
+  if (!rawHeaders || typeof rawHeaders !== 'object') return out;
+  let count = 0;
+  let totalBytes = 0;
+  const addHeader = (k, v) => {
+    if (v === undefined || v === null) return;
+    const key = String(k).toLowerCase();
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    const val = String(v);
+    count++;
+    totalBytes += key.length + val.length;
+    if (count > _HOST_PORT_RPC_MAX_HEADERS || totalBytes > _HOST_PORT_RPC_MAX_HEADER_BYTES) {
+      throw new Error('Port RPC headers exceed size limit');
+    }
+    out[key] = val;
+  };
+  if (typeof rawHeaders.forEach === 'function') {
+    rawHeaders.forEach((v, k) => addHeader(k, v));
+  } else if (typeof rawHeaders.entries === 'function') {
+    for (const [k, v] of rawHeaders.entries()) addHeader(k, v);
+  } else {
+    for (const [k, v] of Object.entries(rawHeaders)) addHeader(k, v);
+  }
+  return out;
+}
+
+function _serializeHostPortBody(rawBody, maxBytes) {
+  if (rawBody === undefined || rawBody === null) return null;
+  if (typeof rawBody === 'string') {
+    const byteLen =
+      typeof TextEncoder !== 'undefined'
+        ? new TextEncoder().encode(rawBody).byteLength
+        : rawBody.length * 2;
+    if (byteLen > maxBytes) {
+      throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+    }
+    return rawBody;
+  }
+  if (rawBody instanceof Uint8Array) {
+    if (rawBody.byteLength > maxBytes) {
+      throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+    }
+    return new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength).slice();
+  }
+  if (ArrayBuffer.isView(rawBody)) {
+    if (rawBody.byteLength > maxBytes) {
+      throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+    }
+    return new Uint8Array(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength).slice();
+  }
+  if (rawBody instanceof ArrayBuffer) {
+    if (rawBody.byteLength > maxBytes) {
+      throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+    }
+    return new Uint8Array(rawBody).slice();
+  }
+  const str = String(rawBody);
+  const byteLen =
+    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).byteLength : str.length * 2;
+  if (byteLen > maxBytes) {
+    throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
+  }
+  return str;
+}
+
+function _buildPortTableSnapshot(portTable) {
+  const servers =
+    portTable && typeof portTable.listServers === 'function'
+      ? portTable.listServers().map((s) => ({
+          port: Number(s.port),
+          name: String(s.name || 'server'),
+          pid: s.pid
+        }))
+      : [];
+  const chaosPorts =
+    portTable && typeof portTable.listChaosRules === 'function'
+      ? portTable.listChaosRules().map((r) => Number(r.port))
+      : [];
+  return { servers, chaosPorts };
+}
+
+function _buildWorkerIsolationError(errMsg, code = 'WORKER_ISOLATION_ERROR') {
+  return {
+    ok: false,
+    exitCode: 1,
+    durationMs: 0,
+    stdout: '',
+    stderr: errMsg + '\n',
+    testResults: [],
+    testSummary: { total: 0, passed: 0, failed: 0 },
+    fsSnapshot: [],
+    httpTrace: [],
+    error: { message: errMsg, code }
+  };
+}
+
 _hostRuntime.executeInWorker = async function executeInWorker(options: any = {}) {
   const isNonJs =
     Boolean(options.wasmBinary) ||
     Boolean(options.cppCompiler) ||
     Boolean(options.pythonCompiler) ||
-    Boolean(options.activePortTable) ||
-    Boolean(options.portTable) ||
     (typeof options.entry === 'string' && /\.(cpp|cc|cxx|wasm|py)$/i.test(options.entry));
+  if (isNonJs) {
+    return _hostRuntime.executeInVirtualRuntime(options);
+  }
+
+  const allowMainThreadFallback = options.allowMainThreadFallback === true;
   if (
-    isNonJs ||
     typeof Worker === 'undefined' ||
     typeof Blob === 'undefined' ||
     typeof URL === 'undefined' ||
     !URL.createObjectURL
   ) {
-    return _hostRuntime.executeInVirtualRuntime(options);
+    if (allowMainThreadFallback) {
+      return _hostRuntime.executeInVirtualRuntime(options);
+    }
+    return _buildWorkerIsolationError(
+      'Web Worker isolation is unavailable (Worker, Blob, or URL.createObjectURL is missing). Pass allowMainThreadFallback: true to explicitly opt in to main-thread execution.',
+      'WORKER_ISOLATION_UNAVAILABLE'
+    );
   }
+
+  const hostPortTable = options.activePortTable || options.portTable || null;
+  const portRpcMaxBodyBytes =
+    Number.isFinite(Number(options.portRpcMaxBodyBytes)) && Number(options.portRpcMaxBodyBytes) > 0
+      ? Math.min(Number(options.portRpcMaxBodyBytes), _HOST_PORT_RPC_DEFAULT_MAX_BODY_BYTES)
+      : _HOST_PORT_RPC_DEFAULT_MAX_BODY_BYTES;
+  const portRpcTimeoutMs =
+    Number.isFinite(Number(options.portRpcTimeoutMs)) && Number(options.portRpcTimeoutMs) > 0
+      ? Math.min(Number(options.portRpcTimeoutMs), 60000)
+      : _HOST_PORT_RPC_DEFAULT_TIMEOUT_MS;
 
   const requestId = 'req_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
   const instanceId = options.instanceId || (options.concurrent ? requestId : 'default');
@@ -12713,7 +13253,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
     let worker;
     let isWarmWorker = false;
     try {
-      if (!_warmWorkerBusy) {
+      if (!_warmWorkerBusy && !options.isBackground) {
         worker = _ensureWarmWorker();
         _warmWorkerBusy = true;
         isWarmWorker = true;
@@ -12721,12 +13261,22 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
         worker = new Worker(_ensureWorkerUrl());
         isWarmWorker = false;
       }
-      if (worker && typeof worker.ref === 'function') {
+      if (worker && typeof worker.ref === 'function' && !options.isBackground) {
         worker.ref();
+      } else if (worker && typeof worker.unref === 'function' && options.isBackground) {
+        worker.unref();
       }
-    } catch (_) {
+    } catch (err) {
       if (isWarmWorker) _warmWorkerBusy = false;
-      resolve(_hostRuntime.executeInVirtualRuntime(options));
+      if (allowMainThreadFallback) {
+        resolve(_hostRuntime.executeInVirtualRuntime(options));
+        return;
+      }
+      const errMsg =
+        err && err.message
+          ? `Failed to start isolated Web Worker: ${err.message}`
+          : 'Failed to start isolated Web Worker';
+      resolve(_buildWorkerIsolationError(errMsg, 'WORKER_ISOLATION_ERROR'));
       return;
     }
 
@@ -12755,11 +13305,21 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       argv: options.argv,
       pid: options.pid,
       isBackground: options.isBackground,
+      hasSignal: Boolean(options.signal),
       printReplResult: options.printReplResult,
       stdin: options.stdin,
       wasmBinary: options.wasmBinary,
       env: options.env,
-      cwd: options.cwd
+      cwd: options.cwd,
+      ...(hostPortTable
+        ? {
+            hasPortTableRpc: true,
+            portTableSnapshot: _buildPortTableSnapshot(hostPortTable),
+            portRpcMaxBodyBytes,
+            portRpcTimeoutMs,
+            portTableWrapped: Boolean(hostPortTable._clWrapped)
+          }
+        : {})
     });
 
     let sentVfsId = null;
@@ -12816,10 +13376,20 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
     const timeoutMs = options.timeoutMs || 15000;
     let settled = false;
     let userCodeStarted = false;
+    let workerClosed = false;
+    let backgroundServing = false;
     let abortListener = null;
     const streamedStdoutChunks = [];
     const streamedStderrChunks = [];
     const streamedTestResults = [];
+    const registeredWorkerPorts = new Set<number>();
+    const pendingHostToWorkerRpcs = new Map<
+      string,
+      { resolve: (v: any) => void; reject: (e: any) => void; timer: any }
+    >();
+    let hostPortRpcSeq = 1;
+    let inFlightClientRpcs = 0;
+    const portTableUnsubscribers: Array<() => void> = [];
 
     const buildTestSummary = () => {
       const failed = streamedTestResults.filter((t) => !t.passed).length;
@@ -12830,7 +13400,92 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       };
     };
 
+    function rejectAllPendingPortRpcs(reason = 'Worker terminated') {
+      for (const [rpcId, pending] of Array.from(pendingHostToWorkerRpcs.entries())) {
+        pendingHostToWorkerRpcs.delete(rpcId);
+        clearTimeout(pending.timer);
+        const err: any = new Error(reason);
+        err.code = 'ECONNRESET';
+        pending.reject(err);
+      }
+    }
+
+    function cleanupPortTableBridge(unregisterPorts = true) {
+      while (portTableUnsubscribers.length > 0) {
+        const unsub = portTableUnsubscribers.pop();
+        try {
+          if (typeof unsub === 'function') unsub();
+        } catch (err) {
+          _hostLogger.debug('portTable unsubscribe failed', err);
+        }
+      }
+      rejectAllPendingPortRpcs('Virtual port worker closed');
+      if (
+        unregisterPorts &&
+        hostPortTable &&
+        typeof hostPortTable.unregisterServer === 'function'
+      ) {
+        for (const p of Array.from(registeredWorkerPorts)) {
+          registeredWorkerPorts.delete(p);
+          try {
+            hostPortTable.unregisterServer(p);
+          } catch (err) {
+            _hostLogger.debug('hostPortTable.unregisterServer failed', p, err);
+          }
+        }
+      }
+    }
+
+    function syncPortTableStateToWorker() {
+      if (workerClosed || !hostPortTable || !worker || typeof worker.postMessage !== 'function') {
+        return;
+      }
+      try {
+        const snap = _buildPortTableSnapshot(hostPortTable);
+        worker.postMessage({
+          requestId,
+          type: 'port-state-sync',
+          servers: snap.servers,
+          chaosPorts: snap.chaosPorts
+        });
+      } catch (err) {
+        _hostLogger.debug('syncPortTableStateToWorker failed', err);
+      }
+    }
+
+    if (hostPortTable && typeof hostPortTable.on === 'function') {
+      for (const evName of ['listen', 'close', 'chaos']) {
+        const unsub = hostPortTable.on(evName, () => syncPortTableStateToWorker());
+        if (typeof unsub === 'function') portTableUnsubscribers.push(unsub);
+      }
+    }
+
+    const teardownBackgroundWorker = () => {
+      _backgroundServerWorkers.delete(teardownBackgroundWorker);
+      if (workerClosed) return;
+      workerClosed = true;
+      backgroundServing = false;
+      cleanupPortTableBridge(true);
+      if (options.signal && abortListener) {
+        try {
+          options.signal.removeEventListener('abort', abortListener);
+        } catch (err) {
+          _hostLogger.debug('teardownBackgroundWorker removeEventListener failed', err);
+        }
+        abortListener = null;
+      }
+      try {
+        worker.terminate();
+      } catch (err) {
+        _hostLogger.debug('background worker.terminate failed', err);
+      }
+    };
+
     function releaseWorker(terminateWorker) {
+      if (workerClosed) return;
+      workerClosed = true;
+      _backgroundServerWorkers.delete(teardownBackgroundWorker);
+      cleanupPortTableBridge(true);
       if (options.signal && abortListener) {
         try {
           options.signal.removeEventListener('abort', abortListener);
@@ -12891,7 +13546,10 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       requestId,
       instanceId,
       cancel(reason = 'Execution cancelled by new run') {
-        if (settled) return;
+        if (settled) {
+          if (backgroundServing) teardownBackgroundWorker();
+          return;
+        }
         settled = true;
         clearTimeout(timer);
         releaseWorker(true);
@@ -12923,7 +13581,11 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       } else {
         abortListener = () => {
           const job = _activeWorkerJobs.get(requestId);
-          if (job) job.cancel('SIGINT: Interrupted by user (Ctrl+C)');
+          if (job) {
+            job.cancel('SIGINT: Interrupted by user (Ctrl+C)');
+          } else if (backgroundServing) {
+            teardownBackgroundWorker();
+          }
         };
         options.signal.addEventListener('abort', abortListener, { once: true });
       }
@@ -12932,6 +13594,233 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
     worker.onmessage = (event) => {
       const msg = event.data || {};
       if (msg.requestId !== requestId) return;
+      if (msg.type === 'port-register' && hostPortTable) {
+        userCodeStarted = true;
+        const p = Number(msg.port);
+        if (!Number.isInteger(p) || p < 1 || p > 65535) return;
+        const closeFromHost = () => {
+          if (registeredWorkerPorts.delete(p)) {
+            if (!workerClosed && worker && typeof worker.postMessage === 'function') {
+              try {
+                worker.postMessage({ requestId, type: 'port-close', port: p });
+              } catch (err) {
+                _hostLogger.debug('port-close postMessage failed', err);
+              }
+            }
+            if (typeof hostPortTable.unregisterServer === 'function') {
+              hostPortTable.unregisterServer(p);
+            }
+            if (backgroundServing && registeredWorkerPorts.size === 0) {
+              teardownBackgroundWorker();
+            }
+          }
+        };
+        const proxyServer = {
+          port: p,
+          close: closeFromHost,
+          async dispatchRequest(url, init: any = {}) {
+            if (workerClosed) {
+              const err: any = new Error(`connect ECONNREFUSED 127.0.0.1:${p}`);
+              err.code = 'ECONNREFUSED';
+              throw err;
+            }
+            if (pendingHostToWorkerRpcs.size >= _HOST_PORT_RPC_MAX_PENDING) {
+              const err: any = new Error('Too many concurrent virtual port RPC requests');
+              err.code = 'EMFILE';
+              throw err;
+            }
+            const method = String((init && init.method) || 'GET').toUpperCase();
+            const headers = _sanitizeHostPortHeaders(init && init.headers);
+            const hasBody = method !== 'GET' && method !== 'HEAD';
+            const body = hasBody
+              ? _serializeHostPortBody(init && init.body, portRpcMaxBodyBytes)
+              : null;
+            const fromPort =
+              init && init._fromPort !== undefined && init._fromPort !== null
+                ? Number(init._fromPort) || null
+                : null;
+            const rpcId = `hw_${hostPortRpcSeq++}`;
+            return new Promise((resolveRpc, rejectRpc) => {
+              const rpcTimer = setTimeout(() => {
+                if (pendingHostToWorkerRpcs.delete(rpcId)) {
+                  const err: any = new Error(
+                    `Virtual port RPC timed out after ${portRpcTimeoutMs}ms`
+                  );
+                  err.code = 'ETIMEDOUT';
+                  rejectRpc(err);
+                }
+              }, portRpcTimeoutMs);
+              pendingHostToWorkerRpcs.set(rpcId, {
+                resolve: resolveRpc,
+                reject: rejectRpc,
+                timer: rpcTimer
+              });
+              worker.postMessage({
+                requestId,
+                type: 'port-dispatch-request',
+                rpcId,
+                url: String(url),
+                method,
+                headers,
+                body,
+                fromPort
+              });
+            });
+          }
+        };
+        try {
+          hostPortTable.registerServer(p, {
+            server: proxyServer,
+            name: String(msg.name || 'worker-server'),
+            port: p,
+            pid: msg.pid !== undefined ? msg.pid : options.pid || 1,
+            stop: closeFromHost
+          });
+          registeredWorkerPorts.add(p);
+          if ((options.isBackground || options.signal) && timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        } catch (err) {
+          _hostLogger.debug('hostPortTable.registerServer failed for worker port', p, err);
+          if (!workerClosed && worker && typeof worker.postMessage === 'function') {
+            try {
+              worker.postMessage({ requestId, type: 'port-close', port: p });
+            } catch (postErr) {
+              _hostLogger.debug('port-close rollback failed', postErr);
+            }
+          }
+        }
+        return;
+      } else if (msg.type === 'port-unregister' && hostPortTable) {
+        const p = Number(msg.port);
+        if (registeredWorkerPorts.delete(p)) {
+          if (typeof hostPortTable.unregisterServer === 'function') {
+            hostPortTable.unregisterServer(p);
+          }
+        }
+        if (backgroundServing && registeredWorkerPorts.size === 0) {
+          teardownBackgroundWorker();
+        } else if (!settled && registeredWorkerPorts.size === 0 && !timer) {
+          armWatchdog();
+        }
+        return;
+      } else if (msg.type === 'port-dispatch-response') {
+        const pending = pendingHostToWorkerRpcs.get(msg.rpcId);
+        if (!pending) return;
+        pendingHostToWorkerRpcs.delete(msg.rpcId);
+        clearTimeout(pending.timer);
+        if (msg.ok) {
+          try {
+            const status = Number(msg.status) || 200;
+            const statusText = typeof msg.statusText === 'string' ? msg.statusText : '';
+            const headers = _sanitizeHostPortHeaders(msg.headers || {});
+            const body = _HOST_PORT_RPC_NULL_BODY_STATUSES.has(status)
+              ? null
+              : msg.body !== undefined && msg.body !== null
+                ? _serializeHostPortBody(msg.body, portRpcMaxBodyBytes)
+                : null;
+            pending.resolve(new Response(body, { status, statusText, headers }));
+          } catch (err) {
+            pending.reject(err);
+          }
+        } else {
+          const err: any = new Error((msg.error && msg.error.message) || 'Virtual port RPC error');
+          if (msg.error && msg.error.code) err.code = msg.error.code;
+          pending.reject(err);
+        }
+        return;
+      } else if (msg.type === 'port-client-request' && hostPortTable) {
+        userCodeStarted = true;
+        const rpcId = msg.rpcId;
+        if (inFlightClientRpcs >= _HOST_PORT_RPC_MAX_PENDING) {
+          if (!workerClosed) {
+            worker.postMessage({
+              requestId,
+              type: 'port-client-response',
+              rpcId,
+              ok: false,
+              error: { message: 'Too many concurrent virtual port RPC requests', code: 'EMFILE' }
+            });
+          }
+          return;
+        }
+        inFlightClientRpcs++;
+        (async () => {
+          let clientTimer = null;
+          try {
+            const method = String(msg.method || 'GET').toUpperCase();
+            const headers = _sanitizeHostPortHeaders(msg.headers || {});
+            const init: any = { method, headers };
+            if (
+              method !== 'GET' &&
+              method !== 'HEAD' &&
+              msg.body !== undefined &&
+              msg.body !== null
+            ) {
+              init.body = _serializeHostPortBody(msg.body, portRpcMaxBodyBytes);
+            }
+            if (msg.fromPort !== undefined && msg.fromPort !== null) {
+              init._fromPort = Number(msg.fromPort) || null;
+            }
+            const dispatchPromise = hostPortTable.dispatchRequest(String(msg.url), init);
+            const timeoutPromise = new Promise((_, rejectTimeout) => {
+              clientTimer = setTimeout(() => {
+                const err: any = new Error(
+                  `Virtual port RPC timed out after ${portRpcTimeoutMs}ms`
+                );
+                err.code = 'ETIMEDOUT';
+                rejectTimeout(err);
+              }, portRpcTimeoutMs);
+            });
+            const res: any = await Promise.race([dispatchPromise, timeoutPromise]);
+            clearTimeout(clientTimer);
+            const resHeaders = _sanitizeHostPortHeaders(res && res.headers);
+            let resBody = null;
+            if (res && typeof res.arrayBuffer === 'function') {
+              const ab = await res.arrayBuffer();
+              if (ab.byteLength > portRpcMaxBodyBytes) {
+                throw new Error(
+                  `Port RPC response body exceeds limit (${portRpcMaxBodyBytes} bytes)`
+                );
+              }
+              resBody = ab.byteLength > 0 ? new Uint8Array(ab) : null;
+            }
+            if (!workerClosed) {
+              worker.postMessage({
+                requestId,
+                type: 'port-client-response',
+                rpcId,
+                ok: true,
+                status: (res && Number(res.status)) || 200,
+                statusText: (res && typeof res.statusText === 'string' && res.statusText) || '',
+                headers: resHeaders,
+                body: resBody,
+                chaosEffect: (res && res._chaosEffect) || null
+              });
+            }
+          } catch (err) {
+            if (clientTimer) clearTimeout(clientTimer);
+            if (!workerClosed) {
+              worker.postMessage({
+                requestId,
+                type: 'port-client-response',
+                rpcId,
+                ok: false,
+                error: {
+                  message: err && err.message ? String(err.message) : String(err),
+                  code: err && err.code ? String(err.code) : undefined,
+                  chaosEffect: err && err.chaosEffect ? String(err.chaosEffect) : undefined
+                }
+              });
+            }
+          } finally {
+            inFlightClientRpcs = Math.max(0, inFlightClientRpcs - 1);
+          }
+        })();
+        return;
+      }
+
       if (msg.type === 'started') {
         userCodeStarted = true;
       } else if (msg.type === 'stdout') {
@@ -13033,8 +13922,17 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
             _warmWorkerVfsSync = null;
           }
         }
-        // Release `_warmWorker` for instant reuse, or terminate ephemeral concurrent worker
-        releaseWorker(false);
+        if (options.isBackground && !isWarmWorker && registeredWorkerPorts.size > 0) {
+          backgroundServing = true;
+          _activeWorkerJobs.delete(requestId);
+          _backgroundServerWorkers.add(teardownBackgroundWorker);
+          if (worker && typeof worker.unref === 'function') {
+            worker.unref();
+          }
+        } else {
+          // Release `_warmWorker` for instant reuse, or terminate ephemeral concurrent worker
+          releaseWorker(false);
+        }
         resolve(msg.result);
       } else if (msg.type === 'error') {
         if (settled) return;
@@ -13066,13 +13964,16 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
     };
 
     worker.onerror = (errEvent) => {
-      if (settled) return;
+      if (settled) {
+        if (backgroundServing) teardownBackgroundWorker();
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       releaseWorker(true);
-      // Only fall back to in-process execution if the host blocked Blob Worker startup
-      // BEFORE user code ever started. Never re-run crashed user code on the main thread.
-      if (!userCodeStarted && options.allowMainThreadFallback !== false) {
+      // Fail closed by default: only fall back to main-thread execution if a trusted
+      // host explicitly opted in with allowMainThreadFallback: true before user code started.
+      if (!userCodeStarted && allowMainThreadFallback) {
         resolve(_hostRuntime.executeInVirtualRuntime(options));
         return;
       }
@@ -13094,7 +13995,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
         testSummary: buildTestSummary(),
         fsSnapshot: [],
         httpTrace: [],
-        error: { message: errMsg }
+        error: { message: errMsg, code: 'WORKER_ISOLATION_ERROR' }
       });
     };
 

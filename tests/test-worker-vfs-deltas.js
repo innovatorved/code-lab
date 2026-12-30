@@ -694,6 +694,424 @@ function createSimulatedWorkerHarness() {
     }
   });
 
+  // ── 7. Host-Realm Canary Isolation (Shell, REPL & activePortTable) ──────
+  await test('7. Host-realm canary is never exposed via // localhost, activePortTable, or interactive node REPL', async () => {
+    const { SimulatedWorker, postedMessages } = createSimulatedWorkerHarness();
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:codelab-canary-test';
+    URL.revokeObjectURL = () => {};
+    const restoreWorker = defineGlobal('Worker', SimulatedWorker);
+    const restoreCanary = defineGlobal('__CODELAB_HOST_CANARY__', 'CODELAB_HOST_REALM_CANARY_9421');
+
+    try {
+      const payloadCode =
+        '// localhost http://127.0.0.1:3000 createServer().listen(3000) Bun.serve\n' +
+        'console.log("HOST_CANARY=" + String(globalThis.__CODELAB_HOST_CANARY__));\n';
+
+      // 7a. Shell `node main.js`
+      const sh = shellMod.createPosixShell({
+        files: { 'main.js': payloadCode }
+      });
+      const beforeShellDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      const shellRes = await sh.execute('node main.js');
+      const afterShellDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      assert.equal(shellRes.code, 0, shellRes.stderr);
+      assert.ok(
+        afterShellDispatches > beforeShellDispatches,
+        'shell node main.js with // localhost must dispatch to Worker'
+      );
+      assert.ok(
+        !shellRes.stdout.includes('CODELAB_HOST_REALM_CANARY_9421'),
+        `shell stdout leaked host canary: ${shellRes.stdout}`
+      );
+      assert.match(shellRes.stdout, /HOST_CANARY=undefined/);
+
+      // 7b. Direct executeInWorker with activePortTable
+      const beforeWorkerDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      const workerRes = await runtime.executeInWorker({
+        mode: 'run',
+        entry: 'main.js',
+        files: { 'main.js': payloadCode },
+        activePortTable: runtime.createVirtualPortTable()
+      });
+      const afterWorkerDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      assert.equal(workerRes.ok, true, workerRes.stderr);
+      assert.ok(
+        afterWorkerDispatches > beforeWorkerDispatches,
+        'executeInWorker with activePortTable must dispatch to Worker'
+      );
+      assert.ok(
+        !workerRes.stdout.includes('CODELAB_HOST_REALM_CANARY_9421'),
+        `worker stdout leaked host canary: ${workerRes.stdout}`
+      );
+      assert.match(workerRes.stdout, /HOST_CANARY=undefined/);
+
+      // 7c. Interactive `node` REPL via shell
+      const replLines = ['String(globalThis.__CODELAB_HOST_CANARY__)', '.exit'];
+      let replIdx = 0;
+      const beforeReplDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      const replRes = await sh.execute('node', {
+        onRequestStdin: async () => replLines[replIdx++] ?? null
+      });
+      const afterReplDispatches = postedMessages.filter((m) => m.type === 'execute').length;
+      assert.equal(replRes.code, 0, replRes.stderr);
+      assert.ok(
+        afterReplDispatches > beforeReplDispatches,
+        'interactive node REPL must dispatch to Worker'
+      );
+      assert.ok(
+        !replRes.stdout.includes('CODELAB_HOST_REALM_CANARY_9421'),
+        `REPL stdout leaked host canary: ${replRes.stdout}`
+      );
+    } finally {
+      runtime.destroyWorkerPool();
+      restoreCanary();
+      restoreWorker();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  // ── 8. VirtualPortTable RPC Proxy (http.createServer, Bun.serve, fetch, killProcess) ──
+  await test('8. VirtualPortTable RPC proxies http.createServer, Bun.serve, localhost fetch, and killProcess across Worker boundary', async () => {
+    const { SimulatedWorker } = createSimulatedWorkerHarness();
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:codelab-port-rpc-test';
+    URL.revokeObjectURL = () => {};
+    const restoreWorker = defineGlobal('Worker', SimulatedWorker);
+
+    try {
+      const portTable = runtime.createVirtualPortTable();
+
+      // 8a. Register a host-side server and fetch it from inside a Worker
+      portTable.registerServer(7101, {
+        name: 'host-api',
+        pid: 1,
+        fetch: async (req) => {
+          const body = await req.text();
+          return new Response(JSON.stringify({ from: 'host', echo: body }), {
+            status: 201,
+            headers: { 'content-type': 'application/json', 'x-host': 'yes' }
+          });
+        }
+      });
+
+      // 8b. Run http.createServer + loopback fetch inside Worker (both Worker->Worker and Worker->Host)
+      const loopbackRes = await runtime.executeInWorker({
+        mode: 'run',
+        entry: 'app.js',
+        activePortTable: portTable,
+        files: {
+          'app.js': `
+            const http = require('node:http');
+            const server = http.createServer((req, res) => {
+              let body = '';
+              req.on('data', (c) => { body += c.toString(); });
+              req.on('end', () => {
+                res.writeHead(200, { 'content-type': 'application/json', 'x-worker': 'ok' });
+                res.end(JSON.stringify({ method: req.method, url: req.url, body }));
+              });
+            });
+            server.listen(7102, async () => {
+              const r1 = await fetch('http://localhost:7102/hello', { method: 'POST', body: 'ping' });
+              const d1 = await r1.json();
+              const r2 = await fetch('http://localhost:7101/host', { method: 'POST', body: 'from-worker' });
+              const d2 = await r2.json();
+              console.log(JSON.stringify({ d1, d2, xWorker: r1.headers.get('x-worker'), xHost: r2.headers.get('x-host'), s2: r2.status }));
+              server.close();
+            });
+          `
+        }
+      });
+      assert.equal(loopbackRes.ok, true, loopbackRes.stderr);
+      const parsed = JSON.parse(loopbackRes.stdout.trim());
+      assert.deepEqual(parsed.d1, { method: 'POST', url: '/hello', body: 'ping' });
+      assert.deepEqual(parsed.d2, { from: 'host', echo: 'from-worker' });
+      assert.equal(parsed.xWorker, 'ok');
+      assert.equal(parsed.xHost, 'yes');
+      assert.equal(parsed.s2, 201);
+      assert.equal(portTable.getServer(7102), null, 'closed worker server must be unregistered');
+
+      // 8c. Background Bun.serve inside Worker queried from Host portTable.dispatchRequest and stopped via killProcess
+      const bgAbort = new AbortController();
+      const bgPromise = runtime.executeInWorker({
+        mode: 'run',
+        entry: 'bun-server.js',
+        isBackground: true,
+        concurrent: true,
+        pid: 4242,
+        timeoutMs: 200,
+        signal: bgAbort.signal,
+        activePortTable: portTable,
+        files: {
+          'bun-server.js': `
+            Bun.serve({
+              port: 7103,
+              fetch(req) {
+                const u = new URL(req.url);
+                if (u.pathname === '/empty') return new Response(null, { status: 204 });
+                return new Response('bun-worker:' + u.pathname, { status: 200, headers: { 'x-served-by': 'bun-worker' } });
+              }
+            });
+          `
+        }
+      });
+
+      // Wait for port 7103 to register via RPC
+      await new Promise((resolve, reject) => {
+        if (portTable.getServer(7103)) return resolve();
+        const t = setTimeout(() => reject(new Error('Timed out waiting for port 7103')), 2000);
+        const unsub = portTable.on('listen', (entry) => {
+          if (entry && entry.port === 7103) {
+            clearTimeout(t);
+            unsub();
+            resolve();
+          }
+        });
+      });
+
+      const resp = await portTable.dispatchRequest('http://localhost:7103/items');
+      assert.equal(resp.status, 200);
+      assert.equal(resp.headers.get('x-served-by'), 'bun-worker');
+      assert.equal(await resp.text(), 'bun-worker:/items');
+
+      const resp204 = await portTable.dispatchRequest('http://localhost:7103/empty');
+      assert.equal(resp204.status, 204);
+
+      // Kill by PID cleans up the worker server
+      assert.equal(portTable.killProcess(4242), true);
+      assert.equal(portTable.getServer(7103), null);
+      bgAbort.abort();
+      await bgPromise;
+    } finally {
+      runtime.destroyWorkerPool();
+      restoreWorker();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  // ── 9. Port RPC Guardrails (Size Limits & Timeout) ───────────────────────
+  await test('9. Port RPC enforces body size limits and timeouts so untrusted workers cannot stall host', async () => {
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:codelab-rpc-guardrails';
+    URL.revokeObjectURL = () => {};
+
+    // Worker that registers port 7201 but never replies to port-dispatch-request (stalled worker)
+    class StallingPortWorker {
+      constructor() {
+        this.onmessage = null;
+        this.onerror = null;
+      }
+      postMessage(msg) {
+        if (msg.type === 'execute') {
+          queueMicrotask(() => {
+            if (this.onmessage) {
+              this.onmessage({ data: { requestId: msg.requestId, type: 'started' } });
+              this.onmessage({
+                data: {
+                  requestId: msg.requestId,
+                  type: 'port-register',
+                  port: 7201,
+                  name: 'stalling',
+                  pid: 99
+                }
+              });
+            }
+          });
+        }
+        // Intentionally ignore port-dispatch-request to simulate a stalled worker
+      }
+      terminate() {}
+    }
+
+    const restoreWorker = defineGlobal('Worker', StallingPortWorker);
+    try {
+      const portTable = runtime.createVirtualPortTable();
+      const abortCtrl = new AbortController();
+      const runPromise = runtime.executeInWorker({
+        mode: 'run',
+        entry: 'stall.js',
+        isBackground: true,
+        concurrent: true,
+        signal: abortCtrl.signal,
+        activePortTable: portTable,
+        portRpcMaxBodyBytes: 64,
+        portRpcTimeoutMs: 50,
+        files: { 'stall.js': '' }
+      });
+
+      await new Promise((resolve) => {
+        if (portTable.getServer(7201)) return resolve();
+        const unsub = portTable.on('listen', () => {
+          unsub();
+          resolve();
+        });
+      });
+
+      // 9a. Oversized request body is rejected before stalling
+      await assert.rejects(
+        () =>
+          portTable.dispatchRequest('http://localhost:7201/upload', {
+            method: 'POST',
+            body: 'x'.repeat(256)
+          }),
+        /exceeds limit/
+      );
+
+      // 9b. Stalled worker times out promptly with ETIMEDOUT
+      await assert.rejects(
+        () => portTable.dispatchRequest('http://localhost:7201/hang'),
+        (err) => err && err.code === 'ETIMEDOUT'
+      );
+
+      abortCtrl.abort();
+      await runPromise;
+      assert.equal(portTable.getServer(7201), null, 'aborted worker port must be unregistered');
+    } finally {
+      runtime.destroyWorkerPool();
+      restoreWorker();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  // ── 10. Fail-Closed Worker Startup & Availability Defaults ───────────────
+  await test('10. executeInWorker fails closed on Worker constructor throw, pre-start onerror, and missing Worker unless allowMainThreadFallback: true', async () => {
+    const restoreBlob = defineGlobal(
+      'Blob',
+      class MockBlob {
+        constructor(parts) {
+          this.parts = parts;
+        }
+      }
+    );
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:codelab-fail-closed';
+    URL.revokeObjectURL = () => {};
+
+    let hostExecuted = 0;
+    const restoreSpy = defineGlobal('__CODELAB_FAIL_CLOSED_SPY__', () => {
+      hostExecuted++;
+    });
+
+    try {
+      // 10a. Throwing during `new Worker(...)` fails closed by default
+      let restoreWorker = defineGlobal(
+        'Worker',
+        class ThrowingWorker {
+          constructor() {
+            throw new Error('CSP blocked Blob Worker');
+          }
+        }
+      );
+      try {
+        const res = await runtime.executeInWorker({
+          mode: 'run',
+          entry: 'main.js',
+          files: { 'main.js': 'globalThis.__CODELAB_FAIL_CLOSED_SPY__();' }
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.exitCode, 1);
+        assert.equal(hostExecuted, 0, 'throwing new Worker must NOT execute on main thread');
+        assert.match(res.stderr, /CSP blocked Blob Worker/);
+
+        // Explicit opt-in still works
+        const optInRes = await runtime.executeInWorker({
+          mode: 'run',
+          entry: 'main.js',
+          allowMainThreadFallback: true,
+          files: { 'main.js': 'globalThis.__CODELAB_FAIL_CLOSED_SPY__(); console.log("opt-in");' }
+        });
+        assert.equal(optInRes.ok, true);
+        assert.equal(hostExecuted, 1);
+      } finally {
+        runtime.destroyWorkerPool();
+        restoreWorker();
+      }
+
+      // 10b. Pre-start worker.onerror fails closed by default
+      restoreWorker = defineGlobal(
+        'Worker',
+        class PreStartErrorWorker {
+          postMessage() {
+            queueMicrotask(() => {
+              if (this.onerror) this.onerror({ message: 'Failed to load worker script' });
+            });
+          }
+          terminate() {}
+        }
+      );
+      try {
+        const res = await runtime.executeInWorker({
+          mode: 'run',
+          entry: 'main.js',
+          files: { 'main.js': 'globalThis.__CODELAB_FAIL_CLOSED_SPY__();' }
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.exitCode, 1);
+        assert.equal(hostExecuted, 1, 'pre-start worker.onerror must NOT execute on main thread');
+        assert.match(res.stderr, /Failed to load worker script/);
+      } finally {
+        runtime.destroyWorkerPool();
+        restoreWorker();
+      }
+
+      // 10c. Missing Worker global fails closed by default
+      restoreWorker = defineGlobal('Worker', undefined);
+      try {
+        const res = await runtime.executeInWorker({
+          mode: 'run',
+          entry: 'main.js',
+          files: { 'main.js': 'globalThis.__CODELAB_FAIL_CLOSED_SPY__();' }
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.exitCode, 1);
+        assert.equal(res.error && res.error.code, 'WORKER_ISOLATION_UNAVAILABLE');
+        assert.equal(hostExecuted, 1, 'missing Worker must NOT execute on main thread');
+      } finally {
+        runtime.destroyWorkerPool();
+        restoreWorker();
+      }
+    } finally {
+      restoreSpy();
+      restoreBlob();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
   console.log(`\nWorker VFS Delta Suite Complete: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();
