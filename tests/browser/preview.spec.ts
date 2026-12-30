@@ -371,3 +371,139 @@ test('concurrent port launches coalesce into one summary toast, sync status bar 
   });
   await expect(statusPorts).toBeHidden();
 });
+
+test('preview console pill badges, severity filters, search, jump links, and clear-on-reload work end-to-end', async ({
+  page
+}) => {
+  await mountPreview(
+    page,
+    `<!doctype html><html><body><h1 id="title">Console Demo</h1><script>
+      console.log("hello-info");
+      console.warn("careful-warn");
+      setTimeout(() => {
+        const err = new Error("demo-boom");
+        err.stack = "Error: demo-boom\\n    at http://127.0.0.1:3000/src/demo.js:3:7";
+        window.dispatchEvent(new ErrorEvent("error", {
+          message: "demo-boom",
+          filename: "http://127.0.0.1:3000/src/demo.js",
+          lineno: 3,
+          colno: 7,
+          error: err
+        }));
+      }, 30);
+    </script></body></html>`,
+    {
+      files: {
+        'index.js': '',
+        'src/demo.js': 'const x = 1;\nconst y = 2;\nthrow new Error("demo-boom");\n'
+      }
+    }
+  );
+
+  // Collapsed pill must show distinct error and warning badges while console drawer is closed
+  const consoleDrawer = page.locator('#cl-preview-console');
+  const pill = page.locator('#cl-preview-console-pill');
+  await expect(consoleDrawer).toBeHidden();
+  await expect(pill).toHaveClass(/has-errors/, { timeout: 5000 });
+  await expect(pill.locator('.codelab-preview-console-badge--error')).toContainText('1');
+  await expect(pill.locator('.codelab-preview-console-badge--warn')).toContainText('1');
+
+  // Clicking the red pill opens console filtered to errors
+  await pill.click();
+  await expect(consoleDrawer).toBeVisible();
+  const body = page.locator('#cl-preview-console-body');
+  await expect(body).toContainText('demo-boom');
+  await expect(body).not.toContainText('hello-info');
+
+  // Click workspace jump link -> opens src/demo.js at line 3, col 7
+  const jumpBtn = body.locator('[data-cl-action="preview-console-jump"]').first();
+  await expect(jumpBtn).toContainText('src/demo.js:3');
+  await jumpBtn.click();
+  const jumpState = await page.evaluate(() => {
+    const ide = (window as any).__codelabTest.ide;
+    return { activeTab: ide.activeTab, cursorPos: ide.cursorPos };
+  });
+  expect(jumpState.activeTab).toBe('src/demo.js');
+  expect(jumpState.cursorPos.lineNumber).toBe(3);
+  expect(jumpState.cursorPos.column).toBe(7);
+
+  // Switch filter to All and search by keyword without losing buffered logs
+  await page.locator('[data-cl-action="preview-console-filter"][data-level="all"]').click();
+  await expect(body).toContainText('hello-info');
+  await expect(body).toContainText('careful-warn');
+  await expect(body).toContainText('demo-boom');
+
+  const searchInput = page.locator('#cl-preview-console-search');
+  await searchInput.fill('careful');
+  await expect(body).toContainText('careful-warn');
+  await expect(body).not.toContainText('hello-info');
+  await searchInput.fill('');
+
+  // Toggle Clear on reload off -> reload preserves buffered logs
+  const clearOnReloadBtn = page.locator('#cl-preview-console-clear-reload');
+  await expect(clearOnReloadBtn).toHaveAttribute('aria-pressed', 'true');
+  await clearOnReloadBtn.click();
+  await expect(clearOnReloadBtn).toHaveAttribute('aria-pressed', 'false');
+
+  const beforeReloadCount = await page.evaluate(
+    () => (window as any).__codelabTest.ide.previewState.consoleLogs.length
+  );
+  await page.locator('[data-cl-action="preview-reload"]').filter({ visible: true }).first().click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as any).__codelabTest.ide.previewState.consoleLogs.length)
+    )
+    .toBeGreaterThanOrEqual(beforeReloadCount);
+});
+
+test('preview console JS REPL evaluates sync, async, circular, and throwing expressions with history', async ({
+  page
+}) => {
+  await mountPreview(
+    page,
+    '<!doctype html><html><body><h1 id="repl-heading">Hello REPL</h1><script>window.__replVal = 40;</script></body></html>'
+  );
+
+  // Open console drawer
+  await page.locator('[data-cl-action="preview-console-toggle"]').first().click();
+  const repl = page.locator('#cl-preview-console-repl');
+  const body = page.locator('#cl-preview-console-body');
+  await expect(repl).toBeVisible();
+
+  // 1. Sync expression reading live preview DOM & window state
+  await repl.fill('window.__replVal + 2');
+  await repl.press('Enter');
+  await expect(body).toContainText('42', { timeout: 5000 });
+
+  await repl.fill('document.getElementById("repl-heading").textContent');
+  await repl.press('Enter');
+  await expect(body).toContainText('"Hello REPL"', { timeout: 5000 });
+
+  // 2. Async Promise resolution
+  await repl.fill('Promise.resolve({ ok: true, n: 7 })');
+  await repl.press('Enter');
+  await expect(body).toContainText('{"ok":true,"n":7}', { timeout: 5000 });
+
+  // 3. Circular object serialization
+  await repl.fill('(() => { const o = { a: 1 }; o.self = o; return o; })()');
+  await repl.press('Enter');
+  await expect(body).toContainText('[Circular]', { timeout: 5000 });
+
+  // 4. Throwing expression renders error row without crashing
+  await repl.fill('nonExistentVar.boom()');
+  await repl.press('Enter');
+  await expect(body.locator('.codelab-preview-console__row--repl-error')).toContainText(
+    /ReferenceError/i,
+    { timeout: 5000 }
+  );
+
+  // 5. Up/Down arrow history navigation
+  await repl.press('ArrowUp');
+  await expect(repl).toHaveValue('nonExistentVar.boom()');
+  await repl.press('ArrowUp');
+  await expect(repl).toHaveValue('(() => { const o = { a: 1 }; o.self = o; return o; })()');
+  await repl.press('ArrowDown');
+  await expect(repl).toHaveValue('nonExistentVar.boom()');
+  await repl.press('ArrowDown');
+  await expect(repl).toHaveValue('');
+});

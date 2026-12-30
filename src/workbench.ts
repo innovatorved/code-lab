@@ -1590,6 +1590,13 @@ class CodeLabWorkbench {
       maximized: false,
       consoleOpen: false,
       consoleLogs: [],
+      consoleFilter: 'all', // 'all' | 'info' | 'warn' | 'error'
+      consoleSearch: '',
+      consoleClearOnReload: true,
+      replHistory: [],
+      replHistoryIdx: -1,
+      replDraft: '',
+      runtimeError: null,
       loading: false,
       error: null,
       srcdoc: '',
@@ -1597,6 +1604,8 @@ class CodeLabWorkbench {
       stale: false,
       autoReload: true
     };
+    this._previewEvalSeq = 0;
+    this._pendingPreviewEvals = new Map();
     this.previewHistory = [];
     this.previewHistoryIdx = -1;
     this._previewSwReady = false;
@@ -14597,38 +14606,72 @@ class CodeLabWorkbench {
           type: level === 'error' ? 'stderr' : 'stdout',
           text: `[Preview ${level.toUpperCase()}] ${text}`
         });
-        if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
-        this.previewState.consoleLogs.push({
+        this._pushPreviewConsoleEntry({
           level,
+          kind: 'console',
           text,
           timestamp: new Date().toLocaleTimeString()
         });
-        if (this.previewState.consoleLogs.length > 200) this.previewState.consoleLogs.shift();
         this._updatePreviewConsoleUI();
         this._emitEvent('preview-console', { level, text, args });
       } else if (data.type === 'codelab:preview-error') {
         const msg = String(data.message || 'Uncaught runtime error');
-        this.previewState.runtimeError = {
+        const runtimeErr = {
           message: msg,
           file: data.file ? String(data.file) : null,
           line: typeof data.line === 'number' ? data.line : null,
           col: typeof data.col === 'number' ? data.col : null,
           stack: data.stack ? String(data.stack) : null
         };
+        this.previewState.runtimeError = runtimeErr;
         this._pushTerminalLog({
           type: 'stderr',
-          text: `[Preview ERROR] ${msg}${data.stack ? '\n' + String(data.stack) : ''}`
+          text: `[Preview ERROR] ${msg}${runtimeErr.stack ? '\n' + runtimeErr.stack : ''}`
         });
-        if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
-        this.previewState.consoleLogs.push({
+        this._pushPreviewConsoleEntry({
           level: 'error',
-          text: `${msg}${data.stack ? '\n' + String(data.stack) : ''}`,
+          kind: 'error',
+          text: `${msg}${runtimeErr.stack ? '\n' + runtimeErr.stack : ''}`,
+          file: runtimeErr.file,
+          line: runtimeErr.line,
+          col: runtimeErr.col,
+          stack: runtimeErr.stack,
           timestamp: new Date().toLocaleTimeString()
         });
         this._updatePreviewConsoleUI();
         this._emitEvent('preview-error', this.previewState.runtimeError);
       } else if (data.type === 'codelab:preview-error-clear') {
         this.previewState.runtimeError = null;
+        this._updatePreviewConsoleUI();
+      } else if (data.type === 'codelab:preview-eval-result' && data.reqId) {
+        const reqId = String(data.reqId);
+        const pending = this._pendingPreviewEvals ? this._pendingPreviewEvals.get(reqId) : null;
+        if (!pending) return;
+        if (pending.timer) clearTimeout(pending.timer);
+        this._pendingPreviewEvals.delete(reqId);
+        if (data.ok) {
+          this._pushPreviewConsoleEntry({
+            level: 'info',
+            kind: 'repl-out',
+            text: String(data.value !== undefined ? data.value : 'undefined'),
+            timestamp: new Date().toLocaleTimeString()
+          });
+        } else {
+          this._pushPreviewConsoleEntry({
+            level: 'error',
+            kind: 'repl-error',
+            text: String(data.error || 'Evaluation error'),
+            stack: data.stack ? String(data.stack) : null,
+            timestamp: new Date().toLocaleTimeString()
+          });
+        }
+        this._updatePreviewConsoleUI();
+        this._emitEvent('preview-eval-result', {
+          reqId,
+          ok: Boolean(data.ok),
+          value: data.value,
+          error: data.error
+        });
       } else if (data.type === 'codelab:preview-fetch') {
         const reqId = data.reqId || data.id;
         const targetPort =
@@ -15282,14 +15325,272 @@ class CodeLabWorkbench {
     }
   }
 
-  _togglePreviewConsole() {
-    this.previewState.consoleOpen = !this.previewState.consoleOpen;
+  _pushPreviewConsoleEntry(entry) {
+    if (!Array.isArray(this.previewState.consoleLogs)) this.previewState.consoleLogs = [];
+    this.previewState.consoleLogs.push(entry);
+    while (this.previewState.consoleLogs.length > 200) {
+      this.previewState.consoleLogs.shift();
+    }
+  }
+
+  _resolveWorkspacePreviewFile(rawFile) {
+    if (!rawFile || typeof rawFile !== 'string' || !this.files) return null;
+    const trimmed = rawFile.trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('data:') ||
+      lower.startsWith('blob:') ||
+      lower.startsWith('about:') ||
+      lower.startsWith('javascript:')
+    ) {
+      return null;
+    }
+
+    let candidatePath = trimmed;
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      try {
+        const u = new URL(trimmed);
+        const hostOrigin =
+          typeof window !== 'undefined' && window.location && window.location.origin
+            ? window.location.origin
+            : '';
+        const isLocalHost =
+          u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '0.0.0.0';
+        const isHostOrigin = Boolean(
+          hostOrigin && hostOrigin !== 'null' && u.origin === hostOrigin
+        );
+        const isPreviewPath = u.pathname && u.pathname.startsWith('/__preview/');
+        if (!isLocalHost && !isHostOrigin && !isPreviewPath) {
+          return null;
+        }
+        candidatePath = u.pathname || '';
+      } catch (err) {
+        void err;
+        return null;
+      }
+    }
+
+    candidatePath = candidatePath.split('?')[0].split('#')[0];
+    if (candidatePath.startsWith('/__preview/')) {
+      const rest = candidatePath.slice('/__preview/'.length);
+      const slashIdx = rest.indexOf('/');
+      candidatePath = slashIdx === -1 ? '' : rest.slice(slashIdx + 1);
+    } else if (candidatePath.startsWith('/workspace/')) {
+      candidatePath = candidatePath.slice('/workspace/'.length);
+    }
+    candidatePath = candidatePath.replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!candidatePath) return null;
+
+    if (Object.prototype.hasOwnProperty.call(this.files, candidatePath)) {
+      return candidatePath;
+    }
+    try {
+      const decoded = decodeURIComponent(candidatePath);
+      if (Object.prototype.hasOwnProperty.call(this.files, decoded)) {
+        return decoded;
+      }
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+
+  _resolvePreviewSourceLocation(file, line, col, stack) {
+    const directWorkspaceFile = this._resolveWorkspacePreviewFile(file);
+    if (directWorkspaceFile) {
+      return {
+        file: directWorkspaceFile,
+        line: Math.max(1, Math.floor(Number(line) || 1)),
+        col: Math.max(1, Math.floor(Number(col) || 1))
+      };
+    }
+    if (typeof stack === 'string' && stack) {
+      const lines = stack.split('\n');
+      const locRe =
+        /\(?((?:https?:\/\/[^\s)]+|\/[^\s):]+|[^\s():/]+(?:\/[^\s):]+)*)):(\d+)(?::(\d+))?\)?/;
+      for (const stackLine of lines) {
+        const match = stackLine.match(locRe);
+        if (!match) continue;
+        const resolved = this._resolveWorkspacePreviewFile(match[1]);
+        if (resolved) {
+          return {
+            file: resolved,
+            line: Math.max(1, Math.floor(Number(match[2]) || 1)),
+            col: Math.max(1, Math.floor(Number(match[3]) || 1))
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  _jumpToPreviewSource(file, line, col) {
+    const resolved = this._resolveWorkspacePreviewFile(file);
+    if (!resolved) return false;
+    this.openFile(resolved);
+    if (typeof this._revealLineColInActiveEditor === 'function') {
+      this._revealLineColInActiveEditor(line || 1, col || 1);
+    }
+    return true;
+  }
+
+  _togglePreviewConsole(opts = null) {
+    const wasOpen = Boolean(this.previewState.consoleOpen);
+    this.previewState.consoleOpen = !wasOpen;
+    if (!wasOpen && opts && opts.filterErrors) {
+      this.previewState.consoleFilter = 'error';
+    }
     this._updatePreviewConsoleUI();
   }
 
   _clearPreviewConsole() {
     this.previewState.consoleLogs = [];
+    this.previewState.runtimeError = null;
     this._updatePreviewConsoleUI();
+  }
+
+  _setPreviewConsoleFilter(level) {
+    const next = ['all', 'info', 'warn', 'error'].includes(level) ? level : 'all';
+    this.previewState.consoleFilter = next;
+    this._updatePreviewConsoleUI();
+  }
+
+  _togglePreviewConsoleClearOnReload() {
+    this.previewState.consoleClearOnReload = this.previewState.consoleClearOnReload === false;
+    this._updatePreviewConsoleUI();
+  }
+
+  _cancelPendingPreviewEvals(reason = '') {
+    if (!this._pendingPreviewEvals || this._pendingPreviewEvals.size === 0) return;
+    for (const pending of this._pendingPreviewEvals.values()) {
+      if (pending && pending.timer) clearTimeout(pending.timer);
+    }
+    const hadPending = this._pendingPreviewEvals.size > 0;
+    this._pendingPreviewEvals.clear();
+    if (hadPending && reason) {
+      this._pushPreviewConsoleEntry({
+        level: 'warn',
+        kind: 'repl-error',
+        text: reason,
+        timestamp: new Date().toLocaleTimeString()
+      });
+    }
+  }
+
+  _evalPreviewExpression(rawExpr) {
+    const expr = String(rawExpr || '').trim();
+    if (!expr) return null;
+
+    if (!Array.isArray(this.previewState.replHistory)) this.previewState.replHistory = [];
+    const hist = this.previewState.replHistory;
+    if (hist.length === 0 || hist[hist.length - 1] !== expr) {
+      hist.push(expr);
+      if (hist.length > 100) hist.shift();
+    }
+    this.previewState.replHistoryIdx = -1;
+    this.previewState.replDraft = '';
+
+    this._pushPreviewConsoleEntry({
+      level: 'info',
+      kind: 'repl-in',
+      text: expr,
+      timestamp: new Date().toLocaleTimeString()
+    });
+
+    const iframe = this.container ? this.container.querySelector('#cl-preview-iframe') : null;
+    if (
+      !iframe ||
+      !iframe.contentWindow ||
+      typeof iframe.contentWindow.postMessage !== 'function'
+    ) {
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: 'No active preview frame available to evaluate expression.',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+      return null;
+    }
+
+    const reqId = `cl_eval_${++this._previewEvalSeq}_${Date.now()}`;
+    const timeoutMs =
+      Number(this._previewEvalTimeoutMs) > 0 ? Number(this._previewEvalTimeoutMs) : 4000;
+    const timer = setTimeout(() => {
+      if (!this._pendingPreviewEvals || !this._pendingPreviewEvals.has(reqId)) return;
+      this._pendingPreviewEvals.delete(reqId);
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: 'Evaluation timed out (preview frame did not respond or was reloaded).',
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+    }, timeoutMs);
+
+    if (!this._pendingPreviewEvals) this._pendingPreviewEvals = new Map();
+    this._pendingPreviewEvals.set(reqId, { timer, expr });
+    this._updatePreviewConsoleUI();
+
+    try {
+      iframe.contentWindow.postMessage(
+        {
+          type: 'codelab:preview-eval',
+          reqId,
+          code: expr
+        },
+        '*'
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      this._pendingPreviewEvals.delete(reqId);
+      this._pushPreviewConsoleEntry({
+        level: 'error',
+        kind: 'repl-error',
+        text: `Failed to send expression to preview frame: ${String((err && err.message) || err)}`,
+        timestamp: new Date().toLocaleTimeString()
+      });
+      this._updatePreviewConsoleUI();
+      return null;
+    }
+    return reqId;
+  }
+
+  _navigatePreviewReplHistory(inputEl, direction) {
+    const hist = Array.isArray(this.previewState.replHistory) ? this.previewState.replHistory : [];
+    if (!hist.length || !inputEl) return;
+
+    if (direction < 0) {
+      if (this.previewState.replHistoryIdx === -1) {
+        this.previewState.replDraft = inputEl.value || '';
+        this.previewState.replHistoryIdx = hist.length - 1;
+      } else if (this.previewState.replHistoryIdx > 0) {
+        this.previewState.replHistoryIdx -= 1;
+      }
+      inputEl.value = hist[this.previewState.replHistoryIdx] || '';
+    } else if (direction > 0) {
+      if (this.previewState.replHistoryIdx === -1) return;
+      if (this.previewState.replHistoryIdx < hist.length - 1) {
+        this.previewState.replHistoryIdx += 1;
+        inputEl.value = hist[this.previewState.replHistoryIdx] || '';
+      } else {
+        this.previewState.replHistoryIdx = -1;
+        inputEl.value = this.previewState.replDraft || '';
+      }
+    }
+  }
+
+  _matchesPreviewConsoleFilter(entry, filter, searchLower) {
+    const level = entry && entry.level ? String(entry.level) : 'log';
+    if (filter === 'info' && level !== 'info' && level !== 'log') return false;
+    if (filter === 'warn' && level !== 'warn') return false;
+    if (filter === 'error' && level !== 'error') return false;
+    if (searchLower) {
+      const hay = `${entry.text || ''} ${entry.file || ''} ${entry.stack || ''}`.toLowerCase();
+      if (!hay.includes(searchLower)) return false;
+    }
+    return true;
   }
 
   _updatePreviewConsoleUI() {
@@ -15298,31 +15599,146 @@ class CodeLabWorkbench {
     const consoleBody = this.container.querySelector('#cl-preview-console-body');
     const consolePill = this.container.querySelector('#cl-preview-console-pill');
     const consoleBtn = this.container.querySelector('[data-cl-action="preview-console-toggle"]');
+    const errorStrip = this.container.querySelector('#cl-preview-console-error-strip');
+    const clearOnReloadBtn = this.container.querySelector('#cl-preview-console-clear-reload');
     const logs = Array.isArray(this.previewState.consoleLogs) ? this.previewState.consoleLogs : [];
+    const activeFilter = this.previewState.consoleFilter || 'all';
+    const searchQuery = String(this.previewState.consoleSearch || '').trim();
+    const searchLower = searchQuery.toLowerCase();
+
+    let errorCount = 0;
+    let warnCount = 0;
+    let infoCount = 0;
+    for (const entry of logs) {
+      if (entry.level === 'error') errorCount += 1;
+      else if (entry.level === 'warn') warnCount += 1;
+      else infoCount += 1;
+    }
+
     if (consolePill) {
-      consolePill.textContent = String(logs.length);
+      consolePill.classList.toggle('has-errors', errorCount > 0);
+      consolePill.classList.toggle('has-warnings', errorCount === 0 && warnCount > 0);
+      if (errorCount > 0 || warnCount > 0) {
+        const parts = [];
+        if (errorCount > 0) {
+          parts.push(
+            `<span class="codelab-preview-console-badge codelab-preview-console-badge--error" title="${errorCount} error${errorCount === 1 ? '' : 's'}">✕ ${errorCount}</span>`
+          );
+        }
+        if (warnCount > 0) {
+          parts.push(
+            `<span class="codelab-preview-console-badge codelab-preview-console-badge--warn" title="${warnCount} warning${warnCount === 1 ? '' : 's'}">⚠ ${warnCount}</span>`
+          );
+        }
+        consolePill.innerHTML = parts.join('');
+      } else {
+        consolePill.textContent = String(logs.length);
+      }
     }
     if (consoleBtn) {
       consoleBtn.classList.toggle('active', Boolean(this.previewState.consoleOpen));
+      consoleBtn.classList.toggle('has-errors', errorCount > 0);
+      consoleBtn.classList.toggle('has-warnings', errorCount === 0 && warnCount > 0);
     }
     if (consoleDrawer) {
       consoleDrawer.style.display = this.previewState.consoleOpen ? 'flex' : 'none';
     }
+
+    const filterBtns = this.container.querySelectorAll('[data-cl-action="preview-console-filter"]');
+    if (filterBtns && filterBtns.forEach) {
+      const counts = { all: logs.length, info: infoCount, warn: warnCount, error: errorCount };
+      filterBtns.forEach((btn) => {
+        const lvl = btn.dataset && btn.dataset.level ? btn.dataset.level : 'all';
+        const isActive = lvl === activeFilter;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        const countEl = btn.querySelector('.codelab-preview-console__filter-count');
+        if (countEl) {
+          countEl.textContent = String(counts[lvl] || 0);
+        }
+      });
+    }
+
+    if (clearOnReloadBtn) {
+      const enabled = this.previewState.consoleClearOnReload !== false;
+      clearOnReloadBtn.classList.toggle('active', enabled);
+      clearOnReloadBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    }
+
+    if (errorStrip) {
+      const rtErr = this.previewState.runtimeError;
+      if (rtErr && rtErr.message) {
+        const loc = this._resolvePreviewSourceLocation(
+          rtErr.file,
+          rtErr.line,
+          rtErr.col,
+          rtErr.stack
+        );
+        const locHtml = loc
+          ? `<button type="button" class="codelab-preview-console__source-link" data-cl-action="preview-console-jump" data-file="${escapeHtml(loc.file)}" data-line="${loc.line}" data-col="${loc.col}">${escapeHtml(loc.file)}:${loc.line}</button>`
+          : rtErr.file
+            ? `<span class="codelab-preview-console__source-external">${escapeHtml(rtErr.file)}${rtErr.line ? `:${rtErr.line}` : ''}</span>`
+            : '';
+        errorStrip.innerHTML = `<span class="codelab-preview-console__error-strip-msg">✕ ${escapeHtml(rtErr.message)}</span>${locHtml}`;
+        errorStrip.hidden = false;
+        errorStrip.style.display = 'flex';
+      } else {
+        errorStrip.innerHTML = '';
+        errorStrip.hidden = true;
+        errorStrip.style.display = 'none';
+      }
+    }
+
     if (consoleBody) {
       if (logs.length === 0) {
         consoleBody.innerHTML = `<div class="codelab-preview-console__empty">No console output from preview frame yet.</div>`;
       } else {
-        consoleBody.innerHTML = logs
-          .map(
-            (entry) => `
-            <div class="codelab-preview-console__row codelab-preview-console__row--${escapeHtml(entry.level || 'log')}">
+        const filtered = logs.filter((entry) =>
+          this._matchesPreviewConsoleFilter(entry, activeFilter, searchLower)
+        );
+        if (filtered.length === 0) {
+          consoleBody.innerHTML = `<div class="codelab-preview-console__empty">No matching console entries.</div>`;
+        } else {
+          consoleBody.innerHTML = filtered
+            .map((entry) => {
+              const kind = entry.kind || 'console';
+              const level = entry.level || 'log';
+              const rowKindClass =
+                kind !== 'console' ? ` codelab-preview-console__row--${escapeHtml(kind)}` : '';
+              const prefix =
+                kind === 'repl-in'
+                  ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--in" aria-hidden="true">&gt;</span>'
+                  : kind === 'repl-out'
+                    ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--out" aria-hidden="true">&larr;</span>'
+                    : kind === 'repl-error'
+                      ? '<span class="codelab-preview-console__prefix codelab-preview-console__prefix--err" aria-hidden="true">✕</span>'
+                      : '';
+              const loc =
+                level === 'error'
+                  ? this._resolvePreviewSourceLocation(
+                      entry.file,
+                      entry.line,
+                      entry.col,
+                      entry.stack
+                    )
+                  : null;
+              const sourceHtml = loc
+                ? `<button type="button" class="codelab-preview-console__source-link" data-cl-action="preview-console-jump" data-file="${escapeHtml(loc.file)}" data-line="${loc.line}" data-col="${loc.col}">${escapeHtml(loc.file)}:${loc.line}</button>`
+                : entry.file
+                  ? `<span class="codelab-preview-console__source-external">${escapeHtml(entry.file)}${entry.line ? `:${entry.line}` : ''}</span>`
+                  : '';
+              return `
+            <div class="codelab-preview-console__row codelab-preview-console__row--${escapeHtml(level)}${rowKindClass}">
               <span class="codelab-preview-console__time">${escapeHtml(entry.timestamp || '')}</span>
+              ${prefix}
               <span class="codelab-preview-console__text">${escapeHtml(entry.text || '')}</span>
+              ${sourceHtml}
             </div>
-          `
-          )
-          .join('');
-        consoleBody.scrollTop = consoleBody.scrollHeight;
+          `;
+            })
+            .join('');
+          consoleBody.scrollTop = consoleBody.scrollHeight;
+        }
       }
     }
   }
@@ -15493,13 +15909,28 @@ class CodeLabWorkbench {
           </div>
           <div class="codelab-preview-console" id="cl-preview-console" style="display:${this.previewState.consoleOpen ? 'flex' : 'none'}">
             <div class="codelab-preview-console__bar">
-              <span>Preview Console</span>
-              <div style="display:flex;align-items:center;gap:6px;">
+              <div class="codelab-preview-console__bar-left">
+                <span class="codelab-preview-console__title">Console</span>
+                <div class="codelab-preview-console__filters" role="group" aria-label="Filter console by severity">
+                  <button type="button" class="codelab-preview-console__filter-btn ${(this.previewState.consoleFilter || 'all') === 'all' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="all" aria-pressed="${(this.previewState.consoleFilter || 'all') === 'all' ? 'true' : 'false'}">All <span class="codelab-preview-console__filter-count">${logsCount}</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'info' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="info" aria-pressed="${this.previewState.consoleFilter === 'info' ? 'true' : 'false'}">Info <span class="codelab-preview-console__filter-count">0</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'warn' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="warn" aria-pressed="${this.previewState.consoleFilter === 'warn' ? 'true' : 'false'}">Warn <span class="codelab-preview-console__filter-count">0</span></button>
+                  <button type="button" class="codelab-preview-console__filter-btn ${this.previewState.consoleFilter === 'error' ? 'active' : ''}" data-cl-action="preview-console-filter" data-level="error" aria-pressed="${this.previewState.consoleFilter === 'error' ? 'true' : 'false'}">Error <span class="codelab-preview-console__filter-count">0</span></button>
+                </div>
+                <input type="search" class="codelab-preview-console__search" id="cl-preview-console-search" value="${escapeHtml(this.previewState.consoleSearch || '')}" placeholder="Filter logs..." aria-label="Filter console logs" />
+              </div>
+              <div class="codelab-preview-console__bar-right">
+                <button type="button" class="codelab-btn codelab-btn--sm codelab-preview-console__toggle ${this.previewState.consoleClearOnReload !== false ? 'active' : ''}" id="cl-preview-console-clear-reload" data-cl-action="preview-console-clear-on-reload-toggle" aria-pressed="${this.previewState.consoleClearOnReload !== false ? 'true' : 'false'}" title="Clear console logs and errors when preview reloads">Clear on reload</button>
                 <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-console-clear">Clear</button>
                 <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-console-toggle">Close</button>
               </div>
             </div>
+            <div class="codelab-preview-console__error-strip" id="cl-preview-console-error-strip" hidden style="display:none"></div>
             <div class="codelab-preview-console__body" id="cl-preview-console-body"></div>
+            <div class="codelab-preview-console__repl">
+              <span class="codelab-preview-console__repl-prompt" aria-hidden="true">&gt;</span>
+              <input type="text" class="codelab-preview-console__repl-input" id="cl-preview-console-repl" placeholder="Evaluate JS in preview (Enter to run, ↑/↓ history)..." aria-label="Preview JavaScript REPL" autocomplete="off" spellcheck="false" />
+            </div>
           </div>
           ${
             servers.length
@@ -15539,6 +15970,12 @@ class CodeLabWorkbench {
       return Promise.resolve();
     }
     this._syncFilesToShellVfs();
+    this._cancelPendingPreviewEvals();
+    if (this.previewState.consoleClearOnReload !== false) {
+      this.previewState.consoleLogs = [];
+      this.previewState.runtimeError = null;
+      this._updatePreviewConsoleUI();
+    }
     const fullUrl = this._previewUrl();
     this.previewState.loading = true;
     this.previewState.error = null;
@@ -18104,6 +18541,11 @@ class CodeLabWorkbench {
     onContainer('input', (e) => {
       if (!e || !e.target) return;
       const t = e.target;
+      if (t.id === 'cl-preview-console-search') {
+        this.previewState.consoleSearch = t.value || '';
+        this._updatePreviewConsoleUI();
+        return;
+      }
       if (t.id === 'cl-search-input') {
         if (!this._searchState) {
           this._searchState = {
@@ -18545,6 +18987,27 @@ class CodeLabWorkbench {
         e.preventDefault();
         this._previewGo(previewInput.value);
         return;
+      }
+      const previewReplInput = hasClosest ? target.closest('#cl-preview-console-repl') : null;
+      if (previewReplInput) {
+        if (e.key === 'Enter') {
+          if (e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          const expr = previewReplInput.value || '';
+          previewReplInput.value = '';
+          this._evalPreviewExpression(expr);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this._navigatePreviewReplHistory(previewReplInput, -1);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this._navigatePreviewReplHistory(previewReplInput, 1);
+          return;
+        }
       }
       if (!this.keybindings && (e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
@@ -19779,9 +20242,29 @@ class CodeLabWorkbench {
         } else if (action === 'preview-maximize') {
           this._togglePreviewMaximize();
         } else if (action === 'preview-console-toggle') {
-          this._togglePreviewConsole();
+          const clickedPill =
+            e &&
+            e.target &&
+            typeof e.target.closest === 'function' &&
+            Boolean(e.target.closest('#cl-preview-console-pill'));
+          const hasErrors =
+            Array.isArray(this.previewState.consoleLogs) &&
+            this.previewState.consoleLogs.some((entry) => entry.level === 'error');
+          this._togglePreviewConsole({
+            filterErrors: Boolean(clickedPill && !this.previewState.consoleOpen && hasErrors)
+          });
         } else if (action === 'preview-console-clear') {
           this._clearPreviewConsole();
+        } else if (action === 'preview-console-filter') {
+          this._setPreviewConsoleFilter(actionBtn.dataset.level || 'all');
+        } else if (action === 'preview-console-clear-on-reload-toggle') {
+          this._togglePreviewConsoleClearOnReload();
+        } else if (action === 'preview-console-jump') {
+          this._jumpToPreviewSource(
+            actionBtn.dataset.file || '',
+            Number(actionBtn.dataset.line) || 1,
+            Number(actionBtn.dataset.col) || 1
+          );
         } else if (action === 'open-port-client') {
           const port = actionBtn.dataset.port || actionBtn.dataset.clPort;
           if (port) {
@@ -32653,6 +33136,7 @@ class CodeLabWorkbench {
       window.removeEventListener('message', this._previewViolationHandler);
     }
     this._previewViolationHandler = null;
+    this._cancelPendingPreviewEvals();
     if (this._splitterResizeObserver) {
       this._splitterResizeObserver.disconnect();
       this._splitterResizeObserver = null;
