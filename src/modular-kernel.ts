@@ -1,6 +1,326 @@
+import {
+  captureCurrentScriptSrc,
+  loadBrowserScriptChunk,
+  loadNodeChunkAsync,
+  loadNodeChunkSync,
+  resolveChunkUrl
+} from './chunk-loader';
+
 export * from '../packages/core/src/index';
 export * from '../packages/fs/src/index';
 export * from '../packages/settings/src/index';
 export * from '../packages/commands/src/index';
-export * from '../packages/sql/src/index';
-export * from '../packages/ui/src/index';
+
+// Re-export only eager UI core modules in the umbrella kernel; heavy modal/tab
+// dialog controllers (`SettingsDialogController`, `KeybindingsEditorController`)
+// are emitted as a standalone lazy chunk at `dist/chunks/ui-dialogs.js`.
+export {
+  type ThemeKind,
+  type ThemeDefinition,
+  type IThemeService,
+  DARK_THEME,
+  LIGHT_THEME,
+  HIGH_CONTRAST_THEME,
+  IThemeServiceId,
+  pickContrastingFg,
+  parseCustomTheme,
+  ThemeService
+} from '../packages/ui/src/themes';
+export {
+  type PanelContribution,
+  type LanguageContribution,
+  type PluginContributions,
+  type PluginActivationContext,
+  type CodeLabPluginManifest,
+  type RegisteredPluginInfo,
+  type IPluginRegistry,
+  IPluginRegistryId,
+  PluginRegistry
+} from '../packages/ui/src/plugin-registry';
+export {
+  type ModalDialogCloseReason,
+  type ModalDialogOptions,
+  type ModalDialogOpenOptions,
+  type ModalDialogCloseOptions,
+  getFocusableElements,
+  ModalDialogController
+} from '../packages/ui/src/modal-dialog';
+export {
+  type ObservabilitySnapshotInput,
+  scoreFuzzyFileMatch,
+  rankWorkspaceFiles,
+  renderObservabilityPanelHtml,
+  WorkbenchErrorBoundary
+} from '../packages/ui/src/observability';
+export {
+  type CodeLabKernelOptions,
+  type CodeLabKernel,
+  createCodeLabKernel
+} from '../packages/ui/src/kernel';
+export {
+  type TablistOrientation,
+  type TablistSyncOptions,
+  type TablistControllerOptions,
+  getVisibleTabElements,
+  syncTablistAria,
+  TablistController
+} from '../packages/ui/src/tablist-controller';
+
+const _capturedModularScriptSrc = captureCurrentScriptSrc();
+
+export interface LazyUiDialogsModule {
+  SettingsDialogController: new (...args: unknown[]) => unknown;
+  KeybindingsEditorController: new (...args: unknown[]) => unknown;
+  SETTINGS_COMPONENT_CSS?: string;
+  isLoneModifierKey?: (...args: unknown[]) => unknown;
+  formatPortableChord?: (...args: unknown[]) => unknown;
+  parseKeybindingsJsonc?: (...args: unknown[]) => unknown;
+  serializeKeybindingsJsonc?: (...args: unknown[]) => unknown;
+  doWhenClausesOverlap?: (...args: unknown[]) => unknown;
+  findKeybindingConflicts?: (...args: unknown[]) => unknown;
+  buildKeybindingRows?: (...args: unknown[]) => unknown;
+  filterKeybindingRows?: (...args: unknown[]) => unknown;
+  applyKeybindingRebind?: (...args: unknown[]) => unknown;
+  applyKeybindingUnbind?: (...args: unknown[]) => unknown;
+  applyKeybindingReset?: (...args: unknown[]) => unknown;
+  [key: string]: unknown;
+}
+
+export interface LazySqlPackModule {
+  createSqlEditor: (...args: unknown[]) => unknown;
+  formatSql: (...args: unknown[]) => unknown;
+  tokenizeSql: (...args: unknown[]) => unknown;
+  highlightSql: (...args: unknown[]) => unknown;
+  escapeSqlHtml: (...args: unknown[]) => unknown;
+  getDialectKeywords: (...args: unknown[]) => unknown;
+  getSqlBuiltinFunctions: (...args: unknown[]) => unknown;
+  extractTableAliases: (...args: unknown[]) => unknown;
+  completeSql: (...args: unknown[]) => unknown;
+  parseSqlEngineError: (...args: unknown[]) => unknown;
+  SQL_EDITOR_CSS: string;
+  ensureSqlStylesInjected: (...args: unknown[]) => unknown;
+  [key: string]: unknown;
+}
+
+let _cachedUiDialogs: LazyUiDialogsModule | null = null;
+let _uiDialogsLoadPromise: Promise<LazyUiDialogsModule | null> | null = null;
+let _uiDialogsUrl: string | null = null;
+
+function isUiDialogsModule(value: unknown): value is LazyUiDialogsModule {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.SettingsDialogController === 'function' &&
+    typeof rec.KeybindingsEditorController === 'function'
+  );
+}
+
+function unwrapUiDialogsModule(mod: unknown): LazyUiDialogsModule | null {
+  if (isUiDialogsModule(mod)) return mod;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    const def = (mod as { default?: unknown }).default;
+    if (isUiDialogsModule(def)) return def;
+  }
+  return null;
+}
+
+function readGlobalUiDialogs(): LazyUiDialogsModule | null {
+  if (_cachedUiDialogs) return _cachedUiDialogs;
+  const g = globalThis as unknown as { CodeLabUiDialogs?: unknown };
+  const resolved = unwrapUiDialogsModule(g.CodeLabUiDialogs);
+  if (resolved) {
+    _cachedUiDialogs = resolved;
+  }
+  return resolved;
+}
+
+export function setUiDialogsChunkUrl(url: string | null): void {
+  _uiDialogsUrl = typeof url === 'string' && url.trim().length > 0 ? url.trim() : null;
+}
+
+export function getUiDialogsSync(): LazyUiDialogsModule | null {
+  const existing = readGlobalUiDialogs();
+  if (existing) return existing;
+  const loaded = loadNodeChunkSync<LazyUiDialogsModule>(
+    'chunks/ui-dialogs.js',
+    unwrapUiDialogsModule,
+    readGlobalUiDialogs
+  );
+  if (loaded) {
+    _cachedUiDialogs = loaded;
+    const g = globalThis as unknown as { CodeLabUiDialogs?: unknown };
+    g.CodeLabUiDialogs = loaded;
+  }
+  return loaded;
+}
+
+export function ensureUiDialogs(explicitUrl?: string): Promise<LazyUiDialogsModule | null> {
+  const sync = getUiDialogsSync();
+  if (sync) return Promise.resolve(sync);
+  if (_uiDialogsLoadPromise && !explicitUrl) {
+    return _uiDialogsLoadPromise;
+  }
+
+  const run = async (): Promise<LazyUiDialogsModule | null> => {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const url = resolveChunkUrl('./chunks/ui-dialogs.js', {
+        explicitUrl,
+        configuredUrl: _uiDialogsUrl,
+        globalOverrideKey: '__CODELAB_UI_DIALOGS_URL__',
+        capturedScriptSrc: _capturedModularScriptSrc,
+        defaultFallbackPath: '/dist/chunks/ui-dialogs.js'
+      });
+      const loaded = await loadBrowserScriptChunk<LazyUiDialogsModule>(url, {
+        dataAttr: 'data-codelab-ui-dialogs',
+        readGlobal: readGlobalUiDialogs
+      });
+      if (loaded) {
+        _cachedUiDialogs = loaded;
+        return loaded;
+      }
+      return null;
+    }
+
+    const nodeLoaded = await loadNodeChunkAsync<LazyUiDialogsModule>(
+      'chunks/ui-dialogs.js',
+      unwrapUiDialogsModule,
+      readGlobalUiDialogs
+    );
+    if (nodeLoaded) {
+      _cachedUiDialogs = nodeLoaded;
+      const g = globalThis as unknown as { CodeLabUiDialogs?: unknown };
+      g.CodeLabUiDialogs = nodeLoaded;
+    }
+    return nodeLoaded;
+  };
+
+  const promise = run().finally(() => {
+    if (!explicitUrl) {
+      _uiDialogsLoadPromise = null;
+    }
+  });
+  if (!explicitUrl) {
+    _uiDialogsLoadPromise = promise;
+  }
+  return promise;
+}
+
+let _cachedSqlPack: LazySqlPackModule | null = null;
+let _sqlPackLoadPromise: Promise<LazySqlPackModule | null> | null = null;
+let _sqlPackUrl: string | null = null;
+
+function isRealSqlPack(value: unknown): value is LazySqlPackModule {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  if (rec.__codelabSqlLazy === true) return false;
+  return typeof rec.createSqlEditor === 'function' && typeof rec.formatSql === 'function';
+}
+
+function unwrapSqlPack(mod: unknown): LazySqlPackModule | null {
+  if (isRealSqlPack(mod)) return mod;
+  if (mod && typeof mod === 'object' && 'default' in mod) {
+    const def = (mod as { default?: unknown }).default;
+    if (isRealSqlPack(def)) return def;
+  }
+  return null;
+}
+
+function readGlobalSqlPack(): LazySqlPackModule | null {
+  if (_cachedSqlPack) return _cachedSqlPack;
+  const g = globalThis as unknown as {
+    CodeLabSql?: unknown;
+    CodeLab?: { sql?: unknown; CodeLabSql?: unknown };
+  };
+  const candidates = [g.CodeLabSql, g.CodeLab?.sql, g.CodeLab?.CodeLabSql];
+  for (const candidate of candidates) {
+    const resolved = unwrapSqlPack(candidate);
+    if (resolved) {
+      _cachedSqlPack = resolved;
+      return resolved;
+    }
+  }
+  return null;
+}
+
+function publishSqlPack(pack: LazySqlPackModule): void {
+  _cachedSqlPack = pack;
+  const g = globalThis as unknown as {
+    CodeLabSql?: unknown;
+    CodeLab?: Record<string, unknown>;
+  };
+  g.CodeLabSql = pack;
+  if (g.CodeLab && typeof g.CodeLab === 'object') {
+    g.CodeLab.sql = pack;
+    g.CodeLab.CodeLabSql = pack;
+    g.CodeLab.createSqlEditor = pack.createSqlEditor;
+    g.CodeLab.formatSql = pack.formatSql;
+    g.CodeLab.parseSqlEngineError = pack.parseSqlEngineError;
+  }
+}
+
+export function setSqlPackChunkUrl(url: string | null): void {
+  _sqlPackUrl = typeof url === 'string' && url.trim().length > 0 ? url.trim() : null;
+}
+
+export function getSqlPackSync(): LazySqlPackModule | null {
+  const existing = readGlobalSqlPack();
+  if (existing) return existing;
+  const loaded = loadNodeChunkSync<LazySqlPackModule>(
+    'code-lab-sql.umd.js',
+    unwrapSqlPack,
+    readGlobalSqlPack
+  );
+  if (loaded) {
+    publishSqlPack(loaded);
+  }
+  return loaded;
+}
+
+export function ensureSqlPack(explicitUrl?: string): Promise<LazySqlPackModule | null> {
+  const sync = getSqlPackSync();
+  if (sync) return Promise.resolve(sync);
+  if (_sqlPackLoadPromise && !explicitUrl) {
+    return _sqlPackLoadPromise;
+  }
+
+  const run = async (): Promise<LazySqlPackModule | null> => {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const url = resolveChunkUrl('./code-lab-sql.umd.js', {
+        explicitUrl,
+        configuredUrl: _sqlPackUrl,
+        globalOverrideKey: '__CODELAB_SQL_URL__',
+        capturedScriptSrc: _capturedModularScriptSrc,
+        defaultFallbackPath: '/dist/code-lab-sql.umd.js'
+      });
+      const loaded = await loadBrowserScriptChunk<LazySqlPackModule>(url, {
+        dataAttr: 'data-codelab-sql-pack',
+        readGlobal: readGlobalSqlPack
+      });
+      if (loaded) {
+        publishSqlPack(loaded);
+        return loaded;
+      }
+      return null;
+    }
+
+    const nodeLoaded = await loadNodeChunkAsync<LazySqlPackModule>(
+      'code-lab-sql.esm.js',
+      unwrapSqlPack,
+      readGlobalSqlPack
+    );
+    if (nodeLoaded) {
+      publishSqlPack(nodeLoaded);
+    }
+    return nodeLoaded;
+  };
+
+  const promise = run().finally(() => {
+    if (!explicitUrl) {
+      _sqlPackLoadPromise = null;
+    }
+  });
+  if (!explicitUrl) {
+    _sqlPackLoadPromise = promise;
+  }
+  return promise;
+}

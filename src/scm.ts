@@ -9,6 +9,13 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import {
+  captureCurrentScriptSrc,
+  loadBrowserScriptChunk,
+  loadNodeChunkAsync,
+  resolveChunkUrl
+} from './chunk-loader';
+
 export interface IsoGitLogEntry {
   oid: string;
   commit: {
@@ -52,19 +59,7 @@ let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
 let _isoGitRuntimeUrl: string | null = null;
 let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
 
-const _capturedScmScriptSrc: string | null = (() => {
-  try {
-    if (typeof document !== 'undefined') {
-      const cs = document.currentScript as HTMLScriptElement | null;
-      if (cs && typeof cs.src === 'string' && cs.src.length > 0) {
-        return cs.src;
-      }
-    }
-  } catch (_err) {
-    void _err;
-  }
-  return null;
-})();
+const _capturedScmScriptSrc: string | null = captureCurrentScriptSrc();
 
 function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   if (!candidate || typeof candidate !== 'object') return false;
@@ -99,40 +94,14 @@ export function configureIsoGitRuntimeUrl(url: string | null): void {
 }
 
 function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
-  if (typeof explicitUrl === 'string' && explicitUrl.trim().length > 0) {
-    return explicitUrl.trim();
-  }
-  if (typeof _isoGitRuntimeUrl === 'string' && _isoGitRuntimeUrl.trim().length > 0) {
-    return _isoGitRuntimeUrl.trim();
-  }
-  const g = globalThis as unknown as { __CODELAB_ISOGIT_RUNTIME_URL__?: unknown };
-  if (
-    typeof g.__CODELAB_ISOGIT_RUNTIME_URL__ === 'string' &&
-    g.__CODELAB_ISOGIT_RUNTIME_URL__.trim().length > 0
-  ) {
-    return g.__CODELAB_ISOGIT_RUNTIME_URL__.trim();
-  }
-  if (_capturedScmScriptSrc) {
-    try {
-      return new URL('./chunks/isogit-runtime.js', _capturedScmScriptSrc).href;
-    } catch (_err) {
-      void _err;
-    }
-  }
-  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-    const scripts = document.querySelectorAll('script[src]');
-    for (let i = scripts.length - 1; i >= 0; i--) {
-      const src = (scripts[i] as HTMLScriptElement).src;
-      if (src && /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/.test(src)) {
-        try {
-          return new URL('./chunks/isogit-runtime.js', src).href;
-        } catch (_err) {
-          void _err;
-        }
-      }
-    }
-  }
-  return '/dist/chunks/isogit-runtime.js';
+  return resolveChunkUrl('./chunks/isogit-runtime.js', {
+    explicitUrl,
+    configuredUrl: _isoGitRuntimeUrl,
+    globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
+    capturedScriptSrc: _capturedScmScriptSrc,
+    scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
+    defaultFallbackPath: '/dist/chunks/isogit-runtime.js'
+  });
 }
 
 function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
@@ -145,48 +114,15 @@ function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
 }
 
 async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
-  const candidates: string[] = [];
-  if (typeof __dirname === 'string' && __dirname.length > 0) {
-    candidates.push(`${__dirname}/chunks/isogit-runtime.js`);
-    candidates.push(`${__dirname}/../dist/chunks/isogit-runtime.js`);
+  const rt = await loadNodeChunkAsync<IsoGitRuntime>(
+    'chunks/isogit-runtime.js',
+    unwrapIsoGitModule,
+    readGlobalIsoGitRuntime
+  );
+  if (rt) {
+    _cachedIsoGitRuntime = rt;
   }
-  if (typeof process !== 'undefined' && typeof process.cwd === 'function') {
-    candidates.push(`${process.cwd()}/dist/chunks/isogit-runtime.js`);
-  }
-
-  // Dynamic CJS require with non-literal specifier (prevents esbuild static bundling)
-  if (typeof require === 'function') {
-    const dynRequire: (id: string) => unknown = require;
-    for (const candidate of candidates) {
-      try {
-        const mod = dynRequire(candidate);
-        const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
-        if (rt) {
-          _cachedIsoGitRuntime = rt;
-          return rt;
-        }
-      } catch (_err) {
-        void _err;
-      }
-    }
-  }
-
-  // Fallback for Node/Bun ESM where `require` is unavailable
-  for (const candidate of candidates) {
-    try {
-      const fileUrl = candidate.startsWith('file://') ? candidate : `file://${candidate}`;
-      const mod: unknown = await import(/* @vite-ignore */ fileUrl);
-      const rt = unwrapIsoGitModule(mod) || readGlobalIsoGitRuntime();
-      if (rt) {
-        _cachedIsoGitRuntime = rt;
-        return rt;
-      }
-    } catch (_err) {
-      void _err;
-    }
-  }
-
-  return null;
+  return rt;
 }
 
 export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
@@ -208,81 +144,16 @@ export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime |
   }
 
   const url = resolveIsoGitRuntimeUrl(explicitUrl);
-  const promise = new Promise<IsoGitRuntime | null>((resolve) => {
-    const alreadyLoaded = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-    if (alreadyLoaded) {
-      resolve(alreadyLoaded);
-      return;
-    }
-
-    try {
-      const existingScript =
-        typeof document.querySelector === 'function'
-          ? (document.querySelector(
-              `script[data-codelab-isogit-runtime="${url}"]`
-            ) as HTMLScriptElement | null)
-          : null;
-      if (existingScript) {
-        if (existingScript.dataset.codelabLoaded === 'true') {
-          resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime());
-          return;
-        }
-        if (existingScript.dataset.codelabLoaded === 'error') {
-          resolve(null);
-          return;
-        }
-        existingScript.addEventListener(
-          'load',
-          () => resolve(_cachedIsoGitRuntime || readGlobalIsoGitRuntime()),
-          { once: true }
-        );
-        existingScript.addEventListener(
-          'error',
-          () => {
-            _isoGitLoadPromise = null;
-            resolve(null);
-          },
-          { once: true }
-        );
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = url;
-      script.async = true;
-      script.dataset.codelabIsoGitRuntime = url;
-      script.setAttribute('data-codelab-isogit-runtime', url);
-      script.addEventListener(
-        'load',
-        () => {
-          script.dataset.codelabLoaded = 'true';
-          const rt = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-          if (!rt) _isoGitLoadPromise = null;
-          resolve(rt);
-        },
-        { once: true }
-      );
-      script.addEventListener(
-        'error',
-        () => {
-          script.dataset.codelabLoaded = 'error';
-          _isoGitLoadPromise = null;
-          resolve(null);
-        },
-        { once: true }
-      );
-      const parent = document.head || document.documentElement || document.body;
-      if (!parent) {
-        _isoGitLoadPromise = null;
-        resolve(null);
-        return;
-      }
-      parent.appendChild(script);
-    } catch (_err) {
-      void _err;
+  const promise = loadBrowserScriptChunk<IsoGitRuntime>(url, {
+    dataAttr: 'data-codelab-isogit-runtime',
+    readGlobal: () => _cachedIsoGitRuntime || readGlobalIsoGitRuntime()
+  }).then((rt) => {
+    if (rt) {
+      _cachedIsoGitRuntime = rt;
+    } else if (!explicitUrl) {
       _isoGitLoadPromise = null;
-      resolve(null);
     }
+    return rt;
   });
 
   if (!explicitUrl) {

@@ -114,11 +114,65 @@ const getModular = () => {
   }
   return null;
 };
-const getSqlPack = () =>
-  (typeof CodeLabSql !== 'undefined' && CodeLabSql) ||
-  (root && (root.CodeLabSql || (root.CodeLab && (root.CodeLab.sql || root.CodeLab.CodeLabSql)))) ||
-  getModular() ||
-  null;
+const isRealSqlPack = (pack) =>
+  Boolean(
+    pack &&
+    typeof pack === 'object' &&
+    pack.__codelabSqlLazy !== true &&
+    typeof pack.createSqlEditor === 'function'
+  );
+const getSqlPack = () => {
+  if (typeof CodeLabSql !== 'undefined' && isRealSqlPack(CodeLabSql)) return CodeLabSql;
+  if (root) {
+    if (isRealSqlPack(root.CodeLabSql)) return root.CodeLabSql;
+    if (root.CodeLab) {
+      if (isRealSqlPack(root.CodeLab.sql)) return root.CodeLab.sql;
+      if (isRealSqlPack(root.CodeLab.CodeLabSql)) return root.CodeLab.CodeLabSql;
+    }
+  }
+  const mod = getModular();
+  if (mod && typeof mod.getSqlPackSync === 'function') {
+    const loaded = mod.getSqlPackSync();
+    if (isRealSqlPack(loaded)) return loaded;
+  }
+  if (isRealSqlPack(mod)) return mod;
+  return null;
+};
+const ensureSqlPack = () => {
+  const existing = getSqlPack();
+  if (existing) return Promise.resolve(existing);
+  const mod = getModular();
+  if (mod && typeof mod.ensureSqlPack === 'function') {
+    return mod.ensureSqlPack();
+  }
+  return Promise.resolve(null);
+};
+const getUiDialogsSync = () => {
+  const g = root && root.CodeLabUiDialogs;
+  if (g && typeof g.SettingsDialogController === 'function') return g;
+  const mod = getModular();
+  if (mod && typeof mod.getUiDialogsSync === 'function') {
+    const loaded = mod.getUiDialogsSync();
+    if (loaded) return loaded;
+  }
+  if (
+    mod &&
+    (typeof mod.SettingsDialogController === 'function' ||
+      typeof mod.KeybindingsEditorController === 'function')
+  ) {
+    return mod;
+  }
+  return null;
+};
+const ensureUiDialogs = () => {
+  const existing = getUiDialogsSync();
+  if (existing) return Promise.resolve(existing);
+  const mod = getModular();
+  if (mod && typeof mod.ensureUiDialogs === 'function') {
+    return mod.ensureUiDialogs();
+  }
+  return Promise.resolve(null);
+};
 const createPTYTerminalEngine =
   CodeLabTerminal.createPTYTerminalEngine ||
   CodeLabTerminal.createTerminal ||
@@ -19044,15 +19098,32 @@ class CodeLabWorkbench {
 
     const isMd = /\.md$/i.test(primaryFile);
     const isSqlFile = /\.sql$/i.test(primaryFile);
-    const sqlPack = getSqlPack();
-    const useLightweightSqlEditor = Boolean(
+    const wantsLightweightSqlEditor = Boolean(
       isSqlFile &&
       sqlHost &&
-      sqlPack &&
-      typeof sqlPack.createSqlEditor === 'function' &&
       (this._isSingleFileSqlMode() ||
         !primaryEditor ||
         (this.options && this.options.editorEngine === 'sql'))
+    );
+    const sqlPack = wantsLightweightSqlEditor ? getSqlPack() : null;
+    if (wantsLightweightSqlEditor && !sqlPack && !this._sqlPackLoadPending) {
+      this._sqlPackLoadPending = true;
+      ensureSqlPack()
+        .then((loaded) => {
+          this._sqlPackLoadPending = false;
+          if (loaded && !this._destroyed && this.activeTab === primaryFile) {
+            this._syncActiveFileToView();
+          }
+        })
+        .catch((err) => {
+          this._sqlPackLoadPending = false;
+          if (this.logger && typeof this.logger.debug === 'function') {
+            this.logger.debug('Lazy SQL pack load failed.', err);
+          }
+        });
+    }
+    const useLightweightSqlEditor = Boolean(
+      wantsLightweightSqlEditor && sqlPack && typeof sqlPack.createSqlEditor === 'function'
     );
 
     if (isMd && this._mdPreviewOpen) {
@@ -27983,7 +28054,7 @@ class CodeLabWorkbench {
     }
 
     if (file.endsWith('.sql')) {
-      const sqlPack = getSqlPack();
+      const sqlPack = getSqlPack() || (await ensureSqlPack());
       const tabSize = this.configuration ? this.configuration.get('editor.tabSize', 2) : 2;
       const formatted = this._sqlWorkbenchEditor
         ? this._sqlWorkbenchEditor.format()
@@ -29020,7 +29091,7 @@ class CodeLabWorkbench {
       runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...'
     );
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const sqlPack = getSqlPack();
+    const sqlPack = getSqlPack() || (await ensureSqlPack());
 
     let res = null;
     let caughtErr = null;
@@ -30647,12 +30718,16 @@ class CodeLabWorkbench {
 
   _mountSettingsInline(settingsHost) {
     if (!settingsHost) return;
-    const mod = getModular();
-    if (!mod || typeof mod.SettingsDialogController !== 'function' || !this.configuration) {
+    const uiDialogs = getUiDialogsSync();
+    if (
+      !uiDialogs ||
+      typeof uiDialogs.SettingsDialogController !== 'function' ||
+      !this.configuration
+    ) {
       return;
     }
     if (!this._settingsDialog) {
-      this._settingsDialog = new mod.SettingsDialogController({
+      this._settingsDialog = new uiDialogs.SettingsDialogController({
         configuration: this.configuration,
         themes: this.themes || undefined,
         onOpenSettingsJson: () => this.openWorkspaceSettingsJson(),
@@ -30723,9 +30798,18 @@ class CodeLabWorkbench {
   }
 
   openSettings(opts: any = {}) {
-    const mod = getModular();
-    if (!mod || typeof mod.SettingsDialogController !== 'function' || !this.configuration) {
+    if (!this.configuration) {
       return this.openWorkspaceSettingsJson();
+    }
+    const uiDialogs = getUiDialogsSync();
+    if (!uiDialogs || typeof uiDialogs.SettingsDialogController !== 'function') {
+      return ensureUiDialogs().then((loaded) => {
+        if (this._destroyed) return undefined;
+        if (loaded && typeof loaded.SettingsDialogController === 'function') {
+          return this.openSettings(opts);
+        }
+        return this.openWorkspaceSettingsJson();
+      });
     }
     this._activeScmDiffFile = null;
     this.settingsTabOpen = true;
@@ -35620,72 +35704,7 @@ class CodeLabWorkbench {
     return badge ? `${label} (${badge})` : label;
   }
 
-  showKeyboardShortcutsReference() {
-    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
-    if (!slot) return;
-    this._captureModalReturnFocus();
-    if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
-      try {
-        this._keybindingsEditor.dispose();
-      } catch (err) {
-        this.logger.debug('keybindingsEditor dispose skipped.', err);
-      }
-      this._keybindingsEditor = null;
-    }
-    this._isRecordingKeybinding = false;
-    const mod = getModular();
-    if (
-      mod &&
-      typeof mod.KeybindingsEditorController === 'function' &&
-      this.keybindings &&
-      this.commands
-    ) {
-      const isMac = this._isMacPlatform();
-      const controller = new mod.KeybindingsEditorController({
-        keybindings: this.keybindings,
-        commands: this.commands,
-        isMac,
-        readKeybindingsJsonc: () =>
-          Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
-            ? String(this.files['.codelab/keybindings.json'] || '')
-            : '',
-        writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
-          this._persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules);
-        },
-        onOpenJson: () => {
-          this.openWorkspaceKeybindingsJson();
-        },
-        onClose: () => {
-          this.closeModal();
-        },
-        onRecordingChange: (recording) => {
-          this._isRecordingKeybinding = Boolean(recording);
-        }
-      });
-      this._keybindingsEditor = controller;
-      this._onModalClosedCallback = () => {
-        this._isRecordingKeybinding = false;
-        if (this._keybindingsEditor === controller) {
-          this._keybindingsEditor = null;
-        }
-        try {
-          controller.dispose();
-        } catch (err) {
-          this.logger.debug('keybindingsEditor dispose skipped.', err);
-        }
-      };
-      controller.mount(slot);
-      this._openModalDialog(slot, {
-        initialFocus: '[data-cl-kb-role="search"]',
-        onRequestClose: (reason) => {
-          if (reason === 'escape' && (this._isRecordingKeybinding || controller.isRecording)) {
-            return false;
-          }
-          return undefined;
-        }
-      });
-      return;
-    }
+  _renderKeyboardShortcutsFallback(slot) {
     slot.innerHTML = `
         <dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Keyboard Shortcuts">
           <div class="codelab-modal" role="document">
@@ -35702,6 +35721,87 @@ class CodeLabWorkbench {
     this._openModalDialog(slot, { initialFocus: '[data-cl-action="close-modal"]' });
     const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
     if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
+  }
+
+  _mountKeybindingsEditorModal(slot, uiDialogs) {
+    const isMac = this._isMacPlatform();
+    const controller = new uiDialogs.KeybindingsEditorController({
+      keybindings: this.keybindings,
+      commands: this.commands,
+      isMac,
+      readKeybindingsJsonc: () =>
+        Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
+          ? String(this.files['.codelab/keybindings.json'] || '')
+          : '',
+      writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
+        this._persistWorkspaceKeybindingsJson(jsoncContent, nextUserRules);
+      },
+      onOpenJson: () => {
+        this.openWorkspaceKeybindingsJson();
+      },
+      onClose: () => {
+        this.closeModal();
+      },
+      onRecordingChange: (recording) => {
+        this._isRecordingKeybinding = Boolean(recording);
+      }
+    });
+    this._keybindingsEditor = controller;
+    this._onModalClosedCallback = () => {
+      this._isRecordingKeybinding = false;
+      if (this._keybindingsEditor === controller) {
+        this._keybindingsEditor = null;
+      }
+      try {
+        controller.dispose();
+      } catch (err) {
+        this.logger.debug('keybindingsEditor dispose skipped.', err);
+      }
+    };
+    controller.mount(slot);
+    this._openModalDialog(slot, {
+      initialFocus: '[data-cl-kb-role="search"]',
+      onRequestClose: (reason) => {
+        if (reason === 'escape' && (this._isRecordingKeybinding || controller.isRecording)) {
+          return false;
+        }
+        return undefined;
+      }
+    });
+  }
+
+  showKeyboardShortcutsReference() {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) return;
+    this._captureModalReturnFocus();
+    if (this._keybindingsEditor && typeof this._keybindingsEditor.dispose === 'function') {
+      try {
+        this._keybindingsEditor.dispose();
+      } catch (err) {
+        this.logger.debug('keybindingsEditor dispose skipped.', err);
+      }
+      this._keybindingsEditor = null;
+    }
+    this._isRecordingKeybinding = false;
+    if (!this.keybindings || !this.commands) {
+      this._renderKeyboardShortcutsFallback(slot);
+      return;
+    }
+    const uiDialogs = getUiDialogsSync();
+    if (uiDialogs && typeof uiDialogs.KeybindingsEditorController === 'function') {
+      this._mountKeybindingsEditorModal(slot, uiDialogs);
+      return;
+    }
+    return ensureUiDialogs().then((loaded) => {
+      if (this._destroyed) return;
+      const liveSlot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+      if (!liveSlot) return;
+      if (loaded && typeof loaded.KeybindingsEditorController === 'function') {
+        this._mountKeybindingsEditorModal(liveSlot, loaded);
+      } else {
+        this._renderKeyboardShortcutsFallback(liveSlot);
+      }
+    });
   }
 
   _getHelpLinks() {
@@ -38552,6 +38652,8 @@ const CodeLabSDK = {
   Terminal: root.CodeLabTerminal,
   Modular: getModular(),
   sql: getSqlPack(),
+  ensureSqlPack,
+  ensureUiDialogs,
   createSqlEditor: getSqlPack() ? getSqlPack().createSqlEditor : null,
   formatSql: getSqlPack() ? getSqlPack().formatSql : null,
   zip: root.CodeLabZip || null,

@@ -2011,7 +2011,7 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
     for (const item of dialogCases) {
       await page.evaluate((fnSrc) => {
         const fn = new Function(`return (${fnSrc})`)();
-        fn();
+        return fn();
       }, item.open.toString());
 
       const info = await page.evaluate(() => {
