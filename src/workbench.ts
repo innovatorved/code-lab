@@ -25522,9 +25522,154 @@ class CodeLabWorkbench {
 
     const syncFormattedToEditors = (formatted) => {
       if (formatted === code) return;
+      const primaryFb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+      const secFb = this.container
+        ? this.container.querySelector('#cl-fallback-editor-secondary')
+        : null;
+      const primaryGroup =
+        typeof this._getPrimaryGroup === 'function' ? this._getPrimaryGroup() : null;
+      const secGroup =
+        typeof this._getSecondaryGroup === 'function' ? this._getSecondaryGroup() : null;
+      const syncPrimaryFb = Boolean(
+        primaryFb && (primaryGroup ? primaryGroup.activeFile === file : this.activeFile === file)
+      );
+      const syncSecondaryFb = Boolean(secFb && secGroup && secGroup.activeFile === file);
+
+      // Ensure fallback history captures the pre-format content before mutating this.files[file].
+      if (syncPrimaryFb || syncSecondaryFb) {
+        this._ensureFallbackHistoryEntry(file);
+      }
+
       this.files[file] = formatted;
-      if (this.editor && this.editor.getModel()) {
-        this.editor.setValue(formatted);
+
+      const model =
+        this.editor && typeof this.editor.getModel === 'function' ? this.editor.getModel() : null;
+      if (model) {
+        const modelAlreadySynced =
+          typeof model.getValue === 'function' && model.getValue() === formatted;
+        if (!modelAlreadySynced) {
+          const boundEditors = [];
+          const groups = Array.isArray(this.editorGroups) ? this.editorGroups : [];
+          for (const grp of groups) {
+            if (
+              grp &&
+              grp.editor &&
+              typeof grp.editor.getModel === 'function' &&
+              grp.editor.getModel() === model &&
+              !boundEditors.includes(grp.editor)
+            ) {
+              boundEditors.push(grp.editor);
+            }
+          }
+          if (this.editor && !boundEditors.includes(this.editor)) {
+            boundEditors.push(this.editor);
+          }
+
+          const savedStates = boundEditors.map((ed) => {
+            const rawSelections =
+              typeof ed.getSelections === 'function'
+                ? ed.getSelections()
+                : typeof ed.getSelection === 'function' && ed.getSelection()
+                  ? [ed.getSelection()]
+                  : null;
+            const selections =
+              Array.isArray(rawSelections) && rawSelections.length > 0 ? rawSelections : null;
+            const position = typeof ed.getPosition === 'function' ? ed.getPosition() : null;
+            const scrollTop = typeof ed.getScrollTop === 'function' ? ed.getScrollTop() : null;
+            const scrollLeft = typeof ed.getScrollLeft === 'function' ? ed.getScrollLeft() : null;
+            return { ed, selections, position, scrollTop, scrollLeft };
+          });
+
+          if (
+            typeof model.pushEditOperations === 'function' &&
+            typeof model.getFullModelRange === 'function'
+          ) {
+            const primaryState =
+              savedStates.find((s) => s.ed === this.editor) || savedStates[0] || null;
+            const beforeCursorState = primaryState ? primaryState.selections : null;
+            if (typeof model.pushStackElement === 'function') {
+              model.pushStackElement();
+            }
+            model.pushEditOperations(
+              beforeCursorState,
+              [
+                {
+                  range: model.getFullModelRange(),
+                  text: formatted,
+                  forceMoveMarkers: true
+                }
+              ],
+              () => beforeCursorState
+            );
+            if (typeof model.pushStackElement === 'function') {
+              model.pushStackElement();
+            }
+          } else {
+            this.editor.setValue(formatted);
+          }
+
+          const formattedLines = formatted.split('\n');
+          const maxLine =
+            typeof model.getLineCount === 'function'
+              ? Math.max(1, model.getLineCount())
+              : Math.max(1, formattedLines.length);
+          const clampPos = (lineNumber, column) => {
+            const line = Math.max(1, Math.min(maxLine, Math.floor(Number(lineNumber) || 1)));
+            const maxCol =
+              typeof model.getLineMaxColumn === 'function'
+                ? Math.max(1, model.getLineMaxColumn(line))
+                : (formattedLines[line - 1] || '').length + 1;
+            const col = Math.max(1, Math.min(maxCol, Math.floor(Number(column) || 1)));
+            return { lineNumber: line, column: col };
+          };
+
+          for (const state of savedStates) {
+            const { ed, selections, position, scrollTop, scrollLeft } = state;
+            let restoredPos = null;
+            if (selections && typeof ed.setSelections === 'function') {
+              const clampedSelections = selections.map((sel) => {
+                const start = clampPos(
+                  sel.selectionStartLineNumber ?? sel.startLineNumber ?? 1,
+                  sel.selectionStartColumn ?? sel.startColumn ?? 1
+                );
+                const end = clampPos(
+                  sel.positionLineNumber ?? sel.endLineNumber ?? start.lineNumber,
+                  sel.positionColumn ?? sel.endColumn ?? start.column
+                );
+                return {
+                  selectionStartLineNumber: start.lineNumber,
+                  selectionStartColumn: start.column,
+                  positionLineNumber: end.lineNumber,
+                  positionColumn: end.column
+                };
+              });
+              ed.setSelections(clampedSelections);
+              if (clampedSelections[0]) {
+                restoredPos = {
+                  lineNumber: clampedSelections[0].positionLineNumber,
+                  column: clampedSelections[0].positionColumn
+                };
+              }
+            } else if (position && typeof ed.setPosition === 'function') {
+              restoredPos = clampPos(position.lineNumber, position.column);
+              ed.setPosition(restoredPos);
+            }
+            if (typeof scrollTop === 'number' && typeof ed.setScrollTop === 'function') {
+              ed.setScrollTop(scrollTop);
+            }
+            if (typeof scrollLeft === 'number' && typeof ed.setScrollLeft === 'function') {
+              ed.setScrollLeft(scrollLeft);
+            }
+            if (ed === this.editor && restoredPos) {
+              this.cursorPos = {
+                lineNumber: restoredPos.lineNumber,
+                column: restoredPos.column,
+                ln: restoredPos.lineNumber,
+                col: restoredPos.column
+              };
+            }
+          }
+        }
       }
       if (
         this._sqlWorkbenchEditor &&
@@ -25538,13 +25683,52 @@ class CodeLabWorkbench {
           this._sqlWorkbenchEditor.setValue(formatted);
         }
       }
-      const fb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
-      if (fb && this.activeFile === file) {
-        fb.value = formatted;
-        const hist = this._ensureFallbackHistoryEntry(file);
-        hist.current = formatted;
+
+      const syncFallbackTextarea = (ta) => {
+        const prevStart = typeof ta.selectionStart === 'number' ? ta.selectionStart : 0;
+        const prevEnd = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : prevStart;
+        const prevScrollTop = typeof ta.scrollTop === 'number' ? ta.scrollTop : 0;
+        const prevScrollLeft = typeof ta.scrollLeft === 'number' ? ta.scrollLeft : 0;
+        ta.value = formatted;
+        const clampedStart = Math.max(0, Math.min(formatted.length, prevStart));
+        const clampedEnd = Math.max(clampedStart, Math.min(formatted.length, prevEnd));
+        if (typeof ta.setSelectionRange === 'function') {
+          try {
+            ta.setSelectionRange(clampedStart, clampedEnd);
+          } catch (_err) {
+            void _err;
+          }
+        } else {
+          ta.selectionStart = clampedStart;
+          ta.selectionEnd = clampedEnd;
+        }
+        ta.scrollTop = prevScrollTop;
+        if (typeof ta.scrollLeft === 'number') ta.scrollLeft = prevScrollLeft;
+        return { selStart: clampedStart, selEnd: clampedEnd };
+      };
+
+      let recordedSel = null;
+      if (syncPrimaryFb && primaryFb) {
+        const sel = syncFallbackTextarea(primaryFb);
+        if (this.activeGroupId !== 'secondary') recordedSel = sel;
         this._updateFallbackGutter();
       }
+      if (syncSecondaryFb && secFb) {
+        const sel = syncFallbackTextarea(secFb);
+        if (this.activeGroupId === 'secondary' || !recordedSel) recordedSel = sel;
+        if (typeof this._updateSecondaryFallbackGutter === 'function') {
+          this._updateSecondaryFallbackGutter();
+        }
+      }
+      if (syncPrimaryFb || syncSecondaryFb) {
+        this._recordFallbackEdit(
+          file,
+          formatted,
+          recordedSel ? recordedSel.selStart : formatted.length,
+          recordedSel ? recordedSel.selEnd : formatted.length
+        );
+      }
+
       this._saveState();
       this._notifyCodeChange(file, formatted);
     };
@@ -25579,12 +25763,7 @@ class CodeLabWorkbench {
       return;
     }
 
-    if (
-      file.endsWith('.js') ||
-      file.endsWith('.ts') ||
-      file.endsWith('.jsx') ||
-      file.endsWith('.tsx')
-    ) {
+    if (/\.(?:js|ts|jsx|tsx|html|htm|css|scss|less)$/i.test(file)) {
       if (this.editor && typeof this.editor.getAction === 'function') {
         const action = this.editor.getAction('editor.action.formatDocument');
         if (action && typeof action.run === 'function') {
@@ -25596,10 +25775,44 @@ class CodeLabWorkbench {
       }
       // Lightweight indentation/trailing-whitespace normalization fallback when Monaco formatter is unavailable
       const normalized = code
+        .replace(/\r\n?/g, '\n')
         .split('\n')
         .map((line) => line.replace(/[ \t]+$/, ''))
         .join('\n');
       syncFormattedToEditors(normalized.endsWith('\n') ? normalized : normalized + '\n');
+    } else if (/\.(?:md|markdown|yaml|yml)$/i.test(file)) {
+      const isMarkdown = /\.(?:md|markdown)$/i.test(file);
+      const lines = code.replace(/\r\n?/g, '\n').split('\n');
+      let inFence = false;
+      let fenceChar = '';
+      let fenceLen = 0;
+      const formattedLines = lines.map((line) => {
+        if (isMarkdown) {
+          if (!inFence) {
+            const openMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+            if (openMatch) {
+              inFence = true;
+              fenceChar = openMatch[1][0];
+              fenceLen = openMatch[1].length;
+              return line.replace(/[ \t]+$/, '');
+            }
+            if (/\S[ ]{2,}$/.test(line)) {
+              return line.replace(/[ ]{2,}$/, '  ');
+            }
+            return line.replace(/[ \t]+$/, '');
+          }
+          const closeMatch = line.match(/^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/);
+          if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+            inFence = false;
+            fenceChar = '';
+            fenceLen = 0;
+          }
+          return line.replace(/[ \t]+$/, '');
+        }
+        return line.replace(/[ \t]+$/, '');
+      });
+      const normalized = formattedLines.join('\n').replace(/\n+$/, '') + '\n';
+      syncFormattedToEditors(normalized);
     } else if (
       file.endsWith('.cpp') ||
       file.endsWith('.hpp') ||
