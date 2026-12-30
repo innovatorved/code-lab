@@ -257,6 +257,27 @@ function resolveAnsiControlCodes(text: string): string {
   return String(text == null ? '' : text);
 }
 
+function coalescePendingLine(line: string): string {
+  if (!line) return '';
+  let s = line;
+  const eraseIdx = s.lastIndexOf('\x1b[2K');
+  if (eraseIdx !== -1) {
+    s = s.slice(eraseIdx + 4);
+  }
+  const lastCr = s.lastIndexOf('\r');
+  if (lastCr !== -1) {
+    if (lastCr < s.length - 1) {
+      s = s.slice(lastCr + 1);
+    } else {
+      const prevCr = s.lastIndexOf('\r', lastCr - 1);
+      if (prevCr !== -1) {
+        s = s.slice(prevCr + 1);
+      }
+    }
+  }
+  return s;
+}
+
 export interface XtermAdapterOptions {
   cwd?: string;
   logs?: Array<{ type: string; text: string }>;
@@ -398,7 +419,6 @@ const FILE_LINK_RE =
 export class XtermTerminalEngine {
   public container: HTMLElement | null;
   public options: XtermAdapterOptions;
-  public logs: Array<{ type: string; text: string }>;
   public cwd: string;
   public replMode: boolean;
   public promptOverride: string | null;
@@ -422,7 +442,11 @@ export class XtermTerminalEngine {
   public xterm: Terminal | null = null;
   public fitAddon: FitAddon | null = null;
 
+  public static readonly RAW_REPLAY_MAX = 256 * 1024;
+
   private readonly _lineController: TerminalLineController;
+  private _logBuffer: Array<{ type: string; text: string }>;
+  private _logHead = 0;
   private _themeMode: string;
   private _resizeObserver: ResizeObserver | null = null;
   private _fitRaf = 0;
@@ -433,11 +457,19 @@ export class XtermTerminalEngine {
   private _searchFailed = false;
   private _pasteGeneration = 0;
   private _pendingMirrorLine = '';
-  private _activeMirrorEl: HTMLElement | null = null;
+  private _activeMirrorLine: { type: string; text: string } | null = null;
+  private _activeMirrorNeedsResolve = false;
+  private _logEl: HTMLElement | null = null;
+  private _lineDomMap: WeakMap<{ type: string; text: string }, HTMLElement> = new WeakMap();
+  private _pendingAppendLines: Array<{ type: string; text: string }> = [];
+  private _pendingAppendSet: Set<{ type: string; text: string }> = new Set();
+  private _dirtyLines: Set<{ type: string; text: string }> = new Set();
+  private _mirrorRafId: number | null = null;
   private _domListeners: Array<{ target: EventTarget; type: string; fn: EventListener }> = [];
-  private _rawReplay = '';
+  private _rawReplayChunks: string[] = [];
+  private _rawReplayHead = 0;
+  private _rawReplayLen = 0;
   private _rawDecoder: TextDecoder | null = null;
-  private static readonly RAW_REPLAY_MAX = 256 * 1024;
   private readonly _hintId: string;
   private readonly _statusId: string;
   private readonly _tabEscape: TabEscapeController;
@@ -457,9 +489,10 @@ export class XtermTerminalEngine {
       : Array.isArray(options.logs)
         ? options.logs
         : [];
-    this.logs = [...seedLogs];
-    if (this.logs.length > this.maxScrollback) {
-      this.logs.splice(0, this.logs.length - this.maxScrollback);
+    this._logBuffer = [...seedLogs];
+    this._logHead = 0;
+    if (this._logBuffer.length > this.maxScrollback) {
+      this._logBuffer.splice(0, this._logBuffer.length - this.maxScrollback);
     }
     this.cwd = options.cwd || '/workspace';
     this.replMode = false;
@@ -547,6 +580,104 @@ export class XtermTerminalEngine {
     this.updateActiveLine();
   }
 
+  public get logs(): Array<{ type: string; text: string }> {
+    if (this._activeMirrorLine && this._activeMirrorNeedsResolve) {
+      this._activeMirrorLine.text = resolveAnsiControlCodes(this._pendingMirrorLine);
+      this._activeMirrorNeedsResolve = false;
+    }
+    if (this._logHead > 0) {
+      this._compactLogBuffer();
+    }
+    return this._logBuffer;
+  }
+
+  public set logs(value: Array<{ type: string; text: string }>) {
+    if (Array.isArray(value)) {
+      if (value.length > this.maxScrollback) {
+        value.splice(0, value.length - this.maxScrollback);
+      }
+      this._logBuffer = value;
+    } else {
+      this._logBuffer = [];
+    }
+    this._logHead = 0;
+    this._activeMirrorLine = null;
+    this._activeMirrorNeedsResolve = false;
+    this._pendingMirrorLine = '';
+  }
+
+  private _logCount(): number {
+    return this._logBuffer.length - this._logHead;
+  }
+
+  private _indexOfLog(entry: { type: string; text: string } | null): number {
+    if (!entry) return -1;
+    for (let i = this._logHead; i < this._logBuffer.length; i++) {
+      if (this._logBuffer[i] === entry) return i - this._logHead;
+    }
+    return -1;
+  }
+
+  private _compactLogBuffer(): void {
+    if (this._logHead <= 0) return;
+    const remaining = this._logBuffer.length - this._logHead;
+    if (remaining <= 0) {
+      this._logBuffer.length = 0;
+    } else {
+      this._logBuffer.copyWithin(0, this._logHead);
+      this._logBuffer.length = remaining;
+    }
+    this._logHead = 0;
+  }
+
+  private _isElementAttached(el: HTMLElement | null): boolean {
+    if (!el) return false;
+    if (el.isConnected === false) return false;
+    if (this.container && typeof this.container.contains === 'function' && el !== this.container) {
+      try {
+        if (!this.container.contains(el)) return false;
+      } catch (_err) {
+        void _err;
+      }
+    }
+    return true;
+  }
+
+  private _getLogEl(): HTMLElement | null {
+    if (!this.container || typeof this.container.querySelector !== 'function') return null;
+    if (!this._isElementAttached(this._logEl)) {
+      this._logEl =
+        (this.container.querySelector('#cl-terminal-log') as HTMLElement | null) ||
+        (this.container.querySelector('[data-cl-base-id="cl-terminal-log"]') as HTMLElement | null);
+    }
+    return this._logEl;
+  }
+
+  private _appendRawReplay(text: string): void {
+    if (!text) return;
+    const max = XtermTerminalEngine.RAW_REPLAY_MAX;
+    if (text.length >= max) {
+      this._rawReplayChunks = [text.slice(text.length - max)];
+      this._rawReplayHead = 0;
+      this._rawReplayLen = max;
+      return;
+    }
+    this._rawReplayChunks.push(text);
+    this._rawReplayLen += text.length;
+    while (
+      this._rawReplayHead < this._rawReplayChunks.length &&
+      this._rawReplayLen - this._rawReplayChunks[this._rawReplayHead].length >= max
+    ) {
+      this._rawReplayLen -= this._rawReplayChunks[this._rawReplayHead].length;
+      this._rawReplayChunks[this._rawReplayHead] = '';
+      this._rawReplayHead++;
+    }
+    if (this._rawReplayHead >= 256 && this._rawReplayHead * 2 >= this._rawReplayChunks.length) {
+      this._rawReplayChunks = this._rawReplayChunks.slice(this._rawReplayHead);
+      this._rawReplayHead = 0;
+    }
+  }
+
   /** Write guest pty output verbatim (raw mode). Bytes are decoded as a UTF-8 stream. */
   public writeRaw(data: string | Uint8Array): void {
     if (data === null || data === undefined) return;
@@ -559,17 +690,34 @@ export class XtermTerminalEngine {
     }
     if (!text) return;
     if (this.xterm) this.xterm.write(text);
-    this._rawReplay += text;
-    if (this._rawReplay.length > XtermTerminalEngine.RAW_REPLAY_MAX) {
-      this._rawReplay = this._rawReplay.slice(
-        this._rawReplay.length - XtermTerminalEngine.RAW_REPLAY_MAX
-      );
-    }
+    this._appendRawReplay(text);
     this._appendMirrorStream(text, 'stdout');
   }
 
   public getRawReplay(): string {
-    return this._rawReplay;
+    if (this._rawReplayLen === 0) return '';
+    const activeCount = this._rawReplayChunks.length - this._rawReplayHead;
+    if (activeCount <= 0) {
+      this._rawReplayChunks = [];
+      this._rawReplayHead = 0;
+      this._rawReplayLen = 0;
+      return '';
+    }
+    let joined =
+      activeCount === 1
+        ? this._rawReplayChunks[this._rawReplayHead]
+        : (this._rawReplayHead === 0
+            ? this._rawReplayChunks
+            : this._rawReplayChunks.slice(this._rawReplayHead)
+          ).join('');
+    const max = XtermTerminalEngine.RAW_REPLAY_MAX;
+    if (joined.length > max) {
+      joined = joined.slice(joined.length - max);
+    }
+    this._rawReplayChunks = joined ? [joined] : [];
+    this._rawReplayHead = 0;
+    this._rawReplayLen = joined.length;
+    return joined;
   }
 
   public getPrompt(): string {
@@ -643,43 +791,67 @@ export class XtermTerminalEngine {
     if (this.xterm) {
       this.xterm.options.scrollback = clamped;
     }
-    if (this.logs.length > clamped) {
-      this.logs.splice(0, this.logs.length - clamped);
-    }
-    const logEl = this.container?.querySelector('#cl-terminal-log');
-    if (logEl) {
-      while (logEl.children.length > clamped && logEl.firstChild) {
-        logEl.removeChild(logEl.firstChild);
+    this._flushMirrorDom();
+    const count = this._logCount();
+    if (count > clamped) {
+      const excess = count - clamped;
+      for (let i = 0; i < excess; i++) {
+        const evicted = this._logBuffer[this._logHead + i];
+        this._logBuffer[this._logHead + i] = undefined as unknown as {
+          type: string;
+          text: string;
+        };
+        if (evicted && this._activeMirrorLine === evicted) {
+          this._activeMirrorLine = null;
+          this._activeMirrorNeedsResolve = false;
+        }
       }
+      this._logHead += excess;
+      this._compactLogBuffer();
+    }
+    const logEl = this._getLogEl();
+    if (logEl) {
+      this._pruneLogElChildren(logEl, clamped);
     }
   }
 
   public syncDomMirrorWithLogs(externalLogs?: Array<{ type: string; text: string }>): void {
-    if (Array.isArray(externalLogs) && externalLogs !== this.logs) {
-      this.logs.splice(0, this.logs.length, ...externalLogs);
+    this._flushMirrorDom();
+    const logs = this.logs;
+    if (Array.isArray(externalLogs) && externalLogs !== logs) {
+      logs.splice(0, logs.length, ...externalLogs);
+      this._activeMirrorLine = null;
+      this._activeMirrorNeedsResolve = false;
+      this._pendingMirrorLine = '';
     }
-    if (this.logs.length > this.maxScrollback) {
-      this.logs.splice(0, this.logs.length - this.maxScrollback);
+    if (logs.length > this.maxScrollback) {
+      logs.splice(0, logs.length - this.maxScrollback);
     }
-    const logEl = this.container?.querySelector('#cl-terminal-log');
+    const logEl = this._getLogEl();
     if (!logEl) return;
-    if (logEl.children.length !== this.logs.length) {
+    if (logEl.children.length !== logs.length) {
       const prevCount = logEl.children.length;
-      logEl.innerHTML = this.logs
+      logEl.innerHTML = logs
         .map(
           (item) =>
             `<div class="codelab-log-line ${sanitizeLogType(item.type)}">${ansiToHtml(item.text)}</div>`
         )
         .join('');
+      this._lineDomMap = new WeakMap();
+      if (logEl.children && logEl.children.length === logs.length) {
+        for (let i = 0; i < logs.length; i++) {
+          this._lineDomMap.set(logs[i], logEl.children[i] as HTMLElement);
+        }
+      }
       if (this.xterm) {
-        if (this.logs.length === 0) {
+        if (logs.length === 0) {
           this.xterm.reset();
           this._resetPromptTracking();
           this.updateActiveLine();
-        } else if (this.logs.length > prevCount) {
+        } else if (logs.length > prevCount) {
           this._eraseXtermPromptIfVisible();
-          for (let i = prevCount; i < this.logs.length; i++) {
-            const txt = String(this.logs[i]?.text || '');
+          for (let i = prevCount; i < logs.length; i++) {
+            const txt = String(logs[i]?.text || '');
             if (!txt) continue;
             const withNl = txt.endsWith('\n') ? txt : txt + '\n';
             this.xterm.write(this._toCrLf(withNl));
@@ -784,25 +956,195 @@ export class XtermTerminalEngine {
     this._promptCursorRow = targetRow;
   }
 
-  private _pushMirrorLog(type: string, text: string): { type: string; text: string } {
-    const entry = { type: sanitizeLogType(type), text };
-    this.logs.push(entry);
-    if (this.logs.length > this.maxScrollback) {
-      const excess = this.logs.length - this.maxScrollback;
-      this.logs.splice(0, excess);
+  private _cancelScheduledMirrorFlush(): void {
+    if (this._mirrorRafId !== null) {
+      const cancelRaf =
+        typeof globalThis !== 'undefined' && typeof globalThis.cancelAnimationFrame === 'function'
+          ? globalThis.cancelAnimationFrame
+          : typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
+            ? window.cancelAnimationFrame
+            : null;
+      if (cancelRaf) {
+        try {
+          cancelRaf(this._mirrorRafId);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      this._mirrorRafId = null;
     }
-    if (this.container) {
-      const logEl = this.container.querySelector('#cl-terminal-log');
-      if (logEl) {
+  }
+
+  private _clearPendingMirrorDomUpdates(): void {
+    this._cancelScheduledMirrorFlush();
+    this._pendingAppendLines.length = 0;
+    this._pendingAppendSet.clear();
+    this._dirtyLines.clear();
+  }
+
+  private _queueMirrorDomLine(line: { type: string; text: string }): void {
+    if (!this._pendingAppendSet.has(line)) {
+      this._pendingAppendLines.push(line);
+      this._pendingAppendSet.add(line);
+    }
+    this._dirtyLines.add(line);
+  }
+
+  private _pruneLogElChildren(logEl: HTMLElement, max: number): void {
+    if (!logEl.children || typeof logEl.removeChild !== 'function') {
+      return;
+    }
+    let toRemove = logEl.children.length - max;
+    while (toRemove > 0) {
+      const first = logEl.firstChild || logEl.children[0];
+      if (!first) break;
+      logEl.removeChild(first);
+      toRemove--;
+    }
+  }
+
+  private _scheduleMirrorDomFlush(): void {
+    const raf =
+      typeof globalThis !== 'undefined' && typeof globalThis.requestAnimationFrame === 'function'
+        ? globalThis.requestAnimationFrame
+        : typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+          ? window.requestAnimationFrame
+          : null;
+    if (!this.container) {
+      this._pendingAppendLines.length = 0;
+      this._pendingAppendSet.clear();
+      this._dirtyLines.clear();
+      if (!raf && this._activeMirrorLine && this._activeMirrorNeedsResolve) {
+        this._activeMirrorLine.text = resolveAnsiControlCodes(this._pendingMirrorLine);
+        this._activeMirrorNeedsResolve = false;
+      }
+      return;
+    }
+    if (!raf) {
+      this._flushMirrorDom();
+      return;
+    }
+    if (this._mirrorRafId !== null) return;
+    this._mirrorRafId = raf(() => {
+      this._mirrorRafId = null;
+      this._flushMirrorDom();
+    });
+  }
+
+  private _flushMirrorDom(): void {
+    this._cancelScheduledMirrorFlush();
+
+    if (this._activeMirrorLine && this._activeMirrorNeedsResolve) {
+      this._activeMirrorLine.text = resolveAnsiControlCodes(this._pendingMirrorLine);
+      this._activeMirrorNeedsResolve = false;
+    }
+
+    const pendingAppend = this._pendingAppendLines;
+    const pendingAppendSet = this._pendingAppendSet;
+    const dirtyLines = this._dirtyLines;
+
+    this._pendingAppendLines = [];
+    this._pendingAppendSet = new Set();
+    this._dirtyLines = new Set();
+
+    if (!this.container || typeof document === 'undefined') return;
+    if (pendingAppend.length === 0 && dirtyLines.size === 0) return;
+
+    const logEl = this._getLogEl();
+    if (!logEl) return;
+
+    if (pendingAppend.length > 0) {
+      const useFragment = typeof document.createDocumentFragment === 'function';
+      const fragment = useFragment ? document.createDocumentFragment() : null;
+      let appendedCount = 0;
+
+      for (let i = 0; i < pendingAppend.length; i++) {
+        const line = pendingAppend[i];
+        if (!pendingAppendSet.has(line)) continue;
         const lineEl = document.createElement('div');
-        lineEl.className = 'codelab-log-line ' + entry.type;
-        lineEl.innerHTML = ansiToHtml(entry.text);
-        logEl.appendChild(lineEl);
-        while (logEl.children.length > this.maxScrollback && logEl.firstChild) {
-          logEl.removeChild(logEl.firstChild);
+        lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
+        lineEl.innerHTML = ansiToHtml(line.text);
+        this._lineDomMap.set(line, lineEl);
+        dirtyLines.delete(line);
+        if (fragment) {
+          fragment.appendChild(lineEl);
+        } else {
+          logEl.appendChild(lineEl);
+        }
+        appendedCount++;
+      }
+
+      if (fragment && appendedCount > 0) {
+        logEl.appendChild(fragment);
+      }
+    }
+
+    if (dirtyLines.size > 0) {
+      for (const line of dirtyLines) {
+        let lineEl = this._lineDomMap.get(line) || null;
+        if (!lineEl || lineEl.isConnected === false) {
+          const idx = this._indexOfLog(line);
+          if (idx >= 0 && logEl.children && idx < logEl.children.length) {
+            lineEl = logEl.children[idx] as HTMLElement;
+            if (lineEl) this._lineDomMap.set(line, lineEl);
+          }
+        }
+        if (lineEl) {
+          lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
+          lineEl.innerHTML = ansiToHtml(line.text);
         }
       }
     }
+
+    this._pruneLogElChildren(logEl, this.maxScrollback);
+  }
+
+  private _finalizeActiveMirrorLine(): void {
+    if (this._activeMirrorLine && this._activeMirrorNeedsResolve) {
+      this._activeMirrorLine.text = resolveAnsiControlCodes(this._pendingMirrorLine);
+      this._activeMirrorNeedsResolve = false;
+      this._dirtyLines.add(this._activeMirrorLine);
+      this._scheduleMirrorDomFlush();
+    }
+    this._pendingMirrorLine = '';
+    this._activeMirrorLine = null;
+  }
+
+  private _pushMirrorLogEntry(type: string, text: string): { type: string; text: string } {
+    const entry = { type: sanitizeLogType(type), text };
+    this._logBuffer.push(entry);
+    const count = this._logBuffer.length - this._logHead;
+    if (count > this.maxScrollback) {
+      const excess = count - this.maxScrollback;
+      for (let i = 0; i < excess; i++) {
+        const evicted = this._logBuffer[this._logHead + i];
+        this._logBuffer[this._logHead + i] = undefined as unknown as {
+          type: string;
+          text: string;
+        };
+        if (evicted) {
+          this._pendingAppendSet.delete(evicted);
+          this._dirtyLines.delete(evicted);
+          if (this._activeMirrorLine === evicted) {
+            this._activeMirrorLine = null;
+            this._activeMirrorNeedsResolve = false;
+          }
+        }
+      }
+      this._logHead += excess;
+      if (this._logHead >= this.maxScrollback) {
+        this._compactLogBuffer();
+      }
+    }
+    if (this.container) {
+      this._queueMirrorDomLine(entry);
+    }
+    return entry;
+  }
+
+  private _pushMirrorLog(type: string, text: string): { type: string; text: string } {
+    const entry = this._pushMirrorLogEntry(type, text);
+    this._scheduleMirrorDomFlush();
     return entry;
   }
 
@@ -824,35 +1166,45 @@ export class XtermTerminalEngine {
     const normalized = working.replace(/\r\n/g, '\n');
     const parts = normalized.split('\n');
     for (let i = 0; i < parts.length - 1; i++) {
-      const resolved = resolveAnsiControlCodes(parts[i]);
-      if (this._activeMirrorEl && this.logs.length > 0) {
-        this.logs[this.logs.length - 1].text = resolved + '\n';
-        this._activeMirrorEl.innerHTML = ansiToHtml(resolved);
-        this._activeMirrorEl = null;
+      const resolved = resolveAnsiControlCodes(coalescePendingLine(parts[i]));
+      if (this._activeMirrorLine) {
+        this._activeMirrorLine.text = resolved + '\n';
+        this._activeMirrorNeedsResolve = false;
+        if (this.container) {
+          this._dirtyLines.add(this._activeMirrorLine);
+        }
+        this._activeMirrorLine = null;
       } else {
-        this._pushMirrorLog(type, resolved + '\n');
+        this._pushMirrorLogEntry(type, resolved + '\n');
       }
     }
-    const tail = parts[parts.length - 1];
+    const tail = coalescePendingLine(parts[parts.length - 1]);
     this._pendingMirrorLine = tail;
     if (tail.length > 0) {
-      const resolvedTail = resolveAnsiControlCodes(tail);
-      if (this._activeMirrorEl && this.logs.length > 0) {
-        this.logs[this.logs.length - 1].text = resolvedTail;
-        this._activeMirrorEl.innerHTML = ansiToHtml(resolvedTail);
+      if (this._activeMirrorLine) {
+        this._activeMirrorLine.text = tail;
+        this._activeMirrorNeedsResolve = true;
+        if (this.container) {
+          this._dirtyLines.add(this._activeMirrorLine);
+        }
       } else {
-        this._pushMirrorLog(type, resolvedTail);
-        const logEl = this.container?.querySelector('#cl-terminal-log');
-        this._activeMirrorEl = (logEl?.lastElementChild as HTMLElement) || null;
+        const entry = this._pushMirrorLogEntry(type, tail);
+        this._activeMirrorLine = entry;
+        this._activeMirrorNeedsResolve = true;
       }
     }
+    this._scheduleMirrorDomFlush();
   }
 
   private _clearMirrorDomOnly(): void {
-    this.logs.length = 0;
+    this._clearPendingMirrorDomUpdates();
+    this._logBuffer.length = 0;
+    this._logHead = 0;
     this._pendingMirrorLine = '';
-    this._activeMirrorEl = null;
-    const logEl = this.container?.querySelector('#cl-terminal-log');
+    this._activeMirrorLine = null;
+    this._activeMirrorNeedsResolve = false;
+    this._lineDomMap = new WeakMap();
+    const logEl = this._getLogEl();
     if (logEl) logEl.innerHTML = '';
   }
 
@@ -905,8 +1257,7 @@ export class XtermTerminalEngine {
       // Ensure prompt appears on a fresh line if streamed output did not end with \n
       if (this.xterm && this._pendingMirrorLine.length > 0) {
         this.xterm.write('\r\n');
-        this._pendingMirrorLine = '';
-        this._activeMirrorEl = null;
+        this._finalizeActiveMirrorLine();
       }
       this._redrawXtermPromptLine();
     }
@@ -924,7 +1275,9 @@ export class XtermTerminalEngine {
     this._clearMirrorDomOnly();
     this._resetPromptTracking();
     if (this.mode === 'raw') {
-      this._rawReplay = '';
+      this._rawReplayChunks = [];
+      this._rawReplayHead = 0;
+      this._rawReplayLen = 0;
       if (this.xterm) this.xterm.clear();
       return;
     }
@@ -1009,6 +1362,16 @@ export class XtermTerminalEngine {
     const replInput = this.container.querySelector('#cl-repl-input') as HTMLInputElement | null;
     const replForm = this.container.querySelector('#cl-repl-form') as HTMLFormElement | null;
     const surface = this.container.querySelector('#cl-terminal-surface') as HTMLElement | null;
+    this._logEl = this.container.querySelector('#cl-terminal-log') as HTMLElement | null;
+    this._lineDomMap = new WeakMap();
+    if (this._logEl && this._logEl.children && this._logEl.children.length === this._logCount()) {
+      for (let i = 0; i < this._logEl.children.length; i++) {
+        const entry = this._logBuffer[this._logHead + i];
+        if (entry) {
+          this._lineDomMap.set(entry, this._logEl.children[i] as HTMLElement);
+        }
+      }
+    }
 
     if (xtermMount && canUseXtermInEnvironment(xtermMount)) {
       const loaded = getLoadedXtermRuntimeClasses();
@@ -1592,8 +1955,7 @@ export class XtermTerminalEngine {
         }
       },
       onCommandEcho: (promptSnap, line) => {
-        this._pendingMirrorLine = '';
-        this._activeMirrorEl = null;
+        this._finalizeActiveMirrorLine();
         this._pushMirrorLog('system', `${promptSnap}${line}`);
       },
       onCommandError: (err) => {
@@ -1604,8 +1966,7 @@ export class XtermTerminalEngine {
           const message = err instanceof Error ? err.message : String(err || 'Command failed');
           if (this._pendingMirrorLine.length > 0) {
             if (this.xterm) this.xterm.write('\r\n');
-            this._pendingMirrorLine = '';
-            this._activeMirrorEl = null;
+            this._finalizeActiveMirrorLine();
           }
           this.writeln(message, 'stderr');
         }
@@ -1614,8 +1975,7 @@ export class XtermTerminalEngine {
       onCommandFinally: () => {
         if (this.xterm && this._pendingMirrorLine.length > 0) {
           this.xterm.write('\r\n');
-          this._pendingMirrorLine = '';
-          this._activeMirrorEl = null;
+          this._finalizeActiveMirrorLine();
         }
       }
     });
@@ -1840,7 +2200,8 @@ export class XtermTerminalEngine {
     }
 
     if (this.mode === 'raw') {
-      if (this._rawReplay) term.write(this._rawReplay);
+      const replay = this.getRawReplay();
+      if (replay) term.write(replay);
     } else {
       // Replay initial logs if session already had history before remount
       for (const entry of this.logs) {
@@ -1875,6 +2236,9 @@ export class XtermTerminalEngine {
     this._tabEscape.reset();
     this._pasteGeneration++;
     this._lineController.drainReadLineQueue(null);
+    this._clearPendingMirrorDomUpdates();
+    this._logEl = null;
+    this._lineDomMap = new WeakMap();
     this._cleanupDomListeners();
     if (this._fitRaf && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._fitRaf);
