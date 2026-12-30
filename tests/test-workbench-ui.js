@@ -4096,6 +4096,398 @@ async function runTier4() {
       }
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.19',
+    'Non-guided workspaces hide lab diff items, orphan dividers, and unbound ⌘W in menus and palette',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const blankWb = new CodeLabWorkbench(container, {
+        labId: 'blank-menu-gating-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        blankWb.setFile('app.js', 'console.log("hello");', { open: true });
+        const tabEl = blankWb.container.querySelector('.codelab-tab[data-cl-file="app.js"]');
+        assert.ok(tabEl, 'Tab element should render for app.js');
+
+        assert.equal(blankWb._openContextMenuForTarget(tabEl), true);
+        const slot = blankWb.container.querySelector('#cl-context-menu-slot');
+        const tabMenu = slot.querySelector('.codelab-context-menu');
+        assert.ok(tabMenu, 'Tab context menu should open');
+        assert.ok(!tabMenu.innerHTML.includes('Compare with Solution'));
+        assert.ok(!tabMenu.innerHTML.includes('Compare with Starter'));
+        assert.ok(!tabMenu.innerHTML.includes('⌘W'), 'Unbound Close shortcut must not show ⌘W');
+
+        const closeBtn = tabMenu.querySelector('[data-ctx-action="close-tab"]');
+        assert.ok(closeBtn, 'Close menu item should exist');
+        assert.equal(
+          closeBtn.querySelector('.codelab-context-menu__kbd'),
+          null,
+          'Unbound Close item must omit shortcut badge'
+        );
+        const splitBtn = tabMenu.querySelector('[data-ctx-action="split-tab-right"]');
+        assert.ok(splitBtn, 'Split Right menu item should exist');
+        assert.ok(
+          splitBtn.querySelector('.codelab-context-menu__kbd')?.textContent,
+          'Bound Split Right item must keep its shortcut badge'
+        );
+
+        const tabChildren = Array.from(tabMenu.children);
+        assert.ok(
+          !tabChildren[tabChildren.length - 1].classList.contains('codelab-context-menu__divider'),
+          'Tab context menu must not end with a trailing divider'
+        );
+
+        const fileEl = blankWb.container.querySelector('.codelab-file-item[data-cl-file="app.js"]');
+        assert.ok(fileEl, 'Explorer file element should render for app.js');
+        assert.equal(blankWb._openContextMenuForTarget(fileEl), true);
+        const fileMenu = slot.querySelector('.codelab-context-menu');
+        assert.ok(!fileMenu.innerHTML.includes('Compare with Solution'));
+        assert.ok(!fileMenu.innerHTML.includes('Compare with Starter'));
+        const renameBtn = fileMenu.querySelector('[data-ctx-action="rename-file"]');
+        assert.equal(
+          renameBtn?.querySelector('.codelab-context-menu__kbd')?.textContent,
+          'F2',
+          'Explorer Rename item must preserve F2 shortcut badge'
+        );
+        const fileChildren = Array.from(fileMenu.children);
+        for (let i = 1; i < fileChildren.length; i++) {
+          const prevDiv = fileChildren[i - 1].classList.contains('codelab-context-menu__divider');
+          const curDiv = fileChildren[i].classList.contains('codelab-context-menu__divider');
+          assert.ok(!(prevDiv && curDiv), 'Explorer menu must not render consecutive dividers');
+        }
+
+        const paletteIds = blankWb._getPaletteCommands().map((c) => c.id);
+        assert.ok(!paletteIds.includes('compare-solution'));
+        assert.ok(!paletteIds.includes('compare-starter'));
+        assert.ok(!paletteIds.includes('apply-solution'));
+      } finally {
+        blankWb.destroy();
+      }
+
+      // Sandbox mode of a guided lab must also hide lab diff items
+      const { workbench: sandboxWb } = createTestLab({ mode: 'sandbox' });
+      try {
+        const tabEl = sandboxWb.container.querySelector('.codelab-tab[data-cl-file="lru.js"]');
+        assert.ok(tabEl);
+        sandboxWb._openContextMenuForTarget(tabEl);
+        const slot = sandboxWb.container.querySelector('#cl-context-menu-slot');
+        assert.ok(!slot.innerHTML.includes('Compare with Solution'));
+        assert.ok(!slot.innerHTML.includes('Compare with Starter'));
+        const sandboxPaletteIds = sandboxWb._getPaletteCommands().map((c) => c.id);
+        assert.ok(!sandboxPaletteIds.includes('compare-solution'));
+        assert.ok(!sandboxPaletteIds.includes('compare-starter'));
+        assert.ok(!sandboxPaletteIds.includes('apply-solution'));
+      } finally {
+        sandboxWb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.19',
+    'Guided lab context menus and Command Palette gate diff items per-file by snapshot availability',
+    () => {
+      const { workbench } = createTestLab({ mode: 'guided' });
+      try {
+        // 1. Lab file with both starter & solution snapshots
+        const labTabEl = workbench.container.querySelector('.codelab-tab[data-cl-file="lru.js"]');
+        assert.ok(labTabEl);
+        workbench._openContextMenuForTarget(labTabEl);
+        const slot = workbench.container.querySelector('#cl-context-menu-slot');
+        assert.ok(slot.innerHTML.includes('Compare with Solution'));
+        assert.ok(slot.innerHTML.includes('Compare with Starter'));
+
+        let paletteIds = workbench._getPaletteCommands().map((c) => c.id);
+        assert.ok(paletteIds.includes('compare-solution'));
+        assert.ok(paletteIds.includes('compare-starter'));
+        assert.ok(paletteIds.includes('apply-solution'));
+
+        // 2. User-created file with neither starter nor solution snapshot
+        workbench.setFile('notes.js', '// user notes', { open: true });
+        const userTabEl = workbench.container.querySelector(
+          '.codelab-tab[data-cl-file="notes.js"]'
+        );
+        assert.ok(userTabEl);
+        workbench._openContextMenuForTarget(userTabEl);
+        assert.ok(!slot.innerHTML.includes('Compare with Solution'));
+        assert.ok(!slot.innerHTML.includes('Compare with Starter'));
+
+        const userFileEl = workbench.container.querySelector(
+          '.codelab-file-item[data-cl-file="notes.js"]'
+        );
+        assert.ok(userFileEl);
+        workbench._openContextMenuForTarget(userFileEl);
+        assert.ok(!slot.innerHTML.includes('Compare with Solution'));
+        assert.ok(!slot.innerHTML.includes('Compare with Starter'));
+
+        paletteIds = workbench._getPaletteCommands().map((c) => c.id);
+        assert.ok(!paletteIds.includes('compare-solution'));
+        assert.ok(!paletteIds.includes('compare-starter'));
+        assert.ok(!paletteIds.includes('apply-solution'));
+
+        // 3. File with only a starter snapshot shows only Compare with Starter
+        workbench.guidedConfig = {
+          ...(workbench.guidedConfig || {}),
+          starterFiles: {
+            ...(workbench.guidedConfig?.starterFiles || {}),
+            'only-starter.js': '// starter only'
+          }
+        };
+        workbench.setFile('only-starter.js', '// edited', { open: true });
+        const starterOnlyTab = workbench.container.querySelector(
+          '.codelab-tab[data-cl-file="only-starter.js"]'
+        );
+        workbench._openContextMenuForTarget(starterOnlyTab);
+        assert.ok(!slot.innerHTML.includes('Compare with Solution'));
+        assert.ok(slot.innerHTML.includes('Compare with Starter'));
+      } finally {
+        workbench.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.20',
+    'Diff modal and inline diff disable Apply Solution and guard against empty-string overwrites when snapshot is missing',
+    () => {
+      const { workbench } = createTestLab({ mode: 'guided' });
+      const prevMonaco = window.monaco;
+      try {
+        workbench.setFile('notes.js', 'const keepMe = 123;', { open: true });
+
+        // 1. Fallback diff modal on file without solution snapshot
+        workbench.showDiffModalFallback('notes.js', 'solution');
+        const slot = workbench.container.querySelector('#cl-modal-slot');
+        const applyBtn = slot.querySelector('[data-cl-action="apply-diff-solution"]');
+        assert.ok(applyBtn, 'Fallback diff modal should render Apply Reference Solution button');
+        assert.ok(
+          applyBtn.hasAttribute('disabled'),
+          'Apply Reference Solution must be disabled when no solution snapshot exists'
+        );
+        assert.ok(
+          (applyBtn.getAttribute('title') || '').includes('No reference solution snapshot'),
+          'Disabled Apply button must include explanatory tooltip'
+        );
+
+        let runTestsCalls = 0;
+        const origRunTests = workbench.runTests.bind(workbench);
+        workbench.runTests = () => {
+          runTestsCalls++;
+          return origRunTests();
+        };
+
+        const applied = workbench.applyReferenceSolution('notes.js');
+        assert.equal(applied, false, 'applyReferenceSolution must return false when missing');
+        assert.equal(
+          workbench.files['notes.js'],
+          'const keepMe = 123;',
+          'File content must not be overwritten'
+        );
+        assert.equal(runTestsCalls, 0, 'runTests() must not be invoked when snapshot is missing');
+        assert.ok(
+          slot.innerHTML.includes('codelab-diff-modal'),
+          'Modal must remain open when applyReferenceSolution returns early'
+        );
+        workbench.closeModal();
+
+        // 2. Fallback diff modal on file WITH solution snapshot enables button
+        workbench.showDiffModalFallback('lru.js', 'solution');
+        const enabledBtn = slot.querySelector('[data-cl-action="apply-diff-solution"]');
+        assert.ok(enabledBtn);
+        assert.ok(!enabledBtn.hasAttribute('disabled'));
+        workbench.closeModal();
+
+        // 3. Inline diff editor (CodeLabDiffEditorManager) with mocked Monaco
+        const mockModel = (val) => ({
+          _val: val,
+          getValue() {
+            return this._val;
+          },
+          setValue(next) {
+            this._val = next;
+          },
+          onDidChangeContent() {
+            return { dispose() {} };
+          },
+          dispose() {}
+        });
+        window.monaco = {
+          editor: {
+            createDiffEditor: () => ({
+              setModel() {},
+              dispose() {}
+            }),
+            createModel: (val) => mockModel(val)
+          }
+        };
+        workbench.showDiffModal('notes.js', 'solution');
+        const inlineApplyBtn = workbench.container.querySelector('#cl-diff-apply-btn');
+        assert.ok(inlineApplyBtn, 'Inline diff toolbar must render Apply Solution button');
+        assert.ok(
+          inlineApplyBtn.hasAttribute('disabled'),
+          'Inline Apply Solution button must be disabled without a solution snapshot'
+        );
+        assert.ok(
+          (inlineApplyBtn.getAttribute('title') || '').includes('No reference solution snapshot'),
+          'Inline Apply Solution button must have explanatory tooltip'
+        );
+        inlineApplyBtn.click();
+        assert.equal(runTestsCalls, 0, 'Guarded click handler must not invoke runTests()');
+        assert.equal(
+          workbench.files['notes.js'],
+          'const keepMe = 123;',
+          'Guarded click handler must not overwrite file with empty string'
+        );
+        const DiffManagerCls = workbench._diffManager && workbench._diffManager.constructor;
+        workbench._diffManager?.closeInlineDiff();
+
+        // Also test CodeLabDiffEditorManager fallback click path (host without applyReferenceSolution)
+        assert.ok(DiffManagerCls, 'CodeLabDiffEditorManager class should be instantiated');
+        let fallbackSetCalls = 0;
+        const host = {
+          container: workbench.container,
+          lang: workbench.lang,
+          files: { 'notes.js': 'const keepMe = 123;' },
+          starterFiles: {},
+          solutionFiles: {},
+          setFile: () => {
+            fallbackSetCalls++;
+          }
+        };
+        const diffMgr = new DiffManagerCls(host);
+        assert.equal(diffMgr.openInlineDiff('notes.js', 'solution'), true);
+        const fallbackApplyBtn = workbench.container.querySelector('#cl-diff-apply-btn');
+        assert.ok(fallbackApplyBtn.hasAttribute('disabled'));
+        fallbackApplyBtn.click();
+        assert.equal(fallbackSetCalls, 0, 'Fallback click handler must not call setFile');
+        assert.equal(
+          host.files['notes.js'],
+          'const keepMe = 123;',
+          'Fallback click handler must not overwrite file with empty string'
+        );
+        diffMgr.closeInlineDiff();
+      } finally {
+        window.monaco = prevMonaco;
+        workbench.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.21',
+    'Welcome, Empty Editor, and tab menus resolve live shortcut badges and refresh on keybinding changes',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'live-shortcuts-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        // Verify Ctrl+Shift+g remains bound to Source Control
+        assert.equal(wb.keybindings.lookupKeybinding('workbench.view.scm'), 'Ctrl+Shift+g');
+
+        // Render Welcome tab and check default badges
+        wb.openWelcomeTab();
+        const welcomeHost = wb.container.querySelector('#cl-welcome-host');
+        assert.ok(welcomeHost);
+        const welcomeNewFile = welcomeHost.querySelector('[data-cl-action="welcome-new-file"]');
+        const welcomeClone = welcomeHost.querySelector('[data-cl-action="welcome-clone-repo"]');
+        const welcomePalette = welcomeHost.querySelector('[data-cl-action="command-palette"]');
+        assert.equal(
+          welcomeNewFile.querySelector('kbd'),
+          null,
+          'Welcome New File must not show unbound ⌘N'
+        );
+        assert.equal(
+          welcomeClone.querySelector('kbd'),
+          null,
+          'Welcome Clone Repository must not show unbound ⌘⇧G'
+        );
+        assert.ok(
+          welcomePalette.querySelector('kbd')?.textContent,
+          'Welcome Show All Commands must display live bound shortcut'
+        );
+
+        // Close welcome tab to inspect Empty Editor
+        wb.closeWelcomeTab();
+        const emptyEl = wb.container.querySelector('#cl-empty-editor');
+        assert.ok(emptyEl);
+        const emptyNewFile = emptyEl.querySelector('[data-cl-action="new-file-root"]');
+        const emptyClone = emptyEl.querySelector('[data-cl-action="open-clone-modal"]');
+        const emptyGoToFile = emptyEl.querySelector('[data-cl-action="command-palette-files"]');
+        const emptyPalette = emptyEl.querySelector('[data-cl-action="command-palette"]');
+        assert.equal(
+          emptyNewFile.querySelector('kbd'),
+          null,
+          'Empty Editor New File must not show unbound ⌘N'
+        );
+        assert.equal(
+          emptyClone.querySelector('kbd'),
+          null,
+          'Empty Editor Clone Repository must not show unbound ⌘⇧G'
+        );
+        assert.ok(
+          emptyGoToFile.querySelector('kbd')?.textContent,
+          'Empty Editor Go to File must display live bound shortcut'
+        );
+        assert.ok(
+          emptyPalette.querySelector('kbd')?.textContent,
+          'Empty Editor Show All Commands must display live bound shortcut'
+        );
+
+        // Customize keybindings via KeybindingService (as .codelab/keybindings.json does)
+        wb.keybindings.setUserKeybindings([
+          { key: 'Alt+n', command: 'workbench.action.files.newUntitledFile' },
+          { key: 'Alt+g', command: 'git.clone' },
+          { key: 'Alt+w', command: 'workbench.action.closeActiveEditor' },
+          { key: 'Alt+p', command: 'workbench.action.showCommands' }
+        ]);
+
+        // Both Welcome and Empty Editor must auto-refresh via onDidChangeKeybindings
+        const updatedWelcomeNewFile = welcomeHost.querySelector(
+          '[data-cl-action="welcome-new-file"] kbd'
+        );
+        const updatedWelcomeClone = welcomeHost.querySelector(
+          '[data-cl-action="welcome-clone-repo"] kbd'
+        );
+        const updatedEmptyNewFile = emptyEl.querySelector('[data-cl-action="new-file-root"] kbd');
+        const updatedEmptyPalette = emptyEl.querySelector('[data-cl-action="command-palette"] kbd');
+        assert.ok(updatedWelcomeNewFile && /N$/.test(updatedWelcomeNewFile.textContent));
+        assert.ok(updatedWelcomeClone && /G$/.test(updatedWelcomeClone.textContent));
+        assert.ok(updatedEmptyNewFile && /N$/.test(updatedEmptyNewFile.textContent));
+        assert.ok(updatedEmptyPalette && /P$/.test(updatedEmptyPalette.textContent));
+
+        // Tab context menu Close item must also reflect the custom binding
+        wb.setFile('main.js', 'export const x = 1;', { open: true });
+        const tabEl = wb.container.querySelector('.codelab-tab[data-cl-file="main.js"]');
+        wb._openContextMenuForTarget(tabEl);
+        const closeBadge = wb.container.querySelector(
+          '#cl-context-menu-slot [data-ctx-action="close-tab"] .codelab-context-menu__kbd'
+        );
+        assert.ok(closeBadge && /W$/.test(closeBadge.textContent));
+
+        // Reset user keybindings and verify badges disappear again
+        wb.keybindings.setUserKeybindings([]);
+        assert.equal(
+          emptyEl.querySelector('[data-cl-action="new-file-root"] kbd'),
+          null,
+          'Clearing user keybindings must remove badge from Empty Editor'
+        );
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
