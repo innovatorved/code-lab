@@ -1711,6 +1711,26 @@ code-lab {
   background: color-mix(in srgb, var(--cl-accent, #3b82f6) 8%, var(--cl-bg-elevated));
 }
 
+.codelab-tab.is-drop-before::before,
+.codelab-tab.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--cl-accent, var(--cl-focus-border));
+  pointer-events: none;
+  z-index: 2;
+}
+
+.codelab-tab.is-drop-before::before {
+  left: 0;
+}
+
+.codelab-tab.is-drop-after::after {
+  right: 0;
+}
+
 .codelab-tab-action {
   display: inline-flex;
   align-items: center;
@@ -1805,6 +1825,27 @@ code-lab {
   transition:
     background 80ms ease,
     color 80ms ease;
+}
+
+.codelab-tab.is-pinned,
+.codelab-tab[data-pinned='true'] {
+  background: color-mix(in srgb, var(--cl-accent, #3b82f6) 6%, var(--cl-bg-elevated));
+}
+
+.codelab-tab.is-pinned.active,
+.codelab-tab[data-pinned='true'].active {
+  background: var(--cl-bg);
+}
+
+.codelab-tab__pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--cl-accent, var(--cl-focus-border));
+  flex-shrink: 0;
+  opacity: 0.9;
 }
 
 .codelab-tab__btn {
