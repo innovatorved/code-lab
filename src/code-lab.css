@@ -9620,6 +9620,143 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   gap: 6px;
 }
 
+.cl-pkg-add-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.cl-pkg-combobox {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.cl-pkg-combobox > .cl-ui-input {
+  width: 100%;
+}
+
+.cl-pkg-suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--cl-bg-panel, var(--cl-bg));
+  border: 1px solid var(--cl-border-strong, var(--cl-border));
+  border-radius: var(--cl-radius-md, 6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  padding: 4px;
+}
+
+.cl-pkg-suggestions[hidden] {
+  display: none;
+}
+
+.cl-pkg-suggestion {
+  padding: 7px 10px;
+  border-radius: var(--cl-radius-sm, 4px);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cl-pkg-suggestion:hover,
+.cl-pkg-suggestion.active {
+  background: var(--cl-bg-hover);
+}
+
+.cl-pkg-suggestion__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-pkg-suggestion__name {
+  font-family: var(--cl-font-mono);
+  font-size: var(--cl-text-xs, 0.75rem);
+  font-weight: 600;
+  color: var(--cl-fg);
+}
+
+.cl-pkg-suggestion__ver {
+  font-family: var(--cl-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--cl-text-2xs, 0.6875rem);
+  color: var(--cl-fg-muted);
+}
+
+.cl-pkg-suggestion__desc {
+  font-family: var(--cl-font-sans);
+  font-size: var(--cl-text-2xs, 0.6875rem);
+  color: var(--cl-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-pkg-suggestion__empty {
+  padding: 8px 10px;
+  font-family: var(--cl-font-sans);
+  font-size: var(--cl-text-xs, 0.75rem);
+  color: var(--cl-fg-muted);
+}
+
+.cl-ui-select {
+  padding: 5px 8px;
+  border-radius: var(--cl-radius-sm, 4px);
+  border: 1px solid var(--cl-border);
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  font-family: var(--cl-font-mono);
+  font-size: var(--cl-text-xs, 0.75rem);
+  line-height: 1.4;
+  min-height: 30px;
+}
+
+.cl-pkg-version-select {
+  flex: 0 0 auto;
+  max-width: 140px;
+}
+
+.cl-pkg-status {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--cl-radius-md, 6px);
+  border: 1px solid var(--cl-border);
+  background: var(--cl-bg);
+  color: var(--cl-fg-muted);
+  font-family: var(--cl-font-mono);
+  font-size: var(--cl-text-xs, 0.75rem);
+}
+
+.cl-pkg-status[hidden] {
+  display: none;
+}
+
+.cl-pkg-error {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--cl-radius-md, 6px);
+  border: 1px solid var(--cl-error, #f87171);
+  background: var(--cl-bg);
+  color: var(--cl-error, #f87171);
+  font-family: var(--cl-font-sans);
+  font-size: var(--cl-text-xs, 0.75rem);
+  line-height: 1.4;
+}
+
+.cl-pkg-error[hidden] {
+  display: none;
+}
+
 .cl-ui-pkg-row {
   display: flex;
   align-items: center;
@@ -9629,6 +9766,32 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   border-radius: var(--cl-radius-md, 6px);
   background: var(--cl-bg);
   border: 1px solid var(--cl-border);
+}
+
+.cl-ui-pkg-row__info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cl-ui-pkg-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cl-ui-pkg-row__version {
+  max-width: 130px;
+  min-height: 26px;
+  padding: 3px 6px;
+}
+
+.cl-ui-pkg-row__remove,
+.cl-ui-pkg-row__install {
+  padding: 3px 8px;
+  font-size: var(--cl-text-2xs, 0.6875rem);
 }
 
 .cl-ui-pkg-row__name {

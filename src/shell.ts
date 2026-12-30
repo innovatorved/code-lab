@@ -4780,10 +4780,22 @@ async function fetchTextFromCdn(fetchImpl, url) {
   return null;
 }
 
-async function resolvePackageMetadata(fetchImpl, name, range) {
+function isValidNpmPackageName(name) {
+  if (typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 214) return false;
+  if (trimmed.includes('..') || /\s/.test(trimmed)) return false;
+  return /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i.test(trimmed);
+}
+
+async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
+  const strictVersion = Boolean(opts && opts.strictVersion);
+  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
   for (const base of CDN_NPM_BASES) {
-    const urls = range
-      ? [`${base}/${name}@${range}/package.json`, `${base}/${name}/package.json`]
+    const urls = effectiveRange
+      ? strictVersion
+        ? [`${base}/${name}@${effectiveRange}/package.json`]
+        : [`${base}/${name}@${effectiveRange}/package.json`, `${base}/${name}/package.json`]
       : [`${base}/${name}/package.json`];
     for (const url of urls) {
       const text = await fetchTextFromCdn(fetchImpl, url);
@@ -4804,28 +4816,39 @@ async function resolvePackageMetadata(fetchImpl, name, range) {
 
 // Download a package's entry module, its relative submodules and record its
 // declared dependencies so the caller can resolve them transitively.
-async function downloadPackageFiles(fetchImpl, name, range, seen) {
-  const meta = await resolvePackageMetadata(fetchImpl, name, range);
+async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
+  const strict = Boolean(opts && opts.strict);
+  const force = Boolean(opts && opts.force);
+  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  const meta = await resolvePackageMetadata(fetchImpl, name, effectiveRange, {
+    strictVersion: Boolean(strict && effectiveRange)
+  });
   if (!meta) {
-    const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
-    if (fallback) {
-      const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
-      return {
-        ok: true,
-        offline: true,
-        version: v,
-        entry: 'index.js',
-        files: [{ rel: 'index.js', content: fallback }],
-        deps: []
-      };
+    if (!strict) {
+      const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
+      if (fallback) {
+        const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
+        return {
+          ok: true,
+          offline: true,
+          version: v,
+          entry: 'index.js',
+          files: [{ rel: 'index.js', content: fallback }],
+          deps: []
+        };
+      }
     }
-    return { ok: false, reason: `${name}: package metadata not found on the registry (offline?)` };
+    const specLabel = effectiveRange ? `${name}@${effectiveRange}` : name;
+    return {
+      ok: false,
+      reason: `${specLabel}: package metadata not found on the registry (invalid package/version or offline)`
+    };
   }
 
   const activeCdnBase = meta._resolvedCdnBase || CDN_NPM_BASE;
   const version = meta.version;
   const key = `${name}@${version}`;
-  if (seen.has(key)) {
+  if (!force && seen.has(key)) {
     return {
       ok: true,
       deduped: true,
@@ -5117,6 +5140,8 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   const lineCb = typeof options.onLine === 'function' ? options.onLine : null;
   const isDev = Boolean(options.dev);
   const deferManifestWrite = Boolean(options.deferManifestWrite);
+  const strict = Boolean(options.strict);
+  const replaceExisting = Boolean(options.replaceExisting);
 
   const fetchImpl = packageCtxFetch(ctx);
   const seen =
@@ -5129,10 +5154,17 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   const queue = [];
   const requested = new Set();
   const directMap = new Map();
+  const failed = [];
 
   for (const rawSpec of pkgSpecs || []) {
     const { name: pkgName, range } = parsePackageSpec(rawSpec);
     if (!pkgName) continue;
+    if (strict && !isValidNpmPackageName(pkgName)) {
+      const reason = `${pkgName}: invalid npm package name`;
+      failed.push({ name: pkgName, range, reason });
+      if (lineCb) lineCb({ name: pkgName, error: reason });
+      continue;
+    }
     if (!directMap.has(pkgName)) {
       directMap.set(pkgName, { name: pkgName, range, version: null });
     }
@@ -5143,14 +5175,31 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   }
 
   const installed = [];
-  let warning = null;
+  let warning = failed.length > 0 ? failed[0].reason : null;
 
   await drainDynamicQueue(queue, PACKAGE_INSTALL_CONCURRENCY, async (item) => {
+    if (replaceExisting && item.direct) {
+      for (const key of Array.from(seen)) {
+        if (typeof key === 'string' && key.startsWith(`${item.name}@`)) {
+          seen.delete(key);
+        }
+      }
+    }
     const info = fetchImpl
-      ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen)
+      ? await downloadPackageFiles(fetchImpl, item.name, item.range, seen, {
+          strict: Boolean(strict && item.direct),
+          force: Boolean(replaceExisting && item.direct)
+        })
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
     if (!info.ok) {
+      if (strict && item.direct) {
+        directMap.delete(item.name);
+        failed.push({ name: item.name, range: item.range, reason: info.reason });
+        if (!warning) warning = info.reason;
+        if (lineCb) lineCb({ name: item.name, error: info.reason });
+        return;
+      }
       // Final fallback: an empty stub so offline demos still resolve the module.
       writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, {
         version: '0.0.0',
@@ -5163,7 +5212,13 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
       return;
     }
 
-    writeInstalledPackageFiles(ctx, installTargetDirs(ctx, item.name), item.name, info);
+    const targetDirs = installTargetDirs(ctx, item.name);
+    if (replaceExisting && item.direct) {
+      for (const modDir of targetDirs) {
+        removeDirRecursive(ctx.vfs, modDir, ctx.emitMutation);
+      }
+    }
+    writeInstalledPackageFiles(ctx, targetDirs, item.name, info);
     const resolvedVersion = info.version || '1.0.0';
     installed.push({ name: item.name, version: resolvedVersion });
     if (lineCb)
@@ -5187,7 +5242,13 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     writeInstallManifests(ctx, directSpecs, installed, isDev);
   }
 
-  return { directSpecs, installed, warning };
+  return {
+    ok: failed.length === 0 && (directSpecs.length > 0 || (pkgSpecs || []).length === 0),
+    directSpecs,
+    installed,
+    failed,
+    warning
+  };
 }
 
 async function installPackage(pkgSpec, ctx, onLine, opts) {
@@ -5300,6 +5361,30 @@ function uninstallPackage(pkgName, ctx) {
   }
   if (changed) {
     writePackageJson(ctx.vfs, pkgPath, pkgData, ctx.emitMutation);
+  }
+
+  try {
+    const lockPath = PosixPath.join(PosixPath.dirname(pkgPath), 'package-lock.json');
+    if (ctx.vfs && typeof ctx.vfs.existsSync === 'function' && ctx.vfs.existsSync(lockPath)) {
+      const rawLock = String(ctx.vfs.readFileSync(lockPath, 'utf8') || '');
+      const parsedLock = JSON.parse(rawLock);
+      const lockKey = `node_modules/${pkgName}`;
+      if (parsedLock && parsedLock.packages && lockKey in parsedLock.packages) {
+        delete parsedLock.packages[lockKey];
+        ctx.vfs.writeFileSync(lockPath, JSON.stringify(parsedLock, null, 2) + '\n');
+        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('modify', lockPath);
+      }
+    }
+  } catch (err) {
+    _shellLogger.debug('Could not update package-lock.json during uninstallPackage.', err);
+  }
+
+  if (ctx.shell && ctx.shell._cdnSeen instanceof Set) {
+    for (const key of Array.from(ctx.shell._cdnSeen)) {
+      if (typeof key === 'string' && key.startsWith(`${pkgName}@`)) {
+        ctx.shell._cdnSeen.delete(key);
+      }
+    }
   }
 
   const targetDirs = ['/workspace/node_modules/' + pkgName];
@@ -14216,6 +14301,38 @@ class PosixShell {
       controlFlow: res.controlFlow,
       aborted: res.aborted || (context.signal && context.signal.aborted)
     };
+  }
+
+  async installPackages(pkgSpecs, opts: any = {}) {
+    const specs = Array.isArray(pkgSpecs) ? pkgSpecs : [pkgSpecs];
+    const ctx = {
+      vfs: this.vfs,
+      cwd: this.cwd || '/workspace',
+      shell: this,
+      env: this.env,
+      emitMutation: typeof opts.emitMutation === 'function' ? opts.emitMutation : undefined
+    };
+    return await installPackageBatch(specs, ctx, {
+      onLine: typeof opts.onLine === 'function' ? opts.onLine : null,
+      dev: Boolean(opts.dev),
+      deferManifestWrite: Boolean(opts.deferManifestWrite),
+      strict: opts.strict !== false,
+      replaceExisting: Boolean(opts.replaceExisting)
+    });
+  }
+
+  uninstallPackage(pkgName, opts: any = {}) {
+    const name = String(pkgName || '').trim();
+    if (!name) return { ok: false, name: '' };
+    const ctx = {
+      vfs: this.vfs,
+      cwd: this.cwd || '/workspace',
+      shell: this,
+      env: this.env,
+      emitMutation: typeof opts.emitMutation === 'function' ? opts.emitMutation : undefined
+    };
+    uninstallPackage(name, ctx);
+    return { ok: true, name };
   }
 }
 

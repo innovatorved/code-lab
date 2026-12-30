@@ -6996,22 +6996,65 @@ function __initVirtualRuntime(rootScope) {
     await Promise.all(workers);
   }
 
-  async function preloadNpmPackages(files: any = {}, secondArg = null, thirdArg = null) {
-    // The 2nd/3rd arguments are overloaded for backwards compatibility:
+  async function preloadNpmPackages(
+    files: any = {},
+    secondArg = null,
+    thirdArg = null,
+    fourthArg = null
+  ) {
+    // The 2nd/3rd/4th arguments are overloaded for backwards compatibility:
     //   preloadNpmPackages(files)
     //   preloadNpmPackages(files, onProgress)                // progress callback (used by the Workbench)
     //   preloadNpmPackages(files, existingCache)             // package-text cache (Map)
     //   preloadNpmPackages(files, existingCache, onProgress)
+    //   preloadNpmPackages(files, { cache, onProgress, onError })
+    //   preloadNpmPackages(files, onProgress, onError)
     const isCacheLike = (v) =>
       !!v && typeof v !== 'function' && typeof v.has === 'function' && typeof v.get === 'function';
+    const isOptionsObj = (v) =>
+      !!v &&
+      typeof v === 'object' &&
+      !isCacheLike(v) &&
+      (typeof v.onProgress === 'function' ||
+        typeof v.onError === 'function' ||
+        isCacheLike(v.cache));
     let onProgress = null;
+    let onError = null;
     let existingCache = _npmPackageCache;
-    if (typeof secondArg === 'function') onProgress = secondArg;
-    else if (isCacheLike(secondArg)) existingCache = secondArg;
-    if (typeof thirdArg === 'function') onProgress = onProgress || thirdArg;
-    else if (isCacheLike(thirdArg)) existingCache = thirdArg;
+    let customCacheProvided = false;
+    if (isOptionsObj(secondArg)) {
+      if (isCacheLike(secondArg.cache)) {
+        existingCache = secondArg.cache;
+        customCacheProvided = true;
+      }
+      if (typeof secondArg.onProgress === 'function') onProgress = secondArg.onProgress;
+      if (typeof secondArg.onError === 'function') onError = secondArg.onError;
+    } else if (typeof secondArg === 'function') {
+      onProgress = secondArg;
+    } else if (isCacheLike(secondArg)) {
+      existingCache = secondArg;
+      customCacheProvided = true;
+    }
+    if (isOptionsObj(thirdArg)) {
+      if (isCacheLike(thirdArg.cache)) {
+        existingCache = thirdArg.cache;
+        customCacheProvided = true;
+      }
+      if (typeof thirdArg.onProgress === 'function') onProgress = onProgress || thirdArg.onProgress;
+      if (typeof thirdArg.onError === 'function') onError = onError || thirdArg.onError;
+    } else if (typeof thirdArg === 'function') {
+      if (!onProgress) onProgress = thirdArg;
+      else if (!onError) onError = thirdArg;
+    } else if (isCacheLike(thirdArg)) {
+      existingCache = thirdArg;
+      customCacheProvided = true;
+    }
+    if (typeof fourthArg === 'function' && !onError) {
+      onError = fourthArg;
+    }
 
     const specs = new Set();
+    const pinnedVersions = new Map();
     const builtinSet = new Set([
       'fs',
       'fs/promises',
@@ -7068,6 +7111,37 @@ function __initVirtualRuntime(rootScope) {
       'bun:sqlite'
     ]);
 
+    function normalizeVersionRange(rawVer) {
+      if (typeof rawVer !== 'string') return null;
+      const trimmed = rawVer.trim();
+      if (!trimmed || trimmed === 'latest' || trimmed === '*') return null;
+      return trimmed;
+    }
+
+    function recordPinnedVersion(pkgName, rawVer, overwrite = false) {
+      const range = normalizeVersionRange(rawVer);
+      if (!range) return;
+      if (overwrite || !pinnedVersions.has(pkgName)) {
+        pinnedVersions.set(pkgName, range);
+      }
+    }
+
+    function specFor(pkgName) {
+      const range = pinnedVersions.get(pkgName);
+      return range ? `${pkgName}@${range}` : pkgName;
+    }
+
+    function reportFetchError(spec, message) {
+      _runtimeLogger.warn('preloadNpmPackages fetch failed', { spec, message });
+      if (typeof onError === 'function') {
+        try {
+          onError(spec, message);
+        } catch (err) {
+          _runtimeLogger.debug('preloadNpmPackages onError callback failed', err);
+        }
+      }
+    }
+
     function addSpec(raw) {
       if (!raw || typeof raw !== 'string') return;
       const s = raw.trim();
@@ -7090,9 +7164,15 @@ function __initVirtualRuntime(rootScope) {
       if (filePath.endsWith('package.json')) {
         try {
           const pkgJson = JSON.parse(content);
-          for (const dep of Object.keys(pkgJson.dependencies || {})) addSpec(dep);
+          for (const [dep, ver] of Object.entries(pkgJson.devDependencies || {})) {
+            recordPinnedVersion(dep, ver, false);
+          }
+          for (const [dep, ver] of Object.entries(pkgJson.dependencies || {})) {
+            recordPinnedVersion(dep, ver, true);
+            addSpec(dep);
+          }
         } catch (err) {
-          _runtimeLogger.debug('preloadNpmPackages invalid package.json', err);
+          _runtimeLogger.warn('preloadNpmPackages invalid package.json', err);
         }
         continue;
       }
@@ -7104,65 +7184,104 @@ function __initVirtualRuntime(rootScope) {
     }
 
     // Follow declared dependencies transitively (best effort, bounded). Metadata
-    // is memoised across calls so repeated preloads stay cheap.
+    // is memoised across calls by versioned spec so repeated preloads stay cheap
+    // while version changes invalidate stale metadata.
     if (typeof fetch === 'function') {
       let pass = 0;
       while (pass < 6) {
         const pending = [];
         for (const pkg of specs) {
-          if (!_npmMetadataCache.has(pkg)) pending.push(pkg);
+          const key = specFor(pkg);
+          if (!_npmMetadataCache.has(key)) pending.push({ pkg, key });
         }
         if (pending.length === 0) break;
         pass++;
-        await runBoundedPool(pending, NPM_PRELOAD_CONCURRENCY, async (pkg) => {
-          let deps = [];
+        await runBoundedPool(pending, NPM_PRELOAD_CONCURRENCY, async ({ pkg, key }) => {
+          let deps: Array<{ name: string; range: string | null }> = [];
           try {
-            const res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
+            let res = await fetch(`https://cdn.jsdelivr.net/npm/${key}/package.json`);
+            if ((!res || !res.ok) && key !== pkg && (!res || res.status === 404)) {
+              res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
+            }
             if (res && res.ok) {
               const meta = await res.json();
-              deps = Object.keys((meta && meta.dependencies) || {});
+              const declared = (meta && meta.dependencies) || {};
+              deps = Object.keys(declared).map((name) => ({
+                name,
+                range: normalizeVersionRange(declared[name])
+              }));
             }
           } catch (err) {
-            _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg, err });
+            _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg: key, err });
           }
-          _npmMetadataCache.set(pkg, deps);
+          _npmMetadataCache.set(key, deps);
         });
-        for (const pkg of pending) {
-          for (const dep of _npmMetadataCache.get(pkg) || []) addSpec(dep);
+        for (const { key } of pending) {
+          for (const dep of _npmMetadataCache.get(key) || []) {
+            if (typeof dep === 'string') {
+              addSpec(dep);
+            } else if (dep && dep.name) {
+              recordPinnedVersion(dep.name, dep.range, false);
+              addSpec(dep.name);
+            }
+          }
         }
       }
     }
 
     const loaded: Record<string, any> = {};
-    const toFetch: string[] = [];
+    const toFetch: Array<{ pkg: string; spec: string }> = [];
     for (const pkg of specs as Set<string>) {
       const nmKey = `node_modules/${pkg}/index.js`;
-      if (files[nmKey] || files[`/workspace/${nmKey}`]) continue;
-      if (existingCache.has(pkg)) {
+      const nmPkgKey = `node_modules/${pkg}/package.json`;
+      if (
+        files[nmKey] ||
+        files[`/workspace/${nmKey}`] ||
+        files[nmPkgKey] ||
+        files[`/workspace/${nmPkgKey}`]
+      ) {
+        continue;
+      }
+      const spec = specFor(pkg);
+      if (existingCache.has(spec)) {
+        loaded[pkg] = existingCache.get(spec);
+        continue;
+      }
+      if (customCacheProvided && spec !== pkg && existingCache.has(pkg)) {
         loaded[pkg] = existingCache.get(pkg);
         continue;
       }
-      toFetch.push(pkg);
+      toFetch.push({ pkg, spec });
     }
 
-    await runBoundedPool(toFetch, NPM_PRELOAD_CONCURRENCY, async (pkg) => {
+    await runBoundedPool(toFetch, NPM_PRELOAD_CONCURRENCY, async ({ pkg, spec }) => {
       if (typeof onProgress === 'function') {
         try {
-          onProgress(pkg);
+          onProgress(pkg, spec);
         } catch (err) {
           _runtimeLogger.debug('preloadNpmPackages onProgress callback failed', err);
         }
       }
       if (typeof fetch === 'function') {
         try {
-          const res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}`);
+          let res = await fetch(`https://cdn.jsdelivr.net/npm/${spec}`);
+          if ((!res || !res.ok) && spec !== pkg && (!res || res.status === 404)) {
+            res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}`);
+          }
           if (res && res.ok) {
             const text = await res.text();
-            if (typeof existingCache.set === 'function') existingCache.set(pkg, text);
+            if (typeof existingCache.set === 'function') existingCache.set(spec, text);
             loaded[pkg] = text;
+          } else {
+            const status = res && res.status ? `HTTP ${res.status}` : 'network error';
+            reportFetchError(
+              spec,
+              `Failed to load npm package "${spec}" from jsDelivr (${status})`
+            );
           }
         } catch (err) {
-          _runtimeLogger.debug('preloadNpmPackages package fetch failed', { pkg, err });
+          const detail = err && err.message ? err.message : String(err);
+          reportFetchError(spec, `Failed to load npm package "${spec}" from jsDelivr (${detail})`);
         }
       }
     });
