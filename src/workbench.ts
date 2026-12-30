@@ -9891,6 +9891,10 @@ class CodeLabWorkbench {
     const splitBtnHtml = `<button type="button" class="codelab-tab-action codelab-split-btn" id="cl-split-editor-btn" data-cl-action="split-editor-right" title="Split Editor Right (⌘\\)" aria-label="Split Editor Right">${CL_ICONS.splitHorizontal || '⬌'}</button>`;
 
     tabsEl.innerHTML = tablistOwnerHtml + welcomeTabHtml + tabsHtml + settingsTabHtml;
+    const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
+    if (tabsActionsEl) {
+      tabsActionsEl.innerHTML = mdToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
+    }
     this._syncTablistAria({
       container: tabsEl,
       tablistElement: tabsEl.querySelector('[role="tablist"]'),
@@ -9902,10 +9906,6 @@ class CodeLabWorkbench {
     this._bindTabStripOverflowMask(tabsEl);
     this._updateTabStripOverflowMask(tabsEl);
     this._renderExplorerOutlineAndTimeline();
-    const tabsActionsEl = this.container.querySelector('#cl-file-tabs-actions');
-    if (tabsActionsEl) {
-      tabsActionsEl.innerHTML = mdToggleHtml + splitBtnHtml + newFileControl + pkgBtnHtml;
-    }
     if (this._isSplitOpen()) {
       this._renderSecondaryTabs();
     }
