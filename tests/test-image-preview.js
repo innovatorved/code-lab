@@ -133,26 +133,49 @@ async function main() {
       const hostile = [
         '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)" width="64" height="64">',
         '<script>alert("xss")</script>',
+        '<scr<foreignObject></foreignObject>ipt>/* INERT_MARKER */</scr<foreignObject></foreignObject>ipt>',
         '<foreignObject><body onload="alert(2)">hi</body></foreignObject>',
+        '<set attributeName="href" to="javascript:INERT_MARKER"/>',
+        '<animate attributeName="href" values="javascript:alert(6)"/>',
+        '<animateTransform attributeName="transform" type="rotate" from="0" to="360"/>',
         '<a href="javascript:alert(3)" xlink:href="&#x6a;avascript:alert(4)">',
-        '<rect onclick="evil()" width="64" height="64" fill="#38bdf8" style="background:url(javascript:alert(5))" />',
+        '<rect/onmouseover="INERT_MARKER" onclick="evil()" width="64" height="64" fill="#38bdf8" style="background:url(javascript:alert(5))" />',
         '</a>',
+        '<a/href="javascript:INERT_MARKER"><text>ok</text></a>',
+        '<a href="data:image/svg+xml,<svg onload=alert(7)>"><circle cx="16" cy="16" r="8" fill="url(#grad1)"/></a>',
+        '<a xlink:href="data:image/svg+xml;base64,PHN2Zz4="><line x1="0" y1="0" x2="10" y2="10"/></a>',
+        '<a href="#safe-section"><tspan>anchor</tspan></a>',
+        '<a href="https://example.com/docs"><tspan>external</tspan></a>',
         '</svg>'
       ].join('');
 
       const clean = ide._sanitizeSvgMarkup(hostile);
       assert.ok(!/<script/i.test(clean), 'script tag must be stripped');
       assert.ok(!/<foreignObject/i.test(clean), 'foreignObject must be stripped');
+      assert.ok(!/<set\b/i.test(clean), 'set animation element must be stripped');
+      assert.ok(!/<animate/i.test(clean), 'animate elements must be stripped');
       assert.ok(!/\bonload\s*=/i.test(clean), 'onload handler must be stripped');
       assert.ok(!/\bonclick\s*=/i.test(clean), 'onclick handler must be stripped');
+      assert.ok(!/\bonmouseover\s*=/i.test(clean), 'slash-separated onmouseover must be stripped');
       assert.ok(!/javascript:/i.test(clean), 'javascript: URLs must be stripped');
+      assert.ok(!/data:image\/svg\+xml/i.test(clean), 'data:image/svg+xml URLs must be stripped');
+      assert.ok(!/INERT_MARKER/.test(clean), 'all inert bypass markers must be removed');
       assert.ok(clean.includes('<rect'), 'safe SVG geometry must be preserved');
       assert.ok(clean.includes('fill="#38bdf8"'), 'safe SVG attributes must be preserved');
+      assert.ok(
+        clean.includes('fill="url(#grad1)"'),
+        'safe local gradient url(#id) must be preserved'
+      );
+      assert.ok(clean.includes('href="#safe-section"'), 'safe fragment href must be preserved');
+      assert.ok(
+        clean.includes('href="https://example.com/docs"'),
+        'safe https href must be preserved'
+      );
 
-      // Empty and malformed inputs never throw
+      // Empty and malformed inputs never throw and fail closed to empty string
       assert.equal(ide._sanitizeSvgMarkup(''), '');
       assert.equal(ide._sanitizeSvgMarkup(null), '');
-      assert.equal(ide._sanitizeSvgMarkup('not valid xml <<<'), 'not valid xml <<<');
+      assert.equal(ide._sanitizeSvgMarkup('not valid xml <<<'), '');
     } finally {
       cleanup();
     }
@@ -269,8 +292,17 @@ async function main() {
     '6. SVG Preview / Edit Source toggle renders sanitized SVG and revokes blob on toggle off',
     async () => {
       await withMockBlobUrls(async ({ created, revoked, blobs }) => {
-        const svgSource =
-          '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" onload="alert(1)"><script>evil()</script><circle cx="40" cy="40" r="30" fill="#22c55e"/></svg>';
+        const svgSource = [
+          '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" onload="alert(1)">',
+          '<script>evil()</script>',
+          '<scr<foreignObject></foreignObject>ipt>/* INERT_MARKER */</scr<foreignObject></foreignObject>ipt>',
+          '<rect/onmouseover="INERT_MARKER" width="32" height="32"/>',
+          '<set attributeName="href" to="javascript:INERT_MARKER"/>',
+          '<animate attributeName="opacity" from="0" to="1"/>',
+          '<a/href="javascript:INERT_MARKER"><text>ok</text></a>',
+          '<a href="data:image/svg+xml;base64,PHN2Zz4="><circle cx="40" cy="40" r="30" fill="#22c55e"/></a>',
+          '</svg>'
+        ].join('');
         const { ide, cleanup } = mountWorkbench(
           {
             'icon.svg': svgSource,
@@ -302,6 +334,27 @@ async function main() {
           assert.ok(
             !renderedSvgText.includes('onload='),
             'rendered SVG blob must not contain onload'
+          );
+          assert.ok(
+            !/onmouseover/i.test(renderedSvgText),
+            'rendered SVG blob must not contain slash-separated onmouseover'
+          );
+          assert.ok(!/<set\b/i.test(renderedSvgText), 'rendered SVG blob must not contain <set>');
+          assert.ok(
+            !/<animate/i.test(renderedSvgText),
+            'rendered SVG blob must not contain <animate>'
+          );
+          assert.ok(
+            !/javascript:/i.test(renderedSvgText),
+            'rendered SVG blob must not contain javascript: href'
+          );
+          assert.ok(
+            !/data:image\/svg\+xml/i.test(renderedSvgText),
+            'rendered SVG blob must not contain data:image/svg+xml URL'
+          );
+          assert.ok(
+            !renderedSvgText.includes('INERT_MARKER'),
+            'rendered SVG blob must not retain any bypass markers'
           );
           assert.ok(renderedSvgText.includes('<circle'), 'rendered SVG blob must keep circle');
 
