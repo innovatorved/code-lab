@@ -11607,6 +11607,8 @@ function __initVirtualRuntime(rootScope) {
         this.filename = filename || ':memory:';
         this.tables = new Map();
         this.indexes = new Map();
+        this._persistBatchDepth = 0;
+        this._persistDirty = false;
         this._loadFromVfs();
       }
 
@@ -11648,6 +11650,10 @@ function __initVirtualRuntime(rootScope) {
       _persistToVfs() {
         const p = this._resolveDbPath();
         if (!p || !vfs || typeof vfs.writeFileSync !== 'function') return;
+        if (this._persistBatchDepth > 0) {
+          this._persistDirty = true;
+          return;
+        }
         try {
           const dir = VirtualPath.dirname(p);
           if (
@@ -11663,8 +11669,21 @@ function __initVirtualRuntime(rootScope) {
             indexes: Object.fromEntries(this.indexes)
           });
           vfs.writeFileSync(p, payload);
+          this._persistDirty = false;
         } catch (err) {
           _runtimeLogger.debug('SqliteDatabase._persistToVfs failed', err);
+        }
+      }
+
+      _withDeferredPersist(fn) {
+        this._persistBatchDepth++;
+        try {
+          return fn();
+        } finally {
+          this._persistBatchDepth--;
+          if (this._persistBatchDepth === 0 && this._persistDirty) {
+            this._persistToVfs();
+          }
         }
       }
 
@@ -11988,29 +12007,49 @@ function __initVirtualRuntime(rootScope) {
           i++;
         }
         if (cur.trim()) statements.push(cur.trim());
-        for (const s of statements) {
-          this.run(s);
-        }
+        this._withDeferredPersist(() => {
+          for (const s of statements) {
+            this.run(s);
+          }
+        });
       }
 
       transaction(fn) {
         const db = this;
         return (...args) => {
-          const snapshot = new Map();
+          const tableSnapshot = new Map();
           for (const [tblName, tbl] of db.tables.entries()) {
-            snapshot.set(tblName, {
+            tableSnapshot.set(tblName, {
               columns: tbl.columns.map((c) => Object.assign({}, c)),
               rows: tbl.rows.map((r) => Object.assign({}, r)),
-              autoInc: tbl.autoInc
+              autoInc: tbl.autoInc,
+              ...(tbl.sql !== undefined ? { sql: tbl.sql } : {})
             });
           }
+          const indexSnapshot = new Map();
+          for (const [idxName, idx] of db.indexes.entries()) {
+            indexSnapshot.set(idxName, {
+              ...idx,
+              columns: Array.isArray(idx.columns) ? [...idx.columns] : idx.columns
+            });
+          }
+          const wasDirty = db._persistDirty;
+          db._persistBatchDepth++;
+          let result;
           try {
-            return fn(...args);
+            result = fn(...args);
           } catch (err) {
-            db.tables = snapshot;
-            db._persistToVfs();
+            db.tables = tableSnapshot;
+            db.indexes = indexSnapshot;
+            db._persistDirty = wasDirty;
+            db._persistBatchDepth--;
             throw err;
           }
+          db._persistBatchDepth--;
+          if (db._persistBatchDepth === 0 && db._persistDirty) {
+            db._persistToVfs();
+          }
+          return result;
         };
       }
 

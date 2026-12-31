@@ -205,6 +205,184 @@ async function runSuite() {
     assert.match(p5Score[0].detail, /USING INDEX idx_score \(score=\?\)/);
   });
 
+  await test('B3 exec(), transaction(), and sqlite3 shell batches coalesce VFS writes to a single writeFileSync', async () => {
+    const wrapCountingVfs = (baseVfs) => {
+      let writeCalls = 0;
+      const origWrite = baseVfs.writeFileSync.bind(baseVfs);
+      baseVfs.writeFileSync = (...args) => {
+        writeCalls++;
+        return origWrite(...args);
+      };
+      return {
+        vfs: baseVfs,
+        getWriteCalls: () => writeCalls,
+        resetWriteCalls: () => {
+          writeCalls = 0;
+        }
+      };
+    };
+
+    // 1. exec() with 120 inserts -> 1 VFS write
+    const c1 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const Db1 = runtime.createSqliteDatabase(c1.vfs, () => '/workspace');
+    const db1 = new Db1('batch-exec.db');
+    const execStmts = ['CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)'];
+    for (let i = 1; i <= 120; i++) {
+      execStmts.push(`INSERT INTO items (name) VALUES ('item-${i}')`);
+    }
+    db1.exec(execStmts.join('; '));
+    assert.equal(c1.getWriteCalls(), 1, 'exec() should coalesce all statements into 1 VFS write');
+
+    const db1Reloaded = new Db1('batch-exec.db');
+    assert.equal(db1Reloaded.query('SELECT * FROM items').all().length, 120);
+
+    // Read-only exec() should not trigger any VFS write
+    c1.resetWriteCalls();
+    db1.exec('PRAGMA table_info(items);');
+    assert.equal(c1.getWriteCalls(), 0, 'read-only exec() should not write to VFS');
+
+    // 2. transaction() with 120 inserts -> 1 VFS write
+    const c2 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const Db2 = runtime.createSqliteDatabase(c2.vfs, () => '/workspace');
+    const db2 = new Db2('batch-tx.db');
+    db2.run('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+    assert.equal(c2.getWriteCalls(), 1, 'standalone db.run() should persist immediately');
+    c2.resetWriteCalls();
+
+    const insertBatch = db2.transaction((count) => {
+      for (let i = 1; i <= count; i++) {
+        db2.run('INSERT INTO items (name) VALUES (?)', [`tx-item-${i}`]);
+      }
+      return count;
+    });
+    assert.equal(insertBatch(120), 120);
+    assert.equal(
+      c2.getWriteCalls(),
+      1,
+      'transaction() should coalesce all inserts into 1 VFS write'
+    );
+
+    const db2Reloaded = new Db2('batch-tx.db');
+    assert.equal(db2Reloaded.query('SELECT * FROM items').all().length, 120);
+
+    // Standalone db.run() after transaction still persists immediately on each call
+    c2.resetWriteCalls();
+    db2.run('INSERT INTO items (name) VALUES (?)', ['standalone-1']);
+    db2.run('INSERT INTO items (name) VALUES (?)', ['standalone-2']);
+    assert.equal(
+      c2.getWriteCalls(),
+      2,
+      'standalone db.run() calls should each persist immediately'
+    );
+
+    // 3. sqlite3 shell batch with 120 inserts + interleaved SELECT -> 1 VFS write
+    const c3 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const pt = runtime.createVirtualPortTable();
+    const sh = shellMod.createPosixShell({ vfs: c3.vfs, portTable: pt });
+    const shellStmts = ['CREATE TABLE logs (id INTEGER PRIMARY KEY, msg TEXT)'];
+    for (let i = 1; i <= 120; i++) {
+      shellStmts.push(`INSERT INTO logs (msg) VALUES ('m${i}')`);
+    }
+    shellStmts.push("SELECT id, msg FROM logs WHERE msg = 'm120'");
+    const shRes = await sh.execute(`sqlite3 --json shell-batch.db "${shellStmts.join('; ')}"`);
+    assert.equal(shRes.exitCode, 0, shRes.stderr);
+    assert.equal(
+      c3.getWriteCalls(),
+      1,
+      'sqlite3 shell batch should coalesce all writes into 1 VFS write'
+    );
+    const parsedOut = JSON.parse(shRes.stdout);
+    assert.equal(parsedOut.length, 1);
+    assert.equal(parsedOut[0].msg, 'm120');
+
+    // Read-only sqlite3 query should trigger 0 VFS writes
+    c3.resetWriteCalls();
+    const readRes = await sh.execute('sqlite3 --json shell-batch.db "SELECT * FROM logs"');
+    assert.equal(readRes.exitCode, 0, readRes.stderr);
+    assert.equal(JSON.parse(readRes.stdout).length, 120);
+    assert.equal(c3.getWriteCalls(), 0, 'read-only sqlite3 query should not write to VFS');
+  });
+
+  await test('B4 deferred persistence preserves rollback, nested transactions, exec-in-tx, and mid-exec error semantics', () => {
+    let writeCalls = 0;
+    const vfs = runtime.createVirtualFs({});
+    const origWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (...args) => {
+      writeCalls++;
+      return origWrite(...args);
+    };
+
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase('tx-edge.db');
+    db.run('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    db.run("INSERT INTO items (label) VALUES ('initial')");
+    writeCalls = 0;
+
+    // 1. Failed top-level transaction rolls back tables & indexes with 0 VFS writes
+    const failingTx = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('ghost')");
+      db.run('CREATE INDEX idx_ghost ON items (label)');
+      throw new Error('rollback-me');
+    });
+    assert.throws(() => failingTx(), /rollback-me/);
+    assert.equal(writeCalls, 0, 'failed top-level transaction must not write partial data to VFS');
+    assert.equal(db.query('SELECT * FROM items').all().length, 1);
+    assert.equal(db.query('PRAGMA index_list(items)').all().length, 0);
+
+    const reloadedAfterFail = new SqliteDatabase('tx-edge.db');
+    assert.equal(reloadedAfterFail.query('SELECT * FROM items').all().length, 1);
+    assert.equal(reloadedAfterFail.query('PRAGMA index_list(items)').all().length, 0);
+
+    // 2. Nested transaction rollback caught by outer + exec() inside transaction -> 1 VFS write
+    const innerFail = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('inner-rolled-back')");
+      throw new Error('inner-boom');
+    });
+    const innerOk = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('inner-committed')");
+    });
+    const outerTx = db.transaction(() => {
+      db.exec(
+        "INSERT INTO items (label) VALUES ('outer-1'); INSERT INTO items (label) VALUES ('outer-2')"
+      );
+      try {
+        innerFail();
+      } catch (err) {
+        assert.match(err.message, /inner-boom/);
+      }
+      innerOk();
+    });
+    outerTx();
+    assert.equal(
+      writeCalls,
+      1,
+      'nested transactions and exec() inside transaction should flush once on outer commit'
+    );
+
+    const reloadedAfterNested = new SqliteDatabase('tx-edge.db');
+    const labels = reloadedAfterNested
+      .query('SELECT label FROM items')
+      .all()
+      .map((r) => r.label);
+    assert.deepEqual(labels, ['initial', 'outer-1', 'outer-2', 'inner-committed']);
+
+    // 3. Mid-script error in exec() still flushes prior non-transactional mutations once
+    writeCalls = 0;
+    assert.throws(
+      () =>
+        db.exec(
+          "INSERT INTO items (label) VALUES ('before-err'); INSERT INTO missing_table (x) VALUES (1)"
+        ),
+      /no such table: missing_table/
+    );
+    assert.equal(writeCalls, 1, 'mid-script error in exec() should flush prior mutations once');
+    const reloadedAfterExecErr = new SqliteDatabase('tx-edge.db');
+    assert.equal(
+      reloadedAfterExecErr.query("SELECT * FROM items WHERE label = 'before-err'").all().length,
+      1
+    );
+  });
+
   console.log('\n--- Suite C: System Design Shell Coreutils (hey, chaos, sqlite3, redis-cli) ---');
 
   await test('C1 hey load generator benchmarks virtual HTTP server and prints latency histogram', async () => {
