@@ -1,4 +1,4 @@
-import { CodeLabError, PosixPath } from '@code-lab/core';
+import { CodeLabError, PosixPath, isAllowlistedRasterImage } from '@code-lab/core';
 import type { IFsBackend } from './types';
 
 export type LocalPermissionMode = 'read' | 'readwrite';
@@ -67,6 +67,7 @@ export interface LocalDirectoryBackendOptions {
 export interface LocalWorkspaceScanResult {
   readonly files: Map<string, Uint8Array>;
   readonly textFiles: Record<string, string>;
+  readonly binaryFiles: Record<string, Uint8Array>;
   readonly folders: Set<string>;
   readonly metadata: Map<string, LocalFileMeta>;
   readonly skippedIgnored: number;
@@ -299,6 +300,7 @@ export class LocalDirectoryBackend implements IFsBackend {
   public async scanWorkspace(): Promise<LocalWorkspaceScanResult> {
     const files = new Map<string, Uint8Array>();
     const textFiles: Record<string, string> = {};
+    const binaryFiles: Record<string, Uint8Array> = {};
     const folders = new Set<string>();
     const metadata = new Map<string, LocalFileMeta>();
     let skippedIgnored = 0;
@@ -356,13 +358,18 @@ export class LocalDirectoryBackend implements IFsBackend {
           }
           const meta: LocalFileMeta = { lastModified, size: bytes.byteLength };
           metadata.set(relPath, meta);
-          if (isBinaryBuffer(bytes)) {
+          const isAllowedRaster = isAllowlistedRasterImage(relPath);
+          if (isBinaryBuffer(bytes) && !isAllowedRaster) {
             skippedBinary++;
             continue;
           }
           totalBytes += bytes.byteLength;
           files.set(relPath, bytes);
-          textFiles[relPath] = textDecoder.decode(bytes);
+          if (isAllowedRaster) {
+            binaryFiles[relPath] = bytes;
+          } else {
+            textFiles[relPath] = textDecoder.decode(bytes);
+          }
         } catch (err) {
           const _ignored = err;
           void _ignored;
@@ -381,6 +388,7 @@ export class LocalDirectoryBackend implements IFsBackend {
     return {
       files,
       textFiles,
+      binaryFiles,
       folders,
       metadata,
       skippedIgnored,

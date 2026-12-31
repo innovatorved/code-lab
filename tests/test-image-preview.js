@@ -413,6 +413,340 @@ async function main() {
     }
   );
 
+  await runTest(
+    '10. Shared raster allowlist is exposed from @code-lab/core via modular kernel',
+    () => {
+      const Modular = loader.modular;
+      assert.ok(Modular && Modular.RASTER_IMAGE_MIME_BY_EXT, 'RASTER_IMAGE_MIME_BY_EXT exported');
+      assert.equal(Modular.isAllowlistedRasterImage('hero.png'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('PHOTO.JPG'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('banner.jpeg'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('anim.gif'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('cover.webp'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('favicon.ico'), true);
+      assert.equal(Modular.isAllowlistedRasterImage('vector.svg'), false);
+      assert.equal(Modular.isAllowlistedRasterImage('mod.wasm'), false);
+      assert.equal(Modular.isAllowlistedRasterImage('doc.pdf'), false);
+    }
+  );
+
+  await runTest(
+    '11. Local folder mount retains allowlisted raster images in VFS, renders preview, and reports skippedBinary toast',
+    async () => {
+      await withMockBlobUrls(async ({ created, blobs }) => {
+        const encoder = new TextEncoder();
+        const webpBytes = new Uint8Array([
+          0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50
+        ]);
+        const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+        const entries = new Map([
+          [
+            'index.html',
+            { kind: 'file', name: 'index.html', bytes: encoder.encode('<h1>Hi</h1>') }
+          ],
+          ['logo.png', { kind: 'file', name: 'logo.png', bytes: VALID_PNG_BYTES }],
+          ['hero.webp', { kind: 'file', name: 'hero.webp', bytes: webpBytes }],
+          ['module.wasm', { kind: 'file', name: 'module.wasm', bytes: wasmBytes }]
+        ]);
+        const rootHandle = {
+          kind: 'directory',
+          name: 'web-assets',
+          async *entries() {
+            for (const [name, node] of entries.entries()) {
+              yield [
+                name,
+                {
+                  kind: 'file',
+                  name: node.name,
+                  async getFile() {
+                    return {
+                      size: node.bytes.byteLength,
+                      lastModified: 1700000000000,
+                      async arrayBuffer() {
+                        return node.bytes.buffer.slice(
+                          node.bytes.byteOffset,
+                          node.bytes.byteOffset + node.bytes.byteLength
+                        );
+                      }
+                    };
+                  }
+                }
+              ];
+            }
+          }
+        };
+
+        const { ide, cleanup } = mountWorkbench({ 'init.js': '// init' }, 'init.js');
+        try {
+          const toasts = [];
+          ide._showToast = (msg, type) => toasts.push({ msg, type });
+          const ok = await ide._mountLocalDirectoryHandle(rootHandle, { persist: false });
+          assert.equal(ok, true);
+
+          // Raster images present in explorer files & raw bytes preserved in VFS
+          assert.equal(ide.files['index.html'], '<h1>Hi</h1>');
+          assert.equal(ide.files['logo.png'], '');
+          assert.equal(ide.files['hero.webp'], '');
+          assert.equal(ide.files['module.wasm'], undefined);
+          assert.deepEqual(
+            Array.from(ide.shell.vfs.readFileSync('/workspace/logo.png')),
+            Array.from(VALID_PNG_BYTES)
+          );
+          assert.deepEqual(
+            Array.from(ide.shell.vfs.readFileSync('/workspace/hero.webp')),
+            Array.from(webpBytes)
+          );
+
+          // Confirmation toast reports total files AND skippedBinary count
+          assert.ok(
+            toasts.some((t) => t.msg.includes('3 files') && t.msg.includes('1 binary skipped')),
+            `Expected toast with 3 files and 1 binary skipped, got: ${JSON.stringify(toasts)}`
+          );
+
+          // Opening mounted raster image renders in #cl-image-preview
+          ide.openFile('logo.png');
+          const previewEl = ide.container.querySelector('#cl-image-preview');
+          assert.equal(previewEl.style.display, 'flex');
+          assert.equal(created.length, 1);
+          assert.equal(blobs.get(created[0]).type, 'image/png');
+        } finally {
+          cleanup();
+        }
+      });
+    }
+  );
+
+  await runTest(
+    '12. Secondary split group renders raster & SVG previews with independent zoom, Monaco exclusion, and blob cleanup',
+    async () => {
+      await withMockBlobUrls(({ created, revoked, blobs }) => {
+        const svgSource =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#0ea5e9"/></svg>';
+        const { ide, cleanup } = mountWorkbench(
+          {
+            'styles.css': 'body { color: #fff; }',
+            'logo.png': '',
+            'icon.svg': svgSource
+          },
+          'styles.css'
+        );
+        try {
+          ide.shell.vfs.writeFileSync('/workspace/logo.png', VALID_PNG_BYTES);
+
+          // Raster file must never create a Monaco model
+          const createdModels = [];
+          ide.monaco = {
+            Uri: { parse: (s) => ({ toString: () => s }) },
+            editor: {
+              getModel: () => null,
+              createModel: (val, lang, uri) => {
+                createdModels.push({ val, lang, uri: uri.toString() });
+                return {
+                  getValue: () => val,
+                  setValue: () => {},
+                  updateOptions: () => {},
+                  onDidChangeContent: () => {},
+                  dispose: () => {}
+                };
+              },
+              create: () => ({
+                getModel: () => null,
+                setModel: () => {},
+                layout: () => {},
+                dispose: () => {},
+                onDidFocusEditorText: () => ({ dispose: () => {} }),
+                onDidChangeCursorPosition: () => ({ dispose: () => {} })
+              })
+            }
+          };
+          assert.equal(ide._getOrCreateModel('logo.png'), null);
+          ide._syncAllModels();
+          assert.ok(
+            !createdModels.some((m) => m.uri.includes('logo.png')),
+            'Raster image must never be loaded into Monaco models'
+          );
+
+          // Open split group with logo.png in secondary and styles.css in primary
+          ide.splitEditor('horizontal', 'logo.png');
+          const primaryPreview = ide.container.querySelector('#cl-image-preview');
+          const secondaryPreview = ide.container.querySelector('#cl-image-preview-secondary');
+          assert.ok(secondaryPreview, '#cl-image-preview-secondary must be mounted');
+          assert.equal(primaryPreview.style.display, 'none');
+          assert.equal(secondaryPreview.style.display, 'flex');
+          assert.equal(created.length, 1);
+          assert.equal(blobs.get(created[0]).type, 'image/png');
+          const secPngUrl = created[0];
+
+          // Open icon.svg in primary (toggle preview on) while secondary keeps logo.png
+          ide.openFile('icon.svg', '', { groupId: 'primary' });
+          ide.toggleSvgPreview(true, 'primary');
+          assert.equal(primaryPreview.style.display, 'flex');
+          assert.equal(secondaryPreview.style.display, 'flex');
+          assert.equal(created.length, 2);
+          const primarySvgUrl = created[1];
+
+          // Independent zoom controls per group
+          assert.equal(ide._setImagePreviewZoom('in', 'secondary'), 125);
+          assert.equal(
+            secondaryPreview.querySelector('[data-role="image-zoom-readout"]').textContent,
+            '125%'
+          );
+          assert.equal(
+            primaryPreview.querySelector('[data-role="image-zoom-readout"]').textContent,
+            'Fit'
+          );
+          assert.equal(ide._setImagePreviewZoom(200, 'primary'), 200);
+          assert.equal(
+            primaryPreview.querySelector('[data-role="image-zoom-readout"]').textContent,
+            '200%'
+          );
+          assert.equal(
+            secondaryPreview.querySelector('[data-role="image-zoom-readout"]').textContent,
+            '125%'
+          );
+
+          // Switch secondary group to SVG -> revokes secondary PNG URL without revoking primary URL
+          ide.openFile('icon.svg', '', { groupId: 'secondary' });
+          assert.equal(secondaryPreview.style.display, 'flex');
+          assert.ok(
+            revoked.includes(secPngUrl),
+            'secondary PNG blob URL must be revoked on switch'
+          );
+          assert.ok(
+            !revoked.includes(primarySvgUrl),
+            'primary blob URL must remain active when secondary switches'
+          );
+          const secSvgUrl = created[created.length - 1];
+          assert.equal(blobs.get(secSvgUrl).type, 'image/svg+xml;charset=utf-8');
+
+          // Collapse secondary group -> revokes secondary SVG URL without breaking primary
+          ide._collapseSecondaryGroup();
+          assert.ok(
+            revoked.includes(secSvgUrl),
+            'secondary SVG blob URL must be revoked when secondary group unmounts'
+          );
+          assert.ok(
+            !revoked.includes(primarySvgUrl),
+            'primary blob URL must remain intact when secondary group closes'
+          );
+          assert.equal(primaryPreview.style.display, 'flex');
+        } finally {
+          cleanup();
+        }
+      });
+    }
+  );
+
+  await runTest(
+    '13. Opening inline diff hides #cl-image-preview and closing diff restores active image preview',
+    async () => {
+      await withMockBlobUrls(() => {
+        const { ide, cleanup } = mountWorkbench(
+          {
+            'app.js': 'const x = 1;\n',
+            'logo.png': ''
+          },
+          'logo.png'
+        );
+        try {
+          ide.shell.vfs.writeFileSync('/workspace/logo.png', VALID_PNG_BYTES);
+          ide._syncActiveFileToView();
+          const previewEl = ide.container.querySelector('#cl-image-preview');
+          assert.equal(previewEl.style.display, 'flex');
+
+          // Open inline diff while image preview is active
+          const diffMgr = ide._ensureDiffManager();
+          assert.ok(diffMgr, '_ensureDiffManager() must return diff manager');
+          diffMgr.openCustomDiff({
+            file: 'app.js',
+            originalLabel: 'HEAD',
+            modifiedLabel: 'Working Tree',
+            originalContent: 'const x = 1;\n',
+            modifiedContent: 'const x = 2;\n'
+          });
+          const diffContainer = ide.container.querySelector('#cl-inline-diff-container');
+          assert.ok(diffContainer, '#cl-inline-diff-container must exist');
+          assert.equal(diffContainer.style.display, 'flex');
+          assert.equal(previewEl.style.display, 'none', '#cl-image-preview must hide during diff');
+
+          // Close inline diff -> restores #cl-image-preview cleanly
+          diffMgr.closeInlineDiff();
+          assert.equal(diffContainer.style.display, 'none');
+          assert.equal(
+            previewEl.style.display,
+            'flex',
+            '#cl-image-preview must be restored after closing inline diff'
+          );
+        } finally {
+          cleanup();
+        }
+      });
+    }
+  );
+
+  await runTest(
+    '14. Imported raster bytes persist through binaryFiles storage snapshot without UTF-8 corruption',
+    async () => {
+      localStorageMock.clear();
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const ide = new CodeLab.CodeLabWorkbench(host, {
+        labId: 'test-image-persist-' + Math.random().toString(36).slice(2, 8),
+        persistState: true,
+        files: { 'index.js': 'export const a = 1;\n' },
+        activeFile: 'index.js'
+      });
+      try {
+        const savedPayloads = [];
+        ide._idbStorage = {
+          async saveProject(project) {
+            savedPayloads.push(project);
+            return { ok: true, backend: 'memory' };
+          }
+        };
+        const pngFile = {
+          name: 'badge.png',
+          type: 'image/png',
+          size: VALID_PNG_BYTES.byteLength,
+          async arrayBuffer() {
+            return VALID_PNG_BYTES.buffer.slice(
+              VALID_PNG_BYTES.byteOffset,
+              VALID_PNG_BYTES.byteOffset + VALID_PNG_BYTES.byteLength
+            );
+          }
+        };
+        const imported = await ide.importDroppedFiles([pngFile], 'assets');
+        assert.deepEqual(imported, ['assets/badge.png']);
+        assert.equal(ide.files['assets/badge.png'], '');
+        assert.deepEqual(
+          Array.from(ide.shell.vfs.readFileSync('/workspace/assets/badge.png')),
+          Array.from(VALID_PNG_BYTES)
+        );
+
+        // Trigger persistence save and verify binaryFiles carries exact PNG bytes
+        ide._saveState({ flushFiles: true });
+        await ide._idbSaveChain;
+        assert.ok(savedPayloads.length >= 1, 'should save project payload');
+        const latest = savedPayloads[savedPayloads.length - 1];
+        assert.ok(
+          latest.binaryFiles && latest.binaryFiles['assets/badge.png'] instanceof Uint8Array,
+          'saved project.binaryFiles must contain assets/badge.png Uint8Array'
+        );
+        assert.deepEqual(
+          Array.from(latest.binaryFiles['assets/badge.png']),
+          Array.from(VALID_PNG_BYTES)
+        );
+      } finally {
+        try {
+          ide.destroy();
+        } catch (_err) {
+          void _err;
+        }
+        host.remove();
+      }
+    }
+  );
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) {
     process.exitCode = 1;
