@@ -31,7 +31,7 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // F7: End-to-End Search & Replace Sidebar View (6 tests: T1-F7-01 .. T1-F7-06)
+  // F7: End-to-End Search & Replace Sidebar View (7 tests: T1-F7-01 .. T1-F7-07)
   // ═══════════════════════════════════════════════════════════════════════════
 
   test('T1-F7-01: Mod+Shift+F and Activity Bar Search open persistent Sidebar Search view rendering grouped file matches (zero undefined)', async ({
@@ -284,6 +284,106 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     const openTabs = await page.evaluate(() => (window as any).__codelabIde.getOpenTabs());
     expect(openTabs).toEqual(['index.js']);
+  });
+
+  test('T1-F7-07: Overflowing multi-file Search results scroll vertically without flex-shrinking or clipping groups', async ({
+    page
+  }) => {
+    const files: Record<string, string> = {
+      'README.md': [
+        '# HTTP Cluster Demo',
+        'Uses http transport for cluster communication.',
+        'The http load balancer routes requests to workers.',
+        'Health checks run over http every 5s.',
+        'Metrics are exposed via http /metrics.',
+        'See http://127.0.0.1:8080 for local testing.'
+      ].join('\n'),
+      'cluster.js': Array.from(
+        { length: 6 },
+        (_, i) => `const httpClusterLine${i + 1} = "http://cluster:${8000 + i}";`
+      ).join('\n'),
+      'lb.js': Array.from(
+        { length: 6 },
+        (_, i) => `const httpLbLine${i + 1} = "http://lb:${8100 + i}";`
+      ).join('\n'),
+      'worker.js': Array.from(
+        { length: 6 },
+        (_, i) => `const httpWorkerLine${i + 1} = "http://worker:${8200 + i}";`
+      ).join('\n'),
+      'health.js': Array.from(
+        { length: 6 },
+        (_, i) => `const httpHealthLine${i + 1} = "http://health:${8300 + i}";`
+      ).join('\n'),
+      'z-final.js': Array.from(
+        { length: 6 },
+        (_, i) => `const httpFinalLine${i + 1} = "http://final:${8400 + i}";`
+      ).join('\n')
+    };
+
+    await seedPersistedWorkspace(page, 't1-f7-07', files, {
+      activeFile: 'README.md',
+      openTabs: ['README.md']
+    });
+    await page.goto('/workbench?labId=t1-f7-07');
+
+    const searchView = await openSearchSidebar(page);
+    const searchInput = workbenchLocators.searchInput(page);
+    await searchInput.fill('http://');
+    await searchInput.press('Enter');
+
+    const resultsContainer = searchView.locator('.codelab-search-results');
+    const groups = resultsContainer.locator('.codelab-search-group');
+    await expect(groups).toHaveCount(6);
+
+    const layoutMetrics = await resultsContainer.evaluate((container) => {
+      const summary = container.querySelector('.codelab-search-summary') as HTMLElement | null;
+      const groupEls = Array.from(
+        container.querySelectorAll('.codelab-search-group')
+      ) as HTMLElement[];
+      return {
+        containerScrollHeight: container.scrollHeight,
+        containerClientHeight: container.clientHeight,
+        summaryMetrics: summary
+          ? {
+              scrollHeight: summary.scrollHeight,
+              clientHeight: summary.clientHeight
+            }
+          : null,
+        groupMetrics: groupEls.map((el) => ({
+          file: el.getAttribute('data-search-group-file') || '',
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight
+        }))
+      };
+    });
+
+    expect(layoutMetrics.containerScrollHeight).toBeGreaterThan(
+      layoutMetrics.containerClientHeight
+    );
+    expect(layoutMetrics.summaryMetrics).not.toBeNull();
+    expect(layoutMetrics.summaryMetrics!.scrollHeight).toBeLessThanOrEqual(
+      layoutMetrics.summaryMetrics!.clientHeight
+    );
+    for (const group of layoutMetrics.groupMetrics) {
+      expect(
+        group.scrollHeight,
+        `Search group "${group.file}" should not be vertically clipped`
+      ).toBeLessThanOrEqual(group.clientHeight);
+    }
+
+    const lastMatchJump = resultsContainer.locator('.codelab-search-match__jump').last();
+    await lastMatchJump.scrollIntoViewIfNeeded();
+    await expect(lastMatchJump).toBeVisible();
+    const targetFile = await lastMatchJump.getAttribute('data-cl-search-file');
+    const targetLine = await lastMatchJump.getAttribute('data-cl-search-line');
+    expect(targetFile).toBeTruthy();
+    expect(targetLine).toBeTruthy();
+
+    await lastMatchJump.click();
+    await expect(workbenchLocators.fileTab(page, targetFile!)).toBeVisible();
+    await expect(workbenchLocators.statusCursor(page)).toContainText(
+      new RegExp(`Ln\\s*${targetLine}\\b`, 'i')
+    );
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
