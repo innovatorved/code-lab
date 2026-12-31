@@ -340,7 +340,15 @@ const server = http.createServer((req, res) => {
   if (
     pathname === '/cloud-ide' ||
     pathname === '/cloud-ide/' ||
-    pathname === '/cloud-ide/index.html'
+    pathname === '/cloud-ide/index.html' ||
+    pathname === '/github' ||
+    pathname.startsWith('/github/') ||
+    pathname === '/github.com' ||
+    pathname.startsWith('/github.com/') ||
+    pathname === '/cloud-ide/github' ||
+    pathname.startsWith('/cloud-ide/github/') ||
+    pathname === '/cloud-ide/github.com' ||
+    pathname.startsWith('/cloud-ide/github.com/')
   ) {
     serveCloudIdeIndex(rawUrl, res);
     return;

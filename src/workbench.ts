@@ -1839,9 +1839,8 @@ class CodeLabWorkbench {
       }
     }
     this.settingsTabOpen = false;
-    const hasWelcomeTemplates = Boolean(
-      options && Array.isArray(options.welcomeTemplates) && options.welcomeTemplates.length > 0
-    );
+    const resolvedWelcomeTemplates = this._getWelcomeTemplates();
+    const hasWelcomeTemplates = resolvedWelcomeTemplates.length > 0;
     this.welcomeTabOpen = Boolean(
       primaryGroup.openTabs.length === 0 && !primaryGroup.activeFile && hasWelcomeTemplates
     );
@@ -18722,32 +18721,102 @@ class CodeLabWorkbench {
     this._syncActiveFileToView();
   }
 
+  _getWorkbenchComps() {
+    return (
+      (typeof CodeLabWorkbenchComponents !== 'undefined' && CodeLabWorkbenchComponents) ||
+      (root && root.CodeLabWorkbenchComponents) ||
+      (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabWorkbenchComponents) ||
+      null
+    );
+  }
+
+  _getWelcomeTemplates() {
+    if (this.options && Array.isArray(this.options.welcomeTemplates)) {
+      return this.options.welcomeTemplates;
+    }
+    const wbComps = this._getWorkbenchComps();
+    return wbComps && Array.isArray(wbComps.DEFAULT_WELCOME_TEMPLATES)
+      ? wbComps.DEFAULT_WELCOME_TEMPLATES
+      : [];
+  }
+
+  _filterWelcomeTemplatesList(templates, query, category) {
+    const wbComps = this._getWorkbenchComps();
+    if (wbComps && typeof wbComps.filterWelcomeTemplates === 'function') {
+      return wbComps.filterWelcomeTemplates(templates, query, category);
+    }
+    return Array.isArray(templates) ? templates : [];
+  }
+
+  _renderWelcomeTemplateCardsHtml(filteredTemplates) {
+    if (!Array.isArray(filteredTemplates) || filteredTemplates.length === 0) {
+      return `
+        <div class="codelab-welcome__empty" data-cl-welcome-empty>
+          <span>No starter templates match your filter.</span>
+          <button type="button" class="codelab-btn codelab-btn--ghost" data-cl-welcome-reset-filters>Reset filters</button>
+        </div>
+      `;
+    }
+    return filteredTemplates
+      .map(
+        (tpl) => `
+          <button type="button" class="codelab-welcome__card" data-cl-action="welcome-load-template" data-demo="${escapeHtml(tpl.id || '')}" data-category="${escapeHtml(tpl.category || '')}">
+            <span class="codelab-welcome__card-badge">${escapeHtml(tpl.badge || 'Stack')}</span>
+            <strong class="codelab-welcome__card-title">${escapeHtml(tpl.title || tpl.id || 'Template')}</strong>
+            <span class="codelab-welcome__card-desc">${escapeHtml(tpl.description || '')}</span>
+          </button>
+        `
+      )
+      .join('');
+  }
+
   _renderWelcomeHost(welcomeHost) {
     if (!welcomeHost) return;
     const wsMod = this._getWorkspaceStorageMod();
     const recentList =
       wsMod && typeof wsMod.listWorkspaces === 'function' ? wsMod.listWorkspaces().slice(0, 5) : [];
-    const templates =
-      this.options && Array.isArray(this.options.welcomeTemplates)
-        ? this.options.welcomeTemplates
-        : [];
+    const templates = this._getWelcomeTemplates();
+    const categories = [];
+    const seenCategories = new Set();
+    for (const tpl of templates) {
+      const cat = tpl && tpl.category ? String(tpl.category).trim() : '';
+      if (cat && !seenCategories.has(cat)) {
+        seenCategories.add(cat);
+        categories.push(cat);
+      }
+    }
+    const activeSearch = String((this as any)._welcomeTemplateQuery || '');
+    const rawCat = String((this as any)._welcomeTemplateCategory || 'All');
+    const activeCategory = rawCat === 'All' || seenCategories.has(rawCat) ? rawCat : 'All';
+    const filteredTemplates = this._filterWelcomeTemplatesList(
+      templates,
+      activeSearch,
+      activeCategory
+    );
+    const categoriesHtml =
+      categories.length > 0
+        ? `
+          <div class="codelab-welcome__categories" role="group" aria-label="Filter templates by category">
+            ${['All', ...categories]
+              .map((cat) => {
+                const isSelected = cat === activeCategory;
+                return `<button type="button" class="codelab-welcome__cat-chip${isSelected ? ' is-active' : ''}" data-cl-welcome-category="${escapeHtml(cat)}" aria-pressed="${isSelected ? 'true' : 'false'}">${escapeHtml(cat)}</button>`;
+              })
+              .join('')}
+          </div>
+        `
+        : '';
     const templatesHtml =
       templates.length > 0
         ? `
           <div class="codelab-welcome__section">
             <h3 class="codelab-welcome__heading">Start with a Template</h3>
-            <div class="codelab-welcome__templates">
-              ${templates
-                .map(
-                  (tpl) => `
-                <button type="button" class="codelab-welcome__card" data-cl-action="welcome-load-template" data-demo="${escapeHtml(tpl.id || '')}">
-                  <span class="codelab-welcome__card-badge">${escapeHtml(tpl.badge || 'Stack')}</span>
-                  <strong class="codelab-welcome__card-title">${escapeHtml(tpl.title || tpl.id || 'Template')}</strong>
-                  <span class="codelab-welcome__card-desc">${escapeHtml(tpl.description || '')}</span>
-                </button>
-              `
-                )
-                .join('')}
+            <div class="codelab-welcome__toolbar">
+              <input type="search" class="codelab-welcome__search" data-cl-welcome-template-search value="${escapeHtml(activeSearch)}" placeholder="Search starters (React, Python, SQL, Node, C++)..." autocomplete="off" spellcheck="false" aria-label="Search starter templates" />
+              ${categoriesHtml}
+            </div>
+            <div class="codelab-welcome__templates" data-cl-welcome-templates-grid>
+              ${this._renderWelcomeTemplateCardsHtml(filteredTemplates)}
             </div>
           </div>
         `
@@ -18864,6 +18933,60 @@ class CodeLabWorkbench {
         this.cloneRepo(val, { intoRoot: true, force: true }).catch((err) => {
           this.logger.warn('Welcome clone failed.', err);
         });
+      });
+    }
+
+    const searchInput = welcomeHost.querySelector('[data-cl-welcome-template-search]');
+    const categoriesEl = welcomeHost.querySelector('.codelab-welcome__categories');
+    const gridEl = welcomeHost.querySelector('[data-cl-welcome-templates-grid]');
+    const syncWelcomeTemplatesView = () => {
+      if (!gridEl) return;
+      const curQuery = String((this as any)._welcomeTemplateQuery || '');
+      const curCat = String((this as any)._welcomeTemplateCategory || 'All');
+      const nextFiltered = this._filterWelcomeTemplatesList(templates, curQuery, curCat);
+      gridEl.innerHTML = this._renderWelcomeTemplateCardsHtml(nextFiltered);
+      if (categoriesEl) {
+        const catBtns = categoriesEl.querySelectorAll('[data-cl-welcome-category]');
+        catBtns.forEach((btn) => {
+          const isSelected = btn.getAttribute('data-cl-welcome-category') === curCat;
+          btn.classList.toggle('is-active', isSelected);
+          btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+        });
+      }
+    };
+    if (searchInput) {
+      searchInput.addEventListener('input', () => {
+        (this as any)._welcomeTemplateQuery = String((searchInput as any).value || '');
+        syncWelcomeTemplatesView();
+      });
+    }
+    if (categoriesEl) {
+      categoriesEl.addEventListener('click', (ev) => {
+        const target = ev && ev.target;
+        const catBtn =
+          target && typeof target.closest === 'function'
+            ? target.closest('[data-cl-welcome-category]')
+            : null;
+        if (catBtn) {
+          (this as any)._welcomeTemplateCategory =
+            catBtn.getAttribute('data-cl-welcome-category') || 'All';
+          syncWelcomeTemplatesView();
+        }
+      });
+    }
+    if (gridEl) {
+      gridEl.addEventListener('click', (ev) => {
+        const target = ev && ev.target;
+        const resetBtn =
+          target && typeof target.closest === 'function'
+            ? target.closest('[data-cl-welcome-reset-filters]')
+            : null;
+        if (resetBtn) {
+          (this as any)._welcomeTemplateQuery = '';
+          (this as any)._welcomeTemplateCategory = 'All';
+          if (searchInput) (searchInput as any).value = '';
+          syncWelcomeTemplatesView();
+        }
       });
     }
   }
@@ -19276,10 +19399,7 @@ class CodeLabWorkbench {
 
   _renderEmptyEditorContent(emptyEl) {
     if (!emptyEl) return;
-    const templates =
-      this.options && Array.isArray(this.options.welcomeTemplates)
-        ? this.options.welcomeTemplates
-        : [];
+    const templates = this._getWelcomeTemplates();
     const templatesHtml =
       templates.length > 0
         ? `
@@ -21574,12 +21694,13 @@ class CodeLabWorkbench {
           if (this.options && typeof this.options.onSelectWelcomeTemplate === 'function') {
             this.closeWelcomeTab();
             this.options.onSelectWelcomeTemplate(demoId, this);
-          } else if (this.options && Array.isArray(this.options.welcomeTemplates)) {
-            const tpl = this.options.welcomeTemplates.find((t) => t && t.id === demoId);
+          } else {
+            const availableTemplates = this._getWelcomeTemplates();
+            const tpl = availableTemplates.find((t) => t && t.id === demoId);
             if (tpl && tpl.files && typeof tpl.files === 'object') {
               this.closeWelcomeTab();
               if (tpl.language) this.lang = tpl.language;
-              if (tpl.entry) (this as any).entry = tpl.entry;
+              if (tpl.entry) this.explicitEntry = tpl.entry;
               if (tpl.title) this.title = tpl.title;
               this.setFiles(tpl.files);
               this._updateTopbarBrandTitle();
@@ -38691,6 +38812,30 @@ const CodeLabSDK = {
   parseGitHubRepoUrl,
   cloneRepo: cloneGitHubRepository,
   GitHubCloneError,
+  DEFAULT_WELCOME_TEMPLATES:
+    (typeof CodeLabWorkbenchComponents !== 'undefined' &&
+      CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.DEFAULT_WELCOME_TEMPLATES) ||
+    (root &&
+      root.CodeLabWorkbenchComponents &&
+      root.CodeLabWorkbenchComponents.DEFAULT_WELCOME_TEMPLATES) ||
+    [],
+  WELCOME_TEMPLATE_CATEGORIES:
+    (typeof CodeLabWorkbenchComponents !== 'undefined' &&
+      CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.WELCOME_TEMPLATE_CATEGORIES) ||
+    (root &&
+      root.CodeLabWorkbenchComponents &&
+      root.CodeLabWorkbenchComponents.WELCOME_TEMPLATE_CATEGORIES) ||
+    [],
+  filterWelcomeTemplates:
+    (typeof CodeLabWorkbenchComponents !== 'undefined' &&
+      CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.filterWelcomeTemplates) ||
+    (root &&
+      root.CodeLabWorkbenchComponents &&
+      root.CodeLabWorkbenchComponents.filterWelcomeTemplates) ||
+    null,
   mount: mountCodeLab,
   create: mountCodeLab,
   unmount(container) {
