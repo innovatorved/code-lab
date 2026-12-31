@@ -309,6 +309,416 @@ function globToRegExp(glob, isPathOrOptions: any = true) {
   return _coreGlobToRegExp(glob, { isPath: isPathOrOptions, characterClasses: true });
 }
 
+const MAX_SHELL_REGEX_LENGTH = 1024;
+
+interface SafeShellRegExpResult {
+  ok: boolean;
+  regex?: RegExp;
+  error?: string;
+}
+
+interface RegexCharSet {
+  wildcard: boolean;
+  chars: Set<number>;
+}
+
+interface RegexBranchState {
+  nullable: boolean;
+  firstChars: RegexCharSet;
+}
+
+interface RegexGroupFrame {
+  isLookaround: boolean;
+  hasRepeatingQuantifier: boolean;
+  branches: RegexBranchState[];
+  currentBranch: RegexBranchState;
+}
+
+function createRegexCharSet(wildcard = false): RegexCharSet {
+  return { wildcard, chars: new Set<number>() };
+}
+
+function createRegexBranch(): RegexBranchState {
+  return { nullable: true, firstChars: createRegexCharSet(false) };
+}
+
+function createRegexGroupFrame(isLookaround = false): RegexGroupFrame {
+  return {
+    isLookaround,
+    hasRepeatingQuantifier: false,
+    branches: [],
+    currentBranch: createRegexBranch()
+  };
+}
+
+function addRegexChar(set: RegexCharSet, code: number, ignoreCase: boolean) {
+  set.chars.add(code);
+  if (ignoreCase) {
+    if (code >= 65 && code <= 90) set.chars.add(code + 32);
+    else if (code >= 97 && code <= 122) set.chars.add(code - 32);
+  }
+}
+
+function addRegexRange(set: RegexCharSet, start: number, end: number, ignoreCase: boolean) {
+  if (start <= end && end <= 127 && end - start <= 128) {
+    for (let c = start; c <= end; c++) {
+      addRegexChar(set, c, ignoreCase);
+    }
+  } else {
+    set.wildcard = true;
+  }
+}
+
+function addRegexEscapeChar(set: RegexCharSet, ch: string, ignoreCase: boolean) {
+  if (ch === 'd') {
+    addRegexRange(set, 48, 57, false);
+  } else if (ch === 'w') {
+    addRegexRange(set, 48, 57, false);
+    addRegexRange(set, 65, 90, false);
+    set.chars.add(95);
+    addRegexRange(set, 97, 122, false);
+  } else if (ch === 's') {
+    set.chars.add(32);
+    set.chars.add(9);
+    set.chars.add(10);
+    set.chars.add(13);
+    set.chars.add(12);
+    set.chars.add(11);
+  } else if (ch === 'D' || ch === 'W' || ch === 'S') {
+    set.wildcard = true;
+  } else if (ch === 't') {
+    set.chars.add(9);
+  } else if (ch === 'n') {
+    set.chars.add(10);
+  } else if (ch === 'r') {
+    set.chars.add(13);
+  } else if (ch === 'f') {
+    set.chars.add(12);
+  } else if (ch === 'v') {
+    set.chars.add(11);
+  } else if (ch === '0') {
+    set.chars.add(0);
+  } else {
+    addRegexChar(set, ch.charCodeAt(0), ignoreCase);
+  }
+}
+
+function mergeRegexCharSets(target: RegexCharSet, source: RegexCharSet) {
+  if (source.wildcard) {
+    target.wildcard = true;
+    return;
+  }
+  for (const c of source.chars) {
+    target.chars.add(c);
+  }
+}
+
+function regexCharSetsOverlap(a: RegexCharSet, b: RegexCharSet): boolean {
+  if (a.wildcard || b.wildcard) return true;
+  for (const c of a.chars) {
+    if (b.chars.has(c)) return true;
+  }
+  return false;
+}
+
+function readRegexQuantifier(
+  pattern: string,
+  pos: number
+): { nextPos: number; repeating: boolean; optional: boolean } | null {
+  if (pos >= pattern.length) return null;
+  const ch = pattern[pos];
+  let nextPos = pos;
+  let repeating = false;
+  let optional = false;
+
+  if (ch === '*') {
+    nextPos = pos + 1;
+    repeating = true;
+    optional = true;
+  } else if (ch === '+') {
+    nextPos = pos + 1;
+    repeating = true;
+    optional = false;
+  } else if (ch === '?') {
+    nextPos = pos + 1;
+    repeating = false;
+    optional = true;
+  } else if (ch === '{') {
+    const m = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(pos));
+    if (!m) return null;
+    const min = parseInt(m[1], 10);
+    const hasComma = Boolean(m[2]);
+    const max = hasComma ? (m[3] === '' ? Infinity : parseInt(m[3], 10)) : min;
+    nextPos = pos + m[0].length;
+    repeating = max > 1;
+    optional = min === 0;
+  } else {
+    return null;
+  }
+
+  if (nextPos < pattern.length && pattern[nextPos] === '?') {
+    nextPos++;
+  }
+  return { nextPos, repeating, optional };
+}
+
+function applyRegexAtom(
+  frame: RegexGroupFrame,
+  atomFirstChars: RegexCharSet | null,
+  isAssertion: boolean,
+  quant: { repeating: boolean; optional: boolean } | null
+) {
+  if (quant && quant.repeating) {
+    frame.hasRepeatingQuantifier = true;
+  }
+  if (isAssertion) return;
+  if (frame.currentBranch.nullable) {
+    if (atomFirstChars) {
+      mergeRegexCharSets(frame.currentBranch.firstChars, atomFirstChars);
+    } else {
+      frame.currentBranch.firstChars.wildcard = true;
+    }
+  }
+  if (!quant || !quant.optional) {
+    frame.currentBranch.nullable = false;
+  }
+}
+
+function validateSafeShellRegExpPattern(pattern: string, flags = ''): string | null {
+  if (pattern.length > MAX_SHELL_REGEX_LENGTH) {
+    return `pattern exceeds maximum length of ${MAX_SHELL_REGEX_LENGTH} characters`;
+  }
+
+  const ignoreCase = flags.includes('i');
+  const len = pattern.length;
+  const stack: RegexGroupFrame[] = [createRegexGroupFrame(false)];
+  let i = 0;
+
+  while (i < len) {
+    const ch = pattern[i];
+    const top = stack[stack.length - 1];
+
+    if (ch === '\\') {
+      if (i + 1 >= len) break;
+      const next = pattern[i + 1];
+      if (next >= '1' && next <= '9') {
+        return 'backreferences are not allowed in shell regex patterns';
+      }
+      if (next === 'k' && pattern[i + 2] === '<') {
+        return 'backreferences are not allowed in shell regex patterns';
+      }
+
+      let atomEnd = i + 2;
+      const cs = createRegexCharSet(false);
+      let isAssertion = false;
+
+      if (next === 'b' || next === 'B') {
+        isAssertion = true;
+      } else if (
+        next === 'x' &&
+        i + 4 <= len &&
+        /^[0-9a-fA-F]{2}$/.test(pattern.slice(i + 2, i + 4))
+      ) {
+        addRegexChar(cs, parseInt(pattern.slice(i + 2, i + 4), 16), ignoreCase);
+        atomEnd = i + 4;
+      } else if (next === 'u') {
+        if (pattern[i + 2] === '{') {
+          const closeBrace = pattern.indexOf('}', i + 3);
+          if (closeBrace !== -1) {
+            cs.wildcard = true;
+            atomEnd = closeBrace + 1;
+          } else {
+            addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+          }
+        } else if (i + 6 <= len && /^[0-9a-fA-F]{4}$/.test(pattern.slice(i + 2, i + 6))) {
+          addRegexChar(cs, parseInt(pattern.slice(i + 2, i + 6), 16), ignoreCase);
+          atomEnd = i + 6;
+        } else {
+          addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+        }
+      } else if ((next === 'p' || next === 'P') && pattern[i + 2] === '{') {
+        const closeBrace = pattern.indexOf('}', i + 3);
+        if (closeBrace !== -1) {
+          cs.wildcard = true;
+          atomEnd = closeBrace + 1;
+        } else {
+          addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+        }
+      } else if (next === 'c' && i + 2 < len) {
+        cs.wildcard = true;
+        atomEnd = i + 3;
+      } else {
+        addRegexEscapeChar(cs, next, ignoreCase);
+      }
+
+      const quant = isAssertion ? null : readRegexQuantifier(pattern, atomEnd);
+      applyRegexAtom(top, cs, isAssertion, quant);
+      i = quant ? quant.nextPos : atomEnd;
+      continue;
+    }
+
+    if (ch === '[') {
+      let j = i + 1;
+      const negated = j < len && pattern[j] === '^';
+      if (negated) j++;
+      const cs = createRegexCharSet(negated);
+      let prevCharCode: number | null = null;
+
+      while (j < len && pattern[j] !== ']') {
+        if (pattern[j] === '\\' && j + 1 < len) {
+          const esc = pattern[j + 1];
+          if (!negated) addRegexEscapeChar(cs, esc, ignoreCase);
+          prevCharCode = null;
+          j += 2;
+        } else if (
+          pattern[j] === '-' &&
+          prevCharCode !== null &&
+          j + 1 < len &&
+          pattern[j + 1] !== ']'
+        ) {
+          let endCode: number;
+          if (pattern[j + 1] === '\\' && j + 2 < len) {
+            endCode = pattern.charCodeAt(j + 2);
+            j += 3;
+          } else {
+            endCode = pattern.charCodeAt(j + 1);
+            j += 2;
+          }
+          if (!negated) addRegexRange(cs, prevCharCode, endCode, ignoreCase);
+          prevCharCode = null;
+        } else {
+          const code = pattern.charCodeAt(j);
+          if (!negated) addRegexChar(cs, code, ignoreCase);
+          prevCharCode = code;
+          j++;
+        }
+      }
+      if (j < len && pattern[j] === ']') j++;
+
+      const quant = readRegexQuantifier(pattern, j);
+      applyRegexAtom(top, cs, false, quant);
+      i = quant ? quant.nextPos : j;
+      continue;
+    }
+
+    if (ch === '(') {
+      let j = i + 1;
+      let isLookaround = false;
+      if (j < len && pattern[j] === '?') {
+        j++;
+        if (pattern[j] === ':') {
+          j++;
+        } else if (pattern[j] === '=' || pattern[j] === '!') {
+          isLookaround = true;
+          j++;
+        } else if (pattern[j] === '<') {
+          if (pattern[j + 1] === '=' || pattern[j + 1] === '!') {
+            isLookaround = true;
+            j += 2;
+          } else {
+            const closeAngle = pattern.indexOf('>', j + 1);
+            if (closeAngle !== -1) j = closeAngle + 1;
+          }
+        } else {
+          const colon = pattern.indexOf(':', j);
+          if (colon !== -1 && /^[ims-]+$/.test(pattern.slice(j, colon))) {
+            j = colon + 1;
+          }
+        }
+      }
+      stack.push(createRegexGroupFrame(isLookaround));
+      i = j;
+      continue;
+    }
+
+    if (ch === '|') {
+      top.branches.push(top.currentBranch);
+      top.currentBranch = createRegexBranch();
+      i++;
+      continue;
+    }
+
+    if (ch === ')') {
+      if (stack.length === 1) {
+        i++;
+        continue;
+      }
+      const closed = stack.pop() as RegexGroupFrame;
+      closed.branches.push(closed.currentBranch);
+      const quant = readRegexQuantifier(pattern, i + 1);
+      i = quant ? quant.nextPos : i + 1;
+
+      if (quant && quant.repeating) {
+        if (closed.hasRepeatingQuantifier) {
+          return 'nested quantifiers are not allowed in shell regex patterns';
+        }
+        if (closed.branches.some((b) => b.nullable)) {
+          return 'quantified nullable group is not allowed in shell regex patterns';
+        }
+        if (closed.branches.length > 1) {
+          for (let a = 0; a < closed.branches.length; a++) {
+            for (let b = a + 1; b < closed.branches.length; b++) {
+              if (
+                regexCharSetsOverlap(closed.branches[a].firstChars, closed.branches[b].firstChars)
+              ) {
+                return 'quantified overlapping alternation is not allowed in shell regex patterns';
+              }
+            }
+          }
+        }
+      }
+
+      const parent = stack[stack.length - 1];
+      if (closed.hasRepeatingQuantifier || (quant && quant.repeating)) {
+        parent.hasRepeatingQuantifier = true;
+      }
+      if (!closed.isLookaround) {
+        const groupFirstChars = createRegexCharSet(false);
+        for (const branch of closed.branches) {
+          mergeRegexCharSets(groupFirstChars, branch.firstChars);
+        }
+        const groupNullable =
+          closed.branches.some((b) => b.nullable) || Boolean(quant && quant.optional);
+        if (parent.currentBranch.nullable) {
+          mergeRegexCharSets(parent.currentBranch.firstChars, groupFirstChars);
+        }
+        if (!groupNullable) {
+          parent.currentBranch.nullable = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === '^' || ch === '$') {
+      i++;
+      continue;
+    }
+
+    const cs = createRegexCharSet(ch === '.');
+    if (ch !== '.') {
+      addRegexChar(cs, ch.charCodeAt(0), ignoreCase);
+    }
+    const quant = readRegexQuantifier(pattern, i + 1);
+    applyRegexAtom(top, cs, false, quant);
+    i = quant ? quant.nextPos : i + 1;
+  }
+
+  return null;
+}
+
+function compileSafeShellRegExp(pattern: string, flags = ''): SafeShellRegExpResult {
+  const src = String(pattern);
+  const validationError = validateSafeShellRegExpPattern(src, flags);
+  if (validationError) {
+    return { ok: false, error: validationError };
+  }
+  try {
+    return { ok: true, regex: new RegExp(src, flags) };
+  } catch (err: any) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
 /**
  * Pure-JS CSP-safe arithmetic evaluator for $(( ... ))
  */
@@ -6901,12 +7311,11 @@ const COREUTILS = {
       return { code: 2, stdout: '', stderr: 'grep: missing pattern\n' };
     }
 
-    let regex;
-    try {
-      regex = new RegExp(pattern, ignoreCase ? 'i' : '');
-    } catch (e) {
-      return { code: 2, stdout: '', stderr: `grep: invalid pattern: ${e.message}\n` };
+    const compiled = compileSafeShellRegExp(pattern, ignoreCase ? 'i' : '');
+    if (!compiled.ok || !compiled.regex) {
+      return { code: 2, stdout: '', stderr: `grep: invalid pattern: ${compiled.error}\n` };
     }
+    const regex = compiled.regex;
 
     // Collect target files
     const targets = [];
@@ -7405,7 +7814,11 @@ const COREUTILS = {
           const find = parts[0];
           const repl = parts[1];
           const flags = parts[2] || '';
-          const regex = new RegExp(find, flags.includes('g') ? 'g' : '');
+          const compiled = compileSafeShellRegExp(find, flags.includes('g') ? 'g' : '');
+          if (!compiled.ok || !compiled.regex) {
+            throw new Error(`invalid pattern: ${compiled.error}`);
+          }
+          const regex = compiled.regex;
           return content
             .split('\n')
             .map((line) => line.replace(regex, repl))
@@ -7424,7 +7837,11 @@ const COREUTILS = {
         }
         if (addr.startsWith('/') && addr.endsWith('/')) {
           const pattern = addr.slice(1, -1);
-          const regex = new RegExp(pattern);
+          const compiled = compileSafeShellRegExp(pattern);
+          if (!compiled.ok || !compiled.regex) {
+            throw new Error(`invalid pattern: ${compiled.error}`);
+          }
+          const regex = compiled.regex;
           return content
             .split('\n')
             .filter((line) => !regex.test(line))
@@ -7497,6 +7914,19 @@ const COREUTILS = {
 
     if (!script) return { code: 1, stdout: '', stderr: 'awk: missing script\n' };
 
+    let delimRegex: RegExp | null = null;
+    if (delim && delim.length > 1) {
+      const compiled = compileSafeShellRegExp(delim);
+      if (!compiled.ok || !compiled.regex) {
+        return {
+          code: 2,
+          stdout: '',
+          stderr: `awk: invalid field separator: ${compiled.error}\n`
+        };
+      }
+      delimRegex = compiled.regex;
+    }
+
     let text = ctx.stdin || '';
     if (files.length > 0) {
       text = '';
@@ -7530,7 +7960,7 @@ const COREUTILS = {
       const cols = delim
         ? delim.length === 1
           ? line.split(delim)
-          : line.split(new RegExp(delim))
+          : line.split(delimRegex as RegExp)
         : line.trim().split(/\s+/);
       const NR = lIdx + 1;
       const NF = cols.length;
@@ -13385,12 +13815,12 @@ class PosixShell {
         if (op === '!=')
           return !globToRegExp(right, { isPath: false, characterClasses: false }).test(left);
         if (op === '=~') {
-          try {
-            return new RegExp(right).test(left);
-          } catch (err) {
-            _shellLogger.debug('[[ =~ invalid regex', right, err);
+          const compiled = compileSafeShellRegExp(right);
+          if (!compiled.ok || !compiled.regex) {
+            _shellLogger.debug('[[ =~ invalid or unsafe regex', right, compiled.error);
             return false;
           }
+          return compiled.regex.test(left);
         }
         if (op === '<') return left < right;
         if (op === '>') return left > right;
