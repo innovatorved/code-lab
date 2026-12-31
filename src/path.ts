@@ -9,15 +9,25 @@
 import {
   PosixPath,
   globToRegExp,
+  matchGlobLinear,
   matchesGlob,
-  type GlobToRegExpOptions
+  type GlobToRegExpOptions,
+  type MatchGlobLinearOptions
 } from '../packages/core/src/path';
 
-export { PosixPath, globToRegExp, matchesGlob, type GlobToRegExpOptions };
+export {
+  PosixPath,
+  globToRegExp,
+  matchGlobLinear,
+  matchesGlob,
+  type GlobToRegExpOptions,
+  type MatchGlobLinearOptions
+};
 
 const _pathNamespace = {
   PosixPath,
   globToRegExp,
+  matchGlobLinear,
   matchesGlob
 };
 
