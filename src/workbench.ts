@@ -28,6 +28,9 @@ const _bootDebug =
     ? (...args) => _sharedLoggerMod.DEFAULT_LOGGER.debug(...args)
     : () => {};
 
+const _workbenchTextEncoder = new TextEncoder();
+const _workbenchTextDecoder = new TextDecoder('utf-8', { fatal: false });
+
 const IMAGE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -27434,8 +27437,6 @@ class CodeLabWorkbench {
     }
 
     if (modifiedFiles && typeof modifiedFiles === 'object') {
-      const decoder =
-        typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
       for (const [absPath, rawData] of Object.entries(modifiedFiles)) {
         if (this.shell && this.shell.vfs && typeof this.shell.vfs.writeFileSync === 'function') {
           try {
@@ -27468,7 +27469,7 @@ class CodeLabWorkbench {
               }
             }
             if (!isLikelyBinary) {
-              textVal = decoder ? decoder.decode(bytes) : String.fromCharCode(...bytes);
+              textVal = _workbenchTextDecoder.decode(bytes);
             }
           }
           if (!isLikelyBinary && this.files[rel] !== textVal) {
@@ -36558,11 +36559,7 @@ class CodeLabWorkbench {
         this.files && this.files[filename] !== undefined ? this.files[filename] : ''
       );
       const sanitizedSvg = sanitizeSvgMarkup(rawSvg);
-      if (typeof TextEncoder !== 'undefined') {
-        byteLength = new TextEncoder().encode(rawSvg).byteLength;
-      } else {
-        byteLength = rawSvg.length;
-      }
+      byteLength = _workbenchTextEncoder.encode(rawSvg).byteLength;
       if (!sanitizedSvg.trim() || !/<svg\b/i.test(sanitizedSvg)) {
         invalidReason =
           'Unable to preview SVG. The file is empty or does not contain a valid <svg> element.';

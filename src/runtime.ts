@@ -42,65 +42,15 @@ function __initVirtualRuntime(rootScope) {
   // =========================================================================
   // 1. UTF-8 / HEX / BASE64 / BASE64URL CODECS & VIRTUAL BUFFER
   // =========================================================================
-  const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-  const textDecoder =
-    typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
+  const textEncoder = new TextEncoder();
+  const textDecoder = new TextDecoder('utf-8', { fatal: false });
 
   function utf8Encode(str) {
-    str = String(str);
-    if (textEncoder) return textEncoder.encode(str);
-    const out = [];
-    for (let i = 0; i < str.length; i++) {
-      let c = str.charCodeAt(i);
-      if (c < 0x80) {
-        out.push(c);
-      } else if (c < 0x800) {
-        out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
-      } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
-        const c2 = str.charCodeAt(i + 1);
-        if (c2 >= 0xdc00 && c2 <= 0xdfff) {
-          c = 0x10000 + (((c & 0x3ff) << 10) | (c2 & 0x3ff));
-          out.push(
-            0xf0 | (c >> 18),
-            0x80 | ((c >> 12) & 0x3f),
-            0x80 | ((c >> 6) & 0x3f),
-            0x80 | (c & 0x3f)
-          );
-          i++;
-        } else {
-          out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
-        }
-      } else {
-        out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
-      }
-    }
-    return new Uint8Array(out);
+    return textEncoder.encode(String(str));
   }
 
   function utf8Decode(bytes) {
-    if (textDecoder) return textDecoder.decode(bytes);
-    let out = '';
-    let i = 0;
-    while (i < bytes.length) {
-      const b0 = bytes[i++];
-      if (b0 < 0x80) {
-        out += String.fromCharCode(b0);
-      } else if ((b0 & 0xe0) === 0xc0) {
-        const b1 = bytes[i++] & 0x3f;
-        out += String.fromCharCode(((b0 & 0x1f) << 6) | b1);
-      } else if ((b0 & 0xf0) === 0xe0) {
-        const b1 = bytes[i++] & 0x3f;
-        const b2 = bytes[i++] & 0x3f;
-        out += String.fromCharCode(((b0 & 0x0f) << 12) | (b1 << 6) | b2);
-      } else {
-        const b1 = bytes[i++] & 0x3f;
-        const b2 = bytes[i++] & 0x3f;
-        const b3 = bytes[i++] & 0x3f;
-        const cp = (((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3) - 0x10000;
-        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
-      }
-    }
-    return out;
+    return textDecoder.decode(bytes);
   }
 
   const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -5041,8 +4991,8 @@ function __initVirtualRuntime(rootScope) {
     inherits: utilInherits,
     isDeepStrictEqual: (a, b) => isDeepEqual(a, b, true),
     deprecate: (fn) => fn,
-    TextEncoder: typeof TextEncoder !== 'undefined' ? TextEncoder : undefined,
-    TextDecoder: typeof TextDecoder !== 'undefined' ? TextDecoder : undefined,
+    TextEncoder,
+    TextDecoder,
     types: {
       isPromise: (v) => Boolean(v && typeof v === 'object' && typeof v.then === 'function'),
       isRegExp: (v) => v instanceof RegExp,
@@ -10841,8 +10791,8 @@ function __initVirtualRuntime(rootScope) {
       setImmediate: sandboxSetImmediate,
       clearImmediate: sandboxClearImmediate,
       queueMicrotask,
-      TextEncoder: typeof TextEncoder !== 'undefined' ? TextEncoder : undefined,
-      TextDecoder: typeof TextDecoder !== 'undefined' ? TextDecoder : undefined,
+      TextEncoder,
+      TextDecoder,
       performance: virtualPerformance,
       PerformanceObserver: VirtualPerformanceObserver,
       URL: VirtualUrl.URL,
@@ -12438,6 +12388,7 @@ function __workerMessageLoop(workerScope) {
   const MAX_PORT_RPC_HEADER_BYTES = 64 * 1024;
   const MAX_PORT_RPC_PENDING = 64;
   const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+  const portBodyEncoder = new TextEncoder();
 
   function sanitizePortHeaders(rawHeaders) {
     const out = {};
@@ -12469,8 +12420,7 @@ function __workerMessageLoop(workerScope) {
   function serializePortBody(rawBody, maxBytes) {
     if (rawBody === undefined || rawBody === null) return null;
     if (typeof rawBody === 'string') {
-      const encoded = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(rawBody) : null;
-      const byteLen = encoded ? encoded.byteLength : rawBody.length * 2;
+      const byteLen = portBodyEncoder.encode(rawBody).byteLength;
       if (byteLen > maxBytes) {
         throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
       }
@@ -12495,8 +12445,7 @@ function __workerMessageLoop(workerScope) {
       return new Uint8Array(rawBody).slice();
     }
     const str = String(rawBody);
-    const encoded = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str) : null;
-    const byteLen = encoded ? encoded.byteLength : str.length * 2;
+    const byteLen = portBodyEncoder.encode(str).byteLength;
     if (byteLen > maxBytes) {
       throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
     }
@@ -13254,13 +13203,12 @@ function _sanitizeHostPortHeaders(rawHeaders) {
   return out;
 }
 
+const _hostTextEncoder = new TextEncoder();
+
 function _serializeHostPortBody(rawBody, maxBytes) {
   if (rawBody === undefined || rawBody === null) return null;
   if (typeof rawBody === 'string') {
-    const byteLen =
-      typeof TextEncoder !== 'undefined'
-        ? new TextEncoder().encode(rawBody).byteLength
-        : rawBody.length * 2;
+    const byteLen = _hostTextEncoder.encode(rawBody).byteLength;
     if (byteLen > maxBytes) {
       throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
     }
@@ -13285,8 +13233,7 @@ function _serializeHostPortBody(rawBody, maxBytes) {
     return new Uint8Array(rawBody).slice();
   }
   const str = String(rawBody);
-  const byteLen =
-    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).byteLength : str.length * 2;
+  const byteLen = _hostTextEncoder.encode(str).byteLength;
   if (byteLen > maxBytes) {
     throw new Error(`Port RPC body exceeds limit (${maxBytes} bytes)`);
   }
