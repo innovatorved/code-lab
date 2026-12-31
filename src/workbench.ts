@@ -11958,6 +11958,7 @@ class CodeLabWorkbench {
     const content = this.files[cleanSrc];
     delete this.files[cleanSrc];
     this.files[targetPath] = content;
+    this._syncSearchWorkerDelta([[targetPath, String(content ?? '')]], [cleanSrc]);
     if (this._compareSelectedFile === cleanSrc) {
       this._compareSelectedFile = null;
     }
@@ -12820,6 +12821,7 @@ class CodeLabWorkbench {
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     delete this.files[clean];
+    this._syncSearchWorkerDelta(null, [clean]);
     if (this._compareSelectedFile === clean) {
       this._compareSelectedFile = null;
     }
@@ -19429,6 +19431,9 @@ class CodeLabWorkbench {
   }
 
   _notifyCodeChange(filename, code) {
+    if (filename) {
+      this._syncSearchWorkerDelta([[String(filename), String(code ?? '')]], null);
+    }
     const cleanRel = filename ? String(filename).replace(/^\/+/, '') : '';
     if (
       this.shell &&
@@ -21344,7 +21349,7 @@ class CodeLabWorkbench {
       if (t.id === 'cl-search-replace-input') {
         const state = this._ensureSearchState();
         state.replaceText = t.value || '';
-        this._renderSearchSidebarResults();
+        this._renderSearchSidebarResults({ reuseCache: true });
         return;
       }
       if (t.id === 'cl-search-include') {
@@ -22341,7 +22346,9 @@ class CodeLabWorkbench {
           const active = Boolean(state[opt]);
           searchOptBtn.classList.toggle('active', active);
           searchOptBtn.setAttribute('aria-pressed', String(active));
-          this._renderSearchSidebarResults();
+          this._renderSearchSidebarResults(
+            opt === 'preserveCase' ? { reuseCache: true } : undefined
+          );
         }
         return;
       }
@@ -22801,7 +22808,7 @@ class CodeLabWorkbench {
             const state = this._ensureSearchState();
             if (state.collapsedFiles.has(fKey)) state.collapsedFiles.delete(fKey);
             else state.collapsedFiles.add(fKey);
-            this._renderSearchSidebarResults();
+            this._renderSearchSidebarResults({ reuseCache: true });
           }
         } else if (action === 'search-dismiss-file') {
           e.stopPropagation();
@@ -22812,7 +22819,7 @@ class CodeLabWorkbench {
             if (state.activeMatch && state.activeMatch.file === fKey) {
               state.activeMatch = null;
             }
-            this._renderSearchSidebarResults();
+            this._renderSearchSidebarResults({ reuseCache: true });
           }
         } else if (action === 'search-dismiss-match') {
           e.stopPropagation();
@@ -22830,14 +22837,14 @@ class CodeLabWorkbench {
             ) {
               state.activeMatch = null;
             }
-            this._renderSearchSidebarResults();
+            this._renderSearchSidebarResults({ reuseCache: true });
           }
         } else if (action === 'search-clear-dismissed') {
           e.stopPropagation();
           const state = this._ensureSearchState();
           state.dismissedFiles.clear();
           state.dismissedMatches.clear();
-          this._renderSearchSidebarResults();
+          this._renderSearchSidebarResults({ reuseCache: true });
         } else if (action === 'clear-terminal') {
           if (this.drawerTab === 'output' && Array.isArray(this.outputLogs)) {
             this.outputLogs.length = 0;
@@ -26910,6 +26917,7 @@ class CodeLabWorkbench {
 
     this._isBlankBase = false;
     this.files = nextFiles;
+    this._resetSearchWorkerFiles();
     this.folders = nextFolders;
     this._savedSnapshot = Object.assign(Object.create(null), nextFiles);
     if (this._dirtyFiles) this._dirtyFiles.clear();
@@ -33538,11 +33546,7 @@ class CodeLabWorkbench {
     return loaded;
   }
 
-  searchWorkspace(options) {
-    const searchMod = root.CodeLabSearch;
-    if (!searchMod || typeof searchMod.searchInFiles !== 'function') {
-      throw new Error('CodeLabSearch engine is not loaded');
-    }
+  _buildWorkspaceSearchOptions(options) {
     const cfgExclude =
       typeof this._getExcludePatterns === 'function' ? this._getExcludePatterns() : [];
     const optObj =
@@ -33558,6 +33562,15 @@ class CodeLabWorkbench {
         : [];
       optObj.exclude = Array.from(new Set([...existingEx, ...cfgExclude]));
     }
+    return optObj;
+  }
+
+  searchWorkspace(options) {
+    const searchMod = root.CodeLabSearch;
+    if (!searchMod || typeof searchMod.searchInFiles !== 'function') {
+      throw new Error('CodeLabSearch engine is not loaded');
+    }
+    const optObj = this._buildWorkspaceSearchOptions(options);
     return searchMod.searchInFiles(this.files || {}, optObj);
   }
 
@@ -33569,10 +33582,12 @@ class CodeLabWorkbench {
         : Object.keys(nextFiles).filter((k) => nextFiles[k] !== this.files[k]);
     if (changed.length === 0) return;
 
+    const searchDeltaSet: Array<[string, string]> = [];
     for (const relPath of changed) {
       if (!Object.hasOwn(nextFiles, relPath)) continue;
       const content = String(nextFiles[relPath] ?? '');
       this.files[relPath] = content;
+      searchDeltaSet.push([relPath, content]);
       if (typeof this._markFileDirty === 'function') {
         this._markFileDirty(relPath);
       }
@@ -33643,6 +33658,9 @@ class CodeLabWorkbench {
       } else {
         this._lintFile(cleanRel);
       }
+    }
+    if (searchDeltaSet.length > 0) {
+      this._syncSearchWorkerDelta(searchDeltaSet, null);
     }
     this._renderFileLists();
     if (this.activeSidebarView === 'scm') {
@@ -35804,9 +35822,211 @@ class CodeLabWorkbench {
     return repStr;
   }
 
-  _getFilteredSidebarSearchResults(state: any) {
-    const searchOpts = this._getSidebarSearchOptions(state);
-    const res = this.searchWorkspace(searchOpts);
+  _canUseSearchWorker() {
+    if (this._searchWorkerDisabled) return false;
+    if (
+      !this._allowSearchWorkerInNonBrowser &&
+      typeof process !== 'undefined' &&
+      process &&
+      process.versions &&
+      (process.versions.bun || process.versions.node)
+    ) {
+      return false;
+    }
+    return (
+      typeof Worker === 'function' &&
+      typeof Blob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function' &&
+      Boolean(
+        root.CodeLabSearch && typeof root.CodeLabSearch.createSearchWorkerSource === 'function'
+      )
+    );
+  }
+
+  _ensureSearchWorker() {
+    if (this._searchWorker) return this._searchWorker;
+    if (!this._canUseSearchWorker()) return null;
+    try {
+      const source = root.CodeLabSearch.createSearchWorkerSource();
+      const blob = new Blob([source], { type: 'application/javascript' });
+      const workerUrl = URL.createObjectURL(blob);
+      const worker = new Worker(workerUrl);
+      this._searchWorkerUrl = workerUrl;
+      this._searchWorker = worker;
+      this._searchWorkerSyncedFiles = new Map();
+
+      worker.onmessage = (ev: any) => {
+        if (this._destroyed) return;
+        const msg = ev && ev.data;
+        if (!msg || msg.type !== 'result') return;
+        if (msg.requestId !== this._activeSearchRequestId) return;
+        const rawResult = msg.result || {
+          matches: [],
+          totalMatches: 0,
+          fileCount: 0,
+          filesCount: 0
+        };
+        const cacheKey = this._activeSearchCacheKey || '';
+        this._searchResultCache = { key: cacheKey, result: rawResult };
+        if (!this.container) return;
+        const resultsEl = this.container.querySelector('#cl-search-results');
+        if (!resultsEl) return;
+        const state = this._ensureSearchState();
+        this._renderSearchSidebarFromRawResult(resultsEl, state, rawResult);
+      };
+
+      worker.onerror = (err: any) => {
+        const hadPending = Boolean(this._activeSearchRequestId);
+        this._failSearchWorker(err);
+        if (hadPending && !this._destroyed) {
+          this._renderSearchSidebarResults();
+        }
+      };
+
+      const snapshot = this.files || {};
+      for (const [k, v] of Object.entries(snapshot)) {
+        this._searchWorkerSyncedFiles.set(k, String(v ?? ''));
+      }
+      worker.postMessage({ type: 'init', files: snapshot });
+      return worker;
+    } catch (err) {
+      this._failSearchWorker(err);
+      return null;
+    }
+  }
+
+  _failSearchWorker(err: any) {
+    this.logger.debug('Search Web Worker fallback to sync.', err);
+    this._searchWorkerDisabled = true;
+    this._disposeSearchWorker();
+  }
+
+  _disposeSearchWorker() {
+    this._searchRequestSeq = (this._searchRequestSeq || 0) + 1;
+    this._activeSearchRequestId = 0;
+    this._activeSearchCacheKey = '';
+    if (this._searchWorker) {
+      try {
+        this._searchWorker.onmessage = null;
+        this._searchWorker.onerror = null;
+        this._searchWorker.terminate();
+      } catch (err) {
+        this.logger.debug('searchWorker.terminate failed.', err);
+      }
+      this._searchWorker = null;
+    }
+    if (
+      this._searchWorkerUrl &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      try {
+        URL.revokeObjectURL(this._searchWorkerUrl);
+      } catch (err) {
+        this.logger.debug('searchWorkerUrl revokeObjectURL failed.', err);
+      }
+    }
+    this._searchWorkerUrl = null;
+    this._searchWorkerSyncedFiles = null;
+    this._searchResultCache = null;
+  }
+
+  _syncSearchWorkerDelta(setPairs?: Array<[string, string]> | null, delKeys?: string[] | null) {
+    const hasSet = Array.isArray(setPairs) && setPairs.length > 0;
+    const hasDel = Array.isArray(delKeys) && delKeys.length > 0;
+    if (!hasSet && !hasDel) return;
+    this._searchResultCache = null;
+    if (!this._searchWorker || !this._searchWorkerSyncedFiles) return;
+    const actualSet: Array<[string, string]> = [];
+    const actualDel: string[] = [];
+    if (hasDel) {
+      for (const k of delKeys as string[]) {
+        if (this._searchWorkerSyncedFiles.delete(k)) {
+          actualDel.push(k);
+        }
+      }
+    }
+    if (hasSet) {
+      for (const pair of setPairs as Array<[string, string]>) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const k = String(pair[0]);
+        const v = String(pair[1] ?? '');
+        if (this._searchWorkerSyncedFiles.get(k) !== v) {
+          this._searchWorkerSyncedFiles.set(k, v);
+          actualSet.push([k, v]);
+        }
+      }
+    }
+    if (actualSet.length === 0 && actualDel.length === 0) return;
+    try {
+      this._searchWorker.postMessage({ type: 'delta', set: actualSet, del: actualDel });
+    } catch (err) {
+      this.logger.debug('searchWorker delta postMessage failed; disabling worker.', err);
+      this._searchWorkerDisabled = true;
+      this._disposeSearchWorker();
+    }
+  }
+
+  _resetSearchWorkerFiles() {
+    this._searchResultCache = null;
+    if (!this._searchWorker || !this._searchWorkerSyncedFiles) return;
+    const snapshot = this.files || {};
+    this._searchWorkerSyncedFiles.clear();
+    for (const [k, v] of Object.entries(snapshot)) {
+      this._searchWorkerSyncedFiles.set(k, String(v ?? ''));
+    }
+    try {
+      this._searchWorker.postMessage({ type: 'init', files: snapshot });
+    } catch (err) {
+      this.logger.debug('searchWorker init postMessage failed; disabling worker.', err);
+      this._searchWorkerDisabled = true;
+      this._disposeSearchWorker();
+    }
+  }
+
+  _reconcileSearchWorkerFiles() {
+    if (!this._searchWorker || !this._searchWorkerSyncedFiles) return false;
+    const current = this.files || {};
+    const synced: Map<string, string> = this._searchWorkerSyncedFiles;
+    const setPairs: Array<[string, string]> = [];
+    const delKeys: string[] = [];
+    for (const k of Object.keys(current)) {
+      const val = String(current[k] ?? '');
+      if (synced.get(k) !== val) {
+        synced.set(k, val);
+        setPairs.push([k, val]);
+      }
+    }
+    for (const k of Array.from(synced.keys())) {
+      if (!Object.hasOwn(current, k)) {
+        synced.delete(k);
+        delKeys.push(k);
+      }
+    }
+    if (setPairs.length === 0 && delKeys.length === 0) return false;
+    this._searchResultCache = null;
+    this._searchWorker.postMessage({ type: 'delta', set: setPairs, del: delKeys });
+    return true;
+  }
+
+  _buildSearchCacheKey(searchOpts: any) {
+    return JSON.stringify({
+      q: searchOpts.query || '',
+      r: Boolean(searchOpts.isRegex || searchOpts.regex),
+      c: Boolean(searchOpts.caseSensitive),
+      w: Boolean(searchOpts.wholeWord),
+      i: searchOpts.include || '',
+      e: searchOpts.exclude || '',
+      t: Array.isArray(searchOpts.targetFiles) ? searchOpts.targetFiles : null
+    });
+  }
+
+  _getFilteredSidebarSearchResults(state: any, rawResult?: any) {
+    const res =
+      rawResult !== undefined
+        ? rawResult
+        : this.searchWorkspace(this._getSidebarSearchOptions(state));
     if (res && res.error) {
       return { groups: [], totalMatches: 0, filesCount: 0, dismissedCount: 0, error: res.error };
     }
@@ -35879,26 +36099,8 @@ class CodeLabWorkbench {
     }
   }
 
-  _renderSearchSidebarResults() {
-    if (!this.container) return;
-    const resultsEl = this.container.querySelector('#cl-search-results');
-    if (!resultsEl) return;
-    const state = this._ensureSearchState();
-    const queryText = String(state.query || '');
-    if (!queryText) {
-      this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML =
-        '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
-      return;
-    }
-    let filtered;
-    try {
-      filtered = this._getFilteredSidebarSearchResults(state);
-    } catch (err) {
-      this._setReplaceAllButtonEnabled(false);
-      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String((err && err.message) || err))}</div>`;
-      return;
-    }
+  _renderSearchSidebarFromRawResult(resultsEl: any, state: any, rawResult: any) {
+    const filtered = this._getFilteredSidebarSearchResults(state, rawResult);
     if (filtered && filtered.error) {
       this._setReplaceAllButtonEnabled(false);
       resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String(filtered.error))}</div>`;
@@ -35986,6 +36188,71 @@ class CodeLabWorkbench {
       .join('');
 
     resultsEl.innerHTML = summaryHtml + groupsHtml;
+  }
+
+  _renderSearchSidebarResults(renderOpts?: { reuseCache?: boolean }) {
+    if (!this.container) return;
+    const resultsEl = this.container.querySelector('#cl-search-results');
+    if (!resultsEl) return;
+    const state = this._ensureSearchState();
+    const queryText = String(state.query || '');
+    if (!queryText) {
+      this._searchRequestSeq = (this._searchRequestSeq || 0) + 1;
+      this._activeSearchRequestId = this._searchRequestSeq;
+      this._activeSearchCacheKey = '';
+      this._searchResultCache = null;
+      this._setReplaceAllButtonEnabled(false);
+      resultsEl.innerHTML =
+        '<div class="codelab-sidebar-empty">Type a search term to find matches across workspace files.</div>';
+      return;
+    }
+
+    const searchOpts = this._buildWorkspaceSearchOptions(this._getSidebarSearchOptions(state));
+    const cacheKey = this._buildSearchCacheKey(searchOpts);
+
+    if (renderOpts && renderOpts.reuseCache) {
+      if (this._searchResultCache && this._searchResultCache.key === cacheKey) {
+        this._renderSearchSidebarFromRawResult(resultsEl, state, this._searchResultCache.result);
+        return;
+      }
+      if (
+        this._searchWorker &&
+        this._activeSearchRequestId > 0 &&
+        this._activeSearchCacheKey === cacheKey
+      ) {
+        return;
+      }
+    }
+
+    if (this._canUseSearchWorker()) {
+      const worker = this._ensureSearchWorker();
+      if (worker) {
+        try {
+          this._reconcileSearchWorkerFiles();
+          const requestId = (this._searchRequestSeq || 0) + 1;
+          this._searchRequestSeq = requestId;
+          this._activeSearchRequestId = requestId;
+          this._activeSearchCacheKey = cacheKey;
+          worker.postMessage({ type: 'search', requestId, options: searchOpts });
+          return;
+        } catch (err) {
+          this.logger.debug('searchWorker search postMessage failed; falling back to sync.', err);
+          this._searchWorkerDisabled = true;
+          this._disposeSearchWorker();
+        }
+      }
+    }
+
+    let rawResult;
+    try {
+      rawResult = this.searchWorkspace(searchOpts);
+    } catch (err) {
+      this._setReplaceAllButtonEnabled(false);
+      resultsEl.innerHTML = `<div class="codelab-search-error" role="alert">Invalid regular expression: ${escapeHtml(String((err && err.message) || err))}</div>`;
+      return;
+    }
+    this._searchResultCache = { key: cacheKey, result: rawResult };
+    this._renderSearchSidebarFromRawResult(resultsEl, state, rawResult);
   }
 
   _collectExcludedMatchesForState(state: any, fileFilter?: string) {
@@ -40840,6 +41107,7 @@ class CodeLabWorkbench {
 
   destroy() {
     this._destroyed = true;
+    this._disposeSearchWorker();
     if (typeof this._terminalFindResultUnsub === 'function') {
       try {
         this._terminalFindResultUnsub();
