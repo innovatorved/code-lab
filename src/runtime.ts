@@ -12230,10 +12230,12 @@ function __initVirtualRuntime(rootScope) {
 
         let workingRows = table.rows.map((r) => qualifyRow(r, tableName, tableAlias));
         if (joinsRaw) {
+          const hasOwn = Object.prototype.hasOwnProperty;
           const joinRe =
             /(?:(INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!ON\b)([a-zA-Z0-9_]+))?\s+ON\s+([a-zA-Z0-9_.]+)\s*=\s*([a-zA-Z0-9_.]+)/gi;
           let jm;
           while ((jm = joinRe.exec(joinsRaw)) !== null) {
+            if (workingRows.length === 0) break;
             const isLeft = Boolean(jm[1] && /^LEFT/i.test(jm[1]));
             const joinTblName = jm[2];
             const joinAlias = jm[3] || joinTblName;
@@ -12244,30 +12246,85 @@ function __initVirtualRuntime(rootScope) {
               workingRows = [];
               break;
             }
+            const qualifiedJoinRows = joinTbl.rows.map((jr) =>
+              qualifyRow(jr, joinTblName, joinAlias)
+            );
             const nextRows = [];
+            const pushNullPad = (baseRow) => {
+              const nullPad = Object.assign({}, baseRow);
+              for (const colDef of joinTbl.columns) {
+                nullPad[`${joinTblName}.${colDef.name}`] = null;
+                if (joinAlias !== joinTblName) nullPad[`${joinAlias}.${colDef.name}`] = null;
+              }
+              nextRows.push(nullPad);
+            };
+
+            let allBaseHaveLeft = true;
+            let noBaseHasLeft = true;
+            let noBaseHasRight = true;
             for (const baseRow of workingRows) {
-              let matchedAny = false;
-              for (const jr of joinTbl.rows) {
-                const qJr = qualifyRow(jr, joinTblName, joinAlias);
-                const merged = Object.assign({}, baseRow, qJr);
-                const lv = Object.prototype.hasOwnProperty.call(baseRow, leftKey)
-                  ? baseRow[leftKey]
-                  : qJr[leftKey];
-                const rv = Object.prototype.hasOwnProperty.call(qJr, rightKey)
-                  ? qJr[rightKey]
-                  : baseRow[rightKey];
-                if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
-                  nextRows.push(merged);
-                  matchedAny = true;
+              if (hasOwn.call(baseRow, leftKey)) noBaseHasLeft = false;
+              else allBaseHaveLeft = false;
+              if (hasOwn.call(baseRow, rightKey)) noBaseHasRight = false;
+            }
+
+            let allJoinHaveRight = true;
+            let noJoinHasRight = true;
+            let noJoinHasLeft = true;
+            for (const qJr of qualifiedJoinRows) {
+              if (hasOwn.call(qJr, rightKey)) noJoinHasRight = false;
+              else allJoinHaveRight = false;
+              if (hasOwn.call(qJr, leftKey)) noJoinHasLeft = false;
+            }
+
+            let baseKey = null;
+            let joinKey = null;
+            if ((allBaseHaveLeft || noJoinHasLeft) && (allJoinHaveRight || noBaseHasRight)) {
+              baseKey = leftKey;
+              joinKey = rightKey;
+            } else if (noBaseHasLeft && noJoinHasRight) {
+              baseKey = rightKey;
+              joinKey = leftKey;
+            }
+
+            if (baseKey !== null && joinKey !== null) {
+              const joinIndex = new Map();
+              for (const qJr of qualifiedJoinRows) {
+                const jv = hasOwn.call(qJr, joinKey) ? qJr[joinKey] : undefined;
+                if (jv === undefined) continue;
+                const k = String(jv);
+                let bucket = joinIndex.get(k);
+                if (!bucket) {
+                  bucket = [];
+                  joinIndex.set(k, bucket);
+                }
+                bucket.push(qJr);
+              }
+              for (const baseRow of workingRows) {
+                const bv = hasOwn.call(baseRow, baseKey) ? baseRow[baseKey] : undefined;
+                const matches = bv !== undefined ? joinIndex.get(String(bv)) : undefined;
+                if (matches && matches.length > 0) {
+                  for (const qJr of matches) {
+                    nextRows.push(Object.assign({}, baseRow, qJr));
+                  }
+                } else if (isLeft) {
+                  pushNullPad(baseRow);
                 }
               }
-              if (!matchedAny && isLeft) {
-                const nullPad = Object.assign({}, baseRow);
-                for (const colDef of joinTbl.columns) {
-                  nullPad[`${joinTblName}.${colDef.name}`] = null;
-                  if (joinAlias !== joinTblName) nullPad[`${joinAlias}.${colDef.name}`] = null;
+            } else {
+              for (const baseRow of workingRows) {
+                let matchedAny = false;
+                for (const qJr of qualifiedJoinRows) {
+                  const lv = hasOwn.call(baseRow, leftKey) ? baseRow[leftKey] : qJr[leftKey];
+                  const rv = hasOwn.call(qJr, rightKey) ? qJr[rightKey] : baseRow[rightKey];
+                  if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
+                    nextRows.push(Object.assign({}, baseRow, qJr));
+                    matchedAny = true;
+                  }
                 }
-                nextRows.push(nullPad);
+                if (!matchedAny && isLeft) {
+                  pushNullPad(baseRow);
+                }
               }
             }
             workingRows = nextRows;
