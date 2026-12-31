@@ -4099,6 +4099,338 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.18b',
+    'Packages modal binds version picker to active package with abort, staleness, submit, and row-dedupe guards',
+    async () => {
+      const { workbench, container } = createTestLab({
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hi");\n',
+          'package.json': JSON.stringify(
+            { name: 'pkg-version-guards-test', version: '1.0.0', dependencies: { axios: '1.7.0' } },
+            null,
+            2
+          )
+        }
+      });
+
+      const createDeferred = () => {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      const versionRequests = [];
+      const installedSpecs = [];
+      const origAddNpmPackage = workbench.addNpmPackage.bind(workbench);
+      workbench.addNpmPackage = async (spec, opts = {}) => {
+        installedSpecs.push(String(spec));
+        return { ok: true, spec };
+      };
+
+      let lodashDeferred = null;
+      let zodDeferred = null;
+      let axiosDeferred = null;
+      let axiosRequestCount = 0;
+
+      const cannedFetch = async (url, init = {}) => {
+        const u = String(url);
+        const signal = init && init.signal ? init.signal : null;
+        if (u.startsWith('https://registry.npmjs.org/-/v1/search')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              objects: [
+                {
+                  package: {
+                    name: 'lodash',
+                    version: '4.17.21',
+                    description: 'Lodash modular utilities'
+                  }
+                },
+                {
+                  package: {
+                    name: 'zod',
+                    version: '3.23.8',
+                    description: 'TypeScript-first schema validation'
+                  }
+                }
+              ]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/lodash') {
+          const rec = { pkg: 'lodash', signal };
+          versionRequests.push(rec);
+          if (lodashDeferred) {
+            return await lodashDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '4.17.21' },
+              versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/zod') {
+          const rec = { pkg: 'zod', signal };
+          versionRequests.push(rec);
+          if (zodDeferred) {
+            return await zodDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '3.23.8' },
+              versions: [{ version: '3.23.8' }, { version: '3.22.4' }]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/axios') {
+          axiosRequestCount += 1;
+          const rec = { pkg: 'axios', signal };
+          versionRequests.push(rec);
+          if (axiosDeferred) {
+            return await axiosDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '1.7.7' },
+              versions: [{ version: '1.7.7' }, { version: '1.7.0' }]
+            })
+          };
+        }
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'not found',
+          json: async () => ({})
+        };
+      };
+
+      if (workbench.shell && workbench.shell.options) {
+        workbench.shell.options.fetchImpl = cannedFetch;
+      }
+
+      try {
+        workbench.showPackagesModal();
+        const input = container.querySelector('#cl-pkg-input');
+        const verSelect = container.querySelector('#cl-pkg-version-select');
+        assert.ok(input && verSelect, 'Packages modal must render input and version select');
+
+        // 1. Out-of-order version fetches: pick lodash, then quickly pick zod before lodash settles
+        await workbench._searchNpmRegistry('lodash');
+        lodashDeferred = createDeferred();
+        zodDeferred = createDeferred();
+
+        workbench._selectPkgSuggestion(0); // lodash
+        assert.equal(input.value, 'lodash');
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'lodash');
+        const lodashReq = versionRequests.find((r) => r.pkg === 'lodash');
+        assert.ok(lodashReq && lodashReq.signal, 'lodash version lookup must receive AbortSignal');
+        assert.equal(lodashReq.signal.aborted, false);
+
+        // Quickly switch to zod suggestion before lodash resolves
+        workbench._pkgSuggestions = [
+          { name: 'lodash', version: '4.17.21' },
+          { name: 'zod', version: '3.23.8' }
+        ];
+        workbench._selectPkgSuggestion(1); // zod
+        assert.equal(input.value, 'zod');
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'zod');
+        assert.equal(
+          lodashReq.signal.aborted,
+          true,
+          'Selecting zod must abort in-flight lodash version lookup'
+        );
+
+        // Resolve zod first, then resolve delayed lodash out of order
+        zodDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '3.23.8' },
+            versions: [{ version: '3.23.8' }, { version: '3.22.4' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(
+          verSelect.innerHTML.includes('3.22.4'),
+          'Version select must display zod versions'
+        );
+
+        lodashDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '4.17.21' },
+            versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(
+          verSelect.innerHTML.includes('3.22.4') && !verSelect.innerHTML.includes('4.17.20'),
+          'Stale delayed lodash response must not overwrite zod versions'
+        );
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'zod');
+
+        // 2. Input-edit reset: pick lodash 4.17.20, then edit input to zod -> resets to latest & submits zod
+        workbench._pkgVersionCache.delete('lodash');
+        lodashDeferred = null;
+        zodDeferred = null;
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(verSelect.innerHTML.includes('4.17.20'));
+        verSelect.value = '4.17.20';
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'lodash');
+
+        input.value = 'zod';
+        input.dispatchEvent(new DOMEvent('input', {}));
+        assert.equal(
+          verSelect.value,
+          'latest',
+          'Editing input to another package must reset version to latest'
+        );
+        assert.equal(
+          verSelect.getAttribute('data-bound-pkg'),
+          null,
+          'Editing input to another package must clear data-bound-pkg'
+        );
+        assert.equal(
+          verSelect.innerHTML.includes('4.17.20'),
+          false,
+          'Previous package versions must be cleared on input edit'
+        );
+
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod',
+          'Submitting edited package must install zod rather than zod@4.17.20'
+        );
+
+        // 3. Explicit spec input resets dropdown to latest and still installs exact spec
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        verSelect.value = '4.17.20';
+        input.value = 'zod@3.22.4';
+        input.dispatchEvent(new DOMEvent('input', {}));
+        assert.equal(
+          verSelect.value,
+          'latest',
+          'Explicit @version input must reset dropdown to latest'
+        );
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), null);
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod@3.22.4',
+          'Submitting explicit spec must install zod@3.22.4'
+        );
+
+        // 4. Submit-time binding guard protects against stale dropdown even without an input event
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        verSelect.value = '4.17.20';
+        input.value = 'zod'; // mutate directly without dispatching 'input'
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod',
+          'Submit guard must ignore dropdown version when bound package does not match input'
+        );
+
+        // 5. Installed-row lazy fetch deduplication across pointerdown + focusin
+        const rowVerSel = container.querySelector('[data-pkg-version-select="axios"]');
+        assert.ok(rowVerSel, 'Installed axios row must render a version select');
+        axiosDeferred = createDeferred();
+        axiosRequestCount = 0;
+        rowVerSel.dispatchEvent(new DOMEvent('pointerdown', {}));
+        rowVerSel.dispatchEvent(new DOMEvent('focusin', {}));
+        assert.equal(
+          axiosRequestCount,
+          1,
+          'Concurrent pointerdown and focusin on installed row must issue at most one version fetch'
+        );
+        const axiosReq1 = versionRequests[versionRequests.length - 1];
+        assert.equal(axiosReq1.pkg, 'axios');
+        assert.ok(axiosReq1.signal && !axiosReq1.signal.aborted);
+
+        // 6. Modal close aborts pending add-form and installed-row fetches and prevents detached mutations
+        workbench._pkgVersionCache.delete('lodash');
+        lodashDeferred = createDeferred();
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        const lodashBeforeClose = versionRequests[versionRequests.length - 1];
+        assert.equal(lodashBeforeClose.pkg, 'lodash');
+        assert.equal(lodashBeforeClose.signal.aborted, false);
+
+        const rowHtmlBeforeClose = rowVerSel.innerHTML;
+        const addHtmlBeforeClose = verSelect.innerHTML;
+        workbench.closeModal();
+        assert.equal(
+          axiosReq1.signal.aborted,
+          true,
+          'Closing modal must abort pending installed-row version fetch'
+        );
+        assert.equal(
+          lodashBeforeClose.signal.aborted,
+          true,
+          'Closing modal must abort pending add-form version fetch'
+        );
+
+        // Resolving aborted promises after close must not mutate detached selects
+        axiosDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '1.7.7' },
+            versions: [{ version: '1.7.7' }, { version: '1.7.0' }]
+          })
+        });
+        lodashDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '4.17.21' },
+            versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(
+          rowVerSel.innerHTML,
+          rowHtmlBeforeClose,
+          'Detached installed-row select must not be mutated after modal close'
+        );
+        assert.equal(
+          verSelect.innerHTML,
+          addHtmlBeforeClose,
+          'Detached add-form select must not be mutated after modal close'
+        );
+      } finally {
+        workbench.addNpmPackage = origAddNpmPackage;
+        workbench.closeModal();
+        if (typeof workbench.destroy === 'function') workbench.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.19',
     'Non-guided workspaces hide lab diff items, orphan dividers, and unbound ⌘W in menus and palette',
     () => {
