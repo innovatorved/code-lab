@@ -21,6 +21,35 @@ export interface BrowserScriptChunkOptions<T> {
   readGlobal: () => T | null;
 }
 
+export interface LazyChunkLoaderOptions<T> {
+  /** Chunk filename (e.g. `'isogit-runtime.js'`) or relative path from `dist/`. */
+  chunkFile: string;
+  /** `globalThis` property name populated by the loaded chunk. */
+  globalName: string;
+  /** `globalThis` override key for tier-3 URL resolution. */
+  globalOverrideKey: string;
+  /** Canonical `data-*` attribute written on injected `<script>` tags. */
+  dataAttr: string;
+  /** RegExp matching the executing bundle's `<script src>` for tier-5 fallback. */
+  scriptPattern: RegExp;
+  /** Type guard validating the runtime object found on `globalThis`. */
+  validate: (candidate: unknown) => candidate is T;
+  /** Optional Node/headless fallback loader (e.g. CJS require / ESM import). */
+  loadInNode?: () => Promise<T | null>;
+  /** Optional static fallback path (defaults to `/dist/chunks/<chunkFile>`). */
+  defaultFallbackPath?: string;
+}
+
+export interface LazyChunkLoader<T> {
+  register(runtime: T | null): void;
+  configureUrl(url: string | null): void;
+  resolveUrl(explicitUrl?: string): string;
+  getLoaded(): T | null;
+  isLoaded(): boolean;
+  hasFailed(): boolean;
+  load(explicitUrl?: string): Promise<T | null>;
+}
+
 const DEFAULT_SCRIPT_PATTERN = /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/;
 
 const _inFlightScriptLoads = new Map<string, Promise<unknown>>();
@@ -40,6 +69,136 @@ export function captureCurrentScriptSrc(): string | null {
     void _err;
   }
   return null;
+}
+
+const _capturedScriptSrc: string | null = captureCurrentScriptSrc();
+
+export function createLazyChunkLoader<T>(opts: LazyChunkLoaderOptions<T>): LazyChunkLoader<T> {
+  let _cached: T | null = null;
+  let _configuredUrl: string | null = null;
+  let _loadPromise: Promise<T | null> | null = null;
+  let _loadFailed = false;
+
+  const cleanFile = opts.chunkFile.replace(/^\.\//, '');
+  const relativePath = cleanFile.includes('/') ? `./${cleanFile}` : `./chunks/${cleanFile}`;
+  const defaultFallbackPath =
+    opts.defaultFallbackPath ||
+    (cleanFile.includes('/') ? `/dist/${cleanFile}` : `/dist/chunks/${cleanFile}`);
+
+  function readGlobal(): T | null {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const candidate = g[opts.globalName];
+    if (opts.validate(candidate)) {
+      _cached = candidate;
+      _loadFailed = false;
+      return _cached;
+    }
+    return null;
+  }
+
+  function getLoaded(): T | null {
+    return _cached || readGlobal();
+  }
+
+  function register(runtime: T | null): void {
+    _cached = runtime;
+    _loadFailed = false;
+    _loadPromise = null;
+  }
+
+  function configureUrl(url: string | null): void {
+    _configuredUrl = url;
+    _loadFailed = false;
+    _loadPromise = null;
+  }
+
+  function resolveUrl(explicitUrl?: string): string {
+    return resolveChunkUrl(relativePath, {
+      explicitUrl,
+      configuredUrl: _configuredUrl,
+      globalOverrideKey: opts.globalOverrideKey,
+      capturedScriptSrc: _capturedScriptSrc,
+      scriptPattern: opts.scriptPattern,
+      defaultFallbackPath
+    });
+  }
+
+  function isLoaded(): boolean {
+    return getLoaded() !== null;
+  }
+
+  function hasFailed(): boolean {
+    return _loadFailed;
+  }
+
+  function load(explicitUrl?: string): Promise<T | null> {
+    const existing = getLoaded();
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      if (!opts.loadInNode) {
+        return Promise.resolve(null);
+      }
+      if (!_loadPromise) {
+        const loadInNode = opts.loadInNode;
+        _loadPromise = Promise.resolve()
+          .then(() => loadInNode())
+          .catch((_err) => {
+            void _err;
+            return null;
+          })
+          .then((rt) => {
+            if (rt) {
+              _cached = rt;
+              _loadFailed = false;
+            } else {
+              _loadFailed = true;
+              _loadPromise = null;
+            }
+            return rt;
+          });
+      }
+      return _loadPromise;
+    }
+
+    if (_loadPromise && !explicitUrl) {
+      return _loadPromise;
+    }
+
+    const url = resolveUrl(explicitUrl);
+    const promise = loadBrowserScriptChunk<T>(url, {
+      dataAttr: opts.dataAttr,
+      readGlobal: getLoaded
+    }).then((rt) => {
+      if (rt) {
+        _cached = rt;
+        _loadFailed = false;
+      } else {
+        _loadFailed = true;
+        if (!explicitUrl) {
+          _loadPromise = null;
+        }
+      }
+      return rt;
+    });
+
+    if (!explicitUrl) {
+      _loadPromise = promise;
+    }
+    return promise;
+  }
+
+  return {
+    register,
+    configureUrl,
+    resolveUrl,
+    getLoaded,
+    isLoaded,
+    hasFailed,
+    load
+  };
 }
 
 export function resolveChunkUrl(relativePath: string, opts: ChunkUrlOptions = {}): string {
