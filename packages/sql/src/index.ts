@@ -16,7 +16,16 @@ export {
   type SqlRunnerStepInfo,
   type SqlRunnerRequest,
   type SqlRunnerVerification,
+  type SqlResultSet,
+  type SqlNormalizedResultSet,
   type SqlRunnerResult,
+  type SqlExportFormat,
+  type SqlExportAction,
+  type SqlCsvSerializeOptions,
+  type SqlJsonSerializeOptions,
+  type SqlMarkdownSerializeOptions,
+  type SqlResultsViewerOptions,
+  type SqlResultsViewerInstance,
   type SqlRunnerFn
 } from './types';
 
@@ -35,6 +44,16 @@ export { formatSql } from './formatter';
 export { type ParsedSqlContext, extractTableAliases, completeSql } from './completions';
 
 export { parseSqlEngineError } from './diagnostics';
+
+export {
+  normalizeSqlResultSet,
+  normalizeSqlResultSets,
+  serializeSqlResultToCsv,
+  serializeSqlResultToJson,
+  serializeSqlResultToMarkdown
+} from './results-export';
+
+export { createSqlResultsViewer } from './results-viewer';
 
 export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 

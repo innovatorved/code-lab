@@ -12027,6 +12027,14 @@ class CodeLabWorkbench {
     const portsPill = this.container.querySelector('#cl-ports-pill');
     const networkPill = this.container.querySelector('#cl-network-pill');
     if (!bodyEl) return;
+    if (this._sqlResultsViewer && typeof this._sqlResultsViewer.destroy === 'function') {
+      try {
+        this._sqlResultsViewer.destroy();
+      } catch (err) {
+        this.logger.debug('sqlResultsViewer destroy skipped.', err);
+      }
+      this._sqlResultsViewer = null;
+    }
 
     // Update drawer tab active state
     this.container.querySelectorAll('[data-cl-drawertab]').forEach((btn) => {
@@ -12521,74 +12529,47 @@ class CodeLabWorkbench {
           `;
         return;
       }
-      const verificationHtml = res.verification
-        ? `<div class="codelab-test-summary ${res.verification.passed ? 'all-pass' : 'has-fail'}" style="margin-bottom:10px;">
-               <div>
-                 <strong>${res.verification.passed ? '✓ Step Verification Passed' : '✖ Step Verification Failed'}</strong>
-                 ${res.verification.message ? `<span class="cl-ui-meta-inline">${escapeHtml(res.verification.message)}</span>` : ''}
-               </div>
-               <span class="cl-ui-metric">${typeof res.durationMs === 'number' ? `${res.durationMs.toFixed(1)} ms` : ''}</span>
-             </div>`
-        : '';
+      const sqlPack = getSqlPack();
+      if (sqlPack && typeof sqlPack.createSqlResultsViewer === 'function') {
+        bodyEl.innerHTML = '';
+        const hostEl = document.createElement('div');
+        if (hostEl.style) hostEl.style.padding = '10px';
+        bodyEl.appendChild(hostEl);
+        this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
+          result: res,
+          idPrefix: this.instanceId,
+          onNotify: (msg, level) => {
+            this._showToast(msg, level === 'error' ? 'error' : 'info');
+          }
+        });
+        return;
+      }
+      ensureSqlPack()
+        .then(() => {
+          if (!this._destroyed && this.drawerTab === 'sql-results' && this.lastSqlResult) {
+            this._renderDrawerBody();
+          }
+        })
+        .catch((err) => {
+          this.logger.debug('Deferred SQL pack load for results viewer failed.', err);
+        });
+      const execMs =
+        typeof res.execMs === 'number'
+          ? res.execMs
+          : typeof res.durationMs === 'number'
+            ? res.durationMs
+            : undefined;
       const errHtml = res.error
         ? `<div role="alert" class="cl-ui-alert-error">${escapeHtml(typeof res.error === 'string' ? res.error : res.error.message || String(res.error))}</div>`
         : '';
-      const cols = Array.isArray(res.columns) ? res.columns : [];
-      const rows = Array.isArray(res.rows) ? res.rows : [];
-      const captionId = `cl-sql-cap-${escapeHtml(this.instanceId)}`;
-      const rowSummary = `${rows.length} row${rows.length === 1 ? '' : 's'}${typeof res.durationMs === 'number' ? ` · ${res.durationMs.toFixed(1)} ms` : ''}`;
-      const tableHtml =
-        cols.length > 0
-          ? `<div tabindex="0" role="region" aria-labelledby="${captionId}" class="cl-sql-results-wrapper">
-               <table class="cl-sql-results-table">
-                 <caption id="${captionId}" class="cl-sql-results-caption">Query Result (${escapeHtml(rowSummary)})</caption>
-                 <thead>
-                   <tr>
-                     ${cols.map((c) => `<th scope="col">${escapeHtml(String(c))}</th>`).join('')}
-                   </tr>
-                 </thead>
-                 <tbody>
-                   ${
-                     rows.length === 0
-                       ? `<tr><td colspan="${cols.length}" style="color:var(--cl-fg-muted);font-style:italic;">0 rows returned</td></tr>`
-                       : rows
-                           .map((row) => {
-                             const cells = Array.isArray(row)
-                               ? cols.map((_, idx) => row[idx])
-                               : cols.map((c) =>
-                                   row && typeof row === 'object' ? row[c] : undefined
-                                 );
-                             return `<tr>${cells
-                               .map((val, idx) => {
-                                 const colLabel = String(cols[idx] ?? '').replace(
-                                   /[\r\n\f\u0000-\u001f]+/g,
-                                   ' '
-                                 );
-                                 const display =
-                                   val === null || val === undefined
-                                     ? '<span style="opacity:0.5;font-style:italic;">NULL</span>'
-                                     : escapeHtml(
-                                         typeof val === 'object' ? JSON.stringify(val) : String(val)
-                                       );
-                                 return `<td data-col-label="${escapeHtml(colLabel)}">${display}</td>`;
-                               })
-                               .join('')}</tr>`;
-                           })
-                           .join('')
-                   }
-                 </tbody>
-               </table>
-             </div>`
-          : !res.error
-            ? `<div class="cl-ui-muted-note" style="padding:8px 2px;">Statement executed (${escapeHtml(rowSummary)}).</div>`
-            : '';
-      const planHtml = res.plan
-        ? `<div style="margin-top:10px;">
-               <div class="cl-ui-section-label">Query Execution Plan</div>
-               <pre class="cl-ui-code-box">${escapeHtml(typeof res.plan === 'string' ? res.plan : JSON.stringify(res.plan, null, 2))}</pre>
-             </div>`
-        : '';
-      bodyEl.innerHTML = `<div style="padding:10px;">${verificationHtml}${errHtml}${tableHtml}${planHtml}</div>`;
+      const rowCount =
+        typeof res.rowCount === 'number'
+          ? res.rowCount
+          : Array.isArray(res.rows)
+            ? res.rows.length
+            : 0;
+      const rowSummary = `${rowCount} row${rowCount === 1 ? '' : 's'}${typeof execMs === 'number' ? ` · ${execMs.toFixed(1)} ms` : ''}`;
+      bodyEl.innerHTML = `<div style="padding:10px;">${errHtml}<div class="cl-ui-muted-note" style="padding:8px 2px;">Loading SQL results (${escapeHtml(rowSummary)})...</div></div>`;
       return;
     }
 
@@ -29145,21 +29126,38 @@ class CodeLabWorkbench {
           };
         } else {
           const stmts = this._splitSqlStatements(trimmedSql);
-          let lastRows = [];
+          const resultSets = [];
           for (let i = 0; i < stmts.length; i++) {
             const st = stmts[i];
             this._validateSqlStatement(st, db);
             if (/^(SELECT|WITH|PRAGMA|EXPLAIN)\b/i.test(st)) {
-              lastRows = db.query(st).all();
+              const stT0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const stmtRows = db.query(st).all();
+              const stMs = Math.max(
+                0,
+                Math.round(
+                  (typeof performance !== 'undefined' ? performance.now() : Date.now()) - stT0
+                )
+              );
+              const stmtCols = stmtRows.length > 0 ? Object.keys(stmtRows[0]) : [];
+              resultSets.push({
+                columns: stmtCols,
+                rows: stmtRows,
+                rowCount: stmtRows.length,
+                statement: st,
+                label: `Result ${resultSets.length + 1}`,
+                execMs: stMs
+              });
             } else {
               db.run(st);
             }
           }
-          const columns = lastRows.length > 0 ? Object.keys(lastRows[0]) : [];
+          const finalSet = resultSets.length > 0 ? resultSets[resultSets.length - 1] : null;
           res = {
-            columns,
-            rows: lastRows,
-            rowCount: lastRows.length
+            columns: finalSet ? finalSet.columns : [],
+            rows: finalSet ? finalSet.rows : [],
+            rowCount: finalSet ? finalSet.rowCount : 0,
+            resultSets
           };
         }
       } else {
@@ -29285,27 +29283,61 @@ class CodeLabWorkbench {
       ) {
         monacoApi.editor.setModelMarkers(sqlModel, 'codelab-sql', []);
       }
-      const rows = res && Array.isArray(res.rows) ? res.rows : [];
-      let cols = res && Array.isArray(res.columns) ? [...res.columns] : [];
-      if (
-        cols.length === 0 &&
-        rows.length > 0 &&
-        rows[0] &&
-        typeof rows[0] === 'object' &&
-        !Array.isArray(rows[0])
-      ) {
-        cols = Object.keys(rows[0]);
-      }
-      const normalizedRows = rows.map((r) => {
-        if (Array.isArray(r)) return r;
-        if (r && typeof r === 'object') return cols.map((c) => r[c]);
-        return [r];
-      });
+      const normalizeOneSet = (rawSet, idx) => {
+        const rawRows = rawSet && Array.isArray(rawSet.rows) ? rawSet.rows : [];
+        let setCols =
+          rawSet && Array.isArray(rawSet.columns)
+            ? rawSet.columns.map((c) => (c === null || c === undefined ? '' : String(c)))
+            : [];
+        if (
+          setCols.length === 0 &&
+          rawRows.length > 0 &&
+          rawRows[0] &&
+          typeof rawRows[0] === 'object' &&
+          !Array.isArray(rawRows[0])
+        ) {
+          setCols = Object.keys(rawRows[0]);
+        }
+        const setRows = rawRows.map((r) => {
+          if (Array.isArray(r)) return r;
+          if (r && typeof r === 'object') return setCols.map((c) => r[c]);
+          return [r];
+        });
+        return {
+          columns: setCols,
+          rows: setRows,
+          rowCount:
+            rawSet && typeof rawSet.rowCount === 'number' ? rawSet.rowCount : setRows.length,
+          statement: rawSet && typeof rawSet.statement === 'string' ? rawSet.statement : undefined,
+          label:
+            rawSet && typeof rawSet.label === 'string' && rawSet.label.trim()
+              ? rawSet.label.trim()
+              : `Result ${idx + 1}`,
+          execMs: rawSet && typeof rawSet.execMs === 'number' ? rawSet.execMs : undefined
+        };
+      };
+      const normalizedResultSets =
+        res && Array.isArray(res.resultSets) && res.resultSets.length > 0
+          ? res.resultSets.map((s, idx) => normalizeOneSet(s, idx))
+          : [];
+      const topSet =
+        res && (Array.isArray(res.columns) || Array.isArray(res.rows))
+          ? normalizeOneSet(res, 0)
+          : normalizedResultSets.length > 0
+            ? normalizedResultSets[normalizedResultSets.length - 1]
+            : { columns: [], rows: [], rowCount: 0 };
+      const resolvedExecMs =
+        res && typeof res.execMs === 'number'
+          ? res.execMs
+          : res && typeof res.durationMs === 'number'
+            ? res.durationMs
+            : elapsed;
       this.lastSqlResult = {
-        columns: cols,
-        rows: normalizedRows,
-        rowCount: res && typeof res.rowCount === 'number' ? res.rowCount : normalizedRows.length,
-        execMs: res && typeof res.execMs === 'number' ? res.execMs : elapsed,
+        columns: topSet.columns,
+        rows: topSet.rows,
+        rowCount: topSet.rowCount,
+        resultSets: normalizedResultSets.length > 0 ? normalizedResultSets : undefined,
+        execMs: resolvedExecMs,
         plan:
           res && res.plan !== undefined
             ? typeof res.plan === 'string'
@@ -37750,6 +37782,14 @@ class CodeLabWorkbench {
         this.logger.debug('sqlWorkbenchEditor destroy skipped.', err);
       }
       this._sqlWorkbenchEditor = null;
+    }
+    if (this._sqlResultsViewer && typeof this._sqlResultsViewer.destroy === 'function') {
+      try {
+        this._sqlResultsViewer.destroy();
+      } catch (err) {
+        this.logger.debug('sqlResultsViewer destroy skipped.', err);
+      }
+      this._sqlResultsViewer = null;
     }
     if (Array.isArray(this._pluginPanelDisposables)) {
       for (const d of this._pluginPanelDisposables) {
