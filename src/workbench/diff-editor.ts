@@ -89,6 +89,7 @@ export interface DiffWorkbenchHost {
   _markFileDirty?: (file: string) => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
+  _syncActiveFileToView?: () => void;
   _openConfirmDialog?: (options: {
     title: string;
     description: string;
@@ -409,6 +410,10 @@ export class CodeLabDiffEditorManager {
 
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
     if (welcomeHost) welcomeHost.style.display = 'none';
+
+    const imagePreview =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-image-preview') || null;
+    if (imagePreview) imagePreview.style.display = 'none';
 
     const fallbackWrap =
       this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-wrap') || null;
@@ -845,7 +850,8 @@ export class CodeLabDiffEditorManager {
     }
   }
 
-  public closeInlineDiff(): void {
+  public closeInlineDiff(opts?: { skipSync?: boolean }): void {
+    const wasActive = this.isActive;
     this.isActive = false;
     const diffContainer = this.workbench.container?.querySelector<HTMLElement>(
       '#cl-inline-diff-container'
@@ -854,6 +860,7 @@ export class CodeLabDiffEditorManager {
       diffContainer.hidden = true;
       diffContainer.style.display = 'none';
     }
+    this._disposeEditorModels();
     const isWelcomeActive = this.workbench.activeFile === '__welcome__';
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
     const editorHost =
@@ -871,6 +878,13 @@ export class CodeLabDiffEditorManager {
         fallbackTextarea.style.display = '';
       }
     }
-    this._disposeEditorModels();
+    if (
+      wasActive &&
+      !(opts && opts.skipSync) &&
+      !isWelcomeActive &&
+      typeof this.workbench._syncActiveFileToView === 'function'
+    ) {
+      this.workbench._syncActiveFileToView();
+    }
   }
 }

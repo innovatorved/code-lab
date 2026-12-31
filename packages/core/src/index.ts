@@ -91,3 +91,10 @@ export {
   isValidNpmSubpath,
   buildCdnPackageUrl
 } from './npm-spec';
+
+export {
+  RASTER_IMAGE_MIME_BY_EXT,
+  RASTER_IMAGE_EXTENSIONS,
+  getRasterImageMimeType,
+  isAllowlistedRasterImage
+} from './raster';

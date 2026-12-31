@@ -3,6 +3,12 @@
    Supports <code-lab> Custom Element + window.CodeLab.mount() API
    ═══════════════════════════════════════════════════════════════════════════ */
 
+import {
+  RASTER_IMAGE_MIME_BY_EXT,
+  getRasterImageMimeType,
+  isAllowlistedRasterImage
+} from '@code-lab/core';
+
 declare const CodeLabLogger: any;
 declare const CodeLabHtml: any;
 declare const CodeLabCsp: any;
@@ -32,23 +38,11 @@ const _workbenchTextEncoder = new TextEncoder();
 const _workbenchTextDecoder = new TextDecoder('utf-8', { fatal: false });
 
 const IMAGE_PREVIEW_MIME_BY_EXT: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  ico: 'image/x-icon',
+  ...RASTER_IMAGE_MIME_BY_EXT,
   svg: 'image/svg+xml'
 };
 
 const IMAGE_PREVIEW_ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
-
-function getRasterImageMimeType(filename: string): string | null {
-  if (!filename) return null;
-  const match = String(filename).match(/\.(png|jpe?g|gif|webp|ico)$/i);
-  if (!match) return null;
-  return IMAGE_PREVIEW_MIME_BY_EXT[match[1].toLowerCase()] || null;
-}
 
 function isSvgFile(filename: string): boolean {
   return Boolean(filename && /\.svg$/i.test(String(filename)));
@@ -2347,13 +2341,11 @@ class CodeLabWorkbench {
     this._editorInitialized = false;
     this._activeSplitterCleanup = null;
     this._mdPreviewOpen = false;
-    this._svgPreviewOpen = false;
-    this._imagePreviewBlobUrl = null;
-    this._imagePreviewZoom = 'fit';
-    this._imagePreviewFile = null;
-    this._imagePreviewSignature = null;
-    this._imagePreviewNaturalSize = null;
-    this._imagePreviewByteLength = 0;
+    this._imagePreviewStates = {
+      primary: this._createDefaultImagePreviewState(false),
+      secondary: this._createDefaultImagePreviewState(true)
+    };
+    this._syncPrimaryImagePreviewFields();
     this._fallbackHistory = new Map();
     this._activeCloneAbortController = null;
     this._cloneCancelledByUser = false;
@@ -2805,6 +2797,7 @@ class CodeLabWorkbench {
               <textarea class="codelab-fallback-editor" id="cl-fallback-editor-secondary" spellcheck="false" aria-label="Secondary Code Editor"></textarea>
             </div>
             <div class="codelab-md-preview prose" id="cl-md-preview-secondary" style="display:none"></div>
+            <div class="codelab-image-preview" id="cl-image-preview-secondary" data-editor-group="secondary" role="region" aria-label="Image Preview (Group 2)" style="display:none"></div>
             <div class="codelab-empty-editor" id="cl-empty-editor-secondary" style="display:none"></div>
           </div>
         `;
@@ -2819,6 +2812,10 @@ class CodeLabWorkbench {
   }
 
   _unmountSecondaryGroupDom() {
+    this._hideImagePreview(null, 'secondary');
+    if (this._imagePreviewStates && this._imagePreviewStates.secondary) {
+      this._imagePreviewStates.secondary = this._createDefaultImagePreviewState(true);
+    }
     this._disposeSecondaryTablistController();
     this._disposeSecondaryMonacoEditor();
     if (this.container) {
@@ -3155,6 +3152,10 @@ class CodeLabWorkbench {
     });
 
     if (actionsEl) {
+      const secState = this._getImagePreviewState('secondary');
+      const secSvgToggleHtml = isSvgFile(sec.activeFile)
+        ? `<button type="button" class="codelab-pkg-btn ${secState.svgPreviewOpen ? 'active' : ''}" data-cl-action="toggle-svg-preview" data-editor-group="secondary" aria-pressed="${Boolean(secState.svgPreviewOpen)}" title="${secState.svgPreviewOpen ? 'Edit SVG Source' : 'Open SVG Preview'}"><span>${secState.svgPreviewOpen ? 'Edit Source' : 'Preview'}</span></button>`
+        : '';
       const toggleOrientIcon =
         this.splitOrientation === 'vertical'
           ? CL_ICONS.splitHorizontal || '⬌'
@@ -3164,6 +3165,7 @@ class CodeLabWorkbench {
           ? 'Switch to Side-by-Side Split'
           : 'Switch to Stacked Split';
       actionsEl.innerHTML = `
+          ${secSvgToggleHtml}
           <button type="button" class="codelab-tab-action" data-cl-action="toggle-split-orientation" title="${toggleOrientTitle}" aria-label="${toggleOrientTitle}">${toggleOrientIcon}</button>
           <button type="button" class="codelab-tab-action" data-cl-action="close-editor-group" data-editor-group="secondary" title="Close Editor Group" aria-label="Close Editor Group">${CL_ICONS.close || '×'}</button>
         `;
@@ -3213,12 +3215,14 @@ class CodeLabWorkbench {
     const fallbackWrap = this.container.querySelector('#cl-fallback-wrap-secondary');
     const fallbackEl = this.container.querySelector('#cl-fallback-editor-secondary');
     const mdPreview = this.container.querySelector('#cl-md-preview-secondary');
+    const imagePreview = this.container.querySelector('#cl-image-preview-secondary');
     const emptyEl = this.container.querySelector('#cl-empty-editor-secondary');
 
     if (!sec.activeFile || !sec.openTabs || sec.openTabs.length === 0) {
       if (monacoHost) monacoHost.style.display = 'none';
       if (fallbackWrap) fallbackWrap.style.display = 'none';
       if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview, 'secondary');
       if (sec.editor) {
         try {
           sec.editor.setModel(null);
@@ -3235,6 +3239,92 @@ class CodeLabWorkbench {
       return;
     }
 
+    const rasterMime = getRasterImageMimeType(sec.activeFile);
+    if (rasterMime && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (sec.editor) {
+        try {
+          sec.editor.setModel(null);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      this._renderImagePreview(imagePreview, sec.activeFile, {
+        mimeType: rasterMime,
+        isSvg: false,
+        groupId: 'secondary'
+      });
+      this._renderSecondaryTabs();
+      this._renderSecondaryBreadcrumbs();
+      return;
+    }
+
+    const secContent = String(this.files[sec.activeFile] ?? '');
+    const isBinaryContent =
+      secContent.includes('\x00') ||
+      /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|wasm|pdf|zip)$/i.test(sec.activeFile);
+    const isHugeContent = secContent.length > 2 * 1024 * 1024;
+    if (
+      (isBinaryContent || isHugeContent) &&
+      !(this._forceOpenedLargeFiles && this._forceOpenedLargeFiles.has(sec.activeFile))
+    ) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      this._hideImagePreview(imagePreview, 'secondary');
+      if (sec.editor) {
+        try {
+          sec.editor.setModel(null);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      if (emptyEl) {
+        emptyEl.style.display = 'flex';
+        const sizeKb = (secContent.length / 1024).toFixed(1);
+        emptyEl.innerHTML = `
+            <div class="codelab-file-guard" role="status">
+              <strong>${escapeHtml(sec.activeFile)}</strong>
+              <span>${
+                isBinaryContent
+                  ? `Binary file (${sizeKb} KB) cannot be displayed as plain text.`
+                  : `Large file (${sizeKb} KB) paused before rendering to keep the editor responsive.`
+              }</span>
+            </div>
+          `;
+      }
+      this._renderSecondaryTabs();
+      this._renderSecondaryBreadcrumbs();
+      return;
+    }
+
+    const secPreviewState = this._getImagePreviewState('secondary');
+    if (isSvgFile(sec.activeFile) && secPreviewState.svgPreviewOpen && imagePreview) {
+      if (monacoHost) monacoHost.style.display = 'none';
+      if (fallbackWrap) fallbackWrap.style.display = 'none';
+      if (mdPreview) mdPreview.style.display = 'none';
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (sec.editor) {
+        try {
+          sec.editor.setModel(null);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      this._renderImagePreview(imagePreview, sec.activeFile, {
+        mimeType: 'image/svg+xml',
+        isSvg: true,
+        groupId: 'secondary'
+      });
+      this._renderSecondaryTabs();
+      this._renderSecondaryBreadcrumbs();
+      return;
+    }
+
+    this._hideImagePreview(imagePreview, 'secondary');
     if (emptyEl) emptyEl.style.display = 'none';
     if (mdPreview) mdPreview.style.display = 'none';
 
@@ -4305,6 +4395,32 @@ class CodeLabWorkbench {
     }
   }
 
+  _vfsWriteBinaryFile(relFile, bytes) {
+    const clean = this._normalizeWorkspaceRelPath(relFile);
+    if (!clean || !(bytes instanceof Uint8Array)) return;
+    const copy = new Uint8Array(bytes);
+    if (this.shell && this.shell.vfs) {
+      const vfs = this.shell.vfs;
+      const absPath = '/workspace/' + clean;
+      const slashIdx = absPath.lastIndexOf('/');
+      try {
+        if (slashIdx > 0 && typeof vfs.mkdirSync === 'function') {
+          vfs.mkdirSync(absPath.slice(0, slashIdx), { recursive: true });
+        }
+        if (typeof vfs.writeFileSync === 'function') {
+          vfs.writeFileSync(absPath, copy);
+        }
+      } catch (err) {
+        this.logger.debug('VFS binary writeFileSync failed.', err);
+      }
+    }
+    if (!this._cachedBinaryFilesSnapshot || typeof this._cachedBinaryFilesSnapshot !== 'object') {
+      this._cachedBinaryFilesSnapshot = {};
+    }
+    this._cachedBinaryFilesSnapshot[clean] = copy;
+    this._binaryVfsDirty = true;
+  }
+
   _clearDiagnosticsForPath(relPath, isFolder = false) {
     const store = this._diagnosticsStore;
     if (!store || typeof store.remove !== 'function') return;
@@ -4660,6 +4776,28 @@ class CodeLabWorkbench {
             vfs.mkdirSync(absPath.slice(0, slashIdx), { recursive: true });
           }
           if (typeof vfs.writeFileSync === 'function') {
+            if (isAllowlistedRasterImage(clean)) {
+              let existingBytes = null;
+              if (
+                this._cachedBinaryFilesSnapshot &&
+                this._cachedBinaryFilesSnapshot[clean] instanceof Uint8Array
+              ) {
+                existingBytes = this._cachedBinaryFilesSnapshot[clean];
+              } else if (typeof vfs.readFileSync === 'function') {
+                try {
+                  const rawExisting = vfs.readFileSync(absPath);
+                  if (rawExisting instanceof Uint8Array && rawExisting.byteLength > 0) {
+                    existingBytes = rawExisting;
+                  }
+                } catch (_err) {
+                  void _err;
+                }
+              }
+              if (existingBytes) {
+                vfs.writeFileSync(absPath, new Uint8Array(existingBytes));
+                continue;
+              }
+            }
             vfs.writeFileSync(absPath, String(content ?? ''));
           }
         }
@@ -6560,12 +6698,23 @@ class CodeLabWorkbench {
               for (const [relBin, bytes] of Object.entries(project.binaryFiles)) {
                 if (!relBin || !(bytes instanceof Uint8Array)) continue;
                 try {
-                  const absBin = '/workspace/' + String(relBin).replace(/^\/+/, '');
+                  const cleanBin = String(relBin).replace(/^\/+/, '');
+                  const absBin = '/workspace/' + cleanBin;
                   const parentBin = absBin.split('/').slice(0, -1).join('/');
                   if (parentBin && typeof this.shell.vfs.mkdirSync === 'function') {
                     this.shell.vfs.mkdirSync(parentBin, { recursive: true });
                   }
-                  this.shell.vfs.writeFileSync(absBin, bytes);
+                  const copy = new Uint8Array(bytes);
+                  this.shell.vfs.writeFileSync(absBin, copy);
+                  if (isAllowlistedRasterImage(cleanBin)) {
+                    if (this.files[cleanBin] === undefined) {
+                      this.files[cleanBin] = '';
+                    }
+                    const parts = cleanBin.split('/');
+                    for (let i = 1; i < parts.length; i++) {
+                      this.folders.add(parts.slice(0, i).join('/'));
+                    }
+                  }
                 } catch (_err) {
                   void _err;
                 }
@@ -6772,7 +6921,7 @@ class CodeLabWorkbench {
                         );
                       } else {
                         const rel = full.slice('/workspace/'.length);
-                        if (!Object.hasOwn(filesSnapshot, rel)) {
+                        if (!Object.hasOwn(filesSnapshot, rel) || isAllowlistedRasterImage(rel)) {
                           binaryFilesSnapshot[rel] = new Uint8Array(rawBuf);
                         }
                       }
@@ -9600,7 +9749,7 @@ class CodeLabWorkbench {
                       <textarea class="codelab-fallback-editor" id="cl-fallback-editor" spellcheck="false" aria-label="Code Editor" aria-describedby="cl-fallback-editor-hint"></textarea>
                     </div>
                     <div class="codelab-md-preview prose" id="cl-md-preview" style="display:none"></div>
-                    <div class="codelab-image-preview" id="cl-image-preview" role="region" aria-label="Image Preview" style="display:none"></div>
+                    <div class="codelab-image-preview" id="cl-image-preview" data-editor-group="primary" role="region" aria-label="Image Preview" style="display:none"></div>
                     <div class="codelab-settings-host" id="cl-settings-host" role="region" aria-label="Settings Editor" hidden style="display:none"></div>
                     <div class="codelab-welcome-host" id="cl-welcome-host" role="region" aria-label="Welcome" hidden style="display:none"></div>
                     <div class="codelab-inline-diff-host" id="cl-inline-diff-container" data-role="scm-diff-host" role="region" aria-label="Source Control Diff View" hidden style="display:none"></div>
@@ -19686,7 +19835,8 @@ class CodeLabWorkbench {
   }
 
   _getOrCreateModel(filename) {
-    if (!filename || !this.monaco || !this.monaco.editor) return null;
+    if (!filename || isAllowlistedRasterImage(filename) || !this.monaco || !this.monaco.editor)
+      return null;
     const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
     const cleanRel = String(filename).replace(/^\/+/, '');
     let uri = null;
@@ -19786,6 +19936,7 @@ class CodeLabWorkbench {
       }
     }
     for (const filename of activeSet) {
+      if (isAllowlistedRasterImage(filename)) continue;
       const content = String(this.files[filename] || '');
       if (content.length <= 2 * 1024 * 1024 && !content.includes('\x00')) {
         this._getOrCreateModel(filename);
@@ -20287,7 +20438,7 @@ class CodeLabWorkbench {
     }
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
-        this._scmDiffManager.closeInlineDiff();
+        this._scmDiffManager.closeInlineDiff({ skipSync: true });
       } catch (_err) {
         void _err;
       }
@@ -23432,17 +23583,24 @@ class CodeLabWorkbench {
         } else if (action === 'toggle-md-preview') {
           this.toggleMarkdownPreview();
         } else if (action === 'toggle-svg-preview') {
-          this.toggleSvgPreview();
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          this.toggleSvgPreview(undefined, groupId);
         } else if (action === 'image-zoom-fit') {
-          this._setImagePreviewZoom('fit');
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          this._setImagePreviewZoom('fit', groupId);
         } else if (action === 'image-zoom-100') {
-          this._setImagePreviewZoom(100);
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          this._setImagePreviewZoom(100, groupId);
         } else if (action === 'image-zoom-in') {
-          this._setImagePreviewZoom('in');
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          this._setImagePreviewZoom('in', groupId);
         } else if (action === 'image-zoom-out') {
-          this._setImagePreviewZoom('out');
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          this._setImagePreviewZoom('out', groupId);
         } else if (action === 'image-preview-download') {
-          const targetFile = actionBtn.dataset.clFile || this.activeFile;
+          const groupId = actionBtn.dataset.editorGroup === 'secondary' ? 'secondary' : 'primary';
+          const grp = this._getGroupById(groupId);
+          const targetFile = actionBtn.dataset.clFile || (grp && grp.activeFile) || this.activeFile;
           if (targetFile) this._downloadImagePreviewFile(targetFile);
         }
         return;
@@ -26861,22 +27019,36 @@ class CodeLabWorkbench {
         }
       }
 
+      const textCount = Object.keys(scan.textFiles || {}).length;
+      const binaryCount = Object.keys(scan.binaryFiles || {}).length;
+      const totalCount = textCount + binaryCount;
+      const skippedBinary = scan.skippedBinary || 0;
+      const skippedOversized = scan.skippedOversized || 0;
+      const skipExtra =
+        skippedBinary > 0 || skippedOversized > 0
+          ? this._formatSkipSummary(skippedBinary, skippedOversized, 0)
+          : '';
+
       if (scan.truncatedByFileLimit && typeof this._showToast === 'function') {
+        const binaryNote =
+          skippedBinary > 0
+            ? `; ${skippedBinary} binary file${skippedBinary === 1 ? '' : 's'} skipped`
+            : '';
         this._showToast(
-          `Mounted "${backend.folderName}" (limited to ${scan.maxFiles} files; some files were skipped).`,
+          `Mounted "${backend.folderName}" (limited to ${scan.maxFiles} files; some files were skipped${binaryNote}).`,
           'warning'
         );
       } else if (!opts.silent && typeof this._showToast === 'function') {
-        const count = Object.keys(scan.textFiles || {}).length;
         this._showToast(
-          `Mounted local folder "${backend.folderName}" (${count} file${count === 1 ? '' : 's'})`,
+          `Mounted local folder "${backend.folderName}" (${totalCount} file${totalCount === 1 ? '' : 's'})${skipExtra}`,
           'success'
         );
       }
       this._emitEvent('codelab:local-folder-mounted', {
         labId: this.labId,
         folderName: backend.folderName,
-        fileCount: Object.keys(scan.textFiles || {}).length,
+        fileCount: totalCount,
+        skippedBinary,
         truncatedByFileLimit: Boolean(scan.truncatedByFileLimit)
       });
       return true;
@@ -26893,6 +27065,14 @@ class CodeLabWorkbench {
 
   _applyLocalWorkspaceScan(scan) {
     const nextFiles = Object.assign(Object.create(null), scan.textFiles || {});
+    const scanBinaryFiles =
+      scan.binaryFiles && typeof scan.binaryFiles === 'object' ? scan.binaryFiles : {};
+    for (const [rel, bytes] of Object.entries(scanBinaryFiles)) {
+      if (!rel || !(bytes instanceof Uint8Array)) continue;
+      if (nextFiles[rel] === undefined) {
+        nextFiles[rel] = '';
+      }
+    }
     const nextFolders = new Set(scan.folders || []);
     for (const rel of Object.keys(nextFiles)) {
       const parts = rel.split('/');
@@ -26957,7 +27137,12 @@ class CodeLabWorkbench {
       }
     }
 
+    this._resetVfsSnapshotCaches();
     this._syncFilesToShellVfs({ pruneExtraneous: true });
+    for (const [rel, bytes] of Object.entries(scanBinaryFiles)) {
+      if (!rel || !(bytes instanceof Uint8Array)) continue;
+      this._vfsWriteBinaryFile(rel, bytes);
+    }
     if (this.kernel && this.kernel.fs && typeof this.kernel.fs.loadRecord === 'function') {
       try {
         this.kernel.fs.loadRecord(nextFiles);
@@ -27577,6 +27762,17 @@ class CodeLabWorkbench {
       imported.push(relPath);
     };
 
+    const addImportedBinaryFile = (relPath, bytes) => {
+      this.files[relPath] = '';
+      if (!this.folders) this.folders = new Set();
+      const parts = relPath.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        this.folders.add(parts.slice(0, i).join('/'));
+      }
+      this._vfsWriteBinaryFile(relPath, bytes);
+      imported.push(relPath);
+    };
+
     const zipMod = root.CodeLabZip;
 
     for (const { file, rawRel } of normalizedItems) {
@@ -27601,6 +27797,7 @@ class CodeLabWorkbench {
             buf instanceof Uint8Array ? buf : new Uint8Array(buf),
             {
               skipBinary: true,
+              allowRasterImages: true,
               stripCommonRoot: 'auto',
               maxFileBytes: MAX_FILE_BYTES,
               maxTotalBytes: Math.max(1, MAX_TOTAL_BYTES - totalImportedBytes)
@@ -27622,6 +27819,20 @@ class CodeLabWorkbench {
             }
             totalImportedBytes += content.length;
             addImportedFile(normalized, content);
+          }
+          for (const [entryRel, binBytes] of Object.entries(detailed.binaryFiles || {}) as [
+            string,
+            any
+          ][]) {
+            if (!(binBytes instanceof Uint8Array)) continue;
+            const fullRel = prefix ? `${prefix}/${entryRel}` : entryRel;
+            const normalized = this._normalizeWorkspaceRelPath(fullRel);
+            if (!normalized || reservedRe.test(normalized)) {
+              skippedOther++;
+              continue;
+            }
+            totalImportedBytes += binBytes.byteLength;
+            addImportedBinaryFile(normalized, binBytes);
           }
         } catch (err) {
           const msg = err && err.message ? err.message : String(err);
@@ -27652,9 +27863,10 @@ class CodeLabWorkbench {
         continue;
       }
       try {
+        const isAllowedRaster = isAllowlistedRasterImage(normalized);
         let text;
-        if (typeof file.arrayBuffer === 'function') {
-          const rawBuf = await file.arrayBuffer();
+        if (typeof file.arrayBuffer === 'function' || file instanceof Uint8Array) {
+          const rawBuf = typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : file;
           const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
           if (
             bytes.byteLength > MAX_FILE_BYTES ||
@@ -27663,12 +27875,29 @@ class CodeLabWorkbench {
             skippedOversized++;
             continue;
           }
+          if (isAllowedRaster) {
+            totalImportedBytes += bytes.byteLength;
+            addImportedBinaryFile(normalized, bytes);
+            continue;
+          }
           if (this._isBinaryBytes(bytes)) {
             skippedBinary++;
             continue;
           }
           totalImportedBytes += bytes.byteLength;
           text = new TextDecoder('utf-8').decode(bytes);
+        } else if (isAllowedRaster && file.content instanceof Uint8Array) {
+          const bytes = file.content;
+          if (
+            bytes.byteLength > MAX_FILE_BYTES ||
+            totalImportedBytes + bytes.byteLength > MAX_TOTAL_BYTES
+          ) {
+            skippedOversized++;
+            continue;
+          }
+          totalImportedBytes += bytes.byteLength;
+          addImportedBinaryFile(normalized, bytes);
+          continue;
         } else {
           text = typeof file.text === 'function' ? await file.text() : String(file.content ?? '');
           if (text.includes('\0')) {
@@ -27885,8 +28114,13 @@ class CodeLabWorkbench {
       }
     }
     this._mdPreviewOpen = false;
-    this._svgPreviewOpen = false;
-    this._revokeImagePreviewUrl();
+    this._revokeImagePreviewUrl('primary');
+    this._revokeImagePreviewUrl('secondary');
+    this._imagePreviewStates = {
+      primary: this._createDefaultImagePreviewState(false),
+      secondary: this._createDefaultImagePreviewState(true)
+    };
+    this._syncPrimaryImagePreviewFields();
     this.completedSteps = new Set();
     this.folders = new Set();
     this.collapsedFolders = new Set();
@@ -33410,6 +33644,7 @@ class CodeLabWorkbench {
         : 100 * 1024 * 1024;
     const extractOpts = {
       skipBinary: options.skipBinary !== false,
+      allowRasterImages: options.allowRasterImages !== false,
       stripCommonRoot: options.stripCommonRoot !== undefined ? options.stripCommonRoot : 'auto',
       maxFileBytes: MAX_FILE_BYTES,
       maxTotalBytes: MAX_TOTAL_BYTES
@@ -33422,6 +33657,7 @@ class CodeLabWorkbench {
       const files = await zipMod.extractZip(zipBytes, extractOpts);
       detailed = {
         files: files || {},
+        binaryFiles: {},
         skippedBinary: 0,
         skippedOversized: 0,
         skippedUnsafe: 0,
@@ -33431,6 +33667,7 @@ class CodeLabWorkbench {
     }
 
     const filtered = {};
+    const filteredBinary = {};
     let skippedReserved = 0;
     for (const [rawPath, content] of Object.entries(detailed.files || {})) {
       const normalized = this._normalizeWorkspaceRelPath(rawPath);
@@ -33440,9 +33677,19 @@ class CodeLabWorkbench {
       }
       filtered[normalized] = content;
     }
+    for (const [rawPath, bytes] of Object.entries(detailed.binaryFiles || {})) {
+      if (!(bytes instanceof Uint8Array)) continue;
+      const normalized = this._normalizeWorkspaceRelPath(rawPath);
+      if (!normalized || reservedRe.test(normalized)) {
+        skippedReserved++;
+        continue;
+      }
+      filteredBinary[normalized] = bytes;
+    }
 
     return {
       files: filtered,
+      binaryFiles: filteredBinary,
       skippedBinary: detailed.skippedBinary || 0,
       skippedOversized: detailed.skippedOversized || 0,
       skippedOther: (detailed.skippedUnsafe || 0) + skippedReserved,
@@ -33453,12 +33700,31 @@ class CodeLabWorkbench {
   async importProjectZip(zipBytes, options: any = {}) {
     const report = await this._extractZipForWorkspace(zipBytes, options);
     if (!report || !report.files || typeof report.files !== 'object') return false;
+    const reportBinary =
+      report.binaryFiles && typeof report.binaryFiles === 'object' ? report.binaryFiles : {};
+    const importedPlaceholders = { ...report.files };
+    for (const [rel, bytes] of Object.entries(reportBinary)) {
+      if (rel && bytes instanceof Uint8Array && importedPlaceholders[rel] === undefined) {
+        importedPlaceholders[rel] = '';
+      }
+    }
     const nextFiles =
-      options && options.merge === true ? { ...(this.files || {}), ...report.files } : report.files;
+      options && options.merge === true
+        ? { ...(this.files || {}), ...importedPlaceholders }
+        : importedPlaceholders;
+    if (!(options && options.merge === true)) {
+      this._resetVfsSnapshotCaches();
+    }
     this.setFiles(nextFiles, options);
     this._syncFilesToShellVfs();
+    for (const [rel, bytes] of Object.entries(reportBinary)) {
+      if (rel && bytes instanceof Uint8Array) {
+        this._vfsWriteBinaryFile(rel, bytes);
+      }
+    }
+    this._syncActiveFileToView();
     if (options && options.showToast && typeof this._showToast === 'function') {
-      const count = Object.keys(report.files).length;
+      const count = Object.keys(importedPlaceholders).length;
       const extra = this._formatSkipSummary(
         report.skippedBinary,
         report.skippedOversized,
@@ -33479,12 +33745,31 @@ class CodeLabWorkbench {
   async importZip(zipBytes, options: any = {}) {
     const report = await this._extractZipForWorkspace(zipBytes, options);
     if (!report || !report.files || typeof report.files !== 'object') return 0;
-    const count = Object.keys(report.files).length;
+    const reportBinary =
+      report.binaryFiles && typeof report.binaryFiles === 'object' ? report.binaryFiles : {};
+    const importedPlaceholders = { ...report.files };
+    for (const [rel, bytes] of Object.entries(reportBinary)) {
+      if (rel && bytes instanceof Uint8Array && importedPlaceholders[rel] === undefined) {
+        importedPlaceholders[rel] = '';
+      }
+    }
+    const count = Object.keys(importedPlaceholders).length;
     const nextFiles =
-      options && options.merge === true ? { ...(this.files || {}), ...report.files } : report.files;
+      options && options.merge === true
+        ? { ...(this.files || {}), ...importedPlaceholders }
+        : importedPlaceholders;
     this._revokeFolderOpenTaskTrust();
+    if (!(options && options.merge === true)) {
+      this._resetVfsSnapshotCaches();
+    }
     this.setFiles(nextFiles, options);
     this._syncFilesToShellVfs();
+    for (const [rel, bytes] of Object.entries(reportBinary)) {
+      if (rel && bytes instanceof Uint8Array) {
+        this._vfsWriteBinaryFile(rel, bytes);
+      }
+    }
+    this._syncActiveFileToView();
     if (options && options.showToast && typeof this._showToast === 'function') {
       const extra = this._formatSkipSummary(
         report.skippedBinary,
@@ -39711,18 +39996,78 @@ class CodeLabWorkbench {
     return this._mdPreviewOpen;
   }
 
-  toggleSvgPreview(force?) {
-    this._svgPreviewOpen = typeof force === 'boolean' ? force : !this._svgPreviewOpen;
-    this._syncActiveFileToView();
-    if (!this._svgPreviewOpen) {
-      if (this.editor && typeof this.editor.focus === 'function') {
-        this.editor.focus();
-      } else if (this.container) {
-        const fb = this.container.querySelector('#cl-fallback-editor');
-        if (fb && typeof fb.focus === 'function') fb.focus();
+  _createDefaultImagePreviewState(svgPreviewOpen = false) {
+    return {
+      blobUrl: null,
+      zoom: 'fit',
+      file: null,
+      signature: null,
+      naturalSize: null,
+      byteLength: 0,
+      svgPreviewOpen: Boolean(svgPreviewOpen)
+    };
+  }
+
+  _getImagePreviewState(groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    if (!this._imagePreviewStates) {
+      this._imagePreviewStates = {
+        primary: this._createDefaultImagePreviewState(false),
+        secondary: this._createDefaultImagePreviewState(true)
+      };
+    }
+    if (!this._imagePreviewStates[key]) {
+      this._imagePreviewStates[key] = this._createDefaultImagePreviewState(key === 'secondary');
+    }
+    return this._imagePreviewStates[key];
+  }
+
+  _syncPrimaryImagePreviewFields() {
+    const primary = this._getImagePreviewState('primary');
+    this._imagePreviewBlobUrl = primary.blobUrl;
+    this._imagePreviewZoom = primary.zoom;
+    this._imagePreviewFile = primary.file;
+    this._imagePreviewSignature = primary.signature;
+    this._imagePreviewNaturalSize = primary.naturalSize;
+    this._imagePreviewByteLength = primary.byteLength;
+    this._svgPreviewOpen = primary.svgPreviewOpen;
+  }
+
+  _getImagePreviewElement(groupId = 'primary') {
+    if (!this.container) return null;
+    return this.container.querySelector(
+      groupId === 'secondary' ? '#cl-image-preview-secondary' : '#cl-image-preview'
+    );
+  }
+
+  toggleSvgPreview(force?, groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    const state = this._getImagePreviewState(key);
+    state.svgPreviewOpen = typeof force === 'boolean' ? force : !state.svgPreviewOpen;
+    if (key === 'primary') {
+      this._syncPrimaryImagePreviewFields();
+      this._syncActiveFileToView();
+      if (!state.svgPreviewOpen) {
+        if (this.editor && typeof this.editor.focus === 'function') {
+          this.editor.focus();
+        } else if (this.container) {
+          const fb = this.container.querySelector('#cl-fallback-editor');
+          if (fb && typeof fb.focus === 'function') fb.focus();
+        }
+      }
+    } else {
+      this._syncSecondaryGroupToView();
+      if (!state.svgPreviewOpen) {
+        const sec = this._getSecondaryGroup();
+        if (sec && sec.editor && typeof sec.editor.focus === 'function') {
+          sec.editor.focus();
+        } else if (this.container) {
+          const fb = this.container.querySelector('#cl-fallback-editor-secondary');
+          if (fb && typeof fb.focus === 'function') fb.focus();
+        }
       }
     }
-    return this._svgPreviewOpen;
+    return state.svgPreviewOpen;
   }
 
   _getImageMimeType(filename) {
@@ -39733,10 +40078,12 @@ class CodeLabWorkbench {
     return sanitizeSvgMarkup(svgText);
   }
 
-  _revokeImagePreviewUrl() {
-    if (this._imagePreviewBlobUrl) {
-      const urlToRevoke = this._imagePreviewBlobUrl;
-      this._imagePreviewBlobUrl = null;
+  _revokeImagePreviewUrl(groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    const state = this._getImagePreviewState(key);
+    if (state.blobUrl) {
+      const urlToRevoke = state.blobUrl;
+      state.blobUrl = null;
       if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
         try {
           URL.revokeObjectURL(urlToRevoke);
@@ -39745,20 +40092,27 @@ class CodeLabWorkbench {
         }
       }
     }
-    this._imagePreviewSignature = null;
+    state.signature = null;
+    if (key === 'primary') {
+      this._syncPrimaryImagePreviewFields();
+    }
   }
 
-  _hideImagePreview(imagePreviewEl?) {
-    const el =
-      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+  _hideImagePreview(imagePreviewEl?, groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    const el = imagePreviewEl || this._getImagePreviewElement(key);
     if (el) {
       el.style.display = 'none';
       el.innerHTML = '';
     }
-    this._revokeImagePreviewUrl();
-    this._imagePreviewFile = null;
-    this._imagePreviewNaturalSize = null;
-    this._imagePreviewByteLength = 0;
+    this._revokeImagePreviewUrl(key);
+    const state = this._getImagePreviewState(key);
+    state.file = null;
+    state.naturalSize = null;
+    state.byteLength = 0;
+    if (key === 'primary') {
+      this._syncPrimaryImagePreviewFields();
+    }
   }
 
   _readBinaryFileBytes(filename) {
@@ -39808,9 +40162,15 @@ class CodeLabWorkbench {
     return null;
   }
 
-  _renderImagePreview(imagePreviewEl, filename, options: { mimeType: string; isSvg: boolean }) {
+  _renderImagePreview(
+    imagePreviewEl,
+    filename,
+    options: { mimeType: string; isSvg: boolean; groupId?: string }
+  ) {
     if (!imagePreviewEl) return;
     const { mimeType, isSvg } = options;
+    const groupId = options.groupId === 'secondary' ? 'secondary' : 'primary';
+    const state = this._getImagePreviewState(groupId);
 
     let blobPart: BlobPart | null = null;
     let byteLength = 0;
@@ -39841,24 +40201,24 @@ class CodeLabWorkbench {
 
     const signature = `${filename}|${mimeType}|${byteLength}|${isSvg ? String(blobPart || '').length : ''}|${invalidReason || ''}`;
     if (
-      this._imagePreviewFile === filename &&
-      this._imagePreviewSignature === signature &&
+      state.file === filename &&
+      state.signature === signature &&
       imagePreviewEl.style.display === 'flex' &&
-      (this._imagePreviewBlobUrl || invalidReason)
+      (state.blobUrl || invalidReason)
     ) {
-      this._applyImagePreviewZoom(imagePreviewEl);
+      this._applyImagePreviewZoom(imagePreviewEl, groupId);
       return;
     }
 
-    if (this._imagePreviewFile !== filename) {
-      this._imagePreviewZoom = 'fit';
-      this._imagePreviewNaturalSize = null;
+    if (state.file !== filename) {
+      state.zoom = 'fit';
+      state.naturalSize = null;
     }
 
-    this._revokeImagePreviewUrl();
-    this._imagePreviewFile = filename;
-    this._imagePreviewByteLength = byteLength;
-    this._imagePreviewSignature = signature;
+    this._revokeImagePreviewUrl(groupId);
+    state.file = filename;
+    state.byteLength = byteLength;
+    state.signature = signature;
 
     let blobUrl = '';
     if (!invalidReason && blobPart !== null) {
@@ -39872,7 +40232,7 @@ class CodeLabWorkbench {
             type: isSvg ? 'image/svg+xml;charset=utf-8' : mimeType
           });
           blobUrl = URL.createObjectURL(blob);
-          this._imagePreviewBlobUrl = blobUrl;
+          state.blobUrl = blobUrl;
         } catch (err) {
           this.logger.debug('Failed to create image preview blob URL.', err);
           invalidReason = 'Unable to create preview for this image.';
@@ -39882,22 +40242,26 @@ class CodeLabWorkbench {
       }
     }
 
+    if (groupId === 'primary') {
+      this._syncPrimaryImagePreviewFields();
+    }
+
     const sizeLabel = formatImageByteSize(byteLength);
-    const zoomMode = this._imagePreviewZoom;
+    const zoomMode = state.zoom;
     const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
-    const dimsText = this._imagePreviewNaturalSize
-      ? `${this._imagePreviewNaturalSize.width} × ${this._imagePreviewNaturalSize.height} px`
+    const dimsText = state.naturalSize
+      ? `${state.naturalSize.width} × ${state.naturalSize.height} px`
       : '—';
 
     imagePreviewEl.style.display = 'flex';
     imagePreviewEl.innerHTML = `
       <div class="codelab-image-preview__toolbar" role="toolbar" aria-label="Image Preview Controls">
         <div class="codelab-image-preview__zoom-group">
-          <button type="button" class="codelab-image-preview__btn ${zoomMode === 'fit' ? 'active' : ''}" data-cl-action="image-zoom-fit" aria-pressed="${zoomMode === 'fit'}" title="Fit image to viewport">Fit</button>
-          <button type="button" class="codelab-image-preview__btn ${zoomMode === 100 ? 'active' : ''}" data-cl-action="image-zoom-100" aria-pressed="${zoomMode === 100}" title="Actual size (100%)">100%</button>
-          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 'fit' ? 'active' : ''}" data-cl-action="image-zoom-fit" data-editor-group="${escapeHtml(groupId)}" aria-pressed="${zoomMode === 'fit'}" title="Fit image to viewport">Fit</button>
+          <button type="button" class="codelab-image-preview__btn ${zoomMode === 100 ? 'active' : ''}" data-cl-action="image-zoom-100" data-editor-group="${escapeHtml(groupId)}" aria-pressed="${zoomMode === 100}" title="Actual size (100%)">100%</button>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-out" data-editor-group="${escapeHtml(groupId)}" aria-label="Zoom out" title="Zoom out">−</button>
           <span class="codelab-image-preview__zoom-readout" data-role="image-zoom-readout">${escapeHtml(zoomLabel)}</span>
-          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" class="codelab-image-preview__btn" data-cl-action="image-zoom-in" data-editor-group="${escapeHtml(groupId)}" aria-label="Zoom in" title="Zoom in">+</button>
         </div>
         <div class="codelab-image-preview__meta">
           <span class="codelab-image-preview__meta-item" data-role="image-dimensions">${escapeHtml(dimsText)}</span>
@@ -39905,7 +40269,7 @@ class CodeLabWorkbench {
           <span class="codelab-image-preview__meta-item" data-role="image-size">${escapeHtml(sizeLabel)}</span>
         </div>
         <div class="codelab-image-preview__actions">
-          <button type="button" class="codelab-image-preview__btn codelab-image-preview__btn--download" data-cl-action="image-preview-download" data-cl-file="${escapeHtml(filename)}" title="Download ${escapeHtml(filename)}" aria-label="Download ${escapeHtml(filename)}">${CL_ICONS.download || ''}<span>Download</span></button>
+          <button type="button" class="codelab-image-preview__btn codelab-image-preview__btn--download" data-cl-action="image-preview-download" data-editor-group="${escapeHtml(groupId)}" data-cl-file="${escapeHtml(filename)}" title="Download ${escapeHtml(filename)}" aria-label="Download ${escapeHtml(filename)}">${CL_ICONS.download || ''}<span>Download</span></button>
         </div>
       </div>
       <div class="codelab-image-preview__stage" data-role="image-stage">
@@ -39923,14 +40287,20 @@ class CodeLabWorkbench {
         const w = Number(imgEl.naturalWidth || 0);
         const h = Number(imgEl.naturalHeight || 0);
         if (w > 0 && h > 0) {
-          this._imagePreviewNaturalSize = { width: w, height: h };
+          state.naturalSize = { width: w, height: h };
+          if (groupId === 'primary') {
+            this._syncPrimaryImagePreviewFields();
+          }
           const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
           if (dimsEl) dimsEl.textContent = `${w} × ${h} px`;
         }
-        this._applyImagePreviewZoom(imagePreviewEl);
+        this._applyImagePreviewZoom(imagePreviewEl, groupId);
       };
       const handleError = () => {
-        this._imagePreviewNaturalSize = null;
+        state.naturalSize = null;
+        if (groupId === 'primary') {
+          this._syncPrimaryImagePreviewFields();
+        }
         const dimsEl = imagePreviewEl.querySelector('[data-role="image-dimensions"]');
         if (dimsEl) dimsEl.textContent = '—';
         const stageEl = imagePreviewEl.querySelector('[data-role="image-stage"]');
@@ -39945,16 +40315,17 @@ class CodeLabWorkbench {
       if (imgEl.complete && Number(imgEl.naturalWidth || 0) > 0) {
         handleLoad();
       } else {
-        this._applyImagePreviewZoom(imagePreviewEl);
+        this._applyImagePreviewZoom(imagePreviewEl, groupId);
       }
     }
   }
 
-  _applyImagePreviewZoom(imagePreviewEl?) {
-    const el =
-      imagePreviewEl || (this.container ? this.container.querySelector('#cl-image-preview') : null);
+  _applyImagePreviewZoom(imagePreviewEl?, groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    const el = imagePreviewEl || this._getImagePreviewElement(key);
     if (!el) return;
-    const zoomMode = this._imagePreviewZoom;
+    const state = this._getImagePreviewState(key);
+    const zoomMode = state.zoom;
     const zoomLabel = zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`;
     const readout = el.querySelector('[data-role="image-zoom-readout"]');
     if (readout) readout.textContent = zoomLabel;
@@ -39984,9 +40355,9 @@ class CodeLabWorkbench {
         imgEl.classList.add('codelab-image-preview__img--zoomed');
         imgEl.style.maxWidth = 'none';
         imgEl.style.maxHeight = 'none';
-        if (this._imagePreviewNaturalSize && this._imagePreviewNaturalSize.width > 0) {
-          imgEl.style.width = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.width * pct) / 100))}px`;
-          imgEl.style.height = `${Math.max(1, Math.round((this._imagePreviewNaturalSize.height * pct) / 100))}px`;
+        if (state.naturalSize && state.naturalSize.width > 0) {
+          imgEl.style.width = `${Math.max(1, Math.round((state.naturalSize.width * pct) / 100))}px`;
+          imgEl.style.height = `${Math.max(1, Math.round((state.naturalSize.height * pct) / 100))}px`;
           imgEl.style.transform = '';
         } else {
           imgEl.style.width = '';
@@ -39997,25 +40368,28 @@ class CodeLabWorkbench {
     }
   }
 
-  _setImagePreviewZoom(modeOrDelta) {
+  _setImagePreviewZoom(modeOrDelta, groupId = 'primary') {
+    const key = groupId === 'secondary' ? 'secondary' : 'primary';
+    const state = this._getImagePreviewState(key);
     if (modeOrDelta === 'fit') {
-      this._imagePreviewZoom = 'fit';
+      state.zoom = 'fit';
     } else if (typeof modeOrDelta === 'number' && Number.isFinite(modeOrDelta)) {
-      this._imagePreviewZoom = Math.min(400, Math.max(25, Math.round(modeOrDelta)));
+      state.zoom = Math.min(400, Math.max(25, Math.round(modeOrDelta)));
     } else if (modeOrDelta === 'in' || modeOrDelta === 'out') {
-      const current =
-        this._imagePreviewZoom === 'fit' ? 100 : Number(this._imagePreviewZoom) || 100;
+      const current = state.zoom === 'fit' ? 100 : Number(state.zoom) || 100;
       if (modeOrDelta === 'in') {
         const next = IMAGE_PREVIEW_ZOOM_STEPS.find((step) => step > current);
-        this._imagePreviewZoom =
-          next ?? IMAGE_PREVIEW_ZOOM_STEPS[IMAGE_PREVIEW_ZOOM_STEPS.length - 1];
+        state.zoom = next ?? IMAGE_PREVIEW_ZOOM_STEPS[IMAGE_PREVIEW_ZOOM_STEPS.length - 1];
       } else {
         const prev = [...IMAGE_PREVIEW_ZOOM_STEPS].reverse().find((step) => step < current);
-        this._imagePreviewZoom = prev ?? IMAGE_PREVIEW_ZOOM_STEPS[0];
+        state.zoom = prev ?? IMAGE_PREVIEW_ZOOM_STEPS[0];
       }
     }
-    this._applyImagePreviewZoom();
-    return this._imagePreviewZoom;
+    if (key === 'primary') {
+      this._syncPrimaryImagePreviewFields();
+    }
+    this._applyImagePreviewZoom(null, key);
+    return state.zoom;
   }
 
   _downloadImagePreviewFile(filename) {
@@ -41117,7 +41491,8 @@ class CodeLabWorkbench {
       this._terminalFindResultUnsub = null;
     }
     this._terminalFindBarEl = null;
-    this._revokeImagePreviewUrl();
+    this._revokeImagePreviewUrl('primary');
+    this._revokeImagePreviewUrl('secondary');
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {
