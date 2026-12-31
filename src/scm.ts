@@ -2295,7 +2295,7 @@ function arraysEqualStrings(a: string[], b: string[]): boolean {
   return true;
 }
 
-function merge3WayLines(
+export function merge3WayLines(
   baseText: string,
   oursText: string,
   theirsText: string,
@@ -2432,6 +2432,57 @@ function merge3WayLines(
   return { content, hasConflict };
 }
 
+export interface Merge3WayFileSnapshotsResult {
+  mergedFiles: Record<string, string>;
+  conflicts: string[];
+}
+
+export function merge3WayFileSnapshots(
+  baseFiles: Record<string, string>,
+  ourFiles: Record<string, string>,
+  theirFiles: Record<string, string>,
+  theirsLabel: string
+): Merge3WayFileSnapshotsResult {
+  const allPaths = new Set([
+    ...Object.keys(baseFiles),
+    ...Object.keys(ourFiles),
+    ...Object.keys(theirFiles)
+  ]);
+  const mergedFiles: Record<string, string> = {};
+  const conflicts: string[] = [];
+
+  for (const rel of allPaths) {
+    const b = Object.prototype.hasOwnProperty.call(baseFiles, rel) ? baseFiles[rel] : undefined;
+    const o = Object.prototype.hasOwnProperty.call(ourFiles, rel) ? ourFiles[rel] : undefined;
+    const t = Object.prototype.hasOwnProperty.call(theirFiles, rel) ? theirFiles[rel] : undefined;
+    if (o === t) {
+      if (o !== undefined) mergedFiles[rel] = o;
+    } else if (o === b) {
+      if (t !== undefined) mergedFiles[rel] = t;
+    } else if (t === b) {
+      if (o !== undefined) mergedFiles[rel] = o;
+    } else if (o === undefined || t === undefined) {
+      // Modify-delete conflict
+      conflicts.push(rel);
+      mergedFiles[rel] =
+        `<<<<<<< HEAD\n${o ?? ''}` +
+        (o && !o.endsWith('\n') ? '\n' : '') +
+        `=======\n${t ?? ''}` +
+        (t && !t.endsWith('\n') ? '\n' : '') +
+        `>>>>>>> ${theirsLabel}\n`;
+    } else {
+      const merged = merge3WayLines(b ?? '', o, t, theirsLabel);
+      mergedFiles[rel] = merged.content;
+      if (merged.hasConflict) {
+        conflicts.push(rel);
+      }
+    }
+  }
+
+  conflicts.sort();
+  return { mergedFiles, conflicts };
+}
+
 export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
@@ -2509,41 +2560,12 @@ export function mergeBranch(
   const ourFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
   const theirFiles = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
 
-  const allPaths = new Set([
-    ...Object.keys(baseFiles),
-    ...Object.keys(ourFiles),
-    ...Object.keys(theirFiles)
-  ]);
-  const mergedFiles: Record<string, string> = {};
-  const conflicts: string[] = [];
-
-  for (const rel of allPaths) {
-    const b = baseFiles[rel];
-    const o = ourFiles[rel];
-    const t = theirFiles[rel];
-    if (o === t) {
-      if (o !== undefined) mergedFiles[rel] = o;
-    } else if (o === b) {
-      if (t !== undefined) mergedFiles[rel] = t;
-    } else if (t === b) {
-      if (o !== undefined) mergedFiles[rel] = o;
-    } else if (o === undefined || t === undefined) {
-      // Modify-delete conflict
-      conflicts.push(rel);
-      mergedFiles[rel] =
-        `<<<<<<< HEAD\n${o ?? ''}` +
-        (o && !o.endsWith('\n') ? '\n' : '') +
-        `=======\n${t ?? ''}` +
-        (t && !t.endsWith('\n') ? '\n' : '') +
-        `>>>>>>> ${srcName}\n`;
-    } else {
-      const merged = merge3WayLines(b ?? '', o, t, srcName);
-      mergedFiles[rel] = merged.content;
-      if (merged.hasConflict) {
-        conflicts.push(rel);
-      }
-    }
-  }
+  const { mergedFiles, conflicts } = merge3WayFileSnapshots(
+    baseFiles,
+    ourFiles,
+    theirFiles,
+    srcName
+  );
 
   for (const rel of Object.keys(ourFiles)) {
     if (!Object.prototype.hasOwnProperty.call(mergedFiles, rel)) {
@@ -3228,6 +3250,8 @@ export default {
   resetToRef,
   stashPush,
   stashApply,
+  merge3WayLines,
+  merge3WayFileSnapshots,
   mergeBranch,
   showCommit,
   blameFile,
