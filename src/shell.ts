@@ -31,6 +31,8 @@ type ScmModule = typeof ScmExports;
 const _shellRoot: any =
   typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 const _shellLogger = createLogger();
+const _shellTextEncoder = new TextEncoder();
+const _shellTextDecoder = new TextDecoder('utf-8', { fatal: false });
 
 function getRuntimeModule() {
   if (_shellRoot && _shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
@@ -2222,16 +2224,11 @@ function createFallbackVfs() {
     },
     getSnapshot() {
       const items = [];
-      const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-      const decoder =
-        typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
       for (const [fPath, entry] of files.entries()) {
         const bytes =
           entry.rawBytes instanceof Uint8Array
             ? entry.rawBytes
-            : encoder
-              ? encoder.encode(String(entry.data || ''))
-              : new Uint8Array(0);
+            : _shellTextEncoder.encode(String(entry.data || ''));
         const slice = bytes.subarray(0, 256);
         let printable = 0;
         for (let i = 0; i < slice.length; i++) {
@@ -2241,9 +2238,7 @@ function createFallbackVfs() {
         const isMostlyText = slice.length === 0 || printable / slice.length >= 0.75;
         const preview = isMostlyText
           ? entry.rawBytes instanceof Uint8Array
-            ? decoder
-              ? decoder.decode(bytes.subarray(0, 512))
-              : ''
+            ? _shellTextDecoder.decode(bytes.subarray(0, 512))
             : String(entry.data || '').slice(0, 512)
           : null;
         const hexParts = [];
@@ -2353,10 +2348,7 @@ function decodeBase64Utf8(b64: string): string {
     for (let i = 0; i < bin.length; i++) {
       bytes[i] = bin.charCodeAt(i);
     }
-    if (typeof TextDecoder !== 'undefined') {
-      return new TextDecoder('utf-8').decode(bytes);
-    }
-    return bin;
+    return _shellTextDecoder.decode(bytes);
   }
   return '';
 }
@@ -7118,9 +7110,7 @@ const COREUTILS = {
       const bytes =
         typeof Buffer !== 'undefined'
           ? Buffer.byteLength(text, 'utf8')
-          : typeof TextEncoder !== 'undefined'
-            ? new TextEncoder().encode(text).length
-            : text.length;
+          : _shellTextEncoder.encode(text).length;
       return { lines, words, bytes };
     }
 
