@@ -577,7 +577,7 @@ const STORAGE_PREFIX = 'sd-codelab-v1:';
 
 // The bundler rewrites this literal from package.json at build time. Keeping
 // the fallback in sync lets tests require src/workbench.ts directly.
-const CODELAB_VERSION = '0.10.0';
+const CODELAB_VERSION = '0.11.0';
 
 const DEFAULT_HELP_LINKS = {
   documentation: 'https://github.com/innovatorved/code-lab/wiki',

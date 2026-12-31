@@ -4,6 +4,35 @@ All notable changes to `@innovatorved/code-lab` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-31
+
+### Added
+
+- **Pyodide Blob Web Worker & Matplotlib Plots (#182, #185)**: Run browser Pyodide inside a dedicated Blob Web Worker with `SharedArrayBuffer` and Service Worker stdin support, plus a **Plots** drawer tab with Agg PNG figure capture.
+- **SQL Result-Set Viewer, Exporters, Schema Explorer & History (#175, #184)**: Added shared SQL result-set model, exporters, and viewer along with the SQL Schema Explorer sidebar and Query History drawer.
+- **SCM Commit Diffs, Stashes, Branch Actions & Conflict CodeLens (#169, #174)**: Wired commit diffs, stashes, branch actions, inline conflict CodeLens, and 3-way merge on diverged pulls with full open-editor model sync.
+- **Static `/github/` Fallback Routing & Starter Catalog (#176)**: Added static `/github/` fallback routing (`404.astro`, `_redirects`) and built-in starter templates.
+- **Workbench Productivity (#146, #154, #159, #165, #181)**: Added Quick Open line jumps/symbol shortcuts/MRU ordering, deletion undo stack with toast restore, `ExplorerTreeController` (drag, clipboard, multi-select, ARIA keys), isolated workspace snapshot hydration, and interactive status bar quick pickers for indentation, language, and EOL.
+- **Preview & Terminal UX (#162, #173, #179, #183)**: Added scaled viewport stage (zoom, custom size, rotation), compact single-row preview toolbar with More popover and resizable console, allowlisted raster image ingestion and unified preview surfaces, and responsive terminal overflow menu.
+
+### Changed
+
+- **Performance & Lazy Loading (#139, #140, #142, #149, #160, #161, #163, #166, #168, #171, #172, #178)**: Offloaded workspace search to a cancellable Web Worker, split deferred workbench subsystems and `xterm.css` into lazy chunks, deferred C++/Python chunks until language activation, batched Pyodide installs, bounded-parallelized `scanWorkspace` and GitHub blob transfers, switched `SqliteDatabase._executeSelect` to hash join, deferred SQLite VFS persistence, shared immutable commit records, filtered YoWASP C++ compile trees, and cached document symbols with debounced UI updates.
+- **Refactoring & Cleanup (#130, #131, #132, #134, #138, #144, #145, #147, #150, #152)**: Extracted `createLazyChunkLoader`, `tokenizeShell` expansion scanner, strict `js-runtime-dispatch` module, and `_runWithExecutionHarness`; migrated to `Object.hasOwn` with a `prefer-object-has-own` lint rule; and removed unused `openGitDiff`, obsolete polyfill guards, and dead terminal DOM helpers.
+- **Dependencies (#188)**: Bumped `isomorphic-git` from `1.44.14` to `1.46.0`.
+
+### Security
+
+- **npm Spec Validation & CDN Boundary Checks (#133, #186)**: Added shared npm spec validation and CDN URL boundary checks; validated CDN type origins and confined jsDelivr type paths.
+- **DOM Allowlist SVG Sanitizer & URL Hardening (#151, #177)**: Replaced regex SVG sanitizer with DOM allowlist parser and rejected protocol-relative URLs in `sanitizeUrl`.
+- **Path Traversal & Containment (#136, #158)**: Rejected traversal segments before normalization, used null-prototype `textFiles`, and enforced directory containment in package installer.
+- **ReDoS Prevention (#137, #155, #156, #157, #170)**: Replaced backtracking `.gitignore`, shell wildcard, and SQL `LIKE` regexes with linear/two-pointer matchers; guarded shell regex builtins and bounded keybinding `when`-clause regexes.
+
+### Fixed
+
+- **Cloud IDE, Search & Chunk Loading (#135, #141, #143, #148, #153, #164, #167, #180)**: Synced URL/session metadata/title on cached repo switches, added narrow-pane breadcrumb/toolbar container rules, prevented search result flex shrinking, kept REPL entries visible across console filters, unified dirty-file disk sync with in-place re-authorization, bound package version picker with abort/staleness guards, fixed lazy chunk eviction/retry UX, and centralized Git repo guards.
+- **Tests**: Aligned standalone SQL bundle gzip budget assertion with the 38 KB limit.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added
