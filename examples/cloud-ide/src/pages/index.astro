@@ -1392,6 +1392,9 @@
           url.searchParams.delete('empty');
           url.searchParams.delete('workspace');
           url.searchParams.delete('labId');
+          if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
+            url.hash = '';
+          }
           if (nextParams && typeof nextParams === 'object') {
             for (const [k, v] of Object.entries(nextParams)) {
               if (v !== null && v !== undefined && v !== '') {
@@ -1710,7 +1713,12 @@
               ? bundledExts.cpp({ onProgress: forwardToolchainProgress('C++20') })
               : bundledExts.cpp
           ].filter(Boolean);
-          const isBlank = Boolean(options.blank || targetLabId.startsWith('workspace-') || targetLabId.startsWith('blank-'));
+          const isBlank = Boolean(
+            options.blank ||
+              targetLabId.startsWith('workspace-') ||
+              targetLabId.startsWith('blank-') ||
+              targetLabId.startsWith('snapshot-')
+          );
           const defaultWelcomeTemplates = [
             { id: 'react', title: 'React 19 + TypeScript', description: 'Interactive counter & state app', badge: 'JSX / TS' },
             { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & Guided Lab', badge: 'SQL' },
@@ -2497,7 +2505,10 @@
           }
           return ide;
         }
-        const isBlank = targetWorkspaceId.startsWith('workspace-') || targetWorkspaceId.startsWith('blank-');
+        const isBlank =
+          targetWorkspaceId.startsWith('workspace-') ||
+          targetWorkspaceId.startsWith('blank-') ||
+          targetWorkspaceId.startsWith('snapshot-');
         const isRepo = targetWorkspaceId.startsWith('repo-');
         let recoveredRepo = null;
         let recoveredTitle = null;
@@ -2579,8 +2590,10 @@
         return ide;
       }
 
-      // Auto-clone if URL has ?repo=, open the demo if ?demo=, or restore last saved session
+      // Auto-clone if URL has ?repo=, open the demo if ?demo=, hydrate #codelab=/#snapshot=, or restore last saved session
       const initialParams = new URLSearchParams(window.location.search);
+      const initialHash = typeof window.location.hash === 'string' ? window.location.hash : '';
+      const hasUrlSnapshotHash = /#(?:codelab|snapshot)=/.test(initialHash);
       const urlRepo = initialParams.get('repo');
       const urlDemo = initialParams.get('demo');
       const urlBlank = initialParams.get('blank') === '1' || initialParams.get('blank') === 'true' || initialParams.get('empty') === '1';
@@ -2588,6 +2601,7 @@
       const savedSession = loadSessionMeta();
 
       const hasAutoHydrationTarget = Boolean(
+        hasUrlSnapshotHash ||
         urlBlank ||
         urlWorkspace ||
         urlDemo === 'react' ||
@@ -2612,7 +2626,23 @@
       );
 
       function runInitialHydration() {
-        if (urlBlank) {
+        if (hasUrlSnapshotHash) {
+          const snapshotLabId =
+            'snapshot-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+          const ide = ensureIde({
+            labId: snapshotLabId,
+            blank: true,
+            title: 'Shared Snapshot',
+            files: {}
+          });
+          hideLandingOverlay({ restoreFocus: false });
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+            }, 50);
+          }
+        } else if (urlBlank) {
           openBlankWorkspace({ force: true });
         } else if (urlWorkspace) {
           hydrateWorkspaceById(urlWorkspace);

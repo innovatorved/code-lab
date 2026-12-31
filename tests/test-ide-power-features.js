@@ -1880,6 +1880,136 @@ function makeContainer() {
     }
   });
 
+  await test('_checkUrlSnapshot switches non-snapshot labId to isolated snapshot- workspace and preserves original stored files', async () => {
+    const prevWindow = global.window;
+    const prevStorage = globalThis.CodeLabStorage;
+    const prevWsStorage = globalThis.CodeLabWorkspaceStorage;
+    const prevLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const storageMap = new Map();
+    const mockLocalStorage = {
+      getItem: (k) => (storageMap.has(String(k)) ? storageMap.get(String(k)) : null),
+      setItem: (k, v) => {
+        storageMap.set(String(k), String(v));
+      },
+      removeItem: (k) => {
+        storageMap.delete(String(k));
+      },
+      clear: () => {
+        storageMap.clear();
+      }
+    };
+    const origLabId = 'existing-user-workspace';
+    const origKey = `sd-codelab-v1:${origLabId}`;
+    const origPayload = JSON.stringify({
+      files: { 'mine.js': 'console.log("do not overwrite");\n' },
+      activeFile: 'mine.js',
+      updatedAt: Date.now()
+    });
+    const savedIdbIds = [];
+    const upsertedMetaIds = [];
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        writable: true,
+        value: mockLocalStorage
+      });
+      mockLocalStorage.setItem(origKey, origPayload);
+
+      const token = await CodeLabWorkbenchComponents.compressWorkspaceSnapshot({
+        lang: 'py',
+        activeFile: 'shared.py',
+        files: {
+          'shared.py': 'print("shared snapshot")\n'
+        }
+      });
+
+      const mockStorageMod = {
+        createWorkspaceStorage: () => ({
+          loadProject: async () => null,
+          saveProject: async (proj) => {
+            if (proj && proj.id) savedIdbIds.push(proj.id);
+            return { ok: true };
+          }
+        }),
+        upsertWorkspaceMeta: (meta) => {
+          if (meta && meta.labId) upsertedMetaIds.push(meta.labId);
+          return meta;
+        }
+      };
+      globalThis.CodeLabStorage = mockStorageMod;
+      globalThis.CodeLabWorkspaceStorage = mockStorageMod;
+
+      global.window = {
+        location: {
+          origin: 'https://codelab.local',
+          pathname: '/app',
+          hash: `#codelab=${token}`
+        }
+      };
+
+      const container = makeContainer();
+      const wb = new CodeLab.CodeLabWorkbench(container, {
+        labId: origLabId,
+        lang: 'js',
+        persistState: true,
+        files: { 'mine.js': 'console.log("do not overwrite");\n' }
+      });
+
+      await wb._bootHydrationPromise;
+
+      assert.ok(
+        wb.labId.startsWith('snapshot-'),
+        `Expected isolated snapshot- labId, got ${wb.labId}`
+      );
+      assert.notEqual(wb.labId, origLabId);
+      assert.equal(wb.files['shared.py'], 'print("shared snapshot")\n');
+      assert.equal(wb.files['mine.js'], undefined);
+
+      // Persist an edit in the isolated snapshot workspace and verify original storage stays intact
+      wb.files['shared.py'] = 'print("edited in isolated snapshot")\n';
+      wb._saveState({ flushFiles: true });
+      await wb._idbSaveChain;
+
+      const preservedRaw = mockLocalStorage.getItem(origKey);
+      assert.equal(
+        preservedRaw,
+        origPayload,
+        'Original labId localStorage entry must remain untouched'
+      );
+      assert.equal(
+        savedIdbIds.includes(origLabId),
+        false,
+        'IndexedDB saveProject must never write to the original labId'
+      );
+      assert.equal(
+        savedIdbIds.includes(wb.labId),
+        true,
+        'IndexedDB saveProject should persist under the isolated snapshot labId'
+      );
+      assert.equal(
+        upsertedMetaIds.includes(origLabId),
+        false,
+        'Workspace metadata must not overwrite the original labId during snapshot boot'
+      );
+      assert.equal(
+        upsertedMetaIds.includes(wb.labId),
+        true,
+        'Workspace metadata should be registered under the isolated snapshot labId'
+      );
+    } finally {
+      if (prevLocalStorageDesc) {
+        Object.defineProperty(globalThis, 'localStorage', prevLocalStorageDesc);
+      } else {
+        delete globalThis.localStorage;
+      }
+      if (prevStorage === undefined) delete globalThis.CodeLabStorage;
+      else globalThis.CodeLabStorage = prevStorage;
+      if (prevWsStorage === undefined) delete globalThis.CodeLabWorkspaceStorage;
+      else globalThis.CodeLabWorkspaceStorage = prevWsStorage;
+      global.window = prevWindow;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`IDE Power-Features Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

@@ -2389,10 +2389,22 @@ class CodeLabWorkbench {
     this._applyConfigurationChanges(null);
     this._lintAllWorkspaceFiles();
     this._runInitialFolderOpenTasks();
+    const hasBootUrlSnapshotHash =
+      typeof window !== 'undefined' &&
+      Boolean(window.location && typeof window.location.hash === 'string') &&
+      /#(?:codelab|snapshot)=/.test(window.location.hash);
     this._bootHydrationPromise = Promise.resolve(this._checkUrlSnapshot())
       .then((restoredFromUrl) => {
-        if (this._destroyed || restoredFromUrl || this._restoredFromUrlSnapshot) {
+        if (this._destroyed) return false;
+        if (restoredFromUrl || this._restoredFromUrlSnapshot) {
           return false;
+        }
+        if (
+          hasBootUrlSnapshotHash &&
+          this.persistState &&
+          (this._isBlankBase || Object.keys(this.files || {}).length > 0)
+        ) {
+          this._registerWorkspaceMetaInStorage();
         }
         return this._hydrateFromAsyncStorage();
       })
@@ -2401,7 +2413,11 @@ class CodeLabWorkbench {
         return false;
       });
     this._restorePersistedLocalFolder();
-    if (this.persistState && (this._isBlankBase || Object.keys(this.files || {}).length > 0)) {
+    if (
+      !hasBootUrlSnapshotHash &&
+      this.persistState &&
+      (this._isBlankBase || Object.keys(this.files || {}).length > 0)
+    ) {
       this._registerWorkspaceMetaInStorage();
     }
 
@@ -5522,7 +5538,8 @@ class CodeLabWorkbench {
       ? 'repo'
       : this._isBlankBase ||
           String(this.labId || '').startsWith('workspace-') ||
-          String(this.labId || '').startsWith('blank-')
+          String(this.labId || '').startsWith('blank-') ||
+          String(this.labId || '').startsWith('snapshot-')
         ? 'blank'
         : this.hasGuidedLab
           ? 'guided'
@@ -6813,7 +6830,8 @@ class CodeLabWorkbench {
           Boolean(this.repo) ||
           (this.labId &&
             (String(this.labId).startsWith('workspace-') ||
-              String(this.labId).startsWith('blank-')))
+              String(this.labId).startsWith('blank-') ||
+              String(this.labId).startsWith('snapshot-')))
         ) {
           this._registerWorkspaceMetaInStorage({ updatedAt: savedAt, fileCount });
         }
@@ -29375,6 +29393,26 @@ class CodeLabWorkbench {
           return false;
         }
         this._dismissSnapshotRestoreErrorBanner({ clearHash: false });
+        const currentLabId = String(this.labId || '');
+        if (!currentLabId.startsWith('snapshot-')) {
+          const isolatedLabId = `snapshot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          this.labId = isolatedLabId;
+          this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
+          this.repo = null;
+          if (this.options && typeof this.options === 'object') {
+            this.options.labId = isolatedLabId;
+            delete this.options.repo;
+          }
+          this._isBlankBase = true;
+          this.hasGuidedLab = false;
+          this.referenceFiles = {};
+          this.savedState = null;
+          this._savedSlotFiles = {};
+          if (!this.title || this.title === currentLabId || this.title === 'custom-lab') {
+            this.title = 'Shared Snapshot';
+          }
+          this._updateTopbarBrandTitle();
+        }
         this._revokeFolderOpenTaskTrust();
         this._restoredFromUrlSnapshot = true;
         this._userEditSeq = (this._userEditSeq || 0) + 1;
@@ -29430,6 +29468,9 @@ class CodeLabWorkbench {
           this._syncActiveFileToView();
         }
         this._updateStatusBar();
+        if (this.persistState) {
+          this._registerWorkspaceMetaInStorage();
+        }
         this._showToast('Restored workspace from snapshot URL', 'success');
         return true;
       } else {
@@ -35957,6 +35998,9 @@ class CodeLabWorkbench {
         url.searchParams.delete('empty');
         url.searchParams.delete('labId');
         url.searchParams.set('workspace', workspaceId);
+        if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
+          url.hash = '';
+        }
         window.history.replaceState(null, '', url.toString());
       } catch (err) {
         void err;
