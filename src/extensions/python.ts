@@ -110,11 +110,36 @@ export interface PyodideInstanceLike {
   FS: PyodideFsLike;
   runPythonAsync: (code: string) => Promise<unknown>;
   loadPackage?: (pkg: string) => Promise<unknown>;
-  setStdout?: (options: { batched: (msg: string) => void }) => void;
-  setStderr?: (options: { batched: (msg: string) => void }) => void;
+  setStdout?: (options: {
+    batched?: (msg: string) => void;
+    write?: (buf: Uint8Array) => number;
+  }) => void;
+  setStderr?: (options: {
+    batched?: (msg: string) => void;
+    write?: (buf: Uint8Array) => number;
+  }) => void;
   setStdin?: (options: { stdin: () => number | null }) => void;
+  setInterruptBuffer?: (buffer: Uint8Array | Int32Array) => void;
   globals?: { get?: (name: string) => unknown };
   _mockMicropip?: PyodideMicropipMockLike;
+}
+
+export interface PythonSwStdinRequest {
+  reqId: string;
+  prompt: string;
+  stdoutSeq: number;
+}
+
+export interface PythonSwStdinReply {
+  status: 'ok' | 'eof' | 'interrupt' | 'error';
+  value?: string;
+  error?: string;
+}
+
+export interface PythonSwStdinBridge {
+  isReady: () => boolean;
+  getEndpoint: () => { url: string; token: string } | null;
+  setHandler: (fn: ((req: PythonSwStdinRequest) => Promise<PythonSwStdinReply>) | null) => void;
 }
 
 export interface PythonExecuteRequest {
@@ -256,6 +281,7 @@ export interface PythonWorkbenchHost {
   _renderShell?: () => unknown;
   _bindEvents?: () => unknown;
   _renderFileLists?: () => unknown;
+  _getSwStdinBridge?: () => PythonSwStdinBridge | null;
   container?: unknown;
 }
 
@@ -1385,68 +1411,480 @@ function isWorkspaceDirPath(dirPath: string): boolean {
   );
 }
 
-function getPyodideStatMtimeMs(st: PyodideFsStatLike | null | undefined): number | null {
-  if (!st || st.mtime === undefined || st.mtime === null) return null;
-  if (st.mtime instanceof Date) {
-    const ms = st.mtime.getTime();
-    return Number.isFinite(ms) ? ms : null;
+function applyPyodideVfsSync(
+  fs: PyodideFsLike,
+  sync: WorkerVfsSyncPayload,
+  syncedFiles: Map<string, SyncedFileSnapshot>,
+  snapBytes: (b: Uint8Array) => SyncedFileSnapshot
+): void {
+  if (!fs || !sync) return;
+  const enc = new TextEncoder();
+  const safe = (fn: () => void): void => {
+    try {
+      fn();
+    } catch (_e) {
+      void _e;
+    }
+  };
+  const toBytes = (c: unknown): Uint8Array =>
+    c instanceof Uint8Array
+      ? c
+      : ArrayBuffer.isView(c)
+        ? new Uint8Array(c.buffer, c.byteOffset, c.byteLength)
+        : enc.encode(typeof c === 'string' ? c : String(c == null ? '' : c));
+  const isDir = (p: string): boolean => {
+    try {
+      return Boolean(fs.stat && fs.isDir && fs.isDir(fs.stat(p).mode));
+    } catch (_e) {
+      void _e;
+      return false;
+    }
+  };
+  const removeDirRec = (dirPath: string): void => {
+    const pref = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
+    for (const k of Array.from(syncedFiles.keys())) if (k.startsWith(pref)) syncedFiles.delete(k);
+    safe(() => {
+      for (const f of fs.readdir!(dirPath)) {
+        if (!f || f === '.' || f === '..') continue;
+        const p = `${dirPath}/${f}`;
+        if (isDir(p)) removeDirRec(p);
+        else safe(() => fs.unlink!(p));
+      }
+    });
+    safe(() => fs.rmdir!(dirPath));
+  };
+  const writeIntoFs = (
+    p: string,
+    raw: unknown,
+    targetMap: Map<string, SyncedFileSnapshot>
+  ): void => {
+    const b = toBytes(raw);
+    const par = p.slice(0, p.lastIndexOf('/')) || '/workspace';
+    safe(() => {
+      if (fs.mkdirTree) fs.mkdirTree(par);
+      fs.writeFile(p, b);
+      targetMap.set(p, snapBytes(b));
+    });
+  };
+  if (sync.mode === 'delta') {
+    for (const fp of sync.deletedFiles || []) {
+      safe(() => fs.unlink!(fp));
+      syncedFiles.delete(fp);
+    }
+    for (const dp of sync.deletedDirs || []) removeDirRec(dp);
+    for (const cp of sync.createdDirs || []) safe(() => fs.mkdirTree(cp));
+    const mod = sync.modifiedFiles || {};
+    for (const fp of Object.keys(mod)) writeIntoFs(fp, mod[fp], syncedFiles);
+    return;
   }
-  if (typeof st.mtime === 'number' && Number.isFinite(st.mtime)) {
-    return st.mtime;
+  const nextFiles = new Map<string, SyncedFileSnapshot>();
+  const nextDirs = new Set<string>(sync.dirs || ['/workspace']);
+  nextDirs.add('/workspace');
+  for (const d of nextDirs) safe(() => fs.mkdirTree(d));
+  const files = sync.files || {};
+  for (const p of Object.keys(files)) writeIntoFs(p, files[p], nextFiles);
+  if (fs.readdir && fs.unlink) {
+    const prune = (dirPath: string): void =>
+      safe(() => {
+        for (const name of fs.readdir!(dirPath)) {
+          if (!name || name === '.' || name === '..') continue;
+          const cp = `${dirPath}/${name}`;
+          if (isDir(cp)) {
+            prune(cp);
+            if (!nextDirs.has(cp)) safe(() => fs.rmdir!(cp));
+          } else if (!nextFiles.has(cp)) {
+            safe(() => fs.unlink!(cp));
+          }
+        }
+      });
+    prune('/workspace');
   }
-  return null;
+  syncedFiles.clear();
+  for (const [k, v] of nextFiles.entries()) syncedFiles.set(k, v);
 }
 
-function removePyodideDirRecursive(
+function collectPyodideVfsChanges(
   fs: PyodideFsLike,
-  dirPath: string,
-  syncedFiles: Map<string, SyncedFileSnapshot>
-): void {
-  const prefix = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
-  for (const existingPath of Array.from(syncedFiles.keys())) {
-    if (existingPath.startsWith(prefix)) {
-      syncedFiles.delete(existingPath);
-    }
-  }
-  if (typeof fs.readdir === 'function') {
+  syncedFiles: Map<string, SyncedFileSnapshot>,
+  execStartMs: number,
+  snapBytes: (b: Uint8Array) => SyncedFileSnapshot
+): PythonVfsChanges {
+  const changes: PythonVfsChanges = { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
+  if (!fs || typeof fs.readdir !== 'function') return changes;
+  const enc = new TextEncoder();
+  const safe = (fn: () => void): void => {
     try {
-      const entries = fs.readdir(dirPath);
-      for (const entry of entries) {
-        if (!entry || entry === '.' || entry === '..') continue;
-        const childPath = `${dirPath}/${entry}`;
-        let isDir = false;
-        if (typeof fs.stat === 'function' && typeof fs.isDir === 'function') {
-          try {
-            isDir = Boolean(fs.isDir(fs.stat(childPath).mode));
-          } catch (err) {
-            void err;
+      fn();
+    } catch (_e) {
+      void _e;
+    }
+  };
+  const toBytes = (c: unknown): Uint8Array =>
+    c instanceof Uint8Array
+      ? c
+      : ArrayBuffer.isView(c)
+        ? new Uint8Array(c.buffer, c.byteOffset, c.byteLength)
+        : enc.encode(typeof c === 'string' ? c : String(c == null ? '' : c));
+  const after = new Set<string>();
+  const walk = (dirPath: string): void =>
+    safe(() => {
+      for (const f of fs.readdir!(dirPath)) {
+        if (!f || f === '.' || f === '..') continue;
+        const p = `${dirPath}/${f}`;
+        safe(() => {
+          const st = fs.stat ? fs.stat(p) : null;
+          if (st && fs.isDir && fs.isDir(st.mode)) {
+            changes.createdDirs.push(p);
+            walk(p);
+            return;
           }
-        }
-        if (isDir) {
-          removePyodideDirRecursive(fs, childPath, syncedFiles);
-        } else if (typeof fs.unlink === 'function') {
-          try {
-            fs.unlink(childPath);
-          } catch (err) {
-            void err;
+          after.add(p);
+          const prev = syncedFiles.get(p);
+          if (
+            prev &&
+            st &&
+            typeof st.size === 'number' &&
+            st.size === prev.size &&
+            st.mtime != null
+          ) {
+            const mt = st.mtime instanceof Date ? st.mtime.getTime() : Number(st.mtime);
+            if (Number.isFinite(mt) && mt < execStartMs) return;
           }
-        }
+          const bytes = toBytes(fs.readFile(p));
+          const next = snapBytes(bytes);
+          if (
+            prev &&
+            prev.size === next.size &&
+            prev.hash1 === next.hash1 &&
+            prev.hash2 === next.hash2
+          )
+            return;
+          syncedFiles.set(p, next);
+          changes.modifiedFiles[p] = bytes;
+        });
       }
-    } catch (err) {
-      void err;
+    });
+  walk('/workspace');
+  for (const oldPath of Array.from(syncedFiles.keys())) {
+    if (!after.has(oldPath)) {
+      changes.deletedFiles.push(oldPath);
+      syncedFiles.delete(oldPath);
     }
   }
-  if (typeof fs.rmdir === 'function') {
+  return changes;
+}
+
+const STDIN_SAB_BYTES = 65536;
+const STDIN_STATUS_WAIT = 0;
+const STDIN_STATUS_OK = 1;
+const STDIN_STATUS_EOF = 2;
+const STDIN_STATUS_INTERRUPT = 3;
+const STDIN_STATUS_ERROR = 4;
+const SOFT_INTERRUPT_GRACE_MS = 500;
+
+interface WorkerRpcPending {
+  resolve: (val: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+interface WorkerActiveExec {
+  execId: number;
+  onStdout: (text: string) => void;
+  onStderr: (text: string) => void;
+  onRequestStdin?: PythonExecuteRequest['onRequestStdin'];
+  signal?: AbortSignal;
+  lastStdoutSeq: number;
+  stdoutWaiters: Array<{ seq: number; resolve: () => void }>;
+  cancelStdinWait: (() => void) | null;
+  graceTimer: ReturnType<typeof setTimeout> | null;
+  interrupted: boolean;
+  settleHardInterrupt: () => void;
+}
+
+interface WorkerVfsSyncPayload {
+  mode: 'delta' | 'full';
+  deletedFiles?: string[];
+  deletedDirs?: string[];
+  createdDirs?: string[];
+  modifiedFiles?: Record<string, Uint8Array>;
+  dirs?: string[];
+  files?: Record<string, Uint8Array>;
+}
+
+interface WorkerExecResultPayload {
+  exitCode: number;
+  peakMemoryBytes: number;
+  vfsChanges: PythonVfsChanges;
+}
+
+function __pythonWorkerMain(
+  scope: Record<string, unknown>,
+  ST_WAIT: number,
+  ST_OK: number,
+  ST_EOF: number,
+  ST_INT: number,
+  snapBytes: (b: Uint8Array) => SyncedFileSnapshot,
+  applyVfsSync: typeof applyPyodideVfsSync,
+  collectVfsChanges: typeof collectPyodideVfsChanges
+): void {
+  const selfObj = scope as {
+    postMessage: (m: unknown) => void;
+    importScripts?: (...urls: string[]) => void;
+    loadPyodide?: (opts: { indexURL: string }) => Promise<PyodideInstanceLike>;
+    onmessage?: (ev: MessageEvent) => void;
+    __codelabReadStdin?: (prompt: unknown) => Record<string, unknown>;
+  };
+  let pyodide: PyodideInstanceLike | null = null;
+  let builtinsSeeded = false;
+  let interruptBuf: Uint8Array | null = null;
+  let stdinCtrl: Int32Array | null = null;
+  let stdinData: Uint8Array | null = null;
+  let swStdinUrl = '';
+  let swStdinToken = '';
+  const syncedFiles = new Map<string, SyncedFileSnapshot>();
+  let stdoutSeq = 0;
+  let stdinReqSeq = 0;
+  let activeExecId = 0;
+  const enc = new TextEncoder();
+  const dec = new TextDecoder('utf-8', { fatal: false });
+  const safe = (fn: () => void): void => {
     try {
-      fs.rmdir(dirPath);
-    } catch (err) {
-      void err;
+      fn();
+    } catch (_e) {
+      void _e;
     }
-  }
+  };
+  const errMsg = (e: unknown): string =>
+    e &&
+    typeof e === 'object' &&
+    'message' in e &&
+    typeof (e as { message?: unknown }).message === 'string'
+      ? (e as { message: string }).message
+      : String(e);
+  selfObj.__codelabReadStdin = (prompt: unknown): Record<string, unknown> => {
+    const p = prompt == null ? '' : String(prompt);
+    if (stdinCtrl && stdinData && typeof Atomics === 'object') {
+      Atomics.store(stdinCtrl, 0, ST_WAIT);
+      selfObj.postMessage({ type: 'stdin-request', execId: activeExecId, prompt: p, stdoutSeq });
+      while (Atomics.load(stdinCtrl, 0) === ST_WAIT) {
+        if (interruptBuf && interruptBuf[0] === 2) return { status: 'interrupt' };
+        Atomics.wait(stdinCtrl, 0, ST_WAIT, 50);
+      }
+      const st = Atomics.load(stdinCtrl, 0);
+      const len = Atomics.load(stdinCtrl, 1);
+      if (st === ST_OK) return { status: 'ok', value: dec.decode(stdinData.slice(0, len)) };
+      if (st === ST_EOF) return { status: 'eof' };
+      if (st === ST_INT) return { status: 'interrupt' };
+      return {
+        status: 'error',
+        error: len > 0 ? dec.decode(stdinData.slice(0, len)) : 'Interactive stdin failed'
+      };
+    }
+    if (swStdinUrl && swStdinToken && typeof XMLHttpRequest === 'function') {
+      try {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', swStdinUrl, false);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        xhr.setRequestHeader('X-CodeLab-Stdin-Token', swStdinToken);
+        xhr.send(JSON.stringify({ reqId: String(++stdinReqSeq), prompt: p, stdoutSeq }));
+        let parsed: Record<string, unknown> = {};
+        safe(() => {
+          parsed = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+        });
+        if (xhr.status === 200 && typeof parsed.status === 'string') return parsed;
+        return {
+          status: 'error',
+          error:
+            (typeof parsed.error === 'string' && parsed.error) ||
+            `Service Worker stdin failed (HTTP ${xhr.status})`
+        };
+      } catch (e) {
+        return { status: 'error', error: `Service Worker stdin failed: ${errMsg(e)}` };
+      }
+    }
+    return {
+      status: 'error',
+      error:
+        'Interactive input() requires Cross-Origin Isolation (SharedArrayBuffer) or the CodeLab Service Worker (/preview-sw.js), both of which are currently disabled. Enable COOP/COEP headers, enable previewSw, or pass input via stdin.'
+    };
+  };
+
+  selfObj.onmessage = async (ev: MessageEvent) => {
+    const msg = ev && (ev.data as Record<string, unknown>);
+    if (!msg || typeof msg.type !== 'string') return;
+    const id = msg.id;
+    try {
+      if (msg.type === 'init') {
+        const isBuf = (v: unknown): v is ArrayBufferLike =>
+          v instanceof ArrayBuffer ||
+          (typeof SharedArrayBuffer === 'function' && v instanceof SharedArrayBuffer);
+        if (isBuf(msg.interruptBuffer)) {
+          interruptBuf = new Uint8Array(msg.interruptBuffer);
+        }
+        if (isBuf(msg.stdinSab)) {
+          stdinCtrl = new Int32Array(msg.stdinSab, 0, 4);
+          stdinData = new Uint8Array(msg.stdinSab, 16);
+        }
+        swStdinUrl = typeof msg.swStdinUrl === 'string' ? msg.swStdinUrl : '';
+        swStdinToken = typeof msg.swStdinToken === 'string' ? msg.swStdinToken : '';
+        selfObj.postMessage({
+          type: 'progress',
+          stage: 'downloading',
+          percent: 10,
+          message: 'Initializing CPython 3.12 WebAssembly (Pyodide)...'
+        });
+        const indexUrl = String(msg.indexUrl || '');
+        const cdn = indexUrl.replace(/\/+$/, '');
+        if (
+          typeof selfObj.loadPyodide !== 'function' &&
+          typeof selfObj.importScripts === 'function'
+        ) {
+          selfObj.importScripts(`${cdn}/pyodide.js`);
+        }
+        selfObj.postMessage({
+          type: 'progress',
+          stage: 'extracting',
+          percent: 50,
+          message: 'Bootstrapping Python runtime environment...'
+        });
+        if (typeof selfObj.loadPyodide !== 'function')
+          throw new Error(`loadPyodide is unavailable after loading ${cdn}/pyodide.js`);
+        pyodide = await selfObj.loadPyodide({ indexURL: indexUrl });
+        if (interruptBuf && typeof pyodide.setInterruptBuffer === 'function')
+          pyodide.setInterruptBuffer(interruptBuf);
+        const builtins = msg.builtinModules as Record<string, string> | undefined;
+        if (pyodide.FS && !builtinsSeeded && builtins) {
+          safe(() => {
+            pyodide!.FS.mkdirTree('/usr/lib/python');
+            for (const bp of Object.keys(builtins)) pyodide!.FS.writeFile(bp, builtins[bp]);
+            builtinsSeeded = true;
+          });
+        }
+        for (const pkg of Array.isArray(msg.preloadPackages)
+          ? (msg.preloadPackages as string[])
+          : []) {
+          try {
+            if (pyodide.loadPackage) await pyodide.loadPackage(pkg);
+          } catch (_e) {
+            void _e;
+          }
+        }
+        selfObj.postMessage({
+          type: 'progress',
+          stage: 'ready',
+          percent: 100,
+          message: 'Python 3.12 WebAssembly Toolchain Ready'
+        });
+        selfObj.postMessage({ id, ok: true });
+        return;
+      }
+      if (!pyodide) throw new Error('Pyodide worker is not initialized');
+      if (msg.type === 'loadPackage') {
+        if (typeof pyodide.loadPackage !== 'function')
+          throw new Error('pyodide.loadPackage is unavailable');
+        await pyodide.loadPackage(String(msg.pkg || ''));
+        selfObj.postMessage({ id, ok: true, result: null });
+        return;
+      }
+      if (msg.type === 'runPython') {
+        const val = await pyodide.runPythonAsync(String(msg.code || ''));
+        selfObj.postMessage({ id, ok: true, result: val === undefined ? null : String(val) });
+        return;
+      }
+      if (msg.type === 'execute') {
+        activeExecId = typeof msg.execId === 'number' ? msg.execId : 0;
+        if (interruptBuf) interruptBuf[0] = 0;
+        if (typeof msg.swStdinUrl === 'string') swStdinUrl = msg.swStdinUrl;
+        if (typeof msg.swStdinToken === 'string') swStdinToken = msg.swStdinToken;
+        if (msg.vfsSync)
+          applyVfsSync(pyodide.FS, msg.vfsSync as WorkerVfsSyncPayload, syncedFiles, snapBytes);
+        safe(() =>
+          pyodide!.FS.mkdirTree(typeof msg.targetCwd === 'string' ? msg.targetCwd : '/workspace')
+        );
+        const outDec = new TextDecoder('utf-8', { fatal: false });
+        const errDec = new TextDecoder('utf-8', { fatal: false });
+        const emitOut = (t: string): void => {
+          if (t)
+            selfObj.postMessage({
+              type: 'stdout',
+              execId: activeExecId,
+              seq: ++stdoutSeq,
+              text: t
+            });
+        };
+        const emitErr = (t: string): void => {
+          if (t) selfObj.postMessage({ type: 'stderr', execId: activeExecId, text: t });
+        };
+        const bindStream = (
+          setter: PyodideInstanceLike['setStdout'],
+          streamDec: TextDecoder,
+          emit: (t: string) => void
+        ): void => {
+          if (typeof setter !== 'function') return;
+          try {
+            setter({
+              write: (buf: Uint8Array) => {
+                emit(streamDec.decode(buf, { stream: true }));
+                return buf.length;
+              }
+            });
+          } catch (_e) {
+            void _e;
+            setter({ batched: (m: string) => emit(`${m}\n`) });
+          }
+        };
+        bindStream(pyodide.setStdout, outDec, emitOut);
+        bindStream(pyodide.setStderr, errDec, emitErr);
+        if (typeof pyodide.setStdin === 'function') {
+          const stdinText = typeof msg.stdin === 'string' ? msg.stdin : '';
+          const sBytes = stdinText ? enc.encode(stdinText) : null;
+          let pos = 0;
+          pyodide.setStdin({ stdin: () => (sBytes && pos < sBytes.length ? sBytes[pos++] : null) });
+        }
+        let exitCode = 0;
+        let peakMemoryBytes = 1024 * 1024;
+        const execStartMs = Date.now();
+        try {
+          await pyodide.runPythonAsync(String(msg.runnerWrapper || ''));
+          emitOut(outDec.decode());
+          emitErr(errDec.decode());
+          safe(() => {
+            const rawPeak = pyodide!.globals?.get?.('_peak');
+            if (typeof rawPeak === 'number' && rawPeak > 0) peakMemoryBytes = rawPeak;
+          });
+        } catch (e) {
+          emitOut(outDec.decode());
+          emitErr(errDec.decode());
+          const em = errMsg(e);
+          if (/SystemExit(?::\s*([0-9]+|None)?)?/.test(em)) {
+            const sm = em.match(/SystemExit(?::\s*([0-9]+))?/);
+            exitCode = sm && sm[1] !== undefined ? parseInt(sm[1], 10) : 0;
+            if (exitCode !== 0) emitErr(`${em}\n`);
+          } else {
+            exitCode = /KeyboardInterrupt/.test(em) ? 130 : 1;
+            emitErr(`${em}\n`);
+          }
+        }
+        const vfsChanges = msg.hasVfs
+          ? collectVfsChanges(pyodide.FS, syncedFiles, execStartMs, snapBytes)
+          : { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
+        selfObj.postMessage({ id, ok: true, result: { exitCode, peakMemoryBytes, vfsChanges } });
+        return;
+      }
+      selfObj.postMessage({ id, ok: false, error: `Unknown Python worker command: ${msg.type}` });
+    } catch (err) {
+      selfObj.postMessage({ id, ok: false, error: errMsg(err) });
+    }
+  };
+}
+
+function createPythonWorkerSource(): string {
+  return `'use strict';(${__pythonWorkerMain.toString()})(self,${STDIN_STATUS_WAIT},${STDIN_STATUS_OK},${STDIN_STATUS_EOF},${STDIN_STATUS_INTERRUPT},${createSyncedFileSnapshot.toString()},${applyPyodideVfsSync.toString()},${collectPyodideVfsChanges.toString()});`;
 }
 
 /**
- * Pyodide (CPython 3.12 WebAssembly) Toolchain Manager with IndexedDB cache.
+ * Pyodide (CPython 3.12 WebAssembly) Toolchain Manager with Web Worker isolation,
+ * SharedArrayBuffer / Service Worker synchronous stdin, and IndexedDB cache.
  */
 export class PythonToolchainManager {
   public readonly options: ExtendedPythonExtensionOptions;
@@ -1454,6 +1892,631 @@ export class PythonToolchainManager {
   private _loadingPromise: Promise<PyodideInstanceLike> | null = null;
   private _micropipLoadedFor: PyodideInstanceLike | null = null;
   private _syncStates = new WeakMap<PyodideInstanceLike, PythonPyodideSyncState>();
+  private _worker: Worker | null = null;
+  private _workerUrl: string | null = null;
+  private _workerProxy: PyodideInstanceLike | null = null;
+  private _workerReady = false;
+  private _workerLoadingPromise: Promise<void> | null = null;
+  private _workerRpcId = 0;
+  private _workerExecId = 0;
+  private _workerPending = new Map<number, WorkerRpcPending>();
+  private _interruptBuffer: Uint8Array | null = null;
+  private _stdinSab: SharedArrayBuffer | null = null;
+  private _stdinCtrl: Int32Array | null = null;
+  private _stdinData: Uint8Array | null = null;
+  private _activeWorkerExec: WorkerActiveExec | null = null;
+  private _workerSyncState: PythonPyodideSyncState = {
+    builtinsSeeded: false,
+    bootstrapped: false,
+    vfsRef: null,
+    vfsId: null,
+    lastSyncedRevision: null,
+    syncedFiles: new Map<string, SyncedFileSnapshot>()
+  };
+  private _swStdinBridge: PythonSwStdinBridge | null = null;
+
+  public setSwStdinBridge(bridge: PythonSwStdinBridge | null): void {
+    this._swStdinBridge = bridge;
+  }
+
+  private _canUseBrowserWorker(): boolean {
+    if (this.options.headlessMock) return false;
+    if (this.pyodide) return false;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+    if (typeof (window as unknown as PythonGlobalScope).loadPyodide === 'function') return false;
+    return (
+      typeof Worker === 'function' &&
+      typeof Blob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    );
+  }
+
+  private _canUseSab(): boolean {
+    return (
+      typeof SharedArrayBuffer === 'function' &&
+      typeof Atomics === 'object' &&
+      Atomics !== null &&
+      typeof globalThis !== 'undefined' &&
+      Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated)
+    );
+  }
+
+  private _resetWorkerSyncState(): void {
+    this._workerSyncState = {
+      builtinsSeeded: false,
+      bootstrapped: false,
+      vfsRef: null,
+      vfsId: null,
+      lastSyncedRevision: null,
+      syncedFiles: new Map<string, SyncedFileSnapshot>()
+    };
+  }
+
+  private _terminateWorker(reason = 'Python worker terminated'): void {
+    const active = this._activeWorkerExec;
+    if (active) {
+      if (active.graceTimer !== null) {
+        clearTimeout(active.graceTimer);
+        active.graceTimer = null;
+      }
+      if (active.cancelStdinWait) {
+        active.cancelStdinWait();
+        active.cancelStdinWait = null;
+      }
+      for (const w of active.stdoutWaiters.splice(0)) w.resolve();
+    }
+    if (this._worker) {
+      try {
+        this._worker.terminate();
+      } catch (err) {
+        void err;
+      }
+      this._worker = null;
+    }
+    this._workerReady = false;
+    this._workerProxy = null;
+    this._micropipLoadedFor = null;
+    this._workerLoadingPromise = null;
+    this._loadingPromise = null;
+    this._interruptBuffer = null;
+    this._stdinSab = null;
+    this._stdinCtrl = null;
+    this._stdinData = null;
+    this._resetWorkerSyncState();
+    const err = this._createAbortError(reason);
+    for (const [, p] of Array.from(this._workerPending.entries())) {
+      p.reject(err);
+    }
+    this._workerPending.clear();
+  }
+
+  public dispose(): void {
+    this._terminateWorker('Python toolchain disposed');
+    if (this._swStdinBridge) {
+      this._swStdinBridge.setHandler(null);
+    }
+    if (
+      this._workerUrl &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      try {
+        URL.revokeObjectURL(this._workerUrl);
+      } catch (err) {
+        void err;
+      }
+    }
+    this._workerUrl = null;
+  }
+
+  private _writeSabStdinReply(status: number, text = ''): void {
+    if (!this._stdinCtrl || !this._stdinData || typeof Atomics !== 'object') return;
+    if (text) {
+      const encoded = PYTHON_UTF8_ENCODER.encode(text);
+      const maxLen = this._stdinData.byteLength;
+      const slice = encoded.byteLength > maxLen ? encoded.subarray(0, maxLen) : encoded;
+      this._stdinData.set(slice, 0);
+      Atomics.store(this._stdinCtrl, 1, slice.byteLength);
+    } else {
+      Atomics.store(this._stdinCtrl, 1, 0);
+    }
+    Atomics.store(this._stdinCtrl, 0, status);
+    Atomics.notify(this._stdinCtrl, 0, 1);
+  }
+
+  public interrupt(reason = 'SIGINT: Interrupted by user (Ctrl+C)'): boolean {
+    const active = this._activeWorkerExec;
+    if (!active) return false;
+    active.interrupted = true;
+    if (active.cancelStdinWait) {
+      active.cancelStdinWait();
+      active.cancelStdinWait = null;
+    }
+    if (this._interruptBuffer) {
+      this._interruptBuffer[0] = 2;
+      if (this._stdinCtrl && Atomics.load(this._stdinCtrl, 0) === STDIN_STATUS_WAIT) {
+        this._writeSabStdinReply(STDIN_STATUS_INTERRUPT);
+      }
+      if (active.graceTimer === null) {
+        active.graceTimer = setTimeout(() => {
+          active.graceTimer = null;
+          if (this._activeWorkerExec === active) {
+            this._terminateWorker(reason);
+            active.settleHardInterrupt();
+          }
+        }, SOFT_INTERRUPT_GRACE_MS);
+      }
+      return true;
+    }
+    this._terminateWorker(reason);
+    active.settleHardInterrupt();
+    return true;
+  }
+
+  private _handleWorkerMessage(ev: MessageEvent): void {
+    const msg = ev && (ev.data as Record<string, unknown>);
+    if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'progress') {
+      this._emitProgress({
+        stage: (msg.stage as PythonToolchainProgress['stage']) || 'downloading',
+        percent: typeof msg.percent === 'number' ? msg.percent : 0,
+        message: typeof msg.message === 'string' ? msg.message : ''
+      });
+      return;
+    }
+
+    if (msg.type === 'stdout') {
+      const active = this._activeWorkerExec;
+      if (active && msg.execId === active.execId) {
+        if (typeof msg.seq === 'number' && msg.seq > active.lastStdoutSeq) {
+          active.lastStdoutSeq = msg.seq;
+          for (let i = active.stdoutWaiters.length - 1; i >= 0; i--) {
+            if (active.lastStdoutSeq >= active.stdoutWaiters[i].seq) {
+              const waiter = active.stdoutWaiters.splice(i, 1)[0];
+              waiter.resolve();
+            }
+          }
+        }
+        if (typeof msg.text === 'string') active.onStdout(msg.text);
+      }
+      return;
+    }
+
+    if (msg.type === 'stderr') {
+      const active = this._activeWorkerExec;
+      if (active && msg.execId === active.execId && typeof msg.text === 'string') {
+        active.onStderr(msg.text);
+      }
+      return;
+    }
+
+    if (msg.type === 'stdin-request') {
+      const active = this._activeWorkerExec;
+      if (!active || msg.execId !== active.execId) {
+        this._writeSabStdinReply(STDIN_STATUS_EOF);
+        return;
+      }
+      const prompt = typeof msg.prompt === 'string' ? msg.prompt : '';
+      void this._resolveInteractiveStdin(active, prompt).then((reply) => {
+        if (reply.status === 'ok') {
+          this._writeSabStdinReply(STDIN_STATUS_OK, reply.value || '');
+        } else if (reply.status === 'eof') {
+          this._writeSabStdinReply(STDIN_STATUS_EOF);
+        } else if (reply.status === 'interrupt') {
+          this._writeSabStdinReply(STDIN_STATUS_INTERRUPT);
+        } else {
+          this._writeSabStdinReply(STDIN_STATUS_ERROR, reply.error || 'Interactive stdin failed');
+        }
+      });
+      return;
+    }
+
+    if (typeof msg.id === 'number') {
+      const pending = this._workerPending.get(msg.id);
+      if (pending) {
+        this._workerPending.delete(msg.id);
+        if (msg.ok) {
+          pending.resolve(msg.result);
+        } else {
+          pending.reject(
+            new Error(typeof msg.error === 'string' ? msg.error : 'Python worker error')
+          );
+        }
+      }
+    }
+  }
+
+  private async _resolveInteractiveStdin(
+    active: WorkerActiveExec,
+    prompt: string,
+    expectedStdoutSeq?: number
+  ): Promise<PythonSwStdinReply> {
+    if (active.interrupted || (active.signal && active.signal.aborted)) {
+      return { status: 'interrupt' };
+    }
+    if (typeof expectedStdoutSeq === 'number' && active.lastStdoutSeq < expectedStdoutSeq) {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, 50);
+        active.stdoutWaiters.push({ seq: expectedStdoutSeq, resolve: finish });
+      });
+    }
+    if (active.interrupted || (active.signal && active.signal.aborted)) {
+      return { status: 'interrupt' };
+    }
+    if (typeof active.onRequestStdin !== 'function') {
+      return { status: 'eof' };
+    }
+
+    return new Promise<PythonSwStdinReply>((resolve) => {
+      let settled = false;
+      const finish = (reply: PythonSwStdinReply) => {
+        if (settled) return;
+        settled = true;
+        if (active.cancelStdinWait === onCancel) active.cancelStdinWait = null;
+        if (active.signal) active.signal.removeEventListener('abort', onCancel);
+        resolve(reply);
+      };
+      const onCancel = () => finish({ status: 'interrupt' });
+      active.cancelStdinWait = onCancel;
+      if (active.signal) {
+        if (active.signal.aborted) {
+          onCancel();
+          return;
+        }
+        active.signal.addEventListener('abort', onCancel, { once: true });
+      }
+      Promise.resolve(active.onRequestStdin!(prompt))
+        .then((answer) => {
+          if (active.interrupted || (active.signal && active.signal.aborted)) {
+            finish({ status: 'interrupt' });
+          } else if (answer === null || answer === undefined) {
+            finish({ status: 'eof' });
+          } else {
+            finish({ status: 'ok', value: String(answer) });
+          }
+        })
+        .catch((err) => {
+          if (this._isAbortError(err, active.signal) || active.interrupted) {
+            finish({ status: 'interrupt' });
+          } else {
+            finish({ status: 'error', error: getPythonErrorMessage(err) });
+          }
+        });
+    });
+  }
+
+  private _callWorkerRpc<T>(payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    if (!this._worker) {
+      return Promise.reject(new Error('Python worker is not running'));
+    }
+    const id = ++this._workerRpcId;
+    return new Promise<T>((resolve, reject) => {
+      const cleanup = () => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        this._workerPending.delete(id);
+        cleanup();
+        reject(this._createAbortError());
+      };
+      if (signal) {
+        if (signal.aborted) {
+          reject(this._createAbortError());
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      this._workerPending.set(id, {
+        resolve: (val) => {
+          cleanup();
+          resolve(val as T);
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        }
+      });
+      this._worker!.postMessage({ ...payload, id });
+    });
+  }
+
+  private _raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(this._createAbortError());
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        promise.catch((e) => {
+          void e;
+        });
+        reject(this._createAbortError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (val) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  private _resolveCodeToRun(
+    req: PythonExecuteRequest,
+    targetCwd: string,
+    handleErr: (msg: string) => void
+  ): string | null {
+    if (req.source) return req.source;
+    if (req.entry && req.vfs) {
+      try {
+        return req.vfs.readFileSync(
+          req.entry.startsWith('/') ? req.entry : `${targetCwd}/${req.entry}`,
+          'utf8'
+        );
+      } catch (_err: unknown) {
+        void _err;
+        handleErr(`FileNotFoundError: [Errno 2] No such file or directory: '${req.entry}'\n`);
+        return null;
+      }
+    }
+    return '';
+  }
+
+  private async _ensureWorkerLoaded(signal?: AbortSignal): Promise<void> {
+    if (this._workerReady && this._worker) return;
+    if (signal && signal.aborted) throw this._createAbortError();
+    if (this._workerLoadingPromise) {
+      return this._raceAbort(this._workerLoadingPromise, signal);
+    }
+
+    this._workerLoadingPromise = (async () => {
+      try {
+        if (!this._workerUrl) {
+          const blob = new Blob([createPythonWorkerSource()], { type: 'application/javascript' });
+          this._workerUrl = URL.createObjectURL(blob);
+        }
+        const worker = new Worker(this._workerUrl);
+        this._worker = worker;
+        worker.onmessage = (ev: MessageEvent) => this._handleWorkerMessage(ev);
+        worker.onerror = (ev: ErrorEvent) => {
+          const err = new Error(
+            ev && ev.message ? `Python worker error: ${ev.message}` : 'Python worker crashed'
+          );
+          for (const [, p] of Array.from(this._workerPending.entries())) p.reject(err);
+          this._workerPending.clear();
+          this._workerReady = false;
+          this._workerLoadingPromise = null;
+        };
+
+        let interruptSab: SharedArrayBuffer | null = null;
+        let stdinSab: SharedArrayBuffer | null = null;
+        if (this._canUseSab()) {
+          interruptSab = new SharedArrayBuffer(4);
+          this._interruptBuffer = new Uint8Array(interruptSab);
+          stdinSab = new SharedArrayBuffer(STDIN_SAB_BYTES);
+          this._stdinSab = stdinSab;
+          this._stdinCtrl = new Int32Array(stdinSab, 0, 4);
+          this._stdinData = new Uint8Array(stdinSab, 16);
+        } else {
+          this._interruptBuffer = null;
+          this._stdinSab = null;
+          this._stdinCtrl = null;
+          this._stdinData = null;
+        }
+
+        const swEndpoint =
+          !stdinSab && this._swStdinBridge && this._swStdinBridge.isReady()
+            ? this._swStdinBridge.getEndpoint()
+            : null;
+        const cdn =
+          this.options.cdnBaseUrl ||
+          this.options.indexUrl ||
+          this.options.pyodideIndexUrl ||
+          DEFAULT_PYTHON_CDN_BASE_URL;
+
+        await this._callWorkerRpc<void>(
+          {
+            type: 'init',
+            indexUrl: cdn,
+            preloadPackages: this.options.preloadPackages || [],
+            builtinModules: BUILTIN_PYTHON_MODULES,
+            interruptBuffer: interruptSab,
+            stdinSab,
+            swStdinUrl: swEndpoint ? swEndpoint.url : '',
+            swStdinToken: swEndpoint ? swEndpoint.token : ''
+          },
+          signal
+        );
+        this._workerReady = true;
+      } catch (err) {
+        this._terminateWorker('Python worker initialization failed');
+        if (!this._isAbortError(err, signal)) {
+          this._emitProgress({
+            stage: 'error',
+            percent: 0,
+            message: `Python 3.12 WebAssembly toolchain failed to load (${getPythonErrorMessage(err)}). Run again to retry.`
+          });
+        }
+        throw err;
+      }
+    })();
+
+    return this._workerLoadingPromise;
+  }
+
+  private _buildWorkerVfsSync(
+    vfs: PythonVfsLike,
+    syncState: PythonPyodideSyncState = this._workerSyncState
+  ): WorkerVfsSyncPayload {
+    const vfsId = typeof vfs._getVfsId === 'function' ? vfs._getVfsId() : null;
+    const hasDeltaApi =
+      typeof vfs._getRevision === 'function' && typeof vfs._getDeltaSince === 'function';
+    const vfsMatches =
+      syncState.bootstrapped &&
+      (vfsId !== null ? syncState.vfsId === vfsId : syncState.vfsRef === vfs);
+
+    if (vfsMatches && hasDeltaApi && syncState.lastSyncedRevision !== null) {
+      const delta = vfs._getDeltaSince!(syncState.lastSyncedRevision);
+      if (delta !== null) {
+        const deletedFiles = (Array.isArray(delta.deletedFiles) ? delta.deletedFiles : []).filter(
+          (p) => isWorkspaceFilePath(p)
+        );
+        for (const p of deletedFiles) syncState.syncedFiles.delete(p);
+
+        const deletedDirs = (Array.isArray(delta.deletedDirs) ? delta.deletedDirs : [])
+          .filter((d) => isWorkspaceFilePath(d))
+          .sort((a, b) => b.length - a.length);
+        for (const dirPath of deletedDirs) {
+          const pref = dirPath.endsWith('/') ? dirPath : `${dirPath}/`;
+          for (const existing of Array.from(syncState.syncedFiles.keys())) {
+            if (existing.startsWith(pref)) syncState.syncedFiles.delete(existing);
+          }
+        }
+
+        const createdDirs = (Array.isArray(delta.createdDirs) ? delta.createdDirs : []).filter(
+          (d) => isWorkspaceDirPath(d)
+        );
+        const modifiedFiles: Record<string, Uint8Array> = {};
+        if (delta.modifiedFiles && typeof delta.modifiedFiles === 'object') {
+          for (const [fp, rawContent] of Object.entries(delta.modifiedFiles)) {
+            if (!isWorkspaceFilePath(fp)) continue;
+            const bytes = toPythonBytes(rawContent).slice();
+            modifiedFiles[fp] = bytes;
+            syncState.syncedFiles.set(fp, createSyncedFileSnapshot(bytes));
+          }
+        }
+        syncState.lastSyncedRevision =
+          typeof delta.toRevision === 'number' ? delta.toRevision : vfs._getRevision!();
+        return { mode: 'delta', deletedFiles, deletedDirs, createdDirs, modifiedFiles };
+      }
+    }
+
+    const bootstrapRev = typeof vfs._getRevision === 'function' ? vfs._getRevision() : null;
+    const nextSyncedFiles = new Map<string, SyncedFileSnapshot>();
+    const dirs: string[] = ['/workspace'];
+    const files: Record<string, Uint8Array> = {};
+
+    const walkVfs = (dirPath: string) => {
+      try {
+        const entries = vfs.readdirSync(dirPath);
+        for (const entry of entries) {
+          if (!entry || entry === '.' || entry === '..') continue;
+          const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
+          try {
+            const st = vfs.statSync(fullPath);
+            if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
+              dirs.push(fullPath);
+              walkVfs(fullPath);
+            } else {
+              const bytes = toPythonBytes(vfs.readFileSync(fullPath)).slice();
+              files[fullPath] = bytes;
+              nextSyncedFiles.set(fullPath, createSyncedFileSnapshot(bytes));
+            }
+          } catch (err) {
+            void err;
+          }
+        }
+      } catch (err) {
+        void err;
+      }
+    };
+    walkVfs('/workspace');
+
+    syncState.bootstrapped = true;
+    syncState.vfsRef = vfs;
+    syncState.vfsId = vfsId;
+    syncState.lastSyncedRevision = bootstrapRev;
+    syncState.syncedFiles = nextSyncedFiles;
+    return { mode: 'full', dirs, files };
+  }
+
+  private _applyWorkerVfsChanges(
+    vfs: PythonVfsLike,
+    rawChanges: PythonVfsChanges,
+    syncState: PythonPyodideSyncState = this._workerSyncState
+  ): PythonVfsChanges {
+    const applied: PythonVfsChanges = { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
+    for (const dirPath of rawChanges.createdDirs || []) {
+      const existed = typeof vfs.existsSync === 'function' ? vfs.existsSync(dirPath) : false;
+      if (!existed) {
+        applied.createdDirs.push(dirPath);
+        if (typeof vfs.mkdirSync === 'function') {
+          try {
+            vfs.mkdirSync(dirPath, { recursive: true });
+          } catch (err) {
+            void err;
+          }
+        }
+      }
+    }
+    for (const [filePath, rawBytes] of Object.entries(rawChanges.modifiedFiles || {})) {
+      const bytes = toPythonBytes(rawBytes);
+      const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
+      if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
+        try {
+          vfs.mkdirSync(parentDir, { recursive: true });
+        } catch (err) {
+          void err;
+        }
+      }
+      try {
+        vfs.writeFileSync(filePath, bytes);
+        syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
+        applied.modifiedFiles[filePath] = bytes;
+      } catch (err) {
+        void err;
+      }
+    }
+    for (const delPath of rawChanges.deletedFiles || []) {
+      if (typeof vfs.unlinkSync === 'function') {
+        try {
+          vfs.unlinkSync(delPath);
+          applied.deletedFiles.push(delPath);
+        } catch (err) {
+          void err;
+        }
+      }
+      syncState.syncedFiles.delete(delPath);
+    }
+    if (typeof vfs._getRevision === 'function') {
+      syncState.lastSyncedRevision = vfs._getRevision();
+    }
+    return applied;
+  }
+
+  private _buildRunnerWrapper(
+    codeToRun: string,
+    fileLabel: string,
+    targetCwd: string,
+    normalizedFilters: string[],
+    repl: boolean,
+    interactiveInputMode: 'worker-bridge' | 'none'
+  ): string {
+    const L = JSON.stringify(fileLabel);
+    const C = JSON.stringify(codeToRun);
+    const W = JSON.stringify(targetCwd);
+    const F = JSON.stringify(normalizedFilters.length > 0 ? normalizedFilters : null);
+    const evict = repl
+      ? ''
+      : `\nfor _cl_mod_name, _cl_mod in list(sys.modules.items()):\n if _cl_mod is None: continue\n _f = getattr(_cl_mod, '__file__', None)\n _w = isinstance(_f, str) and (os.path.normpath(_f) == '/workspace' or os.path.normpath(_f).startswith('/workspace/'))\n if not _w:\n  try:\n   for _p in (getattr(_cl_mod, '__path__', None) or ()):\n    if isinstance(_p, str) and (os.path.normpath(_p) == '/workspace' or os.path.normpath(_p).startswith('/workspace/')): _w = True; break\n  except Exception: pass\n if _w: sys.modules.pop(_cl_mod_name, None)\nimportlib.invalidate_caches()\n`;
+    const hook =
+      interactiveInputMode === 'worker-bridge'
+        ? `\nimport js as _j\ndef _in(_p=''):\n sys.stdout.flush();sys.stderr.flush()\n _r=_j.__codelabReadStdin('' if _p is None else str(_p))\n _s=getattr(_r,'status','error')\n if _s=='ok':return str(getattr(_r,'value',''))\n if _s=='eof':raise EOFError('EOF when reading a line')\n if _s=='interrupt':raise KeyboardInterrupt()\n raise RuntimeError(str(getattr(_r,'error','Interactive stdin unavailable')))\nbuiltins.input=_in\n`
+        : '';
+    return `import os,sys,builtins,importlib,tracemalloc\n_cl_target_cwd = ${W}\ntry:\n os.makedirs(_cl_target_cwd,exist_ok=True);os.chdir(_cl_target_cwd)\nexcept Exception:\n os.makedirs('/workspace',exist_ok=True);os.chdir('/workspace')\nfor _d in('/usr/lib/python','/workspace',_cl_target_cwd):\n if _d not in sys.path:sys.path.insert(0,_d)${evict}\ntry:\n import codelab_test as _t\n if hasattr(_t,'_reset_codelab_test'):_t._reset_codelab_test()\n if hasattr(_t,'_set_test_filter'):_t._set_test_filter(${F})\nexcept Exception:pass\n_oi=builtins.input${hook}\n_ns={'__name__':'__main__','__file__':${L},'__builtins__':__builtins__}\ntracemalloc.start()\ntry:\n exec(compile(${C},${L},'exec'),_ns)\nfinally:\n builtins.input=_oi\n _,_peak=tracemalloc.get_traced_memory()\n tracemalloc.stop()\n`;
+  }
 
   private _getSyncState(pyodide: PyodideInstanceLike): PythonPyodideSyncState {
     let state = this._syncStates.get(pyodide);
@@ -1481,11 +2544,34 @@ export class PythonToolchainManager {
   }
 
   public isLoaded(): boolean {
-    return this.pyodide !== null;
+    return this.pyodide !== null || this._workerReady;
   }
 
   public async preload(signal?: AbortSignal): Promise<PyodideInstanceLike> {
+    if (this._canUseBrowserWorker()) {
+      await this._ensureWorkerLoaded(signal);
+      return this._createWorkerProxyInstance();
+    }
     return this.ensureLoaded(signal);
+  }
+
+  private _createWorkerProxyInstance(): PyodideInstanceLike {
+    if (!this._workerProxy) {
+      this._workerProxy = {
+        FS: {
+          mkdirTree() {},
+          writeFile() {},
+          readFile() {
+            return '';
+          }
+        },
+        runPythonAsync: async (code: string) =>
+          this._callWorkerRpc<unknown>({ type: 'runPython', code }),
+        loadPackage: async (pkg: string) =>
+          this._callWorkerRpc<unknown>({ type: 'loadPackage', pkg })
+      };
+    }
+    return this._workerProxy;
   }
 
   private _emitProgress(evt: PythonToolchainProgress) {
@@ -1499,8 +2585,6 @@ export class PythonToolchainManager {
       }
     }
   }
-
-  private static _scriptPromises = new Map<string, Promise<void>>();
 
   private _createAbortError(message = 'Python toolchain download cancelled'): Error {
     const err = new Error(message);
@@ -1520,25 +2604,15 @@ export class PythonToolchainManager {
 
   public async ensureLoaded(signal?: AbortSignal): Promise<PyodideInstanceLike> {
     if (this.pyodide) return this.pyodide;
+    if (this._canUseBrowserWorker()) {
+      await this._ensureWorkerLoaded(signal);
+      return this._createWorkerProxyInstance();
+    }
     if (signal && signal.aborted) {
       throw this._createAbortError();
     }
     if (this._loadingPromise) {
-      if (!signal) return this._loadingPromise;
-      return new Promise<PyodideInstanceLike>((resolve, reject) => {
-        const onAbort = () => reject(this._createAbortError());
-        signal.addEventListener('abort', onAbort, { once: true });
-        this._loadingPromise!.then(
-          (val) => {
-            signal.removeEventListener('abort', onAbort);
-            resolve(val);
-          },
-          (err) => {
-            signal.removeEventListener('abort', onAbort);
-            reject(err);
-          }
-        );
-      });
+      return this._raceAbort(this._loadingPromise, signal);
     }
 
     this._loadingPromise = (async (): Promise<PyodideInstanceLike> => {
@@ -1549,7 +2623,7 @@ export class PythonToolchainManager {
           message: 'Initializing CPython 3.12 WebAssembly (Pyodide)...'
         });
 
-        // Browser environment: load pyodide.js from CDN (deduplicated across concurrent instances)
+        // Fallback when Worker is unavailable (e.g. Node/Bun test harness mocking window.loadPyodide)
         if (
           typeof window !== 'undefined' &&
           typeof document !== 'undefined' &&
@@ -1561,130 +2635,19 @@ export class PythonToolchainManager {
             this.options.indexUrl ||
             this.options.pyodideIndexUrl ||
             DEFAULT_PYTHON_CDN_BASE_URL;
-          const scriptUrl = `${cdn.replace(/\/+$/, '')}/pyodide.js`;
-          if (!win.loadPyodide) {
-            let scriptPromise = PythonToolchainManager._scriptPromises.get(scriptUrl);
-            if (!scriptPromise) {
-              scriptPromise = new Promise<void>((resolve, reject) => {
-                const existing =
-                  typeof document.querySelector === 'function'
-                    ? (document.querySelector(
-                        `script[data-codelab-pyodide="${scriptUrl}"]`
-                      ) as HTMLScriptElement | null)
-                    : null;
-                if (existing && win.loadPyodide) {
-                  resolve();
-                  return;
-                }
-                const script = document.createElement('script');
-                script.src = scriptUrl;
-                script.setAttribute('data-codelab-pyodide', scriptUrl);
-                const cleanup = () => {
-                  if (signal) signal.removeEventListener('abort', onAbort);
-                };
-                const onAbort = () => {
-                  cleanup();
-                  PythonToolchainManager._scriptPromises.delete(scriptUrl);
-                  try {
-                    if (script.parentNode) script.parentNode.removeChild(script);
-                  } catch (rmErr) {
-                    void rmErr;
-                  }
-                  reject(this._createAbortError());
-                };
-                if (signal) {
-                  if (signal.aborted) {
-                    onAbort();
-                    return;
-                  }
-                  signal.addEventListener('abort', onAbort, { once: true });
-                }
-                script.onload = () => {
-                  cleanup();
-                  resolve();
-                };
-                script.onerror = () => {
-                  cleanup();
-                  PythonToolchainManager._scriptPromises.delete(scriptUrl);
-                  reject(new Error(`Failed to load pyodide.js from ${scriptUrl}`));
-                };
-                document.head.appendChild(script);
-              });
-              PythonToolchainManager._scriptPromises.set(scriptUrl, scriptPromise);
-            }
-            if (signal) {
-              await new Promise<void>((resolve, reject) => {
-                if (signal.aborted) {
-                  reject(this._createAbortError());
-                  return;
-                }
-                const onAbort = () => reject(this._createAbortError());
-                signal.addEventListener('abort', onAbort, { once: true });
-                scriptPromise!.then(
-                  () => {
-                    signal.removeEventListener('abort', onAbort);
-                    resolve();
-                  },
-                  (err) => {
-                    signal.removeEventListener('abort', onAbort);
-                    reject(err);
-                  }
-                );
-              });
-            } else {
-              await scriptPromise;
-            }
-          }
-
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
-
           this._emitProgress({
             stage: 'extracting',
             percent: 50,
             message: 'Bootstrapping Python runtime environment...'
           });
-
-          const loadPyodideFn = win.loadPyodide;
-          if (!loadPyodideFn) {
-            throw new Error(`loadPyodide is unavailable after loading ${scriptUrl}`);
+          if (!win.loadPyodide) {
+            throw new Error(`Web Worker and loadPyodide are unavailable for ${cdn}`);
           }
-          const loadPromise = Promise.resolve(loadPyodideFn({ indexURL: cdn }));
-          let loadedPyodide: PyodideInstanceLike;
-          if (signal) {
-            loadedPyodide = await new Promise<PyodideInstanceLike>((resolve, reject) => {
-              if (signal.aborted) {
-                loadPromise.catch((lateErr) => {
-                  void lateErr;
-                });
-                reject(this._createAbortError());
-                return;
-              }
-              const onAbort = () => {
-                loadPromise.catch((lateErr) => {
-                  void lateErr;
-                });
-                reject(this._createAbortError());
-              };
-              signal.addEventListener('abort', onAbort, { once: true });
-              loadPromise.then(
-                (py) => {
-                  signal.removeEventListener('abort', onAbort);
-                  resolve(py);
-                },
-                (err) => {
-                  signal.removeEventListener('abort', onAbort);
-                  reject(err);
-                }
-              );
-            });
-          } else {
-            loadedPyodide = await loadPromise;
-          }
-          if (signal && signal.aborted) {
-            throw this._createAbortError();
-          }
+          const loadedPyodide = await this._raceAbort(
+            Promise.resolve(win.loadPyodide({ indexURL: cdn })),
+            signal
+          );
+          if (signal && signal.aborted) throw this._createAbortError();
           this.pyodide = loadedPyodide;
         } else {
           // Node / Bun headless mock toolchain for hermetic offline test runs (binary-safe)
@@ -1980,13 +2943,13 @@ export class PythonToolchainManager {
     packages: string[],
     options: PythonInstallPackagesOptions = {}
   ): Promise<{ ok: boolean; installed: string[]; error?: string }> {
-    const pyodide = await this.ensureLoaded();
     const specs = packages
       .map((p) => String(p || '').trim())
       .filter((p) => p && !p.startsWith('-'));
     if (specs.length === 0) {
       return { ok: true, installed: [] };
     }
+    const pyodide = await this.ensureLoaded();
 
     const installed: string[] = [];
     const useMicropipDirectly = Boolean(options.noDeps || options.upgrade);
@@ -2222,6 +3185,19 @@ export class PythonToolchainManager {
       if (req.onStderr) req.onStderr(msg);
     };
 
+    if (this._canUseBrowserWorker()) {
+      return this._executeInWorker(
+        req,
+        start,
+        normalizedFilters,
+        testResults,
+        handleOut,
+        handleErr,
+        () => stdoutAcc,
+        () => stderrAcc
+      );
+    }
+
     let pyodide: PyodideInstanceLike;
     try {
       pyodide = await this.ensureLoaded(req.signal);
@@ -2256,164 +3232,8 @@ export class PythonToolchainManager {
     // 1. Sync VFS files into Pyodide FS (incremental revision delta when possible, else full bootstrap + prune)
     const vfs = req.vfs;
     if (vfs && pyodide.FS) {
-      const pyFs = pyodide.FS;
-      const vfsId = typeof vfs._getVfsId === 'function' ? vfs._getVfsId() : null;
-      const hasDeltaApi =
-        typeof vfs._getRevision === 'function' && typeof vfs._getDeltaSince === 'function';
-      const vfsMatches =
-        syncState.bootstrapped &&
-        (vfsId !== null ? syncState.vfsId === vfsId : syncState.vfsRef === vfs);
-
-      let appliedDelta = false;
-      if (vfsMatches && hasDeltaApi && syncState.lastSyncedRevision !== null) {
-        const delta = vfs._getDeltaSince!(syncState.lastSyncedRevision);
-        if (delta !== null) {
-          const deletedFiles = Array.isArray(delta.deletedFiles) ? delta.deletedFiles : [];
-          for (const filePath of deletedFiles) {
-            if (!isWorkspaceFilePath(filePath)) continue;
-            if (typeof pyFs.unlink === 'function') {
-              try {
-                pyFs.unlink(filePath);
-              } catch (err) {
-                void err;
-              }
-            }
-            syncState.syncedFiles.delete(filePath);
-          }
-
-          const deletedDirs = Array.isArray(delta.deletedDirs)
-            ? delta.deletedDirs
-                .filter((d) => isWorkspaceFilePath(d))
-                .sort((a, b) => b.length - a.length)
-            : [];
-          for (const dirPath of deletedDirs) {
-            removePyodideDirRecursive(pyFs, dirPath, syncState.syncedFiles);
-          }
-
-          const createdDirs = Array.isArray(delta.createdDirs) ? delta.createdDirs : [];
-          if (typeof pyFs.mkdirTree === 'function') {
-            for (const dirPath of createdDirs) {
-              if (!isWorkspaceDirPath(dirPath)) continue;
-              try {
-                pyFs.mkdirTree(dirPath);
-              } catch (err) {
-                void err;
-              }
-            }
-          }
-
-          const modifiedFiles =
-            delta.modifiedFiles && typeof delta.modifiedFiles === 'object'
-              ? delta.modifiedFiles
-              : {};
-          for (const [filePath, rawContent] of Object.entries(modifiedFiles)) {
-            if (!isWorkspaceFilePath(filePath)) continue;
-            try {
-              const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
-              if (typeof pyFs.mkdirTree === 'function') {
-                pyFs.mkdirTree(parentDir);
-              }
-              const bytes = toPythonBytes(rawContent);
-              pyFs.writeFile(filePath, bytes);
-              syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
-            } catch (err) {
-              void err;
-            }
-          }
-
-          syncState.lastSyncedRevision =
-            typeof delta.toRevision === 'number' ? delta.toRevision : vfs._getRevision!();
-          appliedDelta = true;
-        }
-      }
-
-      if (!appliedDelta) {
-        const bootstrapRev = typeof vfs._getRevision === 'function' ? vfs._getRevision() : null;
-        const nextSyncedFiles = new Map<string, SyncedFileSnapshot>();
-        const nextSyncedDirs = new Set<string>(['/workspace']);
-
-        const syncVfsDir = (dirPath: string) => {
-          try {
-            if (typeof pyFs.mkdirTree === 'function') {
-              pyFs.mkdirTree(dirPath);
-            }
-            const entries = vfs.readdirSync(dirPath);
-            for (const entry of entries) {
-              if (!entry || entry === '.' || entry === '..') continue;
-              const fullPath = `${dirPath === '/' ? '' : dirPath}/${entry}`;
-              try {
-                const st = vfs.statSync(fullPath);
-                if (st && typeof st.isDirectory === 'function' && st.isDirectory()) {
-                  nextSyncedDirs.add(fullPath);
-                  syncVfsDir(fullPath);
-                } else {
-                  const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/workspace';
-                  if (typeof pyFs.mkdirTree === 'function') {
-                    pyFs.mkdirTree(parentDir);
-                  }
-                  const rawContent = vfs.readFileSync(fullPath);
-                  const bytes = toPythonBytes(rawContent);
-                  pyFs.writeFile(fullPath, bytes);
-                  nextSyncedFiles.set(fullPath, createSyncedFileSnapshot(bytes));
-                }
-              } catch (err) {
-                void err;
-              }
-            }
-          } catch (err) {
-            void err;
-          }
-        };
-        syncVfsDir('/workspace');
-
-        // Prune stale files and directories in Pyodide FS that no longer exist in VFS before execution
-        if (typeof pyFs.readdir === 'function' && typeof pyFs.unlink === 'function') {
-          const readdir = pyFs.readdir.bind(pyFs);
-          const unlink = pyFs.unlink.bind(pyFs);
-          const pruneStalePyodideFiles = (dirPath: string) => {
-            try {
-              const pyEntries = readdir(dirPath);
-              for (const f of pyEntries) {
-                if (!f || f === '.' || f === '..') continue;
-                const p = `${dirPath}/${f}`;
-                let isDir = false;
-                if (typeof pyFs.stat === 'function' && typeof pyFs.isDir === 'function') {
-                  try {
-                    isDir = Boolean(pyFs.isDir(pyFs.stat(p).mode));
-                  } catch (err) {
-                    void err;
-                  }
-                }
-                if (isDir) {
-                  pruneStalePyodideFiles(p);
-                  if (!nextSyncedDirs.has(p) && typeof pyFs.rmdir === 'function') {
-                    try {
-                      pyFs.rmdir(p);
-                    } catch (err) {
-                      void err;
-                    }
-                  }
-                } else if (!nextSyncedFiles.has(p)) {
-                  try {
-                    unlink(p);
-                  } catch (err) {
-                    void err;
-                  }
-                }
-              }
-            } catch (err) {
-              void err;
-            }
-          };
-          pruneStalePyodideFiles('/workspace');
-        }
-
-        syncState.bootstrapped = true;
-        syncState.vfsRef = vfs;
-        syncState.vfsId = vfsId;
-        syncState.lastSyncedRevision = bootstrapRev;
-        syncState.syncedFiles = nextSyncedFiles;
-      }
+      const syncPayload = this._buildWorkerVfsSync(vfs, syncState);
+      applyPyodideVfsSync(pyodide.FS, syncPayload, syncState.syncedFiles, createSyncedFileSnapshot);
     }
 
     // Ensure resolved working directory exists in Pyodide FS before executing user code
@@ -2438,28 +3258,17 @@ export class PythonToolchainManager {
       }
     }
 
-    let codeToRun = req.source;
-    if (!codeToRun && req.entry && vfs) {
-      try {
-        codeToRun = vfs.readFileSync(
-          req.entry.startsWith('/') ? req.entry : `${targetCwd}/${req.entry}`,
-          'utf8'
-        );
-      } catch (_err: unknown) {
-        void _err;
-        handleErr(`FileNotFoundError: [Errno 2] No such file or directory: '${req.entry}'\n`);
-        return {
-          ok: false,
-          exitCode: 1,
-          stdout: stdoutAcc,
-          stderr: stderrAcc,
-          peakMemoryBytes: 0,
-          durationMs: performance.now() - start
-        };
-      }
+    const codeToRun = this._resolveCodeToRun(req, targetCwd, handleErr);
+    if (codeToRun === null) {
+      return {
+        ok: false,
+        exitCode: 1,
+        stdout: stdoutAcc,
+        stderr: stderrAcc,
+        peakMemoryBytes: 0,
+        durationMs: performance.now() - start
+      };
     }
-
-    codeToRun = codeToRun || '';
 
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
@@ -2469,29 +3278,7 @@ export class PythonToolchainManager {
       if (typeof window !== 'undefined' && pyodide.setStdout) {
         pyodide.setStdout({ batched: (msg: string) => handleOut(msg + '\n') });
         pyodide.setStderr?.({ batched: (msg: string) => handleErr(msg + '\n') });
-        let effectiveStdin = req.stdin || '';
-        let prePromptedInteractive = false;
-        if (
-          !effectiveStdin &&
-          typeof req.onRequestStdin === 'function' &&
-          /\binput\s*\(/.test(codeToRun)
-        ) {
-          const promptMatches = Array.from(
-            codeToRun.matchAll(/\binput\s*\(\s*(?:(['"])((?:\\.|(?!\1).)*)\1)?\s*\)/g)
-          );
-          const collectedLines: string[] = [];
-          const maxPrompts = Math.min(8, Math.max(1, promptMatches.length));
-          for (let pi = 0; pi < maxPrompts; pi++) {
-            const rawPrompt = promptMatches[pi]?.[2] || '';
-            const ans = await req.onRequestStdin(rawPrompt);
-            if (ans === null || ans === undefined) break;
-            collectedLines.push(String(ans));
-          }
-          if (collectedLines.length > 0) {
-            effectiveStdin = collectedLines.join('\n') + '\n';
-            prePromptedInteractive = true;
-          }
-        }
+        const effectiveStdin = req.stdin || '';
         if (pyodide.setStdin) {
           if (effectiveStdin) {
             const stdinBytes = new TextEncoder().encode(effectiveStdin);
@@ -2511,81 +3298,14 @@ export class PythonToolchainManager {
           }
         }
 
-        const fileLabel = JSON.stringify(req.entry || '<exec>');
-        const encodedCode = JSON.stringify(codeToRun);
-        const encodedCwd = JSON.stringify(targetCwd);
-        const encodedFilter = JSON.stringify(
-          normalizedFilters.length > 0 ? normalizedFilters : null
+        const runnerWrapper = this._buildRunnerWrapper(
+          codeToRun,
+          req.entry || '<exec>',
+          targetCwd,
+          normalizedFilters,
+          Boolean(req.repl),
+          'none'
         );
-        const evictWorkspaceModulesBlock = req.repl
-          ? ''
-          : `
-_cl_evict = []
-for _cl_mod_name, _cl_mod in list(sys.modules.items()):
-    if _cl_mod is None:
-        continue
-    _cl_in_ws = False
-    _cl_mod_file = getattr(_cl_mod, '__file__', None)
-    if isinstance(_cl_mod_file, str):
-        _cl_norm_file = os.path.normpath(_cl_mod_file)
-        if _cl_norm_file == '/workspace' or _cl_norm_file.startswith('/workspace/'):
-            _cl_in_ws = True
-    if not _cl_in_ws:
-        _cl_mod_path = getattr(_cl_mod, '__path__', None)
-        if _cl_mod_path is not None:
-            try:
-                for _cl_p in _cl_mod_path:
-                    if isinstance(_cl_p, str):
-                        _cl_norm_p = os.path.normpath(_cl_p)
-                        if _cl_norm_p == '/workspace' or _cl_norm_p.startswith('/workspace/'):
-                            _cl_in_ws = True
-                            break
-            except Exception:
-                pass
-    if _cl_in_ws:
-        _cl_evict.append(_cl_mod_name)
-for _cl_mod_name in _cl_evict:
-    sys.modules.pop(_cl_mod_name, None)
-importlib.invalidate_caches()
-`;
-        const runnerWrapper = `
-import os, sys, builtins, importlib, tracemalloc
-_cl_target_cwd = ${encodedCwd}
-try:
-    if not os.path.isdir(_cl_target_cwd):
-        os.makedirs(_cl_target_cwd, exist_ok=True)
-    os.chdir(_cl_target_cwd)
-except Exception:
-    os.makedirs('/workspace', exist_ok=True)
-    os.chdir('/workspace')
-if '/usr/lib/python' not in sys.path:
-    sys.path.insert(0, '/usr/lib/python')
-if '/workspace' not in sys.path:
-    sys.path.insert(0, '/workspace')
-if _cl_target_cwd != '/workspace' and _cl_target_cwd not in sys.path:
-    sys.path.insert(0, _cl_target_cwd)
-${evictWorkspaceModulesBlock}
-try:
-    import codelab_test as _cl_test_mod
-    if hasattr(_cl_test_mod, '_reset_codelab_test'):
-        _cl_test_mod._reset_codelab_test()
-    if hasattr(_cl_test_mod, '_set_test_filter'):
-        _cl_test_mod._set_test_filter(${encodedFilter})
-except Exception:
-    pass
-
-_cl_orig_input = builtins.input
-${prePromptedInteractive ? `builtins.input = lambda _prompt='': sys.stdin.readline().rstrip('\\r\\n')` : ''}
-_cl_user_code = ${encodedCode}
-_cl_ns = {'__name__': '__main__', '__file__': ${fileLabel}, '__builtins__': __builtins__}
-tracemalloc.start()
-try:
-    exec(compile(_cl_user_code, ${fileLabel}, 'exec'), _cl_ns)
-finally:
-    builtins.input = _cl_orig_input
-    _, _peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-`;
         await pyodide.runPythonAsync(runnerWrapper);
         if (pyodide.globals && typeof pyodide.globals.get === 'function') {
           try {
@@ -2625,102 +3345,19 @@ finally:
     }
 
     // 2. Selectively sync back changed/new files from Pyodide FS into VFS + propagate Python deletions
-    const vfsChanges: PythonVfsChanges = {
-      createdDirs: [],
-      modifiedFiles: {},
-      deletedFiles: []
-    };
-    const postPyFs = pyodide.FS;
-    if (vfs && postPyFs && typeof postPyFs.readdir === 'function') {
-      const pyFs = postPyFs;
-      const readdir = postPyFs.readdir.bind(postPyFs);
-      const pyFilesAfter = new Set<string>();
-      const syncBackPyodideDir = (dirPath: string) => {
-        try {
-          const entries = readdir(dirPath);
-          for (const f of entries) {
-            if (!f || f === '.' || f === '..') continue;
-            const p = `${dirPath}/${f}`;
-            try {
-              let isDir = false;
-              let st: PyodideFsStatLike | null = null;
-              if (typeof pyFs.stat === 'function') {
-                st = pyFs.stat(p);
-                if (typeof pyFs.isDir === 'function') {
-                  isDir = Boolean(pyFs.isDir(st.mode));
-                }
-              }
-              if (isDir) {
-                const existedInVfs =
-                  typeof vfs.existsSync === 'function' ? vfs.existsSync(p) : false;
-                if (!existedInVfs) {
-                  vfsChanges.createdDirs.push(p);
-                  if (typeof vfs.mkdirSync === 'function') {
-                    vfs.mkdirSync(p, { recursive: true });
-                  }
-                }
-                syncBackPyodideDir(p);
-              } else {
-                pyFilesAfter.add(p);
-                const prevSnap = syncState.syncedFiles.get(p);
-                if (prevSnap && st) {
-                  const mtimeMs = getPyodideStatMtimeMs(st);
-                  if (
-                    typeof st.size === 'number' &&
-                    st.size === prevSnap.size &&
-                    mtimeMs !== null &&
-                    mtimeMs < execStartMs
-                  ) {
-                    continue;
-                  }
-                }
-                const rawBytes = pyFs.readFile(p);
-                const bytes = toPythonBytes(rawBytes);
-                const nextSnap = createSyncedFileSnapshot(bytes);
-                if (
-                  prevSnap &&
-                  prevSnap.size === nextSnap.size &&
-                  prevSnap.hash1 === nextSnap.hash1 &&
-                  prevSnap.hash2 === nextSnap.hash2
-                ) {
-                  continue;
-                }
-                const parentDir = p.slice(0, p.lastIndexOf('/')) || '/workspace';
-                if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
-                  vfs.mkdirSync(parentDir, { recursive: true });
-                }
-                vfs.writeFileSync(p, bytes);
-                syncState.syncedFiles.set(p, nextSnap);
-                vfsChanges.modifiedFiles[p] = bytes;
-              }
-            } catch (err) {
-              void err;
-            }
-          }
-        } catch (err) {
-          void err;
-        }
-      };
-      syncBackPyodideDir('/workspace');
-
-      for (const existedBefore of Array.from(syncState.syncedFiles.keys())) {
-        if (!pyFilesAfter.has(existedBefore)) {
-          if (typeof vfs.unlinkSync === 'function') {
-            try {
-              vfs.unlinkSync(existedBefore);
-              vfsChanges.deletedFiles.push(existedBefore);
-            } catch (err) {
-              void err;
-            }
-          }
-          syncState.syncedFiles.delete(existedBefore);
-        }
-      }
-
-      if (typeof vfs._getRevision === 'function') {
-        syncState.lastSyncedRevision = vfs._getRevision();
-      }
-    }
+    const vfsChanges: PythonVfsChanges =
+      vfs && pyodide.FS && typeof pyodide.FS.readdir === 'function'
+        ? this._applyWorkerVfsChanges(
+            vfs,
+            collectPyodideVfsChanges(
+              pyodide.FS,
+              syncState.syncedFiles,
+              execStartMs,
+              createSyncedFileSnapshot
+            ),
+            syncState
+          )
+        : { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
 
     const durationMs = performance.now() - start;
 
@@ -2731,6 +3368,186 @@ finally:
       stderr: stderrAcc,
       peakMemoryBytes,
       durationMs,
+      testResults,
+      vfsChanges
+    };
+  }
+
+  private async _executeInWorker(
+    req: PythonExecuteRequest,
+    start: number,
+    normalizedFilters: string[],
+    testResults: TestResultItem[],
+    handleOut: (msg: string) => void,
+    handleErr: (msg: string) => void,
+    getStdout: () => string,
+    getStderr: () => string
+  ): Promise<PythonCompileResult> {
+    try {
+      await this._ensureWorkerLoaded(req.signal);
+    } catch (err: unknown) {
+      if (this._isAbortError(err, req.signal)) {
+        return {
+          ok: false,
+          exitCode: 130,
+          stdout: getStdout(),
+          stderr: getStderr(),
+          peakMemoryBytes: 0,
+          durationMs: performance.now() - start,
+          testResults
+        };
+      }
+      handleErr(`Python 3.12 toolchain failed to load: ${getPythonErrorMessage(err)}\n`);
+      return {
+        ok: false,
+        exitCode: 1,
+        stdout: getStdout(),
+        stderr: getStderr(),
+        peakMemoryBytes: 0,
+        durationMs: performance.now() - start,
+        testResults
+      };
+    }
+
+    const targetCwd = normalizeWorkspaceCwd(req.cwd);
+    const vfs = req.vfs;
+    const codeToRun = this._resolveCodeToRun(req, targetCwd, handleErr);
+    if (codeToRun === null) {
+      return {
+        ok: false,
+        exitCode: 1,
+        stdout: getStdout(),
+        stderr: getStderr(),
+        peakMemoryBytes: 0,
+        durationMs: performance.now() - start
+      };
+    }
+
+    const vfsSync = vfs ? this._buildWorkerVfsSync(vfs) : null;
+    const interactiveStdin = !req.stdin && typeof req.onRequestStdin === 'function';
+    const runnerWrapper = this._buildRunnerWrapper(
+      codeToRun,
+      req.entry || '<exec>',
+      targetCwd,
+      normalizedFilters,
+      Boolean(req.repl),
+      interactiveStdin ? 'worker-bridge' : 'none'
+    );
+
+    const swEndpoint =
+      !this._stdinSab && this._swStdinBridge && this._swStdinBridge.isReady()
+        ? this._swStdinBridge.getEndpoint()
+        : null;
+    const execId = ++this._workerExecId;
+
+    let hardResolve: (() => void) | null = null;
+    const hardInterruptPromise = new Promise<WorkerExecResultPayload>((resolve) => {
+      hardResolve = () =>
+        resolve({
+          exitCode: 130,
+          peakMemoryBytes: 0,
+          vfsChanges: { createdDirs: [], modifiedFiles: {}, deletedFiles: [] }
+        });
+    });
+
+    const activeExec: WorkerActiveExec = {
+      execId,
+      onStdout: handleOut,
+      onStderr: handleErr,
+      onRequestStdin: req.onRequestStdin,
+      signal: req.signal,
+      lastStdoutSeq: 0,
+      stdoutWaiters: [],
+      cancelStdinWait: null,
+      graceTimer: null,
+      interrupted: false,
+      settleHardInterrupt: () => {
+        if (hardResolve) {
+          const fn = hardResolve;
+          hardResolve = null;
+          fn();
+        }
+      }
+    };
+    this._activeWorkerExec = activeExec;
+
+    if (swEndpoint && this._swStdinBridge) {
+      this._swStdinBridge.setHandler((swReq) =>
+        this._resolveInteractiveStdin(activeExec, swReq.prompt, swReq.stdoutSeq)
+      );
+    }
+
+    const onSignalAbort = () => {
+      this.interrupt('SIGINT: Interrupted by user (Ctrl+C)');
+    };
+    if (req.signal) {
+      if (req.signal.aborted) {
+        onSignalAbort();
+      } else {
+        req.signal.addEventListener('abort', onSignalAbort, { once: true });
+      }
+    }
+
+    let execResult: WorkerExecResultPayload;
+    try {
+      const rpcPromise = this._callWorkerRpc<WorkerExecResultPayload>({
+        type: 'execute',
+        execId,
+        targetCwd,
+        stdin: req.stdin || '',
+        runnerWrapper,
+        vfsSync,
+        hasVfs: Boolean(vfs),
+        swStdinUrl: swEndpoint ? swEndpoint.url : '',
+        swStdinToken: swEndpoint ? swEndpoint.token : ''
+      }).catch((err: unknown) => {
+        if (activeExec.interrupted || this._isAbortError(err, req.signal)) {
+          return {
+            exitCode: 130,
+            peakMemoryBytes: 0,
+            vfsChanges: { createdDirs: [], modifiedFiles: {}, deletedFiles: [] }
+          };
+        }
+        handleErr(`${getPythonErrorMessage(err)}\n`);
+        return {
+          exitCode: 1,
+          peakMemoryBytes: 0,
+          vfsChanges: { createdDirs: [], modifiedFiles: {}, deletedFiles: [] }
+        };
+      });
+
+      execResult = await Promise.race([rpcPromise, hardInterruptPromise]);
+    } finally {
+      if (req.signal) req.signal.removeEventListener('abort', onSignalAbort);
+      if (activeExec.graceTimer !== null) {
+        clearTimeout(activeExec.graceTimer);
+        activeExec.graceTimer = null;
+      }
+      if (activeExec.cancelStdinWait) {
+        activeExec.cancelStdinWait();
+        activeExec.cancelStdinWait = null;
+      }
+      if (this._activeWorkerExec === activeExec) {
+        this._activeWorkerExec = null;
+      }
+      if (this._swStdinBridge) {
+        this._swStdinBridge.setHandler(null);
+      }
+    }
+
+    const exitCode = activeExec.interrupted ? 130 : execResult.exitCode;
+    const vfsChanges =
+      vfs && !activeExec.interrupted && execResult.vfsChanges
+        ? this._applyWorkerVfsChanges(vfs, execResult.vfsChanges)
+        : { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
+
+    return {
+      ok: exitCode === 0,
+      exitCode,
+      stdout: getStdout(),
+      stderr: getStderr(),
+      peakMemoryBytes: execResult.peakMemoryBytes || 1024 * 1024,
+      durationMs: performance.now() - start,
       testResults,
       vfsChanges
     };
@@ -2828,6 +3645,9 @@ function installPythonExtension(
     : options;
 
   const toolchain = new PythonToolchainManager(effectiveOptions);
+  if (workbench && typeof workbench._getSwStdinBridge === 'function') {
+    toolchain.setSwStdinBridge(workbench._getSwStdinBridge());
+  }
   const compilerFn = registerPythonCompilerOnRuntime(toolchain);
 
   if (!workbench) return toolchain;
