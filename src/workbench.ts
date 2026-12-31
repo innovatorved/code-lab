@@ -1582,6 +1582,8 @@ class CodeLabWorkbench {
     this._diffManager = null;
     this._compareSelectedFile = null;
     this._paletteFileSelectCallback = null;
+    this._recentFiles = [];
+    this._recentCommands = [];
 
     // Load saved user state from localStorage (with in-memory fallback)
     this.savedState = this._loadState();
@@ -3439,6 +3441,18 @@ class CodeLabWorkbench {
           handler: () => this.promptGoToLine()
         });
         this.commands.registerCommand({
+          id: 'workbench.action.gotoSymbol',
+          title: 'Go to Symbol in Editor...',
+          category: 'Go',
+          handler: () => this.openCommandPalette('docSymbols')
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.showAllSymbols',
+          title: 'Go to Symbol in Workspace...',
+          category: 'Go',
+          handler: () => this.openCommandPalette('wsSymbols')
+        });
+        this.commands.registerCommand({
           id: 'workbench.action.marker.next',
           title: 'Go: Next Problem (Error, Warning, Info)',
           category: 'Go',
@@ -3609,6 +3623,9 @@ class CodeLabWorkbench {
           { key: 'Mod+\\', command: 'workbench.action.splitEditorRight' },
           { key: 'Mod+p', command: 'workbench.action.quickOpen' },
           { key: 'Mod+Shift+p', command: 'workbench.action.showCommands' },
+          { key: 'Ctrl+g', command: 'workbench.action.gotoLine' },
+          { key: 'Mod+Shift+o', command: 'workbench.action.gotoSymbol' },
+          { key: 'Mod+t', command: 'workbench.action.showAllSymbols' },
           { key: 'Ctrl+`', command: 'workbench.action.terminal.toggleTerminal' },
           { key: 'Ctrl+Shift+`', command: 'workbench.action.terminal.new' },
           { key: 'Mod+Shift+e', command: 'workbench.view.explorer' },
@@ -20581,6 +20598,40 @@ class CodeLabWorkbench {
         this.openCommandPalette('files');
         return;
       }
+      if (
+        !this.keybindings &&
+        e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        !e.altKey &&
+        keyLower === 'g'
+      ) {
+        e.preventDefault();
+        this.promptGoToLine();
+        return;
+      }
+      if (
+        !this.keybindings &&
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        keyLower === 'o'
+      ) {
+        e.preventDefault();
+        this.openCommandPalette('docSymbols');
+        return;
+      }
+      if (
+        !this.keybindings &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        keyLower === 't'
+      ) {
+        e.preventDefault();
+        this.openCommandPalette('wsSymbols');
+        return;
+      }
       if (e.ctrlKey && !e.metaKey && keyLower === 'c') {
         const hasSelection =
           typeof window !== 'undefined' &&
@@ -23077,15 +23128,37 @@ class CodeLabWorkbench {
     this._captureModalReturnFocus();
     this._paletteFileSelectCallback =
       opts && typeof opts.onSelectFile === 'function' ? opts.onSelectFile : null;
-    this.paletteMode = mode === 'files' || this._paletteFileSelectCallback ? 'files' : 'commands';
+    const normalizedMode = this._paletteFileSelectCallback
+      ? 'files'
+      : mode === 'files' || mode === 'line' || mode === 'docSymbols' || mode === 'wsSymbols'
+        ? mode
+        : 'commands';
+    this.paletteMode = normalizedMode;
     this.paletteSelectedIndex = 0;
-    const initialVal = this.paletteMode === 'commands' ? '> ' : '';
+    const initialVal =
+      normalizedMode === 'commands'
+        ? '> '
+        : normalizedMode === 'line'
+          ? ':'
+          : normalizedMode === 'docSymbols'
+            ? '@'
+            : normalizedMode === 'wsSymbols'
+              ? '#'
+              : '';
+    const defaultPlaceholder =
+      normalizedMode === 'commands'
+        ? 'Type a command or remove > to search files…'
+        : normalizedMode === 'line'
+          ? 'Type a line number (e.g. :42 or :42:10)…'
+          : normalizedMode === 'docSymbols'
+            ? 'Go to symbol in active editor…'
+            : normalizedMode === 'wsSymbols'
+              ? 'Go to symbol in workspace…'
+              : 'Search files by name (type > for commands, : for line, @ for symbols)…';
     const placeholderText =
       opts && typeof opts.placeholder === 'string' && opts.placeholder
         ? opts.placeholder
-        : this.paletteMode === 'commands'
-          ? 'Type a command or remove > to search files…'
-          : 'Search files by name (type > for commands)…';
+        : defaultPlaceholder;
 
     slot.innerHTML = `
         <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
@@ -23171,6 +23244,59 @@ class CodeLabWorkbench {
     }
   }
 
+  _recordRecentFile(filename) {
+    if (!filename || filename === '__settings__' || filename === '__welcome__') return;
+    if (!Array.isArray(this._recentFiles)) this._recentFiles = [];
+    this._recentFiles = [filename, ...this._recentFiles.filter((f) => f !== filename)].slice(0, 50);
+  }
+
+  _recordRecentCommand(commandId) {
+    if (!commandId) return;
+    if (!Array.isArray(this._recentCommands)) this._recentCommands = [];
+    this._recentCommands = [
+      commandId,
+      ...this._recentCommands.filter((id) => id !== commandId)
+    ].slice(0, 50);
+  }
+
+  _clampLineColForFile(filename, rawLine, rawCol = null) {
+    const content =
+      filename && this.files && this.files[filename] !== undefined
+        ? String(this.files[filename])
+        : '';
+    const lines = content.split('\n');
+    const totalLines = Math.max(1, lines.length);
+    const parsedLine = Math.floor(Number(rawLine) || 1);
+    const line = Math.min(totalLines, Math.max(1, Number.isFinite(parsedLine) ? parsedLine : 1));
+    const lineText = lines[line - 1] || '';
+    const maxCol = lineText.length + 1;
+    const parsedCol = rawCol !== null && rawCol !== undefined ? Math.floor(Number(rawCol) || 1) : 1;
+    const column = Math.min(maxCol, Math.max(1, Number.isFinite(parsedCol) ? parsedCol : 1));
+    return { line, column, totalLines };
+  }
+
+  _parseQuickOpenLocation(rawInput = '') {
+    if (_wbComponents && typeof _wbComponents.parseQuickOpenLocation === 'function') {
+      return _wbComponents.parseQuickOpenLocation(rawInput);
+    }
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return { fileQuery: '', line: null, column: null, isLineOnly: false };
+    if (trimmed.startsWith(':')) {
+      const rest = trimmed.slice(1).trim();
+      const m = rest.match(/^(\d+)(?:\s*:\s*(\d*))?$/);
+      if (!m) return { fileQuery: '', line: null, column: null, isLineOnly: true };
+      const line = Math.max(1, parseInt(m[1], 10) || 1);
+      const column =
+        m[2] !== undefined && m[2] !== '' ? Math.max(1, parseInt(m[2], 10) || 1) : null;
+      return { fileQuery: '', line, column, isLineOnly: true };
+    }
+    const m = trimmed.match(/^(.*?):(\d+)(?::(\d*))?$/);
+    if (!m || !m[1]) return { fileQuery: trimmed, line: null, column: null, isLineOnly: false };
+    const line = Math.max(1, parseInt(m[2], 10) || 1);
+    const column = m[3] !== undefined && m[3] !== '' ? Math.max(1, parseInt(m[3], 10) || 1) : null;
+    return { fileQuery: m[1].trim(), line, column, isLineOnly: false };
+  }
+
   _renderPaletteList(rawValue = '') {
     const listEl = this.container.querySelector('#cl-palette-list');
     if (!listEl) return;
@@ -23181,6 +23307,12 @@ class CodeLabWorkbench {
       (trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>')));
     const isDocSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('@');
     const isWsSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('#');
+    const isLineQuery =
+      !isFilePickerMode &&
+      !isCommandQuery &&
+      !isDocSymbolQuery &&
+      !isWsSymbolQuery &&
+      trimmed.startsWith(':');
     const rawQuery = isCommandQuery
       ? trimmed.replace(/^>\s*/, '')
       : isDocSymbolQuery || isWsSymbolQuery
@@ -23203,6 +23335,10 @@ class CodeLabWorkbench {
     let items = [];
     if (isCommandQuery) {
       const cmds = this._getPaletteCommands();
+      const recentCommands = Array.isArray(this._recentCommands) ? this._recentCommands : [];
+      const recentCmdIndex = new Map();
+      recentCommands.forEach((id, idx) => recentCmdIndex.set(id, idx));
+
       if (query && fuzzyScore) {
         const scored = [];
         for (const c of cmds) {
@@ -23210,8 +23346,11 @@ class CodeLabWorkbench {
           const mId = fuzzyScore(rawQuery, c.id);
           const best = mLabel || mId;
           if (best) {
+            const recentIdx = recentCmdIndex.get(c.id);
+            const recencyBonus =
+              recentIdx !== undefined ? Math.max(1, 5 - Math.floor(recentIdx / 2)) : 0;
             scored.push({
-              score: (mLabel ? mLabel.score : 0) || (mId ? mId.score - 4 : 0),
+              score: ((mLabel ? mLabel.score : 0) || (mId ? mId.score - 4 : 0)) + recencyBonus,
               indices: mLabel ? mLabel.indices : [],
               cmd: c
             });
@@ -23228,7 +23367,21 @@ class CodeLabWorkbench {
           action: c.action
         }));
       } else {
-        items = cmds
+        let orderedCmds = cmds;
+        if (!query && recentCommands.length > 0) {
+          const byId = new Map(cmds.map((c) => [c.id, c]));
+          const recentList = [];
+          const seen = new Set();
+          for (const id of recentCommands) {
+            const cmd = byId.get(id);
+            if (cmd && !seen.has(id)) {
+              recentList.push(cmd);
+              seen.add(id);
+            }
+          }
+          orderedCmds = [...recentList, ...cmds.filter((c) => !seen.has(c.id))];
+        }
+        items = orderedCmds
           .filter(
             (c) =>
               !query || c.label.toLowerCase().includes(query) || c.id.toLowerCase().includes(query)
@@ -23241,6 +23394,56 @@ class CodeLabWorkbench {
             shortcut: c.shortcut || '',
             action: c.action
           }));
+      }
+    } else if (isLineQuery) {
+      const activeTarget =
+        this.activeFile && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__'
+          ? this.activeFile
+          : this._pickDefaultFile();
+      if (activeTarget) {
+        const parsed = this._parseQuickOpenLocation(trimmed);
+        const curLn = (this.cursorPos && (this.cursorPos.lineNumber || this.cursorPos.ln)) || 1;
+        const curCol = (this.cursorPos && (this.cursorPos.column || this.cursorPos.col)) || 1;
+        if (parsed.line !== null) {
+          const clamped = this._clampLineColForFile(activeTarget, parsed.line, parsed.column);
+          const label =
+            parsed.column !== null
+              ? `Go to Line ${clamped.line}, Column ${clamped.column}`
+              : `Go to Line ${clamped.line}`;
+          items = [
+            {
+              type: 'line',
+              id: `${activeTarget}:${clamped.line}:${clamped.column}`,
+              label,
+              labelHtml: `${escapeHtml(label)} <span class="cl-ui-palette-sub">${escapeHtml(activeTarget)} (1–${clamped.totalLines})</span>`,
+              shortcut: `Ln ${clamped.line}, Col ${clamped.column}`,
+              action: () => {
+                if (this.activeFile !== activeTarget || this.activeTab !== activeTarget) {
+                  this.openFile(activeTarget);
+                }
+                this._revealLineColInActiveEditor(clamped.line, clamped.column);
+              }
+            }
+          ];
+        } else {
+          const curClamped = this._clampLineColForFile(activeTarget, curLn, curCol);
+          const label = `Current Line: ${curClamped.line} (Type a line number between 1 and ${curClamped.totalLines})`;
+          items = [
+            {
+              type: 'line',
+              id: `${activeTarget}:${curClamped.line}:${curClamped.column}`,
+              label,
+              labelHtml: `Current Line: ${curClamped.line} <span class="cl-ui-palette-sub">Type a line number between 1 and ${curClamped.totalLines}</span>`,
+              shortcut: activeTarget,
+              action: () => {
+                if (this.activeFile !== activeTarget || this.activeTab !== activeTarget) {
+                  this.openFile(activeTarget);
+                }
+                this._revealLineColInActiveEditor(curClamped.line, curClamped.column);
+              }
+            }
+          ];
+        }
       }
     } else if (isDocSymbolQuery) {
       const activeTarget =
@@ -23299,6 +23502,21 @@ class CodeLabWorkbench {
         }));
     } else {
       const files = this._orderedFileNames().filter((f) => !this._isPathExcluded(f));
+      const fileSet = new Set(files);
+      const validRecentFiles = (Array.isArray(this._recentFiles) ? this._recentFiles : []).filter(
+        (f) => fileSet.has(f)
+      );
+      const recentFileIndex = new Map();
+      validRecentFiles.forEach((f, idx) => recentFileIndex.set(f, idx));
+
+      const parsedLoc = isFilePickerMode
+        ? { fileQuery: trimmed, line: null, column: null, isLineOnly: false }
+        : this._parseQuickOpenLocation(trimmed);
+      const fileRawQuery = parsedLoc.fileQuery;
+      const fileQueryLower = fileRawQuery.toLowerCase();
+      const targetLine = parsedLoc.line;
+      const targetCol = parsedLoc.column;
+
       const mod = getModular();
       const searchExcl = this.configuration ? this.configuration.get('search.exclude', []) : [];
       const excludePatterns = [
@@ -23312,18 +23530,38 @@ class CodeLabWorkbench {
           paletteFileCallback(f);
         } else {
           this.openFile(f);
+          if (targetLine !== null) {
+            const clamped = this._clampLineColForFile(f, targetLine, targetCol);
+            this._revealLineColInActiveEditor(clamped.line, clamped.column);
+          }
         }
       };
-      if (query && fuzzyScore) {
+      const formatFileShortcut = (f) => {
+        const locHint =
+          targetLine !== null
+            ? targetCol !== null
+              ? `:${targetLine}:${targetCol}`
+              : `:${targetLine}`
+            : '';
+        if (f === this.activeFile) {
+          return locHint ? `Active · ${locHint}` : 'Active';
+        }
+        return locHint;
+      };
+      if (fileQueryLower && fuzzyScore) {
         const scored = [];
         for (const f of files) {
-          const m = fuzzyScore(rawQuery, f);
-          if (m)
+          const m = fuzzyScore(fileRawQuery, f);
+          if (m) {
+            const recentIdx = recentFileIndex.get(f);
+            const recencyBonus =
+              recentIdx !== undefined ? Math.max(1, 5 - Math.floor(recentIdx / 2)) : 0;
             scored.push({
               file: f,
-              score: m.score + (f === this.activeFile ? 3 : 0),
+              score: m.score + recencyBonus + (f === this.activeFile ? 1 : 0),
               indices: m.indices
             });
+          }
         }
         scored.sort((a, b) => b.score - a.score);
         items = scored.map(({ file: f, indices }) => ({
@@ -23331,20 +23569,27 @@ class CodeLabWorkbench {
           id: f,
           label: f,
           labelHtml: fuzzyHl && indices.length > 0 ? fuzzyHl(f, indices) : escapeHtml(f),
-          shortcut: f === this.activeFile ? 'Active' : '',
+          shortcut: formatFileShortcut(f),
           action: () => selectFileAction(f)
         }));
       } else {
         const ranked =
           mod && typeof mod.rankWorkspaceFiles === 'function'
-            ? mod.rankWorkspaceFiles(files, query, excludePatterns)
-            : files.filter((f) => !query || f.toLowerCase().includes(query));
-        items = ranked.map((f) => ({
+            ? mod.rankWorkspaceFiles(files, fileQueryLower, excludePatterns)
+            : files.filter((f) => !fileQueryLower || f.toLowerCase().includes(fileQueryLower));
+        let orderedFiles = ranked;
+        if (!fileQueryLower && validRecentFiles.length > 0) {
+          const rankedSet = new Set(ranked);
+          const recentFirst = validRecentFiles.filter((f) => rankedSet.has(f));
+          const seen = new Set(recentFirst);
+          orderedFiles = [...recentFirst, ...ranked.filter((f) => !seen.has(f))];
+        }
+        items = orderedFiles.map((f) => ({
           type: 'file',
           id: f,
           label: f,
           labelHtml: escapeHtml(f),
-          shortcut: f === this.activeFile ? 'Active' : '',
+          shortcut: formatFileShortcut(f),
           action: () => selectFileAction(f)
         }));
       }
@@ -23359,9 +23604,11 @@ class CodeLabWorkbench {
     if (items.length === 0) {
       const kindLabel = isCommandQuery
         ? 'commands'
-        : isDocSymbolQuery || isWsSymbolQuery
-          ? 'symbols'
-          : 'files';
+        : isLineQuery
+          ? 'lines'
+          : isDocSymbolQuery || isWsSymbolQuery
+            ? 'symbols'
+            : 'files';
       const emptyMsg = `No matching ${kindLabel} found`;
       listEl.innerHTML = '';
       listEl.hidden = true;
@@ -23386,9 +23633,11 @@ class CodeLabWorkbench {
 
     const kindSingular = isCommandQuery
       ? 'command'
-      : isDocSymbolQuery || isWsSymbolQuery
-        ? 'symbol'
-        : 'file';
+      : isLineQuery
+        ? 'line'
+        : isDocSymbolQuery || isWsSymbolQuery
+          ? 'symbol'
+          : 'file';
     listEl.innerHTML = items
       .map((item, idx) => {
         const optId = this._paletteAria
@@ -23413,6 +23662,9 @@ class CodeLabWorkbench {
     const items = this._currentPaletteItems || [];
     const item = items[index];
     if (!item) return;
+    if (item.type === 'command' && item.id) {
+      this._recordRecentCommand(item.id);
+    }
     this.closeModal();
     if (typeof item.action === 'function') {
       item.action();
@@ -24392,6 +24644,7 @@ class CodeLabWorkbench {
     if (grp.id === 'primary') {
       this.activeTab = filename;
     }
+    this._recordRecentFile(filename);
     this._saveState({ uiOnly: true });
     this._lintFile(filename);
     this._syncActiveFileToView();
@@ -34367,6 +34620,20 @@ class CodeLabWorkbench {
           cmd: 'go:file'
         },
         {
+          label: 'Go to Symbol in Editor...',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.gotoSymbol') ||
+            this._formatShortcutKey('Mod+Shift+o'),
+          cmd: 'go:symbol-editor'
+        },
+        {
+          label: 'Go to Symbol in Workspace...',
+          shortcut:
+            this.formatCommandShortcut('workbench.action.showAllSymbols') ||
+            this._formatShortcutKey('Mod+t'),
+          cmd: 'go:symbol-workspace'
+        },
+        {
           label: 'Go to Line/Column...',
           shortcut:
             this.formatCommandShortcut('workbench.action.gotoLine') ||
@@ -34778,6 +35045,10 @@ class CodeLabWorkbench {
       this.setTheme('high-contrast');
     } else if (cmd === 'go:file') {
       this.openCommandPalette('files');
+    } else if (cmd === 'go:symbol-editor') {
+      this.openCommandPalette('docSymbols');
+    } else if (cmd === 'go:symbol-workspace') {
+      this.openCommandPalette('wsSymbols');
     } else if (cmd === 'go:line') {
       this.promptGoToLine();
     } else if (cmd === 'go:next-problem') {
