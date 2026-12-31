@@ -8089,6 +8089,98 @@ class CodeLabWorkbench {
           </button>
         `);
     }
+    const splitRunTrigger = this.container.querySelector('#cl-split-run-trigger');
+    if (splitRunTrigger && this._isInlineToolbarControlHidden('#cl-split-run-trigger')) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-demo">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.play || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Run Entry / Demo</span>
+          </button>
+        `);
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-active-file" title="Run Active File (${escapeHtml(this.activeFile || 'active')})">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.play || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Run Active File</span>
+          </button>
+        `);
+      if (this.lang === 'sql') {
+        actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="explain-sql">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.zap || CL_ICONS.activity || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Explain Plan</span>
+          </button>
+        `);
+      }
+      if (this._findEntryFile('test')) {
+        actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="run-tests">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.check || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Run Test Suite</span>
+          </button>
+        `);
+      }
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="open-stdin">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.keyboard || CL_ICONS.terminal || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Configure Stdin / Input</span>
+          </button>
+        `);
+    }
+    const splitEditorBtn = this.container.querySelector('#cl-split-editor-btn');
+    if (splitEditorBtn && this._isInlineToolbarControlHidden('#cl-split-editor-btn')) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="split-editor-right">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.splitHorizontal || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Split Editor</span>
+          </button>
+        `);
+    }
+    const newFileBtn = this.container.querySelector(
+      "#cl-file-tabs-actions [data-cl-action='new-file']"
+    );
+    if (
+      newFileBtn &&
+      this._isInlineToolbarControlHidden("#cl-file-tabs-actions [data-cl-action='new-file']")
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="new-file">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.newFile || CL_ICONS.plus || ''}</span>
+            <span class="codelab-toolbar-overflow__label">New File</span>
+          </button>
+        `);
+    }
+    const mdPreviewBtn = this.container.querySelector(
+      "#cl-file-tabs-actions [data-cl-action='toggle-md-preview']"
+    );
+    if (
+      mdPreviewBtn &&
+      this._isInlineToolbarControlHidden(
+        "#cl-file-tabs-actions [data-cl-action='toggle-md-preview']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="toggle-md-preview">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.book || CL_ICONS.file || ''}</span>
+            <span class="codelab-toolbar-overflow__label">${this._mdPreviewOpen ? 'Edit Markdown Source' : 'Markdown Preview'}</span>
+          </button>
+        `);
+    }
+    const svgPreviewBtn = this.container.querySelector(
+      "#cl-file-tabs-actions [data-cl-action='toggle-svg-preview']"
+    );
+    if (
+      svgPreviewBtn &&
+      this._isInlineToolbarControlHidden(
+        "#cl-file-tabs-actions [data-cl-action='toggle-svg-preview']"
+      )
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="toggle-svg-preview">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.file || ''}</span>
+            <span class="codelab-toolbar-overflow__label">${this._svgPreviewOpen ? 'Edit SVG Source' : 'SVG Preview'}</span>
+          </button>
+        `);
+    }
     const hasJsTsFiles = Object.keys(this.files || {}).some(
       (f) => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(f) || /(?:^|\/)package\.json$/i.test(f)
     );
@@ -8106,6 +8198,20 @@ class CodeLabWorkbench {
             <span class="codelab-toolbar-overflow__icon">${CL_ICONS.package || ''}</span>
             <span class="codelab-toolbar-overflow__label">Packages</span>
             <span class="codelab-toolbar-overflow__badge">${escapeHtml(pkgBadge)}</span>
+          </button>
+        `);
+    }
+    const compareDiffBtn = this.container.querySelector(
+      ".codelab-breadcrumbs [data-cl-action='compare-diff']"
+    );
+    if (
+      compareDiffBtn &&
+      this._isInlineToolbarControlHidden(".codelab-breadcrumbs [data-cl-action='compare-diff']")
+    ) {
+      actionItems.push(`
+          <button type="button" role="menuitem" class="codelab-toolbar-overflow__item" data-cl-action="compare-diff">
+            <span class="codelab-toolbar-overflow__icon">${CL_ICONS.diff || ''}</span>
+            <span class="codelab-toolbar-overflow__label">Compare Diff</span>
           </button>
         `);
     }
