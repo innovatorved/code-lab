@@ -11674,19 +11674,81 @@ function __initVirtualRuntime(rootScope) {
 
         if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(stmt)) {
           const match = stmt.match(
-            /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)\s*\(([\s\S]*)\)/i
+            /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`[]?[a-zA-Z0-9_]+["`\]]?)\s*\(([\s\S]*)\)/i
           );
           if (match) {
-            const tableName = match[1];
+            const tableName = stripSqlIdentifierQuotes(match[1]);
             const colDefs = splitCsvRespectingQuotes(match[2]);
             const cols = [];
-            for (const c of colDefs) {
+            const tablePkCols = new Set();
+            const tableFkMap = new Map();
+            for (const rawDef of colDefs) {
+              const c = rawDef.trim();
+              if (!c) continue;
+              const pkTableMatch = c.match(/^(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)/i);
+              if (pkTableMatch) {
+                for (const pkCol of pkTableMatch[1].split(',')) {
+                  const clean = stripSqlIdentifierQuotes(pkCol.trim().split(/\s+/)[0]);
+                  if (clean) tablePkCols.add(clean.toLowerCase());
+                }
+                continue;
+              }
+              const fkTableMatch = c.match(
+                /^(?:CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+              );
+              if (fkTableMatch) {
+                const fromCol = stripSqlIdentifierQuotes(
+                  fkTableMatch[1].trim().split(',')[0].trim()
+                );
+                const refTable = stripSqlIdentifierQuotes(fkTableMatch[2]);
+                const refCol = fkTableMatch[3]
+                  ? stripSqlIdentifierQuotes(fkTableMatch[3].trim().split(',')[0].trim())
+                  : '';
+                if (fromCol && refTable) {
+                  tableFkMap.set(
+                    fromCol.toLowerCase(),
+                    refCol ? `${refTable}.${refCol}` : refTable
+                  );
+                }
+                continue;
+              }
               if (/^(PRIMARY\s+KEY|FOREIGN\s+KEY|CONSTRAINT|UNIQUE|CHECK)\b/i.test(c)) continue;
               const parts = c.split(/\s+/);
               const colName = stripSqlIdentifierQuotes(parts[0]);
-              const isPk = /PRIMARY\s+KEY/i.test(c);
-              const isAuto = /AUTOINCREMENT/i.test(c) || (/INTEGER/i.test(parts[1] || '') && isPk);
-              cols.push({ name: colName, type: parts[1] || 'TEXT', isPk, isAuto, raw: c });
+              const isPk = /\bPRIMARY\s+KEY\b/i.test(c);
+              const isAuto =
+                /\bAUTOINCREMENT\b/i.test(c) || (/INTEGER/i.test(parts[1] || '') && isPk);
+              const notNull = isPk || /\bNOT\s+NULL\b/i.test(c);
+              const inlineRef = c.match(
+                /\bREFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+              );
+              let fk = '';
+              if (inlineRef) {
+                const refTable = stripSqlIdentifierQuotes(inlineRef[1]);
+                const refCol = inlineRef[2]
+                  ? stripSqlIdentifierQuotes(inlineRef[2].trim().split(',')[0].trim())
+                  : '';
+                fk = refCol ? `${refTable}.${refCol}` : refTable;
+              }
+              cols.push({
+                name: colName,
+                type: parts[1] || 'TEXT',
+                isPk,
+                isAuto,
+                notNull,
+                fk: fk || undefined,
+                raw: c
+              });
+            }
+            for (const col of cols) {
+              const lc = col.name.toLowerCase();
+              if (tablePkCols.has(lc)) {
+                col.isPk = true;
+                col.notNull = true;
+              }
+              if (!col.fk && tableFkMap.has(lc)) {
+                col.fk = tableFkMap.get(lc);
+              }
             }
             if (!this.tables.has(tableName)) {
               this.tables.set(tableName, { columns: cols, rows: [], autoInc: 0, sql: stmt });
@@ -12147,37 +12209,53 @@ function __initVirtualRuntime(rootScope) {
           return [{ id: 0, parent: 0, notused: 0, detail: 'SCAN' }];
         }
 
-        if (/^PRAGMA\s+table_info\s*\(\s*([a-zA-Z0-9_]+)\s*\)/i.test(s)) {
-          const m = s.match(/^PRAGMA\s+table_info\s*\(\s*([a-zA-Z0-9_]+)\s*\)/i);
-          const tbl = m && this.tables.get(m[1]);
-          if (!tbl) return [];
-          return tbl.columns.map((c, idx) => ({
-            cid: idx,
-            name: c.name,
-            type: c.type || 'TEXT',
-            notnull: 0,
-            dflt_value: null,
-            pk: c.isPk ? 1 : 0
-          }));
-        }
-
-        if (/^PRAGMA\s+index_list\s*\(\s*([a-zA-Z0-9_]+)\s*\)/i.test(s)) {
-          const m = s.match(/^PRAGMA\s+index_list\s*\(\s*([a-zA-Z0-9_]+)\s*\)/i);
-          const tblName = m ? m[1] : '';
-          const out = [];
-          let seq = 0;
-          for (const idx of this.indexes.values()) {
-            if (idx.table === tblName) {
-              out.push({
-                seq: seq++,
-                name: idx.name,
-                unique: idx.unique ? 1 : 0,
-                origin: 'c',
-                partial: 0
-              });
-            }
+        const pragmaMatch = s.match(
+          /^PRAGMA\s+(table_info|foreign_key_list|index_list|index_info)\s*\(\s*["'`[]?([a-zA-Z0-9_]+)["'`\]]?\s*\)/i
+        );
+        if (pragmaMatch) {
+          const pKind = pragmaMatch[1].toLowerCase();
+          const pName = pragmaMatch[2];
+          if (pKind === 'table_info') {
+            const tbl = this.tables.get(pName);
+            return tbl
+              ? tbl.columns.map((c, idx) => ({
+                  cid: idx,
+                  name: c.name,
+                  type: c.type || 'TEXT',
+                  notnull: c.notNull ? 1 : 0,
+                  dflt_value: null,
+                  pk: c.isPk ? 1 : 0
+                }))
+              : [];
           }
-          return out;
+          if (pKind === 'foreign_key_list') {
+            const tbl = this.tables.get(pName);
+            if (!tbl) return [];
+            const out = [];
+            for (const c of tbl.columns) {
+              if (!c.fk) continue;
+              const [refTable, refCol = ''] = String(c.fk).split('.');
+              out.push({ id: out.length, seq: 0, table: refTable, from: c.name, to: refCol });
+            }
+            return out;
+          }
+          if (pKind === 'index_list') {
+            const out = [];
+            for (const idx of this.indexes.values()) {
+              if (idx.table === pName) {
+                out.push({
+                  seq: out.length,
+                  name: idx.name,
+                  unique: idx.unique ? 1 : 0,
+                  origin: 'c',
+                  partial: 0
+                });
+              }
+            }
+            return out;
+          }
+          const idx = this.indexes.get(pName);
+          return idx ? (idx.columns || []).map((name, seqno) => ({ seqno, cid: seqno, name })) : [];
         }
 
         if (/^(?:INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA)\b/i.test(s)) {

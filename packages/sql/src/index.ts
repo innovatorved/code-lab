@@ -3,6 +3,7 @@ export {
   type SqlEditorMode,
   type SqlThemeMode,
   type SqlColumnSchema,
+  type SqlIndexSchema,
   type SqlTableSchema,
   type SqlFunctionSchema,
   type SqlSchema,
@@ -39,3 +40,29 @@ export { parseSqlEngineError } from './diagnostics';
 export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 
 export { createSqlEditor } from './sql-editor';
+
+export {
+  MAX_SQL_HISTORY_ENTRIES,
+  type SqlRunMode,
+  type SqlHistoryEntry,
+  type SqlVerificationSnapshot,
+  type SqlResultSnapshot,
+  type SqlSchemaRenderOptions,
+  type SqlDrawerRenderOptions,
+  type SqliteDatabaseLike,
+  type SqliteDatabaseCtor,
+  formatSqlIdentifier,
+  buildQuickPreviewQuery,
+  normalizeSqlSchema,
+  introspectSqliteSchema,
+  renderSqlSchemaTreeHtml,
+  createSqlHistoryEntry,
+  appendSqlHistoryEntry,
+  serializeSqlHistoryForStorage,
+  hydrateSqlHistoryFromStorage,
+  renderSqlResultsDrawerHtml,
+  handleSqlSchemaTreeKeydown,
+  type SqlStudioHost,
+  dispatchSqlStudioClick,
+  dispatchSqlStudioAction
+} from './studio';

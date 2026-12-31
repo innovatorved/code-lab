@@ -1358,6 +1358,326 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S16] Live SQLite schema introspection extracts tables, row counts, PK, FK, NOT NULL, and indexes',
+    () => {
+      const SqliteDb = CodeLabRuntime.createSqliteDatabase(null, () => '/workspace');
+      const schema = CodeLabSql.introspectSqliteSchema(
+        SqliteDb,
+        {
+          'schema.sql': `
+            CREATE TABLE customers (
+              id INTEGER PRIMARY KEY,
+              email TEXT NOT NULL UNIQUE,
+              tier TEXT
+            );
+            CREATE TABLE orders (
+              id INTEGER PRIMARY KEY,
+              customer_id INTEGER NOT NULL REFERENCES customers(id),
+              total_cents INTEGER NOT NULL
+            );
+            CREATE INDEX idx_orders_customer ON orders (customer_id);
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, email, tier) VALUES (1, 'ada@example.com', 'pro'), (2, 'grace@example.com', 'free');
+            INSERT INTO orders (id, customer_id, total_cents) VALUES (10, 1, 4500), (11, 1, 8900), (12, 2, 1200);
+          `
+        },
+        'sqlite'
+      );
+
+      assert.ok(schema && Array.isArray(schema.tables), 'introspected schema returned');
+      assert.equal(schema.tables.length, 2);
+      const customers = schema.tables.find((t) => t.name === 'customers');
+      const orders = schema.tables.find((t) => t.name === 'orders');
+      assert.ok(customers && orders, 'both customers and orders tables introspected');
+      assert.equal(customers.rowCount, 2, 'customers row count');
+      assert.equal(orders.rowCount, 3, 'orders row count');
+
+      const custId = customers.columns.find((c) => c.name === 'id');
+      const custEmail = customers.columns.find((c) => c.name === 'email');
+      const ordCust = orders.columns.find((c) => c.name === 'customer_id');
+      assert.equal(custId.primaryKey, true, 'customers.id marked PK');
+      assert.equal(custEmail.nullable, false, 'customers.email marked NOT NULL');
+      assert.equal(ordCust.fk, 'customers.id', 'orders.customer_id FK target');
+      assert.equal(ordCust.references, 'customers.id', 'orders.customer_id references target');
+      assert.equal(ordCust.nullable, false, 'orders.customer_id NOT NULL');
+      assert.ok(
+        Array.isArray(orders.indexes) &&
+          orders.indexes.some(
+            (idx) => idx.name === 'idx_orders_customer' && idx.columns.includes('customer_id')
+          ),
+        'orders index metadata extracted'
+      );
+
+      const filteredHtml = CodeLabSql.renderSqlSchemaTreeHtml(schema, { query: 'total_cents' });
+      assert.ok(filteredHtml.includes('orders'), 'filtered tree keeps matching table');
+      assert.ok(filteredHtml.includes('total_cents'), 'filtered tree renders matching column');
+      assert.equal(
+        filteredHtml.includes('customers'),
+        false,
+        'filtered tree hides non-matching table'
+      );
+    }
+  );
+
+  await runTest(
+    '[S17] Workbench Schema Explorer syncs with setSqlSchema & schema.sql edits, inserts identifiers, and runs quick preview',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        files: {
+          'schema.sql': `
+            CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+          `,
+          'seed.sql': `
+            INSERT INTO users (id, email) VALUES (1, 'a@b.io'), (2, 'c@d.io');
+          `,
+          'query.sql': 'SELECT '
+        }
+      });
+
+      const actBtn = mountEl.querySelector('#cl-activity-sql-schema');
+      assert.ok(actBtn, 'SQL Schema Explorer activity bar button rendered');
+      assert.equal(
+        Boolean(actBtn.hidden),
+        false,
+        'SQL Schema Explorer icon visible for SQL workspace'
+      );
+
+      wb.setSidebarView('sql-schema', { ensureOpen: true, focus: false });
+      const treeEl = mountEl.querySelector('#cl-sql-schema-tree');
+      assert.ok(treeEl && treeEl.innerHTML.includes('users'), 'introspected users table rendered');
+      assert.ok(treeEl.innerHTML.includes('email'), 'introspected email column rendered');
+      assert.ok(treeEl.innerHTML.includes('2 rows'), 'introspected row count rendered');
+
+      // Click-to-insert identifier at cursor via SqlEditorInstance.insertAtCursor
+      let insertedVal = null;
+      wb._sqlWorkbenchEditor = {
+        getValue: () => wb.files['query.sql'],
+        setValue: (v) => {
+          wb.files['query.sql'] = v;
+        },
+        insertAtCursor: (text) => {
+          insertedVal = text;
+          wb.files['query.sql'] += text;
+        },
+        setSchema: (s) => {
+          wb._lastSyncedSchema = s;
+        },
+        setDiagnostics: () => {},
+        focus: () => {}
+      };
+      assert.equal(wb._insertSqlIdentifierAtCursor('email'), true);
+      assert.equal(insertedVal, 'email');
+      assert.equal(wb.files['query.sql'], 'SELECT email');
+
+      // Quick preview query executes SELECT * FROM users LIMIT 20;
+      const previewQuery = CodeLabSql.buildQuickPreviewQuery('users', 'sqlite');
+      assert.equal(previewQuery, 'SELECT * FROM users LIMIT 20;');
+      const previewRes = await wb.runSql('run', {
+        sql: previewQuery,
+        selectedSql: '',
+        effectiveSql: previewQuery
+      });
+      assert.equal(previewRes.rowCount, 2);
+
+      // setSqlSchema updates both Schema Explorer and editor autocomplete schema
+      wb.setSqlSchema({
+        dialect: 'postgres',
+        tables: [
+          {
+            name: 'invoices',
+            rowCount: 42,
+            columns: [{ name: 'invoice_id', type: 'uuid', primaryKey: true, nullable: false }]
+          }
+        ]
+      });
+      assert.ok(treeEl.innerHTML.includes('invoices'), 'setSqlSchema updates Schema Explorer DOM');
+      assert.equal(wb._lastSyncedSchema.tables[0].name, 'invoices', 'setSqlSchema syncs editor');
+
+      // Editing schema.sql re-introspects and updates both Schema Explorer & editor
+      wb.files['schema.sql'] =
+        'CREATE TABLE projects (id INTEGER PRIMARY KEY, slug TEXT NOT NULL);';
+      wb._notifyCodeChange('schema.sql', wb.files['schema.sql']);
+      assert.ok(
+        treeEl.innerHTML.includes('projects'),
+        'editing schema.sql refreshes Schema Explorer'
+      );
+      assert.equal(
+        wb._lastSyncedSchema.tables[0].name,
+        'projects',
+        'editing schema.sql syncs editor'
+      );
+
+      wb.destroy();
+    }
+  );
+
+  await runTest(
+    '[S18] Query History records run/explain/verify/errors up to 50 entries and supports restore, rerun, and snapshot inspection',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+      let callCount = 0;
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT 1 AS n;',
+        sqlRunner: async (req) => {
+          callCount += 1;
+          if (req.sql.includes('BAD_TABLE')) {
+            return { error: 'relation "bad_table" does not exist', durationMs: 2.5 };
+          }
+          return {
+            columns: ['call_num', 'mode'],
+            rows: [[callCount, req.mode]],
+            rowCount: 1,
+            durationMs: 3.2
+          };
+        }
+      });
+
+      await wb.runSql('run', { sql: 'SELECT 1;', selectedSql: '', effectiveSql: 'SELECT 1;' });
+      await wb.runSql('explain', {
+        sql: 'SELECT 2;',
+        selectedSql: '',
+        effectiveSql: 'SELECT 2;'
+      });
+      await wb.runSql('run', {
+        sql: 'SELECT * FROM BAD_TABLE;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM BAD_TABLE;'
+      });
+
+      assert.equal(wb.sqlHistory.length, 3, 'all 3 executions recorded in history');
+      assert.equal(wb.sqlHistory[0].error.includes('bad_table'), true, 'newest entry is error');
+      assert.equal(wb.sqlHistory[1].mode, 'explain', 'second entry preserves explain mode');
+      assert.equal(wb.sqlHistory[2].sql, 'SELECT 1;', 'oldest entry preserved');
+      assert.equal(wb._sqlResultSnapshots.size, 3, 'in-memory result snapshots stored');
+
+      // Bounded to 50 entries
+      for (let i = 0; i < 55; i++) {
+        await wb.runSql('run', {
+          sql: `SELECT ${i + 10};`,
+          selectedSql: '',
+          effectiveSql: `SELECT ${i + 10};`
+        });
+      }
+      assert.equal(
+        wb.sqlHistory.length,
+        CodeLabSql.MAX_SQL_HISTORY_ENTRIES,
+        'history bounded at 50 entries'
+      );
+      assert.equal(
+        wb._sqlResultSnapshots.size,
+        CodeLabSql.MAX_SQL_HISTORY_ENTRIES,
+        'in-memory snapshots pruned to 50 entries'
+      );
+
+      // Switch to History sub-view and verify rendering
+      wb._sqlDrawerSubView = 'history';
+      wb._renderDrawerBody();
+      const drawerHtml = mountEl.querySelector('#cl-drawer-body').innerHTML;
+      assert.ok(drawerHtml.includes('cl-sql-history-list'), 'history sub-view renders list');
+      assert.ok(drawerHtml.includes('Restore to Editor'), 'restore button rendered');
+      assert.ok(drawerHtml.includes('Re-run'), 're-run button rendered');
+
+      // Restore an older entry to the active editor
+      const targetEntry = wb.sqlHistory[5];
+      wb._restoreSqlFromHistory(targetEntry.id);
+      assert.equal(wb.files[wb.activeFile], targetEntry.sql, 'restore replaces active SQL file');
+
+      // Re-run an entry
+      const prevLen = wb.sqlHistory.length;
+      await wb._rerunSqlFromHistory(targetEntry.id);
+      assert.equal(wb.sqlHistory.length, prevLen, 'bounded length preserved after rerun');
+      assert.equal(wb.sqlHistory[0].sql, targetEntry.sql, 're-run entry recorded at top');
+
+      wb.destroy();
+    }
+  );
+
+  await runTest(
+    '[S19] Query History persists lightweight metadata across reload (no result rows) and handles storage errors gracefully',
+    async () => {
+      localStorageStore.clear();
+      const origSetItem = globalThis.localStorage.setItem;
+
+      try {
+        const el1 = doc.createElement('div');
+        doc.body.appendChild(el1);
+        const wb1 = new CodeLabWorkbench(el1, {
+          id: 'sql-history-persist-test',
+          lang: 'sql',
+          sqlDialect: 'postgres',
+          persistState: true,
+          code: 'SELECT secret_row_payload FROM audit;',
+          sqlRunner: async () => ({
+            columns: ['secret_row_payload'],
+            rows: [['HEAVY_RESULT_ROW_DATA_SHOULD_NOT_PERSIST']],
+            rowCount: 1,
+            durationMs: 4.5
+          })
+        });
+        await wb1.runSql('run');
+        wb1._saveState();
+
+        const rawSaved = localStorageStore.get(wb1._storageKey());
+        assert.ok(rawSaved, 'state saved to localStorage');
+        assert.equal(
+          rawSaved.includes('HEAVY_RESULT_ROW_DATA_SHOULD_NOT_PERSIST'),
+          false,
+          'persisted state must exclude full result row arrays'
+        );
+        const parsed = JSON.parse(rawSaved);
+        assert.equal(parsed.sqlHistory.length, 1);
+        assert.equal(parsed.sqlHistory[0].sql, 'SELECT secret_row_payload FROM audit;');
+        assert.equal(parsed.sqlHistory[0].rowCount, 1);
+        assert.equal('rows' in parsed.sqlHistory[0], false, 'no rows property on persisted entry');
+        wb1.destroy();
+
+        // Reload in a fresh workbench instance
+        const el2 = doc.createElement('div');
+        doc.body.appendChild(el2);
+        const wb2 = new CodeLabWorkbench(el2, {
+          id: 'sql-history-persist-test',
+          lang: 'sql',
+          sqlDialect: 'postgres',
+          persistState: true,
+          code: 'SELECT 1;'
+        });
+        assert.equal(wb2.sqlHistory.length, 1, 'history hydrated on reload');
+        assert.equal(wb2.sqlHistory[0].sql, 'SELECT secret_row_payload FROM audit;');
+
+        // Simulate full/disabled storage (QuotaExceededError) — must not throw
+        globalThis.localStorage.setItem = () => {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        };
+        await wb2.runSql('run', {
+          sql: 'SELECT 99;',
+          selectedSql: '',
+          effectiveSql: 'SELECT 99;'
+        });
+        assert.doesNotThrow(() => wb2._saveState(), 'storage error handled gracefully');
+        wb2.destroy();
+      } finally {
+        globalThis.localStorage.setItem = origSetItem;
+      }
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);

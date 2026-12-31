@@ -15,10 +15,17 @@ export interface SqlColumnSchema {
   readonly comment?: string;
 }
 
+export interface SqlIndexSchema {
+  readonly name: string;
+  readonly columns?: readonly string[];
+  readonly unique?: boolean;
+}
+
 export interface SqlTableSchema {
   readonly name: string;
   readonly rowCount?: number;
   readonly columns: readonly SqlColumnSchema[];
+  readonly indexes?: readonly SqlIndexSchema[];
 }
 
 export interface SqlFunctionSchema {

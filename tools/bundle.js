@@ -1950,6 +1950,20 @@ const completeSql = CodeLabSqlCore.completeSql;
 const parseSqlEngineError = CodeLabSqlCore.parseSqlEngineError;
 const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
 const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
+const MAX_SQL_HISTORY_ENTRIES = CodeLabSqlCore.MAX_SQL_HISTORY_ENTRIES;
+const formatSqlIdentifier = CodeLabSqlCore.formatSqlIdentifier;
+const buildQuickPreviewQuery = CodeLabSqlCore.buildQuickPreviewQuery;
+const normalizeSqlSchema = CodeLabSqlCore.normalizeSqlSchema;
+const introspectSqliteSchema = CodeLabSqlCore.introspectSqliteSchema;
+const renderSqlSchemaTreeHtml = CodeLabSqlCore.renderSqlSchemaTreeHtml;
+const createSqlHistoryEntry = CodeLabSqlCore.createSqlHistoryEntry;
+const appendSqlHistoryEntry = CodeLabSqlCore.appendSqlHistoryEntry;
+const serializeSqlHistoryForStorage = CodeLabSqlCore.serializeSqlHistoryForStorage;
+const hydrateSqlHistoryFromStorage = CodeLabSqlCore.hydrateSqlHistoryFromStorage;
+const renderSqlResultsDrawerHtml = CodeLabSqlCore.renderSqlResultsDrawerHtml;
+const handleSqlSchemaTreeKeydown = CodeLabSqlCore.handleSqlSchemaTreeKeydown;
+const dispatchSqlStudioClick = CodeLabSqlCore.dispatchSqlStudioClick;
+const dispatchSqlStudioAction = CodeLabSqlCore.dispatchSqlStudioAction;
 if (typeof globalThis !== 'undefined') {
   globalThis.CodeLabSql = CodeLabSql;
   if (globalThis.CodeLab) {
@@ -1970,7 +1984,21 @@ export {
   completeSql,
   parseSqlEngineError,
   SQL_EDITOR_CSS,
-  ensureSqlStylesInjected
+  ensureSqlStylesInjected,
+  MAX_SQL_HISTORY_ENTRIES,
+  formatSqlIdentifier,
+  buildQuickPreviewQuery,
+  normalizeSqlSchema,
+  introspectSqliteSchema,
+  renderSqlSchemaTreeHtml,
+  createSqlHistoryEntry,
+  appendSqlHistoryEntry,
+  serializeSqlHistoryForStorage,
+  hydrateSqlHistoryFromStorage,
+  renderSqlResultsDrawerHtml,
+  handleSqlSchemaTreeKeydown,
+  dispatchSqlStudioClick,
+  dispatchSqlStudioAction
 };
 export default CodeLabSql;
 `;
