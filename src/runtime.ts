@@ -13438,7 +13438,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
       return payload;
     };
 
-    const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const startTime = performance.now();
     const timeoutMs = options.timeoutMs || 15000;
     let settled = false;
     let userCodeStarted = false;
@@ -13619,10 +13619,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
         settled = true;
         clearTimeout(timer);
         releaseWorker(true);
-        const elapsed = Math.max(
-          0,
-          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
-        );
+        const elapsed = Math.max(0, performance.now() - startTime);
         resolve({
           ok: false,
           cancelled: true,
@@ -13950,10 +13947,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
           settled = true;
           clearTimeout(timer);
           releaseWorker(true);
-          const elapsed = Math.max(
-            0,
-            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
-          );
+          const elapsed = Math.max(0, performance.now() - startTime);
           resolve({
             ok: false,
             exitCode: 1,
@@ -14006,10 +14000,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
         clearTimeout(timer);
         if (isWarmWorker) _warmWorkerVfsSync = null;
         releaseWorker(false);
-        const elapsed = Math.max(
-          0,
-          (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
-        );
+        const elapsed = Math.max(0, performance.now() - startTime);
         const errLine = (msg.error?.stack || msg.error?.message || 'Worker execution error') + '\n';
         resolve({
           ok: false,
@@ -14043,10 +14034,7 @@ _hostRuntime.executeInWorker = async function executeInWorker(options: any = {})
         resolve(_hostRuntime.executeInVirtualRuntime(options));
         return;
       }
-      const elapsed = Math.max(
-        0,
-        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime
-      );
+      const elapsed = Math.max(0, performance.now() - startTime);
       const errMsg =
         errEvent && errEvent.message
           ? String(errEvent.message)

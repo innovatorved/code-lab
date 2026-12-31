@@ -695,7 +695,7 @@ function createToolchainProgressAggregator(
     }
     if (!force && !allDone && loadedBytes <= 0) return;
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const now = performance.now();
     if (!force && !allDone && lastEmitAt !== 0 && now - lastEmitAt < THROTTLE_MS) {
       return;
     }
@@ -1643,7 +1643,7 @@ export class CppToolchainManager {
           if (done) break;
           if (value) {
             loadedBytes += value.byteLength;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const now = performance.now();
             if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
               lastEmitAt = now;
               const percent = Math.min(
@@ -1803,7 +1803,7 @@ export class CppToolchainManager {
             if (progress && assetId) {
               progress.update(assetId, loadedBytes);
             } else {
-              const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const now = performance.now();
               if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
                 lastEmitAt = now;
                 const percent = Math.min(
@@ -2138,7 +2138,7 @@ export class CppToolchainManager {
                   ? 100
                   : Math.min(99, Math.round((loadedBytes / totalBytes) * 100))
                 : 0;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const now = performance.now();
             if (loadedBytes === 0 || loadedBytes >= totalBytes || now - lastEmitAt >= THROTTLE_MS) {
               lastEmitAt = now;
               const mbLoaded = (loadedBytes / (1024 * 1024)).toFixed(1);
