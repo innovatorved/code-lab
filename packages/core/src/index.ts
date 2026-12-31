@@ -73,3 +73,20 @@ export {
   updateAriaDescribedByTokens,
   createTabEscapeController
 } from './tab-escape';
+
+export {
+  type NormalizeVersionRangeOptions,
+  type NormalizedVersionRangeResult,
+  type NormalizeSubpathOptions,
+  type CdnPackageUrlOptions,
+  type NpmSpecHelpers,
+  DEFAULT_ALLOWED_CDN_ORIGINS,
+  createNpmSpecHelpers,
+  isValidNpmPackageName,
+  isValidResolvedNpmVersion,
+  isValidNpmVersionRange,
+  normalizeNpmVersionRange,
+  normalizeNpmSubpath,
+  isValidNpmSubpath,
+  buildCdnPackageUrl
+} from './npm-spec';

@@ -31,6 +31,20 @@ type ScmModule = typeof ScmExports;
 const _shellRoot: any =
   typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 const _shellLogger = createLogger();
+function getNpmSpec() {
+  return (
+    (_shellRoot && _shellRoot.CodeLabNpmSpec) ||
+    (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabNpmSpec) ||
+    null
+  );
+}
+const isValidNpmPackageName = (name: unknown) => getNpmSpec().isValidNpmPackageName(name);
+const isValidResolvedNpmVersion = (v: unknown) => getNpmSpec().isValidResolvedNpmVersion(v);
+const isValidNpmVersionRange = (r: unknown) => getNpmSpec().isValidNpmVersionRange(r);
+const normalizeNpmVersionRange = (r: unknown, opts?: any) =>
+  getNpmSpec().normalizeNpmVersionRange(r, opts);
+const normalizeNpmSubpath = (s: unknown, opts?: any) => getNpmSpec().normalizeNpmSubpath(s, opts);
+const buildCdnPackageUrl = (opts: any) => getNpmSpec().buildCdnPackageUrl(opts);
 
 function getRuntimeModule() {
   if (_shellRoot && _shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
@@ -4686,12 +4700,12 @@ function resolveEntryRelPath(pkgJson) {
       (typeof pkgJson.browser === 'string' ? pkgJson.browser : '') ||
       'index.js';
   }
-  entry = String(entry).replace(/^[./]+/, '');
-  return entry || 'index.js';
+  const normalizedEntry = normalizeNpmSubpath(String(entry), { allowLeadingDotSlash: true });
+  return normalizedEntry || 'index.js';
 }
 
 function stripRelPath(rel) {
-  return String(rel || '').replace(/^[./]+/, '');
+  return normalizeNpmSubpath(String(rel || ''), { allowLeadingDotSlash: true }) || '';
 }
 
 function extractRelativeSpecifiers(code) {
@@ -4710,15 +4724,21 @@ function extractRelativeSpecifiers(code) {
 }
 
 function normalizeRelPath(baseDir, rel) {
+  const rawRel = String(rel || '');
+  if (!rawRel || /[\x00-\x1f\x7f\\?#%]|\s/.test(rawRel)) return '';
   const parts = String(baseDir || '')
     .split('/')
     .filter(Boolean);
-  for (const seg of String(rel).split('/')) {
+  for (const seg of rawRel.split('/')) {
     if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
+    if (seg === '..') {
+      if (parts.length === 0) return '';
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
   }
-  return parts.join('/');
+  return normalizeNpmSubpath(parts.join('/')) || '';
 }
 
 // Small promise-based delay. Used only for CDN retry backoff; falls back to an
@@ -4780,31 +4800,53 @@ async function fetchTextFromCdn(fetchImpl, url) {
   return null;
 }
 
-function isValidNpmPackageName(name) {
-  if (typeof name !== 'string') return false;
-  const trimmed = name.trim();
-  if (!trimmed || trimmed.length > 214) return false;
-  if (trimmed.includes('..') || /\s/.test(trimmed)) return false;
-  return /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i.test(trimmed);
-}
-
 async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
+  if (!isValidNpmPackageName(name)) return null;
   const strictVersion = Boolean(opts && opts.strictVersion);
-  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  const rangeRes = normalizeNpmVersionRange(range);
+  if (!rangeRes.ok) return null;
+  const effectiveRange = rangeRes.range;
   for (const base of CDN_NPM_BASES) {
-    const urls = effectiveRange
-      ? strictVersion
-        ? [`${base}/${name}@${effectiveRange}/package.json`]
-        : [`${base}/${name}@${effectiveRange}/package.json`, `${base}/${name}/package.json`]
-      : [`${base}/${name}/package.json`];
+    const urls = [];
+    if (effectiveRange) {
+      const versionedUrl = buildCdnPackageUrl({
+        base,
+        pkgName: name,
+        version: effectiveRange,
+        suffix: 'package.json'
+      });
+      if (versionedUrl) urls.push(versionedUrl);
+      if (!strictVersion) {
+        const unversionedUrl = buildCdnPackageUrl({
+          base,
+          pkgName: name,
+          suffix: 'package.json'
+        });
+        if (unversionedUrl) urls.push(unversionedUrl);
+      }
+    } else {
+      const unversionedUrl = buildCdnPackageUrl({
+        base,
+        pkgName: name,
+        suffix: 'package.json'
+      });
+      if (unversionedUrl) urls.push(unversionedUrl);
+    }
     for (const url of urls) {
       const text = await fetchTextFromCdn(fetchImpl, url);
       if (!text) continue;
       try {
         const parsed = JSON.parse(text);
-        if (parsed && parsed.version) {
+        if (parsed && isValidResolvedNpmVersion(parsed.version)) {
           parsed._resolvedCdnBase = base;
           return parsed;
+        }
+        if (parsed && parsed.version !== undefined) {
+          _shellLogger.warn('Rejected invalid resolved package version from CDN.', {
+            name,
+            version: parsed.version,
+            url
+          });
         }
       } catch (err) {
         _shellLogger.debug('Invalid package.json metadata from CDN.', url, err);
@@ -4819,7 +4861,22 @@ async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
 async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
   const strict = Boolean(opts && opts.strict);
   const force = Boolean(opts && opts.force);
-  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  if (!isValidNpmPackageName(name)) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}: invalid npm package name`
+    };
+  }
+  const rangeRes = normalizeNpmVersionRange(range);
+  if (!rangeRes.ok) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}@${range}: invalid npm version range`
+    };
+  }
+  const effectiveRange = rangeRes.range;
   const meta = await resolvePackageMetadata(fetchImpl, name, effectiveRange, {
     strictVersion: Boolean(strict && effectiveRange)
   });
@@ -4827,7 +4884,7 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     if (!strict) {
       const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
       if (fallback) {
-        const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
+        const v = effectiveRange ? effectiveRange.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
         return {
           ok: true,
           offline: true,
@@ -4847,6 +4904,13 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 
   const activeCdnBase = meta._resolvedCdnBase || CDN_NPM_BASE;
   const version = meta.version;
+  if (!isValidResolvedNpmVersion(version)) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}: invalid resolved package version "${version}"`
+    };
+  }
   const key = `${name}@${version}`;
   if (!force && seen.has(key)) {
     return {
@@ -4906,7 +4970,17 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     frontier = [];
     if (batch.length === 0) break;
     const texts = await Promise.all(
-      batch.map((rel) => fetchTextFromCdn(fetchImpl, `${activeCdnBase}/${name}@${version}/${rel}`))
+      batch.map((rel) => {
+        const fileUrl = buildCdnPackageUrl({
+          base: activeCdnBase,
+          pkgName: name,
+          version,
+          exactVersion: true,
+          subpath: rel
+        });
+        if (!fileUrl) return Promise.resolve(null);
+        return fetchTextFromCdn(fetchImpl, fileUrl);
+      })
     );
     for (let idx = 0; idx < batch.length; idx++) {
       const rel = batch[idx];
@@ -4937,10 +5011,14 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
   }
   // The declared entry may be missing on the CDN; fall back to index.js.
   if (!files.some((f) => f.rel === entry)) {
-    const idxText = await fetchTextFromCdn(
-      fetchImpl,
-      `${activeCdnBase}/${name}@${version}/index.js`
-    );
+    const idxUrl = buildCdnPackageUrl({
+      base: activeCdnBase,
+      pkgName: name,
+      version,
+      exactVersion: true,
+      subpath: 'index.js'
+    });
+    const idxText = idxUrl ? await fetchTextFromCdn(fetchImpl, idxUrl) : null;
     if (idxText !== null) files.push({ rel: 'index.js', content: idxText });
   }
 
@@ -4955,16 +5033,48 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
   const declared = meta.dependencies || {};
   for (const depName of Object.keys(declared)) {
     if (depSeen.has(depName)) continue;
+    if (!isValidNpmPackageName(depName)) {
+      _shellLogger.warn('Skipped transitive dependency with invalid package name.', {
+        parent: name,
+        depName
+      });
+      continue;
+    }
+    const depRangeRes = normalizeNpmVersionRange(declared[depName] || null);
+    if (!depRangeRes.ok) {
+      _shellLogger.warn('Skipped transitive dependency with invalid version range.', {
+        parent: name,
+        depName,
+        range: declared[depName]
+      });
+      continue;
+    }
     depSeen.add(depName);
-    depSpecs.push({ name: depName, range: declared[depName] || null });
+    depSpecs.push({ name: depName, range: depRangeRes.range });
   }
   const peerMeta = meta.peerDependenciesMeta || {};
   const peers = meta.peerDependencies || {};
   for (const peer of Object.keys(peers)) {
     if (peerMeta[peer] && peerMeta[peer].optional) continue;
     if (depSeen.has(peer)) continue;
+    if (!isValidNpmPackageName(peer)) {
+      _shellLogger.warn('Skipped peer dependency with invalid package name.', {
+        parent: name,
+        peer
+      });
+      continue;
+    }
+    const peerRangeRes = normalizeNpmVersionRange(peers[peer] || null);
+    if (!peerRangeRes.ok) {
+      _shellLogger.warn('Skipped peer dependency with invalid version range.', {
+        parent: name,
+        peer,
+        range: peers[peer]
+      });
+      continue;
+    }
     depSeen.add(peer);
-    depSpecs.push({ name: peer, range: peers[peer] || null });
+    depSpecs.push({ name: peer, range: peerRangeRes.range });
   }
 
   return {
@@ -5122,9 +5232,12 @@ function writeInstallManifests(ctx, directSpecs, installed, isDev) {
     }
     for (const inst of installed) {
       if (inst && inst.name) {
+        const ver = inst.version || '1.0.0';
+        const resolvedUrl =
+          buildCdnPackageUrl({ base: CDN_NPM_BASE, pkgName: inst.name, version: ver }) || '';
         lockData.packages[`node_modules/${inst.name}`] = {
-          version: inst.version || '1.0.0',
-          resolved: `${CDN_NPM_BASE}/${inst.name}@${inst.version || '1.0.0'}`
+          version: ver,
+          resolved: resolvedUrl
         };
       }
     }
@@ -5159,18 +5272,26 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   for (const rawSpec of pkgSpecs || []) {
     const { name: pkgName, range } = parsePackageSpec(rawSpec);
     if (!pkgName) continue;
-    if (strict && !isValidNpmPackageName(pkgName)) {
+    if (!isValidNpmPackageName(pkgName)) {
       const reason = `${pkgName}: invalid npm package name`;
       failed.push({ name: pkgName, range, reason });
       if (lineCb) lineCb({ name: pkgName, error: reason });
       continue;
     }
+    const rangeRes = normalizeNpmVersionRange(range);
+    if (!rangeRes.ok) {
+      const reason = `${pkgName}@${range}: invalid npm version range`;
+      failed.push({ name: pkgName, range, reason });
+      if (lineCb) lineCb({ name: pkgName, error: reason });
+      continue;
+    }
+    const normalizedRange = rangeRes.range;
     if (!directMap.has(pkgName)) {
-      directMap.set(pkgName, { name: pkgName, range, version: null });
+      directMap.set(pkgName, { name: pkgName, range: normalizedRange, version: null });
     }
     if (!requested.has(pkgName)) {
       requested.add(pkgName);
-      queue.push({ name: pkgName, range, direct: true });
+      queue.push({ name: pkgName, range: normalizedRange, direct: true });
     }
   }
 
@@ -5193,7 +5314,7 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
     if (!info.ok) {
-      if (strict && item.direct) {
+      if (info.invalidSpec || (strict && item.direct)) {
         directMap.delete(item.name);
         failed.push({ name: item.name, range: item.range, reason: info.reason });
         if (!warning) warning = info.reason;
@@ -5230,9 +5351,15 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     for (const dep of info.deps || []) {
       const depName = dep && typeof dep === 'object' ? dep.name : parsePackageSpec(dep).name;
       const depRange = dep && typeof dep === 'object' ? dep.range : parsePackageSpec(dep).range;
-      if (depName && !requested.has(depName)) {
+      if (!depName || !isValidNpmPackageName(depName)) continue;
+      const depRangeRes = normalizeNpmVersionRange(depRange || null);
+      if (!depRangeRes.ok) {
+        if (!warning) warning = `${depName}@${depRange}: invalid npm version range`;
+        continue;
+      }
+      if (!requested.has(depName)) {
         requested.add(depName);
-        queue.push({ name: depName, range: depRange || null, direct: false });
+        queue.push({ name: depName, range: depRangeRes.range, direct: false });
       }
     }
   });
@@ -5271,7 +5398,7 @@ async function installPackage(pkgSpec, ctx, onLine, opts) {
   const direct = batch.directSpecs[0];
   return {
     name: pkgName,
-    ok: true,
+    ok: batch.ok,
     version: direct ? direct.version : null,
     installed: batch.installed,
     warning: batch.warning
@@ -5340,7 +5467,7 @@ async function runInstallTranscript(pkgs, ctx, opts) {
     emit(`Saved lockfile\n\n${count} package(s) installed [${ms}ms]\n`);
   }
   return {
-    code: 0,
+    code: batch.failed.length > 0 && batch.installed.length === 0 ? 1 : 0,
     stdout: out.join(''),
     stderr: warning
       ? `${manager === 'npm' ? 'npm warn' : manager === 'pnpm' ? 'pnpm warn' : 'bun warn'} ${warning}\n`
@@ -5555,11 +5682,13 @@ const PINNED_REACT_MAJOR_VERSIONS = {
 };
 
 function normalizeVersionRange(range) {
-  if (!range || typeof range !== 'string') return 'latest';
+  if (range === null || range === undefined) return 'latest';
+  if (typeof range !== 'string') return null;
   const v = range.trim();
-  if (!v || v === '*' || /^(?:latest|next|beta|canary)$/.test(v)) return 'latest';
-  if (/^(?:file|link|workspace|portal|git|https?):/.test(v)) return 'latest';
-  return v.replace(/\s+/g, '').replace(/^(?:>=|<=|[\^~><=v])+/, '') || 'latest';
+  if (!v || v === '*' || v === 'latest' || /^workspace:(?:\*|\^|~)$/.test(v)) return 'latest';
+  const res = normalizeNpmVersionRange(v, { stripRangePrefix: true });
+  if (!res.ok) return null;
+  return res.range || 'latest';
 }
 
 function pinFloatingReactVersion(pkgName, version) {
@@ -5572,11 +5701,19 @@ function pinFloatingReactVersion(pkgName, version) {
 }
 
 function resolveBareVersion(vfs, rootDir, pkgName) {
+  if (!isValidNpmPackageName(pkgName)) return null;
   try {
     const modPkg = PosixPath.join(rootDir, 'node_modules', pkgName, 'package.json');
     if (vfs.existsSync(modPkg)) {
       const parsed = JSON.parse(vfs.readFileSync(modPkg, 'utf8'));
-      if (parsed && parsed.version) return parsed.version;
+      if (parsed && parsed.version !== undefined) {
+        if (isValidResolvedNpmVersion(parsed.version)) return parsed.version;
+        _shellLogger.warn('Rejected invalid installed module version.', {
+          pkgName,
+          version: parsed.version
+        });
+        return null;
+      }
     }
   } catch (err) {
     _shellLogger.debug('Could not read installed module package.json.', pkgName, err);
@@ -5592,8 +5729,17 @@ function resolveBareVersion(vfs, rootDir, pkgName) {
         parsed.devDependencies || {},
         parsed.peerDependencies || {}
       );
-      if (deps[pkgName])
-        return pinFloatingReactVersion(pkgName, normalizeVersionRange(deps[pkgName]));
+      if (Object.prototype.hasOwnProperty.call(deps, pkgName)) {
+        const normalized = normalizeVersionRange(deps[pkgName]);
+        if (!normalized) {
+          _shellLogger.warn('Rejected invalid package.json version range in preview.', {
+            pkgName,
+            range: deps[pkgName]
+          });
+          return null;
+        }
+        return pinFloatingReactVersion(pkgName, normalized);
+      }
     }
   } catch (err) {
     _shellLogger.debug(
@@ -5606,9 +5752,13 @@ function resolveBareVersion(vfs, rootDir, pkgName) {
 }
 
 function cdnEsmUrl(pkgName, version, subpath) {
-  const base = `${CDN_ESM_BASE}/${pkgName}@${version}`;
-  const sub = subpath ? '/' + String(subpath).replace(/^\/+|\/+$/g, '') : '';
-  return `${base}${sub}/+esm`;
+  return buildCdnPackageUrl({
+    base: CDN_ESM_BASE,
+    pkgName,
+    version,
+    subpath: subpath ? String(subpath).replace(/^\/+|\/+$/g, '') : null,
+    suffix: '+esm'
+  });
 }
 
 function buildPreviewImportMap(vfs, rootDir, specifiers) {
@@ -5616,13 +5766,38 @@ function buildPreviewImportMap(vfs, rootDir, specifiers) {
   const entries = [];
   const resolvedByPkg = {};
   for (const spec of specifiers) {
-    const parts = String(spec).split('/');
-    const pkgName = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-    if (!pkgName) continue;
-    const subpath = spec.slice(pkgName.length).replace(/^\/+/, '');
+    const rawSpec = String(spec || '');
+    const parts = rawSpec.split('/');
+    const pkgName = rawSpec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+    if (!pkgName || !isValidNpmPackageName(pkgName)) {
+      _shellLogger.warn('Omitted invalid npm package specifier from preview import map.', {
+        spec: rawSpec
+      });
+      continue;
+    }
+    const rawSubpath = rawSpec.slice(pkgName.length).replace(/^\/+/, '');
+    let subpath = '';
+    if (rawSubpath) {
+      const normalizedSub = normalizeNpmSubpath(rawSubpath);
+      if (!normalizedSub) {
+        _shellLogger.warn('Omitted invalid npm subpath from preview import map.', {
+          spec: rawSpec
+        });
+        continue;
+      }
+      subpath = normalizedSub;
+    }
     const version = resolveBareVersion(vfs, rootDir, pkgName);
+    if (!version || !isValidNpmVersionRange(version)) {
+      _shellLogger.warn('Omitted specifier with invalid version from preview import map.', {
+        spec: rawSpec,
+        pkgName,
+        version
+      });
+      continue;
+    }
     if (!resolvedByPkg[pkgName]) resolvedByPkg[pkgName] = version;
-    entries.push({ spec, pkgName, subpath, version });
+    entries.push({ spec: rawSpec, pkgName, subpath, version });
   }
   const reactVer = resolvedByPkg['react'];
   const reactDomVer = resolvedByPkg['react-dom'];
@@ -5641,12 +5816,36 @@ function buildPreviewImportMap(vfs, rootDir, specifiers) {
         ? sharedReactVersion
         : pinFloatingReactVersion(pkgName, entry.version);
     if (subpath && /\.css$/i.test(subpath)) {
-      const cssHref = `${CDN_ESM_BASE}/${pkgName}@${version}/${subpath.replace(/^\/+/, '')}`;
+      const cssHref = buildCdnPackageUrl({
+        base: CDN_ESM_BASE,
+        pkgName,
+        version,
+        subpath
+      });
+      if (!cssHref) {
+        _shellLogger.warn('Omitted unsafe CSS loader URL from preview import map.', {
+          spec,
+          pkgName,
+          version,
+          subpath
+        });
+        continue;
+      }
       const loader = `if(typeof document!=='undefined'){const l=document.createElement('link');l.rel='stylesheet';l.href=${JSON.stringify(cssHref)};document.head.appendChild(l);}export default ${JSON.stringify(cssHref)};`;
       imports[spec] = `data:text/javascript;charset=utf-8,${encodeURIComponent(loader)}`;
       continue;
     }
-    imports[spec] = cdnEsmUrl(pkgName, version, subpath || undefined);
+    const esmUrl = cdnEsmUrl(pkgName, version, subpath || undefined);
+    if (!esmUrl) {
+      _shellLogger.warn('Omitted unsafe ESM URL from preview import map.', {
+        spec,
+        pkgName,
+        version,
+        subpath
+      });
+      continue;
+    }
+    imports[spec] = esmUrl;
   }
   return imports;
 }
@@ -5668,18 +5867,33 @@ function aliasPinnedCdnUrls(vfs, rootDir, text, importMap) {
   while ((match = re.exec(text)) !== null) {
     const url = match[0];
     if (url.includes('${')) continue;
-    const pkgName = decodeURIComponent(match[1]);
+    let pkgName;
+    let decodedPinnedVersion;
+    try {
+      pkgName = decodeURIComponent(match[1]);
+      decodedPinnedVersion = decodeURIComponent(match[2].split(/[\/?]/)[0]);
+    } catch (_err) {
+      continue;
+    }
+    if (!isValidNpmPackageName(pkgName)) continue;
     const rest = match[2];
     const pinnedVersion = rest.split(/[\/?]/)[0];
     const tail = rest.slice(pinnedVersion.length);
     const rawSubpath =
       tail.startsWith('/') && tail !== '/+esm' ? tail.slice(1).split(/[?#]/)[0] : '';
-    const subpath = rawSubpath.replace(/^\/+|\/+$/g, '');
+    const trimmedSubpath = rawSubpath.replace(/^\/+|\/+$/g, '');
+    const subpath = trimmedSubpath ? normalizeNpmSubpath(trimmedSubpath) : '';
+    if (trimmedSubpath && !subpath) continue;
     const bare = subpath ? `${pkgName}/${subpath}` : pkgName;
 
     const declared = resolveBareVersion(vfs, rootDir, pkgName);
     const version =
-      declared && declared !== 'latest' ? declared : decodeURIComponent(pinnedVersion);
+      declared && declared !== 'latest'
+        ? declared
+        : isValidNpmVersionRange(decodedPinnedVersion)
+          ? decodedPinnedVersion
+          : null;
+    if (!version) continue;
     const target = importMap[bare] || cdnEsmUrl(pkgName, version, subpath || undefined);
     if (target && target !== url) importMap[url] = target;
   }

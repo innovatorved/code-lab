@@ -21,7 +21,15 @@ if (typeof globalThis !== 'undefined' && typeof (globalThis as any).Bun === 'und
  *   - Structured Test Harness & Console/Process interceptor
  */
 
-function __initVirtualRuntime(rootScope) {
+function __initVirtualRuntime(rootScope, npmSpecHelpers) {
+  function getNpmSpec() {
+    return (
+      npmSpecHelpers ||
+      (rootScope && rootScope.CodeLabNpmSpec) ||
+      (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabNpmSpec) ||
+      null
+    );
+  }
   const _runtimeLogger =
     rootScope &&
     rootScope.CodeLabLogger &&
@@ -7053,8 +7061,11 @@ function __initVirtualRuntime(rootScope) {
       onError = fourthArg;
     }
 
+    const _npmSpec = getNpmSpec();
     const specs = new Set();
     const pinnedVersions = new Map();
+    const invalidPinnedSpecs = new Set();
+    const JSDELIVR_NPM_BASE = 'https://cdn.jsdelivr.net/npm';
     const builtinSet = new Set([
       'fs',
       'fs/promises',
@@ -7112,18 +7123,35 @@ function __initVirtualRuntime(rootScope) {
     ]);
 
     function normalizeVersionRange(rawVer) {
-      if (typeof rawVer !== 'string') return null;
-      const trimmed = rawVer.trim();
-      if (!trimmed || trimmed === 'latest' || trimmed === '*') return null;
-      return trimmed;
+      return _npmSpec.normalizeNpmVersionRange(rawVer);
     }
 
     function recordPinnedVersion(pkgName, rawVer, overwrite = false) {
-      const range = normalizeVersionRange(rawVer);
-      if (!range) return;
-      if (overwrite || !pinnedVersions.has(pkgName)) {
-        pinnedVersions.set(pkgName, range);
+      if (!_npmSpec.isValidNpmPackageName(pkgName)) {
+        reportFetchError(String(pkgName || ''), `Invalid npm package name "${pkgName}"`);
+        return false;
       }
+      const res = normalizeVersionRange(rawVer);
+      if (!res.ok) {
+        if (overwrite || !pinnedVersions.has(pkgName)) {
+          pinnedVersions.delete(pkgName);
+          invalidPinnedSpecs.add(pkgName);
+          specs.delete(pkgName);
+        }
+        reportFetchError(
+          `${pkgName}@${String(rawVer)}`,
+          `Invalid npm version range "${rawVer}" for package "${pkgName}"`
+        );
+        return false;
+      }
+      if (overwrite) {
+        invalidPinnedSpecs.delete(pkgName);
+      }
+      if (!res.range) return true;
+      if (overwrite || !pinnedVersions.has(pkgName)) {
+        pinnedVersions.set(pkgName, res.range);
+      }
+      return true;
     }
 
     function specFor(pkgName) {
@@ -7156,6 +7184,16 @@ function __initVirtualRuntime(rootScope) {
       const parts = s.split('/');
       const pkgName = s.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
       if (builtinSet.has(pkgName) || builtinSet.has(s)) return;
+      if (!_npmSpec.isValidNpmPackageName(pkgName)) {
+        reportFetchError(s, `Invalid npm package name "${s}"`);
+        return;
+      }
+      const subpath = s.slice(pkgName.length).replace(/^\/+/, '');
+      if (subpath && !_npmSpec.normalizeNpmSubpath(subpath)) {
+        reportFetchError(s, `Invalid npm package subpath "${s}"`);
+        return;
+      }
+      if (invalidPinnedSpecs.has(pkgName)) return;
       specs.add(pkgName);
     }
 
@@ -7168,8 +7206,9 @@ function __initVirtualRuntime(rootScope) {
             recordPinnedVersion(dep, ver, false);
           }
           for (const [dep, ver] of Object.entries(pkgJson.dependencies || {})) {
-            recordPinnedVersion(dep, ver, true);
-            addSpec(dep);
+            if (recordPinnedVersion(dep, ver, true)) {
+              addSpec(dep);
+            }
           }
         } catch (err) {
           _runtimeLogger.warn('preloadNpmPackages invalid package.json', err);
@@ -7191,6 +7230,7 @@ function __initVirtualRuntime(rootScope) {
       while (pass < 6) {
         const pending = [];
         for (const pkg of specs) {
+          if (invalidPinnedSpecs.has(pkg) || !_npmSpec.isValidNpmPackageName(pkg)) continue;
           const key = specFor(pkg);
           if (!_npmMetadataCache.has(key)) pending.push({ pkg, key });
         }
@@ -7199,17 +7239,47 @@ function __initVirtualRuntime(rootScope) {
         await runBoundedPool(pending, NPM_PRELOAD_CONCURRENCY, async ({ pkg, key }) => {
           let deps: Array<{ name: string; range: string | null }> = [];
           try {
-            let res = await fetch(`https://cdn.jsdelivr.net/npm/${key}/package.json`);
+            const pinnedRange = pinnedVersions.get(pkg) || null;
+            const metaUrl = _npmSpec.buildCdnPackageUrl({
+              base: JSDELIVR_NPM_BASE,
+              pkgName: pkg,
+              version: pinnedRange,
+              suffix: 'package.json'
+            });
+            if (!metaUrl) {
+              reportFetchError(key, `Blocked unsafe CDN metadata URL for "${key}"`);
+              _npmMetadataCache.set(key, deps);
+              return;
+            }
+            let res = await fetch(metaUrl);
             if ((!res || !res.ok) && key !== pkg && (!res || res.status === 404)) {
-              res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}/package.json`);
+              const fallbackMetaUrl = _npmSpec.buildCdnPackageUrl({
+                base: JSDELIVR_NPM_BASE,
+                pkgName: pkg,
+                suffix: 'package.json'
+              });
+              if (fallbackMetaUrl) {
+                res = await fetch(fallbackMetaUrl);
+              }
             }
             if (res && res.ok) {
               const meta = await res.json();
               const declared = (meta && meta.dependencies) || {};
-              deps = Object.keys(declared).map((name) => ({
-                name,
-                range: normalizeVersionRange(declared[name])
-              }));
+              for (const name of Object.keys(declared)) {
+                if (!_npmSpec.isValidNpmPackageName(name)) {
+                  reportFetchError(name, `Invalid transitive npm package name "${name}"`);
+                  continue;
+                }
+                const rangeRes = normalizeVersionRange(declared[name]);
+                if (!rangeRes.ok) {
+                  reportFetchError(
+                    `${name}@${String(declared[name])}`,
+                    `Invalid transitive npm version range "${declared[name]}" for "${name}"`
+                  );
+                  continue;
+                }
+                deps.push({ name, range: rangeRes.range });
+              }
             }
           } catch (err) {
             _runtimeLogger.debug('preloadNpmPackages metadata fetch failed', { pkg: key, err });
@@ -7221,8 +7291,9 @@ function __initVirtualRuntime(rootScope) {
             if (typeof dep === 'string') {
               addSpec(dep);
             } else if (dep && dep.name) {
-              recordPinnedVersion(dep.name, dep.range, false);
-              addSpec(dep.name);
+              if (recordPinnedVersion(dep.name, dep.range, false)) {
+                addSpec(dep.name);
+              }
             }
           }
         }
@@ -7232,6 +7303,7 @@ function __initVirtualRuntime(rootScope) {
     const loaded: Record<string, any> = {};
     const toFetch: Array<{ pkg: string; spec: string }> = [];
     for (const pkg of specs as Set<string>) {
+      if (invalidPinnedSpecs.has(pkg) || !_npmSpec.isValidNpmPackageName(pkg)) continue;
       const nmKey = `node_modules/${pkg}/index.js`;
       const nmPkgKey = `node_modules/${pkg}/package.json`;
       if (
@@ -7264,9 +7336,25 @@ function __initVirtualRuntime(rootScope) {
       }
       if (typeof fetch === 'function') {
         try {
-          let res = await fetch(`https://cdn.jsdelivr.net/npm/${spec}`);
+          const pinnedRange = pinnedVersions.get(pkg) || null;
+          const bundleUrl = _npmSpec.buildCdnPackageUrl({
+            base: JSDELIVR_NPM_BASE,
+            pkgName: pkg,
+            version: pinnedRange
+          });
+          if (!bundleUrl) {
+            reportFetchError(spec, `Blocked unsafe CDN bundle URL for "${spec}"`);
+            return;
+          }
+          let res = await fetch(bundleUrl);
           if ((!res || !res.ok) && spec !== pkg && (!res || res.status === 404)) {
-            res = await fetch(`https://cdn.jsdelivr.net/npm/${pkg}`);
+            const fallbackUrl = _npmSpec.buildCdnPackageUrl({
+              base: JSDELIVR_NPM_BASE,
+              pkgName: pkg
+            });
+            if (fallbackUrl) {
+              res = await fetch(fallbackUrl);
+            }
           }
           if (res && res.ok) {
             const text = await res.text();
@@ -12970,13 +13058,21 @@ function __workerMessageLoop(workerScope) {
 }
 
 function createWorkerRuntimeSource() {
-  return `'use strict';\nconst __initVirtualRuntime = (${__initVirtualRuntime.toString()});\nself.__virtualRuntime = __initVirtualRuntime(self);\n(${__workerMessageLoop.toString()})(self);\n`;
+  const npmSpecMod = (_hostScope && _hostScope.CodeLabNpmSpec) || null;
+  const npmSpecFactory =
+    npmSpecMod && typeof npmSpecMod.createNpmSpecHelpers === 'function'
+      ? npmSpecMod.createNpmSpecHelpers
+      : null;
+  const npmSpecSnippet = npmSpecFactory
+    ? `const __createNpmSpecHelpers = (${npmSpecFactory.toString()});\n`
+    : 'const __createNpmSpecHelpers = () => null;\n';
+  return `'use strict';\n${npmSpecSnippet}const __initVirtualRuntime = (${__initVirtualRuntime.toString()});\nself.__virtualRuntime = __initVirtualRuntime(self, __createNpmSpecHelpers());\n(${__workerMessageLoop.toString()})(self);\n`;
 }
 
 const _hostScope: any =
   typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : global;
 const _hostLogger = createLogger();
-const _baseRuntime = __initVirtualRuntime(_hostScope);
+const _baseRuntime = __initVirtualRuntime(_hostScope, null);
 const _hostRuntime: any = _baseRuntime;
 _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 

@@ -156,6 +156,7 @@ const workbenchCode =
 // "keep this string in sync" comment.
 const cspCode = bundleIife('src/csp.ts', 'CodeLabCsp');
 const loggerCode = bundleIife('src/logger.ts', 'CodeLabLogger');
+const npmSpecCode = bundleIife('src/npm-spec.ts', 'CodeLabNpmSpec');
 const pathCode = bundleIife('src/path.ts', 'CodeLabPath');
 const terminalLineControllerCode = bundleIife(
   'src/terminal-line-controller.ts',
@@ -316,6 +317,7 @@ ${terminalCode}
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
   root.CodeLabModular = CodeLabModular;
+  root.CodeLabNpmSpec = CodeLabModular;
   root.CodeLabSql = CodeLabSql;
 
   // --- Module 4: IDE Workbench & Web Component ---
@@ -528,6 +530,7 @@ _root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
 _root.CodeLabModular = CodeLabModular;
+_root.CodeLabNpmSpec = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
 
 // --- Module 4: IDE Workbench & Web Component ---
@@ -803,6 +806,8 @@ export default CodeLab;
 const RUNTIME_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${npmSpecCode}
+  if (typeof CodeLabNpmSpec !== 'undefined') root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${runtimeCode}
   root.CodeLabRuntime = CodeLabRuntime;
   if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
@@ -815,6 +820,8 @@ ${runtimeCode}
 
 const RUNTIME_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${npmSpecCode}
+if (typeof CodeLabNpmSpec !== 'undefined') _root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${runtimeCode}
 _root.CodeLabRuntime = CodeLabRuntime;
 if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
@@ -891,6 +898,8 @@ export default CodeLabRuntime;
 const SHELL_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${npmSpecCode}
+  if (typeof CodeLabNpmSpec !== 'undefined') root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${htmlCode}
   if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
 ${pathCode}
@@ -916,6 +925,8 @@ ${shellCode}
 
 const SHELL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${npmSpecCode}
+if (typeof CodeLabNpmSpec !== 'undefined') _root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${htmlCode}
 if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
 ${pathCode}
