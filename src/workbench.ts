@@ -2112,6 +2112,7 @@ class CodeLabWorkbench {
     this.isCreatingFile = false;
     this.paletteMode = 'commands';
     this.paletteSelectedIndex = 0;
+    this._symbolCache = new Map();
     this._stepDecorations = [];
     this.cursorPos = { lineNumber: 1, column: 1 };
     this.lastRunDurationMs = null;
@@ -2372,7 +2373,7 @@ class CodeLabWorkbench {
     this._outlineDebounceTimer = null;
     this._breadcrumbsDebounceTimer = null;
     this._scmBadgeDebounceTimer = null;
-    this._documentSymbolCache = new Map();
+    this._documentSymbolCache = this._symbolCache;
     this._documentSymbolParseCount = 0;
     this._lastOutlineRenderState = null;
     this._lastTimelineRenderState = null;
@@ -10103,35 +10104,49 @@ class CodeLabWorkbench {
       return [];
     }
     const key = String(filePath);
-    const text = typeof content === 'string' ? content : String(content ?? '');
+    const text =
+      content !== undefined
+        ? typeof content === 'string'
+          ? content
+          : String(content ?? '')
+        : String((this.files && this.files[key]) ?? '');
     if (!text) return [];
-    if (!this._documentSymbolCache) {
-      this._documentSymbolCache = new Map();
+    if (!this._symbolCache) {
+      this._symbolCache = new Map();
     }
-    const cached = this._documentSymbolCache.get(key);
+    this._documentSymbolCache = this._symbolCache;
+    const cached = this._symbolCache.get(key);
     if (cached && cached.content === text) {
-      this._documentSymbolCache.delete(key);
-      this._documentSymbolCache.set(key, cached);
+      this._symbolCache.delete(key);
+      this._symbolCache.set(key, cached);
       return cached.symbols;
     }
     this._documentSymbolParseCount = (this._documentSymbolParseCount || 0) + 1;
-    const symbols = _wbComponents.extractDocumentSymbols(key, text);
-    if (this._documentSymbolCache.has(key)) {
-      this._documentSymbolCache.delete(key);
-    }
-    this._documentSymbolCache.set(key, { content: text, symbols });
-    const maxEntries = 64;
-    while (this._documentSymbolCache.size > maxEntries) {
-      const oldestKey = this._documentSymbolCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      this._documentSymbolCache.delete(oldestKey);
+    const symbols = this._extractDocumentSymbols(key, text);
+    if (this.files && Object.hasOwn(this.files, key)) {
+      if (this._symbolCache.has(key)) {
+        this._symbolCache.delete(key);
+      }
+      this._symbolCache.set(key, { content: text, symbols });
+      const maxEntries = 64;
+      while (this._symbolCache.size > maxEntries) {
+        const oldestKey = this._symbolCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this._symbolCache.delete(oldestKey);
+      }
+    } else {
+      this._symbolCache.delete(key);
     }
     return symbols;
   }
 
   _evictDocumentSymbolCache(filePath) {
-    if (!filePath || !this._documentSymbolCache) return;
-    this._documentSymbolCache.delete(String(filePath));
+    if (!filePath) return;
+    const key = String(filePath);
+    if (this._symbolCache) this._symbolCache.delete(key);
+    if (this._documentSymbolCache && this._documentSymbolCache !== this._symbolCache) {
+      this._documentSymbolCache.delete(key);
+    }
   }
 
   _detectActiveSymbol(filePath) {
@@ -11105,6 +11120,21 @@ class CodeLabWorkbench {
     if (clean === '.git' || clean.startsWith('.git/')) return true;
     const patterns = this._getExcludePatterns();
     if (!patterns.length) return false;
+    const patternsKey = patterns.join('\0');
+    if (!this._excludePathCache || this._excludePathCacheKey !== patternsKey) {
+      this._excludePathCache = new Map();
+      this._excludePathCacheKey = patternsKey;
+    } else {
+      const cached = this._excludePathCache.get(clean);
+      if (cached !== undefined) return cached;
+    }
+    const cacheExclude = (excluded) => {
+      if (this._excludePathCache.size >= 4096) {
+        this._excludePathCache.clear();
+      }
+      this._excludePathCache.set(clean, excluded);
+      return excluded;
+    };
     const segments = clean.split('/');
     const baseName = segments[segments.length - 1] || clean;
     for (const pat of patterns) {
@@ -11112,8 +11142,8 @@ class CodeLabWorkbench {
       if (!cleanPat) continue;
       const hasSlash = cleanPat.includes('/');
       if (this._matchGlobLinear(clean, cleanPat) || this._matchGlobLinear(clean + '/', cleanPat))
-        return true;
-      if (!hasSlash && this._matchGlobLinear(baseName, cleanPat)) return true;
+        return cacheExclude(true);
+      if (!hasSlash && this._matchGlobLinear(baseName, cleanPat)) return cacheExclude(true);
       let prefix = '';
       for (let i = 0; i < segments.length - 1; i++) {
         prefix = prefix ? `${prefix}/${segments[i]}` : segments[i];
@@ -11121,11 +11151,11 @@ class CodeLabWorkbench {
           this._matchGlobLinear(prefix, cleanPat) ||
           this._matchGlobLinear(prefix + '/', cleanPat)
         )
-          return true;
-        if (!hasSlash && this._matchGlobLinear(segments[i], cleanPat)) return true;
+          return cacheExclude(true);
+        if (!hasSlash && this._matchGlobLinear(segments[i], cleanPat)) return cacheExclude(true);
       }
     }
-    return false;
+    return cacheExclude(false);
   }
 
   _buildFileTree() {
@@ -26607,6 +26637,7 @@ class CodeLabWorkbench {
     const input = slot.querySelector('#cl-palette-input');
     const listEl = slot.querySelector('#cl-palette-list');
     const statusEl = slot.querySelector('#cl-palette-status');
+    this._paletteListEl = listEl || null;
     const mod = getModular();
     const toAriaAdapter = (el) => ({
       setAttribute: (name, value) => el.setAttribute(name, value),
@@ -26650,15 +26681,12 @@ class CodeLabWorkbench {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           if (items.length > 0) {
-            this.paletteSelectedIndex = (this.paletteSelectedIndex + 1) % items.length;
-            this._renderPaletteList(input.value);
+            this._updatePaletteSelection(this.paletteSelectedIndex + 1);
           }
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
           if (items.length > 0) {
-            this.paletteSelectedIndex =
-              (this.paletteSelectedIndex - 1 + items.length) % items.length;
-            this._renderPaletteList(input.value);
+            this._updatePaletteSelection(this.paletteSelectedIndex - 1);
           }
         } else if (e.key === 'Enter') {
           if (e.isComposing || e.keyCode === 229) return;
@@ -26723,6 +26751,68 @@ class CodeLabWorkbench {
     const line = Math.max(1, parseInt(m[2], 10) || 1);
     const column = m[3] !== undefined && m[3] !== '' ? Math.max(1, parseInt(m[3], 10) || 1) : null;
     return { fileQuery: m[1].trim(), line, column, isLineOnly: false };
+  }
+
+  _extractDocumentSymbols(filePath, text) {
+    if (!_wbComponents || typeof _wbComponents.extractDocumentSymbols !== 'function') {
+      return [];
+    }
+    return _wbComponents.extractDocumentSymbols(filePath, text);
+  }
+
+  _updatePaletteSelection(nextIndex) {
+    const items = this._currentPaletteItems || [];
+    if (items.length === 0) return;
+    const prevIndex = this.paletteSelectedIndex;
+    const clampedNext = ((nextIndex % items.length) + items.length) % items.length;
+    this.paletteSelectedIndex = clampedNext;
+
+    const listEl =
+      this._paletteListEl ||
+      (this.container ? this.container.querySelector('#cl-palette-list') : null);
+    if (listEl) {
+      const getOptionBtn = (idx) => {
+        const direct = listEl.children && listEl.children[idx];
+        if (
+          direct &&
+          typeof direct.getAttribute === 'function' &&
+          direct.getAttribute('data-palette-idx') === String(idx)
+        ) {
+          return direct;
+        }
+        return listEl.querySelector(`[data-palette-idx="${idx}"]`);
+      };
+      if (prevIndex !== clampedNext) {
+        const prevBtn = getOptionBtn(prevIndex);
+        if (prevBtn) {
+          if (prevBtn.classList) {
+            prevBtn.classList.remove('is-selected');
+          } else if (typeof prevBtn.className === 'string') {
+            prevBtn.className = prevBtn.className.replace(/\bis-selected\b/g, '').trim();
+          }
+          prevBtn.setAttribute('aria-selected', 'false');
+        }
+      }
+      const nextBtn = getOptionBtn(clampedNext);
+      if (nextBtn) {
+        if (nextBtn.classList) {
+          nextBtn.classList.add('is-selected');
+        } else if (
+          typeof nextBtn.className === 'string' &&
+          !/\bis-selected\b/.test(nextBtn.className)
+        ) {
+          nextBtn.className = `${nextBtn.className} is-selected`.trim();
+        }
+        nextBtn.setAttribute('aria-selected', 'true');
+        if (typeof nextBtn.scrollIntoView === 'function') {
+          nextBtn.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    }
+
+    if (this._paletteAria) {
+      this._paletteAria.setActiveIndex(clampedNext, items.length);
+    }
   }
 
   _renderPaletteList(rawValue = '') {
@@ -26907,13 +26997,31 @@ class CodeLabWorkbench {
           }
         }));
     } else if (isWsSymbolQuery) {
-      const allSymbols = [];
+      const matchedSymbols = [];
       if (_wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function') {
+        const activeIncluded = new Set();
         for (const fname of this._orderedFileNames()) {
-          if (this._isPathExcluded(fname)) continue;
+          if (this._isPathExcluded(fname)) {
+            if (this._symbolCache) this._symbolCache.delete(fname);
+            continue;
+          }
+          activeIncluded.add(fname);
           const syms = this._getDocumentSymbols(fname, String(this.files[fname] ?? ''));
-          for (const sym of syms) {
-            allSymbols.push({ file: fname, sym });
+          if (matchedSymbols.length < 80) {
+            const fileMatches = !query || fname.toLowerCase().includes(query);
+            for (const sym of syms) {
+              if (fileMatches || sym.name.toLowerCase().includes(query)) {
+                matchedSymbols.push({ file: fname, sym });
+                if (matchedSymbols.length >= 80) break;
+              }
+            }
+          }
+        }
+        if (this._symbolCache && this._symbolCache.size > activeIncluded.size) {
+          for (const cachedPath of this._symbolCache.keys()) {
+            if (!activeIncluded.has(cachedPath)) {
+              this._symbolCache.delete(cachedPath);
+            }
           }
         }
       } else {
@@ -26922,23 +27030,17 @@ class CodeLabWorkbench {
           if (inp) this._renderPaletteList(inp.value);
         });
       }
-      items = allSymbols
-        .filter(
-          ({ sym, file }) =>
-            !query || sym.name.toLowerCase().includes(query) || file.toLowerCase().includes(query)
-        )
-        .slice(0, 80)
-        .map(({ sym, file }) => ({
-          type: 'symbol',
-          id: `${file}:${sym.line}:${sym.name}`,
-          label: `${sym.name} — ${file}`,
-          labelHtml: `${escapeHtml(sym.name)} <span class="cl-ui-palette-sub">${escapeHtml(file)}:${sym.line}</span>`,
-          shortcut: sym.kind,
-          action: () => {
-            this.openFile(file);
-            this._revealLineColInActiveEditor(sym.line || 1, sym.column || 1);
-          }
-        }));
+      items = matchedSymbols.map(({ sym, file }) => ({
+        type: 'symbol',
+        id: `${file}:${sym.line}:${sym.name}`,
+        label: `${sym.name} — ${file}`,
+        labelHtml: `${escapeHtml(sym.name)} <span class="cl-ui-palette-sub">${escapeHtml(file)}:${sym.line}</span>`,
+        shortcut: sym.kind,
+        action: () => {
+          this.openFile(file);
+          this._revealLineColInActiveEditor(sym.line || 1, sym.column || 1);
+        }
+      }));
     } else {
       const files = this._orderedFileNames().filter((f) => !this._isPathExcluded(f));
       const fileSet = new Set(files);
@@ -31414,6 +31516,7 @@ class CodeLabWorkbench {
       this._paletteAria.collapse();
       this._paletteAria = null;
     }
+    this._paletteListEl = null;
     const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     const ctrl = this._activeModalController || null;
     this._activeModalController = null;
@@ -43674,6 +43777,12 @@ class CodeLabWorkbench {
   destroy() {
     this._destroyed = true;
     this._disposeSearchWorker();
+    if (this._symbolCache) {
+      this._symbolCache.clear();
+    }
+    if (this._excludePathCache) {
+      this._excludePathCache.clear();
+    }
     if (typeof this._terminalFindResultUnsub === 'function') {
       try {
         this._terminalFindResultUnsub();
