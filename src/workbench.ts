@@ -2014,6 +2014,7 @@ class CodeLabWorkbench {
     this._topbarMenuOutsideHandler = null;
     this._searchState = this._createDefaultSearchState();
     this._replaceUndoStack = [];
+    this._deleteUndoStack = [];
     // 0 = use the default 44% track; otherwise a pixel width chosen by dragging
     // the preview splitter.
     this.previewSplitWidth =
@@ -2355,6 +2356,7 @@ class CodeLabWorkbench {
     this._cloneCancelledByUser = false;
     this._searchState = this._createDefaultSearchState();
     this._replaceUndoStack = [];
+    this._deleteUndoStack = [];
     this._problemsFilterQuery = '';
     this._problemsSeverityFilter = 'all';
     this._collapsedProblemFiles = new Set();
@@ -3901,6 +3903,12 @@ class CodeLabWorkbench {
           title: 'Search: Undo Last Replace',
           category: 'Search',
           handler: () => this.undoLastReplace()
+        });
+        this.commands.registerCommand({
+          id: 'file.action.undoDelete',
+          title: 'File: Undo Last Delete',
+          category: 'File',
+          handler: () => this.undoLastDelete()
         });
         this.commands.registerCommand({
           id: 'workbench.view.scm',
@@ -12457,9 +12465,9 @@ class CodeLabWorkbench {
     const titleText = isFolder ? `Delete Folder "${cleanTarget}"?` : `Delete "${cleanTarget}"?`;
     const descText = isFolder
       ? childCount > 0
-        ? `Are you sure you want to permanently delete "${cleanTarget}" and its ${childCount} nested file${childCount === 1 ? '' : 's'} from the workspace?`
-        : `Are you sure you want to delete the folder "${cleanTarget}" from the workspace?`
-      : `Are you sure you want to permanently delete "${cleanTarget}" from the workspace?`;
+        ? `Are you sure you want to delete "${cleanTarget}" and its ${childCount} nested file${childCount === 1 ? '' : 's'} from the workspace? You can undo this from the notification or Explorer.`
+        : `Are you sure you want to delete the folder "${cleanTarget}" from the workspace? You can undo this from the notification or Explorer.`
+      : `Are you sure you want to delete "${cleanTarget}" from the workspace? You can undo this from the notification or Explorer.`;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -12538,6 +12546,41 @@ class CodeLabWorkbench {
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
 
+    const deletedFoldersSet = new Set<string>([clean]);
+    for (const f of Array.from(this.folders) as string[]) {
+      if (f === clean || f.startsWith(clean + '/')) {
+        deletedFoldersSet.add(f);
+      }
+    }
+    for (const f of Array.from(knownFolders) as string[]) {
+      if (f === clean || f.startsWith(clean + '/')) {
+        deletedFoldersSet.add(f);
+      }
+    }
+    for (const fp of matchingFiles) {
+      const parts = fp.split('/');
+      let cur = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        cur = cur ? `${cur}/${parts[i]}` : parts[i];
+        if (cur === clean || cur.startsWith(clean + '/')) {
+          deletedFoldersSet.add(cur);
+        }
+      }
+    }
+    const deletedCollapsed: string[] = [];
+    for (const cf of Array.from(this.collapsedFolders) as string[]) {
+      if (cf === clean || cf.startsWith(clean + '/')) {
+        deletedCollapsed.push(cf);
+      }
+    }
+    const deleteTx = this._recordDeleteTransaction({
+      kind: 'folder',
+      targetPath: clean,
+      filePaths: matchingFiles,
+      folderPaths: Array.from(deletedFoldersSet),
+      collapsedFolders: deletedCollapsed
+    });
+
     for (const f of Array.from(this.folders) as string[]) {
       if (f === clean || f.startsWith(clean + '/')) {
         this.folders.delete(f);
@@ -12606,6 +12649,17 @@ class CodeLabWorkbench {
     this._saveState({ flushSnapshotOnly: true });
     this._syncActiveFileToView();
     this._emitEvent('codelab:folder-delete', { labId: this.labId, folder: clean });
+    if (!(opts && opts.silent) && deleteTx) {
+      const fileCount = matchingFiles.length;
+      const msg =
+        fileCount > 0
+          ? `Deleted folder "${clean}" (${fileCount} ${fileCount === 1 ? 'file' : 'files'}).`
+          : `Deleted folder "${clean}".`;
+      this._showToast(msg, 'info', {
+        actionLabel: 'Undo',
+        onAction: () => this.undoLastDelete({ transactionId: deleteTx.id })
+      });
+    }
     return true;
   }
 
@@ -12988,6 +13042,11 @@ class CodeLabWorkbench {
       return this._confirmDeletePath('file', clean);
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
+    const deleteTx = this._recordDeleteTransaction({
+      kind: 'file',
+      targetPath: clean,
+      filePaths: [clean]
+    });
     delete this.files[clean];
     this._syncSearchWorkerDelta(null, [clean]);
     if (this._compareSelectedFile === clean) {
@@ -13042,7 +13101,346 @@ class CodeLabWorkbench {
     this._saveState({ flushSnapshotOnly: true });
     this._emitEvent('codelab:file-delete', { labId: this.labId, filename: clean });
     this._syncActiveFileToView();
+    if (!(opts && opts.silent) && deleteTx) {
+      this._showToast(`Deleted "${clean}".`, 'info', {
+        actionLabel: 'Undo',
+        onAction: () => this.undoLastDelete({ transactionId: deleteTx.id })
+      });
+    }
     return true;
+  }
+
+  _recordDeleteTransaction(params: any) {
+    if (!params || !params.targetPath) return null;
+    if (!Array.isArray(this._deleteUndoStack)) {
+      this._deleteUndoStack = [];
+    }
+    const kind = params.kind === 'folder' ? 'folder' : 'file';
+    const targetPath = String(params.targetPath);
+    const filePaths: string[] = Array.isArray(params.filePaths)
+      ? Array.from(new Set<string>(params.filePaths.map((p: any) => String(p)).filter(Boolean)))
+      : [];
+    const filePathSet = new Set<string>(filePaths);
+    const files = filePaths.map((relPath) => {
+      const content = this._getCurrentFileContentForUndo(relPath);
+      const hadSavedSnapshot = Boolean(
+        this._savedSnapshot && Object.hasOwn(this._savedSnapshot, relPath)
+      );
+      const savedContent = hadSavedSnapshot ? String(this._savedSnapshot[relPath] ?? '') : content;
+      const isDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(relPath));
+      return {
+        path: relPath,
+        content,
+        savedContent,
+        hadSavedSnapshot,
+        isDirty
+      };
+    });
+    const folderPaths: string[] = Array.isArray(params.folderPaths)
+      ? Array.from(
+          new Set<string>(params.folderPaths.map((p: any) => String(p)).filter(Boolean))
+        ).sort((a, b) => {
+          const depthDiff = a.split('/').length - b.split('/').length;
+          return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
+        })
+      : [];
+    const collapsedFolders: string[] = Array.isArray(params.collapsedFolders)
+      ? Array.from(
+          new Set<string>(params.collapsedFolders.map((p: any) => String(p)).filter(Boolean))
+        )
+      : [];
+    const groups: any[] = [];
+    if (Array.isArray(this.editorGroups)) {
+      for (const grp of this.editorGroups) {
+        const openTabs: { path: string; index: number }[] = [];
+        if (Array.isArray(grp.openTabs)) {
+          for (let i = 0; i < grp.openTabs.length; i++) {
+            const tabPath = grp.openTabs[i];
+            if (filePathSet.has(tabPath)) {
+              openTabs.push({ path: tabPath, index: i });
+            }
+          }
+        }
+        const pinnedTabs: { path: string; index: number }[] = [];
+        if (Array.isArray(grp.pinnedTabs)) {
+          for (let i = 0; i < grp.pinnedTabs.length; i++) {
+            const pinPath = grp.pinnedTabs[i];
+            if (filePathSet.has(pinPath)) {
+              pinnedTabs.push({ path: pinPath, index: i });
+            }
+          }
+        }
+        const wasActiveFile =
+          grp.activeFile && filePathSet.has(grp.activeFile) ? grp.activeFile : null;
+        const wasPrimaryActiveTab = Boolean(
+          grp.id === 'primary' && wasActiveFile && this.activeTab === wasActiveFile
+        );
+        if (openTabs.length > 0 || pinnedTabs.length > 0 || wasActiveFile) {
+          groups.push({
+            groupId: grp.id,
+            openTabs,
+            pinnedTabs,
+            wasActiveFile,
+            wasPrimaryActiveTab
+          });
+        }
+      }
+    }
+    const tx = {
+      id: `delete-tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: Date.now(),
+      kind,
+      targetPath,
+      files,
+      folders: folderPaths,
+      collapsedFolders,
+      groups
+    };
+    this._deleteUndoStack.push(tx);
+    const MAX_DELETE_TRANSACTIONS = 20;
+    while (this._deleteUndoStack.length > MAX_DELETE_TRANSACTIONS) {
+      this._deleteUndoStack.shift();
+    }
+    return tx;
+  }
+
+  undoLastDelete(options: any = {}) {
+    const silent = Boolean(options && options.silent);
+    if (!Array.isArray(this._deleteUndoStack) || this._deleteUndoStack.length === 0) {
+      if (!silent) {
+        this._showToast('No file deletion to undo.', 'info');
+      }
+      return {
+        undone: false,
+        reason: 'empty',
+        restoredFiles: [],
+        restoredFolders: [],
+        conflictedPaths: []
+      };
+    }
+
+    let txIndex = -1;
+    if (options && typeof options.transactionId === 'string' && options.transactionId) {
+      txIndex = this._deleteUndoStack.findIndex(
+        (item) => item && item.id === options.transactionId
+      );
+    } else {
+      txIndex = this._deleteUndoStack.length - 1;
+    }
+    if (txIndex === -1 || !this._deleteUndoStack[txIndex]) {
+      if (!silent) {
+        this._showToast('That deletion has already been undone.', 'info');
+      }
+      return {
+        undone: false,
+        reason: 'not-found',
+        restoredFiles: [],
+        restoredFolders: [],
+        conflictedPaths: []
+      };
+    }
+
+    const tx = this._deleteUndoStack[txIndex];
+    const conflictedPaths: string[] = [];
+    const filesToRestore: any[] = [];
+    const foldersToRestore: string[] = [];
+
+    if (tx.kind === 'file') {
+      const targetConflict = this._hasPathConflict(tx.targetPath, { kind: 'file' });
+      if (targetConflict) {
+        conflictedPaths.push(tx.targetPath);
+      } else {
+        for (const entry of tx.files || []) {
+          if (this._hasPathConflict(entry.path, { kind: 'file' })) {
+            conflictedPaths.push(entry.path);
+          } else {
+            filesToRestore.push(entry);
+          }
+        }
+      }
+    } else {
+      const rootConflict = this._hasPathConflict(tx.targetPath, { kind: 'folder' });
+      if (
+        rootConflict === 'exists-file' ||
+        rootConflict === 'ancestor-is-file' ||
+        rootConflict === 'reserved-name' ||
+        rootConflict === 'invalid'
+      ) {
+        conflictedPaths.push(tx.targetPath);
+      } else if ((tx.files || []).length === 0 && rootConflict) {
+        conflictedPaths.push(tx.targetPath);
+      } else {
+        for (const folderPath of tx.folders || []) {
+          const folderConflict = this._hasPathConflict(folderPath, { kind: 'folder' });
+          if (!folderConflict) {
+            foldersToRestore.push(folderPath);
+          } else if (
+            folderConflict === 'exists-file' ||
+            folderConflict === 'ancestor-is-file' ||
+            folderConflict === 'reserved-name' ||
+            folderConflict === 'invalid'
+          ) {
+            conflictedPaths.push(folderPath);
+          }
+        }
+        for (const entry of tx.files || []) {
+          const fileConflict = this._hasPathConflict(entry.path, { kind: 'file' });
+          if (fileConflict) {
+            conflictedPaths.push(entry.path);
+          } else {
+            filesToRestore.push(entry);
+          }
+        }
+      }
+    }
+
+    if (filesToRestore.length === 0 && foldersToRestore.length === 0) {
+      if (!silent) {
+        this._showToast(
+          `Cannot restore "${tx.targetPath}" because a file or folder already exists at that path.`,
+          'warning'
+        );
+      }
+      return {
+        undone: false,
+        conflict: true,
+        reason: 'conflict',
+        restoredFiles: [],
+        restoredFolders: [],
+        conflictedPaths
+      };
+    }
+
+    this._userEditSeq = (this._userEditSeq || 0) + 1;
+    this._deleteUndoStack.splice(txIndex, 1);
+
+    const restoredFolders: string[] = [];
+    for (const folderPath of foldersToRestore) {
+      const parts = folderPath.split('/');
+      let cur = '';
+      for (const p of parts) {
+        cur = cur ? `${cur}/${p}` : p;
+        this.folders.add(cur);
+      }
+      this._vfsEnsureFolder(folderPath);
+      this._mirrorLocalFolderCreate(folderPath);
+      restoredFolders.push(folderPath);
+    }
+
+    const restoredFiles: string[] = [];
+    for (const entry of filesToRestore) {
+      const parts = entry.path.split('/');
+      let cur = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        cur = cur ? `${cur}/${parts[i]}` : parts[i];
+        if (!this.folders.has(cur)) {
+          this.folders.add(cur);
+          this._vfsEnsureFolder(cur);
+          this._mirrorLocalFolderCreate(cur);
+        }
+      }
+      this.files[entry.path] = entry.content;
+      if (!this._savedSnapshot) this._savedSnapshot = {};
+      this._savedSnapshot[entry.path] = entry.hadSavedSnapshot ? entry.savedContent : entry.content;
+      if (this._dirtyFiles) {
+        if (entry.isDirty) {
+          this._dirtyFiles.add(entry.path);
+        } else {
+          this._dirtyFiles.delete(entry.path);
+        }
+      }
+      this._vfsWriteFile(entry.path, entry.content);
+      this._mirrorLocalFileCreate(entry.path, entry.content);
+      this._getOrCreateModel(entry.path);
+      this._lintFile(entry.path);
+      restoredFiles.push(entry.path);
+    }
+
+    if (this.collapsedFolders && Array.isArray(tx.collapsedFolders)) {
+      for (const cf of tx.collapsedFolders) {
+        if (this.folders.has(cf)) {
+          this.collapsedFolders.add(cf);
+        }
+      }
+    }
+
+    const restoredFileSet = new Set(restoredFiles);
+    if (Array.isArray(tx.groups) && Array.isArray(this.editorGroups)) {
+      for (const grpSnap of tx.groups) {
+        const grp =
+          this.editorGroups.find((g) => g && g.id === grpSnap.groupId) || this._getPrimaryGroup();
+        if (!grp) continue;
+        if (!Array.isArray(grp.openTabs)) grp.openTabs = [];
+        const sortedOpen = [...(grpSnap.openTabs || [])].sort((a, b) => a.index - b.index);
+        for (const tabEntry of sortedOpen) {
+          if (!restoredFileSet.has(tabEntry.path)) continue;
+          if (!grp.openTabs.includes(tabEntry.path)) {
+            const insertAt = Math.max(0, Math.min(tabEntry.index, grp.openTabs.length));
+            grp.openTabs.splice(insertAt, 0, tabEntry.path);
+          }
+        }
+        if (!Array.isArray(grp.pinnedTabs)) grp.pinnedTabs = [];
+        const sortedPinned = [...(grpSnap.pinnedTabs || [])].sort((a, b) => a.index - b.index);
+        for (const pinEntry of sortedPinned) {
+          if (!restoredFileSet.has(pinEntry.path)) continue;
+          if (!grp.pinnedTabs.includes(pinEntry.path)) {
+            const insertAt = Math.max(0, Math.min(pinEntry.index, grp.pinnedTabs.length));
+            grp.pinnedTabs.splice(insertAt, 0, pinEntry.path);
+          }
+        }
+        if (grpSnap.wasActiveFile && restoredFileSet.has(grpSnap.wasActiveFile)) {
+          grp.activeFile = grpSnap.wasActiveFile;
+          if (grp.id === 'primary') {
+            if (
+              grpSnap.wasPrimaryActiveTab ||
+              (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__')
+            ) {
+              this.activeTab = grp.activeFile;
+            }
+          } else {
+            grp.activeTab = grp.activeFile;
+          }
+        }
+      }
+    }
+
+    if (
+      tx.targetPath === '.codelab' ||
+      tx.targetPath.startsWith('.codelab/') ||
+      restoredFiles.some((f) => f.startsWith('.codelab/'))
+    ) {
+      this._syncDotCodelabConfig();
+    }
+
+    this._updateProblemsBadge();
+    this._saveState({ flushSnapshotOnly: true });
+    this._syncActiveFileToView();
+    this._renderFileLists();
+
+    if (!silent) {
+      if (conflictedPaths.length > 0) {
+        this._showToast(
+          `Restored "${tx.targetPath}" (skipped ${conflictedPaths.length} conflicting ${conflictedPaths.length === 1 ? 'path' : 'paths'}).`,
+          'warning'
+        );
+      } else if (tx.kind === 'folder') {
+        this._showToast(`Restored folder "${tx.targetPath}".`, 'info');
+      } else {
+        this._showToast(`Restored "${tx.targetPath}".`, 'info');
+      }
+    }
+
+    return {
+      undone: true,
+      partial: conflictedPaths.length > 0,
+      conflict: conflictedPaths.length > 0,
+      transactionId: tx.id,
+      kind: tx.kind,
+      targetPath: tx.targetPath,
+      restoredFiles,
+      restoredFolders,
+      conflictedPaths
+    };
   }
 
   toggleGuide() {
@@ -22290,6 +22688,19 @@ class CodeLabWorkbench {
           }
         }
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && keyLower === 'z') {
+        const activeTag =
+          e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+        const inExplorer =
+          e.target &&
+          typeof e.target.closest === 'function' &&
+          Boolean(e.target.closest('#cl-explorer-list'));
+        if (inExplorer && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+          e.preventDefault();
+          this.undoLastDelete();
+          return;
+        }
+      }
       if (!this.keybindings && (e.metaKey || e.ctrlKey) && keyLower === 'k') {
         e.preventDefault();
         this.openCommandPalette('commands');
@@ -24880,6 +25291,11 @@ class CodeLabWorkbench {
         action: () => this.undoLastReplace()
       },
       {
+        id: 'undo-delete',
+        label: 'File: Undo Last Delete',
+        action: () => this.undoLastDelete()
+      },
+      {
         id: 'open-scm',
         label: 'Git: Source Control (Status, Stage & Commit)...',
         shortcut: this.formatCommandShortcut('workbench.view.scm'),
@@ -24959,6 +25375,7 @@ class CodeLabWorkbench {
         'workbench.action.moveEditorToNextGroup',
         'workbench.action.closeEditorGroup',
         'workbench.action.files.newUntitledFile',
+        'file.action.undoDelete',
         'git.clone'
       ]);
       const contributed = this.commands.getCommands(this.contextKeys || undefined);
@@ -28608,6 +29025,7 @@ class CodeLabWorkbench {
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     if (this._dirtyFiles) this._dirtyFiles.clear();
     if (this._fallbackHistory) this._fallbackHistory.clear();
+    this._deleteUndoStack = [];
     if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
       try {
         this._diagnosticsStore.clear();
@@ -39300,6 +39718,7 @@ class CodeLabWorkbench {
     this.settingsTabOpen = false;
     this.activeTab = null;
     this._resetVfsSnapshotCaches();
+    this._deleteUndoStack = [];
     if (this._dirtyFiles) this._dirtyFiles.clear();
     if (this._diagnosticsStore && typeof this._diagnosticsStore.clear === 'function') {
       try {
@@ -40291,6 +40710,7 @@ class CodeLabWorkbench {
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     if (this._fallbackHistory) this._fallbackHistory.clear();
     this._replaceUndoStack = [];
+    this._deleteUndoStack = [];
     if (this._searchState) {
       if (this._searchState.dismissedFiles instanceof Set) {
         this._searchState.dismissedFiles.clear();
@@ -42514,6 +42934,17 @@ if (typeof HTMLElement !== 'undefined') {
     }
     deleteFolder(path, opts) {
       return this._instance ? this._instance.deleteFolder(path, opts) : false;
+    }
+    undoLastDelete(opts) {
+      return this._instance
+        ? this._instance.undoLastDelete(opts)
+        : {
+            undone: false,
+            reason: 'uninitialized',
+            restoredFiles: [],
+            restoredFolders: [],
+            conflictedPaths: []
+          };
     }
     renameFolder(oldPath, newPath) {
       return this._instance ? this._instance.renameFolder(oldPath, newPath) : false;
