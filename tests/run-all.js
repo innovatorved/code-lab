@@ -36,6 +36,7 @@ const SUITES = [
   'tests/test-esm-exports.js',
   'tests/test-installer-integrity.js',
   'tests/test-installer-concurrency.js',
+  'tests/test-npm-spec-validation.js',
   'tests/test-coreutils-adversarial.js',
   'tests/test-stress-shell.js',
   'tests/test-workbench-ui.js',
