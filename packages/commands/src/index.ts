@@ -739,13 +739,15 @@ export interface IKeybindingService extends IDisposable {
   registerKeybinding(rule: KeybindingRule): IDisposable;
   setUserKeybindings(rules: readonly KeybindingRule[]): void;
   resolve(event: KeyboardEventLike): KeybindingRule | undefined;
+  hasPendingChord?(): boolean;
+  clearPendingChord?(): void;
   lookupKeybinding(commandId: string): string | undefined;
   getEffectiveRules(): KeybindingRule[];
 }
 
 export const IKeybindingServiceId = createServiceId<IKeybindingService>('code-lab.keybindings');
 
-export function normalizeKeyChord(raw: string): string {
+function normalizeSingleKeyChord(raw: string): string {
   const parts = raw
     .split('+')
     .map((s) => s.trim().toLowerCase())
@@ -786,6 +788,17 @@ export function normalizeKeyChord(raw: string): string {
   return mods.join('+');
 }
 
+export function normalizeKeyChord(raw: string): string {
+  const segments = String(raw || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (segments.length <= 1) {
+    return normalizeSingleKeyChord(segments[0] ?? '');
+  }
+  return segments.map((seg) => normalizeSingleKeyChord(seg)).join(' ');
+}
+
 export function eventToChord(event: KeyboardEventLike): string {
   const mod = Boolean(event.metaKey || event.ctrlKey);
   const alt = Boolean(event.altKey);
@@ -801,9 +814,7 @@ export function eventToChord(event: KeyboardEventLike): string {
   return mods.join('+');
 }
 
-export function formatShortcutBadge(rawKey: string, isMac = false): string {
-  const norm = normalizeKeyChord(rawKey);
-  if (!norm) return '';
+function formatSingleShortcutBadge(norm: string, isMac: boolean): string {
   const parts = norm.split('+').filter(Boolean);
   return parts
     .map((p) => {
@@ -817,11 +828,23 @@ export function formatShortcutBadge(rawKey: string, isMac = false): string {
     .join(isMac ? '' : '+');
 }
 
+export function formatShortcutBadge(rawKey: string, isMac = false): string {
+  const norm = normalizeKeyChord(rawKey);
+  if (!norm) return '';
+  const segments = norm.split(' ').filter(Boolean);
+  return segments.map((seg) => formatSingleShortcutBadge(seg, isMac)).join(' ');
+}
+
+const MODIFIER_ONLY_KEYS = new Set(['control', 'meta', 'shift', 'alt', 'altgraph']);
+const CHORD_TIMEOUT_MS = 2000;
+
 export class KeybindingService implements IKeybindingService {
   private readonly baseRules: KeybindingRule[] = [];
   private userRules: KeybindingRule[] = [];
   private readonly contextKeys: IContextKeyService;
   private readonly changeEmitter = new Emitter<void>({ name: 'keybindings.change' });
+  private pendingChord: string | null = null;
+  private pendingChordAt = 0;
 
   public constructor(contextKeys: IContextKeyService) {
     this.contextKeys = contextKeys;
@@ -829,6 +852,21 @@ export class KeybindingService implements IKeybindingService {
 
   public get onDidChangeKeybindings(): Event<void> {
     return this.changeEmitter.event;
+  }
+
+  public hasPendingChord(): boolean {
+    if (!this.pendingChord) return false;
+    if (Date.now() - this.pendingChordAt > CHORD_TIMEOUT_MS) {
+      this.pendingChord = null;
+      this.pendingChordAt = 0;
+      return false;
+    }
+    return true;
+  }
+
+  public clearPendingChord(): void {
+    this.pendingChord = null;
+    this.pendingChordAt = 0;
   }
 
   public registerKeybinding(rule: KeybindingRule): IDisposable {
@@ -868,8 +906,42 @@ export class KeybindingService implements IKeybindingService {
   }
 
   public resolve(event: KeyboardEventLike): KeybindingRule | undefined {
+    const rawKeyLower = (event.key || '').toLowerCase();
+    if (MODIFIER_ONLY_KEYS.has(rawKeyLower)) {
+      return undefined;
+    }
     const chord = eventToChord(event);
     const rules = this.getEffectiveRules();
+
+    if (this.hasPendingChord() && this.pendingChord) {
+      const combined = `${this.pendingChord} ${chord}`;
+      this.clearPendingChord();
+      for (let i = rules.length - 1; i >= 0; i--) {
+        const rule = rules[i];
+        if (normalizeKeyChord(rule.key) !== combined) continue;
+        if (this.contextKeys.evaluateWhen(rule.when)) {
+          return rule;
+        }
+      }
+      if (rawKeyLower === 'escape') {
+        return undefined;
+      }
+    }
+
+    // Check if this chord is a prefix of any active two-key chord rule
+    const prefix = `${chord} `;
+    for (let i = rules.length - 1; i >= 0; i--) {
+      const rule = rules[i];
+      if (
+        normalizeKeyChord(rule.key).startsWith(prefix) &&
+        this.contextKeys.evaluateWhen(rule.when)
+      ) {
+        this.pendingChord = chord;
+        this.pendingChordAt = Date.now();
+        return undefined;
+      }
+    }
+
     // VS Code precedence: later rules override earlier rules when `when` matches
     for (let i = rules.length - 1; i >= 0; i--) {
       const rule = rules[i];

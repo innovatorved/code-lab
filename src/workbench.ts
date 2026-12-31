@@ -2343,6 +2343,10 @@ class CodeLabWorkbench {
     this.monaco = null;
     this.editor = null;
     this.models = new Map();
+    this._fileIndentationOverrides = new Map();
+    this._fileLanguageOverrides = new Map();
+    this._fileEolOverrides = new Map();
+    this._quickPickState = null;
     this._forceOpenedLargeFiles = new Set();
     this._saveDebounceTimer = null;
     this._idbSaveChain = Promise.resolve();
@@ -2642,6 +2646,7 @@ class CodeLabWorkbench {
   }
 
   _getMonacoEditorOptions(model, themeName) {
+    const indentCfg = this._getConfiguredIndentation();
     return {
       model: model || null,
       theme: themeName,
@@ -2653,8 +2658,9 @@ class CodeLabWorkbench {
         : '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
       fontSize: this.configuration ? this.configuration.get('editor.fontSize', 13) : 13,
       lineHeight: 20,
-      tabSize: this.configuration ? this.configuration.get('editor.tabSize', 2) : 2,
-      insertSpaces: true,
+      tabSize: indentCfg.tabSize,
+      insertSpaces: indentCfg.insertSpaces,
+      detectIndentation: false,
       wordWrap: this.configuration ? this.configuration.get('editor.wordWrap', 'off') : 'off',
       lineNumbers: this.configuration ? this.configuration.get('editor.lineNumbers', 'on') : 'on',
       minimap: {
@@ -4064,6 +4070,48 @@ class CodeLabWorkbench {
           handler: () => this.formatActiveDocument()
         });
         this.commands.registerCommand({
+          id: 'workbench.action.editor.changeLanguageMode',
+          title: 'Change Language Mode',
+          category: 'Editor',
+          handler: () => this.openLanguageModeQuickPick()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.editor.changeEOL',
+          title: 'Change End of Line Sequence',
+          category: 'Editor',
+          handler: () => this.openEolQuickPick()
+        });
+        this.commands.registerCommand({
+          id: 'editor.action.indentUsingSpaces',
+          title: 'Indent Using Spaces',
+          category: 'Editor',
+          handler: () => this.openTabSizeQuickPick(true)
+        });
+        this.commands.registerCommand({
+          id: 'editor.action.indentUsingTabs',
+          title: 'Indent Using Tabs',
+          category: 'Editor',
+          handler: () => this.openTabSizeQuickPick(false)
+        });
+        this.commands.registerCommand({
+          id: 'editor.action.detectIndentation',
+          title: 'Detect Indentation from Content',
+          category: 'Editor',
+          handler: () => this.detectIndentationFromContent()
+        });
+        this.commands.registerCommand({
+          id: 'editor.action.indentationToSpaces',
+          title: 'Convert Indentation to Spaces',
+          category: 'Editor',
+          handler: () => this.convertIndentationToSpaces()
+        });
+        this.commands.registerCommand({
+          id: 'editor.action.indentationToTabs',
+          title: 'Convert Indentation to Tabs',
+          category: 'Editor',
+          handler: () => this.convertIndentationToTabs()
+        });
+        this.commands.registerCommand({
           id: 'tasks.runTask',
           title: 'Tasks: Run Workspace Task',
           category: 'Tasks',
@@ -4162,7 +4210,8 @@ class CodeLabWorkbench {
           { key: 'F1', command: 'workbench.action.showCommands' },
           { key: 'Mod+Enter', command: 'codeLab.runCode' },
           { key: 'Mod+Shift+Enter', command: 'codeLab.runActiveFile' },
-          { key: 'Alt+Shift+f', command: 'codeLab.formatDocument' }
+          { key: 'Alt+Shift+f', command: 'codeLab.formatDocument' },
+          { key: 'Mod+k m', command: 'workbench.action.editor.changeLanguageMode' }
         ];
         for (const kb of defaultBindings) {
           this.keybindings.registerKeybinding(kb);
@@ -7379,6 +7428,7 @@ class CodeLabWorkbench {
       durEl: c.querySelector('#cl-status-duration'),
       curEl: c.querySelector('#cl-status-cursor'),
       indentEl: c.querySelector('#cl-status-indent'),
+      eolEl: c.querySelector('#cl-status-eol'),
       langEl: c.querySelector('#cl-status-lang'),
       scmTextEl: c.querySelector('#cl-status-scm-text'),
       scmBtn: c.querySelector('[data-cl-action="statusbar-scm"]'),
@@ -7586,30 +7636,49 @@ class CodeLabWorkbench {
       }
     }
     this._updateCursorStatusBar();
+    const eolEl = dom ? dom.eolEl : null;
     if (indentEl) {
-      const tabSize = this.configuration
-        ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
-        : 2;
-      indentEl.textContent = `Spaces: ${tabSize}`;
+      const effIndent = this._getEffectiveIndentation(this.activeFile);
+      const indentLabel = effIndent.insertSpaces
+        ? `Spaces: ${effIndent.tabSize}`
+        : `Tab Size: ${effIndent.tabSize}`;
+      indentEl.textContent = indentLabel;
+      indentEl.setAttribute('aria-label', `${indentLabel} — Select Indentation`);
+    }
+    if (eolEl) {
+      const effEol = this._getEffectiveEol(this.activeFile);
+      const eolLabel = effEol === '\r\n' ? 'CRLF' : 'LF';
+      eolEl.textContent = eolLabel;
+      eolEl.setAttribute('aria-label', `${eolLabel} — Select End of Line Sequence`);
     }
     if (langEl) {
+      let langLabel = '';
       if (this.activeTab === '__settings__') {
-        langEl.textContent = 'Settings (UI)';
+        langLabel = 'Settings (UI)';
       } else if (this.activeTab === '__welcome__') {
-        langEl.textContent = 'Welcome';
-      } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
-        langEl.textContent = this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18';
-      } else if (this.lang === 'sh') {
-        langEl.textContent = 'Shell Script';
+        langLabel = 'Welcome';
       } else if (
-        !this.hasGuidedLab &&
+        this.activeFile &&
+        this._fileLanguageOverrides &&
+        this._fileLanguageOverrides.has(this.activeFile)
+      ) {
+        const overrideId = this._fileLanguageOverrides.get(this.activeFile);
+        langLabel = this._getLanguageLabelForId(overrideId);
+      } else if (this.lang === 'sql' || (this.activeFile && /\.sql$/i.test(this.activeFile))) {
+        langLabel = this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18';
+      } else if (
+        this.lang === 'sh' &&
+        (!this.activeFile || /\.(?:sh|bash|zsh)$/i.test(this.activeFile))
+      ) {
+        langLabel = 'Shell Script';
+      } else if (
         this.activeFile &&
         _wbComponents &&
         typeof _wbComponents.getLanguageDisplayLabel === 'function'
       ) {
-        langEl.textContent = _wbComponents.getLanguageDisplayLabel(this.activeFile, this.lang);
+        langLabel = _wbComponents.getLanguageDisplayLabel(this.activeFile, this.lang);
       } else {
-        langEl.textContent =
+        langLabel =
           this.lang === 'cpp'
             ? 'C++20 (Clang/WASI)'
             : this.lang === 'py'
@@ -7618,6 +7687,8 @@ class CodeLabWorkbench {
                 ? 'TypeScript 5.x'
                 : 'JavaScript (CJS/ESM)';
       }
+      langEl.textContent = langLabel;
+      langEl.setAttribute('aria-label', `${langLabel} — Select Language Mode`);
     }
     this._updateLinuxStatusItem();
     this._updateTelemetryHud();
@@ -9968,10 +10039,11 @@ class CodeLabWorkbench {
             <div class="codelab-statusbar__right">
               <span class="codelab-statusbar__item" id="cl-status-duration" style="display:none"></span>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-cursor" data-cl-action="go-to-line" title="Go to Line/Column">Ln 1, Col 1</button>
-              <button type="button" class="codelab-statusbar__btn" id="cl-status-indent" data-cl-action="open-settings" title="Select Indentation">Spaces: ${tabSizeVal}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-indent" data-cl-action="select-indentation" title="Select Indentation" aria-label="Spaces: ${tabSizeVal} — Select Indentation">Spaces: ${tabSizeVal}</button>
               <span class="codelab-statusbar__item">UTF-8</span>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-eol" data-cl-action="select-eol" title="Select End of Line Sequence" aria-label="LF — Select End of Line Sequence">LF</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-linux" data-cl-action="linux-reset" title="Reset Linux machine" aria-label="${this.linux ? `${escapeHtml(this.linux.label)}. ` : ''}Reset Linux machine" data-linux-status="${this.linux ? escapeHtml(this.linux.status) : ''}" style="${this.linux ? 'display:inline-flex' : 'display:none'}">${this.linux ? escapeHtml(this.linux.label) : ''}</button>
-              <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="open-settings" title="Select Language Mode">${this.lang === 'sh' ? 'Shell Script' : this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
+              <button type="button" class="codelab-statusbar__btn" id="cl-status-lang" data-cl-action="select-language-mode" title="${escapeHtml(this._formatTitleWithShortcut('Select Language Mode', 'workbench.action.editor.changeLanguageMode'))}" aria-label="Select Language Mode">${this.lang === 'sh' ? 'Shell Script' : this.lang === 'sql' ? (this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18') : this.lang === 'cpp' ? 'C++20 (Clang/WASI)' : this.lang === 'py' ? 'Python 3.12 (CPython WASI)' : this.lang === 'ts' ? 'TypeScript 5.x' : 'JavaScript (CJS/ESM)'}</button>
               <button type="button" class="codelab-statusbar__btn" id="cl-status-panel-toggle" data-cl-action="toggle-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Toggle Panel', 'workbench.action.togglePanel'))}" aria-label="Toggle Panel">${CL_ICONS.panelBottom}</button>
             </div>
           </footer>
@@ -20464,13 +20536,16 @@ class CodeLabWorkbench {
     const fontSize = this.configuration
       ? Math.max(10, Math.min(32, Number(this.configuration.get('editor.fontSize', 13)) || 13))
       : 13;
-    const tabSize = this.configuration
-      ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
-      : 2;
+    const primaryIndent = this._getEffectiveIndentation(this.activeFile);
+    const secGroup =
+      typeof this._getSecondaryGroup === 'function' ? this._getSecondaryGroup() : null;
+    const secondaryIndent = this._getEffectiveIndentation(
+      secGroup ? secGroup.activeFile : this.activeFile
+    );
     const wordWrap = this.configuration
       ? String(this.configuration.get('editor.wordWrap', 'off'))
       : 'off';
-    const applyToPair = (fb, gt) => {
+    const applyToPair = (fb, gt, tabSize) => {
       if (!fb) return;
       if (fb.style) {
         fb.style.fontSize = `${fontSize}px`;
@@ -20484,11 +20559,13 @@ class CodeLabWorkbench {
     };
     applyToPair(
       this.container.querySelector('#cl-fallback-editor'),
-      this.container.querySelector('#cl-fallback-gutter')
+      this.container.querySelector('#cl-fallback-gutter'),
+      primaryIndent.tabSize
     );
     applyToPair(
       this.container.querySelector('#cl-fallback-editor-secondary'),
-      this.container.querySelector('#cl-fallback-gutter-secondary')
+      this.container.querySelector('#cl-fallback-gutter-secondary'),
+      secondaryIndent.tabSize
     );
     this._updateFallbackGutter();
     this._updateSecondaryFallbackGutter();
@@ -20722,18 +20799,22 @@ class CodeLabWorkbench {
       }
       if (tabAction === 'intercept-tab') {
         e.preventDefault();
-        const tabSize = this.configuration
-          ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
-          : 2;
+        const effIndent = this._getEffectiveIndentation(this.activeFile);
+        const tabSize = effIndent.tabSize;
+        const insertSpaces = effIndent.insertSpaces;
         const start = fallbackEl.selectionStart;
         const end = fallbackEl.selectionEnd;
         if (e.shiftKey) {
           const val = fallbackEl.value;
           const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-          const linePrefix = val.slice(lineStart, lineStart + tabSize);
           let removeCount = 0;
-          while (removeCount < linePrefix.length && linePrefix[removeCount] === ' ') {
-            removeCount++;
+          if (val[lineStart] === '\t') {
+            removeCount = 1;
+          } else {
+            const linePrefix = val.slice(lineStart, lineStart + tabSize);
+            while (removeCount < linePrefix.length && linePrefix[removeCount] === ' ') {
+              removeCount++;
+            }
           }
           if (removeCount > 0) {
             fallbackEl.value = val.slice(0, lineStart) + val.slice(lineStart + removeCount);
@@ -20742,10 +20823,10 @@ class CodeLabWorkbench {
             commitFallbackValue();
           }
         } else {
-          const spaces = ' '.repeat(tabSize);
+          const indentText = insertSpaces ? ' '.repeat(tabSize) : '\t';
           fallbackEl.value =
-            fallbackEl.value.substring(0, start) + spaces + fallbackEl.value.substring(end);
-          fallbackEl.selectionStart = fallbackEl.selectionEnd = start + tabSize;
+            fallbackEl.value.substring(0, start) + indentText + fallbackEl.value.substring(end);
+          fallbackEl.selectionStart = fallbackEl.selectionEnd = start + indentText.length;
           commitFallbackValue();
         }
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'Enter') {
@@ -21354,36 +21435,69 @@ class CodeLabWorkbench {
     }
     let model =
       typeof this.monaco.editor.getModel === 'function' ? this.monaco.editor.getModel(uri) : null;
-    const lang =
-      _wbComponents && typeof _wbComponents.getMonacoLanguageForFile === 'function'
-        ? _wbComponents.getMonacoLanguageForFile(filename, this.lang)
-        : /\.(cpp|cc|cxx|hpp|h)$/i.test(filename)
-          ? 'cpp'
-          : /\.py$/i.test(filename)
-            ? 'python'
-            : /\.sql$/i.test(filename)
-              ? 'sql'
-              : /\.(?:ts|tsx|mts|cts)$/i.test(filename)
-                ? 'typescript'
-                : filename.endsWith('.json')
-                  ? 'json'
-                  : filename.endsWith('.html')
-                    ? 'html'
-                    : filename.endsWith('.css')
-                      ? 'css'
-                      : filename.endsWith('.md')
-                        ? 'markdown'
-                        : 'javascript';
-    const configuredTabSize = this.configuration
-      ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
-      : 2;
+    const overrideLang =
+      this._fileLanguageOverrides && this._fileLanguageOverrides.has(filename)
+        ? this._fileLanguageOverrides.get(filename)
+        : null;
+    const lang = overrideLang || this._detectMonacoLanguageForFile(filename);
+    const indentCfg = this._getConfiguredIndentation();
+    const fileIndentOverride =
+      this._fileIndentationOverrides && this._fileIndentationOverrides.has(filename)
+        ? this._fileIndentationOverrides.get(filename)
+        : null;
+    const fileEolOverride =
+      this._fileEolOverrides && this._fileEolOverrides.has(filename)
+        ? this._fileEolOverrides.get(filename)
+        : null;
+    const configuredEol = this.configuration
+      ? String(this.configuration.get('files.eol', 'auto') || 'auto')
+      : 'auto';
     if (!model) {
-      model = this.monaco.editor.createModel(this.files[filename] || '', lang, uri);
-      if (model && typeof model.updateOptions === 'function') {
-        try {
-          model.updateOptions({ tabSize: configuredTabSize, insertSpaces: true });
-        } catch (err) {
-          void err;
+      const initialContent = this.files[filename] || '';
+      model = this.monaco.editor.createModel(initialContent, lang, uri);
+      if (model) {
+        if (fileIndentOverride && typeof model.updateOptions === 'function') {
+          try {
+            model.updateOptions({
+              tabSize: fileIndentOverride.tabSize,
+              insertSpaces: fileIndentOverride.insertSpaces
+            });
+          } catch (err) {
+            void err;
+          }
+        } else if (indentCfg.detectIndentation && typeof model.detectIndentation === 'function') {
+          try {
+            model.detectIndentation(indentCfg.insertSpaces, indentCfg.tabSize);
+          } catch (err) {
+            void err;
+          }
+        } else if (typeof model.updateOptions === 'function') {
+          try {
+            model.updateOptions({
+              tabSize: indentCfg.tabSize,
+              insertSpaces: indentCfg.insertSpaces
+            });
+          } catch (err) {
+            void err;
+          }
+        }
+        const targetEol =
+          fileEolOverride ||
+          (configuredEol === '\r\n' || configuredEol === '\n' ? configuredEol : null);
+        if (
+          targetEol &&
+          typeof model.setEOL === 'function' &&
+          (fileEolOverride || !initialContent.includes('\n'))
+        ) {
+          try {
+            const eolSeq =
+              targetEol === '\r\n'
+                ? (this.monaco.editor.EndOfLineSequence?.CRLF ?? 1)
+                : (this.monaco.editor.EndOfLineSequence?.LF ?? 0);
+            model.setEOL(eolSeq);
+          } catch (err) {
+            void err;
+          }
         }
       }
       if (model && typeof model.onDidChangeContent === 'function') {
@@ -21399,9 +21513,24 @@ class CodeLabWorkbench {
         });
       }
     } else {
-      if (typeof model.updateOptions === 'function') {
+      if (
+        overrideLang &&
+        typeof this.monaco.editor.setModelLanguage === 'function' &&
+        typeof model.getLanguageId === 'function' &&
+        model.getLanguageId() !== overrideLang
+      ) {
         try {
-          model.updateOptions({ tabSize: configuredTabSize, insertSpaces: true });
+          this.monaco.editor.setModelLanguage(model, overrideLang);
+        } catch (err) {
+          void err;
+        }
+      }
+      if (fileIndentOverride && typeof model.updateOptions === 'function') {
+        try {
+          model.updateOptions({
+            tabSize: fileIndentOverride.tabSize,
+            insertSpaces: fileIndentOverride.insertSpaces
+          });
         } catch (err) {
           void err;
         }
@@ -21955,6 +22084,7 @@ class CodeLabWorkbench {
       if (this._isSplitOpen()) {
         this._syncSecondaryGroupToView();
       }
+      this._syncEditorLangIdContext();
       this._applySplitLayoutCss();
       this._renderFileLists();
       this._renderBreadcrumbs();
@@ -22571,10 +22701,20 @@ class CodeLabWorkbench {
       }
       if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
         const kbRule = this.keybindings.resolve(e);
+        if (
+          !kbRule &&
+          typeof this.keybindings.hasPendingChord === 'function' &&
+          this.keybindings.hasPendingChord()
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (kbRule && this.commands.hasCommand(kbRule.command)) {
           const activeTag = tgt && tgt.tagName ? String(tgt.tagName).toUpperCase() : '';
+          const isMultiChord = typeof kbRule.key === 'string' && kbRule.key.trim().includes(' ');
           const hasMod = Boolean(e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key || ''));
-          if (hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
+          if (isMultiChord || hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
             e.preventDefault();
             e.stopPropagation();
             const cmdArgs = Array.isArray(kbRule.args)
@@ -23431,11 +23571,20 @@ class CodeLabWorkbench {
       }
       if (this.keybindings && this.commands && typeof this.keybindings.resolve === 'function') {
         const kbRule = this.keybindings.resolve(e);
+        if (
+          !kbRule &&
+          typeof this.keybindings.hasPendingChord === 'function' &&
+          this.keybindings.hasPendingChord()
+        ) {
+          e.preventDefault();
+          return;
+        }
         if (kbRule && this.commands.hasCommand(kbRule.command)) {
           const activeTag =
             e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+          const isMultiChord = typeof kbRule.key === 'string' && kbRule.key.trim().includes(' ');
           const hasMod = Boolean(e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/i.test(e.key || ''));
-          if (hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
+          if (isMultiChord || hasMod || (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA')) {
             e.preventDefault();
             const cmdArgs = Array.isArray(kbRule.args)
               ? kbRule.args
@@ -24477,6 +24626,9 @@ class CodeLabWorkbench {
         } else if (action === 'run-entry') this.runEntry();
         else if (action === 'run-active-file') this.runActiveFile();
         else if (action === 'explain-sql') this.runSql('explain');
+        else if (action === 'select-indentation') this.openIndentationQuickPick();
+        else if (action === 'select-eol') this.openEolQuickPick();
+        else if (action === 'select-language-mode') this.openLanguageModeQuickPick();
         else if (action === 'open-settings') this.openSettings();
         else if (action === 'open-settings-json') this.openWorkspaceSettingsJson();
         else if (action === 'open-stdin') this.switchDrawerTab('stdin');
@@ -26561,53 +26713,24 @@ class CodeLabWorkbench {
     }
   }
 
-  openCommandPalette(mode = 'commands', opts: any = null) {
-    const slot = this.container.querySelector('#cl-modal-slot');
+  _mountPaletteDialog({
+    title,
+    placeholder,
+    initialValue = '',
+    itemLabel = 'result',
+    isQuickPick = false
+  }: any) {
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     if (!slot) return;
-    this._captureModalReturnFocus();
-    this._paletteFileSelectCallback =
-      opts && typeof opts.onSelectFile === 'function' ? opts.onSelectFile : null;
-    const normalizedMode = this._paletteFileSelectCallback
-      ? 'files'
-      : mode === 'files' || mode === 'line' || mode === 'docSymbols' || mode === 'wsSymbols'
-        ? mode
-        : 'commands';
-    this.paletteMode = normalizedMode;
-    this.paletteSelectedIndex = 0;
-    const initialVal =
-      normalizedMode === 'commands'
-        ? '> '
-        : normalizedMode === 'line'
-          ? ':'
-          : normalizedMode === 'docSymbols'
-            ? '@'
-            : normalizedMode === 'wsSymbols'
-              ? '#'
-              : '';
-    const defaultPlaceholder =
-      normalizedMode === 'commands'
-        ? 'Type a command or remove > to search files…'
-        : normalizedMode === 'line'
-          ? 'Type a line number (e.g. :42 or :42:10)…'
-          : normalizedMode === 'docSymbols'
-            ? 'Go to symbol in active editor…'
-            : normalizedMode === 'wsSymbols'
-              ? 'Go to symbol in workspace…'
-              : 'Search files by name (type > for commands, : for line, @ for symbols)…';
-    const placeholderText =
-      opts && typeof opts.placeholder === 'string' && opts.placeholder
-        ? opts.placeholder
-        : defaultPlaceholder;
-
     slot.innerHTML = `
-        <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="Command Palette">
+        <dialog class="codelab-dialog codelab-dialog--palette" closedby="any" aria-label="${escapeHtml(title)}"${isQuickPick ? ' data-quick-pick="true"' : ''}>
           <div class="codelab-palette" role="document">
             <div class="codelab-palette__header">
               <span class="codelab-palette__icon">${CL_ICONS.search}</span>
-              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialVal)}" placeholder="${escapeHtml(placeholderText)}" autocomplete="off" spellcheck="false" aria-label="Command Palette Input" />
+              <input id="cl-palette-input" class="codelab-palette__input" type="text" value="${escapeHtml(initialValue)}" placeholder="${escapeHtml(placeholder)}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(isQuickPick ? title : 'Command Palette Input')}" />
               ${this._renderModalCloseButton()}
             </div>
-            <div id="cl-palette-list" class="codelab-palette__list" role="listbox"></div>
+            <div id="cl-palette-list" class="codelab-palette__list" role="listbox"${isQuickPick ? ` aria-label="${escapeHtml(title)}"` : ''}></div>
             <div id="cl-palette-empty" class="codelab-palette__empty" hidden></div>
             <div id="cl-palette-status" class="codelab-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
           </div>
@@ -26634,22 +26757,24 @@ class CodeLabWorkbench {
             listbox: toAriaAdapter(listEl),
             status: statusEl ? toAriaAdapter(statusEl) : null,
             listboxId: 'cl-palette-list',
-            listboxLabel: 'Command Palette results',
+            listboxLabel: isQuickPick ? title : 'Command Palette results',
             idPrefix: 'cl-palette',
-            itemLabel: 'result'
+            itemLabel
           })
         : null;
 
     this._openModalDialog(slot, { initialFocus: '#cl-palette-input' });
-    this._renderPaletteList(initialVal);
+    this._renderPaletteList(initialValue);
 
     if (input) {
-      input.value = initialVal;
+      input.value = initialValue;
       input.focus();
-      try {
-        input.setSelectionRange(initialVal.length, initialVal.length);
-      } catch (err) {
-        this.logger.debug('input.setSelectionRange failed in command palette.', err);
+      if (initialValue) {
+        try {
+          input.setSelectionRange(initialValue.length, initialValue.length);
+        } catch (err) {
+          this.logger.debug('input.setSelectionRange failed in command palette.', err);
+        }
       }
 
       input.addEventListener('input', () => {
@@ -26658,15 +26783,15 @@ class CodeLabWorkbench {
       });
 
       input.addEventListener('keydown', (e) => {
-        const items = this._currentPaletteItems || [];
+        const listItems = this._currentPaletteItems || [];
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          if (items.length > 0) {
+          if (listItems.length > 0) {
             this._updatePaletteSelection(this.paletteSelectedIndex + 1);
           }
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
-          if (items.length > 0) {
+          if (listItems.length > 0) {
             this._updatePaletteSelection(this.paletteSelectedIndex - 1);
           }
         } else if (e.key === 'Enter') {
@@ -26796,27 +26921,729 @@ class CodeLabWorkbench {
     }
   }
 
+  openCommandPalette(mode = 'commands', opts: any = null) {
+    if (!this.container || !this.container.querySelector('#cl-modal-slot')) return;
+    this._quickPickState = null;
+    this._captureModalReturnFocus();
+    this._paletteFileSelectCallback =
+      opts && typeof opts.onSelectFile === 'function' ? opts.onSelectFile : null;
+    const normalizedMode = this._paletteFileSelectCallback
+      ? 'files'
+      : mode === 'files' || mode === 'line' || mode === 'docSymbols' || mode === 'wsSymbols'
+        ? mode
+        : 'commands';
+    this.paletteMode = normalizedMode;
+    this.paletteSelectedIndex = 0;
+    const initialVal =
+      normalizedMode === 'commands'
+        ? '> '
+        : normalizedMode === 'line'
+          ? ':'
+          : normalizedMode === 'docSymbols'
+            ? '@'
+            : normalizedMode === 'wsSymbols'
+              ? '#'
+              : '';
+    const defaultPlaceholder =
+      normalizedMode === 'commands'
+        ? 'Type a command or remove > to search files…'
+        : normalizedMode === 'line'
+          ? 'Type a line number (e.g. :42 or :42:10)…'
+          : normalizedMode === 'docSymbols'
+            ? 'Go to symbol in active editor…'
+            : normalizedMode === 'wsSymbols'
+              ? 'Go to symbol in workspace…'
+              : 'Search files by name (type > for commands, : for line, @ for symbols)…';
+    const placeholderText =
+      opts && typeof opts.placeholder === 'string' && opts.placeholder
+        ? opts.placeholder
+        : defaultPlaceholder;
+
+    this._mountPaletteDialog({
+      title: 'Command Palette',
+      placeholder: placeholderText,
+      initialValue: initialVal,
+      itemLabel: 'result',
+      isQuickPick: false
+    });
+  }
+
+  openQuickPick(options: any) {
+    if (!this.container || !this.container.querySelector('#cl-modal-slot') || !options) return;
+    if (options.returnFocusEl) {
+      this._modalReturnFocusEl = options.returnFocusEl;
+    } else if (!options.preserveReturnFocus) {
+      this._captureModalReturnFocus();
+    }
+    const items = Array.isArray(options.items) ? options.items : [];
+    const title = String(options.title || 'Quick Pick');
+    const placeholder = String(options.placeholder || 'Type to filter…');
+    const itemLabel = String(options.itemLabel || 'option');
+    const initialIdx =
+      typeof options.initialSelectedIndex === 'number' &&
+      options.initialSelectedIndex >= 0 &&
+      options.initialSelectedIndex < items.length
+        ? options.initialSelectedIndex
+        : 0;
+    this._paletteFileSelectCallback = null;
+    this.paletteMode = 'quick-pick';
+    this.paletteSelectedIndex = initialIdx;
+    this._quickPickState = {
+      title,
+      placeholder,
+      itemLabel,
+      items,
+      onSelect: typeof options.onSelect === 'function' ? options.onSelect : null
+    };
+
+    this._mountPaletteDialog({
+      title,
+      placeholder,
+      initialValue: '',
+      itemLabel,
+      isQuickPick: true
+    });
+  }
+
+  _getConfiguredIndentation() {
+    const tabSize = this.configuration
+      ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
+      : 2;
+    const insertSpacesRaw = this.configuration
+      ? this.configuration.get('editor.insertSpaces', true)
+      : true;
+    const detectRaw = this.configuration
+      ? this.configuration.get('editor.detectIndentation', true)
+      : true;
+    return {
+      tabSize,
+      insertSpaces: insertSpacesRaw !== false,
+      detectIndentation: detectRaw !== false
+    };
+  }
+
+  _detectIndentationFromContent(content, fallbackTabSize = 2, fallbackInsertSpaces = true) {
+    const lines = String(content || '').split(/\r?\n/);
+    let tabLines = 0;
+    let spaceLines = 0;
+    const spaceDiffCounts = new Map();
+    let prevSpaces = 0;
+    const limit = Math.min(lines.length, 1000);
+    for (let i = 0; i < limit; i++) {
+      const line = lines[i];
+      if (!line || !line.trim()) continue;
+      if (line[0] === '\t') {
+        tabLines++;
+        prevSpaces = 0;
+      } else if (line[0] === ' ') {
+        let count = 0;
+        while (count < line.length && line[count] === ' ') count++;
+        if (count >= 2) {
+          spaceLines++;
+          const diff = Math.abs(count - prevSpaces);
+          if (diff >= 2 && diff <= 8) {
+            spaceDiffCounts.set(diff, (spaceDiffCounts.get(diff) || 0) + 1);
+          } else if (count >= 2 && count <= 8 && prevSpaces === 0) {
+            spaceDiffCounts.set(count, (spaceDiffCounts.get(count) || 0) + 1);
+          }
+        }
+        prevSpaces = count;
+      } else {
+        prevSpaces = 0;
+      }
+    }
+    if (tabLines === 0 && spaceLines === 0) {
+      return { insertSpaces: fallbackInsertSpaces, tabSize: fallbackTabSize };
+    }
+    if (tabLines > spaceLines) {
+      return { insertSpaces: false, tabSize: fallbackTabSize };
+    }
+    let bestSize = fallbackTabSize;
+    let bestCount = 0;
+    for (const [size, count] of spaceDiffCounts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestSize = size;
+      }
+    }
+    return { insertSpaces: true, tabSize: Math.max(1, Math.min(8, bestSize)) };
+  }
+
+  _getEffectiveIndentation(filePath) {
+    const targetFile = filePath || this.activeFile;
+    if (
+      targetFile &&
+      this._fileIndentationOverrides &&
+      this._fileIndentationOverrides.has(targetFile)
+    ) {
+      return this._fileIndentationOverrides.get(targetFile);
+    }
+    if (targetFile && this.models && this.models.has(targetFile)) {
+      const model = this.models.get(targetFile);
+      if (model && typeof model.getOptions === 'function') {
+        try {
+          const opts = model.getOptions();
+          if (opts && typeof opts.tabSize === 'number') {
+            return {
+              tabSize: Math.max(1, Math.min(8, opts.tabSize)),
+              insertSpaces: Boolean(opts.insertSpaces)
+            };
+          }
+        } catch (err) {
+          void err;
+        }
+      }
+    }
+    const cfg = this._getConfiguredIndentation();
+    return { tabSize: cfg.tabSize, insertSpaces: cfg.insertSpaces };
+  }
+
+  _getConfiguredDefaultEol() {
+    const raw = this.configuration
+      ? String(this.configuration.get('files.eol', 'auto') || 'auto')
+      : 'auto';
+    if (raw === '\r\n') return '\r\n';
+    return '\n';
+  }
+
+  _getEffectiveEol(filePath) {
+    const targetFile = filePath || this.activeFile;
+    if (targetFile && this.models && this.models.has(targetFile)) {
+      const model = this.models.get(targetFile);
+      if (model && typeof model.getEOL === 'function') {
+        try {
+          return model.getEOL() === '\r\n' ? '\r\n' : '\n';
+        } catch (err) {
+          void err;
+        }
+      }
+    }
+    if (targetFile && this._fileEolOverrides && this._fileEolOverrides.has(targetFile)) {
+      return this._fileEolOverrides.get(targetFile);
+    }
+    if (targetFile && this.files && typeof this.files[targetFile] === 'string') {
+      if (this.files[targetFile].includes('\r\n')) return '\r\n';
+      if (this.files[targetFile].includes('\n')) return '\n';
+    }
+    return this._getConfiguredDefaultEol();
+  }
+
+  _detectMonacoLanguageForFile(filename) {
+    if (!filename) return 'plaintext';
+    if (_wbComponents && typeof _wbComponents.getMonacoLanguageForFile === 'function') {
+      return _wbComponents.getMonacoLanguageForFile(filename, this.lang);
+    }
+    return /\.(cpp|cc|cxx|hpp|h)$/i.test(filename)
+      ? 'cpp'
+      : /\.py$/i.test(filename)
+        ? 'python'
+        : /\.sql$/i.test(filename)
+          ? 'sql'
+          : /\.(?:ts|tsx|mts|cts)$/i.test(filename)
+            ? 'typescript'
+            : filename.endsWith('.json')
+              ? 'json'
+              : filename.endsWith('.html')
+                ? 'html'
+                : filename.endsWith('.css')
+                  ? 'css'
+                  : filename.endsWith('.md')
+                    ? 'markdown'
+                    : 'javascript';
+  }
+
+  _getLanguageLabelForId(langId) {
+    if (_wbComponents && typeof _wbComponents.getLanguageDisplayLabelById === 'function') {
+      return _wbComponents.getLanguageDisplayLabelById(langId);
+    }
+    const key = String(langId || '')
+      .trim()
+      .toLowerCase();
+    return key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Plain Text';
+  }
+
+  _syncEditorLangIdContext() {
+    if (!this.contextKeys || typeof this.contextKeys.setContext !== 'function') return;
+    if (
+      this.activeFile &&
+      this._fileLanguageOverrides &&
+      this._fileLanguageOverrides.has(this.activeFile)
+    ) {
+      this.contextKeys.setContext('editorLangId', this._fileLanguageOverrides.get(this.activeFile));
+    } else {
+      this.contextKeys.setContext('editorLangId', this.lang);
+    }
+  }
+
+  _announceStatusMessage(message) {
+    const announcer = this.container ? this.container.querySelector('#cl-status-announcer') : null;
+    if (announcer) {
+      announcer.textContent = '';
+      announcer.textContent = String(message || '');
+    }
+  }
+
+  _convertIndentationText(text, toSpaces, tabSize) {
+    const safeTab = Math.max(1, Math.min(8, Number(tabSize) || 2));
+    const lines = String(text || '').split('\n');
+    let changed = false;
+    const converted = lines.map((rawLine) => {
+      const hasCr = rawLine.endsWith('\r');
+      const line = hasCr ? rawLine.slice(0, -1) : rawLine;
+      let idx = 0;
+      let cols = 0;
+      while (idx < line.length && (line[idx] === ' ' || line[idx] === '\t')) {
+        if (line[idx] === '\t') {
+          cols += safeTab - (cols % safeTab);
+        } else {
+          cols += 1;
+        }
+        idx++;
+      }
+      if (idx === 0) return rawLine;
+      const newIndent = toSpaces
+        ? ' '.repeat(cols)
+        : '\t'.repeat(Math.floor(cols / safeTab)) + ' '.repeat(cols % safeTab);
+      const oldIndent = line.slice(0, idx);
+      if (newIndent !== oldIndent) changed = true;
+      return newIndent + line.slice(idx) + (hasCr ? '\r' : '');
+    });
+    return { text: converted.join('\n'), changed };
+  }
+
+  _applyFallbackTextTransform(filePath, nextVal) {
+    if (!filePath) return;
+    const primaryFb = this.container ? this.container.querySelector('#cl-fallback-editor') : null;
+    const secFb = this.container
+      ? this.container.querySelector('#cl-fallback-editor-secondary')
+      : null;
+    const primaryGroup = this._getPrimaryGroup();
+    const secGroup = this._isSplitOpen() ? this._getSecondaryGroup() : null;
+    this.files[filePath] = nextVal;
+    const selPos =
+      primaryFb && primaryGroup && primaryGroup.activeFile === filePath
+        ? Math.min(primaryFb.selectionStart || 0, nextVal.length)
+        : 0;
+    this._recordFallbackEdit(filePath, nextVal, selPos, selPos);
+    if (primaryFb && primaryGroup && primaryGroup.activeFile === filePath) {
+      primaryFb.value = nextVal;
+      this._updateFallbackGutter();
+    }
+    if (secFb && secGroup && secGroup.activeFile === filePath) {
+      secFb.value = nextVal;
+      this._updateSecondaryFallbackGutter();
+    }
+    this._userEditSeq = (this._userEditSeq || 0) + 1;
+    this._markFileDirty(filePath);
+    this._scheduleSaveState();
+    this._notifyCodeChange(filePath, nextVal);
+  }
+
+  setActiveFileIndentation({ insertSpaces, tabSize }) {
+    const filePath = this.activeFile;
+    if (!filePath) return;
+    const safeTab = Math.max(1, Math.min(8, Number(tabSize) || 2));
+    const safeSpaces = Boolean(insertSpaces);
+    if (!this._fileIndentationOverrides) this._fileIndentationOverrides = new Map();
+    this._fileIndentationOverrides.set(filePath, {
+      insertSpaces: safeSpaces,
+      tabSize: safeTab
+    });
+    const model = this.models ? this.models.get(filePath) : null;
+    if (model && typeof model.updateOptions === 'function') {
+      try {
+        model.updateOptions({ insertSpaces: safeSpaces, tabSize: safeTab });
+      } catch (err) {
+        void err;
+      }
+    }
+    this._applyEditorSettingsToFallback();
+    this._updateStatusBar();
+    this._announceStatusMessage(
+      safeSpaces
+        ? `Indentation set to Spaces: ${safeTab}`
+        : `Indentation set to Tab Size: ${safeTab}`
+    );
+  }
+
+  detectIndentationFromContent() {
+    const filePath = this.activeFile;
+    if (!filePath) return;
+    const cfg = this._getConfiguredIndentation();
+    const model = this.models ? this.models.get(filePath) : null;
+    let detected = null;
+    if (model && typeof model.detectIndentation === 'function') {
+      try {
+        model.detectIndentation(cfg.insertSpaces, cfg.tabSize);
+        if (typeof model.getOptions === 'function') {
+          const opts = model.getOptions();
+          detected = {
+            insertSpaces: Boolean(opts.insertSpaces),
+            tabSize: Math.max(1, Math.min(8, Number(opts.tabSize) || cfg.tabSize))
+          };
+        }
+      } catch (err) {
+        void err;
+      }
+    }
+    if (!detected) {
+      const content = String(this.files[filePath] || '');
+      detected = this._detectIndentationFromContent(content, cfg.tabSize, cfg.insertSpaces);
+    }
+    this.setActiveFileIndentation(detected);
+  }
+
+  convertIndentationToSpaces() {
+    this._convertActiveFileIndentation(true);
+  }
+
+  convertIndentationToTabs() {
+    this._convertActiveFileIndentation(false);
+  }
+
+  _convertActiveFileIndentation(toSpaces) {
+    const filePath = this.activeFile;
+    if (!filePath) return;
+    const eff = this._getEffectiveIndentation(filePath);
+    const model = this.models ? this.models.get(filePath) : null;
+    if (
+      model &&
+      typeof model.getValue === 'function' &&
+      typeof model.getFullModelRange === 'function'
+    ) {
+      const current = model.getValue();
+      const { text, changed } = this._convertIndentationText(current, toSpaces, eff.tabSize);
+      if (changed) {
+        const activeEd =
+          this.editor && this.editor.getModel && this.editor.getModel() === model
+            ? this.editor
+            : null;
+        if (activeEd && typeof activeEd.executeEdits === 'function') {
+          if (typeof activeEd.pushUndoStop === 'function') activeEd.pushUndoStop();
+          activeEd.executeEdits('codelab.convertIndentation', [
+            {
+              range: model.getFullModelRange(),
+              text,
+              forceMoveMarkers: true
+            }
+          ]);
+          if (typeof activeEd.pushUndoStop === 'function') activeEd.pushUndoStop();
+        } else if (typeof model.pushEditOperations === 'function') {
+          if (typeof model.pushStackElement === 'function') model.pushStackElement();
+          model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+          if (typeof model.pushStackElement === 'function') model.pushStackElement();
+        } else {
+          model.setValue(text);
+        }
+      }
+    } else {
+      const current = String(this.files[filePath] || '');
+      const { text, changed } = this._convertIndentationText(current, toSpaces, eff.tabSize);
+      if (changed) {
+        this._applyFallbackTextTransform(filePath, text);
+      }
+    }
+    this.setActiveFileIndentation({ insertSpaces: toSpaces, tabSize: eff.tabSize });
+  }
+
+  openIndentationQuickPick() {
+    if (!this.activeFile) return;
+    const eff = this._getEffectiveIndentation(this.activeFile);
+    const currentDesc = eff.insertSpaces
+      ? `Current: Spaces: ${eff.tabSize}`
+      : `Current: Tab Size: ${eff.tabSize}`;
+    this.openQuickPick({
+      title: 'Select Indentation Action',
+      placeholder: `Select Action (${currentDesc})`,
+      itemLabel: 'indentation action',
+      items: [
+        {
+          id: 'indent-using-spaces',
+          label: 'Indent Using Spaces',
+          shortcut: eff.insertSpaces ? `Current (${eff.tabSize})` : '',
+          opensNextPicker: true,
+          action: (returnFocusEl) => this.openTabSizeQuickPick(true, returnFocusEl)
+        },
+        {
+          id: 'indent-using-tabs',
+          label: 'Indent Using Tabs',
+          shortcut: !eff.insertSpaces ? `Current (${eff.tabSize})` : '',
+          opensNextPicker: true,
+          action: (returnFocusEl) => this.openTabSizeQuickPick(false, returnFocusEl)
+        },
+        {
+          id: 'detect-indentation',
+          label: 'Detect Indentation from Content',
+          action: () => this.detectIndentationFromContent()
+        },
+        {
+          id: 'convert-to-spaces',
+          label: 'Convert Indentation to Spaces',
+          action: () => this.convertIndentationToSpaces()
+        },
+        {
+          id: 'convert-to-tabs',
+          label: 'Convert Indentation to Tabs',
+          action: () => this.convertIndentationToTabs()
+        }
+      ]
+    });
+  }
+
+  openTabSizeQuickPick(insertSpaces, returnFocusEl = null) {
+    if (!this.activeFile) return;
+    const eff = this._getEffectiveIndentation(this.activeFile);
+    const items = [];
+    for (let size = 1; size <= 8; size++) {
+      items.push({
+        id: `tab-size-${size}`,
+        label: String(size),
+        shortcut: size === eff.tabSize ? 'Current' : '',
+        action: () =>
+          this.setActiveFileIndentation({ insertSpaces: Boolean(insertSpaces), tabSize: size })
+      });
+    }
+    this.openQuickPick({
+      title: insertSpaces
+        ? 'Indent Using Spaces — Select Tab Size'
+        : 'Indent Using Tabs — Select Tab Size',
+      placeholder: 'Select Tab Size (1–8)',
+      itemLabel: 'tab size',
+      initialSelectedIndex: Math.max(0, Math.min(7, eff.tabSize - 1)),
+      returnFocusEl: returnFocusEl || undefined,
+      items
+    });
+  }
+
+  setActiveFileLanguageMode(langId) {
+    const filePath = this.activeFile;
+    if (!filePath) return;
+    if (!this._fileLanguageOverrides) this._fileLanguageOverrides = new Map();
+    let resolvedLang = '';
+    if (!langId || langId === 'auto') {
+      this._fileLanguageOverrides.delete(filePath);
+      resolvedLang = this._detectMonacoLanguageForFile(filePath);
+    } else {
+      resolvedLang = String(langId).trim();
+      this._fileLanguageOverrides.set(filePath, resolvedLang);
+    }
+    const model = this.models ? this.models.get(filePath) : null;
+    if (
+      model &&
+      this.monaco &&
+      this.monaco.editor &&
+      typeof this.monaco.editor.setModelLanguage === 'function'
+    ) {
+      try {
+        this.monaco.editor.setModelLanguage(model, resolvedLang);
+      } catch (err) {
+        void err;
+      }
+    }
+    this._syncEditorLangIdContext();
+    this._updateStatusBar();
+    this._announceStatusMessage(
+      langId === 'auto'
+        ? `Language mode set to Auto Detect (${this._getLanguageLabelForId(resolvedLang)})`
+        : `Language mode changed to ${this._getLanguageLabelForId(resolvedLang)}`
+    );
+  }
+
+  openLanguageModeQuickPick() {
+    if (!this.activeFile) return;
+    const detectedLang = this._detectMonacoLanguageForFile(this.activeFile);
+    const detectedLabel = this._getLanguageLabelForId(detectedLang);
+    const hasOverride =
+      this._fileLanguageOverrides && this._fileLanguageOverrides.has(this.activeFile);
+    const currentLang = hasOverride
+      ? this._fileLanguageOverrides.get(this.activeFile)
+      : detectedLang;
+
+    const baseLangs =
+      _wbComponents && Array.isArray(_wbComponents.SUPPORTED_MONACO_LANGUAGES)
+        ? _wbComponents.SUPPORTED_MONACO_LANGUAGES
+        : [
+            { id: 'plaintext', label: 'Plain Text' },
+            { id: 'javascript', label: 'JavaScript' },
+            { id: 'typescript', label: 'TypeScript' },
+            { id: 'json', label: 'JSON' },
+            { id: 'html', label: 'HTML' },
+            { id: 'css', label: 'CSS' },
+            { id: 'markdown', label: 'Markdown' },
+            { id: 'python', label: 'Python' },
+            { id: 'cpp', label: 'C++' },
+            { id: 'sql', label: 'SQL' },
+            { id: 'shell', label: 'Shell Script' },
+            { id: 'yaml', label: 'YAML' },
+            { id: 'xml', label: 'XML' }
+          ];
+
+    const seen = new Set();
+    const langItems = [];
+    for (const entry of baseLangs) {
+      if (!entry || !entry.id || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      langItems.push({
+        id: entry.id,
+        label: entry.label || this._getLanguageLabelForId(entry.id),
+        searchText: [entry.label, entry.id, ...(Array.isArray(entry.aliases) ? entry.aliases : [])]
+          .filter(Boolean)
+          .join(' '),
+        shortcut: entry.id === currentLang ? `${entry.id} (Current)` : entry.id,
+        action: () => this.setActiveFileLanguageMode(entry.id)
+      });
+    }
+
+    if (
+      this.monaco &&
+      this.monaco.languages &&
+      typeof this.monaco.languages.getLanguages === 'function'
+    ) {
+      try {
+        for (const ml of this.monaco.languages.getLanguages()) {
+          if (!ml || !ml.id || seen.has(ml.id)) continue;
+          seen.add(ml.id);
+          const label =
+            (Array.isArray(ml.aliases) && ml.aliases[0]) || this._getLanguageLabelForId(ml.id);
+          langItems.push({
+            id: ml.id,
+            label,
+            searchText: [label, ml.id, ...(Array.isArray(ml.aliases) ? ml.aliases : [])]
+              .filter(Boolean)
+              .join(' '),
+            shortcut: ml.id === currentLang ? `${ml.id} (Current)` : ml.id,
+            action: () => this.setActiveFileLanguageMode(ml.id)
+          });
+        }
+      } catch (err) {
+        void err;
+      }
+    }
+
+    const items = [
+      {
+        id: 'auto-detect',
+        label: 'Auto Detect',
+        searchText: `Auto Detect ${detectedLabel} ${detectedLang}`,
+        shortcut: !hasOverride ? `${detectedLabel} (Auto)` : detectedLabel,
+        action: () => this.setActiveFileLanguageMode('auto')
+      },
+      ...langItems
+    ];
+
+    const initialIdx = hasOverride
+      ? Math.max(
+          0,
+          items.findIndex((it) => it.id === currentLang)
+        )
+      : 0;
+
+    this.openQuickPick({
+      title: 'Select Language Mode',
+      placeholder: 'Select Language Mode…',
+      itemLabel: 'language mode',
+      initialSelectedIndex: initialIdx,
+      items
+    });
+  }
+
+  setActiveFileEol(eol) {
+    const filePath = this.activeFile;
+    if (!filePath) return;
+    const normalized = eol === '\r\n' ? '\r\n' : '\n';
+    if (!this._fileEolOverrides) this._fileEolOverrides = new Map();
+    this._fileEolOverrides.set(filePath, normalized);
+    const model = this.models ? this.models.get(filePath) : null;
+    if (model && this.monaco && this.monaco.editor) {
+      const eolSeq =
+        normalized === '\r\n'
+          ? (this.monaco.editor.EndOfLineSequence?.CRLF ?? 1)
+          : (this.monaco.editor.EndOfLineSequence?.LF ?? 0);
+      try {
+        if (typeof model.pushEOL === 'function') {
+          model.pushEOL(eolSeq);
+        } else if (typeof model.setEOL === 'function') {
+          model.setEOL(eolSeq);
+        }
+        if (typeof model.getValue === 'function') {
+          const nextVal = model.getValue();
+          if (this.files[filePath] !== nextVal) {
+            this.files[filePath] = nextVal;
+            this._markFileDirty(filePath);
+          }
+        }
+      } catch (err) {
+        void err;
+      }
+    } else {
+      const current = String(this.files[filePath] || '');
+      const nextVal =
+        normalized === '\r\n' ? current.replace(/\r?\n/g, '\r\n') : current.replace(/\r\n/g, '\n');
+      if (nextVal !== current) {
+        this._applyFallbackTextTransform(filePath, nextVal);
+      }
+    }
+    this._updateStatusBar();
+    this._announceStatusMessage(
+      `End of line sequence changed to ${normalized === '\r\n' ? 'CRLF' : 'LF'}`
+    );
+  }
+
+  openEolQuickPick() {
+    if (!this.activeFile) return;
+    const currentEol = this._getEffectiveEol(this.activeFile);
+    this.openQuickPick({
+      title: 'Select End of Line Sequence',
+      placeholder: 'Select End of Line Sequence…',
+      itemLabel: 'end of line sequence',
+      initialSelectedIndex: currentEol === '\r\n' ? 1 : 0,
+      items: [
+        {
+          id: 'eol-lf',
+          label: 'LF',
+          searchText: 'LF Line Feed \\n unix',
+          shortcut: currentEol === '\n' ? 'Current (\\n)' : '\\n',
+          action: () => this.setActiveFileEol('\n')
+        },
+        {
+          id: 'eol-crlf',
+          label: 'CRLF',
+          searchText: 'CRLF Carriage Return Line Feed \\r\\n windows',
+          shortcut: currentEol === '\r\n' ? 'Current (\\r\\n)' : '\\r\\n',
+          action: () => this.setActiveFileEol('\r\n')
+        }
+      ]
+    });
+  }
+
   _renderPaletteList(rawValue = '') {
     const listEl = this.container.querySelector('#cl-palette-list');
     if (!listEl) return;
     const trimmed = String(rawValue || '').trim();
-    const isFilePickerMode = typeof this._paletteFileSelectCallback === 'function';
+    const quickPick = this.paletteMode === 'quick-pick' ? this._quickPickState : null;
+    const isFilePickerMode = !quickPick && typeof this._paletteFileSelectCallback === 'function';
     const isCommandQuery =
+      !quickPick &&
       !isFilePickerMode &&
       (trimmed.startsWith('>') || (this.paletteMode === 'commands' && rawValue.startsWith('>')));
-    const isDocSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('@');
-    const isWsSymbolQuery = !isFilePickerMode && !isCommandQuery && trimmed.startsWith('#');
+    const isDocSymbolQuery =
+      !quickPick && !isFilePickerMode && !isCommandQuery && trimmed.startsWith('@');
+    const isWsSymbolQuery =
+      !quickPick && !isFilePickerMode && !isCommandQuery && trimmed.startsWith('#');
     const isLineQuery =
+      !quickPick &&
       !isFilePickerMode &&
       !isCommandQuery &&
       !isDocSymbolQuery &&
       !isWsSymbolQuery &&
       trimmed.startsWith(':');
-    const rawQuery = isCommandQuery
-      ? trimmed.replace(/^>\s*/, '')
-      : isDocSymbolQuery || isWsSymbolQuery
-        ? trimmed.slice(1).trim()
-        : trimmed;
+    const rawQuery = quickPick
+      ? trimmed
+      : isCommandQuery
+        ? trimmed.replace(/^>\s*/, '')
+        : isDocSymbolQuery || isWsSymbolQuery
+          ? trimmed.slice(1).trim()
+          : trimmed;
     const query = rawQuery.toLowerCase();
     const fuzzyScore =
       _wbComponents &&
@@ -26832,7 +27659,55 @@ class CodeLabWorkbench {
         : null;
 
     let items = [];
-    if (isCommandQuery) {
+    if (quickPick) {
+      const qpItems = Array.isArray(quickPick.items) ? quickPick.items : [];
+      if (query && fuzzyScore) {
+        const scored = [];
+        for (const it of qpItems) {
+          const mLabel = fuzzyScore(rawQuery, it.label);
+          const mSearch = it.searchText ? fuzzyScore(rawQuery, it.searchText) : null;
+          const mId = fuzzyScore(rawQuery, it.id);
+          const best = mLabel || mSearch || mId;
+          if (best) {
+            scored.push({
+              score:
+                (mLabel ? mLabel.score + 10 : 0) ||
+                (mSearch ? mSearch.score : 0) ||
+                (mId ? mId.score - 2 : 0),
+              indices: mLabel ? mLabel.indices : [],
+              item: it
+            });
+          }
+        }
+        scored.sort((a, b) => b.score - a.score);
+        items = scored.map(({ item: it, indices }) => ({
+          type: 'quick-pick',
+          id: it.id,
+          label: it.label,
+          labelHtml:
+            fuzzyHl && indices.length > 0 ? fuzzyHl(it.label, indices) : escapeHtml(it.label),
+          shortcut: it.shortcut || '',
+          opensNextPicker: Boolean(it.opensNextPicker),
+          action: it.action
+        }));
+      } else {
+        items = qpItems
+          .filter((it) => {
+            if (!query) return true;
+            const hay = `${it.label} ${it.id} ${it.searchText || ''}`.toLowerCase();
+            return hay.includes(query);
+          })
+          .map((it) => ({
+            type: 'quick-pick',
+            id: it.id,
+            label: it.label,
+            labelHtml: escapeHtml(it.label),
+            shortcut: it.shortcut || '',
+            opensNextPicker: Boolean(it.opensNextPicker),
+            action: it.action
+          }));
+      }
+    } else if (isCommandQuery) {
       const cmds = this._getPaletteCommands();
       const recentCommands = Array.isArray(this._recentCommands) ? this._recentCommands : [];
       const recentCmdIndex = new Map();
@@ -27124,13 +27999,15 @@ class CodeLabWorkbench {
 
     const emptyEl = this.container.querySelector('#cl-palette-empty');
     if (items.length === 0) {
-      const kindLabel = isCommandQuery
-        ? 'commands'
-        : isLineQuery
-          ? 'lines'
-          : isDocSymbolQuery || isWsSymbolQuery
-            ? 'symbols'
-            : 'files';
+      const kindLabel = quickPick
+        ? `${quickPick.itemLabel}s`
+        : isCommandQuery
+          ? 'commands'
+          : isLineQuery
+            ? 'lines'
+            : isDocSymbolQuery || isWsSymbolQuery
+              ? 'symbols'
+              : 'files';
       const emptyMsg = `No matching ${kindLabel} found`;
       listEl.innerHTML = '';
       listEl.hidden = true;
@@ -27153,13 +28030,15 @@ class CodeLabWorkbench {
       emptyEl.textContent = '';
     }
 
-    const kindSingular = isCommandQuery
-      ? 'command'
-      : isLineQuery
-        ? 'line'
-        : isDocSymbolQuery || isWsSymbolQuery
-          ? 'symbol'
-          : 'file';
+    const kindSingular = quickPick
+      ? quickPick.itemLabel
+      : isCommandQuery
+        ? 'command'
+        : isLineQuery
+          ? 'line'
+          : isDocSymbolQuery || isWsSymbolQuery
+            ? 'symbol'
+            : 'file';
     listEl.innerHTML = items
       .map((item, idx) => {
         const optId = this._paletteAria
@@ -27187,9 +28066,25 @@ class CodeLabWorkbench {
     if (item.type === 'command' && item.id) {
       this._recordRecentCommand(item.id);
     }
+    const savedReturnFocus = this._modalReturnFocusEl || null;
+    const onQuickPickSelect =
+      this._quickPickState && typeof this._quickPickState.onSelect === 'function'
+        ? this._quickPickState.onSelect
+        : null;
+    if (item.opensNextPicker) {
+      this.closeModal({ restoreFocus: false });
+      if (typeof item.action === 'function') {
+        item.action(savedReturnFocus);
+      } else if (onQuickPickSelect) {
+        onQuickPickSelect(item, savedReturnFocus);
+      }
+      return;
+    }
     this.closeModal();
     if (typeof item.action === 'function') {
       item.action();
+    } else if (onQuickPickSelect) {
+      onQuickPickSelect(item);
     }
   }
 
@@ -31493,6 +32388,7 @@ class CodeLabWorkbench {
     this._lastBackdropPointerDownTarget = null;
     this._cleanupPackagesModalState();
     this._paletteFileSelectCallback = null;
+    this._quickPickState = null;
     if (this._paletteAria) {
       this._paletteAria.collapse();
       this._paletteAria = null;
@@ -34909,19 +35805,19 @@ class CodeLabWorkbench {
       }
     }
 
-    if (affects('editor')) {
+    if (affects('editor') || affects('files.eol')) {
       const fontSize = Math.max(
         8,
         Math.min(36, Number(this.configuration.get('editor.fontSize', 13)) || 13)
       );
       const fontFamily = String(this.configuration.get('editor.fontFamily', '') || '');
-      const tabSize = Math.max(
-        1,
-        Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2)
-      );
+      const indentCfg = this._getConfiguredIndentation();
+      const tabSize = indentCfg.tabSize;
+      const insertSpaces = indentCfg.insertSpaces;
       const wordWrap = String(this.configuration.get('editor.wordWrap', 'off'));
       const lineNumbers = String(this.configuration.get('editor.lineNumbers', 'on'));
       const minimapEnabled = Boolean(this.configuration.get('editor.minimap.enabled', false));
+      const filesEol = String(this.configuration.get('files.eol', 'auto') || 'auto');
 
       const shellEl = this.container ? this.container.querySelector('.codelab') : null;
       if (shellEl) {
@@ -34933,23 +35829,54 @@ class CodeLabWorkbench {
       if (typeof this._applyEditorSettingsToFallback === 'function') {
         this._applyEditorSettingsToFallback();
       }
-      if (this.models && typeof this.models.values === 'function') {
-        for (const model of this.models.values()) {
-          if (model && typeof model.updateOptions === 'function') {
+      if (this.models && typeof this.models.entries === 'function') {
+        for (const [filename, model] of this.models.entries()) {
+          if (!model) continue;
+          const hasIndentOverride =
+            this._fileIndentationOverrides && this._fileIndentationOverrides.has(filename);
+          if (
+            affects('editor') &&
+            !hasIndentOverride &&
+            typeof model.updateOptions === 'function'
+          ) {
             try {
-              model.updateOptions({ tabSize, insertSpaces: true });
+              model.updateOptions({ tabSize, insertSpaces });
+            } catch (err) {
+              void err;
+            }
+          }
+          const hasEolOverride = this._fileEolOverrides && this._fileEolOverrides.has(filename);
+          if (
+            affects('files.eol') &&
+            !hasEolOverride &&
+            (filesEol === '\r\n' || filesEol === '\n') &&
+            typeof model.setEOL === 'function' &&
+            this.monaco &&
+            this.monaco.editor
+          ) {
+            try {
+              const eolSeq =
+                filesEol === '\r\n'
+                  ? (this.monaco.editor.EndOfLineSequence?.CRLF ?? 1)
+                  : (this.monaco.editor.EndOfLineSequence?.LF ?? 0);
+              model.setEOL(eolSeq);
             } catch (err) {
               void err;
             }
           }
         }
       }
-      for (const ed of this._getAllMountedEditors()) {
+      for (const grp of Array.isArray(this.editorGroups) ? this.editorGroups : []) {
+        const ed = grp && grp.editor;
         if (ed && typeof ed.updateOptions === 'function') {
+          const grpFile = grp.activeFile;
+          const hasIndentOverride = Boolean(
+            grpFile && this._fileIndentationOverrides && this._fileIndentationOverrides.has(grpFile)
+          );
           ed.updateOptions({
             fontSize,
             ...(fontFamily ? { fontFamily } : {}),
-            tabSize,
+            ...(!hasIndentOverride ? { tabSize, insertSpaces } : {}),
             wordWrap,
             lineNumbers,
             minimap: { enabled: minimapEnabled }

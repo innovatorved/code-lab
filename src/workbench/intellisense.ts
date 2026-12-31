@@ -37,11 +37,15 @@ export interface CodeLabSymbolItem {
 
 import {
   getLanguageDisplayLabel,
+  getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
   type MonacoChangeEventLike,
   type MonacoEditorLike,
+  type MonacoLanguageEntry,
   type MonacoNamespaceLike,
   type MonacoPositionLike,
   type MonacoRangeLike,
@@ -52,11 +56,15 @@ import {
 
 export {
   getLanguageDisplayLabel,
+  getLanguageDisplayLabelById,
   getMonacoLanguageForFile,
+  MONACO_LANGUAGE_LABELS,
   normalizeWorkspaceRelPath,
+  SUPPORTED_MONACO_LANGUAGES,
   toWorkspaceModelUri,
   type MonacoChangeEventLike,
   type MonacoEditorLike,
+  type MonacoLanguageEntry,
   type MonacoNamespaceLike,
   type MonacoPositionLike,
   type MonacoRangeLike,

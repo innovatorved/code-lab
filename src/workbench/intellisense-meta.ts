@@ -262,6 +262,63 @@ export function getMonacoLanguageForFile(filePath: string, fallbackLang = 'javas
   return EXT_LANG_MAP[ext] || FALLBACK_LANG_MAP[fallbackLang] || 'javascript';
 }
 
+export interface MonacoLanguageEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly aliases?: readonly string[];
+}
+
+export const MONACO_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
+  typescript: 'TypeScript',
+  javascript: 'JavaScript',
+  json: 'JSON',
+  css: 'CSS',
+  scss: 'SCSS',
+  less: 'Less',
+  html: 'HTML',
+  markdown: 'Markdown',
+  python: 'Python',
+  cpp: 'C++',
+  sql: 'SQL',
+  shell: 'Shell Script',
+  yaml: 'YAML',
+  xml: 'XML',
+  ini: 'Properties',
+  dockerfile: 'Dockerfile',
+  makefile: 'Makefile',
+  plaintext: 'Plain Text'
+};
+
+export const SUPPORTED_MONACO_LANGUAGES: readonly MonacoLanguageEntry[] = [
+  { id: 'plaintext', label: 'Plain Text', aliases: ['text', 'txt'] },
+  { id: 'javascript', label: 'JavaScript', aliases: ['js', 'jsx', 'mjs', 'cjs'] },
+  { id: 'typescript', label: 'TypeScript', aliases: ['ts', 'tsx', 'mts', 'cts'] },
+  { id: 'json', label: 'JSON', aliases: ['jsonc'] },
+  { id: 'html', label: 'HTML', aliases: ['htm'] },
+  { id: 'css', label: 'CSS' },
+  { id: 'scss', label: 'SCSS' },
+  { id: 'less', label: 'Less' },
+  { id: 'markdown', label: 'Markdown', aliases: ['md', 'mdx'] },
+  { id: 'python', label: 'Python', aliases: ['py'] },
+  { id: 'cpp', label: 'C++', aliases: ['c', 'cc', 'cxx', 'h', 'hpp'] },
+  { id: 'sql', label: 'SQL', aliases: ['postgres', 'sqlite'] },
+  { id: 'shell', label: 'Shell Script', aliases: ['sh', 'bash', 'zsh'] },
+  { id: 'yaml', label: 'YAML', aliases: ['yml'] },
+  { id: 'xml', label: 'XML', aliases: ['svg'] },
+  { id: 'ini', label: 'Properties', aliases: ['ini', 'toml', 'conf'] },
+  { id: 'dockerfile', label: 'Dockerfile', aliases: ['docker'] },
+  { id: 'makefile', label: 'Makefile', aliases: ['make'] }
+];
+
+export function getLanguageDisplayLabelById(langId: string): string {
+  const key = String(langId || '')
+    .trim()
+    .toLowerCase();
+  if (!key) return 'Plain Text';
+  if (MONACO_LANGUAGE_LABELS[key]) return MONACO_LANGUAGE_LABELS[key];
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
 /**
  * Human-readable VS Code Status Bar language mode label.
  */
@@ -274,27 +331,7 @@ export function getLanguageDisplayLabel(filePath: string, fallbackLang = 'js'): 
   if (lower.endsWith('.jsonc') || lower === 'tsconfig.json' || lower === 'jsconfig.json')
     return 'JSON with Comments';
   const langId = getMonacoLanguageForFile(raw, fallbackLang);
-  const labels: Record<string, string> = {
-    typescript: 'TypeScript',
-    javascript: 'JavaScript',
-    json: 'JSON',
-    css: 'CSS',
-    scss: 'SCSS',
-    less: 'Less',
-    html: 'HTML',
-    markdown: 'Markdown',
-    python: 'Python',
-    cpp: 'C++',
-    sql: 'SQL',
-    shell: 'Shell Script',
-    yaml: 'YAML',
-    xml: 'XML',
-    ini: 'Properties',
-    dockerfile: 'Dockerfile',
-    makefile: 'Makefile',
-    plaintext: 'Plain Text'
-  };
-  return labels[langId] || 'Plain Text';
+  return MONACO_LANGUAGE_LABELS[langId] || 'Plain Text';
 }
 
 export function normalizeWorkspaceRelPath(filePath: string): string {
