@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { loadCodeLab, runtime, DIST } = require('./helpers/load');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -709,6 +710,433 @@ async function test(name, fn) {
     assert.equal(wbComp.canUseXtermInEnvironment(), false);
     const loaded = await wbComp.loadXtermRuntimeClasses();
     assert.equal(loaded, null, 'headless Node should resolve null without throwing');
+  });
+
+  function createMockBrowserEnv({ currentScriptSrc = null, initialScripts = [] } = {}) {
+    const scripts = initialScripts.map((init) => createScriptElement(init));
+    const appendedScripts = [];
+
+    function createScriptElement(init = {}) {
+      const attrs = new Map();
+      const listeners = new Map();
+      const el = {
+        tagName: 'SCRIPT',
+        async: false,
+        src: init.src || '',
+        dataset: Object.assign({}, init.dataset || {}),
+        attributes: attrs,
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+        },
+        getAttribute(name) {
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+        hasAttribute(name) {
+          return attrs.has(name);
+        },
+        addEventListener(type, fn, opts) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push({ fn, once: Boolean(opts && opts.once) });
+        },
+        dispatch(type) {
+          const list = listeners.get(type) || [];
+          const remaining = [];
+          for (const entry of list) {
+            if (!entry.once) remaining.push(entry);
+            entry.fn();
+          }
+          listeners.set(type, remaining);
+        },
+        listenerCount(type) {
+          return (listeners.get(type) || []).length;
+        }
+      };
+      if (init.attrs) {
+        for (const [k, v] of Object.entries(init.attrs)) {
+          el.setAttribute(k, v);
+        }
+      }
+      return el;
+    }
+
+    const head = {
+      appendChild(node) {
+        scripts.push(node);
+        appendedScripts.push(node);
+        return node;
+      }
+    };
+
+    const document = {
+      currentScript: currentScriptSrc ? { src: currentScriptSrc } : null,
+      head,
+      documentElement: head,
+      body: head,
+      createElement(tag) {
+        assert.equal(tag.toLowerCase(), 'script');
+        return createScriptElement();
+      },
+      querySelectorAll(selector) {
+        if (selector === 'script[src]') {
+          return scripts.filter((s) => Boolean(s.src));
+        }
+        return [];
+      },
+      querySelector(selector) {
+        const m = /^script\[([^=\]]+)="([^"]*)"\]$/.exec(selector);
+        if (!m) return null;
+        const [, attr, value] = m;
+        return scripts.find((s) => s.getAttribute(attr) === value) || null;
+      }
+    };
+
+    return { document, scripts, appendedScripts, createScriptElement };
+  }
+
+  function loadBundleInMockBrowser(bundleFile, envOpts = {}) {
+    const env = createMockBrowserEnv(envOpts);
+    const sandbox = {
+      console,
+      URL,
+      setTimeout,
+      clearTimeout,
+      Promise,
+      Map,
+      Set,
+      WeakMap,
+      WeakSet,
+      Symbol,
+      Uint8Array,
+      TextEncoder,
+      TextDecoder,
+      RegExp,
+      Error,
+      TypeError,
+      document: env.document,
+      navigator: { userAgent: 'MockBrowser' },
+      location: { href: 'https://app.example.test/' },
+      addEventListener() {},
+      removeEventListener() {}
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.globalThis = sandbox;
+
+    const code = fs.readFileSync(path.join(DIST, bundleFile), 'utf8');
+    vm.runInNewContext(code, sandbox, { filename: bundleFile });
+    return { sandbox, env };
+  }
+
+  function makeMockIsoGitRuntime() {
+    return {
+      async init() {},
+      async add() {},
+      async commit() {
+        return 'abc';
+      },
+      async currentBranch() {
+        return 'main';
+      },
+      async listBranches() {
+        return ['main'];
+      },
+      async log() {
+        return [];
+      }
+    };
+  }
+
+  function makeMockXtermRuntime() {
+    return {
+      Terminal: function Terminal() {},
+      FitAddon: function FitAddon() {},
+      WebLinksAddon: function WebLinksAddon() {}
+    };
+  }
+
+  await test('shared chunk loader resolves all six URL fallback tiers for SCM and xterm loaders', async () => {
+    // Tier 1: explicit URL argument (highest priority over configured, global, currentScript, DOM scripts)
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: 'https://captured.example.test/v1/code-lab.js',
+        initialScripts: [{ src: 'https://dom.example.test/v1/code-lab.js' }]
+      });
+      sandbox.__CODELAB_ISOGIT_RUNTIME_URL__ = 'https://global.example.test/isogit.js';
+      sandbox.__CODELAB_XTERM_RUNTIME_URL__ = 'https://global.example.test/xterm.js';
+      sandbox.CodeLabScm.configureIsoGitRuntimeUrl('https://configured.example.test/isogit.js');
+      sandbox.CodeLabWorkbenchComponents.configureXtermRuntimeUrl(
+        'https://configured.example.test/xterm.js'
+      );
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime('https://explicit.example.test/isogit.js');
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses(
+        'https://explicit.example.test/xterm.js'
+      );
+      assert.equal(env.appendedScripts.length, 2);
+      assert.equal(env.appendedScripts[0].src, 'https://explicit.example.test/isogit.js');
+      assert.equal(env.appendedScripts[1].src, 'https://explicit.example.test/xterm.js');
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+
+    // Tier 2: configured module URL
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: 'https://captured.example.test/v1/code-lab.js'
+      });
+      sandbox.__CODELAB_ISOGIT_RUNTIME_URL__ = 'https://global.example.test/isogit.js';
+      sandbox.__CODELAB_XTERM_RUNTIME_URL__ = 'https://global.example.test/xterm.js';
+      sandbox.CodeLabScm.configureIsoGitRuntimeUrl('https://configured.example.test/isogit.js');
+      sandbox.CodeLabWorkbenchComponents.configureXtermRuntimeUrl(
+        'https://configured.example.test/xterm.js'
+      );
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts[0].src, 'https://configured.example.test/isogit.js');
+      assert.equal(env.appendedScripts[1].src, 'https://configured.example.test/xterm.js');
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+
+    // Tier 3: globalThis override key
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: 'https://captured.example.test/v1/code-lab.js'
+      });
+      sandbox.__CODELAB_ISOGIT_RUNTIME_URL__ = 'https://global.example.test/isogit.js';
+      sandbox.__CODELAB_XTERM_RUNTIME_URL__ = 'https://global.example.test/xterm.js';
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts[0].src, 'https://global.example.test/isogit.js');
+      assert.equal(env.appendedScripts[1].src, 'https://global.example.test/xterm.js');
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+
+    // Tier 4: captured document.currentScript.src at module evaluation time (even after currentScript clears)
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: 'https://captured.example.test/assets/code-lab.js',
+        initialScripts: [{ src: 'https://dom.example.test/assets/code-lab.js' }]
+      });
+      env.document.currentScript = null;
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(
+        env.appendedScripts[0].src,
+        'https://captured.example.test/assets/chunks/isogit-runtime.js'
+      );
+      assert.equal(
+        env.appendedScripts[1].src,
+        'https://captured.example.test/assets/chunks/xterm-runtime.js'
+      );
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+
+    // Tier 5: reverse script[src] scan respecting caller scriptPattern (shell.js matches SCM only)
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: null,
+        initialScripts: [
+          { src: 'https://first.example.test/dist/code-lab.js' },
+          { src: 'https://second.example.test/dist/code-lab.esm.js?v=2' },
+          { src: 'https://third.example.test/dist/shell.js#hash' }
+        ]
+      });
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(
+        env.appendedScripts[0].src,
+        'https://third.example.test/dist/chunks/isogit-runtime.js',
+        'SCM reverse scan should match shell.js'
+      );
+      assert.equal(
+        env.appendedScripts[1].src,
+        'https://second.example.test/dist/chunks/xterm-runtime.js',
+        'xterm reverse scan should skip shell.js and match last code-lab script'
+      );
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+
+    // Tier 6: static /dist/chunks/<chunkFile> fallback
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        currentScriptSrc: null,
+        initialScripts: [{ src: 'https://unrelated.example.test/app.js' }]
+      });
+
+      const pScm = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const pXterm = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts[0].src, '/dist/chunks/isogit-runtime.js');
+      assert.equal(env.appendedScripts[1].src, '/dist/chunks/xterm-runtime.js');
+      sandbox.CodeLabIsoGitRuntime = makeMockIsoGitRuntime();
+      sandbox.CodeLabXtermRuntime = makeMockXtermRuntime();
+      env.appendedScripts[0].dispatch('load');
+      env.appendedScripts[1].dispatch('load');
+      assert.ok(await pScm);
+      assert.ok(await pXterm);
+    }
+  });
+
+  await test('shared chunk loader writes single canonical data attribute, reuses singleton promise, deduplicates scripts, and recovers from load failures', async () => {
+    // 1. Canonical data attribute (no drifted data-codelab-iso-git-runtime) & singleton promise reuse
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('shell.js');
+      const p1 = sandbox.CodeLabScm.loadIsoGitRuntime();
+      const p2 = sandbox.CodeLabScm.loadIsoGitRuntime();
+      assert.strictEqual(
+        p1,
+        p2,
+        'concurrent calls without explicitUrl must reuse singleton promise'
+      );
+      assert.equal(env.appendedScripts.length, 1, 'must append only one script tag');
+
+      const script = env.appendedScripts[0];
+      assert.equal(
+        script.getAttribute('data-codelab-isogit-runtime'),
+        '/dist/chunks/isogit-runtime.js'
+      );
+      assert.equal(
+        script.hasAttribute('data-codelab-iso-git-runtime'),
+        false,
+        'SCM script tag must not set drifted data-codelab-iso-git-runtime attribute'
+      );
+      assert.equal(
+        script.dataset.codelabIsoGitRuntime,
+        undefined,
+        'SCM script tag must not set dataset.codelabIsoGitRuntime'
+      );
+
+      const mockRt = makeMockIsoGitRuntime();
+      sandbox.CodeLabIsoGitRuntime = mockRt;
+      script.dispatch('load');
+      assert.equal(script.dataset.codelabLoaded, 'true');
+      const [r1, r2] = await Promise.all([p1, p2]);
+      assert.strictEqual(r1, mockRt);
+      assert.strictEqual(r2, mockRt);
+    }
+
+    // 2. Existing script deduplication (in-flight, already loaded, and already errored)
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
+        initialScripts: [
+          {
+            src: 'https://cdn.example.test/xterm-inflight.js',
+            attrs: { 'data-codelab-xterm-runtime': 'https://cdn.example.test/xterm-inflight.js' }
+          },
+          {
+            src: 'https://cdn.example.test/xterm-errored.js',
+            attrs: { 'data-codelab-xterm-runtime': 'https://cdn.example.test/xterm-errored.js' },
+            dataset: { codelabLoaded: 'error' }
+          }
+        ]
+      });
+
+      // Already-errored script resolves null immediately without appending a new tag
+      const failedRes = await sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses(
+        'https://cdn.example.test/xterm-errored.js'
+      );
+      assert.equal(failedRes, null);
+      assert.equal(env.appendedScripts.length, 0);
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
+
+      // In-flight existing script attaches one-time listeners and does not append a duplicate tag
+      const inFlightPromise = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses(
+        'https://cdn.example.test/xterm-inflight.js'
+      );
+      assert.equal(env.appendedScripts.length, 0, 'must reuse existing in-flight script element');
+      const mockXterm = makeMockXtermRuntime();
+      sandbox.CodeLabXtermRuntime = mockXterm;
+      env.scripts[0].dispatch('load');
+      assert.strictEqual(await inFlightPromise, mockXterm);
+      assert.equal(sandbox.CodeLabWorkbenchComponents.isXtermRuntimeLoaded(), true);
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
+    }
+
+    // 3. Load failure recovery (error event + missing global runtime reset cache so retry succeeds)
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js');
+
+      // First attempt fails with network error
+      const failP1 = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts.length, 1);
+      assert.equal(
+        env.appendedScripts[0].getAttribute('data-codelab-xterm-runtime'),
+        '/dist/chunks/xterm-runtime.js'
+      );
+      env.appendedScripts[0].dispatch('error');
+      assert.equal(await failP1, null);
+      assert.equal(env.appendedScripts[0].dataset.codelabLoaded, 'error');
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
+
+      // Second attempt loads a script that forgets to populate the global runtime
+      sandbox.CodeLabWorkbenchComponents.configureXtermRuntimeUrl(
+        'https://cdn.example.test/empty-xterm.js'
+      );
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
+      const failP2 = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts.length, 2);
+      env.appendedScripts[1].dispatch('load');
+      assert.equal(await failP2, null);
+      assert.equal(env.appendedScripts[1].dataset.codelabLoaded, 'true');
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
+
+      // Third attempt with working URL recovers cleanly
+      sandbox.CodeLabWorkbenchComponents.configureXtermRuntimeUrl(
+        'https://cdn.example.test/good-xterm.js'
+      );
+      const okP = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
+      assert.equal(env.appendedScripts.length, 3);
+      const mockXterm = makeMockXtermRuntime();
+      sandbox.CodeLabXtermRuntime = mockXterm;
+      env.appendedScripts[2].dispatch('load');
+      assert.strictEqual(await okP, mockXterm);
+      assert.equal(sandbox.CodeLabWorkbenchComponents.isXtermRuntimeLoaded(), true);
+      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
+    }
+
+    // 4. SCM load failure recovery resets promise cache
+    {
+      const { sandbox, env } = loadBundleInMockBrowser('code-lab.js');
+      const failP = sandbox.CodeLabScm.loadIsoGitRuntime();
+      assert.equal(env.appendedScripts.length, 1);
+      env.appendedScripts[0].dispatch('error');
+      assert.equal(await failP, null);
+
+      sandbox.CodeLabScm.configureIsoGitRuntimeUrl('https://cdn.example.test/good-isogit.js');
+      const okP = sandbox.CodeLabScm.loadIsoGitRuntime();
+      assert.equal(env.appendedScripts.length, 2);
+      const mockRt = makeMockIsoGitRuntime();
+      sandbox.CodeLabIsoGitRuntime = mockRt;
+      env.appendedScripts[1].dispatch('load');
+      assert.strictEqual(await okP, mockRt);
+    }
   });
 
   console.log('\n────────────────────────────────────────────────────────────────────────────');

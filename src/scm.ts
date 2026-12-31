@@ -10,12 +10,7 @@
  */
 
 import { MAX_GLOB_PATTERN_LENGTH, matchGlobLinear, normalizeGlobPattern } from '@code-lab/core';
-import {
-  captureCurrentScriptSrc,
-  loadBrowserScriptChunk,
-  loadNodeChunkAsync,
-  resolveChunkUrl
-} from './chunk-loader';
+import { createLazyChunkLoader, loadNodeChunkAsync } from './chunk-loader';
 
 export interface IsoGitLogEntry {
   oid: string;
@@ -56,12 +51,6 @@ export interface IsoGitRuntime {
   ): Promise<IsoGitLogEntry[]>;
 }
 
-let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
-let _isoGitRuntimeUrl: string | null = null;
-let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
-
-const _capturedScmScriptSrc: string | null = captureCurrentScriptSrc();
-
 function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   if (!candidate || typeof candidate !== 'object') return false;
   const obj = candidate as Partial<IsoGitRuntime>;
@@ -75,36 +64,6 @@ function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   );
 }
 
-function readGlobalIsoGitRuntime(): IsoGitRuntime | null {
-  const g = globalThis as unknown as { CodeLabIsoGitRuntime?: unknown };
-  if (isValidIsoGitRuntime(g.CodeLabIsoGitRuntime)) {
-    _cachedIsoGitRuntime = g.CodeLabIsoGitRuntime;
-    return _cachedIsoGitRuntime;
-  }
-  return null;
-}
-
-export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
-  _cachedIsoGitRuntime = runtime;
-  _isoGitLoadPromise = null;
-}
-
-export function configureIsoGitRuntimeUrl(url: string | null): void {
-  _isoGitRuntimeUrl = url;
-  _isoGitLoadPromise = null;
-}
-
-function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
-  return resolveChunkUrl('./chunks/isogit-runtime.js', {
-    explicitUrl,
-    configuredUrl: _isoGitRuntimeUrl,
-    globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
-    capturedScriptSrc: _capturedScmScriptSrc,
-    scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
-    defaultFallbackPath: '/dist/chunks/isogit-runtime.js'
-  });
-}
-
 function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
   if (isValidIsoGitRuntime(mod)) return mod;
   if (mod && typeof mod === 'object' && 'default' in mod) {
@@ -115,52 +74,31 @@ function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
 }
 
 async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
-  const rt = await loadNodeChunkAsync<IsoGitRuntime>(
-    'chunks/isogit-runtime.js',
-    unwrapIsoGitModule,
-    readGlobalIsoGitRuntime
+  return loadNodeChunkAsync<IsoGitRuntime>('chunks/isogit-runtime.js', unwrapIsoGitModule, () =>
+    _isoGitLoader.getLoaded()
   );
-  if (rt) {
-    _cachedIsoGitRuntime = rt;
-  }
-  return rt;
+}
+
+const _isoGitLoader = createLazyChunkLoader<IsoGitRuntime>({
+  chunkFile: 'isogit-runtime.js',
+  globalName: 'CodeLabIsoGitRuntime',
+  globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
+  dataAttr: 'data-codelab-isogit-runtime',
+  scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
+  validate: isValidIsoGitRuntime,
+  loadInNode: loadIsoGitRuntimeInNode
+});
+
+export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
+  _isoGitLoader.register(runtime);
+}
+
+export function configureIsoGitRuntimeUrl(url: string | null): void {
+  _isoGitLoader.configureUrl(url);
 }
 
 export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
-  const existing = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-  if (existing) return Promise.resolve(existing);
-
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
-    if (!_isoGitLoadPromise) {
-      _isoGitLoadPromise = loadIsoGitRuntimeInNode().then((rt) => {
-        if (!rt) _isoGitLoadPromise = null;
-        return rt;
-      });
-    }
-    return _isoGitLoadPromise;
-  }
-
-  if (_isoGitLoadPromise && !explicitUrl) {
-    return _isoGitLoadPromise;
-  }
-
-  const url = resolveIsoGitRuntimeUrl(explicitUrl);
-  const promise = loadBrowserScriptChunk<IsoGitRuntime>(url, {
-    dataAttr: 'data-codelab-isogit-runtime',
-    readGlobal: () => _cachedIsoGitRuntime || readGlobalIsoGitRuntime()
-  }).then((rt) => {
-    if (rt) {
-      _cachedIsoGitRuntime = rt;
-    } else if (!explicitUrl) {
-      _isoGitLoadPromise = null;
-    }
-    return rt;
-  });
-
-  if (!explicitUrl) {
-    _isoGitLoadPromise = promise;
-  }
-  return promise;
+  return _isoGitLoader.load(explicitUrl);
 }
 
 export type GitFileChangeType = 'modified' | 'added' | 'deleted' | 'untracked';
