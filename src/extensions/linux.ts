@@ -384,7 +384,7 @@ export class LinuxController {
   }
 
   private async _boot(): Promise<boolean> {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const t0 = performance.now();
     this.lastError = null;
     this._setStatus('booting');
     try {
@@ -403,9 +403,7 @@ export class LinuxController {
       if (this.options.persist === 'none') {
         this._baseSnapshot = await this.vm.snapshot();
       }
-      this.bootMs = Math.round(
-        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
-      );
+      this.bootMs = Math.round(performance.now() - t0);
       this._setStatus('ready');
       for (const s of this._sessions.values()) {
         if (!s.closed && !s.pty) await this._openPty(s);

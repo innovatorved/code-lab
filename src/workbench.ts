@@ -3708,7 +3708,7 @@ class CodeLabWorkbench {
         if (this._inHttpClientDispatch) {
           return origDispatch(url, init);
         }
-        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const t0 = performance.now();
         let parsedPort = 3000;
         let reqPath = '/';
         let fullUrl = String(url || 'http://127.0.0.1:3000/');
@@ -3730,10 +3730,7 @@ class CodeLabWorkbench {
         const fromPort = init && init._fromPort ? Number(init._fromPort) : null;
         try {
           const res = await origDispatch(url, init);
-          const durationMs = Math.max(
-            0.1,
-            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
-          );
+          const durationMs = Math.max(0.1, performance.now() - t0);
           let bodyText = '';
           try {
             if (res && typeof res.clone === 'function') {
@@ -3790,10 +3787,7 @@ class CodeLabWorkbench {
           if (this.drawerTab === 'network') this._renderDrawerBody();
           return res;
         } catch (err) {
-          const durationMs = Math.max(
-            0.1,
-            (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
-          );
+          const durationMs = Math.max(0.1, performance.now() - t0);
           if (!Array.isArray(this.lastHttpTrace)) this.lastHttpTrace = [];
           const errMsg = String((err && err.message) || err);
           this.lastHttpTrace.push({
@@ -6683,7 +6677,7 @@ class CodeLabWorkbench {
     const dedupeKey = `${runtimeLabel}|${stage}|${percent}|${loadedBytes}|${progress.message || ''}`;
     if (this._lastToolchainProgressKey === dedupeKey) return;
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const now = performance.now();
     const stageChanged = this._lastToolchainProgressStage !== `${runtimeLabel}:${stage}`;
     const isTerminalStage = stage === 'ready' || stage === 'error' || percent === 100;
     if (
@@ -14278,7 +14272,7 @@ class CodeLabWorkbench {
     this.httpClientState.loading = true;
     this._renderDrawerBody();
 
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const t0 = performance.now();
     let status = 0;
     let statusText = '';
     let responseHeaders = {};
@@ -14343,10 +14337,7 @@ class CodeLabWorkbench {
       responseHeaders = { 'content-type': 'text/plain' };
     }
 
-    const durationMs = Math.max(
-      0.1,
-      (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
-    );
+    const durationMs = Math.max(0.1, performance.now() - t0);
     const size = responseBody.length;
 
     let formattedBody = responseBody;
@@ -19993,10 +19984,7 @@ class CodeLabWorkbench {
           this._closeSiblingSubmenus(subMenu);
           if (subMenu) {
             if (!subMenu.classList.contains('open')) {
-              subMenu._openedViaHoverAt =
-                typeof performance !== 'undefined' && typeof performance.now === 'function'
-                  ? performance.now()
-                  : Date.now();
+              subMenu._openedViaHoverAt = performance.now();
             }
             subMenu.classList.add('open');
             const subBtn = subWrap.querySelector('[data-cl-submenu]');
@@ -20682,10 +20670,7 @@ class CodeLabWorkbench {
         const wrap = subTrigger.closest('.codelab-topbar-menu__has-sub');
         const sm = wrap ? wrap.querySelector('.codelab-topbar-submenu') : null;
         if (sm) {
-          const now =
-            typeof performance !== 'undefined' && typeof performance.now === 'function'
-              ? performance.now()
-              : Date.now();
+          const now = performance.now();
           const justHoverOpened =
             sm.classList.contains('open') &&
             sm._openedViaHoverAt &&
@@ -20704,10 +20689,7 @@ class CodeLabWorkbench {
       if (menuTrigger) {
         e.stopPropagation();
         const menuId = menuTrigger.dataset.clMenu;
-        const now =
-          typeof performance !== 'undefined' && typeof performance.now === 'function'
-            ? performance.now()
-            : Date.now();
+        const now = performance.now();
         const justHoverSwitched =
           this._activeTopMenu === menuId &&
           this._activeTopMenuOpenedViaHover &&
@@ -27270,7 +27252,7 @@ class CodeLabWorkbench {
   }
 
   async _executeRuntime(execOptions) {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const t0 = performance.now();
     const configuredTimeoutMs = this.configuration
       ? Math.max(
           500,
@@ -27384,9 +27366,7 @@ class CodeLabWorkbench {
       } else {
         throw new Error('CodeLabRuntime isolated worker execution is not available.');
       }
-      const elapsed = Math.round(
-        (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0
-      );
+      const elapsed = Math.round(performance.now() - t0);
       this.lastRunDurationMs = res && typeof res.durationMs === 'number' ? res.durationMs : elapsed;
       this.lastDurationMs = this.lastRunDurationMs;
       this.lastPeakMemoryBytes =
@@ -29091,7 +29071,7 @@ class CodeLabWorkbench {
       'running',
       runMode === 'explain' ? 'Explaining SQL plan...' : 'Running SQL query...'
     );
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const t0 = performance.now();
     const sqlPack = getSqlPack() || (await ensureSqlPack());
 
     let res = null;
@@ -29172,10 +29152,7 @@ class CodeLabWorkbench {
       this._updateRunStateUI();
     }
 
-    const elapsed = Math.max(
-      0,
-      Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0)
-    );
+    const elapsed = Math.max(0, Math.round(performance.now() - t0));
     const rawError = caughtErr || (res && res.error ? res.error : null);
 
     this._ensureDiagnosticsStore();
@@ -34461,10 +34438,7 @@ class CodeLabWorkbench {
     }
     this._activeTopMenu = menuId;
     this._activeTopMenuOpenedViaHover = Boolean(opts && opts.viaHover);
-    this._activeTopMenuOpenedAt =
-      typeof performance !== 'undefined' && typeof performance.now === 'function'
-        ? performance.now()
-        : Date.now();
+    this._activeTopMenuOpenedAt = performance.now();
     const triggers: any[] = Array.from(menubar.querySelectorAll('.codelab-menubar__trigger'));
     let activeTrigger = null;
     triggers.forEach((btn) => {

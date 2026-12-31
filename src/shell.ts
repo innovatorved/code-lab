@@ -11661,15 +11661,13 @@ const COREUTILS = {
     let totalBytes = 0;
     let issued = 0;
 
-    const tStart =
-      typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const tStart = performance.now();
 
     const worker = async () => {
       while (true) {
         const idx = issued++;
         if (idx >= totalRequests) break;
-        const reqStart =
-          typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        const reqStart = performance.now();
         try {
           let resp;
           if (portTable && isLoopback) {
@@ -11677,8 +11675,7 @@ const COREUTILS = {
           } else {
             resp = await fetchImpl(url, { method, headers: { ...headers }, body });
           }
-          const reqEnd =
-            typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+          const reqEnd = performance.now();
           const dur = Math.max(0.05, reqEnd - reqStart);
           latencies.push(dur);
           const code = (resp && resp.status) || 200;
@@ -11689,8 +11686,7 @@ const COREUTILS = {
               : String((resp && resp.body) || '');
           totalBytes += txt.length;
         } catch (err) {
-          const reqEnd =
-            typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+          const reqEnd = performance.now();
           latencies.push(Math.max(0.05, reqEnd - reqStart));
           const key = (err && (err.chaosEffect || err.code)) || 'ERROR';
           errorCounts[key] = (errorCounts[key] || 0) + 1;
@@ -11704,8 +11700,7 @@ const COREUTILS = {
     }
     await Promise.all(workers);
 
-    const tEnd =
-      typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const tEnd = performance.now();
     const totalSec = Math.max(0.001, (tEnd - tStart) / 1000);
     latencies.sort((a, b) => a - b);
 
