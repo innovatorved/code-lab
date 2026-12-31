@@ -5193,26 +5193,65 @@ function pickConditionalEntry(value) {
 }
 
 function resolveEntryRelPath(pkgJson) {
-  let entry = null;
+  let entry = '';
   const exp = pkgJson && pkgJson.exports;
   if (typeof exp === 'string') {
-    entry = exp;
+    entry = stripRelPath(exp);
   } else if (exp && typeof exp === 'object' && exp['.'] !== undefined) {
-    entry = pickConditionalEntry(exp['.']);
+    entry = stripRelPath(pickConditionalEntry(exp['.']));
   }
   if (!entry) {
-    entry =
-      pkgJson.main ||
-      pkgJson.module ||
-      (typeof pkgJson.browser === 'string' ? pkgJson.browser : '') ||
-      'index.js';
+    const candidates = [
+      pkgJson && pkgJson.main,
+      pkgJson && pkgJson.module,
+      pkgJson && typeof pkgJson.browser === 'string' ? pkgJson.browser : ''
+    ];
+    for (const cand of candidates) {
+      const safe = stripRelPath(cand);
+      if (safe) {
+        entry = safe;
+        break;
+      }
+    }
   }
-  entry = String(entry).replace(/^[./]+/, '');
   return entry || 'index.js';
 }
 
 function stripRelPath(rel) {
-  return String(rel || '').replace(/^[./]+/, '');
+  if (typeof rel !== 'string') return '';
+  if (!rel || rel.includes('\0') || rel.includes('\\') || rel.startsWith('/')) return '';
+  const segments = rel.split('/');
+  const out = [];
+  for (const seg of segments) {
+    if (seg === '' || seg === '..') return '';
+    if (seg === '.') continue;
+    out.push(seg);
+  }
+  return out.join('/');
+}
+
+function isSafeBinName(binName) {
+  if (typeof binName !== 'string') return false;
+  if (!binName || binName === '.' || binName === '..') return false;
+  if (
+    binName.includes('/') ||
+    binName.includes('\\') ||
+    binName.includes('\0') ||
+    binName.includes('..')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveContainedPath(baseDir, relPath) {
+  const safeRel = stripRelPath(relPath);
+  if (!safeRel) return null;
+  const normalizedBase = PosixPath.normalize(String(baseDir || ''));
+  if (!normalizedBase || !normalizedBase.startsWith('/') || normalizedBase === '/') return null;
+  const resolved = PosixPath.join(normalizedBase, safeRel);
+  if (!resolved.startsWith(normalizedBase + '/')) return null;
+  return resolved;
 }
 
 function extractRelativeSpecifiers(code) {
@@ -5231,13 +5270,26 @@ function extractRelativeSpecifiers(code) {
 }
 
 function normalizeRelPath(baseDir, rel) {
+  if (
+    typeof rel !== 'string' ||
+    !rel ||
+    rel.includes('\0') ||
+    rel.includes('\\') ||
+    rel.startsWith('/')
+  ) {
+    return '';
+  }
   const parts = String(baseDir || '')
     .split('/')
     .filter(Boolean);
-  for (const seg of String(rel).split('/')) {
+  for (const seg of rel.split('/')) {
     if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
+    if (seg === '..') {
+      if (parts.length === 0) return '';
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
   }
   return parts.join('/');
 }
@@ -5410,7 +5462,8 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     for (const key of Object.keys(expMap)) {
       if (key === '.' || key.slice(0, 2) !== './' || key.includes('*')) continue;
       const target = pickConditionalEntry(expMap[key]);
-      if (target) seed.push(target);
+      const safeTarget = stripRelPath(target);
+      if (safeTarget) seed.push(safeTarget);
     }
   }
   let frontier = seed;
@@ -5437,6 +5490,7 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
       const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       for (const spec of extractRelativeSpecifiers(text)) {
         const target = normalizeRelPath(baseDir, spec);
+        if (!target) continue;
         // Only guess extensions when the specifier omits one; non-existent
         // candidates 404 harmlessly.
         const cands = /\.[a-z0-9]+$/i.test(target)
@@ -5451,7 +5505,7 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
             ];
         for (const cand of cands) {
           const c = stripRelPath(cand);
-          if (c && !visited.has(c)) frontier.push(cand);
+          if (c && !visited.has(c)) frontier.push(c);
         }
       }
     }
@@ -5500,9 +5554,16 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 }
 
 function installTargetDirs(ctx, name) {
-  const dirs = ['/workspace/node_modules/' + name];
-  const cwdTarget = PosixPath.join(ctx.cwd || '/workspace', 'node_modules', name);
-  if (!dirs.includes(cwdTarget)) dirs.push(cwdTarget);
+  if (!isValidNpmPackageName(name)) return [];
+  const wsNodeModules = '/workspace/node_modules';
+  const wsTarget = PosixPath.join(wsNodeModules, name);
+  const dirs = [];
+  if (wsTarget.startsWith(wsNodeModules + '/')) dirs.push(wsTarget);
+  const cwdNodeModules = PosixPath.join(ctx.cwd || '/workspace', 'node_modules');
+  const cwdTarget = PosixPath.join(cwdNodeModules, name);
+  if (cwdTarget.startsWith(cwdNodeModules + '/') && !dirs.includes(cwdTarget)) {
+    dirs.push(cwdTarget);
+  }
   return dirs;
 }
 
@@ -5511,7 +5572,8 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
     ensureDirSync(ctx.vfs, dir, ctx.emitMutation);
     for (const f of info.files) {
       if (!f || !f.rel || f.rel.endsWith('/')) continue;
-      const full = PosixPath.join(dir, f.rel);
+      const full = resolveContainedPath(dir, f.rel);
+      if (!full) continue;
       // Never overwrite a directory with a file body (defensive: a stray
       // directory target would otherwise raise EISDIR).
       try {
@@ -5523,19 +5585,34 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
       ctx.vfs.writeFileSync(full, f.content);
       if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', full);
     }
+    const safeEntry = stripRelPath(info.entry) || 'index.js';
     const modPkgPath = PosixPath.join(dir, 'package.json');
     const modPkg: any = {
       name,
       version: info.version || '1.0.0',
-      main: './' + (info.entry || 'index.js')
+      main: './' + safeEntry
     };
-    if (info.pkgBin) modPkg.bin = info.pkgBin;
+    if (info.pkgBin) {
+      if (typeof info.pkgBin === 'string') {
+        const safeBin = stripRelPath(info.pkgBin);
+        if (safeBin) modPkg.bin = './' + safeBin;
+      } else if (typeof info.pkgBin === 'object') {
+        const safeBinMap = {};
+        for (const [k, v] of Object.entries(info.pkgBin)) {
+          if (!isSafeBinName(k) || typeof v !== 'string') continue;
+          const safeBin = stripRelPath(v);
+          if (safeBin) safeBinMap[k] = './' + safeBin;
+        }
+        if (Object.keys(safeBinMap).length > 0) modPkg.bin = safeBinMap;
+      }
+    }
     if (info.pkgExports && typeof info.pkgExports === 'object') {
-      const normalized = { '.': './' + (info.entry || 'index.js') };
+      const normalized = { '.': './' + safeEntry };
       for (const key of Object.keys(info.pkgExports)) {
         if (key === '.' || key.indexOf('*') !== -1) continue;
         const target = pickConditionalEntry(info.pkgExports[key]);
-        if (target) normalized[key] = target.charAt(0) === '.' ? target : './' + target;
+        const safeTarget = stripRelPath(target);
+        if (safeTarget) normalized[key] = './' + safeTarget;
       }
       modPkg.exports = normalized;
     }
@@ -5546,27 +5623,34 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
     if (info.pkgBin) {
       const nodeModulesRoot = dir.slice(0, dir.length - name.length - 1);
       const binDir = PosixPath.join(nodeModulesRoot, '.bin');
-      ensureDirSync(ctx.vfs, binDir, ctx.emitMutation);
       const binEntries =
         typeof info.pkgBin === 'string'
           ? { [name.includes('/') ? name.split('/').pop() : name]: info.pkgBin }
           : typeof info.pkgBin === 'object'
             ? info.pkgBin
             : {};
+      const validShims = [];
       for (const [binName, relBin] of Object.entries(binEntries)) {
-        if (!binName || !relBin) continue;
-        const targetScript = PosixPath.join(dir, String(relBin).replace(/^\.\//, ''));
-        const shimPath = PosixPath.join(binDir, binName);
-        const shimSource = `// Auto-generated bin shim for ${name}\nrequire(${JSON.stringify(targetScript)});\n`;
-        ctx.vfs.writeFileSync(shimPath, shimSource);
-        if (typeof ctx.vfs.chmodSync === 'function') {
-          try {
-            ctx.vfs.chmodSync(shimPath, 0o755);
-          } catch (_err) {
-            void _err;
+        if (!isSafeBinName(binName) || typeof relBin !== 'string') continue;
+        const targetScript = resolveContainedPath(dir, relBin);
+        const shimPath = resolveContainedPath(binDir, binName);
+        if (!targetScript || !shimPath) continue;
+        validShims.push({ shimPath, targetScript });
+      }
+      if (validShims.length > 0) {
+        ensureDirSync(ctx.vfs, binDir, ctx.emitMutation);
+        for (const { shimPath, targetScript } of validShims) {
+          const shimSource = `// Auto-generated bin shim for ${name}\nrequire(${JSON.stringify(targetScript)});\n`;
+          ctx.vfs.writeFileSync(shimPath, shimSource);
+          if (typeof ctx.vfs.chmodSync === 'function') {
+            try {
+              ctx.vfs.chmodSync(shimPath, 0o755);
+            } catch (_err) {
+              void _err;
+            }
           }
+          if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', shimPath);
         }
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', shimPath);
       }
     }
   }
@@ -5680,7 +5764,7 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   for (const rawSpec of pkgSpecs || []) {
     const { name: pkgName, range } = parsePackageSpec(rawSpec);
     if (!pkgName) continue;
-    if (strict && !isValidNpmPackageName(pkgName)) {
+    if (!isValidNpmPackageName(pkgName)) {
       const reason = `${pkgName}: invalid npm package name`;
       failed.push({ name: pkgName, range, reason });
       if (lineCb) lineCb({ name: pkgName, error: reason });
@@ -5751,7 +5835,8 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     for (const dep of info.deps || []) {
       const depName = dep && typeof dep === 'object' ? dep.name : parsePackageSpec(dep).name;
       const depRange = dep && typeof dep === 'object' ? dep.range : parsePackageSpec(dep).range;
-      if (depName && !requested.has(depName)) {
+      if (!depName || !isValidNpmPackageName(depName)) continue;
+      if (!requested.has(depName)) {
         requested.add(depName);
         queue.push({ name: depName, range: depRange || null, direct: false });
       }
