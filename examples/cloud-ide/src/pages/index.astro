@@ -721,7 +721,8 @@
       padding-right: 2px;
     }
 
-    .starter-card {
+    .starter-card,
+    .chip-item.starter-card {
       display: flex;
       flex-direction: column;
       align-items: flex-start;
@@ -737,9 +738,11 @@
       transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
     }
 
-    .starter-card:hover {
+    .starter-card:hover,
+    .chip-item.starter-card:hover {
       background: var(--bg-hover);
       border-color: var(--border-strong);
+      color: var(--fg);
     }
 
     .starter-card-badge {
@@ -1463,14 +1466,14 @@
       })();
 
       const FALLBACK_STARTER_CATALOG = [
+        { id: 'sd-cluster', title: 'Distributed Cluster Lab', description: 'L7 load balancer, workers & chaos failover', badge: 'SYS', category: 'Backend', language: 'js', entry: 'cluster.js' },
+        { id: 'sd-shortener', title: 'URL Shortener Architecture', description: 'Cache-aside & singleflight backed by SQLite', badge: 'SYS', category: 'Backend', language: 'js', entry: 'server.js' },
+        { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & guided lab', badge: 'SQL', category: 'Data & SQL', language: 'sql', entry: 'query.sql' },
         { id: 'vanilla-web', title: 'Vanilla HTML / CSS / JS', description: 'Zero-build interactive web page with DOM state', badge: 'HTML/JS', category: 'Web', language: 'js', entry: 'index.html' },
         { id: 'react', title: 'React 19 + TypeScript', description: 'Interactive counter & state app with TSX preview', badge: 'JSX / TS', category: 'Web', language: 'ts', entry: 'main.tsx' },
         { id: 'typescript', title: 'TypeScript 5 Starter', description: 'Typed interfaces, generics & strict checks', badge: 'TS', category: 'Web', language: 'ts', entry: 'index.ts' },
         { id: 'vite-esm', title: 'Vite / Browser ESM App', description: 'Modular ES imports with live browser preview', badge: 'ESM', category: 'Web', language: 'js', entry: 'src/main.js' },
         { id: 'node-api', title: 'Node.js REST API', description: 'In-browser HTTP JSON API with health endpoint', badge: 'Node', category: 'Backend', language: 'js', entry: 'server.js' },
-        { id: 'sd-cluster', title: 'Distributed Cluster Lab', description: 'L7 load balancer, workers & chaos failover', badge: 'SYS', category: 'Backend', language: 'js', entry: 'cluster.js' },
-        { id: 'sd-shortener', title: 'URL Shortener Architecture', description: 'Cache-aside & singleflight backed by SQLite', badge: 'SYS', category: 'Backend', language: 'js', entry: 'server.js' },
-        { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & guided lab', badge: 'SQL', category: 'Data & SQL', language: 'sql', entry: 'query.sql' },
         { id: 'sql-analytics', title: 'SQL Window Functions & CTEs', description: 'Running totals & cohort rollups in SQLite', badge: 'SQL', category: 'Data & SQL', language: 'sql', entry: 'analytics.sql' },
         { id: 'python', title: 'Python 3 Data & Algorithms', description: 'Pyodide WASM with VFS read/write & stdio', badge: 'PY', category: 'Python', language: 'py', entry: 'main.py' },
         { id: 'python-data', title: 'Python Data & CSV Pipeline', description: 'CSV parsing, grouping & latency summary stats', badge: 'PY', category: 'Python', language: 'py', entry: 'pipeline.py' },
@@ -1532,7 +1535,7 @@
         for (const tpl of filtered) {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'starter-card';
+          btn.className = 'chip-item starter-card';
           btn.setAttribute('data-demo', tpl.id);
           btn.setAttribute('data-category', tpl.category || '');
           const badge = document.createElement('span');

@@ -25,6 +25,49 @@ export const WELCOME_TEMPLATE_CATEGORIES: readonly WelcomeTemplateCategory[] = [
 
 export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
   {
+    id: 'sd-cluster',
+    title: 'Distributed Cluster Lab',
+    description: 'L7 load balancer, workers & chaos failover',
+    badge: 'SYS',
+    category: 'Backend',
+    language: 'js',
+    entry: 'cluster.js',
+    files: {
+      'cluster.js':
+        'const http=require("node:http");\nconst ports=[3001,3002,3003];\nports.forEach(p=>http.createServer((_,r)=>{r.writeHead(200);r.end(JSON.stringify({worker:p}));}).listen(p));\nlet i=0;http.createServer((_,r)=>{const t=ports[i++%ports.length];http.get(`http://localhost:${t}/`,u=>{let b="";u.on("data",c=>b+=c);u.on("end",()=>{r.writeHead(200);r.end(b);});});}).listen(3000,()=>console.log("LB :3000 ->",ports));\n'
+    }
+  },
+  {
+    id: 'sd-shortener',
+    title: 'URL Shortener Architecture',
+    description: 'Cache-aside & singleflight backed by SQLite',
+    badge: 'SYS',
+    category: 'Backend',
+    language: 'js',
+    entry: 'server.js',
+    files: {
+      'server.js':
+        'const http=require("node:http");\nconst db=new Map([["codelab","https://code-lab.vedgupta.in/"]]);\nconst cache=new Map();\nhttp.createServer((req,res)=>{\n  const c=(req.url||"").replace(/^\\/r\\//,"");\n  const hit=cache.has(c);const url=hit?cache.get(c):db.get(c);\n  if(url)cache.set(c,url);\n  res.writeHead(url?200:404,{"Content-Type":"application/json"});\n  res.end(JSON.stringify(url?{code:c,url,hit}:{error:"Not found"}));\n}).listen(3000,()=>console.log("Shortener :3000"));\n'
+    }
+  },
+  {
+    id: 'sql',
+    title: 'SQL Studio (SQLite WASM)',
+    description: 'Schema browser, EXPLAIN plan & guided lab',
+    badge: 'SQL',
+    category: 'Data & SQL',
+    language: 'sql',
+    entry: 'query.sql',
+    files: {
+      'schema.sql':
+        'CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,tier TEXT);\nCREATE TABLE orders(id INTEGER PRIMARY KEY,customer_id INTEGER,total_cents INTEGER,status TEXT);\n',
+      'seed.sql':
+        "INSERT INTO customers VALUES(1,'Ada','enterprise'),(2,'Grace','pro');\nINSERT INTO orders VALUES(101,1,24000,'paid'),(102,2,9900,'paid');\n",
+      'query.sql':
+        "SELECT c.name,SUM(o.total_cents)/100.0 AS usd FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status='paid' GROUP BY c.id ORDER BY usd DESC;\n"
+    }
+  },
+  {
     id: 'vanilla-web',
     title: 'Vanilla HTML / CSS / JS',
     description: 'Zero-build interactive web page with DOM state',
@@ -99,49 +142,6 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
       'server.js':
         'const http=require("node:http");\nconst items=[{id:1,name:"Keyboard"},{id:2,name:"Monitor"}];\nhttp.createServer((req,res)=>{\n  res.writeHead(req.url==="/api/items"||req.url==="/health"?200:404,{"Content-Type":"application/json"});\n  res.end(JSON.stringify(req.url==="/health"?{ok:true}:req.url==="/api/items"?{items}:{error:"Not found"}));\n}).listen(3000,()=>console.log("REST API on :3000"));\n',
       'package.json': '{"name":"node-api","scripts":{"start":"node server.js"}}\n'
-    }
-  },
-  {
-    id: 'sd-cluster',
-    title: 'Distributed Cluster Lab',
-    description: 'L7 load balancer, workers & chaos failover',
-    badge: 'SYS',
-    category: 'Backend',
-    language: 'js',
-    entry: 'cluster.js',
-    files: {
-      'cluster.js':
-        'const http=require("node:http");\nconst ports=[3001,3002,3003];\nports.forEach(p=>http.createServer((_,r)=>{r.writeHead(200);r.end(JSON.stringify({worker:p}));}).listen(p));\nlet i=0;http.createServer((_,r)=>{const t=ports[i++%ports.length];http.get(`http://localhost:${t}/`,u=>{let b="";u.on("data",c=>b+=c);u.on("end",()=>{r.writeHead(200);r.end(b);});});}).listen(3000,()=>console.log("LB :3000 ->",ports));\n'
-    }
-  },
-  {
-    id: 'sd-shortener',
-    title: 'URL Shortener Architecture',
-    description: 'Cache-aside & singleflight backed by SQLite',
-    badge: 'SYS',
-    category: 'Backend',
-    language: 'js',
-    entry: 'server.js',
-    files: {
-      'server.js':
-        'const http=require("node:http");\nconst db=new Map([["codelab","https://code-lab.vedgupta.in/"]]);\nconst cache=new Map();\nhttp.createServer((req,res)=>{\n  const c=(req.url||"").replace(/^\\/r\\//,"");\n  const hit=cache.has(c);const url=hit?cache.get(c):db.get(c);\n  if(url)cache.set(c,url);\n  res.writeHead(url?200:404,{"Content-Type":"application/json"});\n  res.end(JSON.stringify(url?{code:c,url,hit}:{error:"Not found"}));\n}).listen(3000,()=>console.log("Shortener :3000"));\n'
-    }
-  },
-  {
-    id: 'sql',
-    title: 'SQL Studio (SQLite WASM)',
-    description: 'Schema browser, EXPLAIN plan & guided lab',
-    badge: 'SQL',
-    category: 'Data & SQL',
-    language: 'sql',
-    entry: 'query.sql',
-    files: {
-      'schema.sql':
-        'CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,tier TEXT);\nCREATE TABLE orders(id INTEGER PRIMARY KEY,customer_id INTEGER,total_cents INTEGER,status TEXT);\n',
-      'seed.sql':
-        "INSERT INTO customers VALUES(1,'Ada','enterprise'),(2,'Grace','pro');\nINSERT INTO orders VALUES(101,1,24000,'paid'),(102,2,9900,'paid');\n",
-      'query.sql':
-        "SELECT c.name,SUM(o.total_cents)/100.0 AS usd FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status='paid' GROUP BY c.id ORDER BY usd DESC;\n"
     }
   },
   {
