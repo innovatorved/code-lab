@@ -1057,6 +1057,26 @@ async function runTestSuite() {
     );
   });
 
+  await test('[T6.5b] Protocol-relative markdown URLs are rejected while root, relative, and fragment links stay intact', () => {
+    const blocked = [
+      '[link](//example.invalid/canary)',
+      '[link](/\\example.invalid/canary)',
+      '[link](\\/example.invalid/canary)',
+      '[link](\\\\example.invalid/canary)',
+      '[link](/\u200B/example.invalid/canary)'
+    ];
+    for (const md of blocked) {
+      const html = renderSimpleMarkdown(md);
+      assert.ok(html.includes('href="#"'), `Expected href="#" for ${md}, got: ${html}`);
+      assert.ok(!html.includes('example.invalid'), `Expected example.invalid stripped for ${md}`);
+    }
+
+    const allowed = renderSimpleMarkdown('[docs](/docs/guide) [rel](./guide.md) [hash](#section)');
+    assert.ok(allowed.includes('href="/docs/guide"'));
+    assert.ok(allowed.includes('href="./guide.md"'));
+    assert.ok(allowed.includes('href="#section"'));
+  });
+
   await test('[T6.6] Horizontal rules (---, ***, ___) render <hr class="codelab-hr">', () => {
     const md = 'Section 1\n\n---\n\nSection 2';
     const html = renderSimpleMarkdown(md);
