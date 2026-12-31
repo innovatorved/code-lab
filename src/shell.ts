@@ -24,6 +24,17 @@
  */
 
 import { createLogger } from './logger';
+import {
+  BUN_PACKAGE_MANAGER_CONFIG,
+  BUN_TEST_FILE_FILTER,
+  dispatchPackageManagerCommand,
+  NODE_TEST_FILE_FILTER,
+  NPM_PACKAGE_MANAGER_CONFIG,
+  PNPM_PACKAGE_MANAGER_CONFIG,
+  runJsInShellContext,
+  runJsTestSuite,
+  type ShellCommandResult
+} from './shell/js-runtime-dispatch';
 import type * as ScmExports from './scm';
 
 type ScmModule = typeof ScmExports;
@@ -5421,7 +5432,7 @@ function quoteShellArg(arg) {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
-async function runPackageScript(scriptName, scriptArgs, ctx) {
+async function runPackageScript(scriptName, scriptArgs, ctx): Promise<ShellCommandResult> {
   const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
   if (!pkgData.scripts || !pkgData.scripts[scriptName]) {
     return { code: 1, stdout: '', stderr: `npm ERR! Missing script: "${scriptName}"\n` };
@@ -5430,7 +5441,7 @@ async function runPackageScript(scriptName, scriptArgs, ctx) {
   if (scriptArgs && scriptArgs.length > 0) {
     cmd += ' ' + scriptArgs.map(quoteShellArg).join(' ');
   }
-  const fallback = await tryDevScriptFallback(scriptName, cmd, ctx);
+  const fallback = (await tryDevScriptFallback(scriptName, cmd, ctx)) as ShellCommandResult | null;
   if (fallback) return fallback;
   const binPrefix = `${PosixPath.join(ctx.cwd || '/workspace', 'node_modules/.bin')}:/workspace/node_modules/.bin`;
   const scriptEnv = {
@@ -9845,24 +9856,16 @@ const COREUTILS = {
           ? ctx.shell.options.onRequestStdin
           : null);
       if (ctx.stdin && !onRequestStdin) {
-        const res = await executeJsInShellRuntime(
+        return await runJsInShellContext(
+          executeJsInShellRuntime,
           {
             mode: 'repl',
             replCode: ctx.stdin,
             printReplResult: true,
-            stdin: '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
+            stdin: ''
           },
           ctx
         );
-        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
       if (onRequestStdin && !ctx.stdin) {
         const banner = 'Welcome to Node.js v22.0.0.\nType ".help" for more information.\n';
@@ -9937,98 +9940,35 @@ const COREUTILS = {
 
     if (args[0] === '-e' || args[0] === '--eval') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: false
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (args[0] === '-p' || args[0] === '--print') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: true,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: true
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (args[0] === '--test') {
-      const testFile = args[1] ? ctx.resolvePath(args[1]) : null;
-      let filesToRun = [];
-      if (testFile) {
-        filesToRun.push(testFile);
-      } else {
-        const findTests = (dir) => {
-          if (!ctx.vfs.existsSync(dir)) return;
-          for (const item of ctx.vfs.readdirSync(dir)) {
-            const full = PosixPath.join(dir, item);
-            const st = ctx.vfs.statSync(full);
-            if (st.isDirectory() && item !== 'node_modules' && item !== '.git') {
-              findTests(full);
-            } else if (
-              item.endsWith('.test.js') ||
-              item.endsWith('.test.ts') ||
-              item === 'test.js'
-            ) {
-              filesToRun.push(full);
-            }
-          }
-        };
-        findTests(ctx.cwd);
-      }
-
-      let combinedOut = '';
-      let combinedErr = '';
-      let allOk = true;
-      for (const f of filesToRun) {
-        const res = await executeJsInShellRuntime(
-          {
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          },
-          ctx
-        );
-        combinedOut += res.stdout;
-        combinedErr += res.stderr;
-        if (!res.ok) allOk = false;
-      }
-      return { code: allOk ? 0 : 1, stdout: combinedOut, stderr: combinedErr };
+      return await runJsTestSuite(executeJsInShellRuntime, ctx, {
+        targetArg: args[1],
+        matchFile: NODE_TEST_FILE_FILTER
+      });
     }
 
     const scriptFile = ctx.resolvePath(args[0]);
@@ -10037,24 +9977,15 @@ const COREUTILS = {
     }
 
     const scriptArgs = args.slice(1);
-    const res = await executeJsInShellRuntime(
+    return await runJsInShellContext(
+      executeJsInShellRuntime,
       {
         mode: 'run',
         entry: scriptFile,
-        argv: ['node', scriptFile, ...scriptArgs],
-        stdin: ctx.stdin || '',
-        env: ctx.env,
-        cwd: ctx.cwd,
-        vfs: ctx.vfs,
-        pid: ctx.pid,
-        isBackground: ctx.isBackground,
-        onStdout: ctx.onStdout,
-        onStderr: ctx.onStderr,
-        signal: ctx.signal
+        argv: ['node', scriptFile, ...scriptArgs]
       },
       ctx
     );
-    return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
   },
 
   async 'g++'(args, ctx) {
@@ -10894,117 +10825,6 @@ const COREUTILS = {
       };
     }
 
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      const dirName = PosixPath.basename(ctx.cwd) || 'app';
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: dirName,
-              module: 'index.ts',
-              type: 'module',
-              devDependencies: {
-                '@types/bun': 'latest'
-              },
-              peerDependencies: {
-                typescript: '^5.0.0'
-              }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      const indexTsPath = PosixPath.join(ctx.cwd, 'index.ts');
-      if (!ctx.vfs.existsSync(indexTsPath)) {
-        ctx.vfs.writeFileSync(indexTsPath, 'console.log("Hello via Bun!");\n');
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', indexTsPath);
-      }
-      const tsconfigPath = PosixPath.join(ctx.cwd, 'tsconfig.json');
-      if (!ctx.vfs.existsSync(tsconfigPath)) {
-        ctx.vfs.writeFileSync(
-          tsconfigPath,
-          JSON.stringify(
-            {
-              compilerOptions: {
-                lib: ['ESNext'],
-                module: 'esnext',
-                target: 'esnext',
-                moduleResolution: 'bundler',
-                moduleDetection: 'force',
-                allowImportingTsExtensions: true,
-                noEmit: true,
-                composite: true,
-                strict: true,
-                downlevelIteration: true,
-                skipLibCheck: true,
-                jsx: 'react-jsx',
-                allowSyntheticDefaultImports: true,
-                forceConsistentCasingInFileNames: true,
-                allowJs: true,
-                types: ['bun-types']
-              }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', tsconfigPath);
-      }
-      return {
-        code: 0,
-        stdout: 'Done! A package.json file was created in ' + ctx.cwd + '\n',
-        stderr: ''
-      };
-    }
-
-    if (sub === 'install' || sub === 'i' || sub === 'ci') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        const deps = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (deps.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-        return await runInstallTranscript(deps, ctx, {
-          manager: 'bun',
-          header: 'bun install v1.1.20 (1.1.20)'
-        });
-      }
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'bun',
-        dev,
-        header: 'bun add v1.1.20 (1.1.20)'
-      });
-    }
-
-    if (sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(pkgData.dependencies || {});
-      }
-      if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'bun',
-        dev,
-        header: 'bun add v1.1.20 (1.1.20)'
-      });
-    }
-
-    if (sub === 'remove' || sub === 'rm') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) {
-        uninstallPackage(p, ctx);
-      }
-      return { code: 0, stdout: `removed ${pkgs.length} package(s)\n`, stderr: '' };
-    }
-
     if (sub === 'pm') {
       if (args[1] === 'ls') {
         return { code: 0, stdout: listDependencies(ctx), stderr: '' };
@@ -11014,72 +10834,22 @@ const COREUTILS = {
 
     if (sub === '-e') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: false
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (sub === 'test') {
-      const testTarget = args[1] ? ctx.resolvePath(args[1]) : null;
-      let filesToRun = [];
-      if (testTarget) {
-        filesToRun.push(testTarget);
-      } else {
-        const findTests = (dir) => {
-          if (!ctx.vfs.existsSync(dir)) return;
-          for (const item of ctx.vfs.readdirSync(dir)) {
-            const full = PosixPath.join(dir, item);
-            const st = ctx.vfs.statSync(full);
-            if (st.isDirectory() && item !== 'node_modules' && item !== '.git') {
-              findTests(full);
-            } else if (item.endsWith('.test.js') || item.endsWith('.test.ts')) {
-              filesToRun.push(full);
-            }
-          }
-        };
-        findTests(ctx.cwd);
-      }
-
-      let combinedOut = '';
-      let combinedErr = '';
-      let allOk = true;
-      for (const f of filesToRun) {
-        const res = await executeJsInShellRuntime(
-          {
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          },
-          ctx
-        );
-        combinedOut += res.stdout;
-        combinedErr += res.stderr;
-        if (!res.ok) allOk = false;
-      }
-      return { code: allOk ? 0 : 1, stdout: combinedOut, stderr: combinedErr };
+      return await runJsTestSuite(executeJsInShellRuntime, ctx, {
+        targetArg: args[1],
+        matchFile: BUN_TEST_FILE_FILTER
+      });
     }
 
     if (sub === 'run') {
@@ -11090,61 +10860,45 @@ const COREUTILS = {
       const resolved = ctx.resolvePath(target);
       if (ctx.vfs.existsSync(resolved)) {
         const scriptArgs = args.slice(2);
-        const res = await executeJsInShellRuntime(
+        return await runJsInShellContext(
+          executeJsInShellRuntime,
           {
             mode: 'run',
             entry: resolved,
-            argv: ['bun', resolved, ...scriptArgs],
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
+            argv: ['bun', resolved, ...scriptArgs]
           },
           ctx
         );
-        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
-      const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-      if (pkgData.scripts && pkgData.scripts[target]) {
-        return await runPackageScript(target, args.slice(2), ctx);
+    }
+
+    return await dispatchPackageManagerCommand(
+      args,
+      ctx,
+      {
+        ...BUN_PACKAGE_MANAGER_CONFIG,
+        beforeScriptFallback: async (targetSub, cmdArgs, cmdCtx) => {
+          const resolved = cmdCtx.resolvePath(targetSub);
+          if (!cmdCtx.vfs.existsSync(resolved)) return null;
+          return await runJsInShellContext(
+            executeJsInShellRuntime,
+            {
+              mode: 'run',
+              entry: resolved,
+              argv: ['bun', resolved, ...cmdArgs.slice(1)]
+            },
+            cmdCtx
+          );
+        }
+      },
+      {
+        readPackageJson,
+        runInstallTranscript,
+        uninstallPackage,
+        listDependencies,
+        runPackageScript
       }
-      return { code: 1, stdout: '', stderr: `error: Script or file not found "${target}"\n` };
-    }
-
-    const resolved = ctx.resolvePath(sub);
-    if (ctx.vfs.existsSync(resolved)) {
-      const scriptArgs = args.slice(1);
-      const res = await executeJsInShellRuntime(
-        {
-          mode: 'run',
-          entry: resolved,
-          argv: ['bun', resolved, ...scriptArgs],
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        },
-        ctx
-      );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
-    }
-
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return { code: 1, stdout: '', stderr: `bun: file or command not found: ${sub}\n` };
+    );
   },
 
   async npm(args, ctx) {
@@ -11164,84 +10918,13 @@ const COREUTILS = {
       };
     }
 
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: PosixPath.basename(ctx.cwd) || 'app',
-              version: '1.0.0',
-              description: '',
-              main: 'index.js',
-              scripts: {
-                test: 'echo "Error: no test specified" && exit 1'
-              },
-              keywords: [],
-              author: '',
-              license: 'ISC'
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
-    }
-
-    if (sub === 'i' || sub === 'install' || sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--save-dev' || a === '--dev');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-      }
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'npm',
-        dev,
-        header: 'npm install v10.2.0'
-      });
-    }
-
-    if (sub === 'uninstall' || sub === 'remove' || sub === 'rm') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) {
-        uninstallPackage(p, ctx);
-      }
-      return { code: 0, stdout: `removed ${pkgs.length} package(s) in 0.1s\n`, stderr: '' };
-    }
-
-    if (sub === 'list' || sub === 'ls') {
-      return { code: 0, stdout: listDependencies(ctx), stderr: '' };
-    }
-
-    if (sub === 'run' || sub === 'run-script') {
-      const scriptName = args[1];
-      if (!scriptName) {
-        return { code: 1, stdout: '', stderr: 'npm ERR! missing script name\n' };
-      }
-      return await runPackageScript(scriptName, args.slice(2), ctx);
-    }
-
-    if (sub === 'test') {
-      return await runPackageScript('test', args.slice(1), ctx);
-    }
-
-    if (sub === 'start') {
-      return await runPackageScript('start', args.slice(1), ctx);
-    }
-
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return { code: 1, stdout: '', stderr: `npm ERR! Unknown command: "${sub}"\n` };
+    return await dispatchPackageManagerCommand(args, ctx, NPM_PACKAGE_MANAGER_CONFIG, {
+      readPackageJson,
+      runInstallTranscript,
+      uninstallPackage,
+      listDependencies,
+      runPackageScript
+    });
   },
 
   async npx(args, ctx) {
@@ -11299,66 +10982,6 @@ const COREUTILS = {
     if (sub === '--version' || sub === '-v') {
       return { code: 0, stdout: '9.0.0\n', stderr: '' };
     }
-    const dev = args.some((a) => a === '-D' || a === '--save-dev' || a === '--dev' || a === '-d');
-
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: PosixPath.basename(ctx.cwd) || 'app',
-              version: '1.0.0',
-              main: 'index.js',
-              scripts: { test: 'echo "Error: no test specified" && exit 1' }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
-    }
-
-    if (sub === 'install' || sub === 'i' || sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (pkgs.length === 0) return { code: 0, stdout: 'Already up to date\n', stderr: '' };
-      }
-      const verb = sub === 'add' ? 'add' : 'install';
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'pnpm',
-        dev,
-        header: `pnpm ${verb} v9.0.0`
-      });
-    }
-
-    if (sub === 'remove' || sub === 'rm' || sub === 'uninstall') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) uninstallPackage(p, ctx);
-      return { code: 0, stdout: `removed ${pkgs.length} package(s)\n`, stderr: '' };
-    }
-
-    if (sub === 'list' || sub === 'ls') {
-      return { code: 0, stdout: listDependencies(ctx), stderr: '' };
-    }
-
-    if (sub === 'run' || sub === 'run-script') {
-      const scriptName = args[1];
-      if (!scriptName) return { code: 1, stdout: '', stderr: 'pnpm: missing script name\n' };
-      return await runPackageScript(scriptName, args.slice(2), ctx);
-    }
-
-    if (sub === 'test') {
-      return await runPackageScript('test', args.slice(1), ctx);
-    }
-
     if (sub === 'exec') {
       const cmd = args[1];
       if (!cmd) return { code: 1, stdout: '', stderr: 'pnpm: exec requires a command\n' };
@@ -11369,16 +10992,13 @@ const COREUTILS = {
       return await this.npx(args.slice(1), ctx);
     }
 
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return {
-      code: 1,
-      stdout: '',
-      stderr: `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Unknown command: "${sub}"\n`
-    };
+    return await dispatchPackageManagerCommand(args, ctx, PNPM_PACKAGE_MANAGER_CONFIG, {
+      readPackageJson,
+      runInstallTranscript,
+      uninstallPackage,
+      listDependencies,
+      runPackageScript
+    });
   },
 
   async serve(args, ctx) {
