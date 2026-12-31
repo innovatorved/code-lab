@@ -1957,6 +1957,8 @@ class CodeLabWorkbench {
     }
 
     this.shell = null;
+    this._deferredLanguageExtensions = new Map();
+    this._languageActivationPromises = new Map();
     this._binaryVfsDirty = true;
     this._gitVfsDirty = true;
     this._cachedBinaryFilesSnapshot = null;
@@ -3675,6 +3677,7 @@ class CodeLabWorkbench {
           cwd: this.cwd,
           files: this.files,
           portTable: this.portTable,
+          ensureLanguageExtension: (lang) => this._ensureLanguageExtension(lang),
           onRequestStdin: (promptText) => this._requestInteractiveTerminalStdin(promptText),
           env: {
             PWD: this.cwd || '/workspace',
@@ -7642,25 +7645,33 @@ class CodeLabWorkbench {
     if (!isGuided && !(this.options && this.options.showLanguageSelector)) {
       return '';
     }
+    const deferredLangs = this._deferredLanguageExtensions;
+    const totalLangCount = new Set([
+      ...(this.enabledLanguages instanceof Set ? Array.from(this.enabledLanguages) : []),
+      ...(deferredLangs instanceof Map ? Array.from(deferredLangs.keys()) : [])
+    ]).size;
     const hasMulti = Boolean(
       this.hasMultipleLanguages ||
-      (this.enabledLanguages && this.enabledLanguages.size > 1) ||
+      totalLangCount > 1 ||
       (this.options && this.options.showLanguageSelector)
     );
     if (!hasMulti) return '';
     const showJs = Boolean(!this.enabledLanguages || this.enabledLanguages.has('js'));
+    const showCpp = Boolean(
+      (this.enabledLanguages && this.enabledLanguages.has('cpp')) ||
+      (deferredLangs && deferredLangs.has('cpp'))
+    );
+    const showPy = Boolean(
+      (this.enabledLanguages && this.enabledLanguages.has('py')) ||
+      (deferredLangs && deferredLangs.has('py'))
+    );
+    const showSql = Boolean(this.enabledLanguages && this.enabledLanguages.has('sql'));
+    const showSh = Boolean(this.enabledLanguages && this.enabledLanguages.has('sh'));
     const showTs = Boolean(
       !this.enabledLanguages ||
       this.enabledLanguages.has('ts') ||
-      (!this.enabledLanguages.has('cpp') &&
-        !this.enabledLanguages.has('py') &&
-        !this.enabledLanguages.has('sql') &&
-        !this.enabledLanguages.has('sh'))
+      (!showCpp && !showPy && !showSql && !showSh)
     );
-    const showCpp = Boolean(this.enabledLanguages && this.enabledLanguages.has('cpp'));
-    const showPy = Boolean(this.enabledLanguages && this.enabledLanguages.has('py'));
-    const showSql = Boolean(this.enabledLanguages && this.enabledLanguages.has('sql'));
-    const showSh = Boolean(this.enabledLanguages && this.enabledLanguages.has('sh'));
     return `
               <div class="codelab-lang-switch" role="group" aria-label="Language Selector">
                 ${showJs ? `<button type="button" class="codelab-lang-btn ${this.lang === 'js' ? 'active' : ''}" data-cl-lang="js" data-lang="js" aria-pressed="${this.lang === 'js'}">JS</button>` : ''}
@@ -11587,6 +11598,7 @@ class CodeLabWorkbench {
     this._mirrorLocalFileCreate(clean, this.files[clean]);
     this._saveState({ flushSnapshotOnly: true });
     this._getOrCreateModel(clean);
+    this._activateDeferredLanguagesForFiles([clean]);
     this._lintFile(clean);
     this._emitEvent('codelab:file-create', {
       labId: this.labId,
@@ -24393,6 +24405,7 @@ class CodeLabWorkbench {
       this.activeTab = filename;
     }
     this._saveState({ uiOnly: true });
+    this._activateDeferredLanguagesForFiles([filename]);
     this._lintFile(filename);
     this._syncActiveFileToView();
     this._emitEvent('codelab:file-open', { labId: this.labId, filename, groupId: grp.id });
@@ -24612,6 +24625,9 @@ class CodeLabWorkbench {
         .fireActivationEvent(`onLanguage:${this.lang}`)
         .catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
     }
+    this._ensureLanguageExtension(this.lang).catch((err) =>
+      this.logger.debug('Deferred language activation failed', this.lang, err)
+    );
     const computed = this._computeInitialFiles();
     const merged = { ...computed };
     if (!this.hasGuidedLab) {
@@ -27313,6 +27329,13 @@ class CodeLabWorkbench {
       const isPyEntry = Boolean(
         payload && typeof payload.entry === 'string' && /\.py$/i.test(payload.entry)
       );
+      if (isPyEntry || this.lang === 'py') {
+        await this._ensureLanguageExtension('py');
+      }
+      if (isCppEntry || this.lang === 'cpp') {
+        await this._ensureLanguageExtension('cpp');
+        payload.cppCompiler = execOptions.cppCompiler || this.cppCompiler;
+      }
       if (
         !isCppEntry &&
         !isPyEntry &&
@@ -35392,6 +35415,9 @@ class CodeLabWorkbench {
         .fireActivationEvent(`onLanguage:${this.lang}`)
         .catch((err) => this.logger.debug('onLanguage activation failed', this.lang, err));
     }
+    this._ensureLanguageExtension(this.lang).catch((err) =>
+      this.logger.debug('Deferred language activation failed', this.lang, err)
+    );
 
     const slotKey = `${this.mode}:${this.lang}`;
     let targetFiles = null;
@@ -36391,6 +36417,7 @@ class CodeLabWorkbench {
     }
     this._syncDotCodelabConfig({ isInitialMount: false });
     this._syncAllModels();
+    this._activateDeferredLanguagesForFiles(Object.keys(this.files));
     this._lintAllWorkspaceFiles();
     this._syncActiveFileToView();
   }
@@ -37557,6 +37584,7 @@ class CodeLabWorkbench {
         }
         this._revokeFolderOpenTaskTrust();
         this._syncVfsSnapshot(null, false, { suppressAutoOpenTabs: true });
+        this._activateDeferredLanguagesForFiles(Object.keys(this.files));
         if (!hadOpenTabs) {
           const subPrefix = `${parsed.repo}/`;
           const subRels = Object.keys(this.files).filter((f) => f.startsWith(subPrefix));
@@ -37671,8 +37699,148 @@ class CodeLabWorkbench {
     }
   }
 
+  _normalizeDeferredLanguageId(lang) {
+    if (typeof lang !== 'string') return '';
+    const norm = lang.trim().toLowerCase();
+    return norm === 'python' ? 'py' : norm;
+  }
+
+  _detectLanguageFromPath(filePath) {
+    if (typeof filePath !== 'string' || !filePath) return null;
+    if (/\.py$/i.test(filePath)) return 'py';
+    if (/\.(?:cpp|cc|cxx|hpp|h|hh|hxx|wasm)$/i.test(filePath)) return 'cpp';
+    return null;
+  }
+
+  _isLanguageExtensionLoaded(lang) {
+    const norm = this._normalizeDeferredLanguageId(lang);
+    if (norm === 'py') {
+      return Boolean(this.pythonCompiler || this.pythonToolchain);
+    }
+    if (norm === 'cpp') {
+      return Boolean(this.cppCompiler || this.cppToolchain);
+    }
+    return false;
+  }
+
+  _syncLanguageExtensionToShell(lang) {
+    if (!this.shell || !this.shell.options) return;
+    const norm = this._normalizeDeferredLanguageId(lang);
+    if (norm === 'cpp' && typeof this.cppCompiler === 'function') {
+      this.shell.options.cppCompiler = this.cppCompiler;
+    } else if (norm === 'py') {
+      if (typeof this.pythonCompiler === 'function') {
+        this.shell.options.pythonCompiler = this.pythonCompiler;
+      }
+      if (this.pythonToolchain) {
+        this.shell.options.pythonToolchain = this.pythonToolchain;
+      }
+    }
+  }
+
+  _registerDeferredLanguageExtension(lang, activator) {
+    const norm = this._normalizeDeferredLanguageId(lang);
+    if (!norm || typeof activator !== 'function') return;
+    if (!(this._deferredLanguageExtensions instanceof Map)) {
+      this._deferredLanguageExtensions = new Map();
+    }
+    this._deferredLanguageExtensions.set(norm, activator);
+  }
+
+  _trackLanguageActivation(lang, promise) {
+    const norm = this._normalizeDeferredLanguageId(lang);
+    if (!norm || !promise || typeof promise.then !== 'function') return;
+    if (!(this._languageActivationPromises instanceof Map)) {
+      this._languageActivationPromises = new Map();
+    }
+    if (this._languageActivationPromises.has(norm)) return;
+    const tracked = Promise.resolve(promise)
+      .then((res) => {
+        this._syncLanguageExtensionToShell(norm);
+        return Boolean(res) || this._isLanguageExtensionLoaded(norm);
+      })
+      .catch((err) => {
+        this._languageActivationPromises.delete(norm);
+        this.logger.debug('Language extension activation failed', norm, err);
+        return false;
+      });
+    this._languageActivationPromises.set(norm, tracked);
+  }
+
+  async _ensureLanguageExtension(lang) {
+    const norm = this._normalizeDeferredLanguageId(lang);
+    if (!norm || this._destroyed) return false;
+    if (
+      this._languageActivationPromises instanceof Map &&
+      this._languageActivationPromises.has(norm)
+    ) {
+      return await this._languageActivationPromises.get(norm);
+    }
+    if (this._isLanguageExtensionLoaded(norm)) {
+      this._syncLanguageExtensionToShell(norm);
+      return true;
+    }
+    if (!(this._deferredLanguageExtensions instanceof Map)) {
+      return false;
+    }
+    const activator = this._deferredLanguageExtensions.get(norm);
+    if (typeof activator !== 'function') {
+      return false;
+    }
+    this._deferredLanguageExtensions.delete(norm);
+    if (!(this._languageActivationPromises instanceof Map)) {
+      this._languageActivationPromises = new Map();
+    }
+    const activationPromise = Promise.resolve()
+      .then(() => activator())
+      .then((res) => {
+        this._syncLanguageExtensionToShell(norm);
+        return Boolean(res) || this._isLanguageExtensionLoaded(norm);
+      })
+      .catch((err) => {
+        this._deferredLanguageExtensions.set(norm, activator);
+        this._languageActivationPromises.delete(norm);
+        this.logger.debug('Deferred language activation failed', norm, err);
+        return false;
+      });
+    this._languageActivationPromises.set(norm, activationPromise);
+    return await activationPromise;
+  }
+
+  _activateDeferredLanguagesForFiles(filePaths) {
+    if (
+      !(this._deferredLanguageExtensions instanceof Map) ||
+      this._deferredLanguageExtensions.size === 0
+    ) {
+      return;
+    }
+    if (!filePaths) return;
+    const needed = new Set();
+    for (const filePath of filePaths) {
+      const lang = this._detectLanguageFromPath(filePath);
+      if (lang && this._deferredLanguageExtensions.has(lang)) {
+        needed.add(lang);
+      }
+    }
+    for (const lang of needed) {
+      this._ensureLanguageExtension(lang).catch((err) =>
+        this.logger.debug('Deferred language activation for file failed', lang, err)
+      );
+    }
+  }
+
   use(plugin, pluginOptions: any = {}) {
     if (!plugin) return this;
+    const deferredSizeBefore =
+      this._deferredLanguageExtensions instanceof Map ? this._deferredLanguageExtensions.size : 0;
+    const deferredLang =
+      plugin && typeof plugin === 'object' && typeof plugin.languageId === 'string'
+        ? this._normalizeDeferredLanguageId(plugin.languageId)
+        : '';
+    const hadDeferredLangBefore =
+      Boolean(deferredLang) &&
+      this._deferredLanguageExtensions instanceof Map &&
+      this._deferredLanguageExtensions.has(deferredLang);
     if (typeof plugin === 'function') {
       plugin(this, pluginOptions);
     } else if (typeof plugin === 'object' && typeof plugin.install === 'function') {
@@ -37684,6 +37852,12 @@ class CodeLabWorkbench {
     ) {
       this.registerPlugin(plugin);
     }
+    const wasDeferred =
+      this._deferredLanguageExtensions instanceof Map &&
+      (this._deferredLanguageExtensions.size > deferredSizeBefore ||
+        (Boolean(deferredLang) &&
+          !hadDeferredLangBefore &&
+          this._deferredLanguageExtensions.has(deferredLang)));
     if (this.enabledLanguages instanceof Set && this.enabledLanguages.size > 1) {
       this.hasMultipleLanguages = true;
     }
@@ -37692,7 +37866,7 @@ class CodeLabWorkbench {
     } else {
       this._refreshLanguageSwitcher();
     }
-    if (!this._isBooting) {
+    if (!this._isBooting && !wasDeferred) {
       this._lintAllWorkspaceFiles();
     }
     return this;

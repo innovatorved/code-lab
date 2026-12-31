@@ -711,6 +711,212 @@ async function test(name, fn) {
     assert.equal(loaded, null, 'headless Node should resolve null without throwing');
   });
 
+  await test('createLazyExtension().install() defers C++ and Python chunks on JS-only workbenches and activates on demand', async () => {
+    const savedGlobals = {
+      CodeLabCpp: globalThis.CodeLabCpp,
+      CodeLabPython: globalThis.CodeLabPython,
+      __codelabCppCompiler: globalThis.__codelabCppCompiler,
+      __codelabPythonCompiler: globalThis.__codelabPythonCompiler,
+      __codelabPythonToolchain: globalThis.__codelabPythonToolchain
+    };
+    const codeLabPath = require.resolve(path.join(DIST, 'code-lab.js'));
+    const savedCacheEntry = require.cache[codeLabPath];
+    try {
+      delete globalThis.CodeLabCpp;
+      delete globalThis.CodeLabPython;
+      delete globalThis.__codelabCppCompiler;
+      delete globalThis.__codelabPythonCompiler;
+      delete globalThis.__codelabPythonToolchain;
+      delete require.cache[codeLabPath];
+
+      const freshSdk = require(codeLabPath);
+      const proto = freshSdk.CodeLabWorkbench.prototype;
+      const makeMockWb = (opts = {}) => {
+        const wb = {
+          lang: opts.lang || 'js',
+          files: opts.files || { 'README.md': '# JS', 'demo.js': 'console.log(1);\n' },
+          entry: opts.entry || 'demo.js',
+          activeFile: opts.activeFile || 'demo.js',
+          enabledLanguages: new Set([opts.lang || 'js']),
+          hasMultipleLanguages: false,
+          _isBooting: false,
+          _destroyed: false,
+          _deferredLanguageExtensions: new Map(),
+          _languageActivationPromises: new Map(),
+          shell: { options: {} },
+          logger: { debug() {}, warn() {} },
+          lintCalls: 0,
+          refreshCalls: 0,
+          _lintAllWorkspaceFiles() {
+            this.lintCalls++;
+          },
+          _refreshToolbarAndTabs() {
+            this.refreshCalls++;
+          },
+          _refreshLanguageSwitcher() {
+            this.refreshCalls++;
+          },
+          _normalizeDeferredLanguageId: proto._normalizeDeferredLanguageId,
+          _detectLanguageFromPath: proto._detectLanguageFromPath,
+          _isLanguageExtensionLoaded: proto._isLanguageExtensionLoaded,
+          _syncLanguageExtensionToShell: proto._syncLanguageExtensionToShell,
+          _registerDeferredLanguageExtension: proto._registerDeferredLanguageExtension,
+          _trackLanguageActivation: proto._trackLanguageActivation,
+          _ensureLanguageExtension: proto._ensureLanguageExtension,
+          _activateDeferredLanguagesForFiles: proto._activateDeferredLanguagesForFiles,
+          use: proto.use
+        };
+        return wb;
+      };
+
+      const jsWb = makeMockWb();
+      assert.equal(freshSdk.extensions.cpp.isLoaded(), false);
+      assert.equal(freshSdk.extensions.python.isLoaded(), false);
+
+      jsWb.use(freshSdk.extensions.python({ onProgress() {} }));
+      jsWb.use(freshSdk.extensions.cpp({ onProgress() {} }));
+
+      assert.equal(
+        freshSdk.extensions.python.isLoaded(),
+        false,
+        'pythonExtension().install() must not eagerly load extensions/python.js on a JS-only workspace'
+      );
+      assert.equal(
+        freshSdk.extensions.cpp.isLoaded(),
+        false,
+        'cppExtension().install() must not eagerly load extensions/cpp.js on a JS-only workspace'
+      );
+      assert.equal(jsWb._deferredLanguageExtensions.has('py'), true);
+      assert.equal(jsWb._deferredLanguageExtensions.has('cpp'), true);
+      assert.equal(
+        jsWb.lintCalls,
+        0,
+        'Deferred extension registration must not trigger redundant _lintAllWorkspaceFiles() calls'
+      );
+
+      // Opening/activating a Python file loads ONLY Python and keeps C++ deferred
+      jsWb.files['main.py'] = 'print("hello")\n';
+      jsWb._activateDeferredLanguagesForFiles(['main.py']);
+      const pyReady = await jsWb._ensureLanguageExtension('py');
+      assert.equal(pyReady, true);
+      assert.equal(freshSdk.extensions.python.isLoaded(), true);
+      assert.equal(
+        freshSdk.extensions.cpp.isLoaded(),
+        false,
+        'Activating Python must not eagerly load extensions/cpp.js'
+      );
+      assert.equal(typeof jsWb.pythonCompiler, 'function');
+      assert.equal(typeof jsWb.shell.options.pythonCompiler, 'function');
+      assert.ok(jsWb.shell.options.pythonToolchain);
+
+      // Concurrent C++ activation triggers deduplicate to a single load/install
+      const [cpp1, cpp2] = await Promise.all([
+        jsWb._ensureLanguageExtension('cpp'),
+        jsWb._ensureLanguageExtension('cpp')
+      ]);
+      assert.equal(cpp1, true);
+      assert.equal(cpp2, true);
+      assert.equal(freshSdk.extensions.cpp.isLoaded(), true);
+      assert.equal(typeof jsWb.cppCompiler, 'function');
+      assert.equal(typeof jsWb.shell.options.cppCompiler, 'function');
+
+      // Explicit activate: true and direct factory calls remain eager
+      const eagerWb = makeMockWb();
+      freshSdk.extensions.cpp({ activate: true }).install(eagerWb);
+      assert.equal(eagerWb._deferredLanguageExtensions.has('cpp'), false);
+      assert.equal(typeof eagerWb.cppCompiler, 'function');
+
+      const directWb = makeMockWb();
+      freshSdk.extensions.python(directWb);
+      assert.equal(typeof directWb.pythonCompiler, 'function');
+    } finally {
+      if (savedCacheEntry) {
+        require.cache[codeLabPath] = savedCacheEntry;
+      }
+      for (const [k, v] of Object.entries(savedGlobals)) {
+        if (v === undefined) delete globalThis[k];
+        else globalThis[k] = v;
+      }
+    }
+  });
+
+  await test('POSIX shell triggers deferred C++ and Python extensions on clang++, python3, python, and pip', async () => {
+    const shellMod = require(path.join(DIST, 'shell.js'));
+    const savedGlobals = {
+      __codelabCppCompiler: globalThis.__codelabCppCompiler,
+      __codelabPythonCompiler: globalThis.__codelabPythonCompiler,
+      __codelabPythonToolchain: globalThis.__codelabPythonToolchain
+    };
+    try {
+      delete globalThis.__codelabCppCompiler;
+      delete globalThis.__codelabPythonCompiler;
+      delete globalThis.__codelabPythonToolchain;
+
+      const activated = [];
+      const shell = shellMod.createPosixShell({
+        files: {
+          '/workspace/main.cpp': 'int main() { return 0; }\n',
+          '/workspace/main.py': 'print("hi")\n'
+        },
+        ensureLanguageExtension: async (lang) => {
+          activated.push(lang);
+          if (lang === 'cpp') {
+            shell.options.cppCompiler = async () => ({
+              ok: true,
+              exitCode: 0,
+              stdout: 'compiled-cpp\n',
+              stderr: ''
+            });
+            return true;
+          }
+          if (lang === 'py') {
+            shell.options.pythonCompiler = async ({ onStdout }) => {
+              if (onStdout) onStdout('ran-python\n');
+              return { ok: true, exitCode: 0, stdout: 'ran-python\n', stderr: '' };
+            };
+            shell.options.pythonToolchain = {
+              listPackages: async () => ({
+                ok: true,
+                packages: [{ name: 'numpy', version: '2.0' }]
+              })
+            };
+            return true;
+          }
+          return false;
+        }
+      });
+
+      // Informational commands must not trigger lazy downloads
+      const pyVer = await shell.execute('python3 --version');
+      assert.equal(pyVer.exitCode, 0);
+      const pipHelp = await shell.execute('pip --help');
+      assert.equal(pipHelp.exitCode, 0);
+      assert.deepEqual(activated, []);
+
+      // Running clang++ triggers C++ activation on demand
+      const cppRes = await shell.execute('clang++ main.cpp');
+      assert.equal(cppRes.exitCode, 0, cppRes.stderr);
+      assert.deepEqual(activated, ['cpp']);
+
+      // Running python3 triggers Python activation on demand
+      const pyRes = await shell.execute('python3 main.py');
+      assert.equal(pyRes.exitCode, 0, pyRes.stderr);
+      assert.ok(pyRes.stdout.includes('ran-python'));
+      assert.deepEqual(activated, ['cpp', 'py']);
+
+      // Running pip list reuses already-activated Python toolchain
+      const pipRes = await shell.execute('pip list');
+      assert.equal(pipRes.exitCode, 0, pipRes.stderr);
+      assert.ok(pipRes.stdout.includes('numpy'));
+      assert.deepEqual(activated, ['cpp', 'py']);
+    } finally {
+      for (const [k, v] of Object.entries(savedGlobals)) {
+        if (v === undefined) delete globalThis[k];
+        else globalThis[k] = v;
+      }
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Lazy Bundles Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
