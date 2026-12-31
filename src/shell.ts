@@ -4595,6 +4595,173 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
     }
   }
 
+  const isDiverged = fetchRes.ahead > 0 && fetchRes.behind > 0;
+  if (isDiverged) {
+    const scmMod = getScmModule();
+    if (!scmMod || typeof scmMod.merge3WayFileSnapshots !== 'function') {
+      throw new Error('fatal: SCM 3-way merge engine is unavailable for diverged pull');
+    }
+
+    const baseFiles: Record<string, string> = Object.assign({}, gitState?.remoteBaseFiles || {});
+    const remoteFiles: Record<string, string> = Object.assign({}, baseFiles);
+    for (const rel of toDelete) {
+      if (
+        !rel ||
+        rel.startsWith('.git/') ||
+        rel.startsWith('node_modules/') ||
+        rel.includes('/node_modules/') ||
+        BINARY_OR_HEAVY_EXT_RE.test(rel)
+      ) {
+        continue;
+      }
+      delete remoteFiles[rel];
+    }
+    for (const [rel, text] of Object.entries(downloadedMap)) {
+      remoteFiles[rel] = text;
+    }
+
+    const theirsLabel = `origin/${branch}`;
+    const { mergedFiles, conflicts: mergeConflicts } = scmMod.merge3WayFileSnapshots(
+      baseFiles,
+      headFiles,
+      remoteFiles,
+      theirsLabel
+    );
+
+    for (const rel of Object.keys(headFiles)) {
+      if (!Object.hasOwn(mergedFiles, rel)) {
+        const absPath = PosixPath.join(repoRoot, rel);
+        if (typeof vfs.rmSync === 'function') vfs.rmSync(absPath, { force: true });
+        else if (typeof vfs.unlinkSync === 'function' && vfs.existsSync?.(absPath))
+          vfs.unlinkSync(absPath);
+        removedFiles.push(rel);
+        if (typeof options.onDelete === 'function') options.onDelete(absPath, rel);
+      }
+    }
+
+    for (const [rel, text] of Object.entries(mergedFiles)) {
+      if (Object.hasOwn(headFiles, rel) && headFiles[rel] === text) {
+        continue;
+      }
+      const absPath = PosixPath.join(repoRoot, rel);
+      const parentDir = PosixPath.dirname(absPath);
+      if (parentDir && vfs.existsSync && !vfs.existsSync(parentDir)) {
+        vfs.mkdirSync(parentDir, { recursive: true });
+      }
+      vfs.writeFileSync(absPath, text);
+      updatedFiles.push(rel);
+      if (typeof options.onFile === 'function') options.onFile(absPath, text, rel);
+    }
+
+    if (gitState) {
+      gitState.remoteBaseFiles = remoteFiles;
+      gitState.remoteBaseCommitSha = remoteSha;
+      gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+      gitState.remoteBranchTips[branch] = remoteSha;
+      if (remoteTreeSha) {
+        gitState.remoteBaseTreeSha = remoteTreeSha;
+        gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+        gitState.remoteBranchTrees[branch] = remoteTreeSha;
+      }
+    }
+
+    if (mergeConflicts.length > 0) {
+      const aheadAfterConflict = Math.max(1, fetchRes.ahead);
+      if (gitState) {
+        gitState.remoteTracking = {
+          branch,
+          ahead: aheadAfterConflict,
+          behind: 0,
+          remoteSha,
+          unpublished: false,
+          status: 'ahead',
+          fetchedAt: Date.now()
+        };
+        if (typeof scmMod.saveBranchTip === 'function') {
+          scmMod.saveBranchTip(gitState, branch);
+        }
+      }
+      return {
+        status: 'conflict',
+        fastForward: false,
+        owner,
+        repo,
+        remoteUrl,
+        branch,
+        remoteSha,
+        remoteTreeSha,
+        updatedFiles,
+        removedFiles,
+        skippedFiles,
+        conflicts: mergeConflicts,
+        ahead: aheadAfterConflict,
+        behind: 0
+      };
+    }
+
+    const prevHeadCommit = gitState?.headCommit || '';
+    const remoteShortHash = remoteSha.slice(0, 7);
+    const ts = Date.now();
+    const mergeHash =
+      typeof scmMod.computeShortCommitHash === 'function'
+        ? scmMod.computeShortCommitHash(`${prevHeadCommit}:${remoteSha}:${ts}`)
+        : remoteShortHash;
+    const mergeMessage = `Merge remote-tracking branch '${theirsLabel}' into ${branch}`;
+    const aheadAfterMerge = Math.max(1, fetchRes.ahead + 1);
+
+    if (gitState) {
+      const syncedHead =
+        typeof scmMod.syncGitHead === 'function'
+          ? scmMod.syncGitHead(gitState, mergedFiles)
+          : Object.assign({}, mergedFiles);
+      if (typeof scmMod.syncGitHead !== 'function') {
+        gitState.headFiles = syncedHead;
+        gitState.headSnapshot = syncedHead;
+      }
+      if (!Array.isArray(gitState.commits)) gitState.commits = [];
+      gitState.commits.unshift({
+        hash: mergeHash,
+        author: 'CodeLab Developer <dev@codelab.internal>',
+        date: new Date(ts).toUTCString(),
+        timestamp: ts,
+        message: mergeMessage,
+        files: { ...syncedHead },
+        parents: [prevHeadCommit, remoteShortHash].filter(Boolean)
+      });
+      gitState.headCommit = mergeHash;
+      gitState.remoteTracking = {
+        branch,
+        ahead: aheadAfterMerge,
+        behind: 0,
+        remoteSha,
+        unpublished: false,
+        status: 'ahead',
+        fetchedAt: Date.now()
+      };
+      if (typeof scmMod.saveBranchTip === 'function') {
+        scmMod.saveBranchTip(gitState, branch);
+      }
+    }
+
+    return {
+      status: 'merged',
+      fastForward: false,
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha,
+      remoteTreeSha,
+      commitHash: mergeHash,
+      updatedFiles,
+      removedFiles,
+      skippedFiles,
+      conflicts: [],
+      ahead: aheadAfterMerge,
+      behind: 0
+    };
+  }
+
   const nextHeadFiles = Object.assign({}, headFiles);
   const nextBaseFiles = Object.assign({}, gitState?.remoteBaseFiles || headFiles);
 
@@ -4679,6 +4846,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
 
   return {
     status: 'updated',
+    fastForward: true,
     owner,
     repo,
     remoteUrl,
@@ -4688,6 +4856,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
     updatedFiles,
     removedFiles,
     skippedFiles,
+    conflicts: [],
     ahead: 0,
     behind: 0
   };
@@ -10323,7 +10492,26 @@ const COREUTILS = {
             stderr: ''
           };
         }
+        if (result.status === 'conflict') {
+          const conflictList = Array.isArray(result.conflicts) ? result.conflicts : [];
+          const conflictLines = conflictList
+            .map((c) => `CONFLICT (content): Merge conflict in ${c}`)
+            .join('\n');
+          return {
+            code: 1,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${conflictLines}\nAutomatic merge failed; fix conflicts and then commit the result.\n`,
+            stderr: ''
+          };
+        }
         const totalChanged = result.updatedFiles.length + result.removedFiles.length;
+        if (result.status === 'merged') {
+          const summary = `Merge made by the 'ort' strategy. (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${summary}`,
+            stderr: ''
+          };
+        }
         const summary = `Updating to ${result.remoteSha.slice(0, 7)}\nFast-forward (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
         return {
           code: 0,

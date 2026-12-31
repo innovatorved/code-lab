@@ -35475,15 +35475,25 @@ class CodeLabWorkbench {
     const vfs = this.shell && this.shell.vfs ? this.shell.vfs : null;
     if (!gs || !vfs || typeof shellPullGitHubRemote !== 'function') return null;
     return this._runScmRemoteAction('Pulling...', async () => {
+      const updatedSet = new Set<string>();
+      const removedSet = new Set<string>();
       const res = await shellPullGitHubRemote(gs, vfs, {
         targetDir: gs.repoRoot || '/workspace',
         token: this.getGitHubToken() || undefined,
         fetchImpl: this._getRemoteFetchImpl(),
         onFile: (_abs, text, rel) => {
-          if (rel) this.files[rel] = String(text ?? '');
+          if (rel) {
+            this.files[rel] = String(text ?? '');
+            updatedSet.add(rel);
+            removedSet.delete(rel);
+          }
         },
         onDelete: (_abs, rel) => {
-          if (rel) delete this.files[rel];
+          if (rel) {
+            delete this.files[rel];
+            removedSet.add(rel);
+            updatedSet.delete(rel);
+          }
         }
       });
       if (res.status === 'up-to-date') {
@@ -35492,14 +35502,159 @@ class CodeLabWorkbench {
           message: `Already up to date with origin/${res.branch}.`
         };
       } else {
-        const changed = (res.updatedFiles?.length || 0) + (res.removedFiles?.length || 0);
-        this._scmRemoteNotice = {
-          kind: 'success',
-          message: `Pulled ${changed} file${changed === 1 ? '' : 's'} from origin/${res.branch} (${String(res.remoteSha || '').slice(0, 7)}).`
-        };
-        if (this.activeFile && Object.hasOwn(this.files, this.activeFile)) {
-          this._syncActiveFileToView();
+        for (const rel of res.updatedFiles || []) {
+          if (rel) updatedSet.add(rel);
         }
+        for (const rel of res.removedFiles || []) {
+          if (rel) removedSet.add(rel);
+        }
+
+        for (const rel of updatedSet) {
+          if (!Object.hasOwn(this.files, rel)) continue;
+          const content = String(this.files[rel] ?? '');
+          if (this.folders && typeof this.folders.add === 'function') {
+            const parts = rel.split('/');
+            let cur = '';
+            for (let i = 0; i < parts.length - 1; i++) {
+              cur = cur ? `${cur}/${parts[i]}` : parts[i];
+              this.folders.add(cur);
+            }
+          }
+          if (this._dirtyFiles) this._dirtyFiles.delete(rel);
+          if (this._savedSnapshot) this._savedSnapshot[rel] = content;
+          const model =
+            this.models && typeof this.models.get === 'function' ? this.models.get(rel) : null;
+          if (
+            model &&
+            typeof model.getValue === 'function' &&
+            typeof model.setValue === 'function'
+          ) {
+            if (model.getValue() !== content) model.setValue(content);
+          }
+          if (typeof this._lintFile === 'function') this._lintFile(rel);
+        }
+
+        if (this.models && typeof this.models.entries === 'function') {
+          for (const [rel, model] of Array.from(this.models.entries()) as Array<[string, any]>) {
+            if (!Object.hasOwn(this.files, rel)) {
+              removedSet.add(rel);
+            } else if (
+              model &&
+              typeof model.getValue === 'function' &&
+              typeof model.setValue === 'function'
+            ) {
+              const latest = String(this.files[rel] ?? '');
+              if (model.getValue() !== latest) model.setValue(latest);
+            }
+          }
+        }
+
+        for (const rel of removedSet) {
+          delete this.files[rel];
+          if (this._compareSelectedFile === rel) {
+            this._compareSelectedFile = null;
+          }
+          if (this._dirtyFiles) this._dirtyFiles.delete(rel);
+          if (this._savedSnapshot) delete this._savedSnapshot[rel];
+          if (typeof this._clearDiagnosticsForPath === 'function') {
+            this._clearDiagnosticsForPath(rel, false);
+          }
+          const model =
+            this.models && typeof this.models.get === 'function' ? this.models.get(rel) : null;
+          if (model) {
+            if (typeof model.dispose === 'function') model.dispose();
+            this.models.delete(rel);
+          }
+          if (Array.isArray(this.editorGroups) && this.editorGroups.length > 0) {
+            for (const grp of this.editorGroups) {
+              let tabIdx = -1;
+              if (Array.isArray(grp.openTabs)) {
+                tabIdx = grp.openTabs.indexOf(rel);
+                if (tabIdx !== -1) {
+                  grp.openTabs.splice(tabIdx, 1);
+                }
+              }
+              if (Array.isArray(grp.pinnedTabs)) {
+                const pinIdx = grp.pinnedTabs.indexOf(rel);
+                if (pinIdx !== -1) {
+                  grp.pinnedTabs.splice(pinIdx, 1);
+                }
+              }
+              if (grp.activeFile === rel) {
+                if (grp.openTabs && grp.openTabs.length > 0) {
+                  grp.activeFile =
+                    grp.openTabs[Math.max(0, Math.min(tabIdx, grp.openTabs.length - 1))];
+                } else {
+                  grp.activeFile = null;
+                }
+                if (grp.id === 'primary') {
+                  if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+                    this.activeTab = grp.activeFile;
+                  }
+                } else {
+                  grp.activeTab = grp.activeFile;
+                }
+              }
+            }
+          } else if (Array.isArray(this.openTabs)) {
+            const tabIdx = this.openTabs.indexOf(rel);
+            if (tabIdx !== -1) {
+              this.openTabs.splice(tabIdx, 1);
+              if (this.activeFile === rel) {
+                this.activeFile =
+                  this.openTabs.length > 0
+                    ? this.openTabs[Math.max(0, Math.min(tabIdx, this.openTabs.length - 1))]
+                    : null;
+                if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+                  this.activeTab = this.activeFile;
+                }
+              }
+            }
+          }
+        }
+
+        if (removedSet.size > 0) {
+          const secAfterPull =
+            typeof this._getSecondaryGroup === 'function' ? this._getSecondaryGroup() : null;
+          if (
+            secAfterPull &&
+            Array.isArray(secAfterPull.openTabs) &&
+            secAfterPull.openTabs.length === 0 &&
+            typeof this._collapseSecondaryGroup === 'function'
+          ) {
+            this._collapseSecondaryGroup();
+          }
+        }
+
+        const changed = (res.updatedFiles?.length || 0) + (res.removedFiles?.length || 0);
+        if (res.status === 'conflict') {
+          const conflictList = Array.isArray(res.conflicts) ? res.conflicts : [];
+          this._scmRemoteNotice = {
+            kind: 'error',
+            message: `Merge conflict in ${conflictList.length} file${conflictList.length === 1 ? '' : 's'} (${conflictList.join(', ')}). Resolve conflict markers and commit.`
+          };
+          if (
+            conflictList.length > 0 &&
+            !conflictList.includes(this.activeFile) &&
+            typeof this.openFile === 'function'
+          ) {
+            this.openFile(conflictList[0]);
+          }
+        } else if (res.status === 'merged') {
+          const aheadCount = res.ahead || 1;
+          this._scmRemoteNotice = {
+            kind: 'success',
+            message: `Merged origin/${res.branch} (${changed} file${changed === 1 ? '' : 's'} changed, ${aheadCount} commit${aheadCount === 1 ? '' : 's'} ahead).`
+          };
+        } else {
+          this._scmRemoteNotice = {
+            kind: 'success',
+            message: `Pulled ${changed} file${changed === 1 ? '' : 's'} from origin/${res.branch} (${String(res.remoteSha || '').slice(0, 7)}).`
+          };
+        }
+
+        this._syncActiveFileToView();
+        if (typeof this._updateProblemsBadge === 'function') this._updateProblemsBadge();
         this._renderFileLists();
         this._updateEditorGitGutter();
         this._saveState({ flushFiles: true });

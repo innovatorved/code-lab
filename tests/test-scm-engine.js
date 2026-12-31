@@ -1202,6 +1202,41 @@ async function run() {
     assert.strictEqual(gs.commits[2].files, featCommit.files);
   });
 
+  await test('T6.8: merge3WayFileSnapshots merges non-overlapping edits, deletions, and conflicts', async () => {
+    const { merge3WayFileSnapshots } = getScmEngine();
+    assert.equal(typeof merge3WayFileSnapshots, 'function');
+
+    const base = {
+      'shared.txt': 'line1\nline2\nline3\nline4\n',
+      'keep-local.txt': 'base\n',
+      'delete-remote.txt': 'bye\n',
+      'mod-del.txt': 'orig\n'
+    };
+    const ours = {
+      'shared.txt': 'line1-ours\nline2\nline3\nline4\n',
+      'keep-local.txt': 'ours-only\n',
+      'delete-remote.txt': 'bye\n',
+      'mod-del.txt': 'ours-modified\n',
+      'added-ours.txt': 'new-local\n'
+    };
+    const theirs = {
+      'shared.txt': 'line1\nline2\nline3\nline4-theirs\n',
+      'keep-local.txt': 'base\n',
+      'added-theirs.txt': 'new-remote\n'
+    };
+
+    const res = merge3WayFileSnapshots(base, ours, theirs, 'origin/main');
+    assert.equal(res.mergedFiles['shared.txt'], 'line1-ours\nline2\nline3\nline4-theirs\n');
+    assert.equal(res.mergedFiles['keep-local.txt'], 'ours-only\n');
+    assert.equal(res.mergedFiles['added-ours.txt'], 'new-local\n');
+    assert.equal(res.mergedFiles['added-theirs.txt'], 'new-remote\n');
+    assert.equal(Object.prototype.hasOwnProperty.call(res.mergedFiles, 'delete-remote.txt'), false);
+    assert.deepEqual(res.conflicts, ['mod-del.txt']);
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('<<<<<<< HEAD'));
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('ours-modified'));
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('>>>>>>> origin/main'));
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Git SCM Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
