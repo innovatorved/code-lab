@@ -102,6 +102,7 @@ const SUITES = [
   'tests/test-image-preview.js',
   'tests/test-github-routing-starters.js',
   'tests/test-explorer-tree-controller.js',
+  'tests/test-symbol-cache-debounce.js',
   'tests/e2e/run-all-e2e.js'
 ];
 
