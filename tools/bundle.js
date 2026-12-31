@@ -193,7 +193,7 @@ const LAZY_BRIDGES_SNIPPET = `
   ];
   for (let _i = 0; _i < _UI_DIALOG_EXPORTS.length; _i++) {
     const _key = _UI_DIALOG_EXPORTS[_i];
-    if (!Object.prototype.hasOwnProperty.call(CodeLabModular, _key)) {
+    if (!Object.hasOwn(CodeLabModular, _key)) {
       Object.defineProperty(CodeLabModular, _key, {
         enumerable: true,
         configurable: true,

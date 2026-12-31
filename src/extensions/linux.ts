@@ -669,12 +669,12 @@ export class LinuxController {
 
       // Prune deleted paths from _synced and _pullCache
       for (const key of Array.from(this._synced.keys())) {
-        if (!Object.prototype.hasOwnProperty.call(files, key)) {
+        if (!Object.hasOwn(files, key)) {
           this._synced.delete(key);
         }
       }
       for (const key of Array.from(this._pullCache.keys())) {
-        if (!Object.prototype.hasOwnProperty.call(files, key)) {
+        if (!Object.hasOwn(files, key)) {
           this._pullCache.delete(key);
         }
       }
