@@ -913,6 +913,94 @@ function expandGlob(pattern, cwd, vfs) {
 // =========================================================================
 // 3. POSIX SHELL LEXER & TOKENIZER
 // =========================================================================
+function scanShellExpansion(commandLine, startIndex) {
+  const len = commandLine.length;
+  let i = startIndex;
+  const c = commandLine[i];
+
+  // Arithmetic expansion: $((...))
+  if (c === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
+    i += 3;
+    let depth = 2;
+    let expr = '';
+    while (i < len && depth > 0) {
+      if (commandLine[i] === '(') {
+        depth++;
+        expr += '(';
+        i++;
+      } else if (commandLine[i] === ')') {
+        if (depth === 2 && commandLine[i + 1] === ')') {
+          depth = 0;
+          i += 2;
+          break;
+        }
+        depth--;
+        if (depth > 0) expr += ')';
+        i++;
+      } else {
+        expr += commandLine[i++];
+      }
+    }
+    return { segment: { type: 'arith', expr }, raw: `$((${expr}))`, nextIndex: i };
+  }
+
+  // Command substitution: $(...)
+  if (c === '$' && commandLine[i + 1] === '(') {
+    i += 2;
+    let depth = 1;
+    let subCmd = '';
+    while (i < len && depth > 0) {
+      if (commandLine[i] === '(') depth++;
+      else if (commandLine[i] === ')') depth--;
+      if (depth > 0) subCmd += commandLine[i];
+      i++;
+    }
+    return { segment: { type: 'subshell', command: subCmd }, raw: `$(${subCmd})`, nextIndex: i };
+  }
+
+  // Backtick command substitution: `...`
+  if (c === '`') {
+    i++;
+    let subCmd = '';
+    while (i < len && commandLine[i] !== '`') {
+      subCmd += commandLine[i++];
+    }
+    if (i < len && commandLine[i] === '`') i++;
+    return { segment: { type: 'subshell', command: subCmd }, raw: `\`${subCmd}\``, nextIndex: i };
+  }
+
+  // Variable: ${VAR} or $VAR (or bare $)
+  if (c === '$') {
+    i++;
+    if (commandLine[i] === '{') {
+      i++;
+      let varName = '';
+      let bDepth = 1;
+      while (i < len && bDepth > 0) {
+        if (commandLine[i] === '{') bDepth++;
+        else if (commandLine[i] === '}') bDepth--;
+        if (bDepth > 0) varName += commandLine[i];
+        i++;
+      }
+      return { segment: { type: 'variable', name: varName }, raw: `\${${varName}}`, nextIndex: i };
+    }
+    if (/[0-9?!$#@*]/.test(commandLine[i])) {
+      const varName = commandLine[i++];
+      return { segment: { type: 'variable', name: varName }, raw: `$${varName}`, nextIndex: i };
+    }
+    if (/[a-zA-Z_]/.test(commandLine[i])) {
+      let varName = '';
+      while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
+        varName += commandLine[i++];
+      }
+      return { segment: { type: 'variable', name: varName }, raw: `$${varName}`, nextIndex: i };
+    }
+    return { segment: { type: 'literal', value: '$' }, raw: '$', nextIndex: i };
+  }
+
+  return null;
+}
+
 /**
  * Tokenizes a POSIX shell command string into structured tokens:
  * Words with segment types (literal, single_quoted, double_quoted, variable, subshell, arith)
@@ -1209,103 +1297,22 @@ function tokenizeShell(commandLine) {
             continue;
           }
 
-          // Arithmetic expansion inside double quotes: $((...))
-          if (dc === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i += 3;
-            let depth = 2;
-            let expr = '';
-            while (i < len && depth > 0) {
-              if (commandLine[i] === '(') {
-                depth++;
-                expr += '(';
-                i++;
-              } else if (commandLine[i] === ')') {
-                if (depth === 2 && commandLine[i + 1] === ')') {
-                  depth = 0;
-                  i += 2;
-                  break;
-                }
-                depth--;
-                if (depth > 0) expr += ')';
-                i++;
+          // Expansions inside double quotes: $((...)), $(...), `...`, ${VAR}, $VAR
+          if (dc === '$' || dc === '`') {
+            const expansion = scanShellExpansion(commandLine, i);
+            if (expansion) {
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
+              if (expansion.segment.type === 'literal') {
+                currentLit += expansion.segment.value;
               } else {
-                expr += commandLine[i++];
+                dqParts.push(expansion.segment);
               }
+              i = expansion.nextIndex;
+              continue;
             }
-            dqParts.push({ type: 'arith', expr });
-            continue;
-          }
-
-          // Command substitution inside double quotes: $(...)
-          if (dc === '$' && commandLine[i + 1] === '(') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i += 2;
-            let depth = 1;
-            let subCmd = '';
-            while (i < len && depth > 0) {
-              if (commandLine[i] === '(') depth++;
-              else if (commandLine[i] === ')') depth--;
-              if (depth > 0) subCmd += commandLine[i];
-              i++;
-            }
-            dqParts.push({ type: 'subshell', command: subCmd });
-            continue;
-          }
-
-          // Backtick substitution inside double quotes: `...`
-          if (dc === '`') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i++;
-            let subCmd = '';
-            while (i < len && commandLine[i] !== '`') {
-              subCmd += commandLine[i++];
-            }
-            if (i < len && commandLine[i] === '`') i++;
-            dqParts.push({ type: 'subshell', command: subCmd });
-            continue;
-          }
-
-          // Variable inside double quotes: ${VAR} or $VAR
-          if (dc === '$') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i++;
-            if (commandLine[i] === '{') {
-              i++;
-              let varName = '';
-              let bDepth = 1;
-              while (i < len && bDepth > 0) {
-                if (commandLine[i] === '{') bDepth++;
-                else if (commandLine[i] === '}') bDepth--;
-                if (bDepth > 0) varName += commandLine[i];
-                i++;
-              }
-              dqParts.push({ type: 'variable', name: varName });
-            } else if (/[0-9?!$#@*]/.test(commandLine[i])) {
-              const varName = commandLine[i++];
-              dqParts.push({ type: 'variable', name: varName });
-            } else if (/[a-zA-Z_]/.test(commandLine[i])) {
-              let varName = '';
-              while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
-                varName += commandLine[i++];
-              }
-              dqParts.push({ type: 'variable', name: varName });
-            } else {
-              currentLit += '$';
-            }
-            continue;
           }
 
           currentLit += dc;
@@ -1326,95 +1333,15 @@ function tokenizeShell(commandLine) {
         continue;
       }
 
-      // Arithmetic expansion $((...)) outside quotes
-      if (c === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
-        i += 3;
-        let depth = 2;
-        let expr = '';
-        while (i < len && depth > 0) {
-          if (commandLine[i] === '(') {
-            depth++;
-            expr += '(';
-            i++;
-          } else if (commandLine[i] === ')') {
-            if (depth === 2 && commandLine[i + 1] === ')') {
-              depth = 0;
-              i += 2;
-              break;
-            }
-            depth--;
-            if (depth > 0) expr += ')';
-            i++;
-          } else {
-            expr += commandLine[i++];
-          }
+      // Expansions outside quotes: $((...)), $(...), `...`, ${VAR}, $VAR
+      if (c === '$' || c === '`') {
+        const expansion = scanShellExpansion(commandLine, i);
+        if (expansion) {
+          segments.push(expansion.segment);
+          rawWord += expansion.raw;
+          i = expansion.nextIndex;
+          continue;
         }
-        segments.push({ type: 'arith', expr });
-        rawWord += `$((${expr}))`;
-        continue;
-      }
-
-      // Command substitution $(...) outside quotes
-      if (c === '$' && commandLine[i + 1] === '(') {
-        i += 2;
-        let depth = 1;
-        let subCmd = '';
-        while (i < len && depth > 0) {
-          if (commandLine[i] === '(') depth++;
-          else if (commandLine[i] === ')') depth--;
-          if (depth > 0) subCmd += commandLine[i];
-          i++;
-        }
-        segments.push({ type: 'subshell', command: subCmd });
-        rawWord += `$(${subCmd})`;
-        continue;
-      }
-
-      // Backtick command substitution `...`
-      if (c === '`') {
-        i++;
-        let subCmd = '';
-        while (i < len && commandLine[i] !== '`') {
-          subCmd += commandLine[i];
-          i++;
-        }
-        if (i < len && commandLine[i] === '`') i++;
-        segments.push({ type: 'subshell', command: subCmd });
-        rawWord += `\`${subCmd}\``;
-        continue;
-      }
-
-      // Variable ${VAR} or $VAR outside quotes
-      if (c === '$') {
-        i++;
-        if (commandLine[i] === '{') {
-          i++;
-          let varName = '';
-          let bDepth = 1;
-          while (i < len && bDepth > 0) {
-            if (commandLine[i] === '{') bDepth++;
-            else if (commandLine[i] === '}') bDepth--;
-            if (bDepth > 0) varName += commandLine[i];
-            i++;
-          }
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `\${${varName}}`;
-        } else if (/[0-9?!$#@*]/.test(commandLine[i])) {
-          const varName = commandLine[i++];
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `$${varName}`;
-        } else if (/[a-zA-Z_]/.test(commandLine[i])) {
-          let varName = '';
-          while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
-            varName += commandLine[i++];
-          }
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `$${varName}`;
-        } else {
-          segments.push({ type: 'literal', value: '$' });
-          rawWord += '$';
-        }
-        continue;
       }
 
       // Wildcard detection

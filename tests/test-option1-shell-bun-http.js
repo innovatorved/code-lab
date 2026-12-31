@@ -396,6 +396,120 @@ async function main() {
       assert.strictEqual(res2.stdout.trim(), 'Outer: inner deep');
     });
 
+    await test('1.9b Lexer: Direct tokenizeShell expansion scanning (quoted and unquoted)', async () => {
+      assert.strictEqual(typeof shellModule.tokenizeShell, 'function');
+      const { tokenizeShell } = shellModule;
+
+      // Double-quoted expansions: arith, nested $(), backticks, ${VAR}, $VAR, special vars, bare $
+      const dqTokens = tokenizeShell(
+        '"a$((1 + (2 * 3)))b$(echo $(echo deep))c`uname -s`d${FOO:-${BAR}}e$HOME/$?/$1/$$/$@/$#/$*/$!f$ g$"'
+      );
+      assert.strictEqual(dqTokens.length, 1);
+      assert.strictEqual(dqTokens[0].type, 'WORD');
+      assert.strictEqual(
+        dqTokens[0].raw,
+        '"a$((1 + (2 * 3)))b$(echo $(echo deep))c`uname -s`d${FOO:-${BAR}}e$HOME/$?/$1/$$/$@/$#/$*/$!f$ g$"'
+      );
+      assert.deepStrictEqual(dqTokens[0].segments, [
+        {
+          type: 'double_quoted',
+          parts: [
+            { type: 'literal', value: 'a' },
+            { type: 'arith', expr: '1 + (2 * 3)' },
+            { type: 'literal', value: 'b' },
+            { type: 'subshell', command: 'echo $(echo deep)' },
+            { type: 'literal', value: 'c' },
+            { type: 'subshell', command: 'uname -s' },
+            { type: 'literal', value: 'd' },
+            { type: 'variable', name: 'FOO:-${BAR}' },
+            { type: 'literal', value: 'e' },
+            { type: 'variable', name: 'HOME' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '?' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '1' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '$' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '@' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '#' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '*' },
+            { type: 'literal', value: '/' },
+            { type: 'variable', name: '!' },
+            { type: 'literal', value: 'f' },
+            { type: 'literal', value: '$ g' },
+            { type: 'literal', value: '$' }
+          ]
+        }
+      ]);
+
+      // Unquoted expansions: arith, nested $(), backticks, ${VAR}, $VAR, special vars, bare $
+      const uqTokens = tokenizeShell(
+        '$((1+(2*3))) $(echo $(echo hi)) `pwd` ${FOO:-${BAR}} $HOME $? $1 $$ $@ $# $* $! $/x'
+      );
+      assert.strictEqual(uqTokens.length, 13);
+      assert.deepStrictEqual(uqTokens[0].segments, [{ type: 'arith', expr: '1+(2*3)' }]);
+      assert.strictEqual(uqTokens[0].raw, '$((1+(2*3)))');
+
+      assert.deepStrictEqual(uqTokens[1].segments, [
+        { type: 'subshell', command: 'echo $(echo hi)' }
+      ]);
+      assert.strictEqual(uqTokens[1].raw, '$(echo $(echo hi))');
+
+      assert.deepStrictEqual(uqTokens[2].segments, [{ type: 'subshell', command: 'pwd' }]);
+      assert.strictEqual(uqTokens[2].raw, '`pwd`');
+
+      assert.deepStrictEqual(uqTokens[3].segments, [{ type: 'variable', name: 'FOO:-${BAR}' }]);
+      assert.strictEqual(uqTokens[3].raw, '${FOO:-${BAR}}');
+
+      assert.deepStrictEqual(uqTokens[4].segments, [{ type: 'variable', name: 'HOME' }]);
+      assert.strictEqual(uqTokens[4].raw, '$HOME');
+
+      for (const [idx, name] of [
+        [5, '?'],
+        [6, '1'],
+        [7, '$'],
+        [8, '@'],
+        [9, '#'],
+        [10, '*'],
+        [11, '!']
+      ]) {
+        assert.deepStrictEqual(uqTokens[idx].segments, [{ type: 'variable', name }]);
+        assert.strictEqual(uqTokens[idx].raw, `$${name}`);
+      }
+
+      assert.deepStrictEqual(uqTokens[12].segments, [
+        { type: 'literal', value: '$' },
+        { type: 'literal', value: '/' },
+        { type: 'literal', value: 'x' }
+      ]);
+      assert.strictEqual(uqTokens[12].raw, '$/x');
+
+      // Edge cases: trailing $ at end of input and unterminated delimiters
+      const trailingUq = tokenizeShell('foo$');
+      assert.deepStrictEqual(trailingUq[0].segments, [
+        { type: 'literal', value: 'f' },
+        { type: 'literal', value: 'o' },
+        { type: 'literal', value: 'o' },
+        { type: 'variable', name: '' }
+      ]);
+      assert.strictEqual(trailingUq[0].raw, 'foo$');
+
+      const unterminatedDq = tokenizeShell('"a${UNTERM');
+      assert.deepStrictEqual(unterminatedDq[0].segments, [
+        {
+          type: 'double_quoted',
+          parts: [
+            { type: 'literal', value: 'a' },
+            { type: 'variable', name: 'UNTERM' }
+          ]
+        }
+      ]);
+      assert.strictEqual(unterminatedDq[0].raw, '"a${UNTERM');
+    });
+
     await test('1.10 Globbing: Expansion of *, *.js, **/*.ts against VFS', async () => {
       const vfs = createVirtualFs({
         '/workspace/a.js': '',
