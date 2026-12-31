@@ -12264,33 +12264,40 @@ const COREUTILS = {
         .map((s) => s.trim())
         .filter(Boolean);
       const outputs = [];
-      for (const stmt of stmts) {
-        const isQuery = /^(SELECT|EXPLAIN|PRAGMA)\b/i.test(stmt);
-        const res = isQuery ? db.query(stmt).all() : (db.run(stmt), []);
-        if (Array.isArray(res) && res.length > 0) {
-          if (format === 'json') {
-            outputs.push(JSON.stringify(res, null, 2));
-          } else if (format === 'column') {
-            const cols = Object.keys(res[0]);
-            const widths = cols.map((c) =>
-              Math.max(c.length, ...res.map((r) => String(r[c] ?? '').length))
-            );
-            if (showHeader) {
-              outputs.push(cols.map((c, i) => c.padEnd(widths[i])).join('  '));
-              outputs.push(widths.map((w) => '-'.repeat(w)).join('  '));
-            }
-            for (const row of res) {
-              outputs.push(cols.map((c, i) => String(row[c] ?? '').padEnd(widths[i])).join('  '));
-            }
-          } else {
-            const cols = Object.keys(res[0]);
-            const sep = format === 'csv' ? ',' : '|';
-            if (showHeader) outputs.push(cols.join(sep));
-            for (const row of res) {
-              outputs.push(cols.map((c) => String(row[c] ?? '')).join(sep));
+      const runStmts = () => {
+        for (const stmt of stmts) {
+          const isQuery = /^(SELECT|EXPLAIN|PRAGMA)\b/i.test(stmt);
+          const res = isQuery ? db.query(stmt).all() : (db.run(stmt), []);
+          if (Array.isArray(res) && res.length > 0) {
+            if (format === 'json') {
+              outputs.push(JSON.stringify(res, null, 2));
+            } else if (format === 'column') {
+              const cols = Object.keys(res[0]);
+              const widths = cols.map((c) =>
+                Math.max(c.length, ...res.map((r) => String(r[c] ?? '').length))
+              );
+              if (showHeader) {
+                outputs.push(cols.map((c, i) => c.padEnd(widths[i])).join('  '));
+                outputs.push(widths.map((w) => '-'.repeat(w)).join('  '));
+              }
+              for (const row of res) {
+                outputs.push(cols.map((c, i) => String(row[c] ?? '').padEnd(widths[i])).join('  '));
+              }
+            } else {
+              const cols = Object.keys(res[0]);
+              const sep = format === 'csv' ? ',' : '|';
+              if (showHeader) outputs.push(cols.join(sep));
+              for (const row of res) {
+                outputs.push(cols.map((c) => String(row[c] ?? '')).join(sep));
+              }
             }
           }
         }
+      };
+      if (typeof db._withDeferredPersist === 'function') {
+        db._withDeferredPersist(runStmts);
+      } else {
+        runStmts();
       }
       return outputs.length ? outputs.join('\n') + '\n' : '';
     };
