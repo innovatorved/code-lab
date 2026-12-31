@@ -116,6 +116,7 @@ test('preview defaults to bottom drawer on 768px viewport and right split pane o
 
   await expect(page.locator('.codelab-workspace')).not.toHaveClass(/has-preview-split/);
   await expect(page.locator('#cl-preview-split')).toBeHidden();
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   await expect(
     page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()
   ).toContainText('Dock Right');
@@ -126,6 +127,7 @@ test('preview defaults to bottom drawer on 768px viewport and right split pane o
 
   await expect(page.locator('.codelab-workspace')).toHaveClass(/has-preview-split/);
   await expect(page.locator('#cl-preview-split')).toBeVisible();
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   await expect(
     page.locator('[data-cl-action="preview-dock-toggle"]').filter({ visible: true }).first()
   ).toContainText('Dock Bottom');
@@ -152,6 +154,7 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
     await ide._openWebPreview(3000);
   });
 
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   const autoReloadBtn = page
     .locator('[data-cl-action="preview-auto-reload-toggle"]')
     .filter({ visible: true })
@@ -191,6 +194,7 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
     (window as any).__codelabTest.ide._notifyCodeChange('index.js', 'console.log("edited-2");');
   });
   await expect(badge).toBeVisible();
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   await autoReloadBtn.click();
   await expect(autoReloadBtn).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => page.evaluate(() => (window as any).__previewRenderCount)).toBe(3);
@@ -200,6 +204,7 @@ test('Auto-Reload toggle pauses live reloads during edits and highlights Reload 
 test('Pop Out button and _popoutPreview are guarded by _previewSwReady', async ({ page }) => {
   await mountPreview(page, '<!doctype html><html><body><h1>SW Guard</h1></body></html>');
 
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   const popoutBtn = page
     .locator('[data-cl-action="preview-popout"]')
     .filter({ visible: true })
@@ -506,4 +511,144 @@ test('preview console JS REPL evaluates sync, async, circular, and throwing expr
   await expect(repl).toHaveValue('nonExistentVar.boom()');
   await repl.press('ArrowDown');
   await expect(repl).toHaveValue('');
+});
+
+test('1280x800 split preview keeps single-row chrome, >=220px viewport with console open, resizable splitter, single-row console bar, and untruncated More popover', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mountPreview(
+    page,
+    `<!doctype html><html><body style="margin:0;padding:16px;background:#0e1015;color:#fff;font-family:sans-serif">
+      <div id="react-card" style="padding:16px;border-radius:10px;background:#131924;border:1px solid #232c3d">
+        <h1>Hello from React</h1>
+        <p>Rendered entirely in your browser — no bundler, no server.</p>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span id="counter-val">0</span>
+          <button id="inc-btn">Increment</button>
+          <button id="reset-btn">Reset</button>
+          <input id="note-input" placeholder="Note" />
+        </div>
+      </div>
+    </body></html>`
+  );
+
+  // Open the preview console
+  await page.locator('[data-cl-action="preview-console-toggle"]').first().click();
+  await expect(page.locator('#cl-preview-console')).toBeVisible();
+  await expect(page.locator('#cl-splitter-preview-console')).toBeVisible();
+
+  // 1. Single-row .codelab-preview-chrome with zero wrapped controls and visible port badge
+  const chromeMetrics = await page.evaluate(() => {
+    const chrome = document.querySelector('.codelab-preview-chrome') as HTMLElement;
+    const items = Array.from(chrome.children).filter(
+      (el) => !(el as HTMLElement).hidden && getComputedStyle(el).display !== 'none'
+    );
+    const tops = items.map((el) => Math.round(el.getBoundingClientRect().top));
+    const minTop = Math.min(...tops);
+    const maxTop = Math.max(...tops);
+    return {
+      chromeHeight: chrome.getBoundingClientRect().height,
+      maxTopDelta: maxTop - minTop,
+      portBadgeText: document.querySelector('#cl-preview-port-badge')?.textContent?.trim()
+    };
+  });
+  expect(chromeMetrics.maxTopDelta).toBeLessThanOrEqual(4);
+  expect(chromeMetrics.chromeHeight).toBeLessThanOrEqual(44);
+  expect(chromeMetrics.portBadgeText).toBe(':3000');
+
+  // 2. Viewport keeps >= 220px visible height and React counter controls are visible
+  const layoutMetrics = await page.evaluate(() => {
+    const preview = document.querySelector('.codelab-preview')!.getBoundingClientRect();
+    const viewport = document.querySelector('#cl-preview-viewport')!.getBoundingClientRect();
+    const consoleEl = document.querySelector('#cl-preview-console')!.getBoundingClientRect();
+    const consoleBar = document
+      .querySelector('.codelab-preview-console__bar')!
+      .getBoundingClientRect();
+    const barChildren = Array.from(
+      document.querySelectorAll(
+        '.codelab-preview-console__bar-left > *, .codelab-preview-console__bar-right > *'
+      )
+    );
+    const barTops = barChildren.map((el) => Math.round(el.getBoundingClientRect().top));
+    return {
+      previewHeight: preview.height,
+      viewportHeight: viewport.height,
+      consoleHeight: consoleEl.height,
+      consoleBarHeight: consoleBar.height,
+      consoleBarWrapDelta: Math.max(...barTops) - Math.min(...barTops)
+    };
+  });
+  expect(layoutMetrics.viewportHeight).toBeGreaterThanOrEqual(220);
+  expect(layoutMetrics.consoleHeight).toBeGreaterThanOrEqual(120);
+  expect(layoutMetrics.consoleHeight).toBeLessThanOrEqual(
+    Math.ceil(layoutMetrics.previewHeight * 0.45) + 2
+  );
+  // 5. Console header bar renders on a single non-wrapping row
+  expect(layoutMetrics.consoleBarWrapDelta).toBeLessThanOrEqual(4);
+  expect(layoutMetrics.consoleBarHeight).toBeLessThanOrEqual(38);
+
+  const frame = page.frameLocator('#cl-preview-iframe');
+  await expect(frame.locator('#counter-val')).toBeVisible();
+  await expect(frame.locator('#inc-btn')).toBeVisible();
+  await expect(frame.locator('#reset-btn')).toBeVisible();
+  await expect(frame.locator('#note-input')).toBeVisible();
+
+  // 3. Drag horizontal splitter up to grow console, verify smooth resize + sessionStorage persistence + keyboard arrows
+  const splitter = page.locator('#cl-splitter-preview-console');
+  const box = await splitter.boundingBox();
+  expect(box).not.toBeNull();
+  const beforeH = layoutMetrics.consoleHeight;
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y - 60, { steps: 6 });
+  await page.mouse.up();
+
+  const afterDragH = await page.evaluate(
+    () => document.querySelector('#cl-preview-console')!.getBoundingClientRect().height
+  );
+  expect(afterDragH).toBeGreaterThan(beforeH + 20);
+  const persisted = await page.evaluate(() =>
+    sessionStorage.getItem(
+      `codelab:preview-console-height:${(window as any).__codelabTest.ide.labId || 'default'}`
+    )
+  );
+  expect(Number(persisted)).toBeGreaterThanOrEqual(120);
+
+  // Keyboard ArrowDown shrinks console, Enter resets to default
+  await splitter.focus();
+  await page.keyboard.press('ArrowDown');
+  const afterArrowH = await page.evaluate(
+    () => document.querySelector('#cl-preview-console')!.getBoundingClientRect().height
+  );
+  expect(afterArrowH).toBeLessThan(afterDragH);
+  await page.keyboard.press('Enter');
+  const afterResetStorage = await page.evaluate(() =>
+    sessionStorage.getItem(
+      `codelab:preview-console-height:${(window as any).__codelabTest.ide.labId || 'default'}`
+    )
+  );
+  expect(afterResetStorage).toBeNull();
+
+  // 4. More popover shows untruncated port name and full CSP host policy, and Escape closes it
+  await page.locator('#cl-preview-more-btn').click();
+  const popover = page.locator('#cl-preview-more-popover');
+  await expect(popover).toBeVisible();
+  const popoverInfo = await page.evaluate(() => {
+    const select = document.querySelector('#cl-preview-port-select') as HTMLSelectElement;
+    const csp = document.querySelector('#cl-preview-csp-badge') as HTMLElement;
+    return {
+      optionText: select?.options[select.selectedIndex]?.textContent || '',
+      selectWidth: select?.getBoundingClientRect().width || 0,
+      cspText: csp?.textContent || '',
+      cspOverflow: csp ? csp.scrollWidth > csp.clientWidth + 1 : true
+    };
+  });
+  expect(popoverInfo.optionText).toContain('Port 3000');
+  expect(popoverInfo.selectWidth).toBeGreaterThan(200);
+  expect(popoverInfo.cspText).toContain('CSP:');
+  expect(popoverInfo.cspOverflow).toBe(false);
+
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
 });
