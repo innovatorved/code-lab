@@ -9,6 +9,7 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import { MAX_GLOB_PATTERN_LENGTH, matchGlobLinear, normalizeGlobPattern } from '@code-lab/core';
 import {
   captureCurrentScriptSrc,
   loadBrowserScriptChunk,
@@ -351,8 +352,14 @@ export interface GitGutterRange {
 export interface GitIgnoreRule {
   negated: boolean;
   dirOnly: boolean;
-  regex: RegExp;
+  anchored: boolean;
+  pattern: string;
+  dirPrefixPattern: string | null;
 }
+
+const MAX_GITIGNORE_LINES = 2048;
+const MAX_GITIGNORE_RULES = 1024;
+const MAX_GITIGNORE_LINE_LENGTH = MAX_GLOB_PATTERN_LENGTH - 6;
 
 export interface BlameLineEntry {
   lineNumber: number;
@@ -380,13 +387,30 @@ export function computeShortCommitHash(input: string): string {
 }
 
 /**
- * Compiles `.gitignore` text into ordered glob/negation match rules.
+ * Compiles `.gitignore` text into ordered bounded linear-time glob/negation match rules.
  */
 export function parseGitignoreRules(gitignoreContent: string | undefined): GitIgnoreRule[] {
   if (!gitignoreContent || typeof gitignoreContent !== 'string') return [];
   const rules: GitIgnoreRule[] = [];
-  for (const rawLine of gitignoreContent.split(/\r?\n/)) {
-    let line = rawLine.trim();
+  const len = gitignoreContent.length;
+  let pos = 0;
+  let linesScanned = 0;
+
+  while (pos < len && linesScanned < MAX_GITIGNORE_LINES && rules.length < MAX_GITIGNORE_RULES) {
+    const nl = gitignoreContent.indexOf('\n', pos);
+    const end = nl === -1 ? len : nl;
+    const lineEnd = end > pos && gitignoreContent.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    const nextPos = nl === -1 ? len : nl + 1;
+    linesScanned++;
+
+    if (lineEnd - pos > MAX_GITIGNORE_LINE_LENGTH) {
+      pos = nextPos;
+      continue;
+    }
+
+    let line = gitignoreContent.slice(pos, lineEnd).trim();
+    pos = nextPos;
+
     if (!line || line.startsWith('#')) continue;
     let negated = false;
     if (line.startsWith('!')) {
@@ -401,51 +425,32 @@ export function parseGitignoreRules(gitignoreContent: string | undefined): GitIg
     if (!line) continue;
 
     const hasSlash = line.includes('/');
-    let rxBody = '';
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '*') {
-        if (line[i + 1] === '*') {
-          if (line[i + 2] === '/') {
-            rxBody += '(?:.+/)?';
-            i += 2;
-          } else {
-            rxBody += '.*';
-            i += 1;
-          }
-        } else {
-          rxBody += '[^/]*';
-        }
-      } else if (c === '?') {
-        rxBody += '[^/]';
-      } else if ('\\^$.|+()[]{}'.includes(c)) {
-        rxBody += `\\${c}`;
-      } else {
-        rxBody += c;
-      }
-    }
+    const normalized = normalizeGlobPattern(line);
+    if (!normalized || normalized.length > MAX_GITIGNORE_LINE_LENGTH) continue;
 
-    const prefix = anchored || hasSlash ? '^' : '(?:^|/)';
-    const suffix = dirOnly ? '(?:/|$)' : '(?:$|/)';
-    try {
-      rules.push({
-        negated,
-        dirOnly,
-        regex: new RegExp(`${prefix}${rxBody}${suffix}`)
-      });
-    } catch (err) {
-      const _ignored = err;
-      void _ignored;
-    }
+    const isAnchored = anchored || hasSlash;
+    const pattern = isAnchored ? normalized : `**/${normalized}`;
+    const dirPrefixPattern = pattern === '**' || pattern.endsWith('/**') ? null : `${pattern}/**`;
+
+    rules.push({
+      negated,
+      dirOnly,
+      anchored: isAnchored,
+      pattern,
+      dirPrefixPattern
+    });
   }
   return rules;
 }
 
 export function isIgnoredByRules(relPath: string, rules: ReadonlyArray<GitIgnoreRule>): boolean {
-  if (!rules.length) return false;
+  if (!relPath || !rules.length) return false;
   let ignored = false;
   for (const rule of rules) {
-    if (rule.regex.test(relPath)) {
+    if (
+      matchGlobLinear(relPath, rule.pattern) ||
+      (rule.dirPrefixPattern !== null && matchGlobLinear(relPath, rule.dirPrefixPattern))
+    ) {
       ignored = !rule.negated;
     }
   }
