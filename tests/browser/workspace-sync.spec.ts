@@ -296,3 +296,185 @@ test('deleting recent workspaces from modal and Welcome Tab requires confirmatio
     .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
     .not.toBe(wsB);
 });
+
+async function createSnapshotToken(
+  page: any,
+  payload: { lang?: string; activeFile?: string; files: Record<string, string>; stdin?: string }
+): Promise<string> {
+  await page.goto('/workbench?nomount=1');
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => typeof (window as any).CodeLabWorkbenchComponents?.compressWorkspaceSnapshot
+      )
+    )
+    .toBe('function');
+  return page.evaluate(
+    (snap: any) => (window as any).CodeLabWorkbenchComponents.compressWorkspaceSnapshot(snap),
+    payload
+  );
+}
+
+test('first-time visitor opening #codelab= boots directly into an isolated snapshot workspace without overwriting SESSION_STORAGE_KEY', async ({
+  page
+}) => {
+  const token = await createSnapshotToken(page, {
+    lang: 'js',
+    activeFile: 'hello.js',
+    files: {
+      'hello.js': 'console.log("hello from shared snapshot");\n',
+      'utils/math.js': 'export const add = (a, b) => a + b;\n'
+    }
+  });
+
+  // Clear all storage to simulate a brand-new first-time visitor.
+  await page.evaluate(() => localStorage.clear());
+
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () =>
+      page.evaluate(() => ({
+        labId: (window as any).__codelabIde?.labId || '',
+        hello: (window as any).__codelabIde?.files?.['hello.js'] || ''
+      }))
+    )
+    .toEqual({
+      labId: expect.stringMatching(/^snapshot-/),
+      hello: 'console.log("hello from shared snapshot");\n'
+    });
+
+  const sessionMeta = await page.evaluate((key) => localStorage.getItem(key), SESSION_STORAGE_KEY);
+  expect(sessionMeta).toBeNull();
+});
+
+test('returning visitor opening #codelab= isolates snapshot from saved workspace and switching workspaces clears hash', async ({
+  page
+}) => {
+  const token = await createSnapshotToken(page, {
+    lang: 'js',
+    activeFile: 'shared.js',
+    files: {
+      'shared.js': 'console.log("shared link code");\n'
+    }
+  });
+
+  await page.evaluate(() => localStorage.clear());
+
+  // 1. Returning visitor sets up and saves an existing workspace.
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const savedLabId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    ide.setFiles({ 'private-work.js': 'export const secret = "keep me";\n' });
+    ide.openFile('private-work.js');
+    ide._saveState({ flushFiles: true });
+    return ide.labId as string;
+  });
+  expect(savedLabId).toBeTruthy();
+
+  const savedRawBefore = await page.evaluate(
+    (labId) => localStorage.getItem(`sd-codelab-v1:${labId}`),
+    savedLabId
+  );
+  expect(savedRawBefore).toContain('keep me');
+
+  // 2. Open a shared #codelab= link in the same browser profile.
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () =>
+      page.evaluate(() => ({
+        labId: (window as any).__codelabIde?.labId || '',
+        shared: (window as any).__codelabIde?.files?.['shared.js'] || ''
+      }))
+    )
+    .toEqual({
+      labId: expect.stringMatching(/^snapshot-/),
+      shared: 'console.log("shared link code");\n'
+    });
+
+  // Mutate and persist inside the snapshot workspace.
+  const snapshotLabId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    ide.files['shared.js'] = 'console.log("edited in snapshot");\n';
+    ide._saveState({ flushFiles: true });
+    return ide.labId as string;
+  });
+  expect(snapshotLabId).not.toBe(savedLabId);
+
+  // Original workspace storage and SESSION_STORAGE_KEY must remain untouched.
+  const isolationCheck = await page.evaluate(
+    ({ origId, sessionKey }) => {
+      const rawSession = localStorage.getItem(sessionKey);
+      const rawOrig = localStorage.getItem(`sd-codelab-v1:${origId}`);
+      return {
+        origParsed: rawOrig ? JSON.parse(rawOrig) : null,
+        session: rawSession ? JSON.parse(rawSession) : null
+      };
+    },
+    { origId: savedLabId, sessionKey: SESSION_STORAGE_KEY }
+  );
+  expect(isolationCheck.origParsed?.customFiles?.['sandbox:js']).toEqual({
+    'private-work.js': 'export const secret = "keep me";\n'
+  });
+  expect(isolationCheck.origParsed?.activeFile).toBe('private-work.js');
+  expect(isolationCheck.session?.labId).toBe(savedLabId);
+
+  // Visiting /cloud-ide without a hash still restores the returning user's original workspace.
+  await page.goto('/cloud-ide');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(savedLabId);
+  const restoredOrigFile = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['private-work.js']
+  );
+  expect(restoredOrigFile).toContain('keep me');
+
+  // 3. Re-open the snapshot on a fresh page load, then switch to another workspace -> hash must be cleared so reload does not re-apply snapshot.
+  await page.goto('about:blank');
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.files?.['shared.js']))
+    .toContain('shared link code');
+
+  const switchedBlankId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    return ide._createIsolatedBlankWorkspace('After Snapshot') as string;
+  });
+  expect(switchedBlankId).toMatch(/^(?:blank-|workspace-)/);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(new URL(page.url()).searchParams.get('workspace')).toBe(switchedBlankId);
+
+  await page.reload();
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(switchedBlankId);
+  const leakedSnapshotFile = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['shared.js']
+  );
+  expect(leakedSnapshotFile).toBeUndefined();
+});
+
+test('corrupted #codelab= hash boots workbench with error banner and clears broken hash on dismiss', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide#codelab=corrupted_truncated_payload!!!');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const banner = page.locator('#cl-snapshot-error-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute('role', 'alert');
+
+  await page.click('[data-cl-action="dismiss-snapshot-banner"]');
+  await expect(banner).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe('');
+});
