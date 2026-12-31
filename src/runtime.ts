@@ -11546,6 +11546,39 @@ function __initVirtualRuntime(rootScope) {
       return s;
     }
 
+    function matchSqlLike(value, pattern) {
+      const v = String(value ?? '').toLowerCase();
+      const p = String(pattern ?? '').toLowerCase();
+      let vi = 0;
+      let pi = 0;
+      let starIdx = -1;
+      let matchIdx = 0;
+
+      while (vi < v.length) {
+        if (pi < p.length && p[pi] === '%') {
+          while (pi < p.length && p[pi] === '%') pi++;
+          if (pi === p.length) return true;
+          starIdx = pi - 1;
+          matchIdx = vi;
+        } else if (pi < p.length && (p[pi] === '_' || p[pi] === v[vi])) {
+          vi++;
+          pi++;
+        } else if (starIdx !== -1) {
+          pi = starIdx + 1;
+          matchIdx++;
+          vi = matchIdx;
+        } else {
+          return false;
+        }
+      }
+
+      while (pi < p.length && p[pi] === '%') {
+        pi++;
+      }
+
+      return pi === p.length;
+    }
+
     return class SqliteDatabase {
       [key: string]: any;
       constructor(filename = ':memory:') {
@@ -11853,16 +11886,7 @@ function __initVirtualRuntime(rootScope) {
             let pat = likeMatch[2].trim();
             if (pat === '?') pat = String(pList.shift() || '');
             else if (/^['"].*['"]$/.test(pat)) pat = pat.slice(1, -1);
-            const re = new RegExp(
-              '^' +
-                pat
-                  .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-                  .replace(/%/g, '.*')
-                  .replace(/_/g, '.') +
-                '$',
-              'i'
-            );
-            if (!re.test(String(row[col] ?? ''))) return false;
+            if (!matchSqlLike(String(row[col] ?? ''), pat)) return false;
             continue;
           }
           const eqMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.*)$/);

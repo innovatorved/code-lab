@@ -1358,6 +1358,128 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S14] SqliteDatabase LIKE uses deterministic two-pointer wildcard matching without ReDoS backtracking',
+    () => {
+      const SqliteDb = loader.runtime.createSqliteDatabase(null, () => '/workspace');
+      const db = new SqliteDb(':memory:');
+      db.exec('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [1, 'Alpha_Beta']);
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [2, 'foo.bar[0](baz)+*?$^\\|{a}']);
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [3, 'line1\nline2']);
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [4, '']);
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [5, null]);
+      db.run('INSERT INTO items (id, name) VALUES (?, ?)', [6, 'a'.repeat(30)]);
+
+      // Case-insensitive matching with % and _ wildcards
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE 'alpha%beta'")
+          .all()
+          .map((r) => r.id),
+        [1],
+        'case-insensitive % wildcard match'
+      );
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE 'ALPHA_BETA'")
+          .all()
+          .map((r) => r.id),
+        [1],
+        'case-insensitive _ wildcard match'
+      );
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE 'a%%%%b_t_'")
+          .all()
+          .map((r) => r.id),
+        [1],
+        'consecutive % wildcards collapse cleanly'
+      );
+
+      // Literal regex metacharacters without escaping
+      assert.deepEqual(
+        db
+          .query('SELECT id FROM items WHERE name LIKE ?')
+          .all('foo.bar[0](baz)+*?$^\\|{a}')
+          .map((r) => r.id),
+        [2],
+        'regex metacharacters match literally'
+      );
+      assert.deepEqual(
+        db
+          .query('SELECT id FROM items WHERE name LIKE ?')
+          .all('fooXbar[0](baz)+*?$^\\|{a}')
+          .map((r) => r.id),
+        [],
+        'literal dot does not act as regex wildcard'
+      );
+
+      // Newline matching with % and _
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE 'line1_line2'")
+          .all()
+          .map((r) => r.id),
+        [3],
+        '_ matches newline character'
+      );
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE 'line1%line2'")
+          .all()
+          .map((r) => r.id),
+        [3],
+        '% matches newline character'
+      );
+
+      // Empty strings and null columns (String(row[col] ?? '') coercion)
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE ''")
+          .all()
+          .map((r) => r.id),
+        [4, 5],
+        'empty pattern matches empty string and null columns coerced to empty string'
+      );
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE '%'")
+          .all()
+          .map((r) => r.id),
+        [1, 2, 3, 4, 5, 6],
+        '% matches all rows including empty and null'
+      );
+      assert.deepEqual(
+        db
+          .query("SELECT id FROM items WHERE name LIKE '_'")
+          .all()
+          .map((r) => r.id),
+        [],
+        '_ does not match empty string or null'
+      );
+
+      // Adversarial repeated %a patterns stay bounded (no CWE-1333 ReDoS backtracking)
+      const timings = [];
+      for (const k of [4, 6, 8, 10, 20]) {
+        const pat = '%a'.repeat(k) + '%b';
+        const t0 = performance.now();
+        const rows = db.query(`SELECT name FROM items WHERE name LIKE '${pat}'`).all();
+        const dt = performance.now() - t0;
+        timings.push({ k, dt });
+        assert.deepEqual(rows, [], `adversarial pattern k=${k} should not match`);
+        assert.ok(
+          dt < 100,
+          `LIKE with adversarial pattern k=${k} took ${dt.toFixed(2)}ms (expected < 100ms)`
+        );
+      }
+      assert.ok(
+        timings.every((t) => t.dt < 100),
+        'all adversarial LIKE patterns remain bounded'
+      );
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);
