@@ -1089,6 +1089,286 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[L17] Multi-file replace and workspace undo sync to local disk within autosave delay and respect files.autoSave',
+    async () => {
+      const mock = createMockFs('replace-project', {
+        'a.js': 'const foo = 1;\n',
+        'b.js': 'export const x = foo + 2;\n'
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-replace-sync',
+        settings: { 'files.autoSave': 'afterDelay', 'files.autoSaveDelay': 60 }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // Multi-file replace marks both files dirty and syncs to disk after autosave delay
+        const res = wb.replaceInWorkspace({ query: 'foo', replacement: 'bar' });
+        assert.equal(res.filesAffected.length, 2);
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const bar = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = bar + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 0, 'dirty flags should clear after disk writes succeed');
+
+        // Workspace undo marks both files dirty and syncs restored content back to disk
+        const undone = wb.undoLastReplace();
+        assert.ok(undone && undone.restoredFiles && undone.restoredFiles.length === 2);
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const foo = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = foo + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 0);
+
+        // Respect files.autoSave: 'off' — edits stay dirty and do NOT auto-write to disk
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.replaceInWorkspace({ query: 'foo', replacement: 'baz' });
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const foo = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = foo + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 2, 'files must remain dirty when autoSave is off');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L18] Inline diff editor syncFileToWorkbench marks file dirty and syncs to mounted local folder',
+    async () => {
+      const mock = createMockFs('diff-sync-project', {
+        'app.js': 'const v = 1;\n'
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-diff-sync',
+        settings: { 'files.autoSave': 'afterDelay', 'files.autoSaveDelay': 60 }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        const DiffCls =
+          CodeLab.CodeLabWorkbenchComponents &&
+          CodeLab.CodeLabWorkbenchComponents.CodeLabDiffEditorManager;
+        assert.ok(DiffCls, 'Expected CodeLabDiffEditorManager to be exposed');
+        const mgr = new DiffCls(wb);
+
+        mgr.syncFileToWorkbench('app.js', 'const v = 42;\n');
+        assert.equal(wb._dirtyFiles.has('app.js'), true, 'inline diff edit must mark file dirty');
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('app.js'), 'const v = 42;\n');
+        assert.equal(wb._dirtyFiles.has('app.js'), false, 'dirty flag clears after disk write');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L19] Refresh from disk with dirty files prompts and supports Cancel, Save and Refresh, Discard and Reload, and aborts on failed/canceled save',
+    async () => {
+      const mock = createMockFs('refresh-guard-project', {
+        'a.js': 'a-v1',
+        'b.js': 'b-v1'
+      });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-refresh-guard',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // Make a.js dirty and externally modify b.js on disk
+        wb.files['a.js'] = 'a-local-dirty';
+        wb._markFileDirty('a.js');
+        mock.externalModify('b.js', 'b-disk-v2');
+
+        // Case 1: Clicking status bar pill opens confirmation modal; Cancel preserves dirty edit
+        const statusBtn = host.querySelector('#cl-status-local-folder');
+        assert.ok(statusBtn);
+        statusBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+        const modal = host.querySelector('#local-refresh-dirty-modal');
+        assert.ok(modal, 'dirty refresh must open confirmation modal');
+        assert.ok(modal.textContent.includes('1 file'), 'modal must display dirty file count');
+        const cancelBtn = host.querySelector('[data-cl-action="local-refresh-cancel"]');
+        assert.ok(cancelBtn);
+        cancelBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(wb.files['a.js'], 'a-local-dirty', 'Cancel must preserve dirty edits');
+        assert.equal(wb.files['b.js'], 'b-v1', 'Cancel must not overwrite workspace from disk');
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+
+        // Case 2: Save and Refresh aborts if a disk write fails
+        mock.failNextWriteWith(new Error('IO failure'));
+        const failedRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const saveBtn1 = host.querySelector('[data-cl-action="local-refresh-save"]');
+        assert.ok(saveBtn1);
+        saveBtn1.click();
+        assert.equal(await failedRefresh, false, 'Save and Refresh must abort when write fails');
+        assert.equal(wb.files['a.js'], 'a-local-dirty');
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+
+        // Case 3: Save and Refresh flushes dirty file then pulls external disk changes
+        const saveRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const saveBtn2 = host.querySelector('[data-cl-action="local-refresh-save"]');
+        assert.ok(saveBtn2);
+        saveBtn2.click();
+        assert.equal(await saveRefresh, true);
+        assert.equal(mock.readDiskText('a.js'), 'a-local-dirty');
+        assert.equal(wb.files['a.js'], 'a-local-dirty');
+        assert.equal(wb.files['b.js'], 'b-disk-v2');
+        assert.equal(wb._dirtyFiles.size, 0);
+
+        // Case 4: Discard and Reload discards local dirty edit and loads disk content
+        wb.files['a.js'] = 'a-to-discard';
+        wb._markFileDirty('a.js');
+        mock.externalModify('a.js', 'a-disk-v3');
+        const discardRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const discardBtn = host.querySelector('[data-cl-action="local-refresh-discard"]');
+        assert.ok(discardBtn);
+        discardBtn.click();
+        assert.equal(await discardRefresh, true);
+        assert.equal(wb.files['a.js'], 'a-disk-v3');
+        assert.equal(wb._dirtyFiles.size, 0);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L20] Canceling a conflict modal keeps the file dirty and a subsequent refresh prompts before discarding',
+    async () => {
+      const mock = createMockFs('conflict-dirty-refresh', { 'note.txt': 'v1' });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-conflict-dirty-refresh',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        mock.externalModify('note.txt', 'external-v2');
+        wb.files['note.txt'] = 'editor-v2';
+
+        // Cancel conflict modal -> file stays dirty
+        const syncPromise = wb._syncFileToLocalDisk('note.txt', wb.files['note.txt']);
+        await new Promise((r) => setTimeout(r, 15));
+        host.querySelector('[data-cl-action="local-conflict-cancel"]').click();
+        assert.equal(await syncPromise, false);
+        assert.equal(
+          wb._dirtyFiles.has('note.txt'),
+          true,
+          'canceled conflict must keep file dirty'
+        );
+
+        // Subsequent refresh prompts before discarding
+        const refreshPromise = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const modal = host.querySelector('#local-refresh-dirty-modal');
+        assert.ok(modal, 'refresh after canceled conflict must prompt before discarding');
+        host.querySelector('[data-cl-action="local-refresh-cancel"]').click();
+        assert.equal(await refreshPromise, false);
+        assert.equal(wb.files['note.txt'], 'editor-v2');
+        assert.equal(wb._dirtyFiles.has('note.txt'), true);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L21] NotAllowedError transitions banner and status bar to re-authorize state, and clicking either re-grants permission and flushes dirty files without unmounting',
+    async () => {
+      const mock = createMockFs(
+        'reauth-project',
+        { 'app.js': 'v1' },
+        { permission: 'granted', requestResult: 'denied' }
+      );
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-reauth-lab',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        const initialBackend = wb._localFolderBackend;
+
+        // Trigger NotAllowedError on write
+        mock.failNextWriteWith(makeDomError('NotAllowedError', 'Write permission revoked'));
+        wb.files['app.js'] = 'v2-unsaved';
+        wb._markFileDirty('app.js');
+        const ok = await wb._syncFileToLocalDisk('app.js', wb.files['app.js']);
+        assert.equal(ok, false);
+
+        // Verify permission-required state, banner visible with Re-authorize Folder, status bar pill updated
+        const state1 = wb.getLocalFolderState();
+        assert.equal(state1.mounted, true, 'must not unmount on NotAllowedError');
+        assert.equal(state1.syncState, 'permission-required');
+        assert.equal(state1.permissionRequired, true);
+        assert.equal(wb._localFolderBackend, initialBackend);
+        assert.equal(wb._dirtyFiles.has('app.js'), true);
+
+        const banner = host.querySelector('#cl-local-folder-banner');
+        const bannerBtn = host.querySelector('[data-cl-action="local-folder-reconnect"]');
+        const statusBtn = host.querySelector('#cl-status-local-folder');
+        assert.equal(banner.style.display, 'flex', 'banner must surface on NotAllowedError');
+        assert.equal(bannerBtn.textContent, 'Re-authorize Folder');
+        assert.equal(statusBtn.getAttribute('data-local-sync'), 'permission-required');
+        assert.ok(statusBtn.textContent.includes('Re-authorize'));
+
+        // Denied re-auth preserves mount, in-memory edits, and dirty flags
+        const deniedRes = await wb.reauthorizeLocalFolder();
+        assert.equal(deniedRes, false);
+        assert.equal(wb._localFolderBackend, initialBackend, 'denied re-auth must not unmount');
+        assert.equal(wb.files['app.js'], 'v2-unsaved');
+        assert.equal(wb._dirtyFiles.has('app.js'), true);
+        assert.equal(wb.getLocalFolderState().syncState, 'permission-required');
+
+        // Clicking status bar pill when permission is granted re-authorizes and flushes dirty files
+        mock.setRequestResult('granted');
+        statusBtn.click();
+        await new Promise((r) => setTimeout(r, 25));
+        await wb.flushLocalFolderWrites();
+        assert.equal(wb._localFolderBackend, initialBackend, 're-auth must keep same backend');
+        assert.equal(mock.readDiskText('app.js'), 'v2-unsaved', 'dirty file must flush to disk');
+        assert.equal(wb._dirtyFiles.size, 0, 'dirty flag must clear after flush');
+        assert.equal(wb.getLocalFolderState().syncState, 'synced');
+        assert.equal(banner.style.display, 'none', 'banner must hide after re-authorization');
+
+        // Also verify clicking the banner's Re-authorize Folder button works
+        mock.failNextWriteWith(makeDomError('NotAllowedError', 'Write permission revoked again'));
+        wb.files['app.js'] = 'v3-via-banner';
+        wb._markFileDirty('app.js');
+        assert.equal(await wb._syncFileToLocalDisk('app.js', wb.files['app.js']), false);
+        assert.equal(banner.style.display, 'flex');
+
+        bannerBtn.click();
+        await new Promise((r) => setTimeout(r, 25));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('app.js'), 'v3-via-banner');
+        assert.equal(wb._dirtyFiles.size, 0);
+        assert.equal(wb.getLocalFolderState().syncState, 'synced');
+        assert.equal(banner.style.display, 'none');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log(`\nLocal Folder FS API Suite: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 }

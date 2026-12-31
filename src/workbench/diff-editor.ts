@@ -85,6 +85,8 @@ export interface DiffWorkbenchHost {
   openFile?: (file: string) => void;
   applyReferenceSolution?: (targetFile?: string | null) => void | boolean;
   _saveState?: () => void;
+  _scheduleSaveState?: (delayMs?: number) => void;
+  _markFileDirty?: (file: string) => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
   _openConfirmDialog?: (options: {
@@ -828,11 +830,15 @@ export class CodeLabDiffEditorManager {
         }
       }
     }
-    if (typeof this.workbench._saveState === 'function') {
-      this.workbench._saveState();
-    }
-    if (typeof this.workbench._markDirty === 'function') {
+    if (typeof this.workbench._markFileDirty === 'function') {
+      this.workbench._markFileDirty(file);
+    } else if (typeof this.workbench._markDirty === 'function') {
       this.workbench._markDirty(file);
+    }
+    if (typeof this.workbench._scheduleSaveState === 'function') {
+      this.workbench._scheduleSaveState();
+    } else if (typeof this.workbench._saveState === 'function') {
+      this.workbench._saveState();
     }
     if (typeof this.workbench._refreshGitDecorations === 'function') {
       this.workbench._refreshGitDecorations();
