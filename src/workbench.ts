@@ -7915,6 +7915,46 @@ class CodeLabWorkbench {
     return true;
   }
 
+  _positionDrawerPopoverMenu(menu) {
+    if (!menu || !menu.style || typeof window === 'undefined') return;
+    if (typeof menu.getBoundingClientRect !== 'function') return;
+    // Reset inline adjustments before measuring
+    menu.style.left = '';
+    menu.style.right = '';
+    menu.style.top = '';
+    menu.style.bottom = '';
+    const rect = menu.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return;
+    const vw = window.innerWidth || 0;
+    const vh = window.innerHeight || 0;
+    const margin = 8;
+    if (vw > 0) {
+      if (rect.right > vw - margin) {
+        const shiftLeft = Math.ceil(rect.right - (vw - margin));
+        menu.style.right = '0px';
+        menu.style.left = 'auto';
+        const updated = menu.getBoundingClientRect();
+        if (updated.right > vw - margin) {
+          menu.style.right = `${Math.ceil(updated.right - (vw - margin))}px`;
+        } else if (updated.left < margin) {
+          menu.style.right = `${-Math.max(0, Math.ceil(margin - updated.left))}px`;
+        }
+        void shiftLeft;
+      } else if (rect.left < margin) {
+        menu.style.left = `${Math.ceil(margin - rect.left)}px`;
+        menu.style.right = 'auto';
+      }
+    }
+    if (vh > 0 && rect.bottom > vh - margin) {
+      const spaceAbove = rect.top;
+      const spaceBelow = vh - rect.top;
+      if (spaceAbove > spaceBelow && spaceAbove >= Math.min(rect.height, 120)) {
+        menu.style.top = 'auto';
+        menu.style.bottom = 'calc(100% + 4px)';
+      }
+    }
+  }
+
   _closeDrawerOverflowMenu() {
     if (!this.container) return;
     const menu = this.container.querySelector('#cl-drawer-overflow-menu');
@@ -7935,12 +7975,148 @@ class CodeLabWorkbench {
     if (!menu || !btn) return;
     const opening = menu.hidden || !menu.classList.contains('open');
     if (opening) {
+      this._closeTermActionsOverflowMenu();
       this._syncDrawerOverflowMenu();
       menu.hidden = false;
       menu.classList.add('open');
       btn.setAttribute('aria-expanded', 'true');
+      this._positionDrawerPopoverMenu(menu);
     } else {
       this._closeDrawerOverflowMenu();
+    }
+  }
+
+  _closeTermActionsOverflowMenu() {
+    if (!this.container) return;
+    const menu = this.container.querySelector('#cl-term-actions-overflow-menu');
+    const btn = this.container.querySelector('#cl-term-actions-overflow-btn');
+    if (menu) {
+      menu.hidden = true;
+      menu.classList.remove('open');
+    }
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  _toggleTermActionsOverflowMenu() {
+    if (!this.container) return;
+    const menu = this.container.querySelector('#cl-term-actions-overflow-menu');
+    const btn = this.container.querySelector('#cl-term-actions-overflow-btn');
+    if (!menu || !btn) return;
+    const opening = menu.hidden || !menu.classList.contains('open');
+    if (opening) {
+      this._closeDrawerOverflowMenu();
+      this._syncTermActionsOverflowMenu();
+      menu.hidden = false;
+      menu.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+      this._positionDrawerPopoverMenu(menu);
+    } else {
+      this._closeTermActionsOverflowMenu();
+    }
+  }
+
+  _syncTermActionsOverflowMenu() {
+    if (!this.container) return;
+    const menu = this.container.querySelector('#cl-term-actions-overflow-menu');
+    if (!menu) return;
+    const items = [];
+    if (this._isInlineToolbarControlHidden('#cl-drawer-term-actions > #cl-find-terminal-btn')) {
+      items.push({
+        action: 'find-in-terminal',
+        label: 'Find in Terminal',
+        icon: CL_ICONS.search || ''
+      });
+    }
+    if (this._isInlineToolbarControlHidden('#cl-drawer-term-actions > #cl-new-terminal-btn')) {
+      items.push({
+        action: 'new-terminal-session',
+        label: 'New Terminal',
+        icon: CL_ICONS.plus || ''
+      });
+    }
+    if (this._isInlineToolbarControlHidden('#cl-drawer-term-actions > #cl-split-terminal-btn')) {
+      items.push({
+        action: 'split-terminal-session',
+        label: 'Split Terminal',
+        icon: CL_ICONS.splitHorizontal || ''
+      });
+    }
+    if (this._isInlineToolbarControlHidden('#cl-drawer-term-actions > #cl-kill-terminal-btn')) {
+      items.push({
+        action: 'kill-terminal-session',
+        label: 'Kill Terminal',
+        icon: CL_ICONS.trash || ''
+      });
+    }
+    if (
+      this._isInlineToolbarControlHidden(
+        "#cl-drawer-term-actions > [data-cl-action='clear-terminal']"
+      )
+    ) {
+      items.push({
+        action: 'clear-terminal',
+        label: 'Clear Terminal',
+        icon: CL_ICONS.discard || CL_ICONS.close || ''
+      });
+    }
+    if (
+      this.linux &&
+      this._isInlineToolbarControlHidden('#cl-drawer-term-actions > #cl-linux-reset-btn')
+    ) {
+      items.push({
+        action: 'linux-reset',
+        label: 'Reset machine',
+        icon: CL_ICONS.refresh || ''
+      });
+    }
+    menu.innerHTML = items
+      .map(
+        (it) => `
+          <button
+            type="button"
+            role="menuitem"
+            class="codelab-term-actions-overflow__item"
+            data-cl-action="${it.action}"
+          >
+            <span class="codelab-term-actions-overflow__icon">${it.icon}</span>
+            <span class="codelab-term-actions-overflow__label">${escapeHtml(it.label)}</span>
+          </button>
+        `
+      )
+      .join('');
+  }
+
+  _observeDrawerBarResize() {
+    if (!this.container || typeof ResizeObserver === 'undefined') return;
+    const drawerBar = this.container.querySelector('.codelab-drawer__bar');
+    if (!drawerBar) return;
+    if (this._drawerBarResizeObserver && this._drawerBarObservedEl === drawerBar) return;
+    if (this._drawerBarResizeObserver) {
+      this._drawerBarResizeObserver.disconnect();
+      this._drawerBarResizeObserver = null;
+    }
+    this._drawerBarObservedEl = drawerBar;
+    this._drawerBarResizeObserver = new ResizeObserver(() => {
+      if (this._drawerBarResizeRaf) return;
+      const schedule =
+        typeof requestAnimationFrame === 'function'
+          ? requestAnimationFrame
+          : (fn) => setTimeout(fn, 0);
+      this._drawerBarResizeRaf = schedule(() => {
+        this._drawerBarResizeRaf = null;
+        this._syncDrawerOverflowMenu();
+      });
+    });
+    try {
+      this._drawerBarResizeObserver.observe(drawerBar);
+      const drawerActions = this.container.querySelector('.codelab-drawer__actions');
+      if (drawerActions) {
+        this._drawerBarResizeObserver.observe(drawerActions);
+      }
+    } catch (_err) {
+      void _err;
     }
   }
 
@@ -8155,6 +8331,8 @@ class CodeLabWorkbench {
 
   _syncDrawerOverflowMenu() {
     if (!this.container) return;
+    this._observeDrawerBarResize();
+    const drawerBar = this.container.querySelector('.codelab-drawer__bar');
     const drawerTabs = this.container.querySelector('.codelab-drawer__tabs');
     const isSingleSql = this._isSingleFileSqlMode();
     const builtInTabs = [
@@ -8170,9 +8348,44 @@ class CodeLabWorkbench {
       'inspector',
       'observability'
     ];
+    const problemsCount =
+      this._diagnosticsStore && typeof this._diagnosticsStore.getAll === 'function'
+        ? this._diagnosticsStore.getAll().length
+        : 0;
+    const openPortsCount =
+      this.portTable && typeof this.portTable.listServers === 'function'
+        ? this.portTable.listServers().length
+        : 0;
+    const networkReqCount = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+    const builtInMeta = {
+      'sql-results': { label: 'Query Results', icon: CL_ICONS.database || '', badge: '' },
+      problems: {
+        label: 'Problems',
+        icon: CL_ICONS.warning || '',
+        badge: problemsCount > 0 ? `${problemsCount}` : ''
+      },
+      output: { label: 'Output', icon: CL_ICONS.code || '', badge: '' },
+      terminal: { label: 'Terminal', icon: CL_ICONS.terminal || '', badge: '' },
+      tests: { label: 'Tests', icon: CL_ICONS.check || '', badge: '' },
+      ports: {
+        label: 'Ports',
+        icon: CL_ICONS.radio || '',
+        badge: openPortsCount > 0 ? `${openPortsCount}` : ''
+      },
+      stdin: { label: 'Stdin', icon: CL_ICONS.keyboard || '', badge: '' },
+      preview: { label: 'Preview', icon: CL_ICONS.globe || '', badge: '' },
+      network: {
+        label: 'Network',
+        icon: CL_ICONS.activity || '',
+        badge: networkReqCount > 0 ? `${networkReqCount}` : ''
+      },
+      inspector: { label: 'Inspector', icon: CL_ICONS.database || '', badge: '' },
+      observability: { label: 'Observability', icon: CL_ICONS.activity || '', badge: '' }
+    };
+
+    const movedStripTabs = [];
     if (drawerTabs) {
-      let hasZeroTabIndex = false;
-      let firstVisibleTab = null;
+      const candidateTabs = [];
       for (const tabId of builtInTabs) {
         const el = drawerTabs.querySelector(`[data-cl-drawertab="${tabId}"]`);
         if (!el) continue;
@@ -8180,24 +8393,134 @@ class CodeLabWorkbench {
         if (el.style) {
           el.style.display = visible ? (tabId === 'sql-results' ? 'inline-flex' : '') : 'none';
         }
-        if (visible && !firstVisibleTab) firstVisibleTab = el;
-        const isActive = this.drawerTab === tabId;
-        if (typeof el.setAttribute === 'function') {
-          el.setAttribute('tabindex', visible && isActive ? '0' : '-1');
+        if (visible) {
+          candidateTabs.push({ id: tabId, el, isPlugin: false });
         }
-        if (visible && isActive) hasZeroTabIndex = true;
       }
       if (typeof drawerTabs.querySelectorAll === 'function') {
         drawerTabs.querySelectorAll('[data-cl-plugin-tab="true"]').forEach((el) => {
-          const isActive =
-            typeof el.getAttribute === 'function' &&
-            el.getAttribute('data-cl-drawertab') === this.drawerTab;
-          if (!firstVisibleTab) firstVisibleTab = el;
-          if (typeof el.setAttribute === 'function') {
-            el.setAttribute('tabindex', isActive ? '0' : '-1');
-          }
-          if (isActive) hasZeroTabIndex = true;
+          const id =
+            typeof el.getAttribute === 'function' ? el.getAttribute('data-cl-drawertab') : null;
+          if (!id) return;
+          if (el.style) el.style.display = '';
+          candidateTabs.push({ id, el, isPlugin: true });
         });
+      }
+
+      // Dynamically move non-active tabs into #cl-drawer-overflow-menu when the bar is too narrow
+      // so the active tab is always visible in full and no tab label clips mid-word.
+      const barWidth =
+        drawerBar && typeof drawerBar.clientWidth === 'number' ? drawerBar.clientWidth : 0;
+      if (
+        barWidth > 0 &&
+        candidateTabs.length > 1 &&
+        typeof window !== 'undefined' &&
+        typeof window.getComputedStyle === 'function'
+      ) {
+        const barStyle = window.getComputedStyle(drawerBar);
+        const padL = parseFloat(barStyle.paddingLeft || '0') || 0;
+        const padR = parseFloat(barStyle.paddingRight || '0') || 0;
+        const barGap = parseFloat(barStyle.columnGap || barStyle.gap || '8') || 0;
+        const tabsStyle = window.getComputedStyle(drawerTabs);
+        const tabGap = parseFloat(tabsStyle.columnGap || tabsStyle.gap || '2') || 0;
+
+        const actionsEl = this.container.querySelector('.codelab-drawer__actions');
+        const hudEl = this.container.querySelector('#cl-telemetry-hud');
+        const overflowHostEl = this.container.querySelector('#cl-drawer-overflow');
+
+        let reserved = padL + padR;
+        let visibleSiblings = 0;
+        if (actionsEl && typeof actionsEl.getBoundingClientRect === 'function') {
+          const aRect = actionsEl.getBoundingClientRect();
+          if (aRect.width > 0) {
+            reserved += Math.ceil(aRect.width);
+            visibleSiblings += 1;
+          }
+        }
+        if (hudEl && typeof hudEl.getBoundingClientRect === 'function') {
+          const hRect = hudEl.getBoundingClientRect();
+          if (hRect.width > 0) {
+            reserved += Math.ceil(hRect.width);
+            visibleSiblings += 1;
+          }
+        }
+        // Always reserve space for the "..." panel overflow button when tabs may overflow
+        let overflowW = 26;
+        if (overflowHostEl && typeof overflowHostEl.getBoundingClientRect === 'function') {
+          const oRect = overflowHostEl.getBoundingClientRect();
+          if (oRect.width > 0) overflowW = Math.ceil(oRect.width);
+        }
+        reserved += overflowW;
+        visibleSiblings += 1;
+        // Gaps between tabs, overflow, optional hud, and actions
+        reserved += barGap * visibleSiblings;
+
+        const availableWidth = Math.max(0, Math.floor(barWidth - reserved));
+        const widths = new Map();
+        let totalNeeded = 0;
+        for (let i = 0; i < candidateTabs.length; i++) {
+          const entry = candidateTabs[i];
+          const w =
+            typeof entry.el.getBoundingClientRect === 'function'
+              ? Math.ceil(entry.el.getBoundingClientRect().width)
+              : 0;
+          widths.set(entry.id, w);
+          totalNeeded += w + (i > 0 ? tabGap : 0);
+        }
+
+        if (totalNeeded > availableWidth) {
+          const activeEntry =
+            candidateTabs.find((t) => t.id === this.drawerTab) || candidateTabs[0];
+          const keptIds = new Set();
+          let used = 0;
+          if (activeEntry) {
+            keptIds.add(activeEntry.id);
+            used = widths.get(activeEntry.id) || 0;
+          }
+          for (const entry of candidateTabs) {
+            if (keptIds.has(entry.id)) continue;
+            const w = widths.get(entry.id) || 0;
+            if (used + tabGap + w <= availableWidth) {
+              keptIds.add(entry.id);
+              used += tabGap + w;
+            }
+          }
+          for (const entry of candidateTabs) {
+            if (!keptIds.has(entry.id)) {
+              if (entry.el.style) entry.el.style.display = 'none';
+              const meta = builtInMeta[entry.id] || {
+                label: (entry.el.textContent || entry.id).trim(),
+                icon: CL_ICONS.box || '',
+                badge: ''
+              };
+              movedStripTabs.push({
+                id: entry.id,
+                label: meta.label,
+                icon: meta.icon,
+                badge: meta.badge
+              });
+            }
+          }
+        }
+      }
+
+      let hasZeroTabIndex = false;
+      let firstVisibleTab = null;
+      for (const entry of candidateTabs) {
+        const isVisible = !entry.el.style || entry.el.style.display !== 'none';
+        if (isVisible && !firstVisibleTab) firstVisibleTab = entry.el;
+        const isActive = this.drawerTab === entry.id;
+        if (typeof entry.el.setAttribute === 'function') {
+          entry.el.setAttribute('tabindex', isVisible && isActive ? '0' : '-1');
+        }
+        if (isVisible && isActive) hasZeroTabIndex = true;
+      }
+      for (const tabId of builtInTabs) {
+        const el = drawerTabs.querySelector(`[data-cl-drawertab="${tabId}"]`);
+        if (!el) continue;
+        if (el.style && el.style.display === 'none' && typeof el.setAttribute === 'function') {
+          el.setAttribute('tabindex', '-1');
+        }
       }
       if (
         !hasZeroTabIndex &&
@@ -8213,37 +8536,36 @@ class CodeLabWorkbench {
     const overflowMenu = this.container.querySelector('#cl-drawer-overflow-menu');
     if (!overflowHost || !overflowBtn || !overflowMenu) return;
 
-    const openPortsCount =
-      this.portTable && typeof this.portTable.listServers === 'function'
-        ? this.portTable.listServers().length
-        : 0;
-    const networkReqCount = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+    const items = [...movedStripTabs];
+    const seenIds = new Set(items.map((it) => it.id));
+    const pushItem = (item) => {
+      if (seenIds.has(item.id)) return;
+      seenIds.add(item.id);
+      items.push(item);
+    };
 
-    const items = [];
     if (!this._hasDrawerTests() && !isSingleSql) {
-      items.push({ id: 'tests', label: 'Tests', icon: CL_ICONS.check || '', badge: '' });
+      pushItem({ id: 'tests', label: 'Tests', icon: CL_ICONS.check || '', badge: '' });
     }
     if (!isSingleSql) {
-      items.push(
-        {
-          id: 'ports',
-          label: 'Ports',
-          icon: CL_ICONS.radio || '',
-          badge: openPortsCount > 0 ? `${openPortsCount}` : ''
-        },
-        { id: 'stdin', label: 'Stdin', icon: CL_ICONS.keyboard || '', badge: '' },
-        { id: 'preview', label: 'Preview', icon: CL_ICONS.globe || '', badge: '' },
-        {
-          id: 'network',
-          label: 'Network',
-          icon: CL_ICONS.activity || '',
-          badge: networkReqCount > 0 ? `${networkReqCount}` : ''
-        },
-        { id: 'inspector', label: 'Inspector', icon: CL_ICONS.database || '', badge: '' }
-      );
+      pushItem({
+        id: 'ports',
+        label: 'Ports',
+        icon: CL_ICONS.radio || '',
+        badge: openPortsCount > 0 ? `${openPortsCount}` : ''
+      });
+      pushItem({ id: 'stdin', label: 'Stdin', icon: CL_ICONS.keyboard || '', badge: '' });
+      pushItem({ id: 'preview', label: 'Preview', icon: CL_ICONS.globe || '', badge: '' });
+      pushItem({
+        id: 'network',
+        label: 'Network',
+        icon: CL_ICONS.activity || '',
+        badge: networkReqCount > 0 ? `${networkReqCount}` : ''
+      });
+      pushItem({ id: 'inspector', label: 'Inspector', icon: CL_ICONS.database || '', badge: '' });
     }
     if (this.kernel) {
-      items.push({
+      pushItem({
         id: 'observability',
         label: 'Observability',
         icon: CL_ICONS.activity || '',
@@ -8822,6 +9144,10 @@ class CodeLabWorkbench {
                       <button type="button" class="codelab-btn codelab-btn--icon codelab-btn--ctrl-c" id="cl-ctrl-c-btn" data-cl-action="interrupt" title="Send Ctrl+C — interrupt a running command" aria-label="Send Ctrl+C interrupt">^C</button>
                       <button type="button" class="codelab-btn codelab-btn--icon" data-cl-action="clear-terminal" title="${escapeHtml(this._formatTitleWithShortcut('Clear Terminal', null, 'Mod+k'))}" aria-label="Clear Terminal">Clear</button>
                       ${this.linux ? `<button type="button" class="codelab-btn codelab-btn--icon" id="cl-linux-reset-btn" data-cl-action="linux-reset" title="Reset the Linux machine to the start of this step" aria-label="Reset machine (Linux)">Reset machine</button>` : ''}
+                      <div class="codelab-term-actions-overflow" id="cl-term-actions-overflow">
+                        <button type="button" class="codelab-btn codelab-btn--icon codelab-term-actions-overflow__btn" id="cl-term-actions-overflow-btn" data-cl-action="toggle-term-actions-overflow" aria-haspopup="menu" aria-expanded="false" aria-label="More Terminal Actions" title="More Terminal Actions">${CL_ICONS.moreVertical || CL_ICONS.more}</button>
+                        <div class="codelab-term-actions-overflow__menu" id="cl-term-actions-overflow-menu" role="menu" hidden></div>
+                      </div>
                     </div>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-maximize-drawer-btn" data-cl-action="maximize-drawer" title="Maximize / Restore Panel Size" aria-label="Maximize or Restore Panel Size" aria-pressed="${this.panelMaximized ? 'true' : 'false'}">${this.panelMaximized ? CL_ICONS.chevronDown : CL_ICONS.chevronUp}</button>
                     <button type="button" class="codelab-btn codelab-btn--icon" id="cl-close-drawer-btn" data-cl-action="close-drawer" title="${escapeHtml(this._formatTitleWithShortcut('Close Panel', 'workbench.action.togglePanel'))}" aria-label="Close Panel">${CL_ICONS.close}</button>
@@ -15183,6 +15509,7 @@ class CodeLabWorkbench {
       if (termActions && termActions.style) {
         const showTermActions = this.drawerTab === 'terminal' && !this._isSingleFileSqlMode();
         termActions.style.display = showTermActions ? 'inline-flex' : 'none';
+        if (!showTermActions) this._closeTermActionsOverflowMenu();
       }
       const drawer = this.container.querySelector('#cl-drawer');
       if (drawer) drawer.classList.remove('is-minimized');
@@ -19422,6 +19749,18 @@ class CodeLabWorkbench {
           this._closeToolbarOverflowMenu();
           return;
         }
+        const termActionsOverflowMenu = this.container.querySelector(
+          '#cl-term-actions-overflow-menu'
+        );
+        if (
+          termActionsOverflowMenu &&
+          termActionsOverflowMenu.classList &&
+          termActionsOverflowMenu.classList.contains('open')
+        ) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          this._closeTermActionsOverflowMenu();
+          return;
+        }
         if (this._isNarrowLayout && this._closeMobileDrawers()) {
           if (typeof e.preventDefault === 'function') e.preventDefault();
           return;
@@ -20497,6 +20836,17 @@ class CodeLabWorkbench {
           this._closeDrawerOverflowMenu();
           return;
         }
+        const termActionsOverflowMenu =
+          this.container && this.container.querySelector('#cl-term-actions-overflow-menu');
+        if (
+          termActionsOverflowMenu &&
+          termActionsOverflowMenu.classList &&
+          termActionsOverflowMenu.classList.contains('open')
+        ) {
+          e.preventDefault();
+          this._closeTermActionsOverflowMenu();
+          return;
+        }
       }
       if (e.key === 'Escape' && this.folderSwitcherOpen) {
         this.folderSwitcherOpen = false;
@@ -21177,6 +21527,19 @@ class CodeLabWorkbench {
         this._closeDrawerOverflowMenu();
       }
 
+      const termActionsOverflowToggle = e.target.closest(
+        '[data-cl-action="toggle-term-actions-overflow"]'
+      );
+      if (termActionsOverflowToggle) {
+        e.stopPropagation();
+        this._toggleTermActionsOverflowMenu();
+        return;
+      }
+
+      if (!e.target.closest('#cl-term-actions-overflow')) {
+        this._closeTermActionsOverflowMenu();
+      }
+
       const toolbarOverflowToggle = e.target.closest('[data-cl-action="toggle-toolbar-overflow"]');
       if (toolbarOverflowToggle) {
         e.stopPropagation();
@@ -21236,6 +21599,9 @@ class CodeLabWorkbench {
         const action = actionBtn.dataset.clAction || actionBtn.dataset.action;
         if (actionBtn.closest('#cl-toolbar-overflow-menu')) {
           this._closeToolbarOverflowMenu();
+        }
+        if (actionBtn.closest('#cl-term-actions-overflow-menu')) {
+          this._closeTermActionsOverflowMenu();
         }
         if (action === 'run-code') this.runCode();
         else if (action === 'open-cloud-launcher') {
@@ -37903,6 +38269,15 @@ class CodeLabWorkbench {
     if (this._tabsResizeObserver) {
       this._tabsResizeObserver.disconnect();
       this._tabsResizeObserver = null;
+    }
+    if (this._drawerBarResizeObserver) {
+      this._drawerBarResizeObserver.disconnect();
+      this._drawerBarResizeObserver = null;
+    }
+    this._drawerBarObservedEl = null;
+    if (this._drawerBarResizeRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._drawerBarResizeRaf);
+      this._drawerBarResizeRaf = null;
     }
     if (
       this._swMessageHandler &&
