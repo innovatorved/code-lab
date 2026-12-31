@@ -4488,6 +4488,340 @@ async function runTier4() {
       }
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.22',
+    'Single-file deletion undo restores content, dirty flag, VFS, open/pinned tabs, and modal copy omits permanent claim',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-single-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'index.js': 'console.log("index");\n',
+          'utils.js': 'export const answer = 42;\n',
+          'notes.md': '# Notes\n'
+        });
+        wb.openFile('index.js');
+        wb.openFile('utils.js');
+        wb.openFile('notes.md');
+        wb.openFile('utils.js');
+        const primaryGrp = wb.editorGroups[0];
+        primaryGrp.pinnedTabs = ['utils.js'];
+        wb._dirtyFiles.add('utils.js');
+        wb._savedSnapshot['utils.js'] = 'export const answer = 41;\n';
+
+        // Confirm modal copy must not claim deletion is permanent
+        const confirmPromise = wb._confirmDeletePath('file', 'utils.js');
+        const descEl = wb.container.querySelector('#cl-delete-modal-desc');
+        assert.ok(descEl, 'Delete confirmation dialog should render description');
+        assert.ok(
+          !/permanently/i.test(descEl.textContent),
+          `Delete modal copy must not claim permanent deletion, got: ${descEl.textContent}`
+        );
+        const cancelBtn = wb.container.querySelector('[data-cl-action="cancel-delete"]');
+        assert.ok(cancelBtn);
+        cancelBtn.click();
+        void confirmPromise;
+
+        assert.equal(wb.deleteFile('utils.js', { force: true }), true);
+        assert.equal(wb.files['utils.js'], undefined, 'Deleted file should be removed');
+        assert.equal(
+          wb._deleteUndoStack.length,
+          1,
+          'Deleting a file should push one transaction onto _deleteUndoStack'
+        );
+
+        const res = wb.undoLastDelete();
+        assert.equal(res.undone, true, 'undoLastDelete should succeed');
+        assert.deepEqual(res.restoredFiles, ['utils.js']);
+        assert.equal(wb.files['utils.js'], 'export const answer = 42;\n');
+        assert.equal(wb._dirtyFiles.has('utils.js'), true, 'Dirty flag should be restored');
+        assert.equal(
+          wb._savedSnapshot['utils.js'],
+          'export const answer = 41;\n',
+          'Saved snapshot baseline should be restored'
+        );
+        assert.equal(primaryGrp.activeFile, 'utils.js', 'Active file should be restored');
+        assert.ok(primaryGrp.openTabs.includes('utils.js'), 'Open tab should be restored');
+        assert.ok(primaryGrp.pinnedTabs.includes('utils.js'), 'Pinned tab should be restored');
+        if (wb.shell && wb.shell.vfs && typeof wb.shell.vfs.readFile === 'function') {
+          const vfsContent = wb.shell.vfs.readFile(`${wb.cwd}/utils.js`);
+          assert.equal(vfsContent, 'export const answer = 42;\n', 'VFS file should be restored');
+        }
+        assert.equal(wb._deleteUndoStack.length, 0, 'Stack should be empty after undoing');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.23',
+    'Recursive folder deletion undo restores nested files, empty subfolders, and collapsed state',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-folder-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'README.md': '# Root\n',
+          'src/app.js': 'export const app = true;\n',
+          'src/nested/helper.js': 'export const help = () => 1;\n'
+        });
+        wb.createFolder('src/empty-sub');
+        wb.createFolder('src/nested/deep-empty');
+        wb.collapsedFolders.add('src/nested');
+        wb.openFile('src/app.js');
+
+        assert.equal(wb.deleteFolder('src', { force: true }), true);
+        assert.equal(wb.files['src/app.js'], undefined);
+        assert.equal(wb.files['src/nested/helper.js'], undefined);
+        assert.equal(wb.folders.has('src'), false);
+        assert.equal(wb.folders.has('src/empty-sub'), false);
+        assert.equal(wb.folders.has('src/nested/deep-empty'), false);
+
+        const res = wb.undoLastDelete();
+        assert.equal(res.undone, true);
+        assert.equal(wb.files['src/app.js'], 'export const app = true;\n');
+        assert.equal(wb.files['src/nested/helper.js'], 'export const help = () => 1;\n');
+        assert.equal(wb.folders.has('src'), true, 'Root deleted folder should be restored');
+        assert.equal(wb.folders.has('src/empty-sub'), true, 'Empty subfolder should be restored');
+        assert.equal(
+          wb.folders.has('src/nested/deep-empty'),
+          true,
+          'Deep empty subfolder should be restored'
+        );
+        assert.equal(
+          wb.collapsedFolders.has('src/nested'),
+          true,
+          'Collapsed folder state should be restored'
+        );
+        assert.equal(wb.editorGroups[0].activeFile, 'src/app.js');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.24',
+    'Actionable Undo toast button restores deleted file and silent mode suppresses toast',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-toast-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        });
+        const toastHost = wb.container.querySelector('#cl-toast-container');
+        assert.ok(toastHost, 'Toast container must exist');
+
+        // Silent delete must record undo transaction without showing a toast
+        toastHost.innerHTML = '';
+        assert.equal(wb.deleteFile('a.js', { force: true, silent: true }), true);
+        assert.equal(
+          toastHost.querySelectorAll('.codelab-toast').length,
+          0,
+          'Silent delete must not render a toast'
+        );
+        assert.equal(wb._deleteUndoStack.length, 1);
+
+        // Non-silent delete must show an actionable Undo toast
+        assert.equal(wb.deleteFile('b.js', { force: true }), true);
+        const actionBtn = toastHost.querySelector('[data-cl-toast-action="true"]');
+        assert.ok(actionBtn, 'Delete toast should render an Undo action button');
+        assert.equal(actionBtn.textContent.trim(), 'Undo');
+
+        actionBtn.click();
+        assert.equal(
+          wb.files['b.js'],
+          'const b = 2;\n',
+          'Clicking Undo toast button must restore b.js'
+        );
+        assert.equal(
+          wb.files['a.js'],
+          undefined,
+          'Clicking b.js Undo toast must only restore its own transaction'
+        );
+        assert.equal(wb._deleteUndoStack.length, 1, 'a.js transaction should remain on stack');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.25',
+    'Explorer Ctrl+Z and Command Palette File: Undo Last Delete restore deleted entries',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-triggers-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'keep.js': 'const keep = 1;\n',
+          'first.js': 'const first = 1;\n',
+          'second.js': 'const second = 2;\n'
+        });
+
+        assert.equal(wb.deleteFile('first.js', { force: true, silent: true }), true);
+        assert.equal(wb.deleteFile('second.js', { force: true, silent: true }), true);
+
+        const explorerList = wb.container.querySelector('#cl-explorer-list');
+        assert.ok(explorerList, 'Explorer list must exist');
+
+        // Ctrl+Z inside an input in explorer must be ignored
+        const inputEl = document.createElement('input');
+        explorerList.appendChild(inputEl);
+        const inputEv = new DOMEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true });
+        inputEl.dispatchEvent(inputEv);
+        assert.equal(
+          wb.files['second.js'],
+          undefined,
+          'Ctrl+Z inside an input must not trigger delete undo'
+        );
+        inputEl.remove();
+
+        // Ctrl+Z inside #cl-explorer-list outside input must restore second.js
+        const fileItem = explorerList.querySelector('.codelab-file-item[data-cl-file="keep.js"]');
+        assert.ok(fileItem, 'Remaining file item should be rendered in explorer');
+        const explorerEv = new DOMEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true });
+        fileItem.dispatchEvent(explorerEv);
+        assert.equal(
+          wb.files['second.js'],
+          'const second = 2;\n',
+          'Explorer Ctrl+Z must restore the most recently deleted file'
+        );
+
+        // Command palette must expose File: Undo Last Delete and restore first.js
+        const commands = wb._getPaletteCommands();
+        const undoDeleteCmd = commands.find((c) => c.id === 'undo-delete');
+        assert.ok(undoDeleteCmd, 'Command palette must register undo-delete command');
+        assert.equal(undoDeleteCmd.label, 'File: Undo Last Delete');
+        undoDeleteCmd.action();
+        assert.equal(
+          wb.files['first.js'],
+          'const first = 1;\n',
+          'Command palette File: Undo Last Delete must restore first.js'
+        );
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.26',
+    'Deletion undo stack caps at 20 entries, clears on reset/setFiles, and avoids overwriting path conflicts',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-edge-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        // 1. 20-entry stack eviction
+        const manyFiles = {};
+        for (let i = 1; i <= 25; i++) {
+          manyFiles[`file-${i}.js`] = `// file ${i}\n`;
+        }
+        wb.setFiles(manyFiles);
+        for (let i = 1; i <= 25; i++) {
+          wb.deleteFile(`file-${i}.js`, { force: true, silent: true });
+        }
+        assert.equal(
+          wb._deleteUndoStack.length,
+          20,
+          'Deletion undo stack must be capped at 20 entries'
+        );
+        assert.equal(
+          wb._deleteUndoStack[0].targetPath,
+          'file-6.js',
+          'Oldest entries beyond 20 must be evicted FIFO'
+        );
+        assert.equal(wb._deleteUndoStack[19].targetPath, 'file-25.js');
+
+        // 2. setFiles clears deletion undo stack
+        wb.setFiles({ 'fresh.js': 'const fresh = 1;\n' });
+        assert.equal(wb._deleteUndoStack.length, 0, 'setFiles must clear _deleteUndoStack');
+
+        // 3. resetLab clears deletion undo stack
+        wb.deleteFile('fresh.js', { force: true, silent: true });
+        assert.equal(wb._deleteUndoStack.length, 1);
+        wb.resetLab({ force: true });
+        assert.equal(wb._deleteUndoStack.length, 0, 'resetLab must clear _deleteUndoStack');
+
+        // 4. Path conflict handling must not overwrite newly created files
+        wb.setFiles({
+          'conflict.js': 'const original = 1;\n',
+          'dir/a.js': 'const origA = 1;\n',
+          'dir/b.js': 'const origB = 2;\n'
+        });
+        wb.deleteFile('conflict.js', { force: true, silent: true });
+        wb.createFile('conflict.js', 'const newerWork = 999;\n');
+        const singleConflictRes = wb.undoLastDelete({ silent: true });
+        assert.equal(
+          singleConflictRes.undone,
+          false,
+          'Conflicting single-file undo must not overwrite'
+        );
+        assert.equal(singleConflictRes.conflict, true);
+        assert.deepEqual(singleConflictRes.conflictedPaths, ['conflict.js']);
+        assert.equal(
+          wb.files['conflict.js'],
+          'const newerWork = 999;\n',
+          'Newer file content must remain intact'
+        );
+
+        // Folder partial conflict: recreate dir/a.js, undo folder should restore dir/b.js without overwriting dir/a.js
+        wb.deleteFolder('dir', { force: true, silent: true });
+        wb.createFile('dir/a.js', 'const newerA = 777;\n');
+        const folderConflictRes = wb.undoLastDelete({ silent: true });
+        assert.equal(folderConflictRes.undone, true);
+        assert.equal(folderConflictRes.partial, true);
+        assert.deepEqual(folderConflictRes.conflictedPaths, ['dir/a.js']);
+        assert.deepEqual(folderConflictRes.restoredFiles, ['dir/b.js']);
+        assert.equal(
+          wb.files['dir/a.js'],
+          'const newerA = 777;\n',
+          'Recreated file inside deleted folder must not be overwritten'
+        );
+        assert.equal(
+          wb.files['dir/b.js'],
+          'const origB = 2;\n',
+          'Non-conflicting sibling file inside deleted folder should be restored'
+        );
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────
