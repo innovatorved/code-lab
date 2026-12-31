@@ -1809,8 +1809,19 @@
             }
             if (launchSeq !== pendingLaunchSeq) return;
           }
-          const ide = ensureIde({ labId, title: targetRepo, repo: targetRepo });
+          const ide = ensureIde({ labId, title: targetRepo });
           const activeLabId = (ide && ide.labId) || labId;
+          if (ide) {
+            ide.repo = targetRepo;
+            ide.title = targetRepo;
+            if (typeof ide._registerWorkspaceMetaInStorage === 'function') {
+              ide._registerWorkspaceMetaInStorage({
+                repo: targetRepo,
+                title: targetRepo,
+                kind: 'repo'
+              });
+            }
+          }
           replaceUrlParams({ repo: targetRepo, workspace: activeLabId });
           saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: activeLabId });
           updateTopbarWorkspaceLabel(targetRepo);
@@ -2522,11 +2533,25 @@
                 labId: targetWorkspaceId,
                 blank: false,
                 files: {},
-                title: recoveredTitle,
-                ...(recoveredRepo ? { repo: recoveredRepo } : {})
+                title: recoveredTitle
               }
             : { labId: targetWorkspaceId, blank: isBlank, files: {} }
         );
+        if (isRepo && ide) {
+          if (recoveredRepo) {
+            ide.repo = recoveredRepo;
+          }
+          if (recoveredTitle) {
+            ide.title = recoveredTitle;
+          }
+          if (recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
+            ide._registerWorkspaceMetaInStorage({
+              repo: recoveredRepo,
+              title: recoveredTitle,
+              kind: 'repo'
+            });
+          }
+        }
         hideLandingOverlay({ restoreFocus: false });
         saveSessionMeta(
           isRepo

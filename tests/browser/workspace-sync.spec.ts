@@ -331,6 +331,12 @@ test('switching from ?demo=sql to a cached repository syncs URL, top bar label, 
     );
   }, cachedLabId);
 
+  let githubApiRequests = 0;
+  await page.route('https://api.github.com/**', (route) => {
+    githubApiRequests += 1;
+    return route.abort();
+  });
+
   // Open the launcher and click the cached repository chip.
   await page.click('#open-launcher-btn');
   await expect(page.locator('#landing-overlay')).not.toHaveClass(/hidden/);
@@ -340,6 +346,7 @@ test('switching from ?demo=sql to a cached repository syncs URL, top bar label, 
   await expect
     .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
     .toBe(cachedLabId);
+  expect(githubApiRequests).toBe(0);
 
   // URL must drop ?demo=sql and reflect the cached repository and workspace.
   const urlAfterSwitch = new URL(page.url());
@@ -372,6 +379,7 @@ test('switching from ?demo=sql to a cached repository syncs URL, top bar label, 
     () => (window as any).__codelabIde?.files?.['README.md']
   );
   expect(restoredReadme).toContain('Cached Todo React');
+  expect(githubApiRequests).toBe(0);
 });
 
 test('loading ?workspace=repo-<slug> directly restores readable repository title from saved workspace metadata and falls back safely', async ({
