@@ -15466,6 +15466,19 @@ class CodeLabWorkbench {
         this.logger.debug('cancelWorkerExecution failed.', err);
       }
     }
+    const pyToolchain =
+      this.pythonToolchain ||
+      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+      null;
+    if (pyToolchain && typeof pyToolchain.interrupt === 'function') {
+      try {
+        if (pyToolchain.interrupt('SIGINT: Interrupted by user (Ctrl+C)')) {
+          cancelledWorker = true;
+        }
+      } catch (err) {
+        this.logger.debug('pythonToolchain.interrupt failed.', err);
+      }
+    }
     const sessionAbort = targetSession ? targetSession.abortController : null;
     const sessionRunning = Boolean(targetSession && targetSession.isRunning);
     const isActiveTarget = !targetSession || targetSession.id === this._activeTerminalSessionId;
@@ -18198,6 +18211,62 @@ class CodeLabWorkbench {
     }
   }
 
+  _ensureSwStdinToken() {
+    if (this._swStdinToken) return this._swStdinToken;
+    let token = '';
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch (err) {
+      this.logger.debug('crypto.getRandomValues unavailable for stdin token.', err);
+    }
+    if (!token) {
+      token =
+        `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`.slice(
+          0,
+          32
+        );
+    }
+    this._swStdinToken = token;
+    return token;
+  }
+
+  _getSwStdinBridge() {
+    return {
+      isReady: () =>
+        Boolean(
+          this._previewSwReady &&
+          this._swStdinToken &&
+          typeof navigator !== 'undefined' &&
+          navigator.serviceWorker &&
+          navigator.serviceWorker.controller
+        ),
+      getEndpoint: () => {
+        if (
+          !this._previewSwReady ||
+          !this._swStdinToken ||
+          typeof location === 'undefined' ||
+          !location ||
+          typeof location.origin !== 'string' ||
+          !location.origin ||
+          location.origin === 'null'
+        ) {
+          return null;
+        }
+        return {
+          url: `${location.origin}/__codelab_stdin/`,
+          token: this._swStdinToken
+        };
+      },
+      setHandler: (fn) => {
+        this._swStdinHandler = typeof fn === 'function' ? fn : null;
+      }
+    };
+  }
+
   /**
    * The service worker cannot read workbench options, so the resolved policy
    * is pushed to it over an authenticated workbench handshake. Without this,
@@ -18206,6 +18275,7 @@ class CodeLabWorkbench {
    */
   _pushPreviewCsp(registration) {
     const policy = this._previewPolicy();
+    const stdinToken = this._ensureSwStdinToken();
     const sentWorkers = new Set();
     const send = (worker) => {
       if (!worker || typeof worker.postMessage !== 'function' || sentWorkers.has(worker)) return;
@@ -18220,9 +18290,11 @@ class CodeLabWorkbench {
               this._previewSwConfigReady = true;
             }
           };
-          worker.postMessage({ type: 'codelab:workbench-handshake', csp: policy }, [channel.port2]);
+          worker.postMessage({ type: 'codelab:workbench-handshake', csp: policy, stdinToken }, [
+            channel.port2
+          ]);
         } else {
-          worker.postMessage({ type: 'codelab:workbench-handshake', csp: policy });
+          worker.postMessage({ type: 'codelab:workbench-handshake', csp: policy, stdinToken });
         }
       } catch (err) {
         this.logger.warn('Could not deliver the preview CSP to the service worker.', err);
@@ -18251,9 +18323,38 @@ class CodeLabWorkbench {
 
   _handleServiceWorkerMessage(event) {
     const data = event && event.data;
-    if (!data || data.type !== 'CODELAB_SW_DISPATCH') return;
+    if (!data || typeof data.type !== 'string') return;
     const replyPort = event.ports && event.ports[0];
     if (!replyPort) return;
+    if (data.type === 'CODELAB_SW_STDIN') {
+      if (!this._swStdinToken || data.token !== this._swStdinToken) {
+        replyPort.postMessage({ status: 'error', error: 'Unauthorized stdin request' });
+        return;
+      }
+      if (typeof this._swStdinHandler !== 'function') {
+        replyPort.postMessage({ status: 'error', error: 'No active Python stdin reader' });
+        return;
+      }
+      if (typeof this._flushTerminalStream === 'function') {
+        this._flushTerminalStream();
+      }
+      Promise.resolve(
+        this._swStdinHandler({
+          reqId: data.reqId || '',
+          prompt: data.prompt || '',
+          stdoutSeq: typeof data.stdoutSeq === 'number' ? data.stdoutSeq : 0
+        })
+      )
+        .then((res) => replyPort.postMessage(res || { status: 'eof' }))
+        .catch((err) =>
+          replyPort.postMessage({
+            status: 'error',
+            error: String((err && err.message) || err)
+          })
+        );
+      return;
+    }
+    if (data.type !== 'CODELAB_SW_DISPATCH') return;
     this._dispatchPreviewRequest(data)
       .then((res) => {
         if (res && res.body instanceof ArrayBuffer) {
@@ -45361,6 +45462,14 @@ class CodeLabWorkbench {
       this.linux = null;
       linux.dispose().catch((err) => this.logger.debug('linux dispose skipped.', err));
     }
+    if (this.pythonToolchain && typeof this.pythonToolchain.dispose === 'function') {
+      try {
+        this.pythonToolchain.dispose();
+      } catch (err) {
+        this.logger.debug('pythonToolchain dispose skipped.', err);
+      }
+    }
+    this._swStdinHandler = null;
     if (this._settingsDialog && typeof this._settingsDialog.dispose === 'function') {
       try {
         this._settingsDialog.dispose();

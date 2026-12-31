@@ -19,6 +19,7 @@
 'use strict';
 
 const PREVIEW_PREFIX = '/__preview/';
+const STDIN_PREFIX = '/__codelab_stdin/';
 const DISPATCH_TIMEOUT_MS = 15000;
 const MAX_CONFIG_LENGTH = 8192;
 
@@ -37,6 +38,9 @@ const previewClientIds = new Set();
 
 // Dedicated MessagePorts bound by verified workbenches during handshake.
 const boundWorkbenchPorts = new Set();
+
+// Authenticated stdin tokens bound to verified workbench WindowClient IDs.
+const verifiedStdinTokens = new Map();
 
 function isValidWorkbenchUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return false;
@@ -80,12 +84,33 @@ function applyCspConfig(cspValue, replyPort, fallbackSource) {
   return true;
 }
 
-function bindWorkbenchPort(port) {
+function registerStdinToken(token, clientId) {
+  if (typeof token !== 'string' || token.length < 16 || token.length > 256) return false;
+  if (typeof clientId !== 'string' || !clientId || !verifiedWorkbenchIds.has(clientId))
+    return false;
+  verifiedStdinTokens.set(token, clientId);
+  return true;
+}
+
+function bindWorkbenchPort(port, clientId) {
   if (!port || boundWorkbenchPorts.has(port)) return;
   boundWorkbenchPorts.add(port);
   port.onmessage = (portEvent) => {
     const msg = portEvent && portEvent.data;
-    if (!msg || msg.type !== 'codelab:config') return;
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'codelab:stdin-register') {
+      const ok = registerStdinToken(msg.token, clientId);
+      const ackPort = (portEvent.ports && portEvent.ports[0]) || port;
+      try {
+        if (ackPort && typeof ackPort.postMessage === 'function') {
+          ackPort.postMessage({ type: 'codelab:stdin-ready', ok });
+        }
+      } catch (err) {
+        console.warn('[code-lab] preview-sw: stdin-register ack failed', err);
+      }
+      return;
+    }
+    if (msg.type !== 'codelab:config') return;
     const ackPort = (portEvent.ports && portEvent.ports[0]) || port;
     applyCspConfig(msg.csp, ackPort, null);
   };
@@ -138,9 +163,12 @@ self.addEventListener('message', (event) => {
     if (!clientId) return;
 
     verifiedWorkbenchIds.add(clientId);
+    if (typeof data.stdinToken === 'string') {
+      registerStdinToken(data.stdinToken, clientId);
+    }
     const port = event.ports && event.ports[0] ? event.ports[0] : null;
     if (port) {
-      bindWorkbenchPort(port);
+      bindWorkbenchPort(port, clientId);
     }
 
     if (typeof data.csp === 'string') {
@@ -372,6 +400,99 @@ async function proxyVirtualRequest(event, port, targetPath) {
   });
 }
 
+function jsonStdinResponse(status, payload) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    }
+  });
+}
+
+async function proxyStdinRequest(event) {
+  const request = event.request;
+  if ((request.method || 'GET').toUpperCase() !== 'POST') {
+    return jsonStdinResponse(405, { status: 'error', error: 'Method Not Allowed' });
+  }
+  if (
+    typeof event.clientId === 'string' &&
+    event.clientId &&
+    previewClientIds.has(event.clientId)
+  ) {
+    return jsonStdinResponse(403, { status: 'error', error: 'Forbidden' });
+  }
+  let token = '';
+  try {
+    token = request.headers.get('x-codelab-stdin-token') || '';
+  } catch (err) {
+    console.warn('[code-lab] preview-sw: could not read stdin token header', err);
+  }
+  const targetClientId = token ? verifiedStdinTokens.get(token) : null;
+  if (!targetClientId || !verifiedWorkbenchIds.has(targetClientId)) {
+    return jsonStdinResponse(403, { status: 'error', error: 'Unauthorized stdin request' });
+  }
+
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const targetClient = (clients || []).find(
+    (c) =>
+      c &&
+      typeof c.id === 'string' &&
+      c.id === targetClientId &&
+      verifiedWorkbenchIds.has(c.id) &&
+      isValidWorkbenchSource(c)
+  );
+  if (!targetClient) {
+    return jsonStdinResponse(503, { status: 'error', error: 'No active CodeLab workbench' });
+  }
+
+  let bodyData = {};
+  try {
+    const rawText = await request.text();
+    if (rawText) bodyData = JSON.parse(rawText);
+  } catch (err) {
+    console.warn('[code-lab] preview-sw: malformed stdin request payload', err);
+    return jsonStdinResponse(400, { status: 'error', error: 'Invalid stdin request payload' });
+  }
+
+  const channel = new MessageChannel();
+  const reply = await new Promise((resolve) => {
+    const closePort = () => {
+      try {
+        channel.port1.onmessage = null;
+        if (typeof channel.port1.close === 'function') channel.port1.close();
+      } catch (err) {
+        console.debug('[code-lab] preview-sw: stdin port1.close failed', err);
+      }
+    };
+    channel.port1.onmessage = (messageEvent) => {
+      closePort();
+      resolve(messageEvent.data || { status: 'eof' });
+    };
+    try {
+      targetClient.postMessage(
+        {
+          type: 'CODELAB_SW_STDIN',
+          token,
+          reqId: typeof bodyData.reqId === 'string' ? bodyData.reqId : '',
+          prompt: typeof bodyData.prompt === 'string' ? bodyData.prompt : '',
+          stdoutSeq: typeof bodyData.stdoutSeq === 'number' ? bodyData.stdoutSeq : 0
+        },
+        [channel.port2]
+      );
+    } catch (err) {
+      closePort();
+      resolve({
+        status: 'error',
+        error: `Failed to forward stdin request: ${String((err && err.message) || err)}`
+      });
+    }
+  });
+
+  return jsonStdinResponse(200, reply);
+}
+
 self.addEventListener('fetch', (event) => {
   let url;
   try {
@@ -384,6 +505,11 @@ self.addEventListener('fetch', (event) => {
 
   // Only handle requests on this origin (never proxy third-party traffic).
   if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.startsWith(STDIN_PREFIX)) {
+    event.respondWith(proxyStdinRequest(event));
+    return;
+  }
 
   const direct = parsePreviewPath(url.pathname);
   if (direct) {

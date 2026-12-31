@@ -1855,6 +1855,650 @@ ZeroDivisionError: division by zero
     }
   });
 
+  console.log('\n--- Suite 9: Browser Web Worker, SAB Interrupt/Stdin & SW Stdin Fallback ---');
+
+  const vm = require('node:vm');
+
+  function createWorkerTestHarness(options = {}) {
+    const blobSources = new Map();
+    let blobSeq = 0;
+    const workers = [];
+    const revokedUrls = [];
+
+    class FakeBlob {
+      constructor(parts, opts) {
+        this._source = parts.map((p) => String(p)).join('');
+        this.type = (opts && opts.type) || '';
+      }
+    }
+
+    const fakeURL = {
+      createObjectURL(blob) {
+        const url = `blob:codelab-test/${++blobSeq}`;
+        blobSources.set(url, blob._source);
+        return url;
+      },
+      revokeObjectURL(url) {
+        revokedUrls.push(url);
+        blobSources.delete(url);
+      }
+    };
+
+    class FakeWorker {
+      constructor(url) {
+        this.url = url;
+        this.terminated = false;
+        this.onmessage = null;
+        this.onerror = null;
+        this._workerIndex = workers.length;
+        workers.push(this);
+
+        const source = blobSources.get(url);
+        assert.ok(source && source.length > 0, 'Worker Blob source must be non-empty');
+
+        const workerInstance = this;
+        const workerFiles = new Map();
+        const workerDirs = new Set(['/', '/workspace', '/usr', '/usr/lib', '/usr/lib/python']);
+        const installedPkgs = new Map([['micropip', { name: 'micropip', version: '0.6.0' }]]);
+        let interruptBufRef = null;
+        let stdoutCb = null;
+        let stderrCb = null;
+
+        const mockFs = {
+          mkdirTree(p) {
+            const parts = String(p).split('/').filter(Boolean);
+            let cur = '';
+            for (const s of parts) {
+              cur += '/' + s;
+              workerDirs.add(cur);
+            }
+          },
+          writeFile(p, content) {
+            const par = p.slice(0, p.lastIndexOf('/')) || '/';
+            mockFs.mkdirTree(par);
+            workerFiles.set(
+              p,
+              content instanceof Uint8Array
+                ? content.slice()
+                : new TextEncoder().encode(String(content))
+            );
+          },
+          readFile(p) {
+            return (workerFiles.get(p) || new Uint8Array(0)).slice();
+          },
+          unlink(p) {
+            workerFiles.delete(p);
+          },
+          rmdir(p) {
+            workerDirs.delete(p);
+          },
+          readdir(dirPath) {
+            const pref = dirPath === '/' ? '/' : dirPath.replace(/\/+$/, '') + '/';
+            const out = new Set(['.', '..']);
+            for (const d of workerDirs) {
+              if (d.startsWith(pref)) {
+                const rest = d.slice(pref.length);
+                if (rest && !rest.includes('/')) out.add(rest);
+              }
+            }
+            for (const f of workerFiles.keys()) {
+              if (f.startsWith(pref)) {
+                const rest = f.slice(pref.length);
+                if (rest && !rest.includes('/')) out.add(rest);
+              }
+            }
+            return Array.from(out);
+          },
+          stat(p) {
+            if (workerDirs.has(p)) return { mode: 0o040755 };
+            if (workerFiles.has(p)) return { mode: 0o100644, size: workerFiles.get(p).byteLength };
+            throw new Error(`ENOENT: ${p}`);
+          },
+          isDir(mode) {
+            return (mode & 0o170000) === 0o040000;
+          }
+        };
+
+        const emitStdoutStr = (text) => {
+          if (stdoutCb) stdoutCb(new TextEncoder().encode(text));
+        };
+        const emitStderrStr = (text) => {
+          if (stderrCb) stderrCb(new TextEncoder().encode(text));
+        };
+
+        const workerSelf = {
+          postMessage(msg) {
+            if (workerInstance.terminated) return;
+            queueMicrotask(() => {
+              if (!workerInstance.terminated && workerInstance.onmessage) {
+                workerInstance.onmessage({ data: msg });
+              }
+            });
+          },
+          importScripts() {
+            workerSelf.loadPyodide = async () => ({
+              FS: mockFs,
+              setInterruptBuffer(buf) {
+                interruptBufRef = buf;
+              },
+              setStdout(opts) {
+                stdoutCb = opts && opts.write ? opts.write : null;
+              },
+              setStderr(opts) {
+                stderrCb = opts && opts.write ? opts.write : null;
+              },
+              setStdin() {},
+              async loadPackage(pkg) {
+                installedPkgs.set(pkg, { name: pkg, version: '1.0.0' });
+              },
+              globals: {
+                get(k) {
+                  return k === '_peak' ? 2048 : undefined;
+                }
+              },
+              async runPythonAsync(code) {
+                if (typeof options.onRunPython === 'function') {
+                  return options.onRunPython({
+                    code,
+                    workerSelf,
+                    workerInstance,
+                    mockFs,
+                    installedPkgs,
+                    getInterruptBuf: () => interruptBufRef,
+                    emitStdout: emitStdoutStr,
+                    emitStderr: emitStderrStr
+                  });
+                }
+                emitStdoutStr('ok\n');
+                return 'ok';
+              }
+            });
+          }
+        };
+        workerSelf.self = workerSelf;
+        this._workerSelf = workerSelf;
+        this._mockFs = mockFs;
+        this._installedPkgs = installedPkgs;
+
+        const sandbox = {
+          self: workerSelf,
+          TextEncoder,
+          TextDecoder,
+          Uint8Array,
+          Int32Array,
+          ArrayBuffer,
+          SharedArrayBuffer,
+          Map,
+          Set,
+          Date,
+          Number,
+          Error,
+          Promise,
+          JSON,
+          Object,
+          Array,
+          String,
+          Boolean,
+          Math,
+          Atomics: options.workerAtomics || Atomics,
+          XMLHttpRequest: options.workerXHR || undefined,
+          setTimeout,
+          clearTimeout
+        };
+        vm.runInNewContext(source, sandbox);
+      }
+
+      postMessage(msg) {
+        if (this.terminated) return;
+        queueMicrotask(() => {
+          if (!this.terminated && this._workerSelf.onmessage) {
+            this._workerSelf.onmessage({ data: msg });
+          }
+        });
+      }
+
+      terminate() {
+        this.terminated = true;
+      }
+    }
+
+    const orig = {
+      window: globalThis.window,
+      document: globalThis.document,
+      Worker: globalThis.Worker,
+      Blob: globalThis.Blob,
+      URL: globalThis.URL,
+      crossOriginIsolated: globalThis.crossOriginIsolated
+    };
+
+    globalThis.window = {};
+    globalThis.document = {};
+    globalThis.Worker = FakeWorker;
+    globalThis.Blob = FakeBlob;
+    globalThis.URL = fakeURL;
+    globalThis.crossOriginIsolated = Boolean(options.crossOriginIsolated);
+
+    return {
+      workers,
+      revokedUrls,
+      restore() {
+        globalThis.window = orig.window;
+        globalThis.document = orig.document;
+        globalThis.Worker = orig.Worker;
+        globalThis.Blob = orig.Blob;
+        globalThis.URL = orig.URL;
+        globalThis.crossOriginIsolated = orig.crossOriginIsolated;
+      }
+    };
+  }
+
+  await test('worker executes Python with real-time stdout/stderr streaming and incremental VFS delta sync + selective sync-back', async () => {
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+    const vfs = createVirtualFs({
+      'main.py': 'print("hello")',
+      'keep.txt': 'unchanged'
+    });
+    const streamedOut = [];
+    const streamedErr = [];
+    let runCount = 0;
+
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: true,
+      onRunPython: async ({ mockFs, emitStdout, emitStderr }) => {
+        runCount++;
+        emitStdout(`chunk-1-run-${runCount}\n`);
+        emitStderr(`warn-${runCount}\n`);
+        if (runCount === 1) {
+          mockFs.writeFile('/workspace/out/result.txt', 'from-worker');
+          mockFs.unlink('/workspace/keep.txt');
+        }
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const res1 = await mgr.execute({
+        vfs,
+        entry: 'main.py',
+        onStdout: (c) => streamedOut.push(c),
+        onStderr: (c) => streamedErr.push(c)
+      });
+      assert.equal(res1.ok, true);
+      assert.equal(res1.exitCode, 0);
+      assert.deepEqual(streamedOut, ['chunk-1-run-1\n']);
+      assert.deepEqual(streamedErr, ['warn-1\n']);
+      assert.equal(vfs.readFileSync('/workspace/out/result.txt', 'utf8'), 'from-worker');
+      assert.equal(vfs.existsSync('/workspace/keep.txt'), false);
+      assert.equal(harness.workers.length, 1, 'should reuse single dedicated worker');
+
+      // Mutate 1 file and re-run -> incremental delta sync
+      vfs.writeFileSync('/workspace/main.py', 'print("updated")');
+      const res2 = await mgr.execute({ vfs, entry: 'main.py' });
+      assert.equal(res2.ok, true);
+      assert.equal(harness.workers.length, 1, 'worker must stay alive across runs');
+      assert.equal(
+        new TextDecoder().decode(harness.workers[0]._mockFs.readFile('/workspace/main.py')),
+        'print("updated")'
+      );
+
+      mgr.dispose();
+      assert.equal(harness.workers[0].terminated, true);
+      assert.equal(harness.revokedUrls.length, 1);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('SAB soft interrupt raises KeyboardInterrupt (exit 130) while preserving worker and installed packages', async () => {
+    let sawInterruptByte = false;
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: true,
+      onRunPython: async ({ code, getInterruptBuf, installedPkgs }) => {
+        if (code.includes('micropip')) {
+          installedPkgs.set('tabulate', { name: 'tabulate', version: '0.9.0' });
+          return 'ok';
+        }
+        // Poll until soft interrupt byte (2) arrives in SharedArrayBuffer
+        const deadline = Date.now() + 1000;
+        while (Date.now() < deadline) {
+          const buf = getInterruptBuf();
+          if (buf && buf[0] === 2) {
+            sawInterruptByte = true;
+            throw new Error('KeyboardInterrupt');
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        return 'finished';
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      await mgr.installPackages(['tabulate']);
+      assert.equal(harness.workers.length, 1);
+      assert.ok(harness.workers[0]._installedPkgs.has('tabulate'));
+
+      const runPromise = mgr.execute({ source: 'while True: pass' });
+      await new Promise((r) => setTimeout(r, 30));
+      const interrupted = mgr.interrupt();
+      assert.equal(interrupted, true);
+
+      const res = await runPromise;
+      assert.equal(sawInterruptByte, true, 'must write SIGINT byte 2 to SharedArrayBuffer');
+      assert.equal(res.ok, false);
+      assert.equal(res.exitCode, 130);
+      assert.equal(harness.workers[0].terminated, false, 'soft interrupt must keep worker alive');
+      assert.ok(
+        harness.workers[0]._installedPkgs.has('tabulate'),
+        'soft interrupt must preserve installed packages'
+      );
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('soft interrupt escalates to worker.terminate() after 500ms grace and lazily respawns on next run', async () => {
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: true,
+      onRunPython: async ({ code, emitStdout }) => {
+        if (code.includes('hang_forever')) {
+          return new Promise(() => {}); // ignores interrupt buffer (simulates tight C loop)
+        }
+        emitStdout('recovered\n');
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const runPromise = mgr.execute({ source: 'hang_forever()' });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(mgr.interrupt(), true);
+      const t0 = Date.now();
+      const res = await runPromise;
+      const elapsed = Date.now() - t0;
+
+      assert.equal(res.exitCode, 130);
+      assert.equal(harness.workers[0].terminated, true, 'must hard-terminate after grace period');
+      assert.ok(elapsed >= 450, `expected >= 450ms grace escalation, got ${elapsed}ms`);
+
+      // Next execution must lazily respawn a fresh worker
+      const res2 = await mgr.execute({ source: 'print("recovered")' });
+      assert.equal(res2.ok, true);
+      assert.equal(res2.stdout, 'recovered\n');
+      assert.equal(harness.workers.length, 2, 'must lazily respawn a fresh worker');
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('non-isolated hard interrupt terminates worker immediately and lazily respawns on next run', async () => {
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: false,
+      onRunPython: async ({ code, emitStdout }) => {
+        if (code.includes('while True')) {
+          return new Promise(() => {});
+        }
+        emitStdout('after-respawn\n');
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const runPromise = mgr.execute({ source: 'while True: pass' });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(mgr.interrupt(), true);
+      const res = await runPromise;
+      assert.equal(res.exitCode, 130);
+      assert.equal(harness.workers[0].terminated, true);
+
+      const res2 = await mgr.execute({ source: 'print("after-respawn")' });
+      assert.equal(res2.ok, true);
+      assert.equal(res2.stdout, 'after-respawn\n');
+      assert.equal(harness.workers.length, 2);
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('SW sync XHR stdin supports print("Ready") + 12 dynamic loop prompts, Ctrl+D (EOF), and Ctrl+C (interrupt)', async () => {
+    let bridgeHandler = null;
+    const swEndpoint = { url: '/__codelab_stdin/', token: 'test-sw-token-1234567890' };
+    const swBridge = {
+      isReady: () => true,
+      getEndpoint: () => swEndpoint,
+      setHandler: (fn) => {
+        bridgeHandler = fn;
+      }
+    };
+
+    const promptLog = [];
+    const outputOrder = [];
+    const scriptedReplies = [];
+    for (let i = 0; i < 12; i++) scriptedReplies.push(`ans-${i}`);
+
+    // Fake synchronous XMLHttpRequest that invokes the registered SW bridge handler synchronously
+    class FakeSyncXHR {
+      open(method, url, asyncFlag) {
+        this.method = method;
+        this.url = url;
+        this.asyncFlag = asyncFlag;
+        this.headers = {};
+      }
+      setRequestHeader(k, v) {
+        this.headers[k] = v;
+      }
+      send(body) {
+        assert.equal(this.method, 'POST');
+        assert.equal(this.url, swEndpoint.url);
+        assert.equal(this.asyncFlag, false, 'SW stdin fallback must use synchronous XHR');
+        assert.equal(this.headers['X-CodeLab-Stdin-Token'], swEndpoint.token);
+        const parsed = JSON.parse(body);
+        assert.ok(bridgeHandler, 'SW bridge handler must be registered');
+        // In single-threaded Node, resolve the synchronous reply from the scripted handler
+        const reply = syncReplyOverride(parsed);
+        this.status = 200;
+        this.responseText = JSON.stringify(reply);
+      }
+    }
+
+    let syncReplyOverride = (parsed) => {
+      promptLog.push(parsed.prompt);
+      const next = scriptedReplies.shift();
+      return { status: 'ok', value: next };
+    };
+
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: false,
+      workerXHR: FakeSyncXHR,
+      onRunPython: async ({ code, workerSelf, emitStdout }) => {
+        if (code.includes('loop12')) {
+          emitStdout('Ready\n');
+          for (let i = 0; i < 12; i++) {
+            const res = workerSelf.__codelabReadStdin(`Item ${i}: `);
+            assert.equal(res.status, 'ok');
+            emitStdout(`Got:${res.value}\n`);
+          }
+          return;
+        }
+        if (code.includes('test_eof')) {
+          const res = workerSelf.__codelabReadStdin('EOF? ');
+          assert.equal(res.status, 'eof');
+          throw new Error('EOFError: EOF when reading a line');
+        }
+        if (code.includes('test_ctrl_c')) {
+          const res = workerSelf.__codelabReadStdin('INT? ');
+          assert.equal(res.status, 'interrupt');
+          throw new Error('KeyboardInterrupt');
+        }
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.setSwStdinBridge(swBridge);
+
+      const res12 = await mgr.execute({
+        source: '# loop12',
+        onStdout: (txt) => outputOrder.push(txt),
+        onRequestStdin: async (p) => `unused-${p}`
+      });
+      assert.equal(res12.ok, true);
+      assert.equal(promptLog.length, 12);
+      assert.equal(promptLog[0], 'Item 0: ');
+      assert.equal(promptLog[11], 'Item 11: ');
+      assert.ok(res12.stdout.startsWith('Ready\nGot:ans-0\n'));
+      assert.ok(res12.stdout.includes('Got:ans-11\n'));
+
+      // Ctrl+D -> EOFError
+      syncReplyOverride = () => ({ status: 'eof' });
+      const resEof = await mgr.execute({
+        source: '# test_eof',
+        onRequestStdin: async () => null
+      });
+      assert.equal(resEof.ok, false);
+      assert.equal(resEof.exitCode, 1);
+      assert.match(resEof.stderr, /EOFError/);
+
+      // Ctrl+C -> KeyboardInterrupt (exit 130)
+      syncReplyOverride = () => ({ status: 'interrupt' });
+      const resInt = await mgr.execute({
+        source: '# test_ctrl_c',
+        onRequestStdin: async () => null
+      });
+      assert.equal(resInt.ok, false);
+      assert.equal(resInt.exitCode, 130);
+      assert.match(resInt.stderr, /KeyboardInterrupt/);
+
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('input() returns clear actionable error when both SAB and Service Worker are disabled', async () => {
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: false,
+      onRunPython: async ({ workerSelf }) => {
+        const res = workerSelf.__codelabReadStdin('Name: ');
+        assert.equal(res.status, 'error');
+        throw new Error(`RuntimeError: ${res.error}`);
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      // Explicitly no SW bridge (previewSw: false) and crossOriginIsolated: false
+      mgr.setSwStdinBridge({
+        isReady: () => false,
+        getEndpoint: () => null,
+        setHandler: () => {}
+      });
+      const res = await mgr.execute({
+        source: 'input("Name: ")',
+        onRequestStdin: async () => 'Alice'
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.exitCode, 1);
+      assert.match(res.stderr, /SharedArrayBuffer/);
+      assert.match(res.stderr, /Service Worker/);
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('package operations (install, list, freeze, show, uninstall) route through worker RPC', async () => {
+    const rpcLog = [];
+    const harness = createWorkerTestHarness({
+      crossOriginIsolated: true,
+      onRunPython: async ({ code, installedPkgs }) => {
+        rpcLog.push(code.slice(0, 60));
+        if (code.includes('micropip.install')) {
+          installedPkgs.set('httpx', { name: 'httpx', version: '0.27.0' });
+          return '';
+        }
+        if (code.includes('micropip.freeze')) {
+          return JSON.stringify({
+            packages: { httpx: { name: 'httpx', version: '0.27.0' } }
+          });
+        }
+        if (code.includes('importlib.metadata')) {
+          return JSON.stringify({
+            name: 'httpx',
+            version: '0.27.0',
+            summary: 'Next-gen HTTP client',
+            homePage: 'https://www.python-httpx.org/',
+            author: 'Tom Christie',
+            license: 'BSD',
+            location: '/lib/python3.12/site-packages',
+            requires: []
+          });
+        }
+        if (code.includes('micropip.uninstall')) {
+          installedPkgs.delete('httpx');
+          return JSON.stringify(['httpx']);
+        }
+        if (code.includes('micropip.list')) {
+          return JSON.stringify(
+            Array.from(installedPkgs.values()).map((p) => ({
+              name: p.name,
+              version: p.version,
+              source: 'pypi'
+            }))
+          );
+        }
+        return '';
+      }
+    });
+
+    try {
+      const mgr = new pyExtMod.PythonToolchainManager();
+      const inst = await mgr.installPackages(['httpx==0.27.0']);
+      assert.equal(inst.ok, true);
+      const list = await mgr.listPackages();
+      assert.equal(list.ok, true);
+      assert.ok(list.packages.some((p) => p.name === 'httpx'));
+      const frozen = await mgr.freezePackages();
+      assert.equal(frozen.ok, true);
+      assert.ok(frozen.lines.includes('httpx==0.27.0'));
+      const shown = await mgr.showPackage('httpx');
+      assert.equal(shown.ok, true);
+      assert.equal(shown.info.name, 'httpx');
+      const uninst = await mgr.uninstallPackages(['httpx']);
+      assert.equal(uninst.ok, true);
+      assert.deepEqual(uninst.uninstalled, ['httpx']);
+      assert.ok(rpcLog.length >= 5, 'all 5 package operations must execute via worker RPC');
+      mgr.dispose();
+    } finally {
+      harness.restore();
+    }
+  });
+
+  await test('workbench._handleInterrupt() and destroy() delegate to pythonToolchain.interrupt() and dispose()', async () => {
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+      labId: 'py-worker-interrupt-wiring',
+      files: { 'main.py': 'while True: pass\n' }
+    });
+    let interruptCalls = 0;
+    let disposeCalls = 0;
+    wb.pythonToolchain = {
+      interrupt() {
+        interruptCalls++;
+        return true;
+      },
+      dispose() {
+        disposeCalls++;
+      }
+    };
+    wb._handleInterrupt();
+    assert.equal(interruptCalls, 1, '_handleInterrupt must invoke pythonToolchain.interrupt()');
+    wb.destroy();
+    assert.equal(disposeCalls, 1, 'destroy() must invoke pythonToolchain.dispose()');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
