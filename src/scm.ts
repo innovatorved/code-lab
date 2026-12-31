@@ -2197,6 +2197,61 @@ export function stashApply(
   };
 }
 
+export function stashDrop(
+  shell: GitShellLike,
+  stashIndex = 0
+): { ok: boolean; error?: string; message?: string } {
+  const gs = shell.gitState ?? null;
+  if (!gs || !Array.isArray(gs.stashes) || gs.stashes.length === 0) {
+    return { ok: false, error: 'No stash entries found.' };
+  }
+  if (stashIndex < 0 || stashIndex >= gs.stashes.length) {
+    return { ok: false, error: `error: stash@{${stashIndex}} is not a valid reference` };
+  }
+  const entry = gs.stashes[stashIndex];
+  gs.stashes.splice(stashIndex, 1);
+  return {
+    ok: true,
+    message: `Dropped stash@{${stashIndex}}${entry?.message ? ` (${entry.message})` : ''}`
+  };
+}
+
+export function deleteBranch(
+  shell: GitShellLike,
+  branchName: string
+): { ok: boolean; error?: string; message?: string } {
+  const gs = shell.gitState ?? null;
+  if (!gs) {
+    return { ok: false, error: 'fatal: not a git repository' };
+  }
+  const target = String(branchName || '').trim();
+  if (!target) {
+    return { ok: false, error: 'error: branch name required' };
+  }
+  if (target === gs.branch) {
+    return {
+      ok: false,
+      error: `error: Cannot delete branch '${target}' checked out`
+    };
+  }
+  if (!(gs.branches instanceof Set)) {
+    gs.branches = new Set(Array.isArray(gs.branches) ? gs.branches : [gs.branch || 'main']);
+  }
+  if (!gs.branches.has(target)) {
+    return { ok: false, error: `error: branch '${target}' not found.` };
+  }
+  gs.branches.delete(target);
+  if (gs.branchHeads) {
+    delete gs.branchHeads[target];
+  }
+  const vfs = shell.vfs ?? null;
+  const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
+  const refPath =
+    repoRoot === '/' ? `/.git/refs/heads/${target}` : `${repoRoot}/.git/refs/heads/${target}`;
+  deleteVfsFileSafe(vfs, refPath, shell);
+  return { ok: true, message: `Deleted branch ${target}.` };
+}
+
 export interface MergeBranchOptions {
   noFf?: boolean;
 }
@@ -2618,6 +2673,163 @@ export function showCommit(gitState: GitState, refSpec = 'HEAD'): { ok: boolean;
     }
   }
   return { ok: true, output: out };
+}
+
+export interface CommitChangedFile {
+  path: string;
+  status: 'A' | 'M' | 'D';
+  oldText: string;
+  newText: string;
+}
+
+export interface CommitDetailsResult {
+  ok: boolean;
+  commit?: GitCommitRecord;
+  parentHash: string | null;
+  files: CommitChangedFile[];
+}
+
+export function getCommitDetails(gitState: GitState, refSpec = 'HEAD'): CommitDetailsResult {
+  const { commit, index } = resolveCommitRef(gitState, refSpec);
+  if (!commit) {
+    return { ok: false, parentHash: null, files: [] };
+  }
+  let parent: GitCommitRecord | undefined;
+  if (Array.isArray(commit.parents) && commit.parents.length > 0 && commit.parents[0]) {
+    const firstParentHash = commit.parents[0];
+    parent = gitState.commits.find(
+      (c) => c.hash === firstParentHash || c.hash.startsWith(firstParentHash)
+    );
+  }
+  if (!parent && index >= 0 && index + 1 < gitState.commits.length) {
+    parent = gitState.commits[index + 1];
+  }
+  const parentFiles = parent?.files || {};
+  const currFiles = commit.files || {};
+  const allPaths = Array.from(
+    new Set([...Object.keys(parentFiles), ...Object.keys(currFiles)])
+  ).sort();
+
+  const files: CommitChangedFile[] = [];
+  for (const rel of allPaths) {
+    const inParent = Object.prototype.hasOwnProperty.call(parentFiles, rel);
+    const inCurr = Object.prototype.hasOwnProperty.call(currFiles, rel);
+    const oldText = inParent ? String(parentFiles[rel] ?? '') : '';
+    const newText = inCurr ? String(currFiles[rel] ?? '') : '';
+    if (!inParent && inCurr) {
+      files.push({ path: rel, status: 'A', oldText: '', newText });
+    } else if (inParent && !inCurr) {
+      files.push({ path: rel, status: 'D', oldText, newText: '' });
+    } else if (oldText !== newText) {
+      files.push({ path: rel, status: 'M', oldText, newText });
+    }
+  }
+  return {
+    ok: true,
+    commit,
+    parentHash: parent?.hash ?? null,
+    files
+  };
+}
+
+export type MergeConflictChoice = 'current' | 'incoming' | 'both';
+
+export interface MergeConflictBlock {
+  index: number;
+  startLine: number;
+  separatorLine: number;
+  endLine: number;
+  currentLabel: string;
+  incomingLabel: string;
+  currentText: string;
+  incomingText: string;
+}
+
+export function parseMergeConflicts(content: string): MergeConflictBlock[] {
+  if (!content || !content.includes('<<<<<<<') || !content.includes('>>>>>>>')) {
+    return [];
+  }
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: MergeConflictBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith('<<<<<<<')) {
+      const startIdx = i;
+      const currentLabel = line.slice(7).trim() || 'HEAD';
+      let sepIdx = -1;
+      let endIdx = -1;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (sepIdx === -1 && lines[j] === '=======') {
+          sepIdx = j;
+        } else if (sepIdx !== -1 && lines[j].startsWith('>>>>>>>')) {
+          endIdx = j;
+          break;
+        } else if (lines[j].startsWith('<<<<<<<')) {
+          break;
+        }
+      }
+      if (sepIdx !== -1 && endIdx !== -1) {
+        const incomingLabel = lines[endIdx].slice(7).trim() || 'incoming';
+        blocks.push({
+          index: blocks.length,
+          startLine: startIdx + 1,
+          separatorLine: sepIdx + 1,
+          endLine: endIdx + 1,
+          currentLabel,
+          incomingLabel,
+          currentText: lines.slice(startIdx + 1, sepIdx).join('\n'),
+          incomingText: lines.slice(sepIdx + 1, endIdx).join('\n')
+        });
+        i = endIdx + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return blocks;
+}
+
+export function hasMergeConflictMarkers(content: string): boolean {
+  return parseMergeConflicts(content).length > 0;
+}
+
+export function resolveMergeConflictBlock(
+  content: string,
+  blockIndex: number,
+  choice: MergeConflictChoice
+): string {
+  const blocks = parseMergeConflicts(content);
+  if (blockIndex < 0 || blockIndex >= blocks.length) {
+    return content;
+  }
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const block = blocks[blockIndex];
+  const currentLines = lines.slice(block.startLine, block.separatorLine - 1);
+  const incomingLines = lines.slice(block.separatorLine, block.endLine - 1);
+  const replacement =
+    choice === 'current'
+      ? currentLines
+      : choice === 'incoming'
+        ? incomingLines
+        : [...currentLines, ...incomingLines];
+  const nextLines = [
+    ...lines.slice(0, block.startLine - 1),
+    ...replacement,
+    ...lines.slice(block.endLine)
+  ];
+  return nextLines.join(eol);
+}
+
+export function resolveAllMergeConflicts(content: string, choice: MergeConflictChoice): string {
+  const blocks = parseMergeConflicts(content);
+  if (blocks.length === 0) return content;
+  let result = content;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    result = resolveMergeConflictBlock(result, i, choice);
+  }
+  return result;
 }
 
 export function blameFile(
@@ -3228,8 +3440,15 @@ export default {
   resetToRef,
   stashPush,
   stashApply,
+  stashDrop,
+  deleteBranch,
   mergeBranch,
   showCommit,
+  getCommitDetails,
+  parseMergeConflicts,
+  hasMergeConflictMarkers,
+  resolveMergeConflictBlock,
+  resolveAllMergeConflicts,
   blameFile,
   createIsoGitFsAdapter,
   syncToIsoGitRepo,

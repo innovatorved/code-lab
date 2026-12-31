@@ -2002,9 +2002,21 @@ class CodeLabWorkbench {
     this._statusBarDomCache = null;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
+    this._activeScmDiffOptions = null;
     this._scmCreatingBranch = false;
+    this._scmMergingBranch = false;
+    this._scmDeletingBranch = false;
     this._scmBranchError = '';
     this._scmNewBranchDraft = '';
+    this._scmExpandedCommits = new Set();
+    this._scmStashesCollapsed = false;
+    this._scmCreatingStash = false;
+    this._scmStashMessageDraft = '';
+    this._scmStashIncludeUntracked = false;
+    this._conflictDecorations = null;
+    this._conflictDecorationIds = [];
+    this._conflictCodeLensDisposable = null;
+    this._conflictCommandDisposables = [];
     this._sidebarHadFocusOnPointerDown = undefined;
 
     this._ensureDiagnosticsStore();
@@ -2261,6 +2273,7 @@ class CodeLabWorkbench {
       cursorBlinking: 'smooth',
       renderLineHighlight: 'all',
       bracketPairColorization: { enabled: true },
+      codeLens: true,
       glyphMargin: false,
       folding: true
     };
@@ -8720,6 +8733,7 @@ class CodeLabWorkbench {
                     </div>
                   </div>
                   <div class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></div>
+                  <div class="codelab-conflict-banner" id="cl-conflict-banner" role="region" aria-label="Merge Conflict Actions" hidden style="display:none"></div>
                   <div class="codelab-editor-wrap" id="cl-editor-panel" role="tabpanel">
                     <div class="codelab-monaco-host" id="cl-monaco-host"></div>
                     <div class="codelab-sql-host" id="cl-sql-editor-host" style="display:none"></div>
@@ -18182,6 +18196,7 @@ class CodeLabWorkbench {
         }
 
         this._attachMonacoEditorListeners(primaryEditor, 'primary');
+        this._registerMergeConflictCodeLens(m);
 
         // Dynamic ResizeObserver to guarantee 100% width on layout shifts
         if (typeof ResizeObserver !== 'undefined' && monacoHost) {
@@ -18338,6 +18353,13 @@ class CodeLabWorkbench {
     }, 150);
     if (this.activeSidebarView === 'scm' && typeof this._renderScmSidebar === 'function') {
       this._renderScmSidebar();
+    }
+    if (
+      cleanRel &&
+      cleanRel === this.activeFile &&
+      typeof this._renderConflictBanner === 'function'
+    ) {
+      this._renderConflictBanner();
     }
     if (this._gitGutterDebounceTimer) {
       clearTimeout(this._gitGutterDebounceTimer);
@@ -18699,6 +18721,7 @@ class CodeLabWorkbench {
         decorations
       );
     }
+    this._updateEditorConflictDecorations();
   }
 
   openWelcomeTab() {
@@ -19005,6 +19028,7 @@ class CodeLabWorkbench {
       this._applySplitLayoutCss();
       this._renderFileLists();
       this._renderBreadcrumbs();
+      this._renderConflictBanner();
       this._updateStatusBar();
     };
 
@@ -21765,6 +21789,112 @@ class CodeLabWorkbench {
           this._scmBranchError = '';
           this._scmNewBranchDraft = '';
           this._renderScmSidebar();
+        } else if (action === 'scm-merge-branch-toggle') {
+          this._scmMergingBranch = !this._scmMergingBranch;
+          this._scmDeletingBranch = false;
+          this._scmCreatingBranch = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-merge-branch-cancel') {
+          this._scmMergingBranch = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-merge-branch-submit') {
+          const sel = this.container.querySelector('#cl-scm-merge-branch-select');
+          const targetBranch = sel ? String(sel.value || '').trim() : '';
+          if (targetBranch) {
+            this.mergeGitBranch(targetBranch);
+          }
+        } else if (action === 'scm-delete-branch-toggle') {
+          this._scmDeletingBranch = !this._scmDeletingBranch;
+          this._scmMergingBranch = false;
+          this._scmCreatingBranch = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-delete-branch-cancel') {
+          this._scmDeletingBranch = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-delete-branch-submit') {
+          const sel = this.container.querySelector('#cl-scm-delete-branch-select');
+          const targetBranch = sel ? String(sel.value || '').trim() : '';
+          if (targetBranch) {
+            this._confirmDeleteGitBranch(targetBranch, actionBtn);
+          }
+        } else if (action === 'scm-toggle-stashes') {
+          this._scmStashesCollapsed = !this._scmStashesCollapsed;
+          this._renderScmSidebar();
+        } else if (action === 'scm-stash-toggle') {
+          this._scmCreatingStash = !this._scmCreatingStash;
+          if (this._scmCreatingStash) this._scmStashesCollapsed = false;
+          this._renderScmSidebar();
+          if (this._scmCreatingStash) {
+            const inp = this.container.querySelector('#cl-scm-stash-message-input');
+            if (inp && typeof inp.focus === 'function') inp.focus();
+          }
+        } else if (action === 'scm-stash-cancel') {
+          this._scmCreatingStash = false;
+          this._scmStashMessageDraft = '';
+          this._scmStashIncludeUntracked = false;
+          this._renderScmSidebar();
+        } else if (action === 'scm-stash-submit') {
+          const msgEl = this.container.querySelector('#cl-scm-stash-message-input');
+          const untrackedEl = this.container.querySelector('#cl-scm-stash-untracked-input');
+          const msg = msgEl ? String(msgEl.value || '').trim() : '';
+          const includeUntracked = Boolean(untrackedEl && untrackedEl.checked);
+          this._scmCreatingStash = false;
+          this._scmStashMessageDraft = '';
+          this._scmStashIncludeUntracked = false;
+          this.stashGitChanges(msg || undefined, includeUntracked);
+        } else if (action === 'scm-stash-apply') {
+          e.stopPropagation();
+          const idx = Number(actionBtn.dataset.scmStashIndex ?? 0);
+          this.applyGitStash(idx, false);
+        } else if (action === 'scm-stash-pop') {
+          e.stopPropagation();
+          const idx = Number(actionBtn.dataset.scmStashIndex ?? 0);
+          this.applyGitStash(idx, true);
+        } else if (action === 'scm-stash-drop') {
+          e.stopPropagation();
+          const idx = Number(actionBtn.dataset.scmStashIndex ?? 0);
+          this._confirmDropGitStash(idx, actionBtn);
+        } else if (action === 'scm-stash-and-pull') {
+          void this.stashAndPullGitHubChanges();
+        } else if (action === 'scm-toggle-commit') {
+          const hash = actionBtn.dataset.scmCommit || '';
+          if (hash) {
+            if (!this._scmExpandedCommits) this._scmExpandedCommits = new Set();
+            if (this._scmExpandedCommits.has(hash)) {
+              this._scmExpandedCommits.delete(hash);
+            } else {
+              this._scmExpandedCommits.add(hash);
+            }
+            this._renderScmSidebar();
+          }
+        } else if (action === 'scm-open-commit-file') {
+          e.stopPropagation();
+          const hash = actionBtn.dataset.scmCommit || '';
+          const p = actionBtn.dataset.scmPath || '';
+          if (hash && p) {
+            this.openCommitFileDiff(hash, p);
+          }
+        } else if (action === 'scm-open-conflict-file') {
+          e.stopPropagation();
+          const p =
+            actionBtn.dataset.scmPath || actionBtn.closest('[data-scm-path]')?.dataset.scmPath;
+          if (p) {
+            this.closeScmDiff();
+            if (Object.prototype.hasOwnProperty.call(this.files, p)) {
+              this.openFile(p);
+            }
+          }
+        } else if (action === 'scm-conflict-resolve-all') {
+          const p = actionBtn.dataset.scmPath || this.activeFile;
+          const choice = actionBtn.dataset.conflictChoice || 'current';
+          if (p && (choice === 'current' || choice === 'incoming' || choice === 'both')) {
+            this.resolveAllConflictsInFile(p, choice);
+          }
+        } else if (action === 'scm-conflict-compare-file') {
+          const p = actionBtn.dataset.scmPath || this.activeFile;
+          if (p) {
+            this._openConflictCompareDiff(p, 0);
+          }
         } else if (action === 'toggle-hint') {
           const box = this.container.querySelector('#cl-hint-box');
           if (box) box.classList.toggle('open');
@@ -32077,6 +32207,19 @@ class CodeLabWorkbench {
     const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath)
       ? this.files[relPath]
       : null;
+    if (
+      !opts?.force &&
+      typeof currentContent === 'string' &&
+      scmMod &&
+      typeof scmMod.hasMergeConflictMarkers === 'function' &&
+      scmMod.hasMergeConflictMarkers(currentContent)
+    ) {
+      this._showToast(
+        `"${relPath}" still contains unresolved merge conflict markers. Resolve them before staging.`,
+        'warning'
+      );
+      return false;
+    }
     if (scmMod && typeof scmMod.stageFile === 'function') {
       scmMod.stageFile(gs, relPath, currentContent);
     } else if (gs.staged instanceof Map) {
@@ -32351,6 +32494,36 @@ class CodeLabWorkbench {
     const gs = this._getGitState();
     if (!gs) return null;
     const scmMod = root.CodeLabScm;
+    if (scmMod && typeof scmMod.hasMergeConflictMarkers === 'function') {
+      const stagedConflicted: string[] = [];
+      const stagedMap =
+        gs.stagedFiles instanceof Map
+          ? gs.stagedFiles
+          : gs.staged instanceof Map
+            ? gs.staged
+            : null;
+      if (stagedMap) {
+        for (const [p, val] of stagedMap.entries()) {
+          if (typeof val === 'string' && scmMod.hasMergeConflictMarkers(val)) {
+            stagedConflicted.push(p);
+          }
+        }
+      } else if (gs.staged instanceof Set) {
+        for (const p of gs.staged) {
+          const val = Object.prototype.hasOwnProperty.call(this.files, p) ? this.files[p] : '';
+          if (typeof val === 'string' && scmMod.hasMergeConflictMarkers(val)) {
+            stagedConflicted.push(p);
+          }
+        }
+      }
+      if (stagedConflicted.length > 0) {
+        this._showToast(
+          `Cannot commit: unresolved merge conflict markers remain in ${stagedConflicted.join(', ')}.`,
+          'warning'
+        );
+        return null;
+      }
+    }
     let committedHash = null;
     if (
       scmMod &&
@@ -32671,6 +32844,671 @@ class CodeLabWorkbench {
     return true;
   }
 
+  _syncWorkspaceAfterGitMutation() {
+    if (Array.isArray(this.openTabs)) {
+      this.openTabs = this.openTabs.filter((t) =>
+        Object.prototype.hasOwnProperty.call(this.files, t)
+      );
+    }
+    if (this.models && typeof this.models.entries === 'function') {
+      const modelEntries: Array<[string, any]> = Array.from(this.models.entries());
+      for (const [fname, model] of modelEntries) {
+        if (!Object.prototype.hasOwnProperty.call(this.files, fname)) {
+          if (model && typeof model.dispose === 'function') {
+            try {
+              model.dispose();
+            } catch (_err) {
+              void _err;
+            }
+          }
+          this.models.delete(fname);
+        }
+      }
+    }
+    if (this.activeFile && !Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
+      this.activeFile = (this.openTabs && this.openTabs[0]) || this._pickDefaultFile() || null;
+      if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
+        this.activeTab = this.activeFile;
+      }
+    }
+    if (this.kernel && this.kernel.fs && typeof this.kernel.fs.writeFile === 'function') {
+      for (const [rel, text] of Object.entries(this.files || {})) {
+        try {
+          this.kernel.fs.writeFile(`/workspace/${rel}`, String(text ?? ''));
+        } catch (_err) {
+          void _err;
+        }
+      }
+    }
+    this._syncFilesToShellVfs({ pruneExtraneous: true, keepGitDir: true });
+    this._syncAllModels();
+    if (
+      this.activeFile &&
+      this.container &&
+      !this.editor &&
+      Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+    ) {
+      const fb = this.container.querySelector('#cl-fallback-editor');
+      if (fb) fb.value = this.files[this.activeFile];
+      const sqlTa = this.container.querySelector('#cl-sql-editor-host .cl-sql-textarea');
+      if (sqlTa) sqlTa.value = this.files[this.activeFile];
+    }
+    this._renderFileLists();
+    this._saveState({ flushFiles: true });
+    this._syncActiveFileToView();
+    this._updateEditorGitGutter();
+    this._updateEditorConflictDecorations();
+    this._renderConflictBanner();
+    if (this.activeSidebarView === 'scm') {
+      this._renderScmSidebar();
+    }
+    this._updateStatusBar();
+  }
+
+  listGitStashes() {
+    const gs = this._getGitState();
+    if (!gs || !Array.isArray(gs.stashes)) return [];
+    return gs.stashes.map((s, index) => ({
+      index,
+      id: s.id,
+      branch: String(s.branch || gs.branch || 'main'),
+      headCommit: String(s.headCommit || ''),
+      message: String(s.message || `stash@{${index}}`),
+      timestamp: Number(s.timestamp || 0)
+    }));
+  }
+
+  stashGitChanges(message?, includeUntracked = false) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    if (!gs || !scmMod || typeof scmMod.stashPush !== 'function') {
+      return { ok: false, created: false, label: 'Git stash is unavailable.' };
+    }
+    this._syncFilesToShellVfs({ keepGitDir: true });
+    const res = scmMod.stashPush(
+      this.shell || { gitState: gs, cwd: '/workspace' },
+      typeof message === 'string' && message.trim() ? message.trim() : undefined,
+      Boolean(includeUntracked),
+      this.files
+    );
+    if (!res.ok) {
+      this._showToast(res.label || 'Failed to stash changes.', 'error');
+      return res;
+    }
+    if (!res.created) {
+      this._showToast(res.label || 'No local changes to save.', 'info');
+      this._renderScmSidebar();
+      return res;
+    }
+    this._scmStashesCollapsed = false;
+    this._syncWorkspaceAfterGitMutation();
+    this._showToast(res.label || 'Stashed working directory changes.', 'success');
+    return res;
+  }
+
+  applyGitStash(stashIndex = 0, dropAfter = false) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    if (!gs || !scmMod || typeof scmMod.stashApply !== 'function') {
+      return { ok: false, error: 'Git stash is unavailable.' };
+    }
+    this._syncFilesToShellVfs({ keepGitDir: true });
+    const res = scmMod.stashApply(
+      this.shell || { gitState: gs, cwd: '/workspace' },
+      Number(stashIndex) || 0,
+      Boolean(dropAfter),
+      this.files
+    );
+    if (!res.ok) {
+      this._showToast(res.error || 'Failed to apply stash.', 'error');
+      return res;
+    }
+    this._syncWorkspaceAfterGitMutation();
+    this._showToast(
+      res.message || (dropAfter ? `Popped stash@{${stashIndex}}` : `Applied stash@{${stashIndex}}`),
+      'success'
+    );
+    return res;
+  }
+
+  dropGitStash(stashIndex = 0) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    if (!gs) return { ok: false, error: 'Not a git repository.' };
+    const idx = Number(stashIndex) || 0;
+    const res =
+      scmMod && typeof scmMod.stashDrop === 'function'
+        ? scmMod.stashDrop(this.shell || { gitState: gs, cwd: '/workspace' }, idx)
+        : Array.isArray(gs.stashes) && idx >= 0 && idx < gs.stashes.length
+          ? (gs.stashes.splice(idx, 1), { ok: true, message: `Dropped stash@{${idx}}` })
+          : { ok: false, error: `error: stash@{${idx}} is not a valid reference` };
+    if (!res.ok) {
+      this._showToast(res.error || 'Failed to drop stash.', 'error');
+      return res;
+    }
+    this._saveState();
+    this._renderScmSidebar();
+    this._updateStatusBar();
+    this._showToast(res.message || `Dropped stash@{${idx}}`, 'info');
+    return res;
+  }
+
+  _confirmDropGitStash(stashIndex, triggerEl) {
+    const stashes = this.listGitStashes();
+    const idx = Number(stashIndex) || 0;
+    const entry = stashes[idx];
+    if (!entry) return;
+    if (!this.container || !this.container.querySelector('#cl-modal-slot')) {
+      this.dropGitStash(idx);
+      return;
+    }
+    this._openConfirmDialog({
+      title: 'Drop Stash',
+      description: `Are you sure you want to permanently drop stash@{${idx}} ("${entry.message}")? This action cannot be undone.`,
+      confirmLabel: 'Drop Stash',
+      idPrefix: 'cl-drop-stash',
+      danger: true,
+      triggerEl,
+      onConfirm: () => {
+        this.dropGitStash(idx);
+      }
+    });
+  }
+
+  mergeGitBranch(sourceBranch, opts: any = {}) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    const cleanSource = String(sourceBranch || '').trim();
+    if (!gs || !cleanSource || !scmMod || typeof scmMod.mergeBranch !== 'function') {
+      return { ok: false, fastForward: false, conflicts: [], message: 'Merge unavailable.' };
+    }
+    this._syncFilesToShellVfs({ keepGitDir: true });
+    const res = scmMod.mergeBranch(
+      this.shell || { gitState: gs, cwd: '/workspace' },
+      cleanSource,
+      this.files,
+      opts
+    );
+    this._scmMergingBranch = false;
+    this._syncWorkspaceAfterGitMutation();
+    if (res.conflicts && res.conflicts.length > 0) {
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: `Merge conflict in ${res.conflicts.join(', ')}. Resolve conflicts in Merge Changes and commit.`
+      };
+      this._showToast(`Merge conflict in ${res.conflicts.length} file(s).`, 'warning');
+      const firstConflict = res.conflicts[0];
+      if (firstConflict && Object.prototype.hasOwnProperty.call(this.files, firstConflict)) {
+        this.closeScmDiff();
+        this.openFile(firstConflict);
+      }
+    } else if (res.ok) {
+      this._scmRemoteNotice = {
+        kind: 'success',
+        message: res.message || `Merged '${cleanSource}' into '${gs.branch}'.`
+      };
+      this._showToast(res.message || `Merged '${cleanSource}' into '${gs.branch}'.`, 'success');
+    } else {
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: res.message || `Could not merge '${cleanSource}'.`
+      };
+      this._showToast(res.message || `Could not merge '${cleanSource}'.`, 'error');
+    }
+    this._renderScmSidebar();
+    this._updateStatusBar();
+    return res;
+  }
+
+  deleteGitBranch(branchName) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    const cleanName = String(branchName || '').trim();
+    if (!gs || !cleanName) return false;
+    const res =
+      scmMod && typeof scmMod.deleteBranch === 'function'
+        ? scmMod.deleteBranch(this.shell || { gitState: gs, cwd: '/workspace' }, cleanName)
+        : cleanName === gs.branch
+          ? { ok: false, error: `error: Cannot delete branch '${cleanName}' checked out` }
+          : (gs.branches?.delete?.(cleanName),
+            gs.branchHeads && delete gs.branchHeads[cleanName],
+            { ok: true, message: `Deleted branch ${cleanName}.` });
+    if (!res.ok) {
+      this._showToast(res.error || `Cannot delete branch '${cleanName}'.`, 'error');
+      return false;
+    }
+    this._scmDeletingBranch = false;
+    this._saveState();
+    this._renderScmSidebar();
+    this._updateStatusBar();
+    this._showToast(res.message || `Deleted branch ${cleanName}.`, 'info');
+    return true;
+  }
+
+  _confirmDeleteGitBranch(branchName, triggerEl) {
+    const cleanName = String(branchName || '').trim();
+    const gs = this._getGitState();
+    if (!cleanName || !gs) return;
+    if (cleanName === gs.branch) {
+      this._showToast(`Cannot delete currently checked-out branch "${cleanName}".`, 'error');
+      return;
+    }
+    if (!this.container || !this.container.querySelector('#cl-modal-slot')) {
+      this.deleteGitBranch(cleanName);
+      return;
+    }
+    this._openConfirmDialog({
+      title: 'Delete Branch',
+      description: `Are you sure you want to delete local branch "${cleanName}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Branch',
+      idPrefix: 'cl-delete-branch',
+      danger: true,
+      triggerEl,
+      onConfirm: () => {
+        this.deleteGitBranch(cleanName);
+      }
+    });
+  }
+
+  openCommitFileDiff(commitHash, relPath) {
+    const gs = this._getGitState();
+    const scmMod = root.CodeLabScm;
+    const cleanHash = String(commitHash || '').trim();
+    const cleanPath = String(relPath || '')
+      .trim()
+      .replace(/^\/+/, '');
+    if (!gs || !cleanHash || !cleanPath) return false;
+    const details =
+      scmMod && typeof scmMod.getCommitDetails === 'function'
+        ? scmMod.getCommitDetails(gs, cleanHash)
+        : null;
+    const fileEntry =
+      details && details.ok ? details.files.find((f) => f.path === cleanPath) : null;
+    if (!fileEntry) return false;
+    const shortCommit = cleanHash.slice(0, 7);
+    const shortParent = details && details.parentHash ? details.parentHash.slice(0, 7) : null;
+    return this.openScmDiff(cleanPath, {
+      commitHash: cleanHash,
+      leftText: fileEntry.oldText,
+      rightText: fileEntry.newText,
+      leftLabel: shortParent ? `${shortParent}:${cleanPath}` : `(empty)`,
+      rightLabel: `${shortCommit}:${cleanPath}`,
+      readOnly: true
+    });
+  }
+
+  _listConflictedFiles() {
+    const scmMod = root.CodeLabScm;
+    if (!scmMod || typeof scmMod.hasMergeConflictMarkers !== 'function') return [];
+    const conflicted: string[] = [];
+    for (const [rel, text] of Object.entries(this.files || {})) {
+      if (typeof text === 'string' && scmMod.hasMergeConflictMarkers(text)) {
+        conflicted.push(rel);
+      }
+    }
+    return conflicted.sort();
+  }
+
+  _openConflictCompareDiff(relPath, blockIndex = 0) {
+    const scmMod = root.CodeLabScm;
+    if (!relPath || !scmMod || typeof scmMod.parseMergeConflicts !== 'function') return false;
+    const content = Object.prototype.hasOwnProperty.call(this.files, relPath)
+      ? String(this.files[relPath] ?? '')
+      : '';
+    const blocks = scmMod.parseMergeConflicts(content);
+    const block = blocks[blockIndex] || blocks[0];
+    if (!block) return false;
+    return this.openScmDiff(relPath, {
+      leftText: block.currentText,
+      rightText: block.incomingText,
+      leftLabel: `Current (${block.currentLabel})`,
+      rightLabel: `Incoming (${block.incomingLabel})`,
+      readOnly: true
+    });
+  }
+
+  resolveConflictInFile(relPath, blockIndex, choice) {
+    const scmMod = root.CodeLabScm;
+    if (!relPath || !scmMod || typeof scmMod.resolveMergeConflictBlock !== 'function') {
+      return false;
+    }
+    if (!Object.prototype.hasOwnProperty.call(this.files, relPath)) return false;
+    const current = String(this.files[relPath] ?? '');
+    const resolved = scmMod.resolveMergeConflictBlock(current, Number(blockIndex) || 0, choice);
+    if (resolved === current) return false;
+    this.files[relPath] = resolved;
+    const model = this.models && this.models.get(relPath);
+    if (model && typeof model.getValue === 'function' && model.getValue() !== resolved) {
+      if (
+        typeof model.pushEditOperations === 'function' &&
+        typeof model.getFullModelRange === 'function'
+      ) {
+        model.pushEditOperations(
+          [],
+          [{ range: model.getFullModelRange(), text: resolved }],
+          () => null
+        );
+      } else if (typeof model.setValue === 'function') {
+        model.setValue(resolved);
+      }
+    }
+    if (this.activeFile === relPath && this.container && !this.editor) {
+      const fb = this.container.querySelector('#cl-fallback-editor');
+      if (fb) fb.value = resolved;
+    }
+    this._notifyCodeChange(relPath, resolved);
+    this._updateEditorGitGutter();
+    this._updateEditorConflictDecorations();
+    this._renderConflictBanner();
+    if (this.activeSidebarView === 'scm') {
+      this._renderScmSidebar();
+    }
+    this._updateStatusBar();
+    this._saveState({ flushFiles: true });
+    return true;
+  }
+
+  resolveAllConflictsInFile(relPath, choice) {
+    const scmMod = root.CodeLabScm;
+    if (!relPath || !scmMod || typeof scmMod.resolveAllMergeConflicts !== 'function') {
+      return false;
+    }
+    if (!Object.prototype.hasOwnProperty.call(this.files, relPath)) return false;
+    const current = String(this.files[relPath] ?? '');
+    const resolved = scmMod.resolveAllMergeConflicts(current, choice);
+    if (resolved === current) return false;
+    this.files[relPath] = resolved;
+    const model = this.models && this.models.get(relPath);
+    if (model && typeof model.getValue === 'function' && model.getValue() !== resolved) {
+      if (
+        typeof model.pushEditOperations === 'function' &&
+        typeof model.getFullModelRange === 'function'
+      ) {
+        model.pushEditOperations(
+          [],
+          [{ range: model.getFullModelRange(), text: resolved }],
+          () => null
+        );
+      } else if (typeof model.setValue === 'function') {
+        model.setValue(resolved);
+      }
+    }
+    if (this.activeFile === relPath && this.container && !this.editor) {
+      const fb = this.container.querySelector('#cl-fallback-editor');
+      if (fb) fb.value = resolved;
+    }
+    this._notifyCodeChange(relPath, resolved);
+    this._updateEditorGitGutter();
+    this._updateEditorConflictDecorations();
+    this._renderConflictBanner();
+    if (this.activeSidebarView === 'scm') {
+      this._renderScmSidebar();
+    }
+    this._updateStatusBar();
+    this._saveState({ flushFiles: true });
+    return true;
+  }
+
+  _findRelPathForMonacoModel(model) {
+    if (!model || !this.models) return null;
+    for (const [relPath, m] of this.models.entries()) {
+      if (m === model) return relPath;
+    }
+    return null;
+  }
+
+  _registerMergeConflictCodeLens(m) {
+    if (
+      !m ||
+      !m.languages ||
+      typeof m.languages.registerCodeLensProvider !== 'function' ||
+      !m.editor ||
+      typeof m.editor.registerCommand !== 'function'
+    ) {
+      return;
+    }
+    if (this._conflictCodeLensDisposable) return;
+    const suffix = String(this.instanceId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const cmdCurrent = `codelab.merge.acceptCurrent.${suffix}`;
+    const cmdIncoming = `codelab.merge.acceptIncoming.${suffix}`;
+    const cmdBoth = `codelab.merge.acceptBoth.${suffix}`;
+    const cmdCompare = `codelab.merge.compare.${suffix}`;
+
+    const disposables: any[] = [];
+    disposables.push(
+      m.editor.registerCommand(cmdCurrent, (_accessor, relPath, blockIndex) => {
+        if (!this._destroyed && relPath) {
+          this.resolveConflictInFile(relPath, blockIndex, 'current');
+        }
+      })
+    );
+    disposables.push(
+      m.editor.registerCommand(cmdIncoming, (_accessor, relPath, blockIndex) => {
+        if (!this._destroyed && relPath) {
+          this.resolveConflictInFile(relPath, blockIndex, 'incoming');
+        }
+      })
+    );
+    disposables.push(
+      m.editor.registerCommand(cmdBoth, (_accessor, relPath, blockIndex) => {
+        if (!this._destroyed && relPath) {
+          this.resolveConflictInFile(relPath, blockIndex, 'both');
+        }
+      })
+    );
+    disposables.push(
+      m.editor.registerCommand(cmdCompare, (_accessor, relPath, blockIndex) => {
+        if (!this._destroyed && relPath) {
+          this._openConflictCompareDiff(relPath, blockIndex);
+        }
+      })
+    );
+    this._conflictCommandDisposables = disposables;
+
+    const langIds =
+      typeof m.languages.getLanguages === 'function'
+        ? Array.from(
+            new Set([
+              '*',
+              'plaintext',
+              ...m.languages
+                .getLanguages()
+                .map((l) => (l && typeof l.id === 'string' ? l.id : ''))
+                .filter(Boolean)
+            ])
+          )
+        : '*';
+
+    this._conflictCodeLensDisposable = m.languages.registerCodeLensProvider(langIds, {
+      provideCodeLenses: (model) => {
+        if (this._destroyed) return { lenses: [], dispose() {} };
+        const relPath = this._findRelPathForMonacoModel(model);
+        if (!relPath) return { lenses: [], dispose() {} };
+        const scmMod = root.CodeLabScm;
+        if (!scmMod || typeof scmMod.parseMergeConflicts !== 'function') {
+          return { lenses: [], dispose() {} };
+        }
+        const blocks = scmMod.parseMergeConflicts(model.getValue());
+        if (!blocks || blocks.length === 0) return { lenses: [], dispose() {} };
+        const RangeCtor = m.Range;
+        const lenses: any[] = [];
+        for (const block of blocks) {
+          const range =
+            typeof RangeCtor === 'function'
+              ? new RangeCtor(block.startLine, 1, block.startLine, 1)
+              : {
+                  startLineNumber: block.startLine,
+                  startColumn: 1,
+                  endLineNumber: block.startLine,
+                  endColumn: 1
+                };
+          lenses.push(
+            {
+              range,
+              command: {
+                id: cmdCurrent,
+                title: 'Accept Current Change',
+                arguments: [relPath, block.index]
+              }
+            },
+            {
+              range,
+              command: {
+                id: cmdIncoming,
+                title: 'Accept Incoming Change',
+                arguments: [relPath, block.index]
+              }
+            },
+            {
+              range,
+              command: {
+                id: cmdBoth,
+                title: 'Accept Both Changes',
+                arguments: [relPath, block.index]
+              }
+            },
+            {
+              range,
+              command: {
+                id: cmdCompare,
+                title: 'Compare Changes',
+                arguments: [relPath, block.index]
+              }
+            }
+          );
+        }
+        return { lenses, dispose() {} };
+      },
+      resolveCodeLens: (_model, codeLens) => codeLens
+    });
+  }
+
+  _updateEditorConflictDecorations() {
+    if (!this.editor || !this.monaco) return;
+    const clearDecorations = () => {
+      if (this._conflictDecorations && typeof this._conflictDecorations.clear === 'function') {
+        try {
+          this._conflictDecorations.clear();
+        } catch (_err) {
+          void _err;
+        }
+      } else if (
+        typeof this.editor.deltaDecorations === 'function' &&
+        this._conflictDecorationIds?.length
+      ) {
+        this._conflictDecorationIds = this.editor.deltaDecorations(this._conflictDecorationIds, []);
+      }
+    };
+    if (
+      !this.activeFile ||
+      this.activeTab === '__settings__' ||
+      this.activeTab === '__welcome__' ||
+      this._activeScmDiffFile
+    ) {
+      clearDecorations();
+      return;
+    }
+    const scmMod = root.CodeLabScm;
+    const RangeCtor = this.monaco.Range;
+    if (
+      !scmMod ||
+      typeof scmMod.parseMergeConflicts !== 'function' ||
+      typeof RangeCtor !== 'function'
+    ) {
+      clearDecorations();
+      return;
+    }
+    const content = Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+      ? String(this.files[this.activeFile] ?? '')
+      : '';
+    const blocks = scmMod.parseMergeConflicts(content);
+    if (!blocks || blocks.length === 0) {
+      clearDecorations();
+      return;
+    }
+    const decorations: any[] = [];
+    for (const block of blocks) {
+      decorations.push({
+        range: new RangeCtor(block.startLine, 1, block.startLine, 1),
+        options: { isWholeLine: true, className: 'codelab-conflict-current-header' }
+      });
+      if (block.separatorLine - 1 >= block.startLine + 1) {
+        decorations.push({
+          range: new RangeCtor(block.startLine + 1, 1, block.separatorLine - 1, 1),
+          options: { isWholeLine: true, className: 'codelab-conflict-current-content' }
+        });
+      }
+      decorations.push({
+        range: new RangeCtor(block.separatorLine, 1, block.separatorLine, 1),
+        options: { isWholeLine: true, className: 'codelab-conflict-splitter' }
+      });
+      if (block.endLine - 1 >= block.separatorLine + 1) {
+        decorations.push({
+          range: new RangeCtor(block.separatorLine + 1, 1, block.endLine - 1, 1),
+          options: { isWholeLine: true, className: 'codelab-conflict-incoming-content' }
+        });
+      }
+      decorations.push({
+        range: new RangeCtor(block.endLine, 1, block.endLine, 1),
+        options: { isWholeLine: true, className: 'codelab-conflict-incoming-header' }
+      });
+    }
+    if (typeof this.editor.createDecorationsCollection === 'function') {
+      if (!this._conflictDecorations) {
+        this._conflictDecorations = this.editor.createDecorationsCollection(decorations);
+      } else {
+        this._conflictDecorations.set(decorations);
+      }
+    } else if (typeof this.editor.deltaDecorations === 'function') {
+      this._conflictDecorationIds = this.editor.deltaDecorations(
+        this._conflictDecorationIds || [],
+        decorations
+      );
+    }
+  }
+
+  _renderConflictBanner() {
+    if (!this.container) return;
+    const bannerEl = this.container.querySelector('#cl-conflict-banner');
+    if (!bannerEl) return;
+    const scmMod = root.CodeLabScm;
+    const primaryFile = this.activeFile;
+    if (
+      !primaryFile ||
+      this._activeScmDiffFile ||
+      this.activeTab === '__settings__' ||
+      this.activeTab === '__welcome__' ||
+      !scmMod ||
+      typeof scmMod.parseMergeConflicts !== 'function' ||
+      !Object.prototype.hasOwnProperty.call(this.files, primaryFile)
+    ) {
+      bannerEl.hidden = true;
+      bannerEl.style.display = 'none';
+      bannerEl.innerHTML = '';
+      return;
+    }
+    const blocks = scmMod.parseMergeConflicts(String(this.files[primaryFile] ?? ''));
+    if (!blocks || blocks.length === 0) {
+      bannerEl.hidden = true;
+      bannerEl.style.display = 'none';
+      bannerEl.innerHTML = '';
+      return;
+    }
+    bannerEl.hidden = false;
+    bannerEl.style.display = 'flex';
+    bannerEl.innerHTML = `
+      <span class="codelab-conflict-banner__label">
+        <strong>Merge Conflict</strong> (${blocks.length} conflict${blocks.length === 1 ? '' : 's'} in ${escapeHtml(primaryFile)})
+      </span>
+      <div class="codelab-conflict-banner__actions">
+        <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-conflict-resolve-all" data-scm-path="${escapeHtml(primaryFile)}" data-conflict-choice="current">Accept Current</button>
+        <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-conflict-resolve-all" data-scm-path="${escapeHtml(primaryFile)}" data-conflict-choice="incoming">Accept Incoming</button>
+        <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-conflict-resolve-all" data-scm-path="${escapeHtml(primaryFile)}" data-conflict-choice="both">Accept Both</button>
+        <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-conflict-compare-file" data-scm-path="${escapeHtml(primaryFile)}">Compare</button>
+      </div>
+    `;
+  }
+
   getGitLog(limit = 20) {
     const gs = this._getGitState();
     if (!gs || !Array.isArray(gs.commits)) return [];
@@ -32694,6 +33532,7 @@ class CodeLabWorkbench {
     }
     this._activeScmDiffFile = cleanRel;
     this._activeScmDiffStaged = Boolean(opts && opts.staged);
+    this._activeScmDiffOptions = opts && typeof opts === 'object' ? { ...opts } : null;
     this._syncActiveFileToView();
     return true;
   }
@@ -32702,6 +33541,7 @@ class CodeLabWorkbench {
     if (!this._activeScmDiffFile) return false;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
+    this._activeScmDiffOptions = null;
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
         this._scmDiffManager.closeInlineDiff();
@@ -32717,13 +33557,23 @@ class CodeLabWorkbench {
     if (!hostEl || !this._activeScmDiffFile) return;
     const relPath = this._activeScmDiffFile;
     const isStaged = Boolean(this._activeScmDiffStaged);
+    const customOpts = this._activeScmDiffOptions;
+    const hasCustomTexts = Boolean(
+      customOpts &&
+      typeof customOpts.leftText === 'string' &&
+      typeof customOpts.rightText === 'string'
+    );
     const gs = this._getGitState();
     const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
-    const leftText = Object.prototype.hasOwnProperty.call(headMap, relPath)
-      ? String(headMap[relPath] ?? '')
-      : '';
+    const leftText = hasCustomTexts
+      ? String(customOpts.leftText)
+      : Object.prototype.hasOwnProperty.call(headMap, relPath)
+        ? String(headMap[relPath] ?? '')
+        : '';
     let rightText = '';
-    if (isStaged && gs && (gs.staged instanceof Map || gs.stagedFiles instanceof Map)) {
+    if (hasCustomTexts) {
+      rightText = String(customOpts.rightText);
+    } else if (isStaged && gs && (gs.staged instanceof Map || gs.stagedFiles instanceof Map)) {
       const sMap = gs.staged instanceof Map ? gs.staged : gs.stagedFiles;
       if (sMap.has(relPath)) {
         const val = sMap.get(relPath);
@@ -32738,10 +33588,18 @@ class CodeLabWorkbench {
         ? String(this.files[relPath] ?? '')
         : '';
     }
-    const leftLabel = Object.prototype.hasOwnProperty.call(headMap, relPath)
-      ? `HEAD:${relPath}`
-      : `${relPath} (Untracked)`;
-    const rightLabel = isStaged ? `Index (Staged): ${relPath}` : `Working Tree: ${relPath}`;
+    const leftLabel =
+      customOpts && typeof customOpts.leftLabel === 'string'
+        ? customOpts.leftLabel
+        : Object.prototype.hasOwnProperty.call(headMap, relPath)
+          ? `HEAD:${relPath}`
+          : `${relPath} (Untracked)`;
+    const rightLabel =
+      customOpts && typeof customOpts.rightLabel === 'string'
+        ? customOpts.rightLabel
+        : isStaged
+          ? `Index (Staged): ${relPath}`
+          : `Working Tree: ${relPath}`;
     const diff = this._computeLineDiff(leftText, rightText);
     const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
     const canUseMonacoDiff = Boolean(
@@ -33712,9 +34570,15 @@ class CodeLabWorkbench {
       return res;
     } catch (err) {
       this._scmRemoteBusy = '';
+      const errMsg = err && err.message ? String(err.message) : String(err);
+      const isDirtyWorktree = Boolean(
+        (err && err.code === 'DIRTY_WORKTREE') || errMsg.includes('would be overwritten by pull')
+      );
       this._scmRemoteNotice = {
         kind: 'error',
-        message: err && err.message ? String(err.message) : String(err)
+        code: isDirtyWorktree ? 'DIRTY_WORKTREE' : undefined,
+        action: isDirtyWorktree ? 'stash-and-pull' : undefined,
+        message: errMsg
       };
       this._renderScmSidebar();
       return null;
@@ -33783,6 +34647,20 @@ class CodeLabWorkbench {
       }
       return res;
     });
+  }
+
+  async stashAndPullGitHubChanges() {
+    const stashRes = this.stashGitChanges('Auto-stash before pull', true);
+    if (!stashRes || !stashRes.ok) {
+      this._scmRemoteNotice = {
+        kind: 'error',
+        message: (stashRes && stashRes.label) || 'Could not stash local changes before pull.'
+      };
+      this._renderScmSidebar();
+      return null;
+    }
+    this._scmStashesCollapsed = false;
+    return this.pullGitHubChanges();
   }
 
   async pushGitHubChanges(opts: any = {}) {
@@ -33882,9 +34760,14 @@ class CodeLabWorkbench {
 
     const branch = gs && gs.branch ? gs.branch : 'main';
     const branches = this.listGitBranches();
+    const otherBranches = branches.filter((b) => !b.current);
     const statusList = this.getGitStatus();
+    const conflictedPaths = this._listConflictedFiles();
+    const conflictedSet = new Set(conflictedPaths);
     const stagedEntries = statusList.filter((e) => e && e.staged);
-    const unstagedEntries = statusList.filter((e) => e && !e.staged);
+    const unstagedEntries = statusList.filter((e) => e && !e.staged && !conflictedSet.has(e.path));
+    const stashes = this.listGitStashes();
+    const scmMod = root.CodeLabScm;
     const existingInput = bodyEl.querySelector('#cl-scm-commit-input');
     const hadCommitFocus = Boolean(
       existingInput && typeof document !== 'undefined' && document.activeElement === existingInput
@@ -33927,6 +34810,8 @@ class CodeLabWorkbench {
 
     const commits = this.getGitLog(10);
     const totalCommits = gs && Array.isArray(gs.commits) ? gs.commits.length : commits.length;
+    const expandedCommits =
+      this._scmExpandedCommits instanceof Set ? this._scmExpandedCommits : new Set();
     const commitsHtml =
       commits.length > 0
         ? `
@@ -33936,11 +34821,136 @@ class CodeLabWorkbench {
             </div>
             <div class="codelab-scm-commits" role="list">
               ${commits
+                .map((c) => {
+                  const isExpanded = expandedCommits.has(c.hash);
+                  const details =
+                    isExpanded && gs && scmMod && typeof scmMod.getCommitDetails === 'function'
+                      ? scmMod.getCommitDetails(gs, c.hash)
+                      : null;
+                  const formattedDate =
+                    c.date || (c.timestamp ? new Date(c.timestamp).toLocaleString() : '');
+                  const detailsHtml = isExpanded
+                    ? `
+                      <div class="codelab-scm-commit-details" data-scm-commit-details="${escapeHtml(c.hash)}">
+                        <div class="codelab-scm-commit-meta">
+                          <span class="codelab-scm-commit-author">${escapeHtml(c.author || '')}</span>
+                          ${formattedDate ? `<span class="codelab-scm-commit-date">${escapeHtml(formattedDate)}</span>` : ''}
+                        </div>
+                        <div class="codelab-scm-commit-files" role="list">
+                          ${
+                            details && details.ok && details.files.length > 0
+                              ? details.files
+                                  .map(
+                                    (f) => `
+                                <div class="codelab-scm-entry codelab-scm-commit-file" role="listitem">
+                                  <button type="button" class="codelab-scm-entry__file" data-cl-action="scm-open-commit-file" data-scm-commit="${escapeHtml(c.hash)}" data-scm-path="${escapeHtml(f.path)}" title="Inspect diff for ${escapeHtml(f.path)}">
+                                    <span>${escapeHtml(f.path)}</span>
+                                  </button>
+                                  <span class="codelab-scm-entry__status" data-status="${escapeHtml(f.status)}">${escapeHtml(f.status)}</span>
+                                </div>
+                              `
+                                  )
+                                  .join('')
+                              : '<div class="codelab-sidebar-empty">No file changes recorded.</div>'
+                          }
+                        </div>
+                      </div>
+                    `
+                    : '';
+                  return `
+                <div class="codelab-scm-commit-item${isExpanded ? ' is-expanded' : ''}" role="listitem" data-scm-commit="${escapeHtml(c.hash)}">
+                  <button type="button" class="codelab-scm-commit-row" data-cl-action="scm-toggle-commit" data-scm-commit="${escapeHtml(c.hash)}" aria-expanded="${isExpanded ? 'true' : 'false'}" title="Inspect commit ${escapeHtml(String(c.hash || '').slice(0, 7))}">
+                    <span class="codelab-scm-commit-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+                    <code>${escapeHtml(String(c.hash || '').slice(0, 7))}</code>
+                    <span class="codelab-scm-commit-msg">${escapeHtml(c.message || '')}</span>
+                  </button>
+                  ${detailsHtml}
+                </div>
+              `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+    const stashesHtml = `
+      <div class="codelab-scm-section" data-scm-section="stashes">
+        <div class="codelab-scm-section__header">
+          <button type="button" class="codelab-scm-section__toggle" data-cl-action="scm-toggle-stashes" aria-expanded="${this._scmStashesCollapsed ? 'false' : 'true'}">
+            <span aria-hidden="true">${this._scmStashesCollapsed ? '▸' : '▾'}</span>
+            <span>Stashes (${stashes.length})</span>
+          </button>
+          <button type="button" class="codelab-explorer__btn" id="cl-scm-stash-toggle-btn" data-cl-action="scm-stash-toggle" title="Stash Changes" aria-label="Stash Changes">+</button>
+        </div>
+        ${
+          this._scmCreatingStash
+            ? `
+          <div class="codelab-scm-stash-form" id="cl-scm-stash-form">
+            <input id="cl-scm-stash-message-input" class="codelab-sidebar-input" type="text" placeholder="Stash message (optional)" aria-label="Stash message" value="${escapeHtml(this._scmStashMessageDraft || '')}" autocomplete="off" />
+            <label class="codelab-scm-stash-check">
+              <input id="cl-scm-stash-untracked-input" type="checkbox"${this._scmStashIncludeUntracked ? ' checked' : ''} />
+              <span>Include untracked files</span>
+            </label>
+            <div class="codelab-scm-auth-actions">
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-stash-submit-btn" data-cl-action="scm-stash-submit">Stash</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-stash-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+        ${
+          !this._scmStashesCollapsed
+            ? `
+          <div class="codelab-scm-list" id="cl-scm-stashes-list" role="list">
+            ${
+              stashes.length > 0
+                ? stashes
+                    .map(
+                      (s) => `
+                  <div class="codelab-scm-entry codelab-scm-stash-row" role="listitem" data-scm-stash-index="${s.index}">
+                    <span class="codelab-scm-stash-label" title="${escapeHtml(s.message)}">
+                      <code>stash@{${s.index}}</code>
+                      <span>${escapeHtml(s.message)}</span>
+                    </span>
+                    <span class="codelab-scm-entry__actions">
+                      <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stash-apply" data-scm-stash-index="${s.index}" title="Apply Stash" aria-label="Apply stash@{${s.index}}">Apply</button>
+                      <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stash-pop" data-scm-stash-index="${s.index}" title="Pop Stash" aria-label="Pop stash@{${s.index}}">Pop</button>
+                      <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stash-drop" data-scm-stash-index="${s.index}" title="Drop Stash" aria-label="Drop stash@{${s.index}}">&times;</button>
+                    </span>
+                  </div>
+                `
+                    )
+                    .join('')
+                : '<div class="codelab-sidebar-empty">No stashes saved.</div>'
+            }
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `;
+
+    const mergeChangesHtml =
+      conflictedPaths.length > 0
+        ? `
+          <div class="codelab-scm-section" data-scm-section="merge-changes">
+            <div class="codelab-scm-section__header">
+              <span>Merge Changes (${conflictedPaths.length})</span>
+            </div>
+            <div class="codelab-scm-list" id="cl-scm-merge-list" role="list">
+              ${conflictedPaths
                 .map(
-                  (c) => `
-                <div class="codelab-scm-commit-row" role="listitem">
-                  <code>${escapeHtml(String(c.hash || '').slice(0, 7))}</code>
-                  <span>${escapeHtml(c.message || '')}</span>
+                  (p) => `
+                <div class="codelab-scm-entry codelab-scm-item codelab-scm-conflict-entry" role="listitem" data-cl-scm-file="${escapeHtml(p)}" data-scm-path="${escapeHtml(p)}" data-scm-conflict="true">
+                  <button type="button" class="codelab-scm-entry__file" data-cl-action="scm-open-conflict-file" data-scm-path="${escapeHtml(p)}" title="Open conflicted file ${escapeHtml(p)}">
+                    <span>${escapeHtml(p)}</span>
+                  </button>
+                  <span class="codelab-scm-entry__actions">
+                    <button type="button" class="codelab-explorer__btn" data-cl-action="scm-stage-file" data-scm-path="${escapeHtml(p)}" title="Stage Changes" aria-label="Stage ${escapeHtml(p)}">+</button>
+                    <span class="codelab-scm-entry__status" data-status="C" title="Unresolved merge conflict">!</span>
+                  </span>
                 </div>
               `
                 )
@@ -33956,6 +34966,40 @@ class CodeLabWorkbench {
           `<option value="${escapeHtml(b.name)}"${b.current ? ' selected' : ''}>${escapeHtml(b.name)}</option>`
       )
       .join('');
+
+    const otherBranchOptionsHtml = otherBranches
+      .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`)
+      .join('');
+
+    const mergeBranchFormHtml =
+      this._scmMergingBranch && otherBranches.length > 0
+        ? `
+          <div class="codelab-scm-new-branch-form codelab-scm-branch-action-form" id="cl-scm-merge-branch-form">
+            <div class="codelab-scm-new-branch-row">
+              <select id="cl-scm-merge-branch-select" class="codelab-scm-branch-select" aria-label="Select branch to merge into ${escapeHtml(branch)}">
+                ${otherBranchOptionsHtml}
+              </select>
+              <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-merge-branch-submit" data-cl-action="scm-merge-branch-submit">Merge</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-merge-branch-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+        : '';
+
+    const deleteBranchFormHtml =
+      this._scmDeletingBranch && otherBranches.length > 0
+        ? `
+          <div class="codelab-scm-new-branch-form codelab-scm-branch-action-form" id="cl-scm-delete-branch-form">
+            <div class="codelab-scm-new-branch-row">
+              <select id="cl-scm-delete-branch-select" class="codelab-scm-branch-select" aria-label="Select branch to delete">
+                ${otherBranchOptionsHtml}
+              </select>
+              <button type="button" class="codelab-btn codelab-btn--danger codelab-scm-mini-btn" id="cl-scm-delete-branch-submit" data-cl-action="scm-delete-branch-submit">Delete</button>
+              <button type="button" class="codelab-btn codelab-scm-mini-btn" data-cl-action="scm-delete-branch-cancel">Cancel</button>
+            </div>
+          </div>
+        `
+        : '';
 
     const newBranchFormHtml = this._scmCreatingBranch
       ? `
@@ -34081,7 +35125,16 @@ class CodeLabWorkbench {
     const remoteNoticeHtml = this._scmRemoteNotice
       ? `
         <div class="codelab-scm-status-banner codelab-scm-status-banner--${escapeHtml(this._scmRemoteNotice.kind || 'info')}" id="cl-scm-remote-notice" role="${this._scmRemoteNotice.kind === 'error' ? 'alert' : 'status'}">
-          <div class="codelab-scm-status-banner__text">${escapeHtml(this._scmRemoteNotice.message || '')}</div>
+          <div class="codelab-scm-status-banner__content">
+            <div class="codelab-scm-status-banner__text">${escapeHtml(this._scmRemoteNotice.message || '')}</div>
+            ${
+              this._scmRemoteNotice.action === 'stash-and-pull'
+                ? `<div class="codelab-scm-status-banner__actions">
+                    <button type="button" class="codelab-btn codelab-btn--primary codelab-scm-mini-btn" id="cl-scm-stash-and-pull-btn" data-cl-action="scm-stash-and-pull" ${isBusy ? 'disabled' : ''}>Stash and Pull</button>
+                  </div>`
+                : ''
+            }
+          </div>
           <button type="button" class="codelab-explorer__btn" data-cl-action="scm-dismiss-remote-notice" aria-label="Dismiss status message">&times;</button>
         </div>
       `
@@ -34096,8 +35149,12 @@ class CodeLabWorkbench {
             ${branchOptionsHtml}
           </select>
           <button type="button" class="codelab-explorer__btn" data-cl-action="scm-new-branch-toggle" title="Create New Branch" aria-label="Create New Git Branch">+</button>
+          <button type="button" class="codelab-explorer__btn" id="cl-scm-merge-branch-btn" data-cl-action="scm-merge-branch-toggle" title="Merge Branch into ${escapeHtml(branch)}" aria-label="Merge Branch"${otherBranches.length === 0 ? ' disabled' : ''}>&#x21C4;</button>
+          <button type="button" class="codelab-explorer__btn" id="cl-scm-delete-branch-btn" data-cl-action="scm-delete-branch-toggle" title="Delete Branch" aria-label="Delete Branch"${otherBranches.length === 0 ? ' disabled' : ''}>${CL_ICONS.trash || '&times;'}</button>
         </div>
         ${newBranchFormHtml}
+        ${mergeBranchFormHtml}
+        ${deleteBranchFormHtml}
         ${githubAuthHtml}
         ${remoteToolbarHtml}
         ${prFormHtml}
@@ -34116,6 +35173,7 @@ class CodeLabWorkbench {
             }
           </div>
         </div>
+        ${mergeChangesHtml}
         ${
           stagedEntries.length > 0
             ? `
@@ -34138,12 +35196,13 @@ class CodeLabWorkbench {
             ${
               unstagedEntries.length > 0
                 ? unstagedEntries.map((e) => renderEntryRow(e, false)).join('')
-                : stagedEntries.length === 0
+                : stagedEntries.length === 0 && conflictedPaths.length === 0
                   ? '<div class="codelab-sidebar-empty">Working tree clean.</div>'
                   : '<div class="codelab-sidebar-empty">No unstaged changes.</div>'
             }
           </div>
         </div>
+        ${stashesHtml}
         ${commitsHtml}
       `;
     const restoredInput = bodyEl.querySelector('#cl-scm-commit-input');
@@ -37751,6 +38810,29 @@ class CodeLabWorkbench {
       }
       this._sqlWorkbenchEditor = null;
     }
+    if (
+      this._conflictCodeLensDisposable &&
+      typeof this._conflictCodeLensDisposable.dispose === 'function'
+    ) {
+      try {
+        this._conflictCodeLensDisposable.dispose();
+      } catch (_err) {
+        void _err;
+      }
+      this._conflictCodeLensDisposable = null;
+    }
+    if (Array.isArray(this._conflictCommandDisposables)) {
+      for (const d of this._conflictCommandDisposables) {
+        if (d && typeof d.dispose === 'function') {
+          try {
+            d.dispose();
+          } catch (_err) {
+            void _err;
+          }
+        }
+      }
+      this._conflictCommandDisposables = [];
+    }
     if (Array.isArray(this._pluginPanelDisposables)) {
       for (const d of this._pluginPanelDisposables) {
         if (d && typeof d.dispose === 'function') {
@@ -38409,6 +39491,35 @@ if (typeof HTMLElement !== 'undefined') {
     }
     checkoutGitBranch(name) {
       return this._instance ? this._instance.checkoutGitBranch(name) : false;
+    }
+    mergeGitBranch(sourceBranch, opts) {
+      return this._instance ? this._instance.mergeGitBranch(sourceBranch, opts) : null;
+    }
+    deleteGitBranch(name) {
+      return this._instance ? this._instance.deleteGitBranch(name) : false;
+    }
+    listGitStashes() {
+      return this._instance ? this._instance.listGitStashes() : [];
+    }
+    stashGitChanges(message, includeUntracked) {
+      return this._instance ? this._instance.stashGitChanges(message, includeUntracked) : null;
+    }
+    applyGitStash(index, dropAfter) {
+      return this._instance ? this._instance.applyGitStash(index, dropAfter) : null;
+    }
+    dropGitStash(index) {
+      return this._instance ? this._instance.dropGitStash(index) : null;
+    }
+    stashAndPullGitHubChanges() {
+      return this._instance ? this._instance.stashAndPullGitHubChanges() : Promise.resolve(null);
+    }
+    openCommitFileDiff(commitHash, relPath) {
+      return this._instance ? this._instance.openCommitFileDiff(commitHash, relPath) : false;
+    }
+    resolveConflictInFile(relPath, blockIndex, choice) {
+      return this._instance
+        ? this._instance.resolveConflictInFile(relPath, blockIndex, choice)
+        : false;
     }
     getGitLog(limit) {
       return this._instance ? this._instance.getGitLog(limit) : [];

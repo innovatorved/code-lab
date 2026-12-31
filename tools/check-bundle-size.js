@@ -81,7 +81,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab (Full Umbrella IDE + CSS)',
     files: ['code-lab.js', 'code-lab.css'],
-    maxGzipKb: 510
+    maxGzipKb: 520
   }
 ];
 

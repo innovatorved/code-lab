@@ -68,6 +68,7 @@ const SUITES = [
   'tests/test-search-replace.js',
   'tests/test-diagnostics-store.js',
   'tests/test-scm-engine.js',
+  'tests/test-scm-workflows.js',
   'tests/test-preview-live-bridge.js',
   'tests/test-terminal-multisession-cdn.js',
   'tests/test-system-design-tools.js',
