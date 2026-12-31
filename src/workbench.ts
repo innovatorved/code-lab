@@ -1956,8 +1956,19 @@ class CodeLabWorkbench {
         ? 'sqlite'
         : 'postgres';
     this.sqlSchema = options.sqlSchema || options.schema || null;
+    this._sqlSchemaExplicit = Boolean(this.sqlSchema);
+    this._introspectedSqlSchema = null;
+    this._sqlSchemaSearch = '';
+    this._sqlSchemaCollapsedTables = new Set();
     this.sqlRunner = typeof options.sqlRunner === 'function' ? options.sqlRunner : null;
     this.lastSqlResult = null;
+    this.sqlHistory = this._sanitizeSqlHistory(this.savedState?.sqlHistory);
+    this._sqlResultSnapshots = new Map();
+    this._sqlDrawerSubView = 'results';
+    this._sqlHistoryFilter = '';
+    this._sqlHistoryStatusFilter = 'all';
+    this._selectedSqlHistoryId = this.sqlHistory.length > 0 ? this.sqlHistory[0].id : null;
+    this._inspectedSqlHistoryId = null;
     this._sqlWorkbenchEditor = null;
     this._forceShowExplorer = Boolean(options.showExplorer);
     this._workspaceTasks = [];
@@ -3961,6 +3972,12 @@ class CodeLabWorkbench {
           title: 'View: Show Source Control',
           category: 'View',
           handler: () => this.openScmView()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.view.sqlSchema',
+          title: 'View: Show SQL Schema Explorer',
+          category: 'View',
+          handler: () => this.setSidebarView('sql-schema', { ensureOpen: true, focus: true })
         });
         this.commands.registerCommand({
           id: 'workbench.actions.view.problems',
@@ -6541,6 +6558,7 @@ class CodeLabWorkbench {
       panelHeight: typeof this.panelHeight === 'number' ? this.panelHeight : undefined,
       panelMaximized: Boolean(this.panelMaximized),
       drawerTab: this.drawerTab || undefined,
+      sqlHistory: this._sanitizeSqlHistory(this.sqlHistory),
       gitState,
       updatedAt: Date.now()
     };
@@ -8109,10 +8127,29 @@ class CodeLabWorkbench {
 
   _isSingleFileSqlMode() {
     if (this.lang !== 'sql' || this._forceShowExplorer) return false;
+    if (
+      this.sqlSchema &&
+      Array.isArray(this.sqlSchema.tables) &&
+      this.sqlSchema.tables.length > 0
+    ) {
+      return false;
+    }
     const codeFiles = Object.keys(this.files || {}).filter(
       (f) => !f.startsWith('.codelab/') && !/^readme\.md$/i.test(f)
     );
     return codeFiles.length <= 1;
+  }
+
+  _hasSqlSchemaView() {
+    if (this.lang === 'sql') return true;
+    if (
+      this.sqlSchema &&
+      Array.isArray(this.sqlSchema.tables) &&
+      this.sqlSchema.tables.length > 0
+    ) {
+      return true;
+    }
+    return Object.keys(this.files || {}).some((f) => /\.sql$/i.test(f));
   }
 
   _pickDefaultFile() {
@@ -9643,6 +9680,9 @@ class CodeLabWorkbench {
                   ${CL_ICONS.activityScm || CL_ICONS.gitBranch}
                   <span class="codelab-activitybar__badge" id="cl-activity-scm-badge" hidden>0</span>
                 </button>
+                <button type="button" class="codelab-activitybar__btn codelab-activitybar__item ${this.sidebarVisible && this.activeSidebarView === 'sql-schema' ? 'active' : ''}" id="cl-activity-sql-schema" data-cl-activity="sql-schema" title="${escapeHtml(this._formatTitleWithShortcut('Schema Explorer', 'workbench.view.sqlSchema'))}" aria-label="Schema Explorer" aria-pressed="${this.sidebarVisible && this.activeSidebarView === 'sql-schema'}"${this._hasSqlSchemaView() ? '' : ' hidden'}>
+                  ${CL_ICONS.activityDatabase || CL_ICONS.database}
+                </button>
                 <div class="codelab-activitybar__plugins" id="cl-activitybar-plugins">${pluginSidebarBtnsHtml}</div>
                 ${
                   this.hasGuidedLab
@@ -9767,6 +9807,23 @@ class CodeLabWorkbench {
                   </div>
                 </div>
                 <div class="codelab-sidebar__body" id="cl-scm-view-body"></div>
+              </div>
+
+              <div class="codelab-sidebar__view" id="cl-sidebar-sql-schema" data-sidebar-view="sql-schema" ${this.activeSidebarView === 'sql-schema' ? '' : 'hidden'}>
+                <div class="codelab-explorer__header">
+                  <span>Schema Explorer</span>
+                  <div class="codelab-explorer__actions">
+                    <button type="button" class="codelab-explorer__btn" data-cl-action="sql-schema-refresh" title="Refresh Schema" aria-label="Refresh Schema">${CL_ICONS.refresh}</button>
+                    <button type="button" class="codelab-explorer__btn" data-cl-action="sql-schema-toggle-collapse" title="Collapse or Expand All Tables" aria-label="Collapse or Expand All Tables">${CL_ICONS.collapseAll}</button>
+                    <button type="button" class="codelab-explorer__btn codelab-mobile-drawer-close" data-cl-action="close-mobile-drawer" title="Close Side Bar" aria-label="Close Side Bar">${CL_ICONS.close}</button>
+                  </div>
+                </div>
+                <div class="codelab-sidebar__body cl-sql-schema-body">
+                  <div class="codelab-sidebar-field">
+                    <input type="search" class="codelab-sidebar-input" id="cl-sql-schema-search" placeholder="Filter tables &amp; columns..." value="${escapeHtml(this._sqlSchemaSearch || '')}" aria-label="Filter tables and columns" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="cl-sql-schema-tree" id="cl-sql-schema-tree" role="tree" aria-label="Database schema"></div>
+                </div>
               </div>
 
               <div class="codelab-sidebar__view" id="cl-sidebar-plugin-host" data-sidebar-view="plugin" ${String(this.activeSidebarView || '').startsWith('plugin:') ? '' : 'hidden'}></div>
@@ -10129,6 +10186,12 @@ class CodeLabWorkbench {
     }
     if (typeof this._renderScmSidebar === 'function' && this.activeSidebarView === 'scm') {
       this._renderScmSidebar();
+    }
+    if (this.activeSidebarView === 'sql-schema' && !this._hasSqlSchemaView()) {
+      this.activeSidebarView = 'explorer';
+      this._syncSidebarDom();
+    } else if (typeof this._renderSqlSchemaSidebar === 'function' && this._hasSqlSchemaView()) {
+      this._renderSqlSchemaSidebar();
     }
     if (
       typeof this._renderActiveSidebarPlugin === 'function' &&
@@ -14913,9 +14976,64 @@ class CodeLabWorkbench {
     }
 
     if (this.drawerTab === 'sql-results') {
+      const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
+      const sqlPack = getSqlPack();
+      if (sqlPack && typeof sqlPack.renderSqlResultsDrawerHtml === 'function') {
+        if (typeof sqlPack.ensureSqlStylesInjected === 'function') {
+          sqlPack.ensureSqlStylesInjected();
+        }
+        const subView = this._sqlDrawerSubView === 'history' ? 'history' : 'results';
+        bodyEl.innerHTML = sqlPack.renderSqlResultsDrawerHtml({
+          instanceId: this.instanceId,
+          dialect: this.sqlDialect,
+          subView,
+          lastResult: this.lastSqlResult,
+          history: this.sqlHistory || [],
+          snapshots: this._sqlResultSnapshots || new Map(),
+          selectedHistoryId: this._selectedSqlHistoryId,
+          inspectedHistoryId: this._inspectedSqlHistoryId,
+          historyFilter: this._sqlHistoryFilter || '',
+          historyStatusFilter: this._sqlHistoryStatusFilter || 'all',
+          runQueryShortcut: runQueryShortcut || ''
+        });
+        if (subView === 'results' && typeof sqlPack.createSqlResultsViewer === 'function') {
+          const inspectedSnap =
+            this._inspectedSqlHistoryId && this._sqlResultSnapshots
+              ? this._sqlResultSnapshots.get(this._inspectedSqlHistoryId) || null
+              : null;
+          const activeRes = inspectedSnap || this.lastSqlResult;
+          const contentEl = bodyEl.querySelector('.cl-sql-drawer-content');
+          if (activeRes && contentEl) {
+            const bannerEl = contentEl.querySelector('.cl-sql-history-banner');
+            contentEl.innerHTML = '';
+            if (bannerEl) {
+              contentEl.appendChild(bannerEl);
+            }
+            const hostEl = document.createElement('div');
+            if (hostEl.style) hostEl.style.padding = '10px';
+            contentEl.appendChild(hostEl);
+            this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
+              result: activeRes,
+              idPrefix: this.instanceId,
+              onNotify: (msg, level) => {
+                this._showToast(msg, level === 'error' ? 'error' : 'info');
+              }
+            });
+          }
+        }
+        return;
+      }
+      ensureSqlPack()
+        .then((loaded) => {
+          if (loaded && !this._destroyed && this.drawerTab === 'sql-results') {
+            this._renderDrawerBody();
+          }
+        })
+        .catch((err) => {
+          this.logger.debug('Deferred SQL pack load for results viewer failed.', err);
+        });
       const res = this.lastSqlResult;
       if (!res) {
-        const runQueryShortcut = this.formatCommandShortcut('codeLab.runCode');
         bodyEl.innerHTML = `
             <div style="color:var(--cl-fg-muted);padding:16px;">
               Run Query${runQueryShortcut ? ` (<strong>${escapeHtml(runQueryShortcut)}</strong>)` : ''} to preview results, or click <strong>Explain Plan</strong> to inspect index usage (${this.sqlDialect === 'sqlite' ? 'SQLite 3' : 'PostgreSQL 18'}).
@@ -14923,30 +15041,6 @@ class CodeLabWorkbench {
           `;
         return;
       }
-      const sqlPack = getSqlPack();
-      if (sqlPack && typeof sqlPack.createSqlResultsViewer === 'function') {
-        bodyEl.innerHTML = '';
-        const hostEl = document.createElement('div');
-        if (hostEl.style) hostEl.style.padding = '10px';
-        bodyEl.appendChild(hostEl);
-        this._sqlResultsViewer = sqlPack.createSqlResultsViewer(hostEl, {
-          result: res,
-          idPrefix: this.instanceId,
-          onNotify: (msg, level) => {
-            this._showToast(msg, level === 'error' ? 'error' : 'info');
-          }
-        });
-        return;
-      }
-      ensureSqlPack()
-        .then(() => {
-          if (!this._destroyed && this.drawerTab === 'sql-results' && this.lastSqlResult) {
-            this._renderDrawerBody();
-          }
-        })
-        .catch((err) => {
-          this.logger.debug('Deferred SQL pack load for results viewer failed.', err);
-        });
       const execMs =
         typeof res.execMs === 'number'
           ? res.execMs
@@ -21229,6 +21323,9 @@ class CodeLabWorkbench {
     if (cleanRel.startsWith('.codelab/') && !this._syncingWorkspaceSettingsFile) {
       this._syncDotCodelabConfig({ isInitialMount: false });
     }
+    if (/(?:^|\/)(?:schema|seed)\.sql$/i.test(cleanRel)) {
+      this._refreshIntrospectedSqlSchema({ forceOverride: true });
+    }
     if (
       this.monaco &&
       (cleanRel === 'tsconfig.json' || cleanRel === 'jsconfig.json') &&
@@ -22315,7 +22412,7 @@ class CodeLabWorkbench {
           value: this.files[primaryFile] || '',
           mode: 'inline',
           dialect: this.sqlDialect,
-          schema: this.sqlSchema || undefined,
+          schema: this._getEffectiveSqlSchema() || undefined,
           theme: this._resolvedTheme() === 'light' ? 'light' : 'dark',
           minLines: 10,
           maxLines: 200,
@@ -23213,6 +23310,31 @@ class CodeLabWorkbench {
         this._renderSearchSidebarResults();
         return;
       }
+      if (t.id === 'cl-sql-schema-search') {
+        this._sqlSchemaSearch = t.value || '';
+        this._renderSqlSchemaSidebar();
+        return;
+      }
+      if (t.id === 'cl-sql-history-filter') {
+        const caretStart = typeof t.selectionStart === 'number' ? t.selectionStart : null;
+        const caretEnd = typeof t.selectionEnd === 'number' ? t.selectionEnd : null;
+        this._sqlHistoryFilter = t.value || '';
+        this._renderDrawerBody();
+        const nextInp = this.container
+          ? this.container.querySelector('#cl-sql-history-filter')
+          : null;
+        if (nextInp && typeof nextInp.focus === 'function') {
+          nextInp.focus();
+          if (caretStart !== null && typeof nextInp.setSelectionRange === 'function') {
+            try {
+              nextInp.setSelectionRange(caretStart, caretEnd ?? caretStart);
+            } catch (_err) {
+              void _err;
+            }
+          }
+        }
+        return;
+      }
       if (
         t.id === 'cl-scm-commit-input' &&
         typeof t.closest === 'function' &&
@@ -23537,6 +23659,26 @@ class CodeLabWorkbench {
         e.preventDefault();
         this._executeSidebarReplaceAll();
         return;
+      }
+      if (target && hasClosest && target.closest('#cl-sql-schema-tree')) {
+        const treeEl = this.container ? this.container.querySelector('#cl-sql-schema-tree') : null;
+        const sqlPack = getSqlPack();
+        if (
+          treeEl &&
+          sqlPack &&
+          typeof sqlPack.handleSqlSchemaTreeKeydown === 'function' &&
+          sqlPack.handleSqlSchemaTreeKeydown({
+            key: e.key,
+            target,
+            treeEl,
+            collapsedTables: this._sqlSchemaCollapsedTables,
+            onRender: () => this._renderSqlSchemaSidebar(),
+            onInsert: (id) => this._insertSqlIdentifierAtCursor(id)
+          })
+        ) {
+          e.preventDefault();
+          return;
+        }
       }
       if (
         target &&
@@ -24419,6 +24561,14 @@ class CodeLabWorkbench {
         }
       }
 
+      const sqlEl = e.target.closest(
+        '[data-cl-sql-subview],[data-cl-sql-history-status],[data-cl-sql-history-select],[data-cl-sql-preview-table],[data-cl-sql-insert],[data-cl-sql-toggle-table]'
+      );
+      if (sqlEl) {
+        getSqlPack()?.dispatchSqlStudioClick?.(this, sqlEl, () => e.stopPropagation());
+        return;
+      }
+
       const searchOptBtn = e.target.closest('[data-cl-search-opt]');
       if (searchOptBtn) {
         const opt = searchOptBtn.dataset.clSearchOpt;
@@ -24854,6 +25004,12 @@ class CodeLabWorkbench {
           void this.refreshExplorer();
         } else if (action === 'collapse-all-folders') {
           this.collapseAllFolders();
+        } else if (action && action.startsWith('sql-')) {
+          getSqlPack()?.dispatchSqlStudioAction?.(
+            this,
+            action,
+            actionBtn.dataset.clSqlHistoryId || this._selectedSqlHistoryId || null
+          );
         } else if (action === 'statusbar-scm') {
           this.openScmView();
         } else if (action === 'statusbar-problems') {
@@ -34323,11 +34479,175 @@ class CodeLabWorkbench {
     }
   }
 
+  _sanitizeSqlHistory(list) {
+    const p = getSqlPack();
+    if (p?.serializeSqlHistoryForStorage) return p.serializeSqlHistoryForStorage(list);
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((e) => e && typeof e.sql === 'string' && e.sql.trim())
+      .slice(0, 50)
+      .map(({ id, sql, dialect, mode, timestamp, durationMs, rowCount, error }, i) => ({
+        id: String(id || `sqlh_${i}`),
+        sql: sql.trim().slice(0, 16384),
+        dialect: dialect === 'sqlite' ? 'sqlite' : 'postgres',
+        mode: mode === 'explain' || mode === 'verify' ? mode : 'run',
+        timestamp: typeof timestamp === 'number' ? timestamp : Date.now(),
+        durationMs: typeof durationMs === 'number' ? Math.max(0, durationMs) : 0,
+        rowCount: typeof rowCount === 'number' ? Math.max(0, Math.floor(rowCount)) : 0,
+        error: error ? String(error).slice(0, 1024) : null
+      }));
+  }
+
+  _introspectWorkspaceSqlSchema() {
+    const p = getSqlPack();
+    if (!p?.introspectSqliteSchema || !root.CodeLabRuntime?.createSqliteDatabase) return null;
+    try {
+      const SqliteDb = root.CodeLabRuntime.createSqliteDatabase(
+        this.shell ? this.shell.vfs : null,
+        () => this.cwd || '/workspace'
+      );
+      return p.introspectSqliteSchema(SqliteDb, this.files || {}, this.sqlDialect);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  _getEffectiveSqlSchema() {
+    if (this._sqlSchemaExplicit && this.sqlSchema) return this.sqlSchema;
+    if (!this._introspectedSqlSchema) {
+      this._introspectedSqlSchema = this._introspectWorkspaceSqlSchema();
+    }
+    return this._introspectedSqlSchema || this.sqlSchema || null;
+  }
+
+  _refreshIntrospectedSqlSchema(opts: any = {}) {
+    this._introspectedSqlSchema = this._introspectWorkspaceSqlSchema();
+    if (opts?.forceOverride && this._introspectedSqlSchema?.tables?.length) {
+      this._sqlSchemaExplicit = false;
+    }
+    const effective = this._getEffectiveSqlSchema();
+    this._sqlWorkbenchEditor?.setSchema?.(effective);
+    this._syncSqlSchemaActivityVisibility();
+    this._renderSqlSchemaSidebar();
+    return effective;
+  }
+
+  _syncSqlSchemaActivityVisibility() {
+    if (!this.container) return;
+    const actBtn = this.container.querySelector('#cl-activity-sql-schema');
+    if (actBtn) actBtn.hidden = !this._hasSqlSchemaView();
+    const shell = this.container.querySelector('.codelab');
+    if (shell) shell.classList.toggle('is-sql-single-file', this._isSingleFileSqlMode());
+  }
+
+  _renderSqlSchemaSidebar() {
+    const treeEl = this.container?.querySelector('#cl-sql-schema-tree');
+    if (!treeEl) return;
+    const p = getSqlPack();
+    if (!p?.renderSqlSchemaTreeHtml) {
+      ensureSqlPack().then((loaded) => {
+        if (!loaded || this._destroyed) return;
+        loaded.ensureSqlStylesInjected?.();
+        const eff = this._getEffectiveSqlSchema();
+        if (eff) this._sqlWorkbenchEditor?.setSchema?.(eff);
+        this._renderSqlSchemaSidebar();
+      });
+      return;
+    }
+    p.ensureSqlStylesInjected?.();
+    treeEl.innerHTML = p.renderSqlSchemaTreeHtml(this._getEffectiveSqlSchema(), {
+      query: this._sqlSchemaSearch || '',
+      collapsedTables: this._sqlSchemaCollapsedTables,
+      sourceLabel:
+        this._sqlSchemaExplicit && this.sqlSchema
+          ? 'schema'
+          : this._introspectedSqlSchema
+            ? 'SQLite live'
+            : ''
+    });
+  }
+
+  _insertSqlIdentifierAtCursor(identifier) {
+    const text = String(identifier ?? '');
+    if (!text) return false;
+    if (this._sqlWorkbenchEditor?.insertAtCursor) {
+      this._sqlWorkbenchEditor.insertAtCursor(text);
+      return true;
+    }
+    const ed = this._getPrimaryGroup()?.editor || this.editor;
+    if (ed?.getSelection && ed?.executeEdits) {
+      const sel = ed.getSelection();
+      if (sel) {
+        ed.executeEdits('codelab-sql-schema', [{ range: sel, text, forceMoveMarkers: true }]);
+        ed.focus?.();
+        return true;
+      }
+    }
+    const ta = this.container?.querySelector('#cl-fallback-textarea');
+    if (ta && typeof ta.value === 'string') {
+      const s = ta.selectionStart ?? ta.value.length;
+      const e = ta.selectionEnd ?? s;
+      ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+      if (this.activeFile) {
+        this.files[this.activeFile] = ta.value;
+        this._markFileDirty(this.activeFile);
+        this._scheduleSaveState();
+        this._notifyCodeChange(this.activeFile, ta.value);
+      }
+      ta.focus?.();
+      return true;
+    }
+    return false;
+  }
+
+  _restoreSqlFromHistory(historyId) {
+    const entry = (this.sqlHistory || []).find((item) => item.id === historyId);
+    if (!entry) return false;
+    const targetFile =
+      this.activeFile && /\.sql$/i.test(this.activeFile)
+        ? this.activeFile
+        : this._findEntryFile('demo') || this._pickDefaultFile() || 'query.sql';
+    this.files[targetFile] = entry.sql;
+    this._markFileDirty(targetFile);
+    if (this._sqlWorkbenchEditor?.setValue) {
+      this._syncingSqlEditorFromFiles = true;
+      try {
+        this._sqlWorkbenchEditor.setValue(entry.sql);
+      } finally {
+        this._syncingSqlEditorFromFiles = false;
+      }
+      this._sqlWorkbenchEditor.focus?.();
+    } else if (this.activeFile === targetFile) {
+      this._syncActiveFileToView();
+    } else {
+      this.openFile(targetFile);
+    }
+    this._scheduleSaveState();
+    this._notifyCodeChange(targetFile, entry.sql);
+    return true;
+  }
+
+  async _rerunSqlFromHistory(historyId) {
+    const entry = (this.sqlHistory || []).find((item) => item.id === historyId);
+    if (!entry) return null;
+    this._sqlDrawerSubView = 'results';
+    this._inspectedSqlHistoryId = null;
+    return this.runSql(entry.mode === 'explain' ? 'explain' : 'run', {
+      sql: entry.sql,
+      selectedSql: '',
+      effectiveSql: entry.sql
+    });
+  }
+
   setSqlSchema(schema) {
     this.sqlSchema = schema || null;
+    this._sqlSchemaExplicit = Boolean(this.sqlSchema);
+    const effective = this._getEffectiveSqlSchema();
     if (this._sqlWorkbenchEditor && typeof this._sqlWorkbenchEditor.setSchema === 'function') {
-      this._sqlWorkbenchEditor.setSchema(this.sqlSchema);
+      this._sqlWorkbenchEditor.setSchema(effective);
     }
+    this._syncSqlSchemaActivityVisibility();
+    this._renderSqlSchemaSidebar();
     return this;
   }
 
@@ -34555,11 +34875,18 @@ class CodeLabWorkbench {
           }
         ]);
       }
+      const errDurationMs =
+        res && typeof res.durationMs === 'number'
+          ? res.durationMs
+          : res && typeof res.execMs === 'number'
+            ? res.execMs
+            : elapsed;
       this.lastSqlResult = {
         columns: [],
         rows: [],
         rowCount: 0,
-        execMs: res && typeof res.execMs === 'number' ? res.execMs : elapsed,
+        execMs: errDurationMs,
+        durationMs: errDurationMs,
         error: parsedDiag.hint
           ? `${parsedDiag.message}\nHint: ${parsedDiag.hint}`
           : parsedDiag.message,
@@ -34631,10 +34958,10 @@ class CodeLabWorkbench {
             ? normalizedResultSets[normalizedResultSets.length - 1]
             : { columns: [], rows: [], rowCount: 0 };
       const resolvedExecMs =
-        res && typeof res.execMs === 'number'
-          ? res.execMs
-          : res && typeof res.durationMs === 'number'
-            ? res.durationMs
+        res && typeof res.durationMs === 'number'
+          ? res.durationMs
+          : res && typeof res.execMs === 'number'
+            ? res.execMs
             : elapsed;
       this.lastSqlResult = {
         columns: topSet.columns,
@@ -34642,6 +34969,7 @@ class CodeLabWorkbench {
         rowCount: topSet.rowCount,
         resultSets: normalizedResultSets.length > 0 ? normalizedResultSets : undefined,
         execMs: resolvedExecMs,
+        durationMs: resolvedExecMs,
         plan:
           res && res.plan !== undefined
             ? typeof res.plan === 'string'
@@ -34657,8 +34985,35 @@ class CodeLabWorkbench {
       );
     }
 
+    const trimmedExecutedSql = String(effectiveSql || '').trim();
+    if (
+      trimmedExecutedSql &&
+      sqlPack &&
+      typeof sqlPack.createSqlHistoryEntry === 'function' &&
+      typeof sqlPack.appendSqlHistoryEntry === 'function'
+    ) {
+      const historyEntry = sqlPack.createSqlHistoryEntry({
+        sql: trimmedExecutedSql,
+        dialect: this.sqlDialect,
+        mode: runMode,
+        durationMs: this.lastSqlResult.durationMs,
+        rowCount: this.lastSqlResult.rowCount,
+        error: this.lastSqlResult.error || null
+      });
+      this.sqlHistory = sqlPack.appendSqlHistoryEntry(
+        this.sqlHistory || [],
+        this._sqlResultSnapshots,
+        historyEntry,
+        this.lastSqlResult
+      );
+      this._selectedSqlHistoryId = historyEntry.id;
+      this._inspectedSqlHistoryId = null;
+      this._scheduleSaveState();
+    }
+
     this.lastRunDurationMs = this.lastSqlResult.execMs;
     this.lastDurationMs = this.lastSqlResult.execMs;
+    this._sqlDrawerSubView = 'results';
     this.drawerTab = 'sql-results';
     this._refreshDrawerTabs();
     this._updateTelemetryHud();
@@ -39194,6 +39549,12 @@ class CodeLabWorkbench {
           : null;
         if (inp && typeof inp.focus === 'function') inp.focus();
       }
+    } else if (target === 'sql-schema') {
+      this._renderSqlSchemaSidebar();
+      if (opts && opts.focus !== false) {
+        const inp = this.container ? this.container.querySelector('#cl-sql-schema-search') : null;
+        if (inp && typeof inp.focus === 'function') inp.focus();
+      }
     } else if (target.startsWith('plugin:')) {
       this._renderActiveSidebarPlugin();
     } else {
@@ -39216,6 +39577,7 @@ class CodeLabWorkbench {
     const explorerEl = this.container.querySelector('#cl-sidebar-explorer');
     const searchEl = this.container.querySelector('#cl-sidebar-search');
     const scmEl = this.container.querySelector('#cl-sidebar-scm');
+    const sqlSchemaEl = this.container.querySelector('#cl-sidebar-sql-schema');
     const pluginEl = this.container.querySelector('#cl-sidebar-plugin-host');
 
     const setHidden = (el, hide) => {
@@ -39226,7 +39588,9 @@ class CodeLabWorkbench {
     setHidden(explorerEl, view !== 'explorer');
     setHidden(searchEl, view !== 'search');
     setHidden(scmEl, view !== 'scm');
+    setHidden(sqlSchemaEl, view !== 'sql-schema');
     setHidden(pluginEl, !isPlugin);
+    this._syncSqlSchemaActivityVisibility();
 
     this.container.querySelectorAll('#cl-activitybar [data-cl-activity]').forEach((btn) => {
       const id = btn.dataset.clActivity;

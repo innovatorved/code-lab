@@ -551,4 +551,109 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Schema Explorer sidebar and Query History drawer work end-to-end with persistence', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(() => {
+      localStorage.removeItem('codelab_v1_sql-studio-e2e');
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-studio-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: true,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              tier TEXT
+            );
+            CREATE TABLE orders (
+              id INTEGER PRIMARY KEY,
+              customer_id INTEGER NOT NULL REFERENCES customers(id),
+              total_cents INTEGER NOT NULL
+            );
+            CREATE INDEX idx_orders_customer ON orders (customer_id);
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+            INSERT INTO orders (id, customer_id, total_cents) VALUES (101, 1, 4500), (102, 2, 9200);
+          `,
+          'query.sql': 'SELECT '
+        }
+      });
+    });
+
+    // Open Schema Explorer from primary activity bar
+    const schemaBtn = page.locator('#cl-activity-sql-schema');
+    await expect(schemaBtn).toBeVisible();
+    await schemaBtn.click();
+    await expect(page.locator('#cl-sidebar-sql-schema')).toBeVisible();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('customers');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('orders');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('idx_orders_customer');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('PK');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('FK');
+
+    // Click a column to insert its identifier at the SQL editor cursor
+    await page
+      .locator('#cl-sql-schema-tree .cl-sql-schema-col[data-cl-sql-insert="total_cents"]')
+      .click();
+    const afterInsert = await page.evaluate(() =>
+      (window as any).__codelabTest.ide._sqlWorkbenchEditor.getValue()
+    );
+    expect(afterInsert).toContain('total_cents');
+
+    // Trigger Quick Preview on customers table
+    await page.locator('#cl-sql-schema-tree [data-cl-sql-preview-table="customers"]').click();
+    await expect(page.locator('.cl-sql-results-table')).toBeVisible();
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Ada Lovelace');
+
+    // Run a failing query so history has both success and error entries
+    await page.evaluate(() =>
+      (window as any).__codelabTest.ide.runSql('run', {
+        sql: 'SELECT * FROM missing_table;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM missing_table;'
+      })
+    );
+
+    // Switch to Query History sub-view inside the Query Results drawer
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await expect(page.locator('.cl-sql-history-list')).toBeVisible();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(2);
+
+    // Select the earlier successful preview query and restore it to the editor
+    await page.locator('.cl-sql-history-item').nth(1).click();
+    await page.locator('[data-cl-action="sql-history-restore"]').click();
+    const restoredSql = await page.evaluate(() =>
+      (window as any).__codelabTest.ide._sqlWorkbenchEditor.getValue()
+    );
+    expect(restoredSql).toBe('SELECT * FROM customers LIMIT 20;');
+
+    // Verify localStorage persists lightweight history without result rows
+    await page.evaluate(() => (window as any).__codelabTest.ide._saveState());
+    const persistedCheck = await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      const raw = localStorage.getItem(ide._storageKey()) || '';
+      const parsed = raw ? JSON.parse(raw) : null;
+      const historyJson = JSON.stringify(parsed?.sqlHistory || []);
+      return {
+        hasRowPayloadInHistory:
+          historyJson.includes('Ada Lovelace') ||
+          (parsed?.sqlHistory || []).some((entry: any) => 'rows' in entry || 'columns' in entry),
+        historyCount: parsed && Array.isArray(parsed.sqlHistory) ? parsed.sqlHistory.length : 0
+      };
+    });
+    expect(persistedCheck.hasRowPayloadInHistory).toBe(false);
+    expect(persistedCheck.historyCount).toBe(2);
+
+    expect(pageErrors).toEqual([]);
+  });
 });
