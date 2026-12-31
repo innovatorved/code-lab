@@ -68,9 +68,10 @@ async function test(name, fn) {
     }
   });
 
-  await test('dist/code-lab.js and dist/code-lab.esm.js do not inline C++, Python, SQL, SettingsDialog, or KeybindingsEditor', () => {
+  await test('dist/code-lab.js, dist/code-lab.esm.js, and dist/code-lab.css do not inline deferred extensions, dialogs, workbench subsystems, or xterm.css', () => {
     const mainSrc = fs.readFileSync(path.join(DIST, 'code-lab.js'), 'utf8');
     const esmSrc = fs.readFileSync(path.join(DIST, 'code-lab.esm.js'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(DIST, 'code-lab.css'), 'utf8');
     for (const [label, src] of [
       ['dist/code-lab.js', mainSrc],
       ['dist/code-lab.esm.js', esmSrc]
@@ -97,11 +98,37 @@ async function test(name, fn) {
         !/cl-kb-recording|Press desired key combination|data-cl-kb-action="record"/.test(src),
         `${label} must not inline packages/ui/src/keybindings-editor.ts`
       );
+      assert.ok(
+        !/codelab-terminal--xterm|cl-xterm-exit-hint|RAW_REPLAY_MAX/.test(src),
+        `${label} must not inline src/workbench/xterm-adapter.ts`
+      );
+      assert.ok(
+        !/codelab-diff-fallback-row|cl-diff-layout-toggle-btn|cl-git-diff-stage-btn|cl-custom-diff-open-file-btn/.test(
+          src
+        ),
+        `${label} must not inline src/workbench/diff-editor.ts`
+      );
+      assert.ok(
+        !/declare namespace NodeJS|codelab-ata-cache|VOID_HTML_TAGS/.test(src),
+        `${label} must not inline heavy src/workbench/intellisense.ts`
+      );
     }
+    assert.ok(
+      !/(?:^|\})\.xterm(?:\{|\.focus\b|\.enable-mouse-events\b)|(?:^|\})\.xterm-char-measure-element\{/.test(
+        cssSrc
+      ) && !cssSrc.includes('The xterm.js authors'),
+      'dist/code-lab.css must not inline @xterm/xterm/css/xterm.css'
+    );
   });
 
-  await test('lazy runtime chunks (xterm, isogit, ui-dialogs) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
-    for (const chunk of ['xterm-runtime.js', 'isogit-runtime.js', 'ui-dialogs.js']) {
+  await test('lazy runtime chunks (xterm, isogit, ui-dialogs, diff-editor, intellisense) are emitted in dist/chunks/ and synced to examples/cloud-ide', () => {
+    for (const chunk of [
+      'xterm-runtime.js',
+      'isogit-runtime.js',
+      'ui-dialogs.js',
+      'diff-editor.js',
+      'intellisense.js'
+    ]) {
       const distChunk = path.join(DIST, 'chunks', chunk);
       assert.ok(fs.existsSync(distChunk), `Missing ${distChunk}`);
       assert.ok(fs.statSync(distChunk).size > 1024, `${chunk} unexpectedly small`);
@@ -121,6 +148,26 @@ async function test(name, fn) {
       /\bSearchAddon\b/.test(xtermChunkSrc),
       'dist/chunks/xterm-runtime.js must export SearchAddon'
     );
+    const xtermMod = require(path.join(DIST, 'chunks', 'xterm-runtime.js'));
+    assert.equal(
+      typeof xtermMod.XtermTerminalEngine,
+      'function',
+      'dist/chunks/xterm-runtime.js must export XtermTerminalEngine'
+    );
+    assert.equal(
+      typeof xtermMod.getXtermTheme,
+      'function',
+      'dist/chunks/xterm-runtime.js must export getXtermTheme'
+    );
+    assert.equal(
+      typeof xtermMod.ensureXtermStylesInjected,
+      'function',
+      'dist/chunks/xterm-runtime.js must export ensureXtermStylesInjected'
+    );
+    assert.ok(
+      typeof xtermMod.XTERM_CSS === 'string' && /\.xterm-viewport/.test(xtermMod.XTERM_CSS),
+      'dist/chunks/xterm-runtime.js must embed minified xterm.css'
+    );
     const uiDialogsMod = require(path.join(DIST, 'chunks', 'ui-dialogs.js'));
     assert.equal(
       typeof uiDialogsMod.SettingsDialogController,
@@ -131,6 +178,38 @@ async function test(name, fn) {
       typeof uiDialogsMod.KeybindingsEditorController,
       'function',
       'dist/chunks/ui-dialogs.js must export KeybindingsEditorController'
+    );
+    const diffMod = require(path.join(DIST, 'chunks', 'diff-editor.js'));
+    assert.equal(
+      typeof diffMod.CodeLabDiffEditorManager,
+      'function',
+      'dist/chunks/diff-editor.js must export CodeLabDiffEditorManager'
+    );
+    assert.equal(
+      typeof diffMod.computeSimpleDiff,
+      'function',
+      'dist/chunks/diff-editor.js must export computeSimpleDiff'
+    );
+    const intelMod = require(path.join(DIST, 'chunks', 'intellisense.js'));
+    assert.equal(
+      typeof intelMod.initializeMonacoIntelligence,
+      'function',
+      'dist/chunks/intellisense.js must export initializeMonacoIntelligence'
+    );
+    assert.equal(
+      typeof intelMod.syncTsConfigToMonaco,
+      'function',
+      'dist/chunks/intellisense.js must export syncTsConfigToMonaco'
+    );
+    assert.equal(
+      typeof intelMod.WorkspaceAtaController,
+      'function',
+      'dist/chunks/intellisense.js must export WorkspaceAtaController'
+    );
+    assert.equal(
+      typeof intelMod.extractDocumentSymbols,
+      'function',
+      'dist/chunks/intellisense.js must export extractDocumentSymbols'
     );
   });
 
@@ -697,6 +776,25 @@ async function test(name, fn) {
       globalThis.CodeLabScm = origScm;
       scm.registerIsoGitRuntime(null);
     }
+  });
+
+  await test('CodeLabWorkbenchComponents preserves lazy diff-editor and intellisense exports synchronously in Node', () => {
+    loadCodeLab();
+    const wbComp = globalThis.CodeLabWorkbenchComponents;
+    assert.equal(typeof wbComp.getMonacoLanguageForFile, 'function');
+    assert.equal(typeof wbComp.getLanguageDisplayLabel, 'function');
+    assert.equal(typeof wbComp.getMonacoThemeName, 'function');
+    assert.equal(typeof wbComp.normalizeWorkspaceRelPath, 'function');
+    assert.equal(typeof wbComp.toWorkspaceModelUri, 'function');
+    assert.equal(typeof wbComp.CodeLabDiffEditorManager, 'function');
+    assert.equal(typeof wbComp.computeSimpleDiff, 'function');
+    assert.equal(typeof wbComp.initializeMonacoIntelligence, 'function');
+    assert.equal(typeof wbComp.syncTsConfigToMonaco, 'function');
+    assert.equal(typeof wbComp.WorkspaceAtaController, 'function');
+    assert.equal(typeof wbComp.extractDocumentSymbols, 'function');
+    assert.equal(typeof wbComp.findEnclosingSymbolAtLine, 'function');
+    const syms = wbComp.extractDocumentSymbols('app.ts', 'export function greet() { return 1; }\n');
+    assert.ok(Array.isArray(syms) && syms.some((s) => s.name === 'greet'));
   });
 
   await test('CodeLabWorkbenchComponents keeps xterm exports and degrades cleanly in headless Node', async () => {

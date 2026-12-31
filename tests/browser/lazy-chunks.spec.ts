@@ -30,6 +30,7 @@ test.describe('Lazy-loaded optional feature chunks', () => {
     // 1. Initial embed must NOT fetch any optional chunks
     const isRequested = (pattern: RegExp) => requestedUrls.some((u) => pattern.test(u));
     expect(isRequested(/\/chunks\/ui-dialogs\.js/)).toBe(false);
+    expect(isRequested(/\/chunks\/diff-editor\.js/)).toBe(false);
     expect(isRequested(/\/code-lab-sql\.umd\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/cpp\.js/)).toBe(false);
     expect(isRequested(/\/extensions\/python\.js/)).toBe(false);
@@ -104,6 +105,73 @@ test.describe('Lazy-loaded optional feature chunks', () => {
       'Keybinding service is unavailable in standalone mode.'
     );
 
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('diff-editor and xterm-runtime chunks load on demand and inject deduplicated xterm styles', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const requestedUrls: string[] = [];
+    page.on('request', (req) => {
+      requestedUrls.push(req.url());
+    });
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    expect(requestedUrls.some((u) => /\/chunks\/diff-editor\.js/.test(u))).toBe(false);
+
+    // Trigger compareFiles -> fetches dist/chunks/diff-editor.js on demand
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.setFile('left.js', 'const a = 1;\n');
+      ide.setFile('right.js', 'const a = 2;\n');
+      ide.compareFiles('left.js', 'right.js');
+    });
+    await expect(page.locator('#cl-inline-diff-container')).toBeVisible();
+    expect(requestedUrls.filter((u) => /\/chunks\/diff-editor\.js/.test(u)).length).toBe(1);
+
+    // Activate terminal -> fetches dist/chunks/xterm-runtime.js and injects deduplicated #codelab-xterm-styles
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.switchDrawerTab('terminal');
+    });
+    await expect
+      .poll(() => requestedUrls.filter((u) => /\/chunks\/xterm-runtime\.js/.test(u)).length)
+      .toBe(1);
+    await expect(page.locator('style#codelab-xterm-styles')).toHaveCount(1);
+    await expect(page.locator('.codelab-terminal--xterm .xterm')).toBeVisible();
+
+    // Calling ensureXtermStylesInjected again must remain deduplicated
+    const styleCount = await page.evaluate(() => {
+      (window as any).CodeLabWorkbenchComponents.ensureXtermStylesInjected();
+      return document.querySelectorAll('style#codelab-xterm-styles').length;
+    });
+    expect(styleCount).toBe(1);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('terminal falls back cleanly to DOM terminal when xterm-runtime chunk is unreachable', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/chunks/xterm-runtime.js*', (route) => route.abort());
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide.switchDrawerTab('terminal');
+    });
+
+    await expect(page.locator('#cl-terminal-surface')).toBeVisible();
+    await expect(page.locator('style#codelab-xterm-styles')).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });

@@ -174,7 +174,9 @@ const sqlIifeMinCode = bundleIifeWithMinifiedCss('packages/sql/src/index.ts', 'C
   'SQL_EDITOR_CSS'
 ]);
 
-const LAZY_BRIDGES_SNIPPET = `
+const LAZY_BRIDGES_SNIPPET = esbuild
+  .transformSync(
+    `
   const _UI_DIALOG_EXPORTS = [
     'SettingsDialogController',
     'KeybindingsEditorController',
@@ -243,7 +245,82 @@ const LAZY_BRIDGES_SNIPPET = `
       const _pack = CodeLabModular.getSqlPackSync();
       return _pack ? _pack.SQL_EDITOR_CSS : '';
     }
-  });`;
+  });
+  const _defineLazyWorkbenchExports = function (_keys, _getChunk) {
+    const _targets = [CodeLabWorkbenchComponents];
+    if (
+      CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.CodeLabWorkbenchComponents !== CodeLabWorkbenchComponents
+    ) {
+      _targets.push(CodeLabWorkbenchComponents.CodeLabWorkbenchComponents);
+    }
+    for (let _t = 0; _t < _targets.length; _t++) {
+      const _target = _targets[_t];
+      if (!_target) continue;
+      for (let _i = 0; _i < _keys.length; _i++) {
+        const _key = _keys[_i];
+        if (!Object.prototype.hasOwnProperty.call(_target, _key)) {
+          Object.defineProperty(_target, _key, {
+            enumerable: true,
+            configurable: true,
+            get: function () {
+              const _chunk = _getChunk();
+              return _chunk ? _chunk[_key] : undefined;
+            }
+          });
+        }
+      }
+    }
+  };
+  _defineLazyWorkbenchExports(
+    ['XtermTerminalEngine', 'getXtermTheme', 'XTERM_CSS', 'ensureXtermStylesInjected'],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getXtermChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getXtermChunkSync()
+        : null;
+    }
+  );
+  _defineLazyWorkbenchExports(
+    [
+      'CodeLabDiffEditorManager',
+      'computeSimpleDiff',
+      'DIFF_SIDE_BY_SIDE_STORAGE_KEY',
+      'getDiffRenderSideBySidePreference',
+      'setDiffRenderSideBySidePreference'
+    ],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getDiffEditorChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getDiffEditorChunkSync()
+        : null;
+    }
+  );
+  _defineLazyWorkbenchExports(
+    [
+      'registerCodeLabMonacoThemes',
+      'fromWorkspaceModelUri',
+      'parseJsoncSafe',
+      'syncTsConfigToMonaco',
+      'extractBarePackageSpecifiers',
+      'WorkspaceAtaController',
+      'registerCrossFileEditorOpener',
+      'attachAutoCloseTagBehavior',
+      'initializeMonacoIntelligence',
+      'extractDocumentSymbols',
+      'findEnclosingSymbolAtLine'
+    ],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getIntellisenseChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getIntellisenseChunkSync()
+        : null;
+    }
+  );`,
+    { loader: 'js', minify: true }
+  )
+  .code.trim();
 
 const BANNER = `/**
  * ============================================================
@@ -2052,14 +2129,12 @@ fs.writeFileSync(path.join(DIST_DIR, 'terminal.js'), TERMINAL_IIFE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'terminal.esm.js'), TERMINAL_ESM, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab.d.ts'), DTS_CONTENT, 'utf8');
 
-// 2. Copy CSS (with @xterm/xterm stylesheet prepended) to dist/code-lab.css
+// 2. Copy CSS to dist/code-lab.css (xterm.css is embedded in dist/chunks/xterm-runtime.js)
 if (fs.existsSync(cssPath)) {
-  const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
-  const xtermCss = fs.existsSync(xtermCssPath) ? fs.readFileSync(xtermCssPath, 'utf8') + '\n' : '';
   const mainCss = fs.readFileSync(cssPath, 'utf8');
   const minCss = execFileSync(localBin('esbuild'), ['--loader=css', '--minify'], {
     cwd: PKG_DIR,
-    input: `${xtermCss}${mainCss}`,
+    input: mainCss,
     encoding: 'utf8'
   }).replace(/\[data-cl-theme=(light|dark|high-contrast)\]/g, '[data-cl-theme="$1"]');
   fs.writeFileSync(path.join(DIST_DIR, 'code-lab.css'), minCss, 'utf8');
@@ -2151,18 +2226,29 @@ try {
   process.exit(1);
 }
 
-// 3c. Build lazy runtime chunks (@xterm/xterm + addons, isomorphic-git + buffer, UI dialogs)
+// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, UI dialogs, diff-editor, intellisense)
 const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
 fs.mkdirSync(CHUNKS_DIR, { recursive: true });
 try {
+  const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
+  const minXtermCss = fs.existsSync(xtermCssPath)
+    ? minifyCss(fs.readFileSync(xtermCssPath, 'utf8'))
+    : '';
   const chunkFooterJs = (globalName) =>
     `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
   const CHUNKS = [
-    ['xterm-runtime', 'CodeLabXtermRuntime', null],
-    ['isogit-runtime', 'CodeLabIsoGitRuntime', null],
-    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS']]
+    [
+      'xterm-runtime',
+      'CodeLabXtermRuntime',
+      null,
+      [`--define:__CODELAB_XTERM_CSS__=${JSON.stringify(minXtermCss)}`]
+    ],
+    ['isogit-runtime', 'CodeLabIsoGitRuntime', null, []],
+    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], []],
+    ['diff-editor', 'CodeLabDiffEditor', null, []],
+    ['intellisense', 'CodeLabIntellisense', null, []]
   ];
-  for (const [chunkName, globalName, cssTargets] of CHUNKS) {
+  for (const [chunkName, globalName, cssTargets, extraArgs] of CHUNKS) {
     if (cssTargets) {
       const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
         footer: { js: chunkFooterJs(globalName) }
@@ -2177,6 +2263,7 @@ try {
           '--minify',
           '--format=iife',
           `--global-name=${globalName}`,
+          ...extraArgs,
           `--footer:js=${chunkFooterJs(globalName)}`,
           `--outfile=dist/chunks/${chunkName}.js`
         ],
@@ -2184,7 +2271,9 @@ try {
       );
     }
   }
-  console.log('✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs}.js');
+  console.log(
+    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense}.js'
+  );
 } catch (e) {
   console.error('Failed to bundle lazy runtime chunks:', e.message);
   process.exit(1);

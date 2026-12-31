@@ -9021,6 +9021,8 @@ class CodeLabWorkbench {
       if (sym && sym.name) {
         return sym.containerName ? `${sym.containerName}.${sym.name}` : sym.name;
       }
+    } else {
+      this._requestIntellisenseChunk(() => this._renderBreadcrumbs());
     }
     const classMatch = code.match(/\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
     if (classMatch) return classMatch[1];
@@ -14406,11 +14408,7 @@ class CodeLabWorkbench {
     const mode = (this.options && this.options.terminalEngine) || 'auto';
     if (mode === 'dom') return false;
     if (this._xtermLoadFailed) return false;
-    if (
-      !_wbComponents ||
-      typeof _wbComponents.canUseXtermInEnvironment !== 'function' ||
-      typeof _wbComponents.XtermTerminalEngine !== 'function'
-    ) {
+    if (!_wbComponents || typeof _wbComponents.canUseXtermInEnvironment !== 'function') {
       return false;
     }
     if (!_wbComponents.canUseXtermInEnvironment(this.container)) {
@@ -14421,6 +14419,9 @@ class CodeLabWorkbench {
       !_wbComponents.isXtermRuntimeLoaded()
     ) {
       this._requestXtermRuntimeLoad();
+      return false;
+    }
+    if (typeof _wbComponents.XtermTerminalEngine !== 'function') {
       return false;
     }
     return true;
@@ -15099,11 +15100,14 @@ class CodeLabWorkbench {
         activeFile && this.files && typeof this.files[activeFile] === 'string'
           ? this.files[activeFile]
           : '';
+      const hasSymbolExtractor = Boolean(
+        _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function'
+      );
+      if (activeFile && code && !hasSymbolExtractor) {
+        this._requestIntellisenseChunk(() => this._renderExplorerOutlineAndTimeline());
+      }
       const symbols =
-        activeFile &&
-        code &&
-        _wbComponents &&
-        typeof _wbComponents.extractDocumentSymbols === 'function'
+        activeFile && code && hasSymbolExtractor
           ? _wbComponents.extractDocumentSymbols(activeFile, code)
           : [];
       if (!symbols || symbols.length === 0) {
@@ -18015,14 +18019,55 @@ class CodeLabWorkbench {
     });
   }
 
+  _requestIntellisenseChunk(onReady) {
+    if (this._intellisenseLoadFailed || this._destroyed) return;
+    if (!_wbComponents || typeof _wbComponents.ensureIntellisenseChunk !== 'function') return;
+    if (typeof _wbComponents.extractDocumentSymbols === 'function') return;
+    if (this._intellisenseChunkPromise) {
+      if (typeof onReady === 'function') {
+        this._intellisenseChunkPromise.then((mod) => {
+          if (mod && !this._destroyed) onReady();
+        });
+      }
+      return;
+    }
+    this._intellisenseChunkPromise = Promise.resolve(_wbComponents.ensureIntellisenseChunk())
+      .then((mod) => {
+        this._intellisenseChunkPromise = null;
+        if (!mod) {
+          this._intellisenseLoadFailed = true;
+          return null;
+        }
+        if (!this._destroyed && typeof onReady === 'function') {
+          onReady();
+        }
+        return mod;
+      })
+      .catch((err) => {
+        this._intellisenseChunkPromise = null;
+        this._intellisenseLoadFailed = true;
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('intellisense chunk load failed.', err);
+        }
+        return null;
+      });
+  }
+
   // ── Initialize Monaco Editor (with Resilient Line-Numbered Fallback) ────
   _initEditor() {
     this._editorInitialized = true;
     this._bindFallbackEditorListeners();
     this._syncActiveFileToView();
 
+    const intellisensePromise =
+      _wbComponents && typeof _wbComponents.ensureIntellisenseChunk === 'function'
+        ? Promise.resolve(_wbComponents.ensureIntellisenseChunk()).catch(() => null)
+        : Promise.resolve(null);
+
     loadMonaco(this.monacoUrl)
-      .then((m) => {
+      .then(async (m) => {
+        if (this._destroyed || !this.container) return;
+        await intellisensePromise;
         if (this._destroyed || !this.container) return;
         this.monaco = m;
         const wsPrefix = '/workspace-' + encodeURIComponent(this.instanceId);
@@ -23247,8 +23292,17 @@ class CodeLabWorkbench {
         this.activeFile && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__'
           ? this.activeFile
           : this._pickDefaultFile();
+      const hasDocExtractor = Boolean(
+        _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function'
+      );
+      if (activeTarget && !hasDocExtractor) {
+        this._requestIntellisenseChunk(() => {
+          const inp = this.container && this.container.querySelector('#cl-palette-input');
+          if (inp) this._renderPaletteList(inp.value);
+        });
+      }
       const symbols =
-        activeTarget && _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function'
+        activeTarget && hasDocExtractor
           ? _wbComponents.extractDocumentSymbols(
               activeTarget,
               String(this.files[activeTarget] ?? '')
@@ -23279,6 +23333,11 @@ class CodeLabWorkbench {
             allSymbols.push({ file: fname, sym });
           }
         }
+      } else {
+        this._requestIntellisenseChunk(() => {
+          const inp = this.container && this.container.querySelector('#cl-palette-input');
+          if (inp) this._renderPaletteList(inp.value);
+        });
       }
       items = allSymbols
         .filter(
@@ -23523,6 +23582,27 @@ class CodeLabWorkbench {
     return this._diffManager;
   }
 
+  async _ensureDiffManagerAsync() {
+    const existing = this._ensureDiffManager();
+    if (existing) return existing;
+    if (_wbComponents && typeof _wbComponents.ensureDiffEditorChunk === 'function') {
+      try {
+        const mod = await _wbComponents.ensureDiffEditorChunk();
+        if (mod && typeof mod.CodeLabDiffEditorManager === 'function' && !this._destroyed) {
+          if (!this._diffManager) {
+            this._diffManager = new mod.CodeLabDiffEditorManager(this);
+          }
+          return this._diffManager;
+        }
+      } catch (err) {
+        if (this.logger && typeof this.logger.debug === 'function') {
+          this.logger.debug('diff-editor chunk load failed.', err);
+        }
+      }
+    }
+    return null;
+  }
+
   compareFiles(originalFile, modifiedFile) {
     if (
       !originalFile ||
@@ -23533,11 +23613,7 @@ class CodeLabWorkbench {
       this._showToast('Unable to compare: one or both selected files no longer exist.', 'error');
       return false;
     }
-    const manager = this._ensureDiffManager();
-    if (!manager || typeof manager.openCustomDiff !== 'function') {
-      return false;
-    }
-    return manager.openCustomDiff({
+    const diffOpts = {
       originalLabel: originalFile,
       modifiedLabel: modifiedFile,
       originalText: String(this.files[originalFile] ?? ''),
@@ -23545,7 +23621,23 @@ class CodeLabWorkbench {
       modifiedFile,
       languageFile: modifiedFile,
       title: `${originalFile} ↔ ${modifiedFile}`
-    });
+    };
+    const manager = this._ensureDiffManager();
+    if (manager && typeof manager.openCustomDiff === 'function') {
+      return manager.openCustomDiff(diffOpts);
+    }
+    if (_wbComponents && typeof _wbComponents.ensureDiffEditorChunk === 'function') {
+      this._ensureDiffManagerAsync().then((asyncMgr) => {
+        if (this._destroyed) return;
+        if (asyncMgr && typeof asyncMgr.openCustomDiff === 'function') {
+          asyncMgr.openCustomDiff(diffOpts);
+        } else {
+          this._showToast('Unable to load diff editor.', 'error');
+        }
+      });
+      return true;
+    }
+    return false;
   }
 
   compareActiveFileWith() {
@@ -23591,7 +23683,7 @@ class CodeLabWorkbench {
       this._showToast(`Unable to read clipboard. Please allow clipboard access${detail}.`, 'error');
       return false;
     }
-    const manager = this._ensureDiffManager();
+    const manager = await this._ensureDiffManagerAsync();
     if (!manager || typeof manager.openCustomDiff !== 'function') {
       return false;
     }
@@ -23608,16 +23700,30 @@ class CodeLabWorkbench {
 
   showDiffModal(targetFile = null, compareTarget = 'solution') {
     const file = targetFile || this.activeFile || this._pickDefaultFile();
-    this._ensureDiffManager();
-    if (
-      this._diffManager &&
+    const hasMonacoDiff =
       typeof window !== 'undefined' &&
       (window as any).monaco &&
       (window as any).monaco.editor &&
-      typeof (window as any).monaco.editor.createDiffEditor === 'function'
-    ) {
+      typeof (window as any).monaco.editor.createDiffEditor === 'function';
+    this._ensureDiffManager();
+    if (this._diffManager && hasMonacoDiff) {
       const ok = this._diffManager.openInlineDiff(file, compareTarget);
       if (ok) return;
+    } else if (
+      hasMonacoDiff &&
+      !this._diffManager &&
+      _wbComponents &&
+      typeof _wbComponents.ensureDiffEditorChunk === 'function'
+    ) {
+      this._ensureDiffManagerAsync().then((asyncMgr) => {
+        if (this._destroyed) return;
+        if (asyncMgr && typeof asyncMgr.openInlineDiff === 'function') {
+          const ok = asyncMgr.openInlineDiff(file, compareTarget);
+          if (ok) return;
+        }
+        this.showDiffModalFallback(file, compareTarget);
+      });
+      return;
     }
     this.showDiffModalFallback(file, compareTarget);
   }
@@ -32744,14 +32850,42 @@ class CodeLabWorkbench {
     const rightLabel = isStaged ? `Index (Staged): ${relPath}` : `Working Tree: ${relPath}`;
     const diff = this._computeLineDiff(leftText, rightText);
     const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
-    const canUseMonacoDiff = Boolean(
-      this.monaco &&
-      this.monaco.editor &&
-      typeof this.monaco.editor.createDiffEditor === 'function' &&
-      _wbComponents &&
-      typeof _wbComponents.CodeLabDiffEditorManager === 'function'
+    const hasMonacoDiffApi = Boolean(
+      this.monaco && this.monaco.editor && typeof this.monaco.editor.createDiffEditor === 'function'
     );
+    const hasDiffManagerCls = Boolean(
+      _wbComponents && typeof _wbComponents.CodeLabDiffEditorManager === 'function'
+    );
+    const canUseMonacoDiff = hasMonacoDiffApi && hasDiffManagerCls;
     const sideBySide = this._getDiffRenderSideBySide();
+
+    if (
+      hasMonacoDiffApi &&
+      !hasDiffManagerCls &&
+      !this._diffEditorChunkLoadFailed &&
+      _wbComponents &&
+      typeof _wbComponents.ensureDiffEditorChunk === 'function'
+    ) {
+      Promise.resolve(_wbComponents.ensureDiffEditorChunk())
+        .then((mod) => {
+          if (!mod || typeof mod.CodeLabDiffEditorManager !== 'function') {
+            this._diffEditorChunkLoadFailed = true;
+            return;
+          }
+          if (
+            !this._destroyed &&
+            this._activeScmDiffFile === relPath &&
+            Boolean(this._activeScmDiffStaged) === isStaged &&
+            hostEl &&
+            hostEl.isConnected !== false
+          ) {
+            this._renderInlineScmDiff(hostEl);
+          }
+        })
+        .catch(() => {
+          this._diffEditorChunkLoadFailed = true;
+        });
+    }
 
     if (this._scmDiffManager && typeof this._scmDiffManager.closeInlineDiff === 'function') {
       try {
