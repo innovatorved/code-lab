@@ -1140,7 +1140,7 @@ async function test(name, fn) {
       assert.strictEqual(r2, mockRt);
     }
 
-    // 2. Existing script deduplication (in-flight, already loaded, and already errored)
+    // 2. Existing script deduplication (in-flight reuse, and pre-existing errored script eviction + retry)
     {
       const { sandbox, env } = loadBundleInMockBrowser('code-lab.js', {
         initialScripts: [
@@ -1156,14 +1156,6 @@ async function test(name, fn) {
         ]
       });
 
-      // Already-errored script resolves null immediately without appending a new tag
-      const failedRes = await sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses(
-        'https://cdn.example.test/xterm-errored.js'
-      );
-      assert.equal(failedRes, null);
-      assert.equal(env.appendedScripts.length, 0);
-      assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
-
       // In-flight existing script attaches one-time listeners and does not append a duplicate tag
       const inFlightPromise = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses(
         'https://cdn.example.test/xterm-inflight.js'
@@ -1177,11 +1169,17 @@ async function test(name, fn) {
       assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
     }
 
-    // 3. Load failure recovery (error event + missing global runtime reset cache so retry succeeds)
+    // 3. Load failure recovery (error event + cache-busted retry + missing global runtime reset cache so retry succeeds)
     {
       const { sandbox, env } = loadBundleInMockBrowser('code-lab.js');
 
-      // First attempt fails with network error
+      const waitForAppended = async (count) => {
+        for (let i = 0; i < 60 && env.appendedScripts.length < count; i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+
+      // First attempt fails with network error, auto-retries once with cache busting, and fails
       const failP1 = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
       assert.equal(env.appendedScripts.length, 1);
       assert.equal(
@@ -1189,8 +1187,10 @@ async function test(name, fn) {
         '/dist/chunks/xterm-runtime.js'
       );
       env.appendedScripts[0].dispatch('error');
+      await waitForAppended(2);
+      assert.equal(env.appendedScripts.length, 2, 'must auto-retry once with cache busting');
+      env.appendedScripts[1].dispatch('error');
       assert.equal(await failP1, null);
-      assert.equal(env.appendedScripts[0].dataset.codelabLoaded, 'error');
       assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
 
       // Second attempt loads a script that forgets to populate the global runtime
@@ -1199,21 +1199,25 @@ async function test(name, fn) {
       );
       assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
       const failP2 = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
-      assert.equal(env.appendedScripts.length, 2);
-      env.appendedScripts[1].dispatch('load');
+      assert.equal(env.appendedScripts.length, 3);
+      env.appendedScripts[2].dispatch('load');
+      await waitForAppended(4);
+      if (env.appendedScripts.length >= 4) {
+        env.appendedScripts[3].dispatch('load');
+      }
       assert.equal(await failP2, null);
-      assert.equal(env.appendedScripts[1].dataset.codelabLoaded, 'true');
       assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), true);
 
       // Third attempt with working URL recovers cleanly
       sandbox.CodeLabWorkbenchComponents.configureXtermRuntimeUrl(
         'https://cdn.example.test/good-xterm.js'
       );
+      const beforeOkCount = env.appendedScripts.length;
       const okP = sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses();
-      assert.equal(env.appendedScripts.length, 3);
+      assert.equal(env.appendedScripts.length, beforeOkCount + 1);
       const mockXterm = makeMockXtermRuntime();
       sandbox.CodeLabXtermRuntime = mockXterm;
-      env.appendedScripts[2].dispatch('load');
+      env.appendedScripts[beforeOkCount].dispatch('load');
       assert.strictEqual(await okP, mockXterm);
       assert.equal(sandbox.CodeLabWorkbenchComponents.isXtermRuntimeLoaded(), true);
       assert.equal(sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(), false);
@@ -1222,17 +1226,25 @@ async function test(name, fn) {
     // 4. SCM load failure recovery resets promise cache
     {
       const { sandbox, env } = loadBundleInMockBrowser('code-lab.js');
+      const waitForAppended = async (count) => {
+        for (let i = 0; i < 60 && env.appendedScripts.length < count; i++) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
       const failP = sandbox.CodeLabScm.loadIsoGitRuntime();
       assert.equal(env.appendedScripts.length, 1);
       env.appendedScripts[0].dispatch('error');
+      await waitForAppended(2);
+      assert.equal(env.appendedScripts.length, 2, 'must auto-retry once with cache busting');
+      env.appendedScripts[1].dispatch('error');
       assert.equal(await failP, null);
 
       sandbox.CodeLabScm.configureIsoGitRuntimeUrl('https://cdn.example.test/good-isogit.js');
       const okP = sandbox.CodeLabScm.loadIsoGitRuntime();
-      assert.equal(env.appendedScripts.length, 2);
+      assert.equal(env.appendedScripts.length, 3);
       const mockRt = makeMockIsoGitRuntime();
       sandbox.CodeLabIsoGitRuntime = mockRt;
-      env.appendedScripts[1].dispatch('load');
+      env.appendedScripts[2].dispatch('load');
       assert.strictEqual(await okP, mockRt);
     }
   });

@@ -801,7 +801,16 @@ test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth wh
     if (ws) ws.style.setProperty('--cl-preview-split-width', '420px');
   });
 
-  // Switch to tablet mode (768x1024)
+  // Switch to tablet mode (768x1024) via overflow popover
+  const moreBtn = page.locator('#cl-preview-more-btn');
+  const morePopover = page.locator('#cl-preview-more-popover');
+  const ensureMoreOpen = async () => {
+    if (await morePopover.isHidden()) {
+      await moreBtn.click();
+      await expect(morePopover).toBeVisible();
+    }
+  };
+  await ensureMoreOpen();
   await page.locator('[data-cl-action="preview-mode"][data-mode="tablet"]').click();
   await expect
     .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics?.innerWidth))
@@ -836,6 +845,7 @@ test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth wh
   expect(layout.stageWidth).toBeLessThanOrEqual(layout.viewportWidth);
 
   // Rotate to landscape (1024x768) without reloading iframe
+  await ensureMoreOpen();
   await page.locator('[data-cl-action="preview-rotate"]').click();
   await expect
     .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics?.innerWidth))
@@ -846,6 +856,7 @@ test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth wh
   expect(rotatedMetrics.token).toBe(initialMetrics.token);
 
   // Enter custom width 640 and verify custom mode without reload
+  await ensureMoreOpen();
   const widthInput = page.locator('#cl-preview-width-input');
   await widthInput.fill('640');
   await widthInput.dispatchEvent('change');
@@ -861,6 +872,7 @@ test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth wh
   );
 
   // Explicit zoom 50%
+  await ensureMoreOpen();
   await page.locator('#cl-preview-zoom-select').selectOption('0.5');
   const zoomedScale = await page.evaluate(() =>
     Number(document.querySelector('#cl-preview-viewport')?.getAttribute('data-scale'))

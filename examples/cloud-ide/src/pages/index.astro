@@ -1858,11 +1858,9 @@
           url.searchParams.delete('empty');
           url.searchParams.delete('workspace');
           url.searchParams.delete('labId');
-<<<<<<< HEAD
           if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
             url.hash = '';
           }
-=======
           const curPath = url.pathname || '/';
           const isRootHost = curPath === '/' || curPath === '/index.html' || /^\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
           const isCloudIdeGhPath = /^\/cloud-ide\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
@@ -1881,8 +1879,6 @@
           } else if (!repoValue && (/^\/(?:github|github\.com)(?:\/|$)/i.test(curPath) || isCloudIdeGhPath)) {
             url.pathname = isCloudIdeGhPath ? '/cloud-ide' : '/';
           }
-
->>>>>>> origin/stitch/static-github-routing-starter-catalog-jm1-3be872bc-6f41-4b6e-b92a-b562b1c6cbf3
           if (nextParams && typeof nextParams === 'object') {
             for (const [k, v] of Object.entries(nextParams)) {
               if (k === 'repo' && normalizedToGitHubPath) continue;

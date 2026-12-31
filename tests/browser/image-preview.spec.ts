@@ -96,9 +96,9 @@ test('ingests raster PNG, renders split image/SVG previews with independent zoom
   await expect(primaryPreview).toBeVisible();
 
   // 3. Open inline diff while #cl-image-preview is active -> hides #cl-image-preview
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const ide = (window as any).__codelabTest.ide;
-    const diffMgr = ide._ensureDiffManager();
+    const diffMgr = await ide._ensureDiffManagerAsync();
     diffMgr.openCustomDiff({
       file: 'styles.css',
       originalLabel: 'HEAD',

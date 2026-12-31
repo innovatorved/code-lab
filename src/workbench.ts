@@ -10289,19 +10289,15 @@ class CodeLabWorkbench {
     }
     this._documentSymbolParseCount = (this._documentSymbolParseCount || 0) + 1;
     const symbols = this._extractDocumentSymbols(key, text);
-    if (this.files && Object.hasOwn(this.files, key)) {
-      if (this._symbolCache.has(key)) {
-        this._symbolCache.delete(key);
-      }
-      this._symbolCache.set(key, { content: text, symbols });
-      const maxEntries = 64;
-      while (this._symbolCache.size > maxEntries) {
-        const oldestKey = this._symbolCache.keys().next().value;
-        if (oldestKey === undefined) break;
-        this._symbolCache.delete(oldestKey);
-      }
-    } else {
+    if (this._symbolCache.has(key)) {
       this._symbolCache.delete(key);
+    }
+    this._symbolCache.set(key, { content: text, symbols });
+    const maxEntries = 64;
+    while (this._symbolCache.size > maxEntries) {
+      const oldestKey = this._symbolCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._symbolCache.delete(oldestKey);
     }
     return symbols;
   }
