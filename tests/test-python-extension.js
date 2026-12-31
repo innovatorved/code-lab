@@ -811,6 +811,210 @@ ZeroDivisionError: division by zero
     assert.equal(loadedPackages.filter((p) => p === 'micropip').length, 1);
   });
 
+  await test('installPackages batches mixed prebuilt and PyPI installs with zero lockfile misses', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const pyodide = await mgr.ensureLoaded();
+
+    const loadCalls = [];
+    let loadFailures = 0;
+    const origLoadPackage = pyodide.loadPackage.bind(pyodide);
+    pyodide.loadPackage = async (arg) => {
+      loadCalls.push(arg);
+      try {
+        return await origLoadPackage(arg);
+      } catch (err) {
+        loadFailures++;
+        throw err;
+      }
+    };
+
+    const micropipCalls = [];
+    const origMicropipInstall = pyodide._mockMicropip.install.bind(pyodide._mockMicropip);
+    pyodide._mockMicropip.install = async (specs, opts) => {
+      micropipCalls.push([...specs]);
+      return origMicropipInstall(specs, opts);
+    };
+
+    const mixedSpecs = [
+      'requests',
+      'numpy',
+      'httpx==0.27.0',
+      'scipy',
+      'scikit_learn',
+      'rich>=13.0',
+      'pandas'
+    ];
+    const res = await mgr.installPackages(mixedSpecs);
+
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.installed, mixedSpecs);
+    assert.equal(
+      loadFailures,
+      0,
+      'expected zero lockfile misses when lockfile_packages is present'
+    );
+    assert.deepEqual(loadCalls, [['numpy', 'scipy', 'scikit_learn', 'pandas'], 'micropip']);
+    assert.deepEqual(micropipCalls, [['requests', 'httpx==0.27.0', 'rich>=13.0']]);
+  });
+
+  await test('installPackages handles all-prebuilt installs without loading micropip and preserves single-string loadPackage', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const loadCalls = [];
+
+    mgr.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      _api: {
+        lockfile_packages: {
+          numpy: {},
+          scipy: {},
+          pandas: {}
+        }
+      },
+      loadPackage: async (arg) => {
+        loadCalls.push(arg);
+      },
+      runPythonAsync: async () => ''
+    };
+
+    // Single prebuilt package passes a string, not an array
+    const singleRes = await mgr.installPackages(['numpy']);
+    assert.equal(singleRes.ok, true);
+    assert.deepEqual(singleRes.installed, ['numpy']);
+    assert.equal(typeof loadCalls[0], 'string');
+    assert.equal(loadCalls[0], 'numpy');
+
+    // Multiple prebuilt packages pass one array and never load micropip
+    const batchRes = await mgr.installPackages(['numpy', 'scipy', 'pandas']);
+    assert.equal(batchRes.ok, true);
+    assert.deepEqual(batchRes.installed, ['numpy', 'scipy', 'pandas']);
+    assert.deepEqual(loadCalls[1], ['numpy', 'scipy', 'pandas']);
+    assert.equal(
+      loadCalls.some((c) => c === 'micropip'),
+      false,
+      'all-prebuilt installs must not load micropip'
+    );
+  });
+
+  await test('installPackages falls back to one batched micropip.install on lockfile-absent and non-array mocks', async () => {
+    // 1. Lockfile-absent mock where mixed bare specs fail loadPackage and route to one micropip call
+    const mgr1 = new pyExtMod.PythonToolchainManager();
+    const loadCalls1 = [];
+    const pythonCalls1 = [];
+    mgr1.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      loadPackage: async (arg) => {
+        loadCalls1.push(arg);
+        const names = Array.isArray(arg) ? arg : [arg];
+        for (const n of names) {
+          if (n !== 'micropip' && n !== 'numpy') {
+            throw new Error(`No known package with name '${n}'`);
+          }
+        }
+      },
+      runPythonAsync: async (code) => {
+        pythonCalls1.push(code);
+        return '';
+      }
+    };
+
+    const res1 = await mgr1.installPackages(['numpy', 'requests', 'flask==3.0.0']);
+    assert.equal(res1.ok, true);
+    assert.deepEqual(res1.installed, ['numpy', 'requests', 'flask==3.0.0']);
+    assert.deepEqual(loadCalls1, [['numpy', 'requests'], 'micropip']);
+    assert.equal(pythonCalls1.length, 1, 'expected a single batched micropip.install call');
+    assert.ok(
+      pythonCalls1[0].includes('micropip.install(["numpy","requests","flask==3.0.0"], deps=True)'),
+      'expected all unresolved specs in one micropip.install call'
+    );
+
+    // 2. Custom mock rejecting array inputs to loadPackage falls back cleanly
+    const mgr2 = new pyExtMod.PythonToolchainManager();
+    const pythonCalls2 = [];
+    mgr2.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      lockfile_packages: { numpy: {}, scipy: {} },
+      loadPackage: async (arg) => {
+        if (Array.isArray(arg)) {
+          throw new TypeError('Array loadPackage not supported');
+        }
+      },
+      runPythonAsync: async (code) => {
+        pythonCalls2.push(code);
+        return '';
+      }
+    };
+
+    const res2 = await mgr2.installPackages(['numpy', 'scipy']);
+    assert.equal(res2.ok, true);
+    assert.deepEqual(res2.installed, ['numpy', 'scipy']);
+    assert.equal(pythonCalls2.length, 1);
+    assert.ok(pythonCalls2[0].includes('micropip.install(["numpy","scipy"], deps=True)'));
+
+    // 3. upgrade / noDeps bypasses loadPackage and batches all specs into one micropip call
+    const mgr3 = new pyExtMod.PythonToolchainManager();
+    const loadCalls3 = [];
+    const pythonCalls3 = [];
+    mgr3.pyodide = {
+      FS: {
+        mkdirTree() {},
+        writeFile() {},
+        readFile() {
+          return '';
+        }
+      },
+      lockfile_packages: { numpy: {}, scipy: {} },
+      loadPackage: async (arg) => {
+        loadCalls3.push(arg);
+      },
+      runPythonAsync: async (code) => {
+        pythonCalls3.push(code);
+        return '';
+      }
+    };
+
+    const res3 = await mgr3.installPackages(['numpy', 'requests'], { upgrade: true });
+    assert.equal(res3.ok, true);
+    assert.deepEqual(loadCalls3, ['micropip']);
+    assert.equal(pythonCalls3.length, 1);
+    assert.ok(pythonCalls3[0].includes('micropip.install(["numpy","requests"], deps=True)'));
+  });
+
+  await test('installPackages reports the failing package name on batched native-only wheel errors', async () => {
+    const mgr = new pyExtMod.PythonToolchainManager();
+
+    // Pure-Python + native-only batch: failing package name must be psycopg2, not requests
+    const res1 = await mgr.installPackages(['requests', 'psycopg2']);
+    assert.equal(res1.ok, false);
+    assert.deepEqual(res1.installed, []);
+    assert.match(res1.error, /Package 'psycopg2' cannot be installed in WebAssembly/);
+    assert.doesNotMatch(res1.error, /Package 'requests'/);
+
+    // Prebuilt + pure-Python + native-only batch: installed lists only loadPackage successes
+    const res2 = await mgr.installPackages(['numpy', 'requests', 'psycopg2']);
+    assert.equal(res2.ok, false);
+    assert.deepEqual(res2.installed, ['numpy']);
+    assert.match(res2.error, /Package 'psycopg2' cannot be installed in WebAssembly/);
+    assert.doesNotMatch(res2.error, /Package 'requests'/);
+  });
+
   console.log('\n--- Suite 6: VFS Revision Delta Sync & Selective Write-Back ---');
 
   await test('warm zero-mutation execute at 1,000 files performs 0 pyodide writes, 0 VFS writes, and 0 revision increments', async () => {
