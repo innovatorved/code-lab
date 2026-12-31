@@ -368,7 +368,6 @@ class PTYTerminalEngine {
   _pendingEscape: string;
   _targetLineIdx: number;
   _needsRewrite: boolean;
-  _activeLineEl: any;
   _mounted: boolean;
   _listeners: any[];
 
@@ -428,7 +427,6 @@ class PTYTerminalEngine {
     this._pendingEscape = '';
     this._targetLineIdx = -1;
     this._needsRewrite = false;
-    this._activeLineEl = null;
 
     // Cached DOM references & per-line DOM mapping
     this._logEl = null;
@@ -467,7 +465,6 @@ class PTYTerminalEngine {
     this._logHead = 0;
     this._targetLineIdx = -1;
     this._activeLineCommitted = true;
-    this._activeLineEl = null;
   }
 
   _logCount() {
@@ -582,9 +579,6 @@ class PTYTerminalEngine {
               if (targetLine) {
                 targetLine.text = '';
                 markDirty(targetLine);
-                this._activeLineEl = this._lineDomMap.get(targetLine) || null;
-              } else {
-                this._activeLineEl = null;
               }
             }
           } else if (cmd === 'G' || cmd === 'H' || cmd === 'f') {
@@ -615,7 +609,6 @@ class PTYTerminalEngine {
         this._cursorCol = 0;
         this._targetLineIdx = -1;
         this._needsRewrite = false;
-        this._activeLineEl = null;
         i++;
       } else {
         const cur = this._getActiveLine(type);
@@ -753,7 +746,6 @@ class PTYTerminalEngine {
     this._surfaceEl = this.container.querySelector('#cl-terminal-surface') || this.container;
     this._promptActiveLineEl = this.container.querySelector('#cl-pty-active-line');
     this._inputEl = this.container.querySelector('#cl-repl-input');
-    this._activeLineEl = null;
     this._lineDomMap = new WeakMap();
     const count = this._logCount();
     if (this._logEl && this._logEl.children && this._logEl.children.length === count) {
@@ -771,7 +763,6 @@ class PTYTerminalEngine {
     this._surfaceEl = null;
     this._promptActiveLineEl = null;
     this._inputEl = null;
-    this._activeLineEl = null;
     this._lineDomMap = new WeakMap();
   }
 
@@ -910,60 +901,12 @@ class PTYTerminalEngine {
             if (logEl.children.length >= prevLen) break;
           }
         }
-
-        const activeLine = this._getActiveLineSync();
-        this._activeLineEl = activeLine ? this._lineDomMap.get(activeLine) || null : null;
       }
     }
 
     if (shouldScroll) {
       this._scrollToBottom();
     }
-  }
-
-  _appendDomLine(line) {
-    if (!this.container || typeof document === 'undefined') return;
-    const logEl = this._getLogEl();
-    if (!logEl) return;
-    const lineEl = document.createElement('div');
-    lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
-    lineEl.innerHTML = ansiToHtml(line.text);
-    logEl.appendChild(lineEl);
-    this._lineDomMap.set(line, lineEl);
-    this._activeLineEl = lineEl;
-  }
-
-  _updateActiveDomLine() {
-    if (!this.container || typeof document === 'undefined') return;
-    const line = this._getActiveLineSync();
-    if (!line) return;
-    let lineEl = this._lineDomMap.get(line) || this._activeLineEl;
-    if (!lineEl || lineEl.isConnected === false) {
-      const logEl = this._getLogEl();
-      if (logEl && logEl.children) {
-        if (this._targetLineIdx >= 0 && this._targetLineIdx < logEl.children.length) {
-          lineEl = logEl.children[this._targetLineIdx];
-        } else {
-          lineEl = logEl.children[logEl.children.length - 1];
-        }
-        if (lineEl) {
-          this._lineDomMap.set(line, lineEl);
-          this._activeLineEl = lineEl;
-        }
-      }
-    }
-    if (lineEl) {
-      lineEl.className = 'codelab-log-line ' + sanitizeLogType(line.type);
-      lineEl.innerHTML = ansiToHtml(line.text);
-    }
-  }
-
-  _getActiveLineSync() {
-    const count = this._logCount();
-    if (this._targetLineIdx >= 0 && this._targetLineIdx < count) {
-      return this._getLogAt(this._targetLineIdx);
-    }
-    return count > 0 ? this._getLogAt(count - 1) : null;
   }
 
   _scrollToBottom() {
@@ -985,7 +928,6 @@ class PTYTerminalEngine {
     this._cursorCol = 0;
     this._targetLineIdx = -1;
     this._needsRewrite = false;
-    this._activeLineEl = null;
     this._lineDomMap = new WeakMap();
     const logEl = this._getLogEl();
     if (logEl) {
@@ -1161,7 +1103,6 @@ class PTYTerminalEngine {
       });
       this._activeLineCommitted = true;
       this._targetLineIdx = -1;
-      this._activeLineEl = null;
       this._queueDomLine(sigLog);
       this._pendingScroll = true;
       this._flushDomUpdates();
@@ -1452,7 +1393,6 @@ class PTYTerminalEngine {
       this._cursorCol = 0;
       this._targetLineIdx = -1;
       this._needsRewrite = false;
-      this._activeLineEl = null;
       this._queueDomLine(promptEntry);
       this._queueDomLine(matchesEntry);
       this._pendingScroll = true;
@@ -1470,7 +1410,6 @@ class PTYTerminalEngine {
         this._cursorCol = 0;
         this._targetLineIdx = -1;
         this._needsRewrite = false;
-        this._activeLineEl = null;
         this._queueDomLine(echoed);
         this._pendingScroll = true;
         this._flushDomUpdates();
