@@ -30029,6 +30029,99 @@ class CodeLabWorkbench {
     return true;
   }
 
+  _parsePkgInputSpec(rawValue) {
+    const raw = String(rawValue || '').trim();
+    if (!raw) {
+      return { raw: '', baseName: '', hasExplicitVersion: false };
+    }
+    const verAt = raw.startsWith('@') ? raw.indexOf('@', 1) : raw.indexOf('@');
+    if (verAt > 0) {
+      return {
+        raw,
+        baseName: raw.slice(0, verAt).trim(),
+        hasExplicitVersion: true
+      };
+    }
+    return { raw, baseName: raw, hasExplicitVersion: false };
+  }
+
+  _nextPkgVersionSeq(selectEl) {
+    if (!selectEl) return 0;
+    const seqs = this._pkgVersionSeqs || (this._pkgVersionSeqs = new WeakMap());
+    const next = (seqs.get(selectEl) || 0) + 1;
+    seqs.set(selectEl, next);
+    return next;
+  }
+
+  _getPkgVersionSeq(selectEl) {
+    if (!selectEl || !this._pkgVersionSeqs) return 0;
+    return this._pkgVersionSeqs.get(selectEl) || 0;
+  }
+
+  _isPkgVersionSelectConnected(selectEl) {
+    if (!selectEl) return false;
+    if (selectEl.isConnected === false) return false;
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    if (!slot) return false;
+    if (selectEl.id === 'cl-pkg-version-select') {
+      return slot.querySelector('#cl-pkg-version-select') === selectEl;
+    }
+    const listSection = slot.querySelector('#cl-pkg-list-section');
+    if (!listSection || typeof listSection.querySelectorAll !== 'function') return false;
+    const rowSelects = Array.from(listSection.querySelectorAll('[data-pkg-version-select]'));
+    return rowSelects.includes(selectEl);
+  }
+
+  _abortAddPkgVersionFetch(selectEl = null) {
+    if (this._pkgVersionAbort) {
+      try {
+        this._pkgVersionAbort.abort();
+      } catch (err) {
+        this.logger.debug('Aborted stale package version request.', err);
+      }
+      this._pkgVersionAbort = null;
+    }
+    const target =
+      selectEl ||
+      (this.container &&
+        this.container.querySelector('#cl-modal-slot') &&
+        this.container.querySelector('#cl-modal-slot').querySelector('#cl-pkg-version-select'));
+    if (target) {
+      this._nextPkgVersionSeq(target);
+    }
+  }
+
+  _abortAllPkgRowVersionFetches() {
+    if (!this._pkgRowVersionAborts) return;
+    for (const [sel, controller] of this._pkgRowVersionAborts.entries()) {
+      if (controller) {
+        try {
+          controller.abort();
+        } catch (err) {
+          this.logger.debug('Aborted stale installed-row package version request.', err);
+        }
+      }
+      this._nextPkgVersionSeq(sel);
+      if (sel && typeof sel.removeAttribute === 'function') {
+        sel.removeAttribute('data-versions-loading');
+      }
+    }
+    this._pkgRowVersionAborts.clear();
+  }
+
+  _resetAddPkgVersionSelect(verSel = null) {
+    const slot = this.container && this.container.querySelector('#cl-modal-slot');
+    const target = verSel || (slot && slot.querySelector('#cl-pkg-version-select'));
+    this._abortAddPkgVersionFetch(target);
+    if (!target) return;
+    if (typeof target.removeAttribute === 'function') {
+      target.removeAttribute('data-bound-pkg');
+      target.removeAttribute('data-versions-loaded');
+    }
+    target.innerHTML = '<option value="latest" selected>latest</option>';
+    target.value = 'latest';
+  }
+
   _cleanupPackagesModalState() {
     if (this._pkgSearchTimer) {
       clearTimeout(this._pkgSearchTimer);
@@ -30042,14 +30135,8 @@ class CodeLabWorkbench {
       }
       this._pkgSearchAbort = null;
     }
-    if (this._pkgVersionAbort) {
-      try {
-        this._pkgVersionAbort.abort();
-      } catch (err) {
-        this.logger.debug('Aborted stale package version request.', err);
-      }
-      this._pkgVersionAbort = null;
-    }
+    this._abortAddPkgVersionFetch();
+    this._abortAllPkgRowVersionFetches();
     this._pkgSuggestions = [];
     this._pkgSuggestionIndex = -1;
     this._pkgDropdownOpen = false;
@@ -30207,6 +30294,7 @@ class CodeLabWorkbench {
   }
 
   _refreshPackagesModalList() {
+    this._abortAllPkgRowVersionFetches();
     const slot = this.container && this.container.querySelector('#cl-modal-slot');
     const listSection = slot && slot.querySelector('#cl-pkg-list-section');
     if (!listSection) return;
@@ -30456,6 +30544,7 @@ class CodeLabWorkbench {
     if (!clean) return null;
     const cache = this._pkgVersionCache || (this._pkgVersionCache = new Map());
     if (cache.has(clean)) return cache.get(clean);
+    if (signal && signal.aborted) return null;
 
     const fetchFn =
       this.shell && this.shell.options && typeof this.shell.options.fetchImpl === 'function'
@@ -30492,6 +30581,8 @@ class CodeLabWorkbench {
       this.logger.debug('jsDelivr version lookup failed; trying npm registry.', clean, err);
     }
 
+    if (signal && signal.aborted) return null;
+
     try {
       const npmUrl = `https://registry.npmjs.org/${encodeURIComponent(clean)}`;
       const res = await fetchFn(npmUrl, {
@@ -30522,18 +30613,93 @@ class CodeLabWorkbench {
     currentVersion = 'latest',
     fallbackLatest = null
   ) {
-    if (!selectEl || !pkgName) return;
+    const cleanPkg = String(pkgName || '').trim();
+    if (!selectEl || !cleanPkg) return;
+    const isAddFormSelect = selectEl.id === 'cl-pkg-version-select';
+    const rowAborts = this._pkgRowVersionAborts || (this._pkgRowVersionAborts = new Map());
+
+    if (!isAddFormSelect) {
+      const loadingPkg =
+        typeof selectEl.getAttribute === 'function'
+          ? String(selectEl.getAttribute('data-versions-loading') || '').trim()
+          : '';
+      if (rowAborts.has(selectEl) || loadingPkg === cleanPkg) {
+        return;
+      }
+      if (typeof selectEl.setAttribute === 'function') {
+        selectEl.setAttribute('data-versions-loading', cleanPkg);
+      }
+    } else {
+      this._abortAddPkgVersionFetch(selectEl);
+      if (typeof selectEl.setAttribute === 'function') {
+        selectEl.setAttribute('data-bound-pkg', cleanPkg);
+      }
+      if (typeof selectEl.removeAttribute === 'function') {
+        selectEl.removeAttribute('data-versions-loaded');
+      }
+    }
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (isAddFormSelect) {
+      this._pkgVersionAbort = controller;
+    } else {
+      rowAborts.set(selectEl, controller);
+    }
+    const seq = this._nextPkgVersionSeq(selectEl);
+
     if (fallbackLatest) {
       selectEl.innerHTML = this._buildVersionSelectOptionsHtml(currentVersion, {
         latest: fallbackLatest,
         versions: [fallbackLatest]
       });
+      selectEl.value = String(currentVersion || 'latest').trim() || 'latest';
+    } else if (isAddFormSelect) {
+      selectEl.innerHTML = this._buildVersionSelectOptionsHtml(currentVersion, null);
+      selectEl.value = String(currentVersion || 'latest').trim() || 'latest';
     }
-    const info = await this._fetchNpmPackageVersions(pkgName);
-    if (!info) return;
-    const desired = selectEl.value || currentVersion || 'latest';
-    selectEl.innerHTML = this._buildVersionSelectOptionsHtml(desired, info);
-    selectEl.dataset.versionsLoaded = '1';
+
+    try {
+      const info = await this._fetchNpmPackageVersions(
+        cleanPkg,
+        controller ? controller.signal : undefined
+      );
+      if (!info) return;
+      if (controller && controller.signal && controller.signal.aborted) return;
+      if (seq !== this._getPkgVersionSeq(selectEl)) return;
+      if (!this._isPkgVersionSelectConnected(selectEl)) return;
+      if (isAddFormSelect) {
+        const slot = this.container && this.container.querySelector('#cl-modal-slot');
+        const input = slot && slot.querySelector('#cl-pkg-input');
+        const parsed = this._parsePkgInputSpec(input ? input.value : '');
+        const boundPkg =
+          typeof selectEl.getAttribute === 'function'
+            ? String(selectEl.getAttribute('data-bound-pkg') || '').trim()
+            : '';
+        if (parsed.hasExplicitVersion || parsed.baseName !== cleanPkg || boundPkg !== cleanPkg) {
+          return;
+        }
+      }
+      const desired = selectEl.value || currentVersion || 'latest';
+      selectEl.innerHTML = this._buildVersionSelectOptionsHtml(desired, info);
+      selectEl.value = desired;
+      selectEl.dataset.versionsLoaded = '1';
+    } finally {
+      if (isAddFormSelect) {
+        if (this._pkgVersionAbort === controller) {
+          this._pkgVersionAbort = null;
+        }
+      } else {
+        if (rowAborts.get(selectEl) === controller) {
+          rowAborts.delete(selectEl);
+        }
+        if (
+          seq === this._getPkgVersionSeq(selectEl) &&
+          typeof selectEl.removeAttribute === 'function'
+        ) {
+          selectEl.removeAttribute('data-versions-loading');
+        }
+      }
+    }
   }
 
   _submitPkgModalInput() {
@@ -30543,12 +30709,17 @@ class CodeLabWorkbench {
       : this.container.querySelector('#cl-pkg-input');
     const verSel = slot ? slot.querySelector('#cl-pkg-version-select') : null;
     if (!input) return;
-    const raw = String(input.value || '').trim();
+    const { raw, baseName, hasExplicitVersion } = this._parsePkgInputSpec(input.value);
     if (!raw) return;
-    const hasExplicitVer = raw.startsWith('@') ? raw.indexOf('@', 1) > 0 : raw.indexOf('@') > 0;
-    const chosenVer = verSel && verSel.value ? String(verSel.value).trim() : 'latest';
+    const boundPkg =
+      verSel && typeof verSel.getAttribute === 'function'
+        ? String(verSel.getAttribute('data-bound-pkg') || '').trim()
+        : '';
+    const isBoundToPkg = Boolean(boundPkg && boundPkg === baseName);
+    const chosenVer =
+      isBoundToPkg && verSel && verSel.value ? String(verSel.value).trim() : 'latest';
     const spec =
-      hasExplicitVer || !chosenVer || chosenVer === 'latest' ? raw : `${raw}@${chosenVer}`;
+      hasExplicitVersion || !chosenVer || chosenVer === 'latest' ? raw : `${raw}@${chosenVer}`;
     this._closePkgSuggestions(true);
     this.addNpmPackage(spec);
   }
@@ -30643,6 +30814,7 @@ class CodeLabWorkbench {
     });
 
     const input = slot.querySelector('#cl-pkg-input');
+    const verSel = slot.querySelector('#cl-pkg-version-select');
     const suggestionsEl = slot.querySelector('#cl-pkg-suggestions');
     const listSection = slot.querySelector('#cl-pkg-list-section');
 
@@ -30651,11 +30823,19 @@ class CodeLabWorkbench {
       input.addEventListener('input', () => {
         this._pkgSuggestionIndex = -1;
         this._setPackagesModalError('');
+        const parsed = this._parsePkgInputSpec(input.value);
+        const boundPkg =
+          verSel && typeof verSel.getAttribute === 'function'
+            ? String(verSel.getAttribute('data-bound-pkg') || '').trim()
+            : '';
+        if (!parsed.raw || parsed.hasExplicitVersion || parsed.baseName !== boundPkg) {
+          this._resetAddPkgVersionSelect(verSel);
+        }
         if (this._pkgSearchTimer) {
           clearTimeout(this._pkgSearchTimer);
           this._pkgSearchTimer = null;
         }
-        const val = String(input.value || '').trim();
+        const val = parsed.raw;
         if (val.length < 2) {
           this._closePkgSuggestions();
           return;
@@ -30723,6 +30903,9 @@ class CodeLabWorkbench {
             ? e.target.closest('[data-pkg-version-select]')
             : null;
         if (!sel || (sel.dataset && sel.dataset.versionsLoaded === '1')) return;
+        if (typeof sel.getAttribute === 'function' && sel.getAttribute('data-versions-loading')) {
+          return;
+        }
         const pkgName = sel.dataset ? sel.dataset.pkgVersionSelect : '';
         if (pkgName) {
           this._populatePkgVersionSelect(sel, pkgName, sel.value || 'latest');
@@ -30802,9 +30985,8 @@ class CodeLabWorkbench {
       if (input && !opts.replaceExisting) {
         input.value = '';
       }
-      if (verSel && !opts.replaceExisting) {
-        verSel.innerHTML = '<option value="latest" selected>latest</option>';
-        verSel.value = 'latest';
+      if (!opts.replaceExisting) {
+        this._resetAddPkgVersionSelect(verSel);
       }
       this._setPackagesModalStatus(`Installed ${installedSpec} into virtual node_modules.`, false);
       this._setPackagesModalError('');
