@@ -507,3 +507,129 @@ test('preview console JS REPL evaluates sync, async, circular, and throwing expr
   await repl.press('ArrowDown');
   await expect(repl).toHaveValue('');
 });
+
+test('tablet mode inside a 420px split pane preserves 768px iframe innerWidth while scaling stage to fit', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const responsiveHtml = `<!doctype html>
+<html>
+<head>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; padding: 16px; background: #fff; color: #111; }
+    .badge { display: inline-block; padding: 6px 10px; border-radius: 6px; font-weight: 600; background: #fee2e2; color: #991b1b; }
+    @media (min-width: 768px) {
+      .badge { background: #dcfce7; color: #166534; }
+    }
+  </style>
+</head>
+<body>
+  <div id="bp" class="badge">Viewport</div>
+  <div id="dims"></div>
+  <script>
+    window.__instanceToken = window.__instanceToken || Math.random().toString(36).slice(2);
+    function report() {
+      const isTabletUp = window.matchMedia('(min-width: 768px)').matches;
+      document.getElementById('bp').textContent = isTabletUp ? 'Tablet+ (>=768px)' : 'Mobile (<768px)';
+      document.getElementById('dims').textContent = window.innerWidth + 'x' + window.innerHeight;
+      parent.postMessage({
+        type: 'viewport-metrics',
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        isTabletUp,
+        token: window.__instanceToken
+      }, '*');
+    }
+    window.addEventListener('resize', report);
+    report();
+  </script>
+</body>
+</html>`;
+
+  await page.evaluate(() => {
+    (window as any).__latestViewportMetrics = null;
+    window.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'viewport-metrics') {
+        (window as any).__latestViewportMetrics = event.data;
+      }
+    });
+  });
+
+  await mountPreview(page, responsiveHtml);
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics))
+    .not.toBeNull();
+  const initialMetrics = await page.evaluate(() => (window as any).__latestViewportMetrics);
+
+  // Constrain the split preview pane to 420px wide
+  await page.evaluate(() => {
+    const ws = document.querySelector('.codelab-workspace') as HTMLElement | null;
+    if (ws) ws.style.setProperty('--cl-preview-split-width', '420px');
+  });
+
+  // Switch to tablet mode (768x1024)
+  await page.locator('[data-cl-action="preview-mode"][data-mode="tablet"]').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics?.innerWidth))
+    .toBe(768);
+  const tabletMetrics = await page.evaluate(() => (window as any).__latestViewportMetrics);
+
+  expect(tabletMetrics.innerWidth).toBe(768);
+  expect(tabletMetrics.innerHeight).toBe(1024);
+  expect(tabletMetrics.isTabletUp).toBe(true);
+  // Iframe must not reload when switching viewport mode
+  expect(tabletMetrics.token).toBe(initialMetrics.token);
+
+  const layout = await page.evaluate(() => {
+    const viewport = document.querySelector('#cl-preview-viewport') as HTMLElement;
+    const stage = document.querySelector('#cl-preview-stage') as HTMLElement;
+    const split = document.querySelector('#cl-preview-split') as HTMLElement;
+    const vpRect = viewport.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    const splitRect = split.getBoundingClientRect();
+    return {
+      splitWidth: splitRect.width,
+      viewportWidth: vpRect.width,
+      stageWidth: stageRect.width,
+      stageHeight: stageRect.height,
+      scale: Number(viewport.getAttribute('data-scale'))
+    };
+  });
+
+  expect(layout.splitWidth).toBeLessThanOrEqual(425);
+  expect(layout.scale).toBeLessThan(1);
+  expect(layout.scale).toBeGreaterThanOrEqual(0.25);
+  expect(layout.stageWidth).toBeLessThanOrEqual(layout.viewportWidth);
+
+  // Rotate to landscape (1024x768) without reloading iframe
+  await page.locator('[data-cl-action="preview-rotate"]').click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics?.innerWidth))
+    .toBe(1024);
+  const rotatedMetrics = await page.evaluate(() => (window as any).__latestViewportMetrics);
+  expect(rotatedMetrics.innerWidth).toBe(1024);
+  expect(rotatedMetrics.innerHeight).toBe(768);
+  expect(rotatedMetrics.token).toBe(initialMetrics.token);
+
+  // Enter custom width 640 and verify custom mode without reload
+  const widthInput = page.locator('#cl-preview-width-input');
+  await widthInput.fill('640');
+  await widthInput.dispatchEvent('change');
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__latestViewportMetrics?.innerWidth))
+    .toBe(640);
+  const customMetrics = await page.evaluate(() => (window as any).__latestViewportMetrics);
+  expect(customMetrics.innerWidth).toBe(640);
+  expect(customMetrics.isTabletUp).toBe(false);
+  expect(customMetrics.token).toBe(initialMetrics.token);
+  await expect(page.locator('#cl-preview-viewport')).toHaveClass(
+    /codelab-preview-viewport--custom/
+  );
+
+  // Explicit zoom 50%
+  await page.locator('#cl-preview-zoom-select').selectOption('0.5');
+  const zoomedScale = await page.evaluate(() =>
+    Number(document.querySelector('#cl-preview-viewport')?.getAttribute('data-scale'))
+  );
+  expect(zoomedScale).toBe(0.5);
+});

@@ -5192,6 +5192,60 @@ code-lab {
   flex: 0 0 auto;
 }
 
+.codelab-preview-viewport-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-dim-input {
+  width: 56px;
+  height: 28px;
+  padding: 0 6px;
+  background: var(--cl-bg);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  font-family: var(--cl-font-mono);
+  font-size: 11px;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.codelab-preview-dim-input::-webkit-outer-spin-button,
+.codelab-preview-dim-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.codelab-preview-dim-input:focus {
+  border-color: var(--cl-border-strong);
+}
+
+.codelab-preview-dim-sep {
+  font-size: 11px;
+  color: var(--cl-fg-muted);
+  user-select: none;
+}
+
+.codelab-preview-zoom-select {
+  height: 28px;
+  padding: 0 6px;
+  background: var(--cl-bg-elevated);
+  color: var(--cl-fg);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-sm);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.codelab-preview-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* CSP badge: which remote hosts the current preview may reach. */
 .codelab-preview-csp {
   flex: 0 1 auto;
@@ -5243,31 +5297,55 @@ code-lab {
   min-height: 120px;
   display: flex;
   justify-content: center;
+  align-items: stretch;
   background: var(--cl-bg);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-md);
   overflow: auto;
 }
 
+.codelab-preview-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
 .codelab-preview-iframe {
+  display: block;
   width: 100%;
   height: 100%;
   border: 0;
   background: #ffffff;
+  transform-origin: top left;
+}
+
+.codelab-preview-viewport--tablet,
+.codelab-preview-viewport--mobile,
+.codelab-preview-viewport--custom {
+  align-items: flex-start;
+  padding: 12px;
+  background: var(--cl-bg-subtle, var(--cl-bg));
+}
+
+.codelab-preview-viewport--tablet .codelab-preview-stage,
+.codelab-preview-viewport--mobile .codelab-preview-stage,
+.codelab-preview-viewport--custom .codelab-preview-stage {
+  flex: 0 0 auto;
+  box-shadow:
+    0 0 0 1px var(--cl-border),
+    0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
 .codelab-preview-viewport--tablet .codelab-preview-iframe {
   width: 768px;
-  max-width: 100%;
-  border-left: 1px solid var(--cl-border);
-  border-right: 1px solid var(--cl-border);
+  height: 1024px;
 }
 
 .codelab-preview-viewport--mobile .codelab-preview-iframe {
   width: 375px;
-  max-width: 100%;
-  border-left: 1px solid var(--cl-border);
-  border-right: 1px solid var(--cl-border);
+  height: 667px;
 }
 
 .codelab-preview-hint {
@@ -6140,9 +6218,8 @@ code-lab {
    These must come after the base `.codelab-workspace.has-preview-split` rule
    above: equal specificity, later wins. */
 @media (max-width: 900px) {
-  /* Device emulation and the allowlist badge are not useful in a narrow pane.
-     The violation chip stays visible so blocked requests are still surfaced. */
-  .codelab-preview-split .codelab-preview-modes,
+  /* Hide the allowlist badge in a narrow pane while keeping device emulation
+     controls and the violation chip visible. */
   .codelab-preview-split #cl-preview-csp-badge {
     display: none;
   }

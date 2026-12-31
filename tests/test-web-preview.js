@@ -477,6 +477,147 @@ async function runSuite() {
     assert.ok(viewport.classList.contains('codelab-preview-viewport--tablet'));
   });
 
+  await test('C4b scaled viewport presets, custom clamping, rotation, auto-fit, and zoom update in place', async () => {
+    const wb = workbenchWithServer(
+      'm3-stage',
+      3000,
+      '<html><head></head><body>stage</body></html>'
+    );
+    await wb._openWebPreview(3000);
+
+    const initialIframe = wb.container.querySelector('#cl-preview-iframe');
+    const viewport = wb.container.querySelector('#cl-preview-viewport');
+    const stage = wb.container.querySelector('#cl-preview-stage');
+    const widthInput = wb.container.querySelector('#cl-preview-width-input');
+    const heightInput = wb.container.querySelector('#cl-preview-height-input');
+    const rotateBtn = wb.container.querySelector('[data-cl-action="preview-rotate"]');
+    const zoomSelect = wb.container.querySelector('#cl-preview-zoom-select');
+
+    assert.ok(initialIframe && viewport && stage, 'viewport, stage, and iframe should exist');
+    assert.ok(
+      widthInput && heightInput && rotateBtn && zoomSelect,
+      'viewport controls should exist'
+    );
+
+    // Fluid desktop mode defaults
+    assert.equal(wb.previewState.frameMode, 'desktop');
+    assert.equal(initialIframe.style.transform, 'none');
+    assert.equal(stage.style.width, '100%');
+    assert.equal(rotateBtn.disabled, true);
+
+    // Preset: tablet (768x1024), mock DOM has 0 clientWidth so scale falls back to 1
+    wb._previewSetFrameMode('tablet');
+    assert.equal(wb.previewState.viewportWidth, 768);
+    assert.equal(wb.previewState.viewportHeight, 1024);
+    assert.equal(wb.previewState.orientation, 'portrait');
+    assert.equal(wb.previewState.computedScale, 1);
+    assert.equal(widthInput.value, '768');
+    assert.equal(heightInput.value, '1024');
+    assert.equal(rotateBtn.disabled, false);
+    assert.equal(initialIframe.style.width, '768px');
+    assert.equal(initialIframe.style.height, '1024px');
+    assert.equal(initialIframe.style.transform, 'scale(1)');
+    assert.equal(initialIframe.style.transformOrigin, 'top left');
+    assert.strictEqual(
+      wb.container.querySelector('#cl-preview-iframe'),
+      initialIframe,
+      'switching mode must not reload/replace iframe'
+    );
+
+    // Auto-fit scale calculation inside a 420x800 pane
+    viewport.clientWidth = 420;
+    viewport.clientHeight = 800;
+    const expectedTabletScale = Math.min(1, 420 / 768, 800 / 1024);
+    wb._updatePreviewViewportScale();
+    assert.ok(
+      Math.abs(wb.previewState.computedScale - expectedTabletScale) < 1e-6,
+      'auto-fit scale should fit narrow pane'
+    );
+    assert.equal(initialIframe.style.width, '768px');
+    assert.equal(stage.style.width, `${Math.floor(768 * expectedTabletScale * 100) / 100}px`);
+
+    // Auto-fit floor at 0.25 for ultra-narrow container
+    viewport.clientWidth = 100;
+    viewport.clientHeight = 100;
+    wb._updatePreviewViewportScale();
+    assert.equal(wb.previewState.computedScale, 0.25);
+
+    // Explicit zoom levels
+    wb._previewSetZoom(0.5);
+    assert.equal(wb.previewState.zoomMode, 0.5);
+    assert.equal(wb.previewState.computedScale, 0.5);
+    assert.equal(zoomSelect.value, '0.5');
+    assert.equal(initialIframe.style.transform, 'scale(0.5)');
+    assert.equal(stage.style.width, '384px');
+    assert.equal(stage.style.height, '512px');
+
+    wb._previewSetZoom('1.25');
+    assert.equal(wb.previewState.zoomMode, 1.25);
+    assert.equal(wb.previewState.computedScale, 1.25);
+    assert.equal(stage.style.width, '960px');
+
+    // Rotation swaps width & height and toggles orientation
+    wb._previewRotateViewport();
+    assert.equal(wb.previewState.viewportWidth, 1024);
+    assert.equal(wb.previewState.viewportHeight, 768);
+    assert.equal(wb.previewState.orientation, 'landscape');
+    assert.equal(widthInput.value, '1024');
+    assert.equal(heightInput.value, '768');
+
+    // Custom dimension clamping (240..2560) and invalid/zero guard
+    wb._previewSetCustomDimensions(100, 5000);
+    assert.equal(wb.previewState.frameMode, 'custom');
+    assert.ok(viewport.classList.contains('codelab-preview-viewport--custom'));
+    assert.equal(wb.previewState.viewportWidth, 240);
+    assert.equal(wb.previewState.viewportHeight, 2560);
+
+    wb._previewSetCustomDimensions(0, 'abc');
+    assert.equal(wb.previewState.viewportWidth, 240, 'invalid/zero inputs should be ignored');
+    assert.equal(wb.previewState.viewportHeight, 2560, 'invalid/zero inputs should be ignored');
+
+    // Mobile preset resets to 375x667 portrait
+    wb._previewSetFrameMode('mobile');
+    assert.equal(wb.previewState.viewportWidth, 375);
+    assert.equal(wb.previewState.viewportHeight, 667);
+    assert.equal(wb.previewState.orientation, 'portrait');
+
+    // Return to desktop fluid mode
+    wb._previewSetFrameMode('desktop');
+    assert.equal(wb.previewState.viewportWidth, null);
+    assert.equal(wb.previewState.viewportHeight, null);
+    assert.equal(initialIframe.style.transform, 'none');
+    assert.equal(stage.style.width, '100%');
+    assert.strictEqual(
+      wb.container.querySelector('#cl-preview-iframe'),
+      initialIframe,
+      'all viewport mutations must preserve iframe instance'
+    );
+  });
+
+  await test('C4c destroy disconnects preview viewport ResizeObserver', async () => {
+    let disconnected = false;
+    const prevRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        this._cb = cb;
+      }
+      observe() {}
+      disconnect() {
+        disconnected = true;
+      }
+    };
+    try {
+      const wb = workbenchWithServer('m3-ro', 3000, '<html><head></head><body>ro</body></html>');
+      await wb._openWebPreview(3000);
+      assert.ok(wb._previewViewportResizeObserver, 'ResizeObserver should be attached');
+      wb.destroy();
+      assert.equal(disconnected, true, 'destroy() should disconnect preview ResizeObserver');
+      assert.equal(wb._previewViewportResizeObserver, null);
+    } finally {
+      globalThis.ResizeObserver = prevRO;
+    }
+  });
+
   await test('C5 URL navigation updates preview state and re-dispatches', async () => {
     let lastUrl = '';
     const wb = new CodeLabWorkbench(makeContainer(), {
