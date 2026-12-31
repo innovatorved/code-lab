@@ -2236,39 +2236,54 @@ try {
     : '';
   const chunkFooterJs = (globalName) =>
     `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
+  // @xterm/xterm and @xterm/addon-search check `typeof globalThis.postMessage === "function"`
+  // at module evaluation time and register `globalThis.addEventListener("message", ...)`.
+  // In Bun, `globalThis.postMessage` exists and adding a `message` listener refs the event
+  // loop indefinitely, causing Bun test processes to hang on exit. Temporarily hiding
+  // `globalThis.postMessage` during chunk evaluation makes xterm fall back to `setTimeout`
+  // (matching Node.js) with zero effect in browsers or Node.js.
+  const xtermBunBannerJs =
+    'var __clSavedPostMessage;var __clHideBunPostMessage=typeof process!=="undefined"&&!!(process.versions&&process.versions.bun)&&typeof globalThis!=="undefined"&&typeof globalThis.postMessage==="function";if(__clHideBunPostMessage){__clSavedPostMessage=globalThis.postMessage;try{globalThis.postMessage=undefined;}catch(_e){void _e;}}try{';
+  const xtermBunFooterJs =
+    '}finally{if(__clHideBunPostMessage){try{globalThis.postMessage=__clSavedPostMessage;}catch(_e){void _e;}}}' +
+    chunkFooterJs('CodeLabXtermRuntime');
   const CHUNKS = [
     [
       'xterm-runtime',
       'CodeLabXtermRuntime',
       null,
-      [`--define:__CODELAB_XTERM_CSS__=${JSON.stringify(minXtermCss)}`]
+      [`--define:__CODELAB_XTERM_CSS__=${JSON.stringify(minXtermCss)}`],
+      xtermBunBannerJs,
+      xtermBunFooterJs
     ],
-    ['isogit-runtime', 'CodeLabIsoGitRuntime', null, []],
-    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], []],
-    ['diff-editor', 'CodeLabDiffEditor', null, []],
-    ['intellisense', 'CodeLabIntellisense', null, []]
+    ['isogit-runtime', 'CodeLabIsoGitRuntime', null, [], null, null],
+    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], [], null, null],
+    ['diff-editor', 'CodeLabDiffEditor', null, [], null, null],
+    ['intellisense', 'CodeLabIntellisense', null, [], null, null]
   ];
-  for (const [chunkName, globalName, cssTargets, extraArgs] of CHUNKS) {
+  for (const [chunkName, globalName, cssTargets, extraArgs, bannerJs, footerJs] of CHUNKS) {
     if (cssTargets) {
       const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
-        footer: { js: chunkFooterJs(globalName) }
+        footer: { js: footerJs || chunkFooterJs(globalName) }
       });
       fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
     } else {
-      execFileSync(
-        localBin('esbuild'),
-        [
-          `src/chunks/${chunkName}.ts`,
-          '--bundle',
-          '--minify',
-          '--format=iife',
-          `--global-name=${globalName}`,
-          ...extraArgs,
-          `--footer:js=${chunkFooterJs(globalName)}`,
-          `--outfile=dist/chunks/${chunkName}.js`
-        ],
-        { stdio: 'inherit', cwd: PKG_DIR }
+      const esbuildArgs = [
+        `src/chunks/${chunkName}.ts`,
+        '--bundle',
+        '--minify',
+        '--format=iife',
+        `--global-name=${globalName}`,
+        ...extraArgs
+      ];
+      if (bannerJs) {
+        esbuildArgs.push(`--banner:js=${bannerJs}`);
+      }
+      esbuildArgs.push(
+        `--footer:js=${footerJs || chunkFooterJs(globalName)}`,
+        `--outfile=dist/chunks/${chunkName}.js`
       );
+      execFileSync(localBin('esbuild'), esbuildArgs, { stdio: 'inherit', cwd: PKG_DIR });
     }
   }
   console.log(
