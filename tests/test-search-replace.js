@@ -884,6 +884,219 @@ async function run() {
     }
   });
 
+  console.log('── Tier 7: Search Worker Offloading, Incremental Delta Sync & Main-Thread Cache ──');
+
+  await test('T7.1: Pre-compiled globs, Set targetFiles, and whole-file pre-check preserve exact regex/anchor/lookbehind semantics', () => {
+    const files = {
+      'src/a.ts': 'header\nconst alpha = 1;\nfooter',
+      'src/b.js': 'const ALPHA = 2;\nbar',
+      'docs/c.md': 'const alpha = 3;\n'
+    };
+    const anchored = searchInFiles(files, {
+      query: '^const alpha',
+      regex: true,
+      caseSensitive: true,
+      include: '*.ts, *.js',
+      exclude: 'docs/**'
+    });
+    assert.equal(anchored.totalMatches, 1);
+    assert.equal(anchored.matches[0].file, 'src/a.ts');
+    assert.equal(anchored.matches[0].matches[0].line, 2);
+
+    const lookbehind = searchInFiles(files, {
+      query: '(?<!\\n)const',
+      regex: true,
+      targetFiles: ['src/a.ts', 'src/b.js']
+    });
+    assert.equal(lookbehind.totalMatches, 2);
+  });
+
+  await test('T7.2: Sidebar replace preview, preserveCase, collapse, dismiss, and restore reuse cached raw results without re-scanning', () => {
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const token = 1;\nconst token = 2;\n',
+      'b.js': 'const token = 3;\n'
+    });
+    try {
+      let searchCalls = 0;
+      const origSearch = wb.searchWorkspace.bind(wb);
+      wb.searchWorkspace = (...args) => {
+        searchCalls++;
+        return origSearch(...args);
+      };
+
+      const searchInput = host.querySelector('#cl-search-input');
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      searchInput.value = 'token';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(searchCalls, 1, 'initial query executes searchWorkspace once');
+
+      replaceInput.value = 'secret';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(searchCalls, 1, 'typing replace text must reuse cached raw result');
+
+      host.querySelector('[data-cl-search-opt="preserveCase"]').click();
+      assert.equal(searchCalls, 1, 'toggling preserveCase must reuse cached raw result');
+
+      host
+        .querySelector('[data-cl-action="search-toggle-group"][data-cl-search-group-file="a.js"]')
+        .click();
+      assert.equal(searchCalls, 1, 'collapsing group must reuse cached raw result');
+
+      host
+        .querySelector('[data-cl-action="search-dismiss-file"][data-cl-search-target-file="b.js"]')
+        .click();
+      assert.equal(searchCalls, 1, 'dismissing file must reuse cached raw result');
+
+      host
+        .querySelector(
+          '[data-cl-action="search-dismiss-match"][data-cl-search-target-file="a.js"][data-cl-search-line="1"]'
+        )
+        .click();
+      assert.equal(searchCalls, 1, 'dismissing match must reuse cached raw result');
+
+      host.querySelector('[data-cl-action="search-clear-dismissed"]').click();
+      assert.equal(searchCalls, 1, 'restoring dismissed items must reuse cached raw result');
+      assert.equal(host.querySelectorAll('.codelab-search-group').length, 2);
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('T7.3: Search Worker controller handles lazy init, incremental deltas, monotonic cancellation, UI cache, dispose, and CSP fallback', () => {
+    const origWorker = globalThis.Worker;
+    const origBlob = globalThis.Blob;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    const spawned = [];
+    const revokedUrls = [];
+    let throwOnConstruct = false;
+
+    class MockWorker {
+      constructor(url) {
+        if (throwOnConstruct) throw new Error('CSP blocked blob worker');
+        this.url = url;
+        this.messages = [];
+        this.terminated = false;
+        this.onmessage = null;
+        this.onerror = null;
+        spawned.push(this);
+      }
+      postMessage(msg) {
+        this.messages.push(msg);
+      }
+      terminate() {
+        this.terminated = true;
+      }
+      emitResult(requestId, result) {
+        if (typeof this.onmessage === 'function') {
+          this.onmessage({ data: { type: 'result', requestId, result } });
+        }
+      }
+    }
+
+    globalThis.Worker = MockWorker;
+    globalThis.Blob = class MockBlob {
+      constructor(parts, opts) {
+        this.parts = parts;
+        this.type = opts && opts.type;
+      }
+    };
+    URL.createObjectURL = () => 'blob:mock-search-worker';
+    URL.revokeObjectURL = (u) => revokedUrls.push(u);
+
+    const { host, wb, cleanup } = mountSearchWorkbench({
+      'a.js': 'const alpha = 1;\n',
+      'b.js': 'const beta = 2;\n'
+    });
+    wb._allowSearchWorkerInNonBrowser = true;
+    try {
+      // Lazy: no worker before first search
+      assert.equal(spawned.length, 0, 'worker must not spawn before first search');
+
+      const searchInput = host.querySelector('#cl-search-input');
+      searchInput.value = 'alpha';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(spawned.length, 1, 'worker spawns lazily on first search');
+      const w = spawned[0];
+      assert.equal(w.messages[0].type, 'init');
+      assert.equal(w.messages[1].type, 'search');
+      const req1 = w.messages[1].requestId;
+
+      // Rapid second query supersedes first
+      searchInput.value = 'beta';
+      searchInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      assert.equal(w.messages[2].type, 'search');
+      const req2 = w.messages[2].requestId;
+      assert.ok(req2 > req1, 'requestId must increase monotonically');
+
+      // Deliver newer response first, then stale out-of-order response
+      w.emitResult(req2, searchInFiles(wb.files, { query: 'beta' }));
+      assert.ok(host.querySelector('#cl-search-results').textContent.includes('b.js'));
+      w.emitResult(req1, searchInFiles(wb.files, { query: 'alpha' }));
+      assert.ok(
+        host.querySelector('#cl-search-results').textContent.includes('b.js'),
+        'stale worker response must be discarded'
+      );
+      assert.ok(!host.querySelector('#cl-search-results').textContent.includes('a.js'));
+
+      // UI-only actions must not post to worker
+      const msgCountBeforeUi = w.messages.length;
+      const replaceInput = host.querySelector('#cl-search-replace-input');
+      replaceInput.value = 'gamma';
+      replaceInput.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+      host
+        .querySelector('[data-cl-action="search-toggle-group"][data-cl-search-group-file="b.js"]')
+        .click();
+      host
+        .querySelector('[data-cl-action="search-dismiss-file"][data-cl-search-target-file="b.js"]')
+        .click();
+      host.querySelector('[data-cl-action="search-clear-dismissed"]').click();
+      assert.equal(
+        w.messages.length,
+        msgCountBeforeUi,
+        'UI-only interactions must post 0 worker messages'
+      );
+
+      // Incremental file delta on create/delete
+      wb.createFile('c.js', 'const beta = 3;\n');
+      const createDelta = w.messages[w.messages.length - 1];
+      assert.equal(createDelta.type, 'delta');
+      assert.deepEqual(createDelta.set, [['c.js', 'const beta = 3;\n']]);
+
+      wb.deleteFile('c.js');
+      const deleteDelta = w.messages[w.messages.length - 1];
+      assert.equal(deleteDelta.type, 'delta');
+      assert.deepEqual(deleteDelta.del, ['c.js']);
+
+      // Destroy terminates worker and revokes object URL
+      cleanup();
+      assert.equal(w.terminated, true, 'destroy() must terminate search worker');
+      assert.deepEqual(revokedUrls, ['blob:mock-search-worker']);
+
+      // CSP constructor failure falls back to synchronous search
+      throwOnConstruct = true;
+      const mounted2 = mountSearchWorkbench({ 'x.js': 'const cspFallback = 1;\n' });
+      mounted2.wb._allowSearchWorkerInNonBrowser = true;
+      try {
+        const inp2 = mounted2.host.querySelector('#cl-search-input');
+        inp2.value = 'cspFallback';
+        inp2.dispatchEvent(new DOMEvent('input', { bubbles: true }));
+        assert.ok(
+          mounted2.host.querySelector('#cl-search-results').textContent.includes('x.js'),
+          'CSP Worker failure must fall back synchronously'
+        );
+      } finally {
+        mounted2.cleanup();
+      }
+    } finally {
+      globalThis.Worker = origWorker;
+      globalThis.Blob = origBlob;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Search & Replace Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');
