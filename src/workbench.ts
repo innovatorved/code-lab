@@ -991,9 +991,7 @@ function loadMonaco(customBaseUrl) {
 
       // Configure TS/JS defaults, Modern themes & ambient Node types
       const wbComp =
-        (root && root.CodeLabWorkbenchComponents) ||
-        (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
-        null;
+        (root && root.CodeLabWorkbenchComponents) || globalThis.CodeLabWorkbenchComponents || null;
       if (wbComp && typeof wbComp.registerCodeLabMonacoThemes === 'function') {
         wbComp.registerCodeLabMonacoThemes(m);
       }
@@ -1238,7 +1236,7 @@ const DEFAULT_STANDALONE_FILES = {
 const _wbComponents =
   (typeof CodeLabWorkbenchComponents !== 'undefined' && CodeLabWorkbenchComponents) ||
   (root && root.CodeLabWorkbenchComponents) ||
-  (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
+  globalThis.CodeLabWorkbenchComponents ||
   {};
 
 const CL_ICONS = Object.assign({}, (_wbComponents && _wbComponents.CL_ICONS) || {});
@@ -23504,8 +23502,7 @@ class CodeLabWorkbench {
         (root &&
           root.CodeLabWorkbenchComponents &&
           root.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
-        (typeof globalThis !== 'undefined' &&
-          globalThis.CodeLabWorkbenchComponents &&
+        (globalThis.CodeLabWorkbenchComponents &&
           globalThis.CodeLabWorkbenchComponents.CodeLabDiffEditorManager) ||
         null;
       if (!DiffManagerCls && typeof require === 'function') {
@@ -27362,7 +27359,7 @@ class CodeLabWorkbench {
       let res;
       const pyRunner =
         this.pythonCompiler ||
-        (typeof globalThis !== 'undefined' && globalThis.__codelabPythonCompiler) ||
+        globalThis.__codelabPythonCompiler ||
         (typeof root !== 'undefined' && root.__codelabPythonCompiler);
       if ((isPyEntry || this.lang === 'py') && pyRunner) {
         res = await pyRunner(payload);
@@ -28131,8 +28128,7 @@ class CodeLabWorkbench {
         (root &&
           root.CodeLabWorkbenchComponents &&
           root.CodeLabWorkbenchComponents.formatCppSource) ||
-        (typeof globalThis !== 'undefined' &&
-          globalThis.CodeLabWorkbenchComponents &&
+        (globalThis.CodeLabWorkbenchComponents &&
           globalThis.CodeLabWorkbenchComponents.formatCppSource) ||
         null;
       if (!formatter && typeof require === 'function') {
@@ -28149,8 +28145,7 @@ class CodeLabWorkbench {
     } else if (file.endsWith('.py')) {
       let formatter =
         (root && root.CodeLabPython && root.CodeLabPython.formatPythonSource) ||
-        (typeof globalThis !== 'undefined' &&
-          (globalThis as any).CodeLabPython &&
+        ((globalThis as any).CodeLabPython &&
           (globalThis as any).CodeLabPython.formatPythonSource) ||
         null;
       if (!formatter && typeof require === 'function') {
@@ -28169,9 +28164,7 @@ class CodeLabWorkbench {
 
   _getShareHelpers() {
     const components =
-      (root && root.CodeLabWorkbenchComponents) ||
-      (typeof globalThis !== 'undefined' && globalThis.CodeLabWorkbenchComponents) ||
-      null;
+      (root && root.CodeLabWorkbenchComponents) || globalThis.CodeLabWorkbenchComponents || null;
     let mod = null;
     if (
       (!components ||
@@ -35856,8 +35849,7 @@ class CodeLabWorkbench {
         ? navigator.userAgent
         : 'Unavailable';
     const sharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
-    const crossOriginIsolated =
-      typeof globalThis !== 'undefined' && Boolean((globalThis as any).crossOriginIsolated);
+    const crossOriginIsolated = Boolean((globalThis as any).crossOriginIsolated);
     const wasmJspi =
       typeof WebAssembly !== 'undefined' && typeof (WebAssembly as any).Suspending === 'function';
     const previewServiceWorker = Boolean(this._previewSwReady);

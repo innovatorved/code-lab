@@ -7,11 +7,9 @@
 import { Buffer as BrowserBuffer } from 'buffer';
 import { init, add, remove, commit, currentBranch, listBranches, log } from 'isomorphic-git';
 
-if (typeof globalThis !== 'undefined') {
-  const g = globalThis as unknown as Record<string, unknown>;
-  if (typeof g.Buffer === 'undefined') {
-    g.Buffer = BrowserBuffer;
-  }
+const g = globalThis as unknown as Record<string, unknown>;
+if (typeof g.Buffer === 'undefined') {
+  g.Buffer = BrowserBuffer;
 }
 
 export { BrowserBuffer as Buffer, init, add, remove, commit, currentBranch, listBranches, log };

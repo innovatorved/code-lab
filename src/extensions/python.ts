@@ -2782,11 +2782,9 @@ export function registerPythonCompilerOnRuntime(
     return toolchain.execute(req);
   };
 
-  if (typeof globalThis !== 'undefined') {
-    const g = globalThis as unknown as PythonGlobalScope;
-    g.__codelabPythonCompiler = compilerFn;
-    g.__codelabPythonToolchain = toolchain;
-  }
+  const g = globalThis as unknown as PythonGlobalScope;
+  g.__codelabPythonCompiler = compilerFn;
+  g.__codelabPythonToolchain = toolchain;
   if (typeof window !== 'undefined') {
     const w = window as unknown as PythonGlobalScope;
     w.__codelabPythonCompiler = compilerFn;

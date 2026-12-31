@@ -21,9 +21,8 @@ const _pathNamespace = {
   matchesGlob
 };
 
-const _globalRoot =
-  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
-if (_globalRoot && !_globalRoot.CodeLabPath) {
+const _globalRoot = globalThis as Record<string, unknown>;
+if (!_globalRoot.CodeLabPath) {
   _globalRoot.CodeLabPath = _pathNamespace;
 }
 

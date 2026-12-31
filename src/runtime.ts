@@ -2,7 +2,7 @@ import { createLogger } from './logger';
 
 declare function importScripts(...urls: string[]): void;
 
-if (typeof globalThis !== 'undefined' && typeof (globalThis as any).Bun === 'undefined') {
+if (typeof (globalThis as any).Bun === 'undefined') {
   (globalThis as any).Bun = { version: '1.1.20' };
 }
 /**
@@ -11213,7 +11213,7 @@ function __initVirtualRuntime(rootScope) {
         } else if (isCppEntry) {
           const cppCompiler =
             options.cppCompiler ||
-            (typeof globalThis !== 'undefined' && globalThis.__codelabCppCompiler) ||
+            globalThis.__codelabCppCompiler ||
             (rootScope && rootScope.__codelabCppCompiler);
           if (typeof cppCompiler !== 'function') {
             throw new Error(
@@ -11251,7 +11251,7 @@ function __initVirtualRuntime(rootScope) {
         } else if (isPyEntry) {
           const pyCompiler =
             options.pythonCompiler ||
-            (typeof globalThis !== 'undefined' && globalThis.__codelabPythonCompiler) ||
+            globalThis.__codelabPythonCompiler ||
             (rootScope && rootScope.__codelabPythonCompiler);
           if (typeof pyCompiler !== 'function') {
             throw new Error(
@@ -12973,8 +12973,7 @@ function createWorkerRuntimeSource() {
   return `'use strict';\nconst __initVirtualRuntime = (${__initVirtualRuntime.toString()});\nself.__virtualRuntime = __initVirtualRuntime(self);\n(${__workerMessageLoop.toString()})(self);\n`;
 }
 
-const _hostScope: any =
-  typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : global;
+const _hostScope: any = globalThis;
 const _hostLogger = createLogger();
 const _baseRuntime = __initVirtualRuntime(_hostScope);
 const _hostRuntime: any = _baseRuntime;

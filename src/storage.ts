@@ -89,7 +89,7 @@ let blankSeq = 0;
 
 function getSafeLocalStorage(): Storage | null {
   try {
-    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
+    if (!('localStorage' in globalThis)) {
       return null;
     }
     const ls = globalThis.localStorage;
@@ -494,7 +494,7 @@ function cloneProject(project: StoredProject, serializeBase64 = false): StoredPr
 
 function isLocalStorageAvailable(prefix: string): boolean {
   try {
-    if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) {
+    if (!('localStorage' in globalThis)) {
       return false;
     }
     const ls = globalThis.localStorage;
@@ -514,7 +514,7 @@ function isLocalStorageAvailable(prefix: string): boolean {
 
 function isIndexedDbAvailable(): boolean {
   try {
-    if (typeof globalThis === 'undefined' || !('indexedDB' in globalThis)) {
+    if (!('indexedDB' in globalThis)) {
       return false;
     }
     return Boolean(globalThis.indexedDB && typeof globalThis.indexedDB.open === 'function');
@@ -1262,10 +1262,8 @@ export const CodeLabWorkspaceStorage = {
   decodeBase64Bytes
 };
 
-if (typeof globalThis !== 'undefined') {
-  const g = globalThis as unknown as Record<string, unknown>;
-  g.CodeLabWorkspaceStorage = CodeLabWorkspaceStorage;
-}
+(globalThis as unknown as Record<string, unknown>).CodeLabWorkspaceStorage =
+  CodeLabWorkspaceStorage;
 
 export default {
   ...CodeLabWorkspaceStorage

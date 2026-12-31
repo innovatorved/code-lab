@@ -17,8 +17,7 @@
 import { createLogger } from './logger';
 import { TerminalLineController, sanitizeLogType } from './terminal-line-controller';
 
-const _termRoot: any =
-  typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
+const _termRoot: any = globalThis;
 const _terminalLogger = createLogger();
 
 const ANSI_CODE_MAP = {
@@ -778,7 +777,7 @@ class PTYTerminalEngine {
   _cancelScheduledFlush() {
     if (this._rafId !== null) {
       const cancelRaf =
-        typeof globalThis !== 'undefined' && typeof globalThis.cancelAnimationFrame === 'function'
+        typeof globalThis.cancelAnimationFrame === 'function'
           ? globalThis.cancelAnimationFrame
           : typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
             ? window.cancelAnimationFrame
@@ -820,7 +819,7 @@ class PTYTerminalEngine {
       return;
     }
     const raf =
-      typeof globalThis !== 'undefined' && typeof globalThis.requestAnimationFrame === 'function'
+      typeof globalThis.requestAnimationFrame === 'function'
         ? globalThis.requestAnimationFrame
         : typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
           ? window.requestAnimationFrame

@@ -118,9 +118,7 @@ interface CodeLabGlobalRoot {
 const root: CodeLabGlobalRoot =
   typeof window !== 'undefined'
     ? (window as unknown as CodeLabGlobalRoot)
-    : typeof globalThis !== 'undefined'
-      ? (globalThis as unknown as CodeLabGlobalRoot)
-      : {};
+    : (globalThis as unknown as CodeLabGlobalRoot);
 
 // Attach extensions to CodeLab SDK
 if (root.CodeLab) {

@@ -28,14 +28,11 @@ import type * as ScmExports from './scm';
 
 type ScmModule = typeof ScmExports;
 
-const _shellRoot: any =
-  typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
+const _shellRoot: any = globalThis;
 const _shellLogger = createLogger();
 
 function getRuntimeModule() {
-  if (_shellRoot && _shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
-  if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabRuntime)
-    return (globalThis as any).CodeLabRuntime;
+  if (_shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
   try {
     const runtimeSpec = './runtime.js';
     if (typeof require !== 'undefined') return require(runtimeSpec);
@@ -46,9 +43,7 @@ function getRuntimeModule() {
 }
 
 function getScmModule(): ScmModule | null {
-  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
-  if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabScm)
-    return (globalThis as any).CodeLabScm as ScmModule;
+  if (_shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
   try {
     const scmSpec = './scm.js';
     if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
@@ -237,10 +232,7 @@ function transpileTS(code, filename) {
 // =========================================================================
 // 1. POSIX PATH UTILITIES (Thin adapter over @code-lab/core PosixPath)
 // =========================================================================
-const _corePathMod =
-  (_shellRoot && _shellRoot.CodeLabPath) ||
-  (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabPath) ||
-  null;
+const _corePathMod = _shellRoot.CodeLabPath || null;
 const _corePosixPath = _corePathMod && _corePathMod.PosixPath;
 const _coreGlobToRegExp = _corePathMod && _corePathMod.globToRegExp;
 
@@ -6084,9 +6076,7 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       target = !exists(rootIdx) && exists(pubIdx) ? pubIdx : rootIdx; // SPA fallback
     }
     if (!exists(target)) {
-      const htmlHelper =
-        (_shellRoot && _shellRoot.CodeLabHtml) ||
-        (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabHtml : null);
+      const htmlHelper = _shellRoot.CodeLabHtml || null;
       const safePath =
         htmlHelper && typeof htmlHelper.escapeHtml === 'function'
           ? htmlHelper.escapeHtml(pathname)
@@ -10122,7 +10112,7 @@ const COREUTILS = {
 
     const cppCompiler =
       (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabCppCompiler) ||
+      (globalThis as any).__codelabCppCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
 
     if (typeof cppCompiler !== 'function') {
@@ -10228,7 +10218,7 @@ const COREUTILS = {
 
     const pyCompiler =
       (ctx.shell && ctx.shell.options && ctx.shell.options.pythonCompiler) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonCompiler) ||
+      (globalThis as any).__codelabPythonCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonCompiler);
 
     const onRequestStdin =
@@ -10508,7 +10498,7 @@ const COREUTILS = {
 
     const getToolchain = () =>
       (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+      (globalThis as any).__codelabPythonToolchain ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
 
     const noToolchainResult = () => ({
@@ -12022,7 +12012,7 @@ const COREUTILS = {
     const rm = getRuntimeModule();
     const createDb =
       (rm && typeof rm.createSqliteDatabase === 'function' ? rm.createSqliteDatabase : null) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any)._codeLabCreateSqliteDatabase);
+      (globalThis as any)._codeLabCreateSqliteDatabase;
 
     if (typeof createDb !== 'function') {
       return { code: 1, stdout: '', stderr: 'sqlite3: SQLite engine not initialized in runtime\n' };
@@ -12282,8 +12272,7 @@ const COREUTILS = {
       }
       const src = String(ctx.vfs.readFileSync(filePath, 'utf8') || '');
       try {
-        const tsCompiler =
-          typeof globalThis !== 'undefined' && globalThis.ts ? globalThis.ts : null;
+        const tsCompiler = globalThis.ts || null;
         let jsOut = '';
         if (tsCompiler && typeof tsCompiler.transpileModule === 'function') {
           const tr = tsCompiler.transpileModule(src, {

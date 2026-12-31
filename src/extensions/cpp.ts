@@ -2499,8 +2499,7 @@ export class CppToolchainManager {
     this.prepareVfs(vfs);
 
     const runtime =
-      (typeof globalThis !== 'undefined' &&
-        (globalThis as unknown as CppGlobalScope).CodeLabRuntime) ||
+      (globalThis as unknown as CppGlobalScope).CodeLabRuntime ||
       (typeof window !== 'undefined' && (window as unknown as CppGlobalScope).CodeLabRuntime);
 
     if (!runtime || typeof runtime.executeWasiModule !== 'function') {
@@ -2878,11 +2877,9 @@ export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager): Cp
     };
   };
 
-  if (typeof globalThis !== 'undefined') {
-    const g = globalThis as unknown as CppGlobalScope;
-    g.__codelabCppCompiler = compilerFn;
-    g.__codelabCppToolchain = toolchain;
-  }
+  const g = globalThis as unknown as CppGlobalScope;
+  g.__codelabCppCompiler = compilerFn;
+  g.__codelabCppToolchain = toolchain;
   if (typeof window !== 'undefined') {
     const w = window as unknown as CppGlobalScope;
     w.__codelabCppCompiler = compilerFn;
