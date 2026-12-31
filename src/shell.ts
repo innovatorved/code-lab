@@ -9867,6 +9867,21 @@ const COREUTILS = {
       const dIdx = args.findIndex((a) => a === '-d' || a === '-D');
       if (dIdx !== -1 && dIdx + 1 < args.length) {
         const target = args[dIdx + 1];
+        if (scmMod && typeof scmMod.deleteBranch === 'function') {
+          const res = scmMod.deleteBranch(ctx.shell, target);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: (res.error || `error: Cannot delete branch '${target}'`) + '\n'
+            };
+          }
+          return {
+            code: 0,
+            stdout: (res.message || `Deleted branch ${target}.`) + '\n',
+            stderr: ''
+          };
+        }
         if (target === gitState.branch) {
           return {
             code: 1,
@@ -10338,6 +10353,17 @@ const COREUTILS = {
       if (action === 'drop') {
         const idxMatch = (args[2] || 'stash@{0}').match(/(\d+)/);
         const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
+        if (scmMod && typeof scmMod.stashDrop === 'function') {
+          const res = scmMod.stashDrop(ctx.shell, idx);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: (res.error || `error: stash@{${idx}} is not a valid reference`) + '\n'
+            };
+          }
+          return { code: 0, stdout: `Dropped stash@{${idx}}\n`, stderr: '' };
+        }
         if (idx < 0 || idx >= gitState.stashes.length) {
           return {
             code: 1,
