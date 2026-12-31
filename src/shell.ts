@@ -10847,10 +10847,23 @@ const COREUTILS = {
       }
     }
 
-    const cppCompiler =
+    let cppCompiler =
       (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
       (globalThis as any).__codelabCppCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
+
+    if (
+      typeof cppCompiler !== 'function' &&
+      ctx.shell &&
+      ctx.shell.options &&
+      typeof ctx.shell.options.ensureLanguageExtension === 'function'
+    ) {
+      await ctx.shell.options.ensureLanguageExtension('cpp');
+      cppCompiler =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
+        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabCppCompiler) ||
+        (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
+    }
 
     if (typeof cppCompiler !== 'function') {
       return {
@@ -10953,10 +10966,23 @@ const COREUTILS = {
       return await waitForForegroundServer(entry, ctx, banner);
     }
 
-    const pyCompiler =
+    const resolvePyCompiler = () =>
       (ctx.shell && ctx.shell.options && ctx.shell.options.pythonCompiler) ||
       (globalThis as any).__codelabPythonCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonCompiler);
+    const ensurePyCompiler = async () => {
+      let compiler = resolvePyCompiler();
+      if (
+        typeof compiler !== 'function' &&
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof ctx.shell.options.ensureLanguageExtension === 'function'
+      ) {
+        await ctx.shell.options.ensureLanguageExtension('py');
+        compiler = resolvePyCompiler();
+      }
+      return compiler;
+    };
 
     const onRequestStdin =
       (typeof ctx.onRequestStdin === 'function' ? ctx.onRequestStdin : null) ||
@@ -10968,6 +10994,7 @@ const COREUTILS = {
       if (!ctx.stdin && !onRequestStdin) {
         return { code: 0, stdout: 'Python 3.12.8 (CPython WebAssembly via Pyodide)\n', stderr: '' };
       }
+      const pyCompiler = await ensurePyCompiler();
       if (typeof pyCompiler !== 'function') {
         return {
           code: 1,
@@ -11043,6 +11070,7 @@ const COREUTILS = {
       entryFile = ctx.resolvePath(args[0]);
     }
 
+    const pyCompiler = await ensurePyCompiler();
     if (typeof pyCompiler !== 'function') {
       return {
         code: 1,
@@ -11238,6 +11266,20 @@ const COREUTILS = {
       (globalThis as any).__codelabPythonToolchain ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
 
+    const ensureToolchain = async () => {
+      let tc = getToolchain();
+      if (
+        !tc &&
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof ctx.shell.options.ensureLanguageExtension === 'function'
+      ) {
+        await ctx.shell.options.ensureLanguageExtension('py');
+        tc = getToolchain();
+      }
+      return tc;
+    };
+
     const noToolchainResult = () => ({
       code: 1,
       stdout: '',
@@ -11328,7 +11370,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.installPackages !== 'function') {
         return noToolchainResult();
       }
@@ -11373,7 +11415,7 @@ const COREUTILS = {
         }
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.listPackages !== 'function') {
         return noToolchainResult();
       }
@@ -11428,7 +11470,7 @@ const COREUTILS = {
         }
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.freezePackages !== 'function') {
         return noToolchainResult();
       }
@@ -11472,7 +11514,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.showPackage !== 'function') {
         return noToolchainResult();
       }
@@ -11570,7 +11612,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.uninstallPackages !== 'function') {
         return noToolchainResult();
       }
