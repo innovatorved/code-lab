@@ -3729,6 +3729,38 @@ function initGitHubRemoteCtx(
   return { owner, repo, remoteUrl, token, fetchFn, branch, signal, apiBase, apiHeaders, errCtx };
 }
 
+const DEFAULT_PULL_BLOB_CONCURRENCY = 8;
+const DEFAULT_PUSH_BLOB_CONCURRENCY = 6;
+const MAX_GITHUB_BLOB_CONCURRENCY = 16;
+
+function resolveGitHubBlobConcurrency(rawConcurrency: unknown, defaultLimit: number): number {
+  return typeof rawConcurrency === 'number' &&
+    Number.isFinite(rawConcurrency) &&
+    rawConcurrency >= 1
+    ? Math.min(MAX_GITHUB_BLOB_CONCURRENCY, Math.floor(rawConcurrency))
+    : defaultLimit;
+}
+
+function createLinkedAbortController(parentSignal: AbortSignal | null | undefined) {
+  const controller = new AbortController();
+  let onParentAbort: (() => void) | null = null;
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      onParentAbort = () => controller.abort(parentSignal.reason);
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const cleanup = () => {
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+      onParentAbort = null;
+    }
+  };
+  return { controller, signal: controller.signal, cleanup };
+}
+
 async function fetchGitHubRemote(gitState: any, options: any = {}) {
   const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
     initGitHubRemoteCtx(gitState, options, 'fetch', false);
@@ -3885,6 +3917,10 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
     false
   );
   const maxFileSize = options.maxFileSize || 512 * 1024;
+  const concurrency = resolveGitHubBlobConcurrency(
+    options.concurrency,
+    DEFAULT_PULL_BLOB_CONCURRENCY
+  );
 
   let remoteTreeSha = null;
   let remoteCommitMeta: any = null;
@@ -3990,7 +4026,21 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
   const downloadedMap: Record<string, string> = {};
   const toDelete = new Set<string>();
 
-  for (const entry of changeEntries) {
+  type PullBlobOutcome = { kind: 'skipped' | 'downloaded'; rel: string; content?: string };
+  const entryOutcomes: Array<PullBlobOutcome | null> = new Array(changeEntries.length).fill(null);
+  const fetchQueue: Array<{
+    entry: {
+      filename: string;
+      status: string;
+      sha?: string;
+      previous_filename?: string;
+    };
+    rel: string;
+    index: number;
+  }> = [];
+
+  for (let i = 0; i < changeEntries.length; i++) {
+    const entry = changeEntries[i];
     if (entry.status === 'removed') {
       toDelete.add(entry.filename);
       continue;
@@ -4008,49 +4058,115 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
       continue;
     }
     if (BINARY_OR_HEAVY_EXT_RE.test(rel)) {
-      skippedFiles.push(rel);
+      entryOutcomes[i] = { kind: 'skipped', rel };
       continue;
     }
-    let content: string | null = null;
-    if (entry.sha) {
-      const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
-        headers: apiHeaders,
-        signal
+    fetchQueue.push({ entry, rel, index: i });
+  }
+
+  const throwIfPullAborted = (cause?: unknown) => {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: pull cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause
       });
-      if (blobRes && blobRes.ok) {
-        const blobJson = await blobRes.json();
-        if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
-          skippedFiles.push(rel);
-          continue;
-        }
-        if (typeof blobJson?.content === 'string') {
-          content =
-            blobJson.encoding === 'base64'
-              ? decodeBase64Utf8(blobJson.content)
-              : String(blobJson.content);
-        }
-      } else if (blobRes && blobRes.status !== 404) {
-        throw await classifyGitHubApiResponse(blobRes, errCtx);
-      }
     }
-    if (content === null) {
-      const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
-      const rawRes = await fetchFn(
-        `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
-        token ? { headers: { Authorization: `Bearer ${token}` }, signal } : { signal }
-      );
-      if (rawRes && rawRes.ok) {
-        content = await rawRes.text();
-      } else if (rawRes && rawRes.status !== 404) {
-        throw await classifyGitHubApiResponse(rawRes, errCtx);
+  };
+  throwIfPullAborted();
+
+  if (fetchQueue.length > 0) {
+    const blobAbort = createLinkedAbortController(signal);
+    const blobSignal = blobAbort.signal;
+    let firstError: any = null;
+    try {
+      await drainDynamicQueue(fetchQueue, concurrency, async ({ entry, rel, index }) => {
+        throwIfPullAborted();
+        if (blobSignal.aborted) return;
+        try {
+          let content: string | null = null;
+          if (entry.sha) {
+            const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
+              headers: apiHeaders,
+              signal: blobSignal
+            });
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            if (blobRes && blobRes.ok) {
+              const blobJson = await blobRes.json();
+              if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
+                entryOutcomes[index] = { kind: 'skipped', rel };
+                return;
+              }
+              if (typeof blobJson?.content === 'string') {
+                content =
+                  blobJson.encoding === 'base64'
+                    ? decodeBase64Utf8(blobJson.content)
+                    : String(blobJson.content);
+              }
+            } else if (blobRes && blobRes.status !== 404) {
+              throw await classifyGitHubApiResponse(blobRes, errCtx);
+            }
+          }
+          if (content === null) {
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
+            const rawRes = await fetchFn(
+              `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
+              token
+                ? { headers: { Authorization: `Bearer ${token}` }, signal: blobSignal }
+                : { signal: blobSignal }
+            );
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            if (rawRes && rawRes.ok) {
+              content = await rawRes.text();
+            } else if (rawRes && rawRes.status !== 404) {
+              throw await classifyGitHubApiResponse(rawRes, errCtx);
+            }
+          }
+          if (content !== null) {
+            if (content.length > maxFileSize) {
+              entryOutcomes[index] = { kind: 'skipped', rel };
+              return;
+            }
+            entryOutcomes[index] = { kind: 'downloaded', rel, content };
+          }
+        } catch (err) {
+          if (!firstError) firstError = err;
+          if (!blobSignal.aborted) blobAbort.controller.abort(err);
+          throw err;
+        }
+      });
+    } catch (err) {
+      const rootErr = firstError || err;
+      if (rootErr instanceof GitHubCloneError) {
+        throw rootErr;
       }
+      if (
+        (signal && signal.aborted) ||
+        (rootErr && (rootErr.name === 'AbortError' || rootErr.code === 'ABORTED'))
+      ) {
+        throw new GitHubCloneError('ABORTED', 'fatal: pull cancelled (SIGINT)', {
+          repo: `${owner}/${repo}`,
+          cause: rootErr
+        });
+      }
+      throw rootErr;
+    } finally {
+      blobAbort.cleanup();
     }
-    if (content !== null) {
-      if (content.length > maxFileSize) {
-        skippedFiles.push(rel);
-        continue;
-      }
-      downloadedMap[rel] = content;
+  }
+
+  throwIfPullAborted();
+
+  for (let i = 0; i < entryOutcomes.length; i++) {
+    const outcome = entryOutcomes[i];
+    if (!outcome) continue;
+    if (outcome.kind === 'skipped') {
+      skippedFiles.push(outcome.rel);
+    } else if (outcome.kind === 'downloaded' && typeof outcome.content === 'string') {
+      downloadedMap[outcome.rel] = outcome.content;
     }
   }
 
@@ -4174,6 +4290,10 @@ async function ghApiJson(
 async function pushGitHubRemote(gitState: any, options: any = {}) {
   const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
     initGitHubRemoteCtx(gitState, options, 'push', true);
+  const concurrency = resolveGitHubBlobConcurrency(
+    options.concurrency,
+    DEFAULT_PUSH_BLOB_CONCURRENCY
+  );
 
   // 1. Check live remote branch ref
   let refRes;
@@ -4303,20 +4423,84 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
   let newTreeSha = baseTreeSha;
 
   if (addedOrModified.length > 0 || deletedPaths.length > 0 || !parentSha) {
+    const throwIfPushAborted = (cause?: unknown) => {
+      if (signal && signal.aborted) {
+        throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+          repo: `${owner}/${repo}`,
+          cause
+        });
+      }
+    };
+    throwIfPushAborted();
+
+    const uploadedEntries: Array<{
+      path: string;
+      mode: string;
+      type: string;
+      sha: string;
+    } | null> = new Array(addedOrModified.length).fill(null);
+
+    if (addedOrModified.length > 0) {
+      const uploadQueue = addedOrModified.map((rel, index) => ({ rel, index }));
+      const blobAbort = createLinkedAbortController(signal);
+      const blobSignal = blobAbort.signal;
+      let firstError: any = null;
+      try {
+        await drainDynamicQueue(uploadQueue, concurrency, async ({ rel, index }) => {
+          throwIfPushAborted();
+          if (blobSignal.aborted) return;
+          try {
+            const blobJson = await ghApiJson(
+              fetchFn,
+              `${apiBase}/git/blobs`,
+              {
+                method: 'POST',
+                headers: apiHeaders,
+                body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
+                signal: blobSignal
+              },
+              errCtx
+            );
+            throwIfPushAborted();
+            if (blobSignal.aborted) return;
+            uploadedEntries[index] = {
+              path: rel,
+              mode: '100644',
+              type: 'blob',
+              sha: String(blobJson.sha)
+            };
+          } catch (err) {
+            if (!firstError) firstError = err;
+            if (!blobSignal.aborted) blobAbort.controller.abort(err);
+            throw err;
+          }
+        });
+      } catch (err) {
+        const rootErr = firstError || err;
+        if (rootErr instanceof GitHubCloneError) {
+          throw rootErr;
+        }
+        if (
+          (signal && signal.aborted) ||
+          (rootErr && (rootErr.name === 'AbortError' || rootErr.code === 'ABORTED'))
+        ) {
+          throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+            repo: `${owner}/${repo}`,
+            cause: rootErr
+          });
+        }
+        throw rootErr;
+      } finally {
+        blobAbort.cleanup();
+      }
+    }
+
+    throwIfPushAborted();
+
     const treeEntries: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
-    for (const rel of addedOrModified) {
-      const blobJson = await ghApiJson(
-        fetchFn,
-        `${apiBase}/git/blobs`,
-        {
-          method: 'POST',
-          headers: apiHeaders,
-          body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
-          signal
-        },
-        errCtx
-      );
-      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: String(blobJson.sha) });
+    for (let i = 0; i < uploadedEntries.length; i++) {
+      const item = uploadedEntries[i];
+      if (item) treeEntries.push(item);
     }
     for (const rel of deletedPaths) {
       treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
