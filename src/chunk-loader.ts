@@ -19,11 +19,61 @@ export interface ChunkUrlOptions {
 export interface BrowserScriptChunkOptions<T> {
   dataAttr: string;
   readGlobal: () => T | null;
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
+export interface LazyChunkLoaderOptions<T> {
+  /** Chunk filename (e.g. `'isogit-runtime.js'`) or relative path from `dist/`. */
+  chunkFile: string;
+  /** `globalThis` property name populated by the loaded chunk. */
+  globalName: string;
+  /** `globalThis` override key for tier-3 URL resolution. */
+  globalOverrideKey: string;
+  /** Canonical `data-*` attribute written on injected `<script>` tags. */
+  dataAttr: string;
+  /** RegExp matching the executing bundle's `<script src>` for tier-5 fallback. */
+  scriptPattern: RegExp;
+  /** Type guard validating the runtime object found on `globalThis`. */
+  validate: (candidate: unknown) => candidate is T;
+  /** Optional Node/headless fallback loader (e.g. CJS require / ESM import). */
+  loadInNode?: () => Promise<T | null>;
+  /** Optional static fallback path (defaults to `/dist/chunks/<chunkFile>`). */
+  defaultFallbackPath?: string;
+}
+
+export interface LazyChunkLoader<T> {
+  register(runtime: T | null): void;
+  configureUrl(url: string | null): void;
+  resolveUrl(explicitUrl?: string): string;
+  getLoaded(): T | null;
+  isLoaded(): boolean;
+  hasFailed(): boolean;
+  load(explicitUrl?: string): Promise<T | null>;
 }
 
 const DEFAULT_SCRIPT_PATTERN = /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/;
+const DEFAULT_CHUNK_TIMEOUT_MS = 15000;
+const DEFAULT_CHUNK_MAX_RETRIES = 1;
 
 const _inFlightScriptLoads = new Map<string, Promise<unknown>>();
+
+function evictScript(script: HTMLScriptElement | null): void {
+  if (!script) return;
+  try {
+    if (typeof script.remove === 'function') script.remove();
+    else if (script.parentNode) script.parentNode.removeChild(script);
+  } catch (_err) {
+    void _err;
+  }
+}
+
+function cacheBustUrl(rawUrl: string, attempt: number): string {
+  const tok = `_codelab_retry=${attempt}_${Date.now()}`;
+  const i = rawUrl.indexOf('#');
+  const base = i >= 0 ? rawUrl.slice(0, i) : rawUrl;
+  return `${base}${base.includes('?') ? '&' : '?'}${tok}${i >= 0 ? rawUrl.slice(i) : ''}`;
+}
 
 export function captureCurrentScriptSrc(): string | null {
   try {
@@ -40,6 +90,136 @@ export function captureCurrentScriptSrc(): string | null {
     void _err;
   }
   return null;
+}
+
+const _capturedScriptSrc: string | null = captureCurrentScriptSrc();
+
+export function createLazyChunkLoader<T>(opts: LazyChunkLoaderOptions<T>): LazyChunkLoader<T> {
+  let _cached: T | null = null;
+  let _configuredUrl: string | null = null;
+  let _loadPromise: Promise<T | null> | null = null;
+  let _loadFailed = false;
+
+  const cleanFile = opts.chunkFile.replace(/^\.\//, '');
+  const relativePath = cleanFile.includes('/') ? `./${cleanFile}` : `./chunks/${cleanFile}`;
+  const defaultFallbackPath =
+    opts.defaultFallbackPath ||
+    (cleanFile.includes('/') ? `/dist/${cleanFile}` : `/dist/chunks/${cleanFile}`);
+
+  function readGlobal(): T | null {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const candidate = g[opts.globalName];
+    if (opts.validate(candidate)) {
+      _cached = candidate;
+      _loadFailed = false;
+      return _cached;
+    }
+    return null;
+  }
+
+  function getLoaded(): T | null {
+    return _cached || readGlobal();
+  }
+
+  function register(runtime: T | null): void {
+    _cached = runtime;
+    _loadFailed = false;
+    _loadPromise = null;
+  }
+
+  function configureUrl(url: string | null): void {
+    _configuredUrl = url;
+    _loadFailed = false;
+    _loadPromise = null;
+  }
+
+  function resolveUrl(explicitUrl?: string): string {
+    return resolveChunkUrl(relativePath, {
+      explicitUrl,
+      configuredUrl: _configuredUrl,
+      globalOverrideKey: opts.globalOverrideKey,
+      capturedScriptSrc: _capturedScriptSrc,
+      scriptPattern: opts.scriptPattern,
+      defaultFallbackPath
+    });
+  }
+
+  function isLoaded(): boolean {
+    return getLoaded() !== null;
+  }
+
+  function hasFailed(): boolean {
+    return _loadFailed;
+  }
+
+  function load(explicitUrl?: string): Promise<T | null> {
+    const existing = getLoaded();
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      if (!opts.loadInNode) {
+        return Promise.resolve(null);
+      }
+      if (!_loadPromise) {
+        const loadInNode = opts.loadInNode;
+        _loadPromise = Promise.resolve()
+          .then(() => loadInNode())
+          .catch((_err) => {
+            void _err;
+            return null;
+          })
+          .then((rt) => {
+            if (rt) {
+              _cached = rt;
+              _loadFailed = false;
+            } else {
+              _loadFailed = true;
+              _loadPromise = null;
+            }
+            return rt;
+          });
+      }
+      return _loadPromise;
+    }
+
+    if (_loadPromise && !explicitUrl) {
+      return _loadPromise;
+    }
+
+    const url = resolveUrl(explicitUrl);
+    const promise = loadBrowserScriptChunk<T>(url, {
+      dataAttr: opts.dataAttr,
+      readGlobal: getLoaded
+    }).then((rt) => {
+      if (rt) {
+        _cached = rt;
+        _loadFailed = false;
+      } else {
+        _loadFailed = true;
+        if (!explicitUrl) {
+          _loadPromise = null;
+        }
+      }
+      return rt;
+    });
+
+    if (!explicitUrl) {
+      _loadPromise = promise;
+    }
+    return promise;
+  }
+
+  return {
+    register,
+    configureUrl,
+    resolveUrl,
+    getLoaded,
+    isLoaded,
+    hasFailed,
+    load
+  };
 }
 
 export function resolveChunkUrl(relativePath: string, opts: ChunkUrlOptions = {}): string {
@@ -102,14 +282,64 @@ export function loadBrowserScriptChunk<T>(
     return inFlight as Promise<T | null>;
   }
 
-  const promise = new Promise<T | null>((resolve) => {
-    const alreadyLoaded = opts.readGlobal();
-    if (alreadyLoaded) {
-      resolve(alreadyLoaded);
-      return;
-    }
+  const gTimeout = (globalThis as unknown as Record<string, unknown>).__CODELAB_CHUNK_TIMEOUT_MS__;
+  const timeoutMs =
+    typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : typeof gTimeout === 'number' && gTimeout > 0
+        ? gTimeout
+        : DEFAULT_CHUNK_TIMEOUT_MS;
+  const maxRetries =
+    typeof opts.maxRetries === 'number' && opts.maxRetries >= 0
+      ? Math.floor(opts.maxRetries)
+      : DEFAULT_CHUNK_MAX_RETRIES;
 
+  const watchScript = (script: HTMLScriptElement): Promise<{ value: T | null; failed: boolean }> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = (value: T | null, failed: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        script.removeEventListener?.('load', onLoad);
+        script.removeEventListener?.('error', onError);
+        if (failed) evictScript(script);
+        resolve({ value, failed });
+      };
+      const onLoad = (): void => {
+        const loaded = opts.readGlobal();
+        if (loaded) {
+          if (script.dataset) script.dataset.codelabLoaded = 'true';
+          done(loaded, false);
+        } else {
+          done(null, true);
+        }
+      };
+      const onError = (): void => done(null, true);
+      script.addEventListener('load', onLoad, { once: true });
+      script.addEventListener('error', onError, { once: true });
+      const timer = setTimeout(() => done(null, true), timeoutMs);
+    });
+
+  const loadAttempt = async (scriptUrl: string): Promise<{ value: T | null; failed: boolean }> => {
+    const already = opts.readGlobal();
+    if (already) return { value: already, failed: false };
+    const target = document.head || document.documentElement || document.body;
+    if (!target || typeof target.appendChild !== 'function') return { value: null, failed: false };
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = scriptUrl;
+    script.setAttribute(opts.dataAttr, url);
+    const pending = watchScript(script);
+    target.appendChild(script);
+    return pending;
+  };
+
+  const run = async (): Promise<T | null> => {
+    const already = opts.readGlobal();
+    if (already) return already;
     try {
+      let res: { value: T | null; failed: boolean } | null = null;
       const existingScript =
         typeof document.querySelector === 'function'
           ? (document.querySelector(
@@ -117,50 +347,34 @@ export function loadBrowserScriptChunk<T>(
             ) as HTMLScriptElement | null)
           : null;
       if (existingScript) {
-        if (existingScript.dataset.codelabLoaded === 'true') {
-          resolve(opts.readGlobal());
-          return;
+        const state = existingScript.dataset?.codelabLoaded;
+        if (state === 'true') {
+          const resolved = opts.readGlobal();
+          if (resolved) return resolved;
+          evictScript(existingScript);
+        } else if (state === 'error') {
+          evictScript(existingScript);
+        } else {
+          res = await watchScript(existingScript);
+          if (res.value) return res.value;
         }
-        if (existingScript.dataset.codelabLoaded === 'error') {
-          resolve(null);
-          return;
-        }
-        existingScript.addEventListener('load', () => resolve(opts.readGlobal()), { once: true });
-        existingScript.addEventListener('error', () => resolve(null), { once: true });
-        return;
       }
-
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = url;
-      script.setAttribute(opts.dataAttr, url);
-      script.addEventListener(
-        'load',
-        () => {
-          script.dataset.codelabLoaded = 'true';
-          resolve(opts.readGlobal());
-        },
-        { once: true }
-      );
-      script.addEventListener(
-        'error',
-        () => {
-          script.dataset.codelabLoaded = 'error';
-          resolve(null);
-        },
-        { once: true }
-      );
-      const target = document.head || document.documentElement || document.body;
-      if (!target || typeof target.appendChild !== 'function') {
-        resolve(null);
-        return;
+      if (!res) {
+        res = await loadAttempt(url);
+        if (res.value) return res.value;
       }
-      target.appendChild(script);
+      for (let attempt = 1; res.failed && attempt <= maxRetries; attempt++) {
+        res = await loadAttempt(cacheBustUrl(url, attempt));
+        if (res.value) return res.value;
+      }
+      return null;
     } catch (_err) {
       void _err;
-      resolve(null);
+      return null;
     }
-  }).finally(() => {
+  };
+
+  const promise = run().finally(() => {
     _inFlightScriptLoads.delete(cacheKey);
   });
 

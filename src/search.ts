@@ -210,72 +210,288 @@ export function normalizeSearchPath(filePath: string): string {
 
 const MAX_COMMA_SUBPATTERNS = 64;
 
+interface CompiledGlobEntry {
+  matchAll: boolean;
+  normPattern: string;
+  hasWildcard: boolean;
+  hasSlash: boolean;
+}
+
+interface CompiledGlobFilter {
+  matchAll: boolean;
+  entries: CompiledGlobEntry[];
+}
+
+interface SearchRunnerCore {
+  compileGlobFilter: (filter?: string | string[]) => CompiledGlobFilter | null;
+  matchesCompiledFilter: (normPath: string, compiled: CompiledGlobFilter) => boolean;
+  searchInFiles: (
+    files: Record<string, string>,
+    queryOrOptions: string | SearchOptions,
+    optionsOrUndefined?: SearchOptions
+  ) => SearchResult;
+}
+
+function __createSearchRunner(
+  maxGlobLen: number,
+  maxCommaSubpatterns: number,
+  globMatchFn: (targetPath: string, pattern: string) => boolean
+): SearchRunnerCore {
+  function escRx(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function normPath(filePath: string): string {
+    let p = filePath.replace(/\\/g, '/');
+    while (p.startsWith('./')) p = p.slice(2);
+    while (p.startsWith('/')) p = p.slice(1);
+    return p;
+  }
+
+  function pushPat(pattern: string, out: CompiledGlobEntry[]): boolean {
+    if (!pattern || pattern === '*' || pattern === '**') {
+      out.push({ matchAll: true, normPattern: '', hasWildcard: false, hasSlash: false });
+      return true;
+    }
+    if (pattern.length > maxGlobLen) return false;
+    if (pattern.includes(',')) {
+      const subPatterns = pattern
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (subPatterns.length > maxCommaSubpatterns) return false;
+      if (subPatterns.length > 1) {
+        let anyMatchAll = false;
+        for (const sub of subPatterns) {
+          if (pushPat(sub, out)) anyMatchAll = true;
+        }
+        return anyMatchAll;
+      }
+    }
+    const normPattern = normPath(pattern.trim());
+    out.push({
+      matchAll: false,
+      normPattern,
+      hasWildcard: normPattern.includes('*') || normPattern.includes('?'),
+      hasSlash: normPattern.includes('/')
+    });
+    return false;
+  }
+
+  function compileFilter(filter?: string | string[]): CompiledGlobFilter | null {
+    if (!filter) return null;
+    const entries: CompiledGlobEntry[] = [];
+    let matchAll = false;
+    if (Array.isArray(filter)) {
+      for (const f of filter) {
+        if (pushPat(f, entries)) matchAll = true;
+      }
+    } else if (pushPat(filter, entries)) {
+      matchAll = true;
+    }
+    return { matchAll, entries };
+  }
+
+  function matchesFilter(np: string, compiled: CompiledGlobFilter): boolean {
+    if (compiled.matchAll) return true;
+    let baseName: string | null = null;
+    for (let i = 0; i < compiled.entries.length; i++) {
+      const entry = compiled.entries[i];
+      if (entry.matchAll || entry.normPattern === np) return true;
+      if (!entry.hasWildcard) {
+        if (np.includes(entry.normPattern)) return true;
+        continue;
+      }
+      if (globMatchFn(np, entry.normPattern)) return true;
+      if (!entry.hasSlash) {
+        if (baseName === null) {
+          const slashIdx = np.lastIndexOf('/');
+          baseName = slashIdx === -1 ? np : np.slice(slashIdx + 1) || np;
+        }
+        if (globMatchFn(baseName, entry.normPattern)) return true;
+      }
+    }
+    return false;
+  }
+
+  function makeResult(
+    groups: SearchMatchGroup[],
+    totalMatches: number,
+    fileCount: number,
+    query: string,
+    durationMs: number,
+    error?: string
+  ): SearchResult {
+    const arr = [...groups];
+    return Object.assign(arr, {
+      matches: groups,
+      totalMatches,
+      fileCount,
+      filesCount: fileCount,
+      query,
+      durationMs,
+      error
+    }) as SearchResult;
+  }
+
+  function runSearch(
+    files: Record<string, string>,
+    queryOrOptions: string | SearchOptions,
+    optionsOrUndefined?: SearchOptions
+  ): SearchResult {
+    const startTime = Date.now();
+    let query = '';
+    let opts: SearchOptions = {};
+
+    if (typeof queryOrOptions === 'string') {
+      query = queryOrOptions;
+      opts = optionsOrUndefined || {};
+    } else if (queryOrOptions && typeof queryOrOptions === 'object') {
+      opts = queryOrOptions;
+      query = opts.query || '';
+    }
+
+    if (!query) {
+      return makeResult([], 0, 0, query, Date.now() - startTime);
+    }
+
+    const isCaseSensitive = Boolean(opts.caseSensitive);
+    const isWholeWord = Boolean(opts.wholeWord);
+    const isRegex = Boolean(opts.regex || opts.isRegex);
+    const maxMatches = opts.maxMatches ?? 10000;
+    const maxMatchesPerFile = opts.maxMatchesPerFile ?? 1000;
+
+    const includeFilter = compileFilter(opts.include || opts.includeGlob || opts.includePattern);
+    const excludeFilter = compileFilter(opts.exclude || opts.excludeGlob || opts.excludePattern);
+    const targetFileSet = Array.isArray(opts.targetFiles) ? new Set(opts.targetFiles) : null;
+
+    let patternStr = isRegex ? query : escRx(query);
+    if (isWholeWord) {
+      patternStr = `\\b${patternStr}\\b`;
+    }
+
+    let regex: RegExp = /(?:)/;
+    let preCheckRegex: RegExp | null = null;
+    const useIndexOfPreCheck = !isRegex && !isWholeWord && isCaseSensitive;
+    try {
+      regex = new RegExp(patternStr, isCaseSensitive ? 'g' : 'gi');
+      if (!useIndexOfPreCheck && !(isRegex && patternStr.includes('(?<'))) {
+        preCheckRegex = new RegExp(patternStr, isCaseSensitive ? 'm' : 'im');
+      }
+    } catch (err) {
+      const _err = err;
+      const msg =
+        typeof _err === 'object' && _err && 'message' in _err
+          ? String((_err as { message: unknown }).message)
+          : 'Invalid regular expression';
+      return makeResult([], 0, 0, query, Date.now() - startTime, msg);
+    }
+
+    const matchedGroups: SearchMatchGroup[] = [];
+    let totalMatches = 0;
+
+    for (const [filePath, content] of Object.entries(files)) {
+      if (targetFileSet && !targetFileSet.has(filePath)) continue;
+      if (includeFilter || excludeFilter) {
+        const np = normPath(filePath);
+        if (includeFilter && !matchesFilter(np, includeFilter)) continue;
+        if (excludeFilter && matchesFilter(np, excludeFilter)) continue;
+      }
+
+      if (useIndexOfPreCheck) {
+        if (content.indexOf(query) === -1) continue;
+      } else if (preCheckRegex && !preCheckRegex.test(content)) {
+        continue;
+      }
+
+      const fileMatches: SearchMatchItem[] = [];
+      const lines = content.split('\n');
+
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+        const lineText = lines[lineIndex];
+        regex.lastIndex = 0;
+        let m: RegExpExecArray | null = null;
+
+        while ((m = regex.exec(lineText)) !== null) {
+          const matchLen = m[0].length;
+          const col = m.index + 1;
+          fileMatches.push({
+            line: lineIndex + 1,
+            col,
+            column: col,
+            length: matchLen,
+            matchText: m[0],
+            lineText,
+            beforeSnippet: lineText.slice(0, m.index),
+            afterSnippet: lineText.slice(m.index + matchLen),
+            matchIndex: m.index,
+            matchEndIndex: m.index + matchLen
+          });
+          totalMatches++;
+
+          if (fileMatches.length >= maxMatchesPerFile || totalMatches >= maxMatches) {
+            break;
+          }
+
+          if (matchLen === 0) {
+            regex.lastIndex++;
+            if (regex.lastIndex > lineText.length) {
+              break;
+            }
+          }
+        }
+
+        if (fileMatches.length >= maxMatchesPerFile || totalMatches >= maxMatches) {
+          break;
+        }
+      }
+
+      if (fileMatches.length > 0) {
+        matchedGroups.push({
+          file: filePath,
+          matches: fileMatches
+        });
+      }
+
+      if (totalMatches >= maxMatches) {
+        break;
+      }
+    }
+
+    return makeResult(
+      matchedGroups,
+      totalMatches,
+      matchedGroups.length,
+      query,
+      Date.now() - startTime
+    );
+  }
+
+  return {
+    compileGlobFilter: compileFilter,
+    matchesCompiledFilter: matchesFilter,
+    searchInFiles: runSearch
+  };
+}
+
+const _hostSearchCore = __createSearchRunner(
+  MAX_GLOB_PATTERN_LENGTH,
+  MAX_COMMA_SUBPATTERNS,
+  matchGlobLinear
+);
+
+const compileGlobFilter = _hostSearchCore.compileGlobFilter;
+const matchesCompiledFilter = _hostSearchCore.matchesCompiledFilter;
+
 /**
  * Matches a file path against a glob or literal substring filter.
  * Supports comma-separated patterns (e.g. `*.ts, *.js`).
  */
 export function matchesGlob(filePath: string, pattern: string): boolean {
   if (!pattern || pattern === '*' || pattern === '**') return true;
-  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) return false;
-  if (pattern.includes(',')) {
-    const subPatterns = pattern
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (subPatterns.length > MAX_COMMA_SUBPATTERNS) return false;
-    if (subPatterns.length > 1) {
-      return subPatterns.some((sub) => matchesGlob(filePath, sub));
-    }
-  }
-
-  const normPath = normalizeSearchPath(filePath);
-  const normPattern = normalizeSearchPath(pattern.trim());
-
-  if (normPattern === normPath) return true;
-
-  // Plain substring match if no wildcards present
-  if (!normPattern.includes('*') && !normPattern.includes('?')) {
-    return normPath.includes(normPattern);
-  }
-
-  if (matchGlobLinear(normPath, normPattern)) return true;
-
-  // Also allow basename match when pattern has no directory separator (e.g. `*.ts` matching `src/app.ts`)
-  if (!normPattern.includes('/')) {
-    const baseName = normPath.split('/').pop() || normPath;
-    if (matchGlobLinear(baseName, normPattern)) return true;
-  }
-
-  return false;
-}
-
-function checkFilter(path: string, filter?: string | string[]): boolean {
-  if (!filter) return true;
-  if (Array.isArray(filter)) {
-    return filter.some((f) => matchesGlob(path, f));
-  }
-  return matchesGlob(path, filter);
-}
-
-function createSearchResult(
-  groups: SearchMatchGroup[],
-  totalMatches: number,
-  fileCount: number,
-  query: string,
-  durationMs: number,
-  error?: string
-): SearchResult {
-  const arr = [...groups];
-  const result = Object.assign(arr, {
-    matches: groups,
-    totalMatches,
-    fileCount,
-    filesCount: fileCount,
-    query,
-    durationMs,
-    error
-  });
-  return result as SearchResult;
+  const compiled = compileGlobFilter(pattern);
+  if (!compiled) return true;
+  return matchesCompiledFilter(normalizeSearchPath(filePath), compiled);
 }
 
 /**
@@ -286,118 +502,7 @@ export function searchInFiles(
   queryOrOptions: string | SearchOptions,
   optionsOrUndefined?: SearchOptions
 ): SearchResult {
-  const startTime = Date.now();
-  let query = '';
-  let opts: SearchOptions = {};
-
-  if (typeof queryOrOptions === 'string') {
-    query = queryOrOptions;
-    opts = optionsOrUndefined || {};
-  } else if (queryOrOptions && typeof queryOrOptions === 'object') {
-    opts = queryOrOptions;
-    query = opts.query || '';
-  }
-
-  if (!query) {
-    return createSearchResult([], 0, 0, query, Date.now() - startTime);
-  }
-
-  const isCaseSensitive = Boolean(opts.caseSensitive);
-  const isWholeWord = Boolean(opts.wholeWord);
-  const isRegex = Boolean(opts.regex || opts.isRegex);
-  const maxMatches = opts.maxMatches ?? 10000;
-  const maxMatchesPerFile = opts.maxMatchesPerFile ?? 1000;
-
-  const includeFilter = opts.include || opts.includeGlob || opts.includePattern;
-  const excludeFilter = opts.exclude || opts.excludeGlob || opts.excludePattern;
-
-  let patternStr = isRegex ? query : escapeRegex(query);
-  if (isWholeWord) {
-    patternStr = `\\b${patternStr}\\b`;
-  }
-
-  let regex: RegExp = /(?:)/;
-  try {
-    regex = new RegExp(patternStr, isCaseSensitive ? 'g' : 'gi');
-  } catch (err) {
-    const _err = err;
-    const msg =
-      typeof _err === 'object' && _err && 'message' in _err
-        ? String((_err as { message: unknown }).message)
-        : 'Invalid regular expression';
-    return createSearchResult([], 0, 0, query, Date.now() - startTime, msg);
-  }
-
-  const matchedGroups: SearchMatchGroup[] = [];
-  let totalMatches = 0;
-
-  for (const [filePath, content] of Object.entries(files)) {
-    if (includeFilter && !checkFilter(filePath, includeFilter)) continue;
-    if (excludeFilter && checkFilter(filePath, excludeFilter)) continue;
-    if (opts.targetFiles && !opts.targetFiles.includes(filePath)) continue;
-
-    const fileMatches: SearchMatchItem[] = [];
-    const lines = content.split('\n');
-
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      const lineText = lines[lineIndex];
-      regex.lastIndex = 0;
-      let m: RegExpExecArray | null = null;
-
-      while ((m = regex.exec(lineText)) !== null) {
-        const matchLen = m[0].length;
-        const col = m.index + 1;
-        fileMatches.push({
-          line: lineIndex + 1,
-          col,
-          column: col,
-          length: matchLen,
-          matchText: m[0],
-          lineText,
-          beforeSnippet: lineText.slice(0, m.index),
-          afterSnippet: lineText.slice(m.index + matchLen),
-          matchIndex: m.index,
-          matchEndIndex: m.index + matchLen
-        });
-        totalMatches++;
-
-        if (fileMatches.length >= maxMatchesPerFile || totalMatches >= maxMatches) {
-          break;
-        }
-
-        // Prevent infinite loop on zero-width match
-        if (matchLen === 0) {
-          regex.lastIndex++;
-          if (regex.lastIndex > lineText.length) {
-            break;
-          }
-        }
-      }
-
-      if (fileMatches.length >= maxMatchesPerFile || totalMatches >= maxMatches) {
-        break;
-      }
-    }
-
-    if (fileMatches.length > 0) {
-      matchedGroups.push({
-        file: filePath,
-        matches: fileMatches
-      });
-    }
-
-    if (totalMatches >= maxMatches) {
-      break;
-    }
-  }
-
-  return createSearchResult(
-    matchedGroups,
-    totalMatches,
-    matchedGroups.length,
-    query,
-    Date.now() - startTime
-  );
+  return _hostSearchCore.searchInFiles(files, queryOrOptions, optionsOrUndefined);
 }
 
 /**
@@ -455,8 +560,9 @@ export function replaceInFiles(
       ? new Set(opts.excludeMatches.map((em) => `${em.file}\0${em.line}\0${em.col}`))
       : null;
 
-  const includeFilter = opts.include || opts.includeGlob || opts.includePattern;
-  const excludeFilter = opts.exclude || opts.excludeGlob || opts.excludePattern;
+  const includeFilter = compileGlobFilter(opts.include || opts.includeGlob || opts.includePattern);
+  const excludeFilter = compileGlobFilter(opts.exclude || opts.excludeGlob || opts.excludePattern);
+  const targetFileSet = Array.isArray(targetFiles) ? new Set(targetFiles) : null;
 
   let patternStr = isRegex ? query : escapeRegex(query);
   if (isWholeWord) {
@@ -483,9 +589,12 @@ export function replaceInFiles(
   let replacedCount = 0;
 
   for (const [filePath, content] of Object.entries(files)) {
-    if (targetFiles && !targetFiles.includes(filePath)) continue;
-    if (includeFilter && !checkFilter(filePath, includeFilter)) continue;
-    if (excludeFilter && checkFilter(filePath, excludeFilter)) continue;
+    if (targetFileSet && !targetFileSet.has(filePath)) continue;
+    if (includeFilter || excludeFilter) {
+      const normPath = normalizeSearchPath(filePath);
+      if (includeFilter && !matchesCompiledFilter(normPath, includeFilter)) continue;
+      if (excludeFilter && matchesCompiledFilter(normPath, excludeFilter)) continue;
+    }
 
     const lines = content.split('\n');
     let countInFile = 0;
@@ -550,4 +659,37 @@ export function replaceInFiles(
     filesAffected,
     filesModified: filesAffected.length
   };
+}
+
+/**
+ * Returns self-contained JavaScript source for a Blob-backed Search Web Worker.
+ * Reuses `__createSearchRunner` (pre-compiled glob filtering, Set-based
+ * `targetFiles` checks, and whole-file pre-checks) with zero logic duplication.
+ */
+export function createSearchWorkerSource(): string {
+  return `'use strict';
+const __createSearchRunner=(${__createSearchRunner.toString()});
+const __matchGlobLinear=(${matchGlobLinear.toString()});
+const __core=__createSearchRunner(${MAX_GLOB_PATTERN_LENGTH},${MAX_COMMA_SUBPATTERNS},__matchGlobLinear);
+let __files=Object.create(null);
+self.onmessage=function(ev){
+  const msg=ev&&ev.data;
+  if(!msg||typeof msg!=='object')return;
+  if(msg.type==='init'){
+    __files=Object.create(null);
+    const src=msg.files;
+    if(src&&typeof src==='object'){const ks=Object.keys(src);for(let i=0;i<ks.length;i++)__files[ks[i]]=String(src[ks[i]]??'');}
+    return;
+  }
+  if(msg.type==='delta'){
+    if(Array.isArray(msg.del))for(let i=0;i<msg.del.length;i++)delete __files[msg.del[i]];
+    if(Array.isArray(msg.set))for(let i=0;i<msg.set.length;i++){const pair=msg.set[i];if(Array.isArray(pair)&&pair.length>=2)__files[pair[0]]=String(pair[1]??'');}
+    return;
+  }
+  if(msg.type==='search'){
+    const r=__core.searchInFiles(__files,msg.options);
+    self.postMessage({type:'result',requestId:msg.requestId,result:{matches:r.matches,totalMatches:r.totalMatches,fileCount:r.fileCount,filesCount:r.filesCount,query:r.query,durationMs:r.durationMs,error:r.error}});
+  }
+};
+`;
 }

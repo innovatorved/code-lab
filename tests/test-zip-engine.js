@@ -518,25 +518,32 @@ async function run() {
     };
   }
 
-  await test('T6.1: importZip extracts GitHub-style DEFLATE ZIP, strips common root, skips binary & .git/node_modules', async () => {
+  await test('T6.1: importZip extracts GitHub-style DEFLATE ZIP, strips common root, keeps raster images, skips non-image binary & .git/node_modules', async () => {
     const wb = new CodeLabWorkbench(makeContainer('zip-t6-1'), {
       instanceId: 'zip-t6-1',
       files: { 'old.js': '// old' }
     });
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     const zipBytes = buildCustomZip([
       { name: 'starter-main/package.json', data: '{"name":"starter"}', method: 8 },
       { name: 'starter-main/src/index.js', data: 'console.log("deflate");\n', method: 8 },
       { name: 'starter-main/assets/logo.png', data: pngBytes, method: 8 },
+      { name: 'starter-main/assets/mod.wasm', data: wasmBytes, method: 8 },
       { name: 'starter-main/.git/HEAD', data: 'ref: refs/heads/main\n', method: 8 },
       { name: 'starter-main/node_modules/pkg/index.js', data: 'module.exports = 1;', method: 8 }
     ]);
 
     const count = await wb.importZip(zipBytes, { merge: false });
-    assert.equal(count, 2);
+    assert.equal(count, 3);
     assert.equal(wb.files['package.json'], '{"name":"starter"}');
     assert.equal(wb.files['src/index.js'], 'console.log("deflate");\n');
-    assert.equal(wb.files['assets/logo.png'], undefined);
+    assert.equal(wb.files['assets/logo.png'], '');
+    assert.deepEqual(
+      Array.from(wb.shell.vfs.readFileSync('/workspace/assets/logo.png')),
+      Array.from(pngBytes)
+    );
+    assert.equal(wb.files['assets/mod.wasm'], undefined);
     assert.equal(wb.files['.git/HEAD'], undefined);
     assert.equal(wb.files['node_modules/pkg/index.js'], undefined);
     assert.equal(wb.files['old.js'], undefined);
@@ -575,10 +582,12 @@ async function run() {
     wb._showToast = (msg, type) => toasts.push({ msg, type });
 
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]);
+    const binBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00]);
     const zipBytes = buildCustomZip([
       { name: 'lib-main/package.json', data: '{"name":"lib"}', method: 8 },
       { name: 'lib-main/index.js', data: 'export const x = 42;', method: 8 },
-      { name: 'lib-main/icon.png', data: pngBytes, method: 8 }
+      { name: 'lib-main/icon.png', data: pngBytes, method: 8 },
+      { name: 'lib-main/native.wasm', data: binBytes, method: 8 }
     ]);
 
     const zipFile = makeMockFile('lib-main.zip', zipBytes, { type: 'application/zip' });
@@ -586,10 +595,16 @@ async function run() {
 
     assert.ok(imported.includes('vendor/package.json'));
     assert.ok(imported.includes('vendor/index.js'));
+    assert.ok(imported.includes('vendor/icon.png'));
     assert.equal(wb.files['vendor/index.js'], 'export const x = 42;');
     assert.equal(wb.files['vendor/lib-main.zip'], undefined);
-    assert.equal(wb.files['vendor/icon.png'], undefined);
-    assert.ok(toasts.some((t) => t.msg.includes('Imported 2 files') && t.msg.includes('1 binary')));
+    assert.equal(wb.files['vendor/icon.png'], '');
+    assert.deepEqual(
+      Array.from(wb.shell.vfs.readFileSync('/workspace/vendor/icon.png')),
+      Array.from(pngBytes)
+    );
+    assert.equal(wb.files['vendor/native.wasm'], undefined);
+    assert.ok(toasts.some((t) => t.msg.includes('Imported 3 files') && t.msg.includes('1 binary')));
     wb.destroy();
   });
 
@@ -599,6 +614,7 @@ async function run() {
       files: { 'main.js': '// init' }
     });
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const wasmBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00]);
     const rootDir = makeDirEntry('my-component', [
       makeFileEntry('index.ts', makeMockFile('index.ts', 'export * from "./ui/Button";\n')),
       makeDirEntry('ui', [
@@ -606,7 +622,8 @@ async function run() {
           'Button.tsx',
           makeMockFile('Button.tsx', 'export const Button = () => null;\n')
         ),
-        makeFileEntry('preview.png', makeMockFile('preview.png', pngBytes))
+        makeFileEntry('preview.png', makeMockFile('preview.png', pngBytes)),
+        makeFileEntry('native.wasm', makeMockFile('native.wasm', wasmBytes))
       ]),
       makeDirEntry('.git', [makeFileEntry('config', makeMockFile('config', '[core]\n'))]),
       makeDirEntry('node_modules', [
@@ -622,9 +639,15 @@ async function run() {
     const imported = await wb.importDroppedDataTransfer(dt, 'src');
     assert.deepEqual(imported.sort(), [
       'src/my-component/index.ts',
-      'src/my-component/ui/Button.tsx'
+      'src/my-component/ui/Button.tsx',
+      'src/my-component/ui/preview.png'
     ]);
-    assert.equal(wb.files['src/my-component/ui/preview.png'], undefined);
+    assert.deepEqual(
+      Array.from(wb.shell.vfs.readFileSync('/workspace/src/my-component/ui/preview.png')),
+      Array.from(pngBytes)
+    );
+    assert.equal(wb.files['src/my-component/ui/native.wasm'], undefined);
+    assert.equal(wb.files['src/my-component/ui/preview.png'], '');
     assert.equal(wb.files['src/my-component/.git/config'], undefined);
     assert.equal(wb.files['src/my-component/node_modules/dep.js'], undefined);
     assert.ok(wb.folders.has('src/my-component/ui'));

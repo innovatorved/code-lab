@@ -958,6 +958,285 @@ async function run() {
     assert.equal(vfs.readFileSync('/workspace/file.ts', 'utf8'), 'const a = 1;\n');
   });
 
+  // ── Tier 7: .gitignore Linear Glob Matching & ReDoS Protection ────────────
+  console.log('── Tier 7: .gitignore Linear Glob Matching & ReDoS Protection ──');
+
+  assert.ok(
+    scmMod &&
+      typeof scmMod.parseGitignoreRules === 'function' &&
+      typeof scmMod.isIgnoredByRules === 'function',
+    'Expected parseGitignoreRules and isIgnoredByRules to be exported by SCM engine'
+  );
+  const { parseGitignoreRules, isIgnoredByRules } = scmMod;
+
+  await test('T7.1: .gitignore handles anchored, unanchored, dirOnly, **/, ?, literals, and negation rules', async () => {
+    const gitignore = [
+      '# Comment line',
+      '',
+      '*.log',
+      '/root-only.txt',
+      'dist/',
+      '!dist/keep.js',
+      '/out/',
+      '**/cache/**',
+      'src/**/gen.ts',
+      'file?.tmp',
+      'special[1]+(a).txt'
+    ].join('\n');
+
+    const rules = parseGitignoreRules(gitignore);
+    assert.ok(rules.length >= 9);
+
+    // Unanchored wildcard matches at root and nested paths
+    assert.equal(isIgnoredByRules('debug.log', rules), true);
+    assert.equal(isIgnoredByRules('logs/nested/debug.log', rules), true);
+    assert.equal(isIgnoredByRules('logs/debug.log.bak', rules), false);
+
+    // Anchored pattern only matches at repository root
+    assert.equal(isIgnoredByRules('root-only.txt', rules), true);
+    assert.equal(isIgnoredByRules('sub/root-only.txt', rules), false);
+
+    // dirOnly unanchored matches directory itself and nested files, with negation override
+    assert.equal(isIgnoredByRules('dist', rules), true);
+    assert.equal(isIgnoredByRules('dist/bundle.js', rules), true);
+    assert.equal(isIgnoredByRules('packages/a/dist/bundle.js', rules), true);
+    assert.equal(isIgnoredByRules('dist/keep.js', rules), false);
+    assert.equal(isIgnoredByRules('dist-old/bundle.js', rules), false);
+
+    // dirOnly anchored only matches root directory
+    assert.equal(isIgnoredByRules('out', rules), true);
+    assert.equal(isIgnoredByRules('out/app.js', rules), true);
+    assert.equal(isIgnoredByRules('sub/out/app.js', rules), false);
+
+    // Globstar rules
+    assert.equal(isIgnoredByRules('cache/item.json', rules), true);
+    assert.equal(isIgnoredByRules('a/b/cache/item.json', rules), true);
+    assert.equal(isIgnoredByRules('src/gen.ts', rules), true);
+    assert.equal(isIgnoredByRules('src/a/b/gen.ts', rules), true);
+    assert.equal(isIgnoredByRules('lib/a/gen.ts', rules), false);
+
+    // Single-character `?` wildcard does not cross `/`
+    assert.equal(isIgnoredByRules('file1.tmp', rules), true);
+    assert.equal(isIgnoredByRules('sub/fileA.tmp', rules), true);
+    assert.equal(isIgnoredByRules('file/.tmp', rules), false);
+
+    // Regex metacharacters matched literally
+    assert.equal(isIgnoredByRules('special[1]+(a).txt', rules), true);
+    assert.equal(isIgnoredByRules('special1a.txt', rules), false);
+
+    // Tracked files remain visible in computeGitStatus even if matched by .gitignore
+    const gitState = createReferenceGitState({ 'tracked.log': 'v1' });
+    const status = computeGitStatus(
+      {
+        '.gitignore': '*.log\ndist/\n!dist/keep.js\n',
+        'tracked.log': 'v2',
+        'untracked.log': 'ignored',
+        'dist/bundle.js': 'ignored',
+        'dist/keep.js': 'kept'
+      },
+      '/workspace',
+      gitState
+    );
+    assert.deepEqual(
+      status.modified.map((f) => f.path),
+      ['tracked.log']
+    );
+    assert.deepEqual(status.untracked.map((f) => f.path).sort(), ['.gitignore', 'dist/keep.js']);
+  });
+
+  await test('T7.2: Pathological multi-wildcard .gitignore patterns complete in linear time (<50ms)', async () => {
+    const evilPattern = 'a*'.repeat(16) + 'b';
+    const evilTarget = 'a'.repeat(40) + 'c';
+    const multiGlobstar = '**/'.repeat(20) + 'a*'.repeat(15) + 'z';
+    const deepTarget = 'x/'.repeat(25) + 'a'.repeat(40) + 'y';
+
+    const t0 = performance.now();
+    const rules = parseGitignoreRules(`${evilPattern}\n${multiGlobstar}\n`);
+    assert.equal(isIgnoredByRules(evilTarget, rules), false);
+    assert.equal(isIgnoredByRules(deepTarget, rules), false);
+
+    const status = computeGitStatus({
+      '.gitignore': `${evilPattern}\n${multiGlobstar}\n`,
+      [evilTarget]: 'payload',
+      [deepTarget]: 'payload'
+    });
+    const elapsedMs = performance.now() - t0;
+
+    assert.ok(
+      elapsedMs < 50,
+      `Expected pathological .gitignore evaluation in <50ms, got ${elapsedMs.toFixed(2)}ms`
+    );
+    assert.ok(status.untracked.some((f) => f.path === evilTarget));
+    assert.ok(status.untracked.some((f) => f.path === deepTarget));
+  });
+
+  await test('T7.3: Oversized .gitignore files skip over-limit lines safely and stay compatible with shell git status', async () => {
+    const hugeLine = 'a*'.repeat(1500) + 'b';
+    const manyLines = Array.from({ length: 5000 }, (_, i) => `ignored-${i}.tmp`).join('\n');
+    const gitignore = `${hugeLine}\n*.secret\n${manyLines}\n`;
+
+    const t0 = performance.now();
+    const rules = parseGitignoreRules(gitignore);
+    assert.equal(isIgnoredByRules('app.secret', rules), true);
+    assert.equal(isIgnoredByRules('app.ts', rules), false);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(
+      elapsedMs < 50,
+      `Expected oversized .gitignore parsing/matching in <50ms, got ${elapsedMs.toFixed(2)}ms`
+    );
+
+    // Verify shell `git status` (buildIgnoreChecker) remains compatible
+    const vfs = runtime.createVirtualFs({
+      '/workspace/.gitignore': '*.log\ndist/\n!dist/keep.js\n',
+      '/workspace/index.js': 'console.log(1);\n'
+    });
+    const sh = shellBundle.createPosixShell({ vfs, gitInitialized: true });
+    vfs.mkdirSync('/workspace/dist', { recursive: true });
+    vfs.writeFileSync('/workspace/debug.log', 'ignored');
+    vfs.writeFileSync('/workspace/dist/out.js', 'ignored');
+    vfs.writeFileSync('/workspace/dist/keep.js', 'kept');
+    const stRes = await sh.execute('git status --short');
+    assert.equal(stRes.code, 0);
+    assert.ok(stRes.stdout.includes('dist/keep.js'), `Expected dist/keep.js in: ${stRes.stdout}`);
+    assert.ok(!stRes.stdout.includes('debug.log'), `Did not expect debug.log in: ${stRes.stdout}`);
+    assert.ok(
+      !stRes.stdout.includes('dist/out.js'),
+      `Did not expect dist/out.js in: ${stRes.stdout}`
+    );
+  });
+
+  await test('T6.7: Historical commit.files stay frozen and shared across saveBranchTip, checkoutBranch, and mergeBranch', async () => {
+    const scm = getScmEngine();
+    const gs = scm.createGitState({ 'a.txt': 'v1\n', 'b.txt': 'b1\n' }, 'main');
+    const initCommit = gs.commits[0];
+
+    assert.equal(Object.isFrozen(initCommit.files), true, 'initial commit.files must be frozen');
+    assert.strictEqual(
+      gs.branchHeads.main.commits[0],
+      initCommit,
+      'initial branch tip must share commit record reference'
+    );
+    assert.strictEqual(
+      gs.branchHeads.main.commits[0].files,
+      initCommit.files,
+      'initial branch tip must share commit.files reference'
+    );
+    assert.notStrictEqual(
+      gs.branchHeads.main.commits,
+      gs.commits,
+      'branch tip commits array container must be distinct'
+    );
+    assert.notStrictEqual(
+      gs.branchHeads.main.headFiles,
+      gs.headFiles,
+      'branch tip headFiles must remain cloned and isolated'
+    );
+
+    // Commit on main and verify saveBranchTip shares commit + files references
+    scm.stageFile(gs, 'a.txt', 'v2\n');
+    scm.commitChanges(gs, 'feat: v2 on main');
+    const c1 = gs.commits[0];
+    assert.equal(Object.isFrozen(c1.files), true, 'commitChanges must freeze commit.files');
+    scm.saveBranchTip(gs, 'main');
+    assert.strictEqual(gs.branchHeads.main.commits[0], c1);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, c1.files);
+    assert.strictEqual(gs.branchHeads.main.commits[1], initCommit);
+    assert.strictEqual(gs.branchHeads.main.commits[1].files, initCommit.files);
+
+    // Branch off to feature, commit on feature, and verify shared historical references + isolated headFiles
+    assert.equal(scm.checkoutBranch(gs, 'feature', { create: true }).ok, true);
+    scm.stageFile(gs, 'b.txt', 'b2\n');
+    scm.commitChanges(gs, 'feat: b2 on feature');
+    const featCommit = gs.commits[0];
+    assert.equal(Object.isFrozen(featCommit.files), true);
+    assert.strictEqual(gs.branchHeads.feature.commits[1], c1);
+    assert.strictEqual(gs.branchHeads.feature.commits[1].files, c1.files);
+    assert.strictEqual(gs.branchHeads.feature.commits[2].files, initCommit.files);
+    assert.equal(
+      gs.branchHeads.main.headFiles['b.txt'],
+      'b1\n',
+      'main headFiles must stay isolated'
+    );
+    assert.equal(gs.branchHeads.feature.headFiles['b.txt'], 'b2\n');
+
+    // Switch back to main via checkoutBranch and verify commit references are preserved
+    assert.equal(scm.checkoutBranch(gs, 'main').ok, true);
+    assert.strictEqual(gs.commits[0], c1);
+    assert.strictEqual(gs.commits[0].files, c1.files);
+    assert.strictEqual(gs.commits[1].files, initCommit.files);
+    assert.notStrictEqual(gs.commits, gs.branchHeads.main.commits);
+
+    // Fast-forward merge feature into main
+    const shellLike = { gitState: gs, cwd: '/workspace', vfs: null };
+    const ffRes = scm.mergeBranch(shellLike, 'feature');
+    assert.equal(ffRes.ok, true);
+    assert.equal(ffRes.fastForward, true);
+    assert.strictEqual(gs.commits[0], featCommit);
+    assert.strictEqual(gs.commits[0].files, featCommit.files);
+    assert.strictEqual(gs.commits[1].files, c1.files);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, featCommit.files);
+
+    // Diverge main and feature, then perform a 3-way merge
+    scm.stageFile(gs, 'a.txt', 'v3-main\n');
+    scm.commitChanges(gs, 'feat: v3 on main');
+    const mainDiverge = gs.commits[0];
+
+    assert.equal(scm.checkoutBranch(gs, 'feature').ok, true);
+    scm.stageFile(gs, 'b.txt', 'b3-feature\n');
+    scm.commitChanges(gs, 'feat: b3 on feature');
+
+    assert.equal(scm.checkoutBranch(gs, 'main').ok, true);
+    const mergeRes = scm.mergeBranch(shellLike, 'feature');
+    assert.equal(mergeRes.ok, true);
+    assert.equal(mergeRes.fastForward, false);
+    const mergeCommit = gs.commits[0];
+    assert.equal(
+      Object.isFrozen(mergeCommit.files),
+      true,
+      '3-way merge commit.files must be frozen'
+    );
+    assert.strictEqual(gs.branchHeads.main.commits[0], mergeCommit);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, mergeCommit.files);
+    assert.strictEqual(gs.commits[1], mainDiverge);
+    assert.strictEqual(gs.commits[1].files, mainDiverge.files);
+    assert.strictEqual(gs.commits[2].files, featCommit.files);
+  });
+
+  await test('T6.8: merge3WayFileSnapshots merges non-overlapping edits, deletions, and conflicts', async () => {
+    const { merge3WayFileSnapshots } = getScmEngine();
+    assert.equal(typeof merge3WayFileSnapshots, 'function');
+
+    const base = {
+      'shared.txt': 'line1\nline2\nline3\nline4\n',
+      'keep-local.txt': 'base\n',
+      'delete-remote.txt': 'bye\n',
+      'mod-del.txt': 'orig\n'
+    };
+    const ours = {
+      'shared.txt': 'line1-ours\nline2\nline3\nline4\n',
+      'keep-local.txt': 'ours-only\n',
+      'delete-remote.txt': 'bye\n',
+      'mod-del.txt': 'ours-modified\n',
+      'added-ours.txt': 'new-local\n'
+    };
+    const theirs = {
+      'shared.txt': 'line1\nline2\nline3\nline4-theirs\n',
+      'keep-local.txt': 'base\n',
+      'added-theirs.txt': 'new-remote\n'
+    };
+
+    const res = merge3WayFileSnapshots(base, ours, theirs, 'origin/main');
+    assert.equal(res.mergedFiles['shared.txt'], 'line1-ours\nline2\nline3\nline4-theirs\n');
+    assert.equal(res.mergedFiles['keep-local.txt'], 'ours-only\n');
+    assert.equal(res.mergedFiles['added-ours.txt'], 'new-local\n');
+    assert.equal(res.mergedFiles['added-theirs.txt'], 'new-remote\n');
+    assert.equal(Object.prototype.hasOwnProperty.call(res.mergedFiles, 'delete-remote.txt'), false);
+    assert.deepEqual(res.conflicts, ['mod-del.txt']);
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('<<<<<<< HEAD'));
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('ours-modified'));
+    assert.ok(res.mergedFiles['mod-del.txt'].includes('>>>>>>> origin/main'));
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Git SCM Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

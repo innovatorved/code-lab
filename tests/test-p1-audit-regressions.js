@@ -220,6 +220,13 @@ function makeContainer(id = 'p1-test-root') {
     mgr.syncFileToWorkbench('app.js', 'const v = 99;\n');
     assert.equal(wb.files['app.js'], 'const v = 99;\n');
     assert.equal(wb.shell.vfs.readFileSync('/workspace/app.js', 'utf8'), 'const v = 99;\n');
+    assert.equal(
+      wb._dirtyFiles.has('app.js'),
+      true,
+      'Expected syncFileToWorkbench to mark file dirty'
+    );
+    assert.ok(wb._saveDebounceTimer, 'Expected syncFileToWorkbench to schedule debounced save');
+    wb.flushState();
     assert.equal(wb.savedState.customFiles[`${wb.mode}:${wb.lang}`]['app.js'], 'const v = 99;\n');
     wb.destroy();
   });

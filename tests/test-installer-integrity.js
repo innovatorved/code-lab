@@ -566,6 +566,301 @@ async function runSuite() {
     );
   });
 
+  console.log('\n--- D. path traversal & directory containment ---');
+
+  await test('D1 exports and bin traversal entries are blocked while valid package files install', async () => {
+    const requestedUrls = [];
+    const pkgMeta = {
+      name: 'demo-pkg',
+      version: '1.0.0',
+      main: 'index.js',
+      exports: {
+        '.': './index.js',
+        './canary': './sub/../../../traversal-canary.txt',
+        './abs': '/etc/passwd',
+        './backslash': 'sub\\..\\..\\win-canary.txt',
+        './nullbyte': 'safe\0/../../null-canary.txt'
+      },
+      bin: {
+        '../../bin-canary.js': './index.js',
+        'bad-target': '../../target-canary.js',
+        'abs-target': '/etc/passwd',
+        'good-bin': './index.js'
+      }
+    };
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      requestedUrls.push(u);
+      if (u.endsWith('/demo-pkg/package.json') || u.endsWith('/demo-pkg@1.0.0/package.json')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify(pkgMeta)
+        };
+      }
+      if (u.endsWith('/demo-pkg@1.0.0/index.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () => 'module.exports = "demo-ok";\n'
+        };
+      }
+      if (u.includes('traversal-canary.txt')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'PWNED\n'
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/plain' },
+        text: async () => 'not found'
+      };
+    };
+
+    const { vfs, shell } = makeShell(fetchImpl);
+    const res = await shell.execute('npm install demo-pkg');
+    assert.equal(res.exitCode, 0, `install failed: ${res.stderr}`);
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/demo-pkg/index.js'),
+      true,
+      'demo-pkg/index.js should be installed'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/traversal-canary.txt'),
+      false,
+      'traversal-canary.txt must not be written outside node_modules/demo-pkg'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/bin-canary.js'),
+      false,
+      'bin-canary.js must not be written outside node_modules/.bin'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/.bin/bad-target'),
+      false,
+      'bin shim with escaping target must not be created'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/.bin/abs-target'),
+      false,
+      'bin shim with absolute target must not be created'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/node_modules/.bin/good-bin'),
+      true,
+      'valid bin shim must still be created'
+    );
+    assert.ok(
+      !requestedUrls.some((u) => u.includes('traversal-canary.txt')),
+      'unsafe exports target must be skipped before CDN fetch'
+    );
+
+    const installedPkg = readJSON(vfs, '/workspace/node_modules/demo-pkg/package.json');
+    assert.equal(
+      installedPkg.exports['./canary'],
+      undefined,
+      'unsafe export omitted from manifest'
+    );
+    assert.equal(
+      installedPkg.bin['../../bin-canary.js'],
+      undefined,
+      'unsafe bin omitted from manifest'
+    );
+    assert.equal(installedPkg.bin['good-bin'], './index.js', 'safe bin preserved in manifest');
+  });
+
+  await test('D2 unsafe main entry falls back safely to index.js without escaping package root', async () => {
+    const requestedUrls = [];
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      requestedUrls.push(u);
+      if (u.endsWith('/badmain/package.json') || u.endsWith('/badmain@1.0.0/package.json')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () =>
+            JSON.stringify({
+              name: 'badmain',
+              version: '1.0.0',
+              main: '../../../escape-main.js'
+            })
+        };
+      }
+      if (u.endsWith('/badmain@1.0.0/index.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () => 'module.exports = "safe-fallback";\n'
+        };
+      }
+      if (u.includes('escape-main.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'SHOULD_NOT_WRITE\n'
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/plain' },
+        text: async () => 'not found'
+      };
+    };
+
+    const { vfs, shell } = makeShell(fetchImpl);
+    const res = await shell.execute('npm install badmain');
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(vfs.existsSync('/workspace/escape-main.js'), false);
+    assert.equal(vfs.existsSync('/escape-main.js'), false);
+    assert.equal(vfs.existsSync('/workspace/node_modules/badmain/index.js'), true);
+    assert.ok(!requestedUrls.some((u) => u.includes('escape-main.js')));
+  });
+
+  await test('D3 invalid direct and transitive dependency names are rejected before directory creation', async () => {
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/parent-pkg/package.json') || u.endsWith('/parent-pkg@1.0.0/package.json')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () =>
+            JSON.stringify({
+              name: 'parent-pkg',
+              version: '1.0.0',
+              main: 'index.js',
+              dependencies: {
+                '../../evil-transitive': '^1.0.0',
+                '../escape-dep': '^1.0.0',
+                'good-dep': '^1.0.0'
+              }
+            })
+        };
+      }
+      if (u.endsWith('/parent-pkg@1.0.0/index.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () => 'module.exports = "parent";\n'
+        };
+      }
+      if (u.endsWith('/good-dep/package.json') || u.endsWith('/good-dep@1.0.0/package.json')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ name: 'good-dep', version: '1.0.0', main: 'index.js' })
+        };
+      }
+      if (u.endsWith('/good-dep@1.0.0/index.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () => 'module.exports = "good";\n'
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/plain' },
+        text: async () => 'not found'
+      };
+    };
+
+    const { vfs, shell } = makeShell(fetchImpl);
+    const res = await shell.execute('npm install parent-pkg');
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(vfs.existsSync('/workspace/node_modules/parent-pkg/index.js'), true);
+    assert.equal(vfs.existsSync('/workspace/node_modules/good-dep/index.js'), true);
+    assert.equal(vfs.existsSync('/evil-transitive'), false);
+    assert.equal(vfs.existsSync('/workspace/evil-transitive'), false);
+    assert.equal(vfs.existsSync('/workspace/escape-dep'), false);
+
+    // Direct invalid package name in non-strict npm install must also be rejected.
+    const directRes = await shell.execute('npm install ../../evil-direct');
+    assert.match(directRes.stderr, /invalid npm package name/);
+    assert.equal(vfs.existsSync('/evil-direct'), false);
+    assert.equal(vfs.existsSync('/workspace/evil-direct'), false);
+  });
+
+  await test('D4 scoped packages, valid bin shims, and legitimate internal relative imports keep working', async () => {
+    const requestedUrls = [];
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      requestedUrls.push(u);
+      if (
+        u.endsWith('/@scope/good/package.json') ||
+        u.endsWith('/@scope/good@1.0.0/package.json')
+      ) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () =>
+            JSON.stringify({
+              name: '@scope/good',
+              version: '1.0.0',
+              main: './lib/a.js',
+              bin: { 'good-cli': './bin/cli.js' }
+            })
+        };
+      }
+      if (u.endsWith('/@scope/good@1.0.0/lib/a.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () =>
+            'const shared = require("../shared.js");\ntry { require("../../outside.js"); } catch (e) {}\nmodule.exports = shared;\n'
+        };
+      }
+      if (u.endsWith('/@scope/good@1.0.0/shared.js')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/javascript' },
+          text: async () => 'module.exports = "shared-ok";\n'
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => 'text/plain' },
+        text: async () => 'not found'
+      };
+    };
+
+    const { vfs, shell } = makeShell(fetchImpl);
+    const res = await shell.execute('npm install @scope/good');
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(vfs.existsSync('/workspace/node_modules/@scope/good/lib/a.js'), true);
+    assert.equal(vfs.existsSync('/workspace/node_modules/@scope/good/shared.js'), true);
+    assert.equal(vfs.existsSync('/workspace/node_modules/.bin/good-cli'), true);
+    const shimBody = String(vfs.readFileSync('/workspace/node_modules/.bin/good-cli', 'utf8'));
+    assert.ok(
+      shimBody.includes('/workspace/node_modules/@scope/good/bin/cli.js'),
+      `expected scoped bin shim target, got: ${shimBody}`
+    );
+    assert.ok(
+      !requestedUrls.some((u) => u.includes('outside.js')),
+      'escaping relative import (../../outside.js from lib/a.js) must not be fetched'
+    );
+    assert.equal(vfs.existsSync('/workspace/node_modules/@scope/outside.js'), false);
+    assert.equal(vfs.existsSync('/workspace/outside.js'), false);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Package Installer Integrity Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

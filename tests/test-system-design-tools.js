@@ -205,6 +205,387 @@ async function runSuite() {
     assert.match(p5Score[0].detail, /USING INDEX idx_score \(score=\?\)/);
   });
 
+  await test('B3 hash join preserves exact semantics across INNER/LEFT joins, reversed ON, duplicates, chains, nulls, and same-side predicates', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+
+    db.exec(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, alt_id INTEGER);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER);
+      CREATE TABLE items (id INTEGER PRIMARY KEY, order_id INTEGER, sku TEXT);
+      CREATE TABLE empty_tbl (id INTEGER PRIMARY KEY, user_id INTEGER, label TEXT);
+    `);
+
+    db.exec(`
+      INSERT INTO users (id, name, alt_id) VALUES
+        (1, 'Alice', 1),
+        (2, 'Bob', 99),
+        (3, 'Cara', 3),
+        (4, 'NullUser', NULL);
+      INSERT INTO orders (id, user_id, amount) VALUES
+        (10, 1, 50),
+        (11, 1, 75),
+        (12, 3, 20),
+        (13, NULL, 999);
+      INSERT INTO items (id, order_id, sku) VALUES
+        (100, 10, 'sku-a'),
+        (101, 11, 'sku-b'),
+        (102, 12, 'sku-c');
+    `);
+
+    // INNER JOIN with duplicate keys preserves joinTbl.rows order
+    const inner = db
+      .query(
+        'SELECT u.id AS uid, u.name, o.id AS oid, o.amount FROM users u INNER JOIN orders o ON u.id = o.user_id'
+      )
+      .all();
+    assert.equal(inner.length, 3);
+    assert.equal(inner[0].uid, 1);
+    assert.equal(inner[0].oid, 10);
+    assert.equal(inner[1].uid, 1);
+    assert.equal(inner[1].oid, 11);
+    assert.equal(inner[2].uid, 3);
+    assert.equal(inner[2].oid, 12);
+
+    // Reversed ON keys (right table key on LHS, left table key on RHS)
+    const reversed = db
+      .query('SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON o.user_id = u.id')
+      .all();
+    assert.equal(reversed.length, 3);
+    assert.deepEqual(
+      reversed.map((r) => [r.uid, r.oid]),
+      [
+        [1, 10],
+        [1, 11],
+        [3, 12]
+      ]
+    );
+
+    // LEFT JOIN with unmatched rows and null-padding
+    const left = db
+      .query(
+        'SELECT u.id AS uid, u.name, o.id AS oid, o.amount FROM users u LEFT JOIN orders o ON u.id = o.user_id'
+      )
+      .all();
+    assert.equal(left.length, 5);
+    assert.equal(left[2].uid, 2);
+    assert.equal(left[2].oid, null);
+    assert.equal(left[2].amount, null);
+    assert.equal(left[4].uid, 4);
+    assert.equal(left[4].oid, null);
+
+    // Multi-table join chain (3 tables)
+    const chain = db
+      .query(
+        'SELECT u.name, o.id AS oid, i.sku FROM users u INNER JOIN orders o ON u.id = o.user_id INNER JOIN items i ON o.id = i.order_id'
+      )
+      .all();
+    assert.deepEqual(
+      chain.map((r) => [r.name, r.oid, r.sku]),
+      [
+        ['Alice', 10, 'sku-a'],
+        ['Alice', 11, 'sku-b'],
+        ['Cara', 12, 'sku-c']
+      ]
+    );
+
+    // Null equality preserves existing String(lv) === String(rv) semantics
+    const nullJoin = db
+      .query(
+        'SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON u.alt_id = o.user_id'
+      )
+      .all();
+    assert.deepEqual(
+      nullJoin.map((r) => [r.uid, r.oid]),
+      [
+        [1, 10],
+        [1, 11],
+        [3, 12],
+        [4, 13]
+      ]
+    );
+
+    // Empty right-side table: empty for INNER JOIN, null-padded for LEFT JOIN
+    const emptyInner = db
+      .query('SELECT u.id, e.label FROM users u INNER JOIN empty_tbl e ON u.id = e.user_id')
+      .all();
+    assert.equal(emptyInner.length, 0);
+    const emptyLeft = db
+      .query('SELECT u.id, e.label FROM users u LEFT JOIN empty_tbl e ON u.id = e.user_id')
+      .all();
+    assert.equal(emptyLeft.length, 4);
+    assert.ok(emptyLeft.every((r) => r.label === null));
+
+    // Empty left-side table short-circuits cleanly
+    const emptyLeftSide = db
+      .query('SELECT e.id, u.name FROM empty_tbl e LEFT JOIN users u ON e.user_id = u.id')
+      .all();
+    assert.equal(emptyLeftSide.length, 0);
+
+    // Shared unqualified column name (ON id = id)
+    db.exec(`
+      CREATE TABLE left_shared (id INTEGER PRIMARY KEY, lval TEXT);
+      CREATE TABLE right_shared (id INTEGER PRIMARY KEY, rval TEXT);
+      INSERT INTO left_shared (id, lval) VALUES (1, 'L1'), (2, 'L2');
+      INSERT INTO right_shared (id, rval) VALUES (2, 'R2'), (3, 'R3');
+    `);
+    const shared = db
+      .query(
+        'SELECT left_shared.lval, right_shared.rval FROM left_shared INNER JOIN right_shared ON id = id'
+      )
+      .all();
+    assert.equal(shared.length, 1);
+    assert.equal(shared[0].lval, 'L2');
+    assert.equal(shared[0].rval, 'R2');
+
+    // Numeric-string coercion matches String(lv) === String(rv)
+    db.exec(`
+      CREATE TABLE str_keys (k TEXT, tag TEXT);
+      INSERT INTO str_keys (k, tag) VALUES ('1', 'one'), ('3', 'three');
+    `);
+    const coerced = db
+      .query('SELECT u.name, s.tag FROM users u INNER JOIN str_keys s ON u.id = s.k')
+      .all();
+    assert.deepEqual(
+      coerced.map((r) => [r.name, r.tag]),
+      [
+        ['Alice', 'one'],
+        ['Cara', 'three']
+      ]
+    );
+
+    // Degenerate same-side predicate (ON u.id = u.alt_id) falls back cleanly
+    const sameSide = db
+      .query('SELECT u.id AS uid, s.tag FROM users u INNER JOIN str_keys s ON u.id = u.alt_id')
+      .all();
+    // Alice (id=1, alt_id=1) and Cara (id=3, alt_id=3) each pair with both rows in str_keys
+    assert.equal(sameSide.length, 4);
+    assert.deepEqual(
+      sameSide.map((r) => [r.uid, r.tag]),
+      [
+        [1, 'one'],
+        [1, 'three'],
+        [3, 'one'],
+        [3, 'three']
+      ]
+    );
+  });
+
+  await test('B4 hash join scales linearly on 1000x1000 INNER and LEFT joins', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+
+    db.run('CREATE TABLE a (id INTEGER PRIMARY KEY, val TEXT)');
+    db.run('CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER, note TEXT)');
+    const insA = db.prepare('INSERT INTO a (id, val) VALUES (?, ?)');
+    const insB = db.prepare('INSERT INTO b (id, a_id, note) VALUES (?, ?, ?)');
+    for (let i = 1; i <= 1000; i++) {
+      insA.run(i, 'v' + i);
+      insB.run(i, i, 'n' + i);
+    }
+
+    const t0 = performance.now();
+    const innerRows = db.query('SELECT a.id, b.note FROM a INNER JOIN b ON a.id = b.a_id').all();
+    const innerMs = performance.now() - t0;
+    assert.equal(innerRows.length, 1000);
+    assert.equal(innerRows[0].id, 1);
+    assert.equal(innerRows[0].note, 'n1');
+    assert.equal(innerRows[999].id, 1000);
+    assert.equal(innerRows[999].note, 'n1000');
+    assert.ok(
+      innerMs < 250,
+      `expected 1000x1000 INNER JOIN in <250ms, got ${innerMs.toFixed(2)}ms`
+    );
+
+    const t1 = performance.now();
+    const leftRows = db.query('SELECT a.id, b.note FROM a LEFT JOIN b ON a.id = b.a_id').all();
+    const leftMs = performance.now() - t1;
+    assert.equal(leftRows.length, 1000);
+    assert.equal(leftRows[0].note, 'n1');
+    assert.equal(leftRows[999].note, 'n1000');
+    assert.ok(leftMs < 250, `expected 1000x1000 LEFT JOIN in <250ms, got ${leftMs.toFixed(2)}ms`);
+  });
+
+  await test('B5 exec(), transaction(), and sqlite3 shell batches coalesce VFS writes to a single writeFileSync', async () => {
+    const wrapCountingVfs = (baseVfs) => {
+      let writeCalls = 0;
+      const origWrite = baseVfs.writeFileSync.bind(baseVfs);
+      baseVfs.writeFileSync = (...args) => {
+        writeCalls++;
+        return origWrite(...args);
+      };
+      return {
+        vfs: baseVfs,
+        getWriteCalls: () => writeCalls,
+        resetWriteCalls: () => {
+          writeCalls = 0;
+        }
+      };
+    };
+
+    // 1. exec() with 120 inserts -> 1 VFS write
+    const c1 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const Db1 = runtime.createSqliteDatabase(c1.vfs, () => '/workspace');
+    const db1 = new Db1('batch-exec.db');
+    const execStmts = ['CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)'];
+    for (let i = 1; i <= 120; i++) {
+      execStmts.push(`INSERT INTO items (name) VALUES ('item-${i}')`);
+    }
+    db1.exec(execStmts.join('; '));
+    assert.equal(c1.getWriteCalls(), 1, 'exec() should coalesce all statements into 1 VFS write');
+
+    const db1Reloaded = new Db1('batch-exec.db');
+    assert.equal(db1Reloaded.query('SELECT * FROM items').all().length, 120);
+
+    // Read-only exec() should not trigger any VFS write
+    c1.resetWriteCalls();
+    db1.exec('PRAGMA table_info(items);');
+    assert.equal(c1.getWriteCalls(), 0, 'read-only exec() should not write to VFS');
+
+    // 2. transaction() with 120 inserts -> 1 VFS write
+    const c2 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const Db2 = runtime.createSqliteDatabase(c2.vfs, () => '/workspace');
+    const db2 = new Db2('batch-tx.db');
+    db2.run('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+    assert.equal(c2.getWriteCalls(), 1, 'standalone db.run() should persist immediately');
+    c2.resetWriteCalls();
+
+    const insertBatch = db2.transaction((count) => {
+      for (let i = 1; i <= count; i++) {
+        db2.run('INSERT INTO items (name) VALUES (?)', [`tx-item-${i}`]);
+      }
+      return count;
+    });
+    assert.equal(insertBatch(120), 120);
+    assert.equal(
+      c2.getWriteCalls(),
+      1,
+      'transaction() should coalesce all inserts into 1 VFS write'
+    );
+
+    const db2Reloaded = new Db2('batch-tx.db');
+    assert.equal(db2Reloaded.query('SELECT * FROM items').all().length, 120);
+
+    // Standalone db.run() after transaction still persists immediately on each call
+    c2.resetWriteCalls();
+    db2.run('INSERT INTO items (name) VALUES (?)', ['standalone-1']);
+    db2.run('INSERT INTO items (name) VALUES (?)', ['standalone-2']);
+    assert.equal(
+      c2.getWriteCalls(),
+      2,
+      'standalone db.run() calls should each persist immediately'
+    );
+
+    // 3. sqlite3 shell batch with 120 inserts + interleaved SELECT -> 1 VFS write
+    const c3 = wrapCountingVfs(runtime.createVirtualFs({}));
+    const pt = runtime.createVirtualPortTable();
+    const sh = shellMod.createPosixShell({ vfs: c3.vfs, portTable: pt });
+    const shellStmts = ['CREATE TABLE logs (id INTEGER PRIMARY KEY, msg TEXT)'];
+    for (let i = 1; i <= 120; i++) {
+      shellStmts.push(`INSERT INTO logs (msg) VALUES ('m${i}')`);
+    }
+    shellStmts.push("SELECT id, msg FROM logs WHERE msg = 'm120'");
+    const shRes = await sh.execute(`sqlite3 --json shell-batch.db "${shellStmts.join('; ')}"`);
+    assert.equal(shRes.exitCode, 0, shRes.stderr);
+    assert.equal(
+      c3.getWriteCalls(),
+      1,
+      'sqlite3 shell batch should coalesce all writes into 1 VFS write'
+    );
+    const parsedOut = JSON.parse(shRes.stdout);
+    assert.equal(parsedOut.length, 1);
+    assert.equal(parsedOut[0].msg, 'm120');
+
+    // Read-only sqlite3 query should trigger 0 VFS writes
+    c3.resetWriteCalls();
+    const readRes = await sh.execute('sqlite3 --json shell-batch.db "SELECT * FROM logs"');
+    assert.equal(readRes.exitCode, 0, readRes.stderr);
+    assert.equal(JSON.parse(readRes.stdout).length, 120);
+    assert.equal(c3.getWriteCalls(), 0, 'read-only sqlite3 query should not write to VFS');
+  });
+
+  await test('B4 deferred persistence preserves rollback, nested transactions, exec-in-tx, and mid-exec error semantics', () => {
+    let writeCalls = 0;
+    const vfs = runtime.createVirtualFs({});
+    const origWrite = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = (...args) => {
+      writeCalls++;
+      return origWrite(...args);
+    };
+
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase('tx-edge.db');
+    db.run('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)');
+    db.run("INSERT INTO items (label) VALUES ('initial')");
+    writeCalls = 0;
+
+    // 1. Failed top-level transaction rolls back tables & indexes with 0 VFS writes
+    const failingTx = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('ghost')");
+      db.run('CREATE INDEX idx_ghost ON items (label)');
+      throw new Error('rollback-me');
+    });
+    assert.throws(() => failingTx(), /rollback-me/);
+    assert.equal(writeCalls, 0, 'failed top-level transaction must not write partial data to VFS');
+    assert.equal(db.query('SELECT * FROM items').all().length, 1);
+    assert.equal(db.query('PRAGMA index_list(items)').all().length, 0);
+
+    const reloadedAfterFail = new SqliteDatabase('tx-edge.db');
+    assert.equal(reloadedAfterFail.query('SELECT * FROM items').all().length, 1);
+    assert.equal(reloadedAfterFail.query('PRAGMA index_list(items)').all().length, 0);
+
+    // 2. Nested transaction rollback caught by outer + exec() inside transaction -> 1 VFS write
+    const innerFail = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('inner-rolled-back')");
+      throw new Error('inner-boom');
+    });
+    const innerOk = db.transaction(() => {
+      db.run("INSERT INTO items (label) VALUES ('inner-committed')");
+    });
+    const outerTx = db.transaction(() => {
+      db.exec(
+        "INSERT INTO items (label) VALUES ('outer-1'); INSERT INTO items (label) VALUES ('outer-2')"
+      );
+      try {
+        innerFail();
+      } catch (err) {
+        assert.match(err.message, /inner-boom/);
+      }
+      innerOk();
+    });
+    outerTx();
+    assert.equal(
+      writeCalls,
+      1,
+      'nested transactions and exec() inside transaction should flush once on outer commit'
+    );
+
+    const reloadedAfterNested = new SqliteDatabase('tx-edge.db');
+    const labels = reloadedAfterNested
+      .query('SELECT label FROM items')
+      .all()
+      .map((r) => r.label);
+    assert.deepEqual(labels, ['initial', 'outer-1', 'outer-2', 'inner-committed']);
+
+    // 3. Mid-script error in exec() still flushes prior non-transactional mutations once
+    writeCalls = 0;
+    assert.throws(
+      () =>
+        db.exec(
+          "INSERT INTO items (label) VALUES ('before-err'); INSERT INTO missing_table (x) VALUES (1)"
+        ),
+      /no such table: missing_table/
+    );
+    assert.equal(writeCalls, 1, 'mid-script error in exec() should flush prior mutations once');
+    const reloadedAfterExecErr = new SqliteDatabase('tx-edge.db');
+    assert.equal(
+      reloadedAfterExecErr.query("SELECT * FROM items WHERE label = 'before-err'").all().length,
+      1
+    );
+  });
+
   console.log('\n--- Suite C: System Design Shell Coreutils (hey, chaos, sqlite3, redis-cli) ---');
 
   await test('C1 hey load generator benchmarks virtual HTTP server and prints latency histogram', async () => {

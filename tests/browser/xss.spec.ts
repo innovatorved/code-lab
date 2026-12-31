@@ -119,3 +119,92 @@ test('malicious README tab renders as inert text', async ({ page }) => {
   expect(result.xss).toBe(false);
   expect(result.href).toBe('#');
 });
+
+test('SVG preview sanitizes hostile and bypass SVG payloads via browser DOMParser allowlist', async ({
+  page
+}) => {
+  const inertBypassSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">',
+    '<rect/onmouseover="INERT_MARKER" width="32" height="32"/>',
+    '<scr<foreignObject></foreignObject>ipt>/* INERT_MARKER */</scr<foreignObject></foreignObject>ipt>',
+    '<set attributeName="href" to="javascript:INERT_MARKER"/>',
+    '<a/href="javascript:INERT_MARKER"><text>ok</text></a>',
+    '</svg>'
+  ].join('');
+
+  const wellFormedHostileSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="120" height="120" onload="window.__xss = true">',
+    '<defs><linearGradient id="g"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#6366f1"/></linearGradient></defs>',
+    '<script>window.__xss = true</script>',
+    '<foreignObject width="100" height="100"><body xmlns="http://www.w3.org/1999/xhtml" onload="window.__xss = true">bad</body></foreignObject>',
+    '<style>rect { fill: url(javascript:window.__xss=true); }</style>',
+    '<set attributeName="href" to="javascript:window.__xss=true"/>',
+    '<animate attributeName="opacity" from="0" to="1"/>',
+    '<a href="javascript:window.__xss=true" xlink:href="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+">',
+    '<rect width="120" height="120" rx="16" fill="url(#g)" onclick="window.__xss = true" style="background:url(javascript:alert(1))"/>',
+    '</a>',
+    '<a href="#safe-id"><circle cx="60" cy="60" r="28" fill="#ffffff"/></a>',
+    '</svg>'
+  ].join('');
+
+  const result = await page.evaluate(
+    async ({ bypassSvg, hostileSvg }) => {
+      (window as any).__codelabTest.mount({
+        files: {
+          'bypass.svg': bypassSvg,
+          'hostile.svg': hostileSvg,
+          'index.js': 'console.log("safe");'
+        },
+        activeFile: 'bypass.svg'
+      });
+      const ide = (window as any).__codelabTest.ide;
+
+      // 1. Malformed/bypass SVG fails closed in browser XML parser (no Blob created)
+      ide.toggleSvgPreview(true);
+      const bypassImg = ide.container.querySelector('[data-role="image-preview-img"]');
+      const bypassError = ide.container.querySelector('.codelab-image-preview__error');
+      const bypassSanitized = ide._sanitizeSvgMarkup(bypassSvg);
+
+      // 2. Well-formed hostile SVG is sanitized via DOM allowlist and rendered as Blob
+      ide.openFile('hostile.svg');
+      ide.toggleSvgPreview(true);
+      const hostileImg = ide.container.querySelector(
+        '[data-role="image-preview-img"]'
+      ) as HTMLImageElement | null;
+      let blobText = '';
+      if (hostileImg && hostileImg.src && hostileImg.src.startsWith('blob:')) {
+        const res = await fetch(hostileImg.src);
+        blobText = await res.text();
+      }
+
+      return {
+        xss: (window as any).__xss,
+        bypassHasImg: Boolean(bypassImg),
+        bypassHasError: Boolean(bypassError),
+        bypassSanitized,
+        hostileHasImg: Boolean(hostileImg),
+        blobText
+      };
+    },
+    { bypassSvg: inertBypassSvg, hostileSvg: wellFormedHostileSvg }
+  );
+
+  expect(result.xss).toBe(false);
+  expect(result.bypassHasImg).toBe(false);
+  expect(result.bypassHasError).toBe(true);
+  expect(result.bypassSanitized).toBe('');
+
+  expect(result.hostileHasImg).toBe(true);
+  expect(result.blobText).not.toMatch(/<script/i);
+  expect(result.blobText).not.toMatch(/<foreignObject/i);
+  expect(result.blobText).not.toMatch(/<style/i);
+  expect(result.blobText).not.toMatch(/<set\b/i);
+  expect(result.blobText).not.toMatch(/<animate/i);
+  expect(result.blobText).not.toMatch(/\bon(?:load|click|mouseover)\s*=/i);
+  expect(result.blobText).not.toMatch(/javascript:/i);
+  expect(result.blobText).not.toMatch(/data:image\/svg\+xml/i);
+  expect(result.blobText).toContain('<rect');
+  expect(result.blobText).toContain('fill="url(#g)"');
+  expect(result.blobText).toContain('<circle');
+  expect(result.blobText).toContain('href="#safe-id"');
+});

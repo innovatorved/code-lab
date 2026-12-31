@@ -291,8 +291,7 @@ const SAFE_URLS = [
   ['[x](#section)', '#section'],
   ['[x](/absolute/path)', '/absolute/path'],
   ['[x](./relative/path.md)', './relative/path.md'],
-  ['[x](../sibling/path.md)', '../sibling/path.md'],
-  ['[x](//cdn.example.com/a.js)', '//cdn.example.com/a.js']
+  ['[x](../sibling/path.md)', '../sibling/path.md']
 ];
 
 for (const [md, expectedHref] of SAFE_URLS) {
@@ -310,7 +309,11 @@ const BLOCKED_URLS = [
   'data:text/html,<script>alert(1)</script>',
   'file:///etc/passwd',
   'blob:https://example.com/abc',
-  'ftp://example.com/x'
+  'ftp://example.com/x',
+  '//cdn.example.com/a.js',
+  '/\\example.invalid/a.js',
+  '\\/example.invalid/a.js',
+  '\\\\example.invalid/a.js'
 ];
 
 for (const url of BLOCKED_URLS) {

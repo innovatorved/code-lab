@@ -486,4 +486,174 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Studio multi-statement results switch across Result 1..3 tabs and export CSV, JSON, and Markdown', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+
+    await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      const wb = (window as any).CodeLab.mount('#app', {
+        id: 'sql-multi-export-e2e',
+        mode: 'sandbox',
+        language: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        entry: 'query.sql',
+        files: {
+          'query.sql': [
+            'CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price INTEGER);',
+            "INSERT INTO products VALUES (1, 'Widget, Pro', 25), (2, 'Pipe | Item', NULL);",
+            'SELECT id, name FROM products WHERE id = 1;',
+            'SELECT id, name, price FROM products ORDER BY id;',
+            'SELECT COUNT(*) AS total_products FROM products;'
+          ].join('\n')
+        }
+      });
+      await wb.runSql();
+    });
+
+    const tabs = page.locator('[role="tab"][data-result-index]');
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toHaveText('Result 1');
+    await expect(tabs.nth(1)).toHaveText('Result 2');
+    await expect(tabs.nth(2)).toHaveText('Result 3');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Widget, Pro');
+
+    // Switch to Result 2 and verify NULL rendering + rows
+    await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Pipe | Item');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('NULL');
+
+    // Open export menu and verify all 5 actions
+    const exportBtn = page.locator('[data-action="toggle-export"]');
+    await exportBtn.click();
+    const menu = page.locator('.cl-sql-export-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(5);
+
+    // Click Copy as Markdown and verify clipboard/live announcement
+    await menu.locator('[data-export-action="copy-markdown"]').click();
+    await expect(page.locator('[data-role="results-status"]')).toContainText(
+      'Copied Result 2 as Markdown'
+    );
+
+    // Switch to Result 3 via keyboard ArrowRight
+    await tabs.nth(1).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('total_products');
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('SQL Schema Explorer sidebar and Query History drawer work end-to-end with persistence', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+    await page.evaluate(() => {
+      localStorage.removeItem('codelab_v1_sql-studio-e2e');
+      (window as any).__codelabTest.unmount();
+      (window as any).__codelabTest.mount({
+        id: 'sql-studio-e2e',
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: true,
+        files: {
+          'schema.sql': `
+            CREATE TABLE customers (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              tier TEXT
+            );
+            CREATE TABLE orders (
+              id INTEGER PRIMARY KEY,
+              customer_id INTEGER NOT NULL REFERENCES customers(id),
+              total_cents INTEGER NOT NULL
+            );
+            CREATE INDEX idx_orders_customer ON orders (customer_id);
+          `,
+          'seed.sql': `
+            INSERT INTO customers (id, name, tier) VALUES (1, 'Ada Lovelace', 'pro'), (2, 'Grace Hopper', 'enterprise');
+            INSERT INTO orders (id, customer_id, total_cents) VALUES (101, 1, 4500), (102, 2, 9200);
+          `,
+          'query.sql': 'SELECT '
+        }
+      });
+    });
+
+    // Open Schema Explorer from primary activity bar
+    const schemaBtn = page.locator('#cl-activity-sql-schema');
+    await expect(schemaBtn).toBeVisible();
+    await schemaBtn.click();
+    await expect(page.locator('#cl-sidebar-sql-schema')).toBeVisible();
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('customers');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('orders');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('idx_orders_customer');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('PK');
+    await expect(page.locator('#cl-sql-schema-tree')).toContainText('FK');
+
+    // Click a column to insert its identifier at the SQL editor cursor
+    await page
+      .locator('#cl-sql-schema-tree .cl-sql-schema-col[data-cl-sql-insert="total_cents"]')
+      .click();
+    const afterInsert = await page.evaluate(() =>
+      (window as any).__codelabTest.ide._sqlWorkbenchEditor.getValue()
+    );
+    expect(afterInsert).toContain('total_cents');
+
+    // Trigger Quick Preview on customers table
+    await page.locator('#cl-sql-schema-tree [data-cl-sql-preview-table="customers"]').click();
+    await expect(page.locator('.cl-sql-results-table')).toBeVisible();
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Ada Lovelace');
+
+    // Run a failing query so history has both success and error entries
+    await page.evaluate(() =>
+      (window as any).__codelabTest.ide.runSql('run', {
+        sql: 'SELECT * FROM missing_table;',
+        selectedSql: '',
+        effectiveSql: 'SELECT * FROM missing_table;'
+      })
+    );
+
+    // Switch to Query History sub-view inside the Query Results drawer
+    await page.locator('[data-cl-sql-subview="history"]').click();
+    await expect(page.locator('.cl-sql-history-list')).toBeVisible();
+    await expect(page.locator('.cl-sql-history-item')).toHaveCount(2);
+
+    // Select the earlier successful preview query and restore it to the editor
+    await page.locator('.cl-sql-history-item').nth(1).click();
+    await page.locator('[data-cl-action="sql-history-restore"]').click();
+    const restoredSql = await page.evaluate(() =>
+      (window as any).__codelabTest.ide._sqlWorkbenchEditor.getValue()
+    );
+    expect(restoredSql).toBe('SELECT * FROM customers LIMIT 20;');
+
+    // Verify localStorage persists lightweight history without result rows
+    await page.evaluate(() => (window as any).__codelabTest.ide._saveState());
+    const persistedCheck = await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      const raw = localStorage.getItem(ide._storageKey()) || '';
+      const parsed = raw ? JSON.parse(raw) : null;
+      const historyJson = JSON.stringify(parsed?.sqlHistory || []);
+      return {
+        hasRowPayloadInHistory:
+          historyJson.includes('Ada Lovelace') ||
+          (parsed?.sqlHistory || []).some((entry: any) => 'rows' in entry || 'columns' in entry),
+        historyCount: parsed && Array.isArray(parsed.sqlHistory) ? parsed.sqlHistory.length : 0
+      };
+    });
+    expect(persistedCheck.hasRowPayloadInHistory).toBe(false);
+    expect(persistedCheck.historyCount).toBe(2);
+
+    expect(pageErrors).toEqual([]);
+  });
 });

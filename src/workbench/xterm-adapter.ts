@@ -11,7 +11,6 @@
 import type { Terminal, ITheme, IDisposable } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon, ISearchOptions, ISearchResultChangeEvent } from '@xterm/addon-search';
-import type { WebLinksAddon } from '@xterm/addon-web-links';
 import { escapeHtml } from '../../packages/core/src/html';
 import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
 import {
@@ -20,107 +19,29 @@ import {
   type TabEscapeChangeReason,
   type TabEscapeController
 } from '@code-lab/core';
-import { captureCurrentScriptSrc, loadBrowserScriptChunk, resolveChunkUrl } from '../chunk-loader';
+import {
+  canUseXtermInEnvironment,
+  configureXtermRuntimeUrl,
+  getLoadedXtermRuntimeClasses,
+  hasXtermRuntimeLoadFailed,
+  isXtermRuntimeLoaded,
+  loadXtermRuntimeClasses,
+  registerXtermRuntime,
+  type XtermRuntimeClasses
+} from './xterm-loader';
+
+export {
+  canUseXtermInEnvironment,
+  configureXtermRuntimeUrl,
+  getLoadedXtermRuntimeClasses,
+  hasXtermRuntimeLoadFailed,
+  isXtermRuntimeLoaded,
+  loadXtermRuntimeClasses,
+  registerXtermRuntime,
+  type XtermRuntimeClasses
+};
 
 let _xtermHintSeq = 0;
-
-export interface XtermRuntimeClasses {
-  Terminal: typeof Terminal;
-  FitAddon: typeof FitAddon;
-  SearchAddon?: typeof SearchAddon;
-  WebLinksAddon: typeof WebLinksAddon;
-}
-
-let _cachedXtermClasses: XtermRuntimeClasses | null = null;
-let _xtermRuntimeUrl: string | null = null;
-let _xtermLoadPromise: Promise<XtermRuntimeClasses | null> | null = null;
-let _xtermLoadFailed = false;
-
-const _capturedXtermScriptSrc: string | null = captureCurrentScriptSrc();
-
-function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClasses {
-  if (!candidate || typeof candidate !== 'object') return false;
-  const obj = candidate as Partial<XtermRuntimeClasses>;
-  return (
-    typeof obj.Terminal === 'function' &&
-    typeof obj.FitAddon === 'function' &&
-    typeof obj.WebLinksAddon === 'function' &&
-    (obj.SearchAddon === undefined || typeof obj.SearchAddon === 'function')
-  );
-}
-
-function readGlobalXtermRuntime(): XtermRuntimeClasses | null {
-  const g = globalThis as unknown as { CodeLabXtermRuntime?: unknown };
-  if (isValidXtermRuntime(g.CodeLabXtermRuntime)) {
-    _cachedXtermClasses = g.CodeLabXtermRuntime;
-    _xtermLoadFailed = false;
-    return _cachedXtermClasses;
-  }
-  return null;
-}
-
-export function registerXtermRuntime(classes: XtermRuntimeClasses | null): void {
-  _cachedXtermClasses = classes;
-  _xtermLoadFailed = false;
-  _xtermLoadPromise = null;
-}
-
-export function configureXtermRuntimeUrl(url: string | null): void {
-  _xtermRuntimeUrl = url;
-  _xtermLoadFailed = false;
-  _xtermLoadPromise = null;
-}
-
-export function getLoadedXtermRuntimeClasses(): XtermRuntimeClasses | null {
-  return _cachedXtermClasses || readGlobalXtermRuntime();
-}
-
-export function isXtermRuntimeLoaded(): boolean {
-  return getLoadedXtermRuntimeClasses() !== null;
-}
-
-export function hasXtermRuntimeLoadFailed(): boolean {
-  return _xtermLoadFailed;
-}
-
-function resolveXtermRuntimeUrl(explicitUrl?: string): string {
-  return resolveChunkUrl('./chunks/xterm-runtime.js', {
-    explicitUrl,
-    configuredUrl: _xtermRuntimeUrl,
-    globalOverrideKey: '__CODELAB_XTERM_RUNTIME_URL__',
-    capturedScriptSrc: _capturedXtermScriptSrc,
-    defaultFallbackPath: '/dist/chunks/xterm-runtime.js'
-  });
-}
-
-export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRuntimeClasses | null> {
-  const existing = getLoadedXtermRuntimeClasses();
-  if (existing) return Promise.resolve(existing);
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
-    return Promise.resolve(null);
-  }
-  if (_xtermLoadPromise && !explicitUrl) {
-    return _xtermLoadPromise;
-  }
-
-  const url = resolveXtermRuntimeUrl(explicitUrl);
-  const promise = loadBrowserScriptChunk<XtermRuntimeClasses>(url, {
-    dataAttr: 'data-codelab-xterm-runtime',
-    readGlobal: getLoadedXtermRuntimeClasses
-  }).then((rt) => {
-    if (!rt) {
-      _xtermLoadFailed = true;
-      if (!explicitUrl) _xtermLoadPromise = null;
-    }
-    return rt;
-  });
-
-  if (!explicitUrl) {
-    _xtermLoadPromise = promise;
-  }
-  return promise;
-}
-
 interface SharedTerminalHelpers {
   ansiToHtml?: (text: string) => string;
   resolveAnsiControlCodes?: (text: string) => string;
@@ -274,29 +195,6 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
     brightCyan: '#5eead4',
     brightWhite: '#ffffff'
   };
-}
-
-export function canUseXtermInEnvironment(container?: unknown): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  if (typeof HTMLCanvasElement === 'undefined') return false;
-  if (
-    container !== undefined &&
-    (!container || typeof (container as Element).appendChild !== 'function')
-  ) {
-    return false;
-  }
-  // Detect lightweight Node mock-DOMs that do not implement real Element layout APIs
-  const probe = document.createElement('div');
-  if (
-    typeof probe.getBoundingClientRect !== 'function' ||
-    typeof window.getComputedStyle !== 'function'
-  ) {
-    return false;
-  }
-  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
-    return false;
-  }
-  return true;
 }
 
 const FILE_LINK_RE =
@@ -848,7 +746,7 @@ export class XtermTerminalEngine {
   private _cancelScheduledMirrorFlush(): void {
     if (this._mirrorRafId !== null) {
       const cancelRaf =
-        typeof globalThis !== 'undefined' && typeof globalThis.cancelAnimationFrame === 'function'
+        typeof globalThis.cancelAnimationFrame === 'function'
           ? globalThis.cancelAnimationFrame
           : typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
             ? window.cancelAnimationFrame
@@ -894,7 +792,7 @@ export class XtermTerminalEngine {
 
   private _scheduleMirrorDomFlush(): void {
     const raf =
-      typeof globalThis !== 'undefined' && typeof globalThis.requestAnimationFrame === 'function'
+      typeof globalThis.requestAnimationFrame === 'function'
         ? globalThis.requestAnimationFrame
         : typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
           ? window.requestAnimationFrame

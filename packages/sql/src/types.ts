@@ -15,10 +15,17 @@ export interface SqlColumnSchema {
   readonly comment?: string;
 }
 
+export interface SqlIndexSchema {
+  readonly name: string;
+  readonly columns?: readonly string[];
+  readonly unique?: boolean;
+}
+
 export interface SqlTableSchema {
   readonly name: string;
   readonly rowCount?: number;
   readonly columns: readonly SqlColumnSchema[];
+  readonly indexes?: readonly SqlIndexSchema[];
 }
 
 export interface SqlFunctionSchema {
@@ -137,14 +144,84 @@ export interface SqlRunnerVerification {
   readonly details?: readonly string[];
 }
 
+export interface SqlResultSet {
+  readonly columns: readonly string[];
+  readonly rows: ReadonlyArray<ReadonlyArray<unknown> | Readonly<Record<string, unknown>>>;
+  readonly rowCount: number;
+  readonly statement?: string;
+  readonly label?: string;
+  readonly execMs?: number;
+}
+
+export interface SqlNormalizedResultSet {
+  readonly columns: readonly string[];
+  readonly rows: ReadonlyArray<ReadonlyArray<unknown>>;
+  readonly rowCount: number;
+  readonly statement?: string;
+  readonly label: string;
+  readonly execMs?: number;
+}
+
 export interface SqlRunnerResult {
   readonly columns?: readonly string[];
   readonly rows?: ReadonlyArray<ReadonlyArray<unknown> | Readonly<Record<string, unknown>>>;
   readonly rowCount?: number;
+  readonly resultSets?: readonly SqlResultSet[];
   readonly execMs?: number;
   readonly plan?: string | Readonly<Record<string, unknown>> | ReadonlyArray<unknown>;
   readonly verification?: SqlRunnerVerification;
   readonly error?: unknown;
+}
+
+export type SqlExportFormat = 'csv' | 'json' | 'markdown';
+
+export type SqlExportAction =
+  'download-csv' | 'download-json' | 'copy-csv' | 'copy-json' | 'copy-markdown';
+
+export interface SqlCsvSerializeOptions {
+  readonly delimiter?: string;
+  readonly includeHeader?: boolean;
+  readonly lineEnding?: '\r\n' | '\n';
+  readonly sanitizeFormulas?: boolean;
+}
+
+export interface SqlJsonSerializeOptions {
+  readonly indent?: number;
+}
+
+export interface SqlMarkdownSerializeOptions {
+  readonly nullDisplay?: string;
+}
+
+export interface SqlResultsViewerOptions {
+  readonly result?: SqlRunnerResult | null;
+  readonly emptyMessage?: string;
+  readonly filenamePrefix?: string;
+  readonly idPrefix?: string;
+  readonly onCopy?: (
+    text: string,
+    format: SqlExportFormat,
+    resultSet: SqlNormalizedResultSet
+  ) => void | Promise<void>;
+  readonly onDownload?: (
+    content: string,
+    filename: string,
+    mimeType: string,
+    format: 'csv' | 'json',
+    resultSet: SqlNormalizedResultSet
+  ) => void;
+  readonly onNotify?: (message: string, level?: 'info' | 'success' | 'error') => void;
+  readonly onSelectResultSet?: (index: number, resultSet: SqlNormalizedResultSet) => void;
+}
+
+export interface SqlResultsViewerInstance {
+  setResult(result: SqlRunnerResult | null): void;
+  getActiveIndex(): number;
+  setActiveIndex(index: number): void;
+  getActiveResultSet(): SqlNormalizedResultSet | null;
+  getResultSets(): readonly SqlNormalizedResultSet[];
+  exportActive(action: SqlExportAction): Promise<string | null>;
+  destroy(): void;
 }
 
 export type SqlRunnerFn = (request: SqlRunnerRequest) => Promise<SqlRunnerResult> | SqlRunnerResult;

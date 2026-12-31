@@ -2135,6 +2135,172 @@ async function main() {
     assert.equal(toolchain.nativeToolchainUnavailable, false);
   });
 
+  await test('5.15 buildYoWaspTreeFromVfs filters unrelated workspace files, deduplicates reads, and preserves custom /usr/include headers', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.mkdirSync('/workspace/assets', { recursive: true });
+    vfs.mkdirSync('/tmp/external', { recursive: true });
+    vfs.mkdirSync('/usr/include/custom', { recursive: true });
+
+    // C/C++ workspace inputs that should be included
+    vfs.writeFileSync(
+      '/workspace/src/main.cpp',
+      '#include "helper.hpp"\nint main() { return 0; }\n'
+    );
+    vfs.writeFileSync('/workspace/src/helper.hpp', '#pragma once\nint helper();\n');
+    vfs.writeFileSync('/workspace/src/lowlevel.S', '.text\n');
+    vfs.writeFileSync('/workspace/src/mod.ixx', 'export module m;\n');
+
+    // Unrelated workspace assets that should be excluded
+    vfs.writeFileSync('/workspace/assets/blob.bin', new Uint8Array([1, 2, 3, 4]));
+    vfs.writeFileSync('/workspace/assets/prev.wasm', new Uint8Array([0, 97, 115, 109]));
+    vfs.writeFileSync('/workspace/assets/config.json', '{"a":1}');
+    vfs.writeFileSync('/workspace/assets/notes.txt', 'ignore me');
+    vfs.writeFileSync('/workspace/assets/image.png', new Uint8Array([137, 80, 78, 71]));
+
+    // Explicit source file outside /workspace with unusual extension
+    vfs.writeFileSync('/tmp/external/generated.customsrc', 'int ext_fn() { return 1; }\n');
+
+    // Seed built-in headers + extraHeaders into /usr/include, plus custom user headers
+    const extraHeaders = {
+      'extra/my_extra.hpp': '#pragma once\nint extra_fn();\n'
+    };
+    cppExtMod.seedCppHeadersIntoVfs(vfs, extraHeaders);
+    vfs.writeFileSync('/usr/include/my_extensionless_hdr', '#pragma once\nint extless();\n');
+    vfs.writeFileSync('/usr/include/custom/direct.hpp', '#pragma once\nint direct();\n');
+
+    const readCounts = new Map();
+    const origReadFileSync = vfs.readFileSync.bind(vfs);
+    vfs.readFileSync = function (filePath, ...rest) {
+      readCounts.set(filePath, (readCounts.get(filePath) || 0) + 1);
+      return origReadFileSync(filePath, ...rest);
+    };
+
+    const tree = cppExtMod.buildYoWaspTreeFromVfs(
+      vfs,
+      ['/workspace/src/main.cpp', '/tmp/external/generated.customsrc'],
+      extraHeaders,
+      '/workspace/bin/app.wasm'
+    );
+
+    // C/C++ workspace files are mounted
+    assert.ok(tree.workspace.src['main.cpp'], 'main.cpp should be in tree');
+    assert.ok(tree.workspace.src['helper.hpp'], 'helper.hpp should be in tree');
+    assert.ok(tree.workspace.src['lowlevel.S'], 'lowlevel.S should be in tree');
+    assert.ok(tree.workspace.src['mod.ixx'], 'mod.ixx should be in tree');
+
+    // Unrelated workspace assets are excluded and never read
+    assert.equal(
+      tree.workspace.assets,
+      undefined,
+      'unrelated assets directory should not be mounted'
+    );
+    assert.equal(readCounts.get('/workspace/assets/blob.bin') || 0, 0);
+    assert.equal(readCounts.get('/workspace/assets/prev.wasm') || 0, 0);
+    assert.equal(readCounts.get('/workspace/assets/config.json') || 0, 0);
+    assert.equal(readCounts.get('/workspace/assets/notes.txt') || 0, 0);
+    assert.equal(readCounts.get('/workspace/assets/image.png') || 0, 0);
+
+    // Explicit sourceFiles are read at most once (including outside /workspace with unusual ext)
+    assert.equal(readCounts.get('/workspace/src/main.cpp'), 1, 'main.cpp should be read once');
+    assert.ok(
+      tree.tmp && tree.tmp.external && tree.tmp.external['generated.customsrc'],
+      'explicit external source file should still enter tree'
+    );
+    assert.equal(
+      readCounts.get('/tmp/external/generated.customsrc'),
+      1,
+      'external source file should be read once'
+    );
+
+    // Built-in headers and extraHeaders are mounted without re-reading from /usr/include
+    assert.ok(tree['codelab-include'].bits['stdc++.h']);
+    assert.ok(tree['codelab-include'].codelab['dsa.hpp']);
+    assert.ok(tree['codelab-include'].codelab['test.hpp']);
+    assert.ok(tree['codelab-include'].extra['my_extra.hpp']);
+    assert.equal(readCounts.get('/usr/include/bits/stdc++.h') || 0, 0);
+    assert.equal(readCounts.get('/usr/include/codelab/dsa.hpp') || 0, 0);
+    assert.equal(readCounts.get('/usr/include/codelab/test.hpp') || 0, 0);
+    assert.equal(readCounts.get('/usr/include/extra/my_extra.hpp') || 0, 0);
+
+    // Custom headers written directly into /usr/include (including extensionless) still mirror
+    assert.ok(
+      tree['codelab-include']['my_extensionless_hdr'],
+      'extensionless /usr/include header should mirror to /codelab-include'
+    );
+    assert.ok(
+      tree['codelab-include'].custom['direct.hpp'],
+      'custom /usr/include header should mirror to /codelab-include'
+    );
+    assert.equal(readCounts.get('/usr/include/my_extensionless_hdr'), 1);
+    assert.equal(readCounts.get('/usr/include/custom/direct.hpp'), 1);
+  });
+
+  await test('5.16 _compileWithYoWasp seeds built-in headers once per VFS and re-seeds if stdc++.h is removed', async () => {
+    const vfs = runtime.createVirtualFs();
+    vfs.mkdirSync('/workspace/src', { recursive: true });
+    vfs.writeFileSync('/workspace/src/main.cpp', 'int main() { return 0; }\n');
+
+    const expectedWasm = buildWasiPrintWasm('OK\n', 0);
+    const toolchain = new cppExtMod.CppToolchainManager({
+      yowaspLoader: async () => ({
+        commands: {
+          'clang++': async (args) => {
+            if (args === null) return undefined;
+            return {
+              workspace: {
+                bin: {
+                  'app.wasm': expectedWasm
+                }
+              }
+            };
+          }
+        }
+      })
+    });
+
+    let stdcWrites = 0;
+    let dsaWrites = 0;
+    const origWriteFileSync = vfs.writeFileSync.bind(vfs);
+    vfs.writeFileSync = function (filePath, content, ...rest) {
+      if (filePath === '/usr/include/bits/stdc++.h') stdcWrites++;
+      if (filePath === '/usr/include/codelab/dsa.hpp') dsaWrites++;
+      return origWriteFileSync(filePath, content, ...rest);
+    };
+
+    const res1 = await toolchain.compile({
+      sourceFiles: ['/workspace/src/main.cpp'],
+      outputPath: '/workspace/bin/app.wasm',
+      vfs
+    });
+    assert.equal(res1.ok, true);
+    assert.equal(stdcWrites, 1, 'first compile should seed stdc++.h once');
+    assert.equal(dsaWrites, 1, 'first compile should seed dsa.hpp once');
+
+    const res2 = await toolchain.compile({
+      sourceFiles: ['/workspace/src/main.cpp'],
+      outputPath: '/workspace/bin/app.wasm',
+      vfs
+    });
+    assert.equal(res2.ok, true);
+    assert.equal(stdcWrites, 1, 'second compile on same VFS should not re-seed stdc++.h');
+    assert.equal(dsaWrites, 1, 'second compile on same VFS should not re-seed dsa.hpp');
+
+    // Removing /usr/include/bits/stdc++.h should trigger safe re-seeding
+    vfs.unlinkSync('/usr/include/bits/stdc++.h');
+    assert.equal(vfs.existsSync('/usr/include/bits/stdc++.h'), false);
+
+    const res3 = await toolchain.compile({
+      sourceFiles: ['/workspace/src/main.cpp'],
+      outputPath: '/workspace/bin/app.wasm',
+      vfs
+    });
+    assert.equal(res3.ok, true);
+    assert.equal(vfs.existsSync('/usr/include/bits/stdc++.h'), true);
+    assert.equal(stdcWrites, 2, 'compile after clearing stdc++.h should re-seed');
+    assert.equal(dsaWrites, 2, 'compile after clearing stdc++.h should re-seed dsa.hpp');
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(
     `C++20 WASI & Language Extensions Suite Complete: ${passed} passed, ${failures.length} failed`

@@ -695,7 +695,7 @@ function createToolchainProgressAggregator(
     }
     if (!force && !allDone && loadedBytes <= 0) return;
 
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const now = performance.now();
     if (!force && !allDone && lastEmitAt !== 0 && now - lastEmitAt < THROTTLE_MS) {
       return;
     }
@@ -1155,6 +1155,48 @@ function readVfsFileBytes(vfs: CppVfsLike, filePath: string): Uint8Array | strin
   return new Uint8Array(raw);
 }
 
+const YOWASP_CPP_WORKSPACE_EXTENSIONS = new Set<string>([
+  '.h',
+  '.hh',
+  '.hpp',
+  '.hxx',
+  '.h++',
+  '.inc',
+  '.inl',
+  '.ipp',
+  '.tpp',
+  '.tcc',
+  '.def',
+  '.c',
+  '.cc',
+  '.cpp',
+  '.cxx',
+  '.c++',
+  '.cppm',
+  '.ixx',
+  '.ccm',
+  '.m',
+  '.mm',
+  '.s',
+  '.S',
+  '.asm'
+]);
+
+function isCppWorkspaceFile(fileName: string): boolean {
+  const dotIdx = fileName.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === fileName.length - 1) return false;
+  const ext = fileName.slice(dotIdx);
+  return (
+    YOWASP_CPP_WORKSPACE_EXTENSIONS.has(ext) ||
+    YOWASP_CPP_WORKSPACE_EXTENSIONS.has(ext.toLowerCase())
+  );
+}
+
+function normalizeYoWaspTreePath(rawPath: string): string {
+  const segments = rawPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  return segments.length > 0 ? `/${segments.join('/')}` : '/';
+}
+
 /**
  * Converts `VirtualFS` workspace files, explicit source files, `BUILTIN_CPP_HEADERS`,
  * and `extraHeaders` into a YoWASP `Tree` suitable for `@yowasp/clang`.
@@ -1169,13 +1211,14 @@ export function buildYoWaspTreeFromVfs(
   outputPath?: string
 ): YoWaspTree {
   const tree: YoWaspTree = {};
+  const insertedPaths = new Set<string>();
   const normalizedOutput = outputPath
     ? outputPath.startsWith('/')
       ? outputPath
       : `/workspace/${outputPath.replace(/^\/+/, '')}`
     : '';
 
-  const walkDir = (dirPath: string, targetPrefix?: string) => {
+  const walkDir = (dirPath: string, targetPrefix?: string, filterCppFiles = false) => {
     if (!vfs.existsSync(dirPath) || typeof vfs.readdirSync !== 'function') return;
     let entries: string[];
     try {
@@ -1202,11 +1245,19 @@ export function buildYoWaspTreeFromVfs(
       }
       if (isDir) {
         const nextPrefix = targetPrefix ? `${targetPrefix}/${entry}` : undefined;
-        walkDir(fullPath, nextPrefix);
+        walkDir(fullPath, nextPrefix, filterCppFiles);
       } else {
+        if (filterCppFiles && !isCppWorkspaceFile(entry)) {
+          continue;
+        }
+        const destPath = targetPrefix ? `${targetPrefix}/${entry}` : fullPath;
+        const normalizedDest = normalizeYoWaspTreePath(destPath);
+        if (insertedPaths.has(normalizedDest)) {
+          continue;
+        }
         try {
-          const destPath = targetPrefix ? `${targetPrefix}/${entry}` : fullPath;
           insertPathIntoYoWaspTree(tree, destPath, readVfsFileBytes(vfs, fullPath));
+          insertedPaths.add(normalizedDest);
         } catch (err) {
           void err;
         }
@@ -1214,13 +1265,16 @@ export function buildYoWaspTreeFromVfs(
     }
   };
 
-  // Mount workspace files & project headers
-  walkDir('/workspace');
+  // Mount workspace C/C++ sources & project headers
+  walkDir('/workspace', undefined, true);
 
   // Ensure every explicitly requested source file is present (even outside /workspace or on minimal VFS mocks)
   for (const src of sourceFiles) {
+    const normalizedSrc = normalizeYoWaspTreePath(src);
+    if (insertedPaths.has(normalizedSrc)) continue;
     if (vfs.existsSync(src)) {
       insertPathIntoYoWaspTree(tree, src, readVfsFileBytes(vfs, src));
+      insertedPaths.add(normalizedSrc);
     }
   }
 
@@ -1239,10 +1293,11 @@ export function buildYoWaspTreeFromVfs(
       destPath = `/codelab-include/${hPath}`;
     }
     insertPathIntoYoWaspTree(tree, destPath, content);
+    insertedPaths.add(normalizeYoWaspTreePath(destPath));
   }
 
   // Also mirror any additional headers written directly into /usr/include in VFS
-  walkDir('/usr/include', '/codelab-include');
+  walkDir('/usr/include', '/codelab-include', false);
 
   // Ensure output directory exists in the YoWASP tree
   if (normalizedOutput) {
@@ -1502,6 +1557,7 @@ export class CppToolchainManager {
   private _clangCompiledBytes: Uint8Array | null = null;
   private _lldCompiledBytes: Uint8Array | null = null;
   private _yowaspPrefetched = false;
+  private _seededVfs = new WeakSet<CppVfsLike>();
 
   constructor(options: ExtendedCppExtensionOptions = {}) {
     const parsed = parseCppOptions(options);
@@ -1643,7 +1699,7 @@ export class CppToolchainManager {
           if (done) break;
           if (value) {
             loadedBytes += value.byteLength;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const now = performance.now();
             if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
               lastEmitAt = now;
               const percent = Math.min(
@@ -1803,7 +1859,7 @@ export class CppToolchainManager {
             if (progress && assetId) {
               progress.update(assetId, loadedBytes);
             } else {
-              const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const now = performance.now();
               if (lastEmitAt === 0 || now - lastEmitAt >= THROTTLE_MS) {
                 lastEmitAt = now;
                 const percent = Math.min(
@@ -2138,7 +2194,7 @@ export class CppToolchainManager {
                   ? 100
                   : Math.min(99, Math.round((loadedBytes / totalBytes) * 100))
                 : 0;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const now = performance.now();
             if (loadedBytes === 0 || loadedBytes >= totalBytes || now - lastEmitAt >= THROTTLE_MS) {
               lastEmitAt = now;
               const mbLoaded = (loadedBytes / (1024 * 1024)).toFixed(1);
@@ -2237,7 +2293,10 @@ export class CppToolchainManager {
       return { ok: false, exitCode: 1, wasmBinary: null, outputPath, stdout: '', stderr: msg };
     }
 
-    seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
+    if (vfs && (!this._seededVfs.has(vfs) || !vfs.existsSync('/usr/include/bits/stdc++.h'))) {
+      seedCppHeadersIntoVfs(vfs, this.options.extraHeaders);
+      this._seededVfs.add(vfs);
+    }
 
     let stdoutAcc = '';
     let stderrAcc = '';
@@ -2499,8 +2558,7 @@ export class CppToolchainManager {
     this.prepareVfs(vfs);
 
     const runtime =
-      (typeof globalThis !== 'undefined' &&
-        (globalThis as unknown as CppGlobalScope).CodeLabRuntime) ||
+      (globalThis as unknown as CppGlobalScope).CodeLabRuntime ||
       (typeof window !== 'undefined' && (window as unknown as CppGlobalScope).CodeLabRuntime);
 
     if (!runtime || typeof runtime.executeWasiModule !== 'function') {
@@ -2878,11 +2936,9 @@ export function registerCppCompilerOnRuntime(toolchain: CppToolchainManager): Cp
     };
   };
 
-  if (typeof globalThis !== 'undefined') {
-    const g = globalThis as unknown as CppGlobalScope;
-    g.__codelabCppCompiler = compilerFn;
-    g.__codelabCppToolchain = toolchain;
-  }
+  const g = globalThis as unknown as CppGlobalScope;
+  g.__codelabCppCompiler = compilerFn;
+  g.__codelabCppToolchain = toolchain;
   if (typeof window !== 'undefined') {
     const w = window as unknown as CppGlobalScope;
     w.__codelabCppCompiler = compilerFn;

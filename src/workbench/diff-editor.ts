@@ -8,7 +8,7 @@ import {
   getMonacoLanguageForFile,
   getMonacoThemeName,
   type MonacoNamespaceLike
-} from './intellisense';
+} from './intellisense-meta';
 
 export interface DiffMonacoDisposableLike {
   dispose: () => void;
@@ -85,8 +85,11 @@ export interface DiffWorkbenchHost {
   openFile?: (file: string) => void;
   applyReferenceSolution?: (targetFile?: string | null) => void | boolean;
   _saveState?: () => void;
+  _scheduleSaveState?: (delayMs?: number) => void;
+  _markFileDirty?: (file: string) => void;
   _markDirty?: (file: string) => void;
   _refreshGitDecorations?: () => void;
+  _syncActiveFileToView?: () => void;
   _openConfirmDialog?: (options: {
     title: string;
     description: string;
@@ -159,16 +162,6 @@ export function setDiffRenderSideBySidePreference(sideBySide: boolean): boolean 
     void _err;
   }
   return next;
-}
-
-export interface GitDiffOpenOptions {
-  staged?: boolean;
-  originalText: string;
-  modifiedText: string;
-  label?: string;
-  onStage?: () => void | Promise<void>;
-  onUnstage?: () => void | Promise<void>;
-  onDiscard?: () => void | Promise<void>;
 }
 
 export interface CustomDiffOpenOptions {
@@ -418,6 +411,10 @@ export class CodeLabDiffEditorManager {
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
     if (welcomeHost) welcomeHost.style.display = 'none';
 
+    const imagePreview =
+      this.workbench.container?.querySelector<HTMLElement>('#cl-image-preview') || null;
+    if (imagePreview) imagePreview.style.display = 'none';
+
     const fallbackWrap =
       this.workbench.container?.querySelector<HTMLElement>('#cl-fallback-wrap') || null;
     diffContainer.hidden = false;
@@ -458,125 +455,6 @@ export class CodeLabDiffEditorManager {
   }
 
   /**
-   * Opens a VS Code Source Control side-by-side (or inline) diff (`Working Tree` or `Index` vs `HEAD`).
-   */
-  public openGitDiff(file: string, opts: GitDiffOpenOptions): boolean {
-    const monaco = this.workbench?.monaco || getGlobalMonaco();
-    const hosts = this._ensureDiffContainer();
-    if (!hosts) return false;
-
-    const { diffContainer } = hosts;
-    this.isActive = true;
-    this.activeFile = file;
-    this.currentTarget = 'git';
-    this.renderSideBySide = getDiffRenderSideBySidePreference();
-
-    const staged = Boolean(opts.staged);
-    const titleLabel = opts.label || (staged ? `${file} (Index ↔ HEAD)` : `${file} (Working Tree)`);
-    const safeTitle = escapeHtml(titleLabel);
-    const hasMonaco = Boolean(
-      monaco?.editor &&
-      typeof monaco.editor.createDiffEditor === 'function' &&
-      typeof monaco.editor.createModel === 'function'
-    );
-
-    diffContainer.innerHTML = `
-      <div class="codelab-diff-toolbar">
-        <span class="codelab-diff-toolbar__title">
-          ${CL_ICONS.diff}
-          <span>${safeTitle}</span>
-        </span>
-        <div class="codelab-diff-toolbar__actions">
-          ${this._renderDiffNavAndLayoutControls(hasMonaco)}
-          ${
-            staged
-              ? opts.onUnstage
-                ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-unstage-btn" title="Unstage Changes">${CL_ICONS.minus || '−'} Unstage</button>`
-                : ''
-              : `${opts.onDiscard ? `<button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-discard-btn" title="Discard Changes">${CL_ICONS.discard || CL_ICONS.refresh} Discard</button>` : ''}
-               ${opts.onStage ? `<button type="button" class="codelab-btn codelab-btn--sm codelab-btn--primary" id="cl-git-diff-stage-btn" title="Stage Changes">${CL_ICONS.plus || '+'} Stage</button>` : ''}`
-          }
-          <button type="button" class="codelab-btn codelab-btn--sm" id="cl-git-diff-open-file-btn" title="Open File">Open File</button>
-          <button type="button" class="codelab-btn codelab-btn--sm" id="cl-diff-close-btn" title="Close Diff (Esc)" aria-label="Close Diff">${CL_ICONS.x}</button>
-        </div>
-      </div>
-      <div class="codelab-diff-host" id="cl-diff-editor-slot"></div>
-    `;
-
-    const slot = diffContainer.querySelector<HTMLElement>('#cl-diff-editor-slot');
-    if (
-      hasMonaco &&
-      monaco?.editor &&
-      typeof monaco.editor.createDiffEditor === 'function' &&
-      typeof monaco.editor.createModel === 'function' &&
-      slot
-    ) {
-      const resolvedTheme =
-        typeof this.workbench._resolvedTheme === 'function'
-          ? this.workbench._resolvedTheme()
-          : this.workbench.theme || 'dark';
-      const monacoTheme = getMonacoThemeName(resolvedTheme, monaco);
-      const lang = getMonacoLanguageForFile(file, this.workbench.lang);
-
-      this.diffEditor = monaco.editor.createDiffEditor(slot, {
-        readOnly: staged,
-        originalEditable: false,
-        theme: monacoTheme,
-        renderSideBySide: this.renderSideBySide,
-        automaticLayout: true,
-        minimap: { enabled: false },
-        scrollBeyondLastLine: false,
-        fontFamily:
-          '"Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
-        fontSize: Number(this.workbench._editorFontSize) || 13
-      });
-
-      const originalModel = monaco.editor.createModel(String(opts.originalText ?? ''), lang);
-      const modifiedModel = monaco.editor.createModel(String(opts.modifiedText ?? ''), lang);
-      this.originalModel = originalModel;
-      this.modifiedModel = modifiedModel;
-      this.diffEditor.setModel({
-        original: originalModel,
-        modified: modifiedModel
-      });
-
-      if (!staged) {
-        modifiedModel.onDidChangeContent(() => {
-          this.syncFileToWorkbench(file, modifiedModel.getValue());
-        });
-      }
-    } else if (slot) {
-      slot.innerHTML = renderFallbackUnifiedDiffHtml(opts.originalText, opts.modifiedText);
-    }
-
-    this._bindDiffNavAndLayoutControls(diffContainer);
-
-    diffContainer.querySelector('#cl-git-diff-stage-btn')?.addEventListener('click', async () => {
-      await opts.onStage?.();
-      this.closeInlineDiff();
-    });
-    diffContainer.querySelector('#cl-git-diff-unstage-btn')?.addEventListener('click', async () => {
-      await opts.onUnstage?.();
-      this.closeInlineDiff();
-    });
-    diffContainer.querySelector('#cl-git-diff-discard-btn')?.addEventListener('click', async () => {
-      await opts.onDiscard?.();
-      this.closeInlineDiff();
-    });
-    diffContainer.querySelector('#cl-git-diff-open-file-btn')?.addEventListener('click', () => {
-      this.closeInlineDiff();
-      if (typeof this.workbench.openFile === 'function') {
-        this.workbench.openFile(file);
-      }
-    });
-    diffContainer.querySelector('#cl-diff-close-btn')?.addEventListener('click', () => {
-      this.closeInlineDiff();
-    });
-
-    return true;
-  }
-
-  /**
    * Opens an arbitrary diff comparing two workspace files or a workspace file against clipboard text.
    * Keeps the right-hand file editable when `modifiedFile` belongs to `this.workbench.files`.
    */
@@ -589,7 +467,7 @@ export class CodeLabDiffEditorManager {
     const editableFile =
       opts.modifiedFile &&
       this.workbench.files &&
-      Object.prototype.hasOwnProperty.call(this.workbench.files, opts.modifiedFile)
+      Object.hasOwn(this.workbench.files, opts.modifiedFile)
         ? opts.modifiedFile
         : null;
 
@@ -794,9 +672,7 @@ export class CodeLabDiffEditorManager {
       (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
         ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
         : {});
-    const hasStarterSnapshot = Boolean(
-      starterMap && Object.prototype.hasOwnProperty.call(starterMap, file)
-    );
+    const hasStarterSnapshot = Boolean(starterMap && Object.hasOwn(starterMap, file));
     const revertTitle = hasStarterSnapshot
       ? 'Revert file to its original starter version'
       : 'No starter snapshot is available for this file';
@@ -805,9 +681,7 @@ export class CodeLabDiffEditorManager {
       (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
         ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
         : {});
-    const hasSolutionSnapshot = Boolean(
-      solutionMap && Object.prototype.hasOwnProperty.call(solutionMap, file)
-    );
+    const hasSolutionSnapshot = Boolean(solutionMap && Object.hasOwn(solutionMap, file));
     const applyTitle = hasSolutionSnapshot
       ? 'Apply reference solution to this file'
       : 'No reference solution snapshot is available for this file';
@@ -883,7 +757,7 @@ export class CodeLabDiffEditorManager {
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
           : {});
-      if (!currentStarterMap || !Object.prototype.hasOwnProperty.call(currentStarterMap, file)) {
+      if (!currentStarterMap || !Object.hasOwn(currentStarterMap, file)) {
         return;
       }
       const starterCode = currentStarterMap[file];
@@ -914,7 +788,7 @@ export class CodeLabDiffEditorManager {
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
           : {});
-      if (!currentSolutionMap || !Object.prototype.hasOwnProperty.call(currentSolutionMap, file)) {
+      if (!currentSolutionMap || !Object.hasOwn(currentSolutionMap, file)) {
         return;
       }
       if (typeof this.workbench.applyReferenceSolution === 'function') {
@@ -961,18 +835,23 @@ export class CodeLabDiffEditorManager {
         }
       }
     }
-    if (typeof this.workbench._saveState === 'function') {
-      this.workbench._saveState();
-    }
-    if (typeof this.workbench._markDirty === 'function') {
+    if (typeof this.workbench._markFileDirty === 'function') {
+      this.workbench._markFileDirty(file);
+    } else if (typeof this.workbench._markDirty === 'function') {
       this.workbench._markDirty(file);
+    }
+    if (typeof this.workbench._scheduleSaveState === 'function') {
+      this.workbench._scheduleSaveState();
+    } else if (typeof this.workbench._saveState === 'function') {
+      this.workbench._saveState();
     }
     if (typeof this.workbench._refreshGitDecorations === 'function') {
       this.workbench._refreshGitDecorations();
     }
   }
 
-  public closeInlineDiff(): void {
+  public closeInlineDiff(opts?: { skipSync?: boolean }): void {
+    const wasActive = this.isActive;
     this.isActive = false;
     const diffContainer = this.workbench.container?.querySelector<HTMLElement>(
       '#cl-inline-diff-container'
@@ -981,6 +860,7 @@ export class CodeLabDiffEditorManager {
       diffContainer.hidden = true;
       diffContainer.style.display = 'none';
     }
+    this._disposeEditorModels();
     const isWelcomeActive = this.workbench.activeFile === '__welcome__';
     const welcomeHost = this.workbench.container?.querySelector<HTMLElement>('#cl-welcome-host');
     const editorHost =
@@ -998,6 +878,13 @@ export class CodeLabDiffEditorManager {
         fallbackTextarea.style.display = '';
       }
     }
-    this._disposeEditorModels();
+    if (
+      wasActive &&
+      !(opts && opts.skipSync) &&
+      !isWelcomeActive &&
+      typeof this.workbench._syncActiveFileToView === 'function'
+    ) {
+      this.workbench._syncActiveFileToView();
+    }
   }
 }

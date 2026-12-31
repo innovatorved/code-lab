@@ -568,6 +568,18 @@ async function main() {
         assert.equal(host.querySelector('#cl-palette-input').value, '');
         wb.closeCommandPalette();
 
+        wb.openCommandPalette('line');
+        assert.equal(host.querySelector('#cl-palette-input').value, ':');
+        wb.closeCommandPalette();
+
+        wb.openCommandPalette('docSymbols');
+        assert.equal(host.querySelector('#cl-palette-input').value, '@');
+        wb.closeCommandPalette();
+
+        wb.openCommandPalette('wsSymbols');
+        assert.equal(host.querySelector('#cl-palette-input').value, '#');
+        wb.closeCommandPalette();
+
         // Render all views so their buttons are mounted in the DOM, then audit buttons
         wb.openSearchView({ query: 'console' });
         wb.openScmView();
@@ -592,6 +604,179 @@ async function main() {
             `nested <button> forbidden inside button (class=${btn.className})`
           );
         }
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  // ── F12b: Quick Open Line Jumps, Symbol Shortcuts & MRU Ranking ────────────
+  await runTest(
+    '[F12b] Quick Open parses :line[:col] and file:line[:col], binds Ctrl+g / Mod+Shift+o / Mod+t, and ranks MRU files/commands',
+    () => {
+      const { host, wb, cleanup } = mountFreshWorkbench({
+        labId: 'vw-f12b',
+        files: {
+          'src/alpha.js': 'line1\nline2\nline3\nline4\nline5\n',
+          'src/beta.js': 'function betaHelper() {\n  const x = 1;\n  return x + 2;\n}\n',
+          'src/gamma.js': 'export const gamma = 42;\n',
+          'notes:draft.txt': 'colon in filename\nsecond line\n'
+        }
+      });
+      try {
+        // 1. parseQuickOpenLocation edge cases (including filenames with colons)
+        assert.deepEqual(wb._parseQuickOpenLocation(':42'), {
+          fileQuery: '',
+          line: 42,
+          column: null,
+          isLineOnly: true
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation(':42:10'), {
+          fileQuery: '',
+          line: 42,
+          column: 10,
+          isLineOnly: true
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation('src/beta.js:3:5'), {
+          fileQuery: 'src/beta.js',
+          line: 3,
+          column: 5,
+          isLineOnly: false
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation('notes:draft.txt'), {
+          fileQuery: 'notes:draft.txt',
+          line: null,
+          column: null,
+          isLineOnly: false
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation('notes:draft.txt:2:4'), {
+          fileQuery: 'notes:draft.txt',
+          line: 2,
+          column: 4,
+          isLineOnly: false
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation(':0:0'), {
+          fileQuery: '',
+          line: 1,
+          column: 1,
+          isLineOnly: true
+        });
+        assert.deepEqual(wb._parseQuickOpenLocation(':abc'), {
+          fileQuery: '',
+          line: null,
+          column: null,
+          isLineOnly: true
+        });
+
+        // 2. Quick Open :line and :line:col navigation + clamping
+        wb.openFile('src/alpha.js');
+        wb.openCommandPalette('files');
+        wb._renderPaletteList(':3');
+        assert.equal(wb._currentPaletteItems.length, 1);
+        assert.equal(wb._currentPaletteItems[0].type, 'line');
+        wb._executePaletteSelection(0);
+        assert.equal(wb.activeFile, 'src/alpha.js');
+        assert.equal(wb.cursorPos.lineNumber, 3);
+        assert.equal(wb.cursorPos.column, 1);
+
+        wb.openCommandPalette('line');
+        wb._renderPaletteList(':4:3');
+        wb._executePaletteSelection(0);
+        assert.equal(wb.cursorPos.lineNumber, 4);
+        assert.equal(wb.cursorPos.column, 3);
+
+        // Out-of-range line/col clamps to valid bounds of src/alpha.js (6 lines including trailing newline)
+        wb.openCommandPalette('line');
+        wb._renderPaletteList(':9999:9999');
+        wb._executePaletteSelection(0);
+        assert.equal(wb.cursorPos.lineNumber, 6);
+        assert.equal(wb.cursorPos.column, 1);
+
+        // 3. file:line:col opens target file and reveals clamped line/col
+        wb.openCommandPalette('files');
+        wb._renderPaletteList('beta.js:2:8');
+        assert.ok(wb._currentPaletteItems.length >= 1);
+        assert.equal(wb._currentPaletteItems[0].id, 'src/beta.js');
+        wb._executePaletteSelection(0);
+        assert.equal(wb.activeFile, 'src/beta.js');
+        assert.equal(wb.cursorPos.lineNumber, 2);
+        assert.equal(wb.cursorPos.column, 8);
+
+        // 4. File-picker callback mode ignores :line parsing
+        let pickedFile = null;
+        wb.openCommandPalette('files', {
+          onSelectFile: (f) => {
+            pickedFile = f;
+          }
+        });
+        wb._renderPaletteList('notes:draft.txt');
+        assert.equal(wb._currentPaletteItems[0].id, 'notes:draft.txt');
+        wb._renderPaletteList(':2');
+        assert.equal(wb._currentPaletteItems.length, 0);
+        wb._renderPaletteList('notes:draft.txt');
+        wb._executePaletteSelection(0);
+        assert.equal(pickedFile, 'notes:draft.txt');
+
+        // 5. Default keybindings, Go menu items, and symbol commands
+        const menus = wb._getTopbarMenuDefinitions();
+        const goCmds = menus.go.filter((item) => !item.divider).map((item) => item.cmd);
+        assert.ok(goCmds.includes('go:symbol-editor'));
+        assert.ok(goCmds.includes('go:symbol-workspace'));
+
+        assert.ok(wb.commands.hasCommand('workbench.action.gotoSymbol'));
+        assert.ok(wb.commands.hasCommand('workbench.action.showAllSymbols'));
+        assert.equal(wb.keybindings.lookupKeybinding('workbench.action.gotoLine'), 'Ctrl+g');
+        assert.equal(wb.keybindings.lookupKeybinding('workbench.action.gotoSymbol'), 'Mod+Shift+o');
+        assert.equal(wb.keybindings.lookupKeybinding('workbench.action.showAllSymbols'), 'Mod+t');
+        assert.equal(
+          wb.keybindings.resolve({ key: 'g', ctrlKey: true })?.command,
+          'workbench.action.gotoLine'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: 'o', ctrlKey: true, shiftKey: true })?.command,
+          'workbench.action.gotoSymbol'
+        );
+        assert.equal(
+          wb.keybindings.resolve({ key: 't', ctrlKey: true })?.command,
+          'workbench.action.showAllSymbols'
+        );
+
+        wb._executeTopbarMenuCommand('go:symbol-editor');
+        assert.equal(host.querySelector('#cl-palette-input').value, '@');
+        wb.closeCommandPalette();
+
+        wb._executeTopbarMenuCommand('go:symbol-workspace');
+        assert.equal(host.querySelector('#cl-palette-input').value, '#');
+        wb.closeCommandPalette();
+
+        // 6. MRU ordering for files (empty query + filtering deleted files)
+        wb.openFile('src/gamma.js');
+        wb.openFile('src/alpha.js');
+        wb.openFile('src/beta.js');
+        wb.openCommandPalette('files');
+        const mruFiles = wb._currentPaletteItems.map((i) => i.id);
+        assert.deepEqual(mruFiles.slice(0, 3), ['src/beta.js', 'src/alpha.js', 'src/gamma.js']);
+        wb.closeCommandPalette();
+
+        // Deleted file is filtered out of MRU on render
+        delete wb.files['src/beta.js'];
+        wb.openCommandPalette('files');
+        const mruAfterDelete = wb._currentPaletteItems.map((i) => i.id);
+        assert.ok(!mruAfterDelete.includes('src/beta.js'));
+        assert.equal(mruAfterDelete[0], 'src/alpha.js');
+        wb.closeCommandPalette();
+
+        // 7. MRU ordering for commands (empty query ranks recently executed command first)
+        wb.openCommandPalette('commands');
+        wb._renderPaletteList('> Toggle Zen Mode');
+        const zenItem = wb._currentPaletteItems.find((i) => i.id === 'toggle-zen-mode');
+        assert.ok(zenItem, 'expected toggle-zen-mode command in palette');
+        const zenIdx = wb._currentPaletteItems.indexOf(zenItem);
+        wb._executePaletteSelection(zenIdx);
+
+        wb.openCommandPalette('commands');
+        assert.equal(wb._currentPaletteItems[0].id, 'toggle-zen-mode');
+        wb.closeCommandPalette();
       } finally {
         cleanup();
       }
@@ -699,6 +884,29 @@ async function main() {
         assert.deepEqual(cmds, ['help:welcome', 'help:shortcuts', 'help:about']);
       } finally {
         unsafe.cleanup();
+      }
+
+      // Protocol-relative URLs are also rejected by sanitizeUrl() and omitted from the Help menu
+      const protocolRelative = mountFreshWorkbench({
+        labId: 'vw-f13-proto-relative',
+        helpLinks: {
+          documentation: '//example.invalid/docs',
+          releaseNotes: '/\\example.invalid/notes',
+          reportIssue: '\\\\example.invalid/issues'
+        }
+      });
+      try {
+        const links = protocolRelative.wb._getHelpLinks();
+        assert.equal(links.documentation, null);
+        assert.equal(links.releaseNotes, null);
+        assert.equal(links.reportIssue, null);
+        const cmds = protocolRelative.wb
+          ._getTopbarMenuDefinitions()
+          .help.filter((item) => !item.divider)
+          .map((item) => item.cmd);
+        assert.deepEqual(cmds, ['help:welcome', 'help:shortcuts', 'help:about']);
+      } finally {
+        protocolRelative.cleanup();
       }
     }
   );

@@ -3,6 +3,7 @@ export {
   type SqlEditorMode,
   type SqlThemeMode,
   type SqlColumnSchema,
+  type SqlIndexSchema,
   type SqlTableSchema,
   type SqlFunctionSchema,
   type SqlSchema,
@@ -16,7 +17,16 @@ export {
   type SqlRunnerStepInfo,
   type SqlRunnerRequest,
   type SqlRunnerVerification,
+  type SqlResultSet,
+  type SqlNormalizedResultSet,
   type SqlRunnerResult,
+  type SqlExportFormat,
+  type SqlExportAction,
+  type SqlCsvSerializeOptions,
+  type SqlJsonSerializeOptions,
+  type SqlMarkdownSerializeOptions,
+  type SqlResultsViewerOptions,
+  type SqlResultsViewerInstance,
   type SqlRunnerFn
 } from './types';
 
@@ -36,6 +46,42 @@ export { type ParsedSqlContext, extractTableAliases, completeSql } from './compl
 
 export { parseSqlEngineError } from './diagnostics';
 
+export {
+  normalizeSqlResultSet,
+  normalizeSqlResultSets,
+  serializeSqlResultToCsv,
+  serializeSqlResultToJson,
+  serializeSqlResultToMarkdown
+} from './results-export';
+
+export { createSqlResultsViewer } from './results-viewer';
+
 export { SQL_EDITOR_CSS, ensureSqlStylesInjected } from './styles';
 
 export { createSqlEditor } from './sql-editor';
+
+export {
+  MAX_SQL_HISTORY_ENTRIES,
+  type SqlRunMode,
+  type SqlHistoryEntry,
+  type SqlVerificationSnapshot,
+  type SqlResultSnapshot,
+  type SqlSchemaRenderOptions,
+  type SqlDrawerRenderOptions,
+  type SqliteDatabaseLike,
+  type SqliteDatabaseCtor,
+  formatSqlIdentifier,
+  buildQuickPreviewQuery,
+  normalizeSqlSchema,
+  introspectSqliteSchema,
+  renderSqlSchemaTreeHtml,
+  createSqlHistoryEntry,
+  appendSqlHistoryEntry,
+  serializeSqlHistoryForStorage,
+  hydrateSqlHistoryFromStorage,
+  renderSqlResultsDrawerHtml,
+  handleSqlSchemaTreeKeydown,
+  type SqlStudioHost,
+  dispatchSqlStudioClick,
+  dispatchSqlStudioAction
+} from './studio';

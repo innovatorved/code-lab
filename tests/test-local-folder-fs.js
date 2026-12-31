@@ -56,10 +56,16 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
   let clock = 1700000000000;
   let activeWritables = 0;
   let maxConcurrentWritables = 0;
+  let activeReads = 0;
+  let maxConcurrentReads = 0;
+  let activeOps = 0;
+  let maxConcurrentOps = 0;
+  let getFileCalls = 0;
   const opLog = [];
   let permissionState = opts.permission || 'granted';
   let requestResult = opts.requestResult || 'granted';
   let failNextWrite = null;
+  const failReadNames = opts.failReadNames || null;
 
   function makeDirNode(name) {
     return { kind: 'directory', name, children: new Map() };
@@ -146,21 +152,49 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
         return node.name;
       },
       async getFile() {
-        const snapshot = new Uint8Array(node.bytes);
-        const lm = node.lastModified;
-        return {
-          size: snapshot.byteLength,
-          lastModified: lm,
-          async arrayBuffer() {
-            return snapshot.buffer.slice(
-              snapshot.byteOffset,
-              snapshot.byteOffset + snapshot.byteLength
-            );
-          },
-          async text() {
-            return decoder.decode(snapshot);
+        getFileCalls++;
+        if (failReadNames && failReadNames.has(node.name)) {
+          throw makeDomError('NotReadableError', `Failed to read: ${node.name}`);
+        }
+        activeReads++;
+        activeOps++;
+        if (activeReads > maxConcurrentReads) maxConcurrentReads = activeReads;
+        if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+        try {
+          if (opts.readDelayMs) {
+            await new Promise((r) => setTimeout(r, opts.readDelayMs));
           }
-        };
+          const snapshot = new Uint8Array(node.bytes);
+          const lm = node.lastModified;
+          return {
+            size: snapshot.byteLength,
+            lastModified: lm,
+            async arrayBuffer() {
+              activeReads++;
+              activeOps++;
+              if (activeReads > maxConcurrentReads) maxConcurrentReads = activeReads;
+              if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+              try {
+                if (opts.readDelayMs) {
+                  await new Promise((r) => setTimeout(r, opts.readDelayMs));
+                }
+                return snapshot.buffer.slice(
+                  snapshot.byteOffset,
+                  snapshot.byteOffset + snapshot.byteLength
+                );
+              } finally {
+                activeReads--;
+                activeOps--;
+              }
+            },
+            async text() {
+              return decoder.decode(snapshot);
+            }
+          };
+        } finally {
+          activeReads--;
+          activeOps--;
+        }
       },
       async createWritable() {
         if (failNextWrite) {
@@ -285,12 +319,21 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
         opLog.push(`remove:${name}`);
       },
       async *entries() {
-        for (const [entryName, child] of dirNode.children.entries()) {
-          if (child.kind === 'directory') {
-            yield [entryName, wrapDirHandle(child)];
-          } else {
-            yield [entryName, wrapFileHandle(child, dirNode)];
+        activeOps++;
+        if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+        try {
+          if (opts.dirDelayMs) {
+            await new Promise((r) => setTimeout(r, opts.dirDelayMs));
           }
+          for (const [entryName, child] of dirNode.children.entries()) {
+            if (child.kind === 'directory') {
+              yield [entryName, wrapDirHandle(child)];
+            } else {
+              yield [entryName, wrapFileHandle(child, dirNode)];
+            }
+          }
+        } finally {
+          activeOps--;
         }
       }
     };
@@ -304,6 +347,9 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
     externalDelete,
     opLog,
     getMaxConcurrentWritables: () => maxConcurrentWritables,
+    getMaxConcurrentReads: () => maxConcurrentReads,
+    getMaxConcurrentOps: () => maxConcurrentOps,
+    getFileCallCount: () => getFileCalls,
     setPermission: (p) => {
       permissionState = p;
     },
@@ -769,6 +815,555 @@ async function main() {
         );
       } finally {
         if (origPicker !== undefined) globalThis.showDirectoryPicker = origPicker;
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L12] LocalDirectoryBackend rejects traversal segments, NUL bytes, and out-of-workspace absolute paths',
+    async () => {
+      const mock = createMockFs('traversal-guard', { 'src/app.ts': 'export const ok = 1;\n' });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+      const enc = new TextEncoder();
+
+      const invalidPaths = [
+        '/workspace/../traversal-canary.txt',
+        '../entry-canary.txt',
+        '..\\win-canary.txt',
+        'src/../escape.txt',
+        'src/..\\escape.txt',
+        './dot-canary.txt',
+        '/workspace/./dot-canary.txt',
+        '.',
+        'src/nul\0byte.txt',
+        '\0',
+        '/etc/passwd',
+        '/',
+        '/workspace-other/escape.txt',
+        '\\etc\\passwd'
+      ];
+
+      for (const badPath of invalidPaths) {
+        await assert.rejects(
+          () => backend.writeTextFile(badPath, 'canary-text'),
+          (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+          `writeTextFile must reject "${badPath}" with ERR_INVALID_ARGUMENT`
+        );
+        await assert.rejects(
+          () => backend.writeEntry(badPath, enc.encode('canary-entry')),
+          (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+          `writeEntry must reject "${badPath}" with ERR_INVALID_ARGUMENT`
+        );
+      }
+
+      // Ensure no canary files were created in rootHandle
+      assert.equal(mock.existsOnDisk('traversal-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('entry-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('win-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('etc/passwd'), false);
+
+      // Valid relative paths and valid /workspace paths continue to work
+      await backend.writeTextFile('/workspace/src/valid.ts', 'valid-abs');
+      assert.equal(mock.readDiskText('src/valid.ts'), 'valid-abs');
+      await backend.writeEntry('src\\win-valid.ts', enc.encode('valid-rel'));
+      assert.equal(mock.readDiskText('src/win-valid.ts'), 'valid-rel');
+      assert.equal(backend.getTrackedMeta(''), undefined);
+      assert.equal(backend.getTrackedMeta('/workspace'), undefined);
+    }
+  );
+
+  await runTest(
+    '[L13] scanWorkspace returns null-prototype textFiles without prototype key collisions',
+    async () => {
+      const initial = Object.create(null);
+      initial['__proto__'] = 'proto-file-content';
+      initial['index.js'] = 'console.log(1);\n';
+      const mock = createMockFs('proto-safe', initial);
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+
+      const scan = await backend.scanWorkspace();
+      assert.equal(
+        Object.getPrototypeOf(scan.textFiles),
+        null,
+        'scan.textFiles must have a null prototype'
+      );
+      assert.equal(
+        typeof scan.textFiles['constructor'],
+        'undefined',
+        'Object.prototype keys like constructor must not be exposed'
+      );
+      assert.equal(
+        Object.hasOwn(scan.textFiles, '__proto__'),
+        true,
+        '__proto__ filename must be stored as an own property'
+      );
+      assert.equal(scan.textFiles['__proto__'], 'proto-file-content');
+      assert.equal(scan.textFiles['index.js'], 'console.log(1);\n');
+
+      // Workbench _applyLocalWorkspaceScan must preserve null-prototype isolation
+      const { wb, cleanup } = mountWorkbench({ labId: 'local-proto-lab' });
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        assert.equal(
+          Object.getPrototypeOf(wb.files),
+          null,
+          'wb.files must have a null prototype after local workspace scan'
+        );
+        assert.equal(typeof wb.files['constructor'], 'undefined');
+        assert.equal(wb.files['__proto__'], 'proto-file-content');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L14] LocalDirectoryBackend.scanWorkspace runs concurrent reads within configured scanConcurrency bound',
+    async () => {
+      const files = {};
+      for (let d = 0; d < 6; d++) {
+        for (let f = 0; f < 4; f++) {
+          files[`dir${d}/file${f}.txt`] = `content-${d}-${f}`;
+        }
+      }
+
+      // Custom scanConcurrency bound of 4
+      const boundedMock = createMockFs('bounded-scan', files, { readDelayMs: 5, dirDelayMs: 5 });
+      const boundedBackend = new Modular.LocalDirectoryBackend(boundedMock.handle, {
+        scanConcurrency: 4
+      });
+      const boundedScan = await boundedBackend.scanWorkspace();
+      assert.equal(boundedScan.files.size, 24);
+      assert.equal(boundedScan.folders.size, 6);
+      assert.equal(boundedScan.truncatedByFileLimit, false);
+      assert.ok(
+        boundedMock.getMaxConcurrentReads() > 1,
+        `expected parallel file reads (>1), got ${boundedMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        boundedMock.getMaxConcurrentReads() <= 4,
+        `expected peak concurrent reads <= 4, got ${boundedMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        boundedMock.getMaxConcurrentOps() <= 4,
+        `expected peak concurrent FS ops <= 4, got ${boundedMock.getMaxConcurrentOps()}`
+      );
+
+      // Default scanConcurrency (16)
+      const largeFiles = {};
+      for (let i = 0; i < 32; i++) {
+        largeFiles[`pkg${i % 8}/mod${i}.js`] = `export const v = ${i};\n`;
+      }
+      const defaultMock = createMockFs('default-concurrency', largeFiles, { readDelayMs: 5 });
+      const defaultBackend = new Modular.LocalDirectoryBackend(defaultMock.handle);
+      const defaultScan = await defaultBackend.scanWorkspace();
+      assert.equal(defaultScan.files.size, 32);
+      assert.ok(
+        defaultMock.getMaxConcurrentReads() > 1,
+        `expected parallel file reads with default concurrency, got ${defaultMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        defaultMock.getMaxConcurrentReads() <= 16,
+        `expected default concurrency bound <= 16, got ${defaultMock.getMaxConcurrentReads()}`
+      );
+    }
+  );
+
+  await runTest(
+    '[L15] LocalDirectoryBackend.scanWorkspace enforces maxFiles truncation under concurrent reads',
+    async () => {
+      const files = {};
+      for (let i = 0; i < 30; i++) {
+        files[`src/file-${String(i).padStart(2, '0')}.txt`] = `payload-${i}`;
+      }
+      const mock = createMockFs('maxfiles-concurrent', files, { readDelayMs: 4 });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle, {
+        maxFiles: 5,
+        scanConcurrency: 12
+      });
+      const scan = await backend.scanWorkspace();
+      assert.equal(scan.truncatedByFileLimit, true);
+      assert.equal(scan.files.size, 5, 'files.size must never exceed maxFiles');
+      assert.equal(
+        Object.keys(scan.textFiles).length,
+        5,
+        'textFiles count must never exceed maxFiles'
+      );
+      assert.equal(scan.metadata.size, 5, 'metadata must not store truncated files');
+      assert.ok(
+        mock.getFileCallCount() < 30,
+        `workers must stop starting new reads once maxFiles is reached (got ${mock.getFileCallCount()} calls)`
+      );
+
+      // Exact-fit count must not mark truncatedByFileLimit
+      const exactFiles = {
+        'a.txt': 'a',
+        'b.txt': 'b',
+        'c.txt': 'c',
+        'd.txt': 'd',
+        'e.txt': 'e'
+      };
+      const exactMock = createMockFs('exact-maxfiles', exactFiles, { readDelayMs: 3 });
+      const exactBackend = new Modular.LocalDirectoryBackend(exactMock.handle, {
+        maxFiles: 5,
+        scanConcurrency: 12
+      });
+      const exactScan = await exactBackend.scanWorkspace();
+      assert.equal(exactScan.truncatedByFileLimit, false);
+      assert.equal(exactScan.files.size, 5);
+    }
+  );
+
+  await runTest(
+    '[L16] LocalDirectoryBackend.scanWorkspace enforces maxTotalBytes and mixed filtering under concurrency',
+    async () => {
+      const hundredBytes = 'x'.repeat(100);
+      const files = {
+        'node_modules/ignored/index.js': 'ignored',
+        '.git/HEAD': 'ref: refs/heads/main',
+        '.git/config': '[core]',
+        '.git/description': 'desc',
+        'assets/bin.dat': new Uint8Array([0, 1, 2, 3, 4]),
+        'docs/oversized.txt': 'y'.repeat(300),
+        'docs/broken.txt': 'unreadable'
+      };
+      for (let i = 0; i < 8; i++) {
+        files[`src/f${i}.txt`] = hundredBytes;
+      }
+
+      const mock = createMockFs('mixed-concurrent', files, {
+        readDelayMs: 3,
+        failReadNames: new Set(['broken.txt'])
+      });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle, {
+        maxFileBytes: 250,
+        maxTotalBytes: 350,
+        scanConcurrency: 8,
+        includeGit: true,
+        maxGitFiles: 1
+      });
+      const scan = await backend.scanWorkspace();
+
+      let acceptedBytes = 0;
+      for (const bytes of scan.files.values()) {
+        acceptedBytes += bytes.byteLength;
+      }
+      assert.ok(
+        acceptedBytes <= 350,
+        `accepted bytes (${acceptedBytes}) must never exceed maxTotalBytes (350)`
+      );
+      assert.equal(scan.skippedBinary, 1, 'should skip binary file');
+      assert.equal(
+        scan.metadata.has('assets/bin.dat'),
+        true,
+        'should record metadata for readable non-oversized file before binary filtering'
+      );
+      assert.ok(
+        backend.getTrackedMeta('assets/bin.dat'),
+        'backend.fileMeta should be updated when scan finishes'
+      );
+      assert.equal(
+        scan.skippedOversized,
+        1 +
+          (8 -
+            (scan.files.size -
+              (scan.files.has('.git/HEAD') ||
+              scan.files.has('.git/config') ||
+              scan.files.has('.git/description')
+                ? 1
+                : 0))),
+        'oversized single file and files exceeding maxTotalBytes should be counted in skippedOversized'
+      );
+      assert.equal(
+        scan.skippedIgnored,
+        4,
+        'should count node_modules dir (1) + excess .git files (2) + per-file read error (1)'
+      );
+      assert.equal(scan.truncatedByFileLimit, false);
+      assert.equal(scan.folders.has('src'), true);
+      assert.equal(scan.folders.has('assets'), true);
+      assert.equal(scan.folders.has('docs'), true);
+      assert.equal(scan.folders.has('.git'), true);
+      assert.equal(scan.folders.has('node_modules'), false);
+    }
+  );
+
+  await runTest(
+    '[L17] Multi-file replace and workspace undo sync to local disk within autosave delay and respect files.autoSave',
+    async () => {
+      const mock = createMockFs('replace-project', {
+        'a.js': 'const foo = 1;\n',
+        'b.js': 'export const x = foo + 2;\n'
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-replace-sync',
+        settings: { 'files.autoSave': 'afterDelay', 'files.autoSaveDelay': 60 }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // Multi-file replace marks both files dirty and syncs to disk after autosave delay
+        const res = wb.replaceInWorkspace({ query: 'foo', replacement: 'bar' });
+        assert.equal(res.filesAffected.length, 2);
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const bar = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = bar + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 0, 'dirty flags should clear after disk writes succeed');
+
+        // Workspace undo marks both files dirty and syncs restored content back to disk
+        const undone = wb.undoLastReplace();
+        assert.ok(undone && undone.restoredFiles && undone.restoredFiles.length === 2);
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const foo = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = foo + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 0);
+
+        // Respect files.autoSave: 'off' — edits stay dirty and do NOT auto-write to disk
+        wb.configuration.setUserSetting('files.autoSave', 'off');
+        wb.replaceInWorkspace({ query: 'foo', replacement: 'baz' });
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+        assert.equal(wb._dirtyFiles.has('b.js'), true);
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('a.js'), 'const foo = 1;\n');
+        assert.equal(mock.readDiskText('b.js'), 'export const x = foo + 2;\n');
+        assert.equal(wb._dirtyFiles.size, 2, 'files must remain dirty when autoSave is off');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L18] Inline diff editor syncFileToWorkbench marks file dirty and syncs to mounted local folder',
+    async () => {
+      const mock = createMockFs('diff-sync-project', {
+        'app.js': 'const v = 1;\n'
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-diff-sync',
+        settings: { 'files.autoSave': 'afterDelay', 'files.autoSaveDelay': 60 }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        const DiffCls =
+          CodeLab.CodeLabWorkbenchComponents &&
+          CodeLab.CodeLabWorkbenchComponents.CodeLabDiffEditorManager;
+        assert.ok(DiffCls, 'Expected CodeLabDiffEditorManager to be exposed');
+        const mgr = new DiffCls(wb);
+
+        mgr.syncFileToWorkbench('app.js', 'const v = 42;\n');
+        assert.equal(wb._dirtyFiles.has('app.js'), true, 'inline diff edit must mark file dirty');
+        await new Promise((r) => setTimeout(r, 110));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('app.js'), 'const v = 42;\n');
+        assert.equal(wb._dirtyFiles.has('app.js'), false, 'dirty flag clears after disk write');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L19] Refresh from disk with dirty files prompts and supports Cancel, Save and Refresh, Discard and Reload, and aborts on failed/canceled save',
+    async () => {
+      const mock = createMockFs('refresh-guard-project', {
+        'a.js': 'a-v1',
+        'b.js': 'b-v1'
+      });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-refresh-guard',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // Make a.js dirty and externally modify b.js on disk
+        wb.files['a.js'] = 'a-local-dirty';
+        wb._markFileDirty('a.js');
+        mock.externalModify('b.js', 'b-disk-v2');
+
+        // Case 1: Clicking status bar pill opens confirmation modal; Cancel preserves dirty edit
+        const statusBtn = host.querySelector('#cl-status-local-folder');
+        assert.ok(statusBtn);
+        statusBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+        const modal = host.querySelector('#local-refresh-dirty-modal');
+        assert.ok(modal, 'dirty refresh must open confirmation modal');
+        assert.ok(modal.textContent.includes('1 file'), 'modal must display dirty file count');
+        const cancelBtn = host.querySelector('[data-cl-action="local-refresh-cancel"]');
+        assert.ok(cancelBtn);
+        cancelBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(wb.files['a.js'], 'a-local-dirty', 'Cancel must preserve dirty edits');
+        assert.equal(wb.files['b.js'], 'b-v1', 'Cancel must not overwrite workspace from disk');
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+
+        // Case 2: Save and Refresh aborts if a disk write fails
+        mock.failNextWriteWith(new Error('IO failure'));
+        const failedRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const saveBtn1 = host.querySelector('[data-cl-action="local-refresh-save"]');
+        assert.ok(saveBtn1);
+        saveBtn1.click();
+        assert.equal(await failedRefresh, false, 'Save and Refresh must abort when write fails');
+        assert.equal(wb.files['a.js'], 'a-local-dirty');
+        assert.equal(wb._dirtyFiles.has('a.js'), true);
+
+        // Case 3: Save and Refresh flushes dirty file then pulls external disk changes
+        const saveRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const saveBtn2 = host.querySelector('[data-cl-action="local-refresh-save"]');
+        assert.ok(saveBtn2);
+        saveBtn2.click();
+        assert.equal(await saveRefresh, true);
+        assert.equal(mock.readDiskText('a.js'), 'a-local-dirty');
+        assert.equal(wb.files['a.js'], 'a-local-dirty');
+        assert.equal(wb.files['b.js'], 'b-disk-v2');
+        assert.equal(wb._dirtyFiles.size, 0);
+
+        // Case 4: Discard and Reload discards local dirty edit and loads disk content
+        wb.files['a.js'] = 'a-to-discard';
+        wb._markFileDirty('a.js');
+        mock.externalModify('a.js', 'a-disk-v3');
+        const discardRefresh = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const discardBtn = host.querySelector('[data-cl-action="local-refresh-discard"]');
+        assert.ok(discardBtn);
+        discardBtn.click();
+        assert.equal(await discardRefresh, true);
+        assert.equal(wb.files['a.js'], 'a-disk-v3');
+        assert.equal(wb._dirtyFiles.size, 0);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L20] Canceling a conflict modal keeps the file dirty and a subsequent refresh prompts before discarding',
+    async () => {
+      const mock = createMockFs('conflict-dirty-refresh', { 'note.txt': 'v1' });
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-conflict-dirty-refresh',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        mock.externalModify('note.txt', 'external-v2');
+        wb.files['note.txt'] = 'editor-v2';
+
+        // Cancel conflict modal -> file stays dirty
+        const syncPromise = wb._syncFileToLocalDisk('note.txt', wb.files['note.txt']);
+        await new Promise((r) => setTimeout(r, 15));
+        host.querySelector('[data-cl-action="local-conflict-cancel"]').click();
+        assert.equal(await syncPromise, false);
+        assert.equal(
+          wb._dirtyFiles.has('note.txt'),
+          true,
+          'canceled conflict must keep file dirty'
+        );
+
+        // Subsequent refresh prompts before discarding
+        const refreshPromise = wb.refreshLocalFolder();
+        await new Promise((r) => setTimeout(r, 15));
+        const modal = host.querySelector('#local-refresh-dirty-modal');
+        assert.ok(modal, 'refresh after canceled conflict must prompt before discarding');
+        host.querySelector('[data-cl-action="local-refresh-cancel"]').click();
+        assert.equal(await refreshPromise, false);
+        assert.equal(wb.files['note.txt'], 'editor-v2');
+        assert.equal(wb._dirtyFiles.has('note.txt'), true);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L21] NotAllowedError transitions banner and status bar to re-authorize state, and clicking either re-grants permission and flushes dirty files without unmounting',
+    async () => {
+      const mock = createMockFs(
+        'reauth-project',
+        { 'app.js': 'v1' },
+        { permission: 'granted', requestResult: 'denied' }
+      );
+      const { host, wb, cleanup } = mountWorkbench({
+        labId: 'local-reauth-lab',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        const initialBackend = wb._localFolderBackend;
+
+        // Trigger NotAllowedError on write
+        mock.failNextWriteWith(makeDomError('NotAllowedError', 'Write permission revoked'));
+        wb.files['app.js'] = 'v2-unsaved';
+        wb._markFileDirty('app.js');
+        const ok = await wb._syncFileToLocalDisk('app.js', wb.files['app.js']);
+        assert.equal(ok, false);
+
+        // Verify permission-required state, banner visible with Re-authorize Folder, status bar pill updated
+        const state1 = wb.getLocalFolderState();
+        assert.equal(state1.mounted, true, 'must not unmount on NotAllowedError');
+        assert.equal(state1.syncState, 'permission-required');
+        assert.equal(state1.permissionRequired, true);
+        assert.equal(wb._localFolderBackend, initialBackend);
+        assert.equal(wb._dirtyFiles.has('app.js'), true);
+
+        const banner = host.querySelector('#cl-local-folder-banner');
+        const bannerBtn = host.querySelector('[data-cl-action="local-folder-reconnect"]');
+        const statusBtn = host.querySelector('#cl-status-local-folder');
+        assert.equal(banner.style.display, 'flex', 'banner must surface on NotAllowedError');
+        assert.equal(bannerBtn.textContent, 'Re-authorize Folder');
+        assert.equal(statusBtn.getAttribute('data-local-sync'), 'permission-required');
+        assert.ok(statusBtn.textContent.includes('Re-authorize'));
+
+        // Denied re-auth preserves mount, in-memory edits, and dirty flags
+        const deniedRes = await wb.reauthorizeLocalFolder();
+        assert.equal(deniedRes, false);
+        assert.equal(wb._localFolderBackend, initialBackend, 'denied re-auth must not unmount');
+        assert.equal(wb.files['app.js'], 'v2-unsaved');
+        assert.equal(wb._dirtyFiles.has('app.js'), true);
+        assert.equal(wb.getLocalFolderState().syncState, 'permission-required');
+
+        // Clicking status bar pill when permission is granted re-authorizes and flushes dirty files
+        mock.setRequestResult('granted');
+        statusBtn.click();
+        await new Promise((r) => setTimeout(r, 25));
+        await wb.flushLocalFolderWrites();
+        assert.equal(wb._localFolderBackend, initialBackend, 're-auth must keep same backend');
+        assert.equal(mock.readDiskText('app.js'), 'v2-unsaved', 'dirty file must flush to disk');
+        assert.equal(wb._dirtyFiles.size, 0, 'dirty flag must clear after flush');
+        assert.equal(wb.getLocalFolderState().syncState, 'synced');
+        assert.equal(banner.style.display, 'none', 'banner must hide after re-authorization');
+
+        // Also verify clicking the banner's Re-authorize Folder button works
+        mock.failNextWriteWith(makeDomError('NotAllowedError', 'Write permission revoked again'));
+        wb.files['app.js'] = 'v3-via-banner';
+        wb._markFileDirty('app.js');
+        assert.equal(await wb._syncFileToLocalDisk('app.js', wb.files['app.js']), false);
+        assert.equal(banner.style.display, 'flex');
+
+        bannerBtn.click();
+        await new Promise((r) => setTimeout(r, 25));
+        await wb.flushLocalFolderWrites();
+        assert.equal(mock.readDiskText('app.js'), 'v3-via-banner');
+        assert.equal(wb._dirtyFiles.size, 0);
+        assert.equal(wb.getLocalFolderState().syncState, 'synced');
+        assert.equal(banner.style.display, 'none');
+      } finally {
         cleanup();
       }
     }

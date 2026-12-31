@@ -713,6 +713,166 @@ async function run() {
     }
   });
 
+  await test('SW28 /__codelab_stdin/ rejects non-POST methods, missing/invalid tokens, and preview clients', async () => {
+    const wbClient = {
+      id: 'workbench-1',
+      url: 'https://example.com/',
+      postMessage(msg, ports) {
+        defaultReply(msg, ports && ports[0]);
+      }
+    };
+    const previewClient = {
+      id: 'preview-iframe-1',
+      url: 'https://example.com/__preview/3000/',
+      postMessage() {}
+    };
+    const { listeners } = loadWorker({
+      clients: [wbClient, previewClient],
+      onDispatch: defaultReply
+    });
+    const validToken = 'stdin-secret-token-1234567890';
+    // Register token via authenticated workbench handshake
+    const handshakeChannel = new MessageChannel();
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', stdinToken: validToken },
+      source: wbClient,
+      ports: [handshakeChannel.port2]
+    });
+
+    // 1. Non-POST -> 405
+    const getRes = await fireFetch(
+      listeners,
+      new Request('https://example.com/__codelab_stdin/', { method: 'GET' })
+    );
+    assert.equal(getRes.status, 405);
+
+    // 2. Missing token -> 403
+    const noTokRes = await fireFetch(
+      listeners,
+      new Request('https://example.com/__codelab_stdin/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Name: ' })
+      })
+    );
+    assert.equal(noTokRes.status, 403);
+
+    // 3. Wrong token -> 403
+    const badTokRes = await fireFetch(
+      listeners,
+      new Request('https://example.com/__codelab_stdin/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CodeLab-Stdin-Token': 'wrong-token-0000000000'
+        },
+        body: JSON.stringify({ prompt: 'Name: ' })
+      })
+    );
+    assert.equal(badTokRes.status, 403);
+
+    // 4. Preview iframe client (even with valid token) -> 403
+    let previewPending;
+    listeners.fetch({
+      request: new Request('https://example.com/__preview/3000/'),
+      resultingClientId: 'preview-iframe-1',
+      respondWith: (p) => {
+        previewPending = p;
+      }
+    });
+    await previewPending;
+
+    let stdinPending;
+    listeners.fetch({
+      request: new Request('https://example.com/__codelab_stdin/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CodeLab-Stdin-Token': validToken
+        },
+        body: JSON.stringify({ prompt: 'Steal stdin' })
+      }),
+      clientId: 'preview-iframe-1',
+      respondWith: (p) => {
+        stdinPending = p;
+      }
+    });
+    const previewStdinRes = await stdinPending;
+    assert.equal(previewStdinRes.status, 403);
+  });
+
+  await test('SW29 /__codelab_stdin/ forwards authenticated POST to verified workbench via CODELAB_SW_STDIN', async () => {
+    const validToken = 'stdin-auth-token-abcdef123456';
+    const received = [];
+    const { listeners } = loadWorker({
+      onDispatch: (msg, port) => {
+        received.push(msg);
+        if (msg && msg.type === 'CODELAB_SW_STDIN') {
+          port.postMessage({ status: 'ok', value: 'Ada Lovelace' });
+          return;
+        }
+        port.postMessage({ status: 200, headers: {}, body: 'ok' });
+      }
+    });
+
+    const handshakeChannel = new MessageChannel();
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', stdinToken: validToken },
+      source: { id: 'workbench-1', url: 'https://example.com/' },
+      ports: [handshakeChannel.port2]
+    });
+
+    const res = await fireFetch(
+      listeners,
+      new Request('https://example.com/__codelab_stdin/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CodeLab-Stdin-Token': validToken
+        },
+        body: JSON.stringify({ reqId: '7', prompt: 'Enter name: ', stdoutSeq: 3 })
+      })
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    const body = await res.json();
+    assert.deepEqual(body, { status: 'ok', value: 'Ada Lovelace' });
+    assert.equal(received.length, 1);
+    assert.equal(received[0].type, 'CODELAB_SW_STDIN');
+    assert.equal(received[0].token, validToken);
+    assert.equal(received[0].prompt, 'Enter name: ');
+    assert.equal(received[0].stdoutSeq, 3);
+  });
+
+  await test('SW30 /__codelab_stdin/ rejects token registration from preview or cross-origin sources', async () => {
+    const { listeners } = loadWorker({});
+    const spoofToken = 'spoofed-stdin-token-99999999';
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', stdinToken: spoofToken },
+      source: { id: 'evil-preview', url: 'https://example.com/__preview/3000/' },
+      ports: [new MessageChannel().port2]
+    });
+    listeners.message({
+      data: { type: 'codelab:workbench-handshake', stdinToken: spoofToken },
+      source: { id: 'evil-origin', url: 'https://evil.example/' },
+      ports: [new MessageChannel().port2]
+    });
+
+    const res = await fireFetch(
+      listeners,
+      new Request('https://example.com/__codelab_stdin/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CodeLab-Stdin-Token': spoofToken
+        },
+        body: JSON.stringify({ prompt: 'Injected' })
+      })
+    );
+    assert.equal(res.status, 403);
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`M3 Service Worker Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

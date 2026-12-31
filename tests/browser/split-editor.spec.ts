@@ -262,6 +262,7 @@ test('split editor coexists with docked #cl-preview-split without collapsing any
   });
 
   if (!(await page.locator('#cl-preview-split').isVisible())) {
+    await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
     const dockToggle = page
       .locator('[data-cl-action="preview-dock-toggle"]')
       .filter({ visible: true })

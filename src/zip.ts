@@ -11,6 +11,8 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
+import { isAllowlistedRasterImage } from '@code-lab/core';
+
 const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
 const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
@@ -89,6 +91,8 @@ const DEFLATE_CONCURRENCY = 8;
 export interface ExtractZipOptions {
   /** Skip non-UTF-8 / binary entries instead of decoding them as text. */
   skipBinary?: boolean;
+  /** Retain allowlisted raster images (png/jpg/jpeg/gif/webp/ico) in `binaryFiles` even when `skipBinary` is enabled. */
+  allowRasterImages?: boolean;
   /** Maximum uncompressed bytes allowed per individual file entry. */
   maxFileBytes?: number;
   /** Maximum total uncompressed bytes across the entire archive. */
@@ -99,6 +103,7 @@ export interface ExtractZipOptions {
 
 export interface ExtractZipDetailedResult {
   files: Record<string, string>;
+  binaryFiles?: Record<string, Uint8Array>;
   skippedBinary: number;
   skippedOversized: number;
   skippedUnsafe: number;
@@ -766,10 +771,13 @@ function parseZipArchive(data: Uint8Array | ArrayBuffer): ParsedZipArchive {
   return { entries, hasDeflate, skippedUnsafe, totalEntries };
 }
 
-type ExtractedEntryOutcome =
-  | { kind: 'file'; safeName: string; content: string; byteLength: number }
-  | { kind: 'skippedBinary'; byteLength: number }
-  | { kind: 'skippedOversized' };
+interface ExtractedEntryOutcome {
+  kind: 'file' | 'binaryFile' | 'skippedBinary' | 'skippedOversized';
+  safeName?: string;
+  content?: string;
+  bytes?: Uint8Array;
+  byteLength?: number;
+}
 
 async function extractParsedZipDetailed(
   parsed: ParsedZipArchive,
@@ -784,6 +792,7 @@ async function extractParsedZipDetailed(
       ? options.maxFileBytes
       : null;
   const skipBinary = Boolean(options.skipBinary);
+  const allowRasterImages = Boolean(options.allowRasterImages);
 
   const entryCount = parsed.entries.length;
   const outcomes: Array<ExtractedEntryOutcome | undefined> = new Array(entryCount);
@@ -843,6 +852,16 @@ async function extractParsedZipDetailed(
       return;
     }
 
+    if (allowRasterImages && isAllowlistedRasterImage(entry.safeName)) {
+      outcomes[index] = {
+        kind: 'binaryFile',
+        safeName: entry.safeName,
+        bytes: new Uint8Array(fileBytes),
+        byteLength: fileBytes.byteLength
+      };
+      return;
+    }
+
     if (skipBinary) {
       const decoded = decodeTextIfNotBinary(fileBytes);
       if (decoded === null) {
@@ -889,6 +908,10 @@ async function extractParsedZipDetailed(
   }
 
   const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  const binaryResult: Record<string, Uint8Array> = Object.create(null) as Record<
+    string,
+    Uint8Array
+  >;
   let totalExtractedBytes = 0;
   let skippedBinary = 0;
   let skippedOversized = 0;
@@ -900,7 +923,7 @@ async function extractParsedZipDetailed(
       skippedOversized++;
       continue;
     }
-    totalExtractedBytes += outcome.byteLength;
+    totalExtractedBytes += outcome.byteLength ?? 0;
     if (totalExtractedBytes > maxTotalBytes) {
       throw new Error(
         `ZIP archive exceeds maximum uncompressed size limit (${maxTotalBytes} bytes)`
@@ -910,20 +933,63 @@ async function extractParsedZipDetailed(
       skippedBinary++;
       continue;
     }
-    result[outcome.safeName] = outcome.content;
+    if (outcome.kind === 'binaryFile' && outcome.safeName && outcome.bytes) {
+      delete result[outcome.safeName];
+      binaryResult[outcome.safeName] = outcome.bytes;
+      continue;
+    }
+    if (outcome.safeName !== undefined && outcome.content !== undefined) {
+      delete binaryResult[outcome.safeName];
+      result[outcome.safeName] = outcome.content;
+    }
   }
 
   const rawFiles: Record<string, string> = { ...result };
-  const stripped = options.stripCommonRoot
-    ? stripCommonRootFolder(rawFiles, options.stripCommonRoot)
-    : { files: rawFiles, strippedRoot: null };
+  const rawBinaryFiles: Record<string, Uint8Array> = { ...binaryResult };
+  const hasBinaryFiles = Object.keys(rawBinaryFiles).length > 0;
+  let finalFiles = rawFiles;
+  let finalBinaryFiles = rawBinaryFiles;
+  let strippedRoot: string | null = null;
+
+  if (options.stripCommonRoot) {
+    if (!hasBinaryFiles) {
+      const stripped = stripCommonRootFolder(rawFiles, options.stripCommonRoot);
+      finalFiles = stripped.files;
+      strippedRoot = stripped.strippedRoot;
+    } else {
+      const combinedKeys: Record<string, string> = Object.create(null) as Record<string, string>;
+      for (const k of Object.keys(rawFiles)) combinedKeys[k] = '';
+      for (const k of Object.keys(rawBinaryFiles)) combinedKeys[k] = '';
+      const probe = stripCommonRootFolder(combinedKeys, options.stripCommonRoot);
+      if (probe.strippedRoot) {
+        strippedRoot = probe.strippedRoot;
+        const prefix = `${probe.strippedRoot}/`;
+        const nextFiles: Record<string, string> = Object.create(null) as Record<string, string>;
+        for (const [k, v] of Object.entries(rawFiles)) {
+          const nextPath = k.startsWith(prefix) ? k.slice(prefix.length) : k;
+          if (nextPath) nextFiles[nextPath] = v;
+        }
+        const nextBin: Record<string, Uint8Array> = Object.create(null) as Record<
+          string,
+          Uint8Array
+        >;
+        for (const [k, v] of Object.entries(rawBinaryFiles)) {
+          const nextPath = k.startsWith(prefix) ? k.slice(prefix.length) : k;
+          if (nextPath) nextBin[nextPath] = v;
+        }
+        finalFiles = { ...nextFiles };
+        finalBinaryFiles = { ...nextBin };
+      }
+    }
+  }
 
   return {
-    files: stripped.files,
+    files: finalFiles,
+    binaryFiles: finalBinaryFiles,
     skippedBinary,
     skippedOversized,
     skippedUnsafe: parsed.skippedUnsafe,
-    strippedRoot: stripped.strippedRoot,
+    strippedRoot,
     totalEntries: parsed.totalEntries
   };
 }

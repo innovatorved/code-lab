@@ -76,7 +76,6 @@ export const PosixPath = {
 };
 
 export const MAX_GLOB_PATTERN_LENGTH = 2048;
-const MAX_GLOB_TOKENS = 256;
 const MAX_REGEX_WILDCARDS = 8;
 
 type GlobToken =
@@ -97,24 +96,56 @@ export function normalizeGlobPattern(pattern: string): string {
     .replace(/\*\*\/\*\*(?!\/)/g, '**');
 }
 
-function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
+export interface MatchGlobLinearOptions {
+  /** When true (default), `*` and `?` do not cross `/` and `**\/` matches zero or more path segments. */
+  isPath?: boolean;
+}
+
+/**
+ * Matches a string or POSIX path against a glob pattern in bounded O(N * T) time
+ * using iterative dynamic programming (zero regex backtracking).
+ * Self-contained (zero outer closures) so it can also run in Web Workers.
+ */
+export function matchGlobLinear(
+  targetPath: string,
+  pattern: string,
+  options: MatchGlobLinearOptions = {}
+): boolean {
+  if (pattern.length > 2048) {
+    return false;
+  }
+
+  const isPath = options.isPath ?? true;
+  const normalized = isPath
+    ? pattern
+        .replace(/\*{3,}/g, '**')
+        .replace(/(?:\*\*\/)+/g, '**/')
+        .replace(/\*\*\/\*\*(?!\/)/g, '**')
+    : pattern.replace(/\*{2,}/g, '*');
+  if (normalized === targetPath) return true;
+  if (isPath ? normalized === '**' : normalized === '*') return true;
+
   const tokens: GlobToken[] = [];
   let literalBuf = '';
-
   const flushLiteral = (): void => {
     if (literalBuf.length > 0) {
       tokens.push({ kind: 'literal', value: literalBuf });
       literalBuf = '';
     }
   };
-
   let i = 0;
-  while (i < normalizedPattern.length) {
-    const ch = normalizedPattern[i];
+  while (i < normalized.length) {
+    const ch = normalized[i];
     if (ch === '*') {
       flushLiteral();
-      if (normalizedPattern[i + 1] === '*') {
-        if (normalizedPattern[i + 2] === '/') {
+      if (!isPath) {
+        tokens.push({ kind: 'globstar' });
+        i += 1;
+        while (i < normalized.length && normalized[i] === '*') {
+          i += 1;
+        }
+      } else if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
           tokens.push({ kind: 'globstar-dir' });
           i += 3;
         } else {
@@ -133,31 +164,12 @@ function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
       literalBuf += ch;
       i += 1;
     }
-
-    if (tokens.length > MAX_GLOB_TOKENS) {
-      return null;
+    if (tokens.length > 256) {
+      return false;
     }
   }
-
   flushLiteral();
-  return tokens.length > MAX_GLOB_TOKENS ? null : tokens;
-}
-
-/**
- * Matches a POSIX path against a glob pattern in bounded O(N * T) time
- * using iterative dynamic programming (zero regex backtracking).
- */
-export function matchGlobLinear(targetPath: string, pattern: string): boolean {
-  if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
-    return false;
-  }
-
-  const normalized = normalizeGlobPattern(pattern);
-  if (normalized === targetPath) return true;
-  if (normalized === '**') return true;
-
-  const tokens = tokenizeGlob(normalized);
-  if (!tokens) return false;
+  if (tokens.length > 256) return false;
 
   const n = targetPath.length;
   let prev = new Uint8Array(n + 1);
@@ -211,9 +223,9 @@ export function matchGlobLinear(targetPath: string, pattern: string): boolean {
         }
       }
     } else if (tok.kind === 'question') {
-      // Equivalent to `[^/]`: matches a single non-`/` character
+      // Matches a single non-`/` character in path mode, or any single character in non-path mode
       for (let k = 1; k <= n; k++) {
-        if (prev[k - 1] === 1 && targetPath[k - 1] !== '/') {
+        if (prev[k - 1] === 1 && (!isPath || targetPath[k - 1] !== '/')) {
           next[k] = 1;
           anyReachable = true;
         }

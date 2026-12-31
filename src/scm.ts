@@ -9,12 +9,8 @@
  * Strict leaf module: fully typed, zero explicit any, zero empty catches.
  */
 
-import {
-  captureCurrentScriptSrc,
-  loadBrowserScriptChunk,
-  loadNodeChunkAsync,
-  resolveChunkUrl
-} from './chunk-loader';
+import { MAX_GLOB_PATTERN_LENGTH, matchGlobLinear, normalizeGlobPattern } from '@code-lab/core';
+import { createLazyChunkLoader, loadNodeChunkAsync } from './chunk-loader';
 
 export interface IsoGitLogEntry {
   oid: string;
@@ -55,12 +51,6 @@ export interface IsoGitRuntime {
   ): Promise<IsoGitLogEntry[]>;
 }
 
-let _cachedIsoGitRuntime: IsoGitRuntime | null = null;
-let _isoGitRuntimeUrl: string | null = null;
-let _isoGitLoadPromise: Promise<IsoGitRuntime | null> | null = null;
-
-const _capturedScmScriptSrc: string | null = captureCurrentScriptSrc();
-
 function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   if (!candidate || typeof candidate !== 'object') return false;
   const obj = candidate as Partial<IsoGitRuntime>;
@@ -74,36 +64,6 @@ function isValidIsoGitRuntime(candidate: unknown): candidate is IsoGitRuntime {
   );
 }
 
-function readGlobalIsoGitRuntime(): IsoGitRuntime | null {
-  const g = globalThis as unknown as { CodeLabIsoGitRuntime?: unknown };
-  if (isValidIsoGitRuntime(g.CodeLabIsoGitRuntime)) {
-    _cachedIsoGitRuntime = g.CodeLabIsoGitRuntime;
-    return _cachedIsoGitRuntime;
-  }
-  return null;
-}
-
-export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
-  _cachedIsoGitRuntime = runtime;
-  _isoGitLoadPromise = null;
-}
-
-export function configureIsoGitRuntimeUrl(url: string | null): void {
-  _isoGitRuntimeUrl = url;
-  _isoGitLoadPromise = null;
-}
-
-function resolveIsoGitRuntimeUrl(explicitUrl?: string): string {
-  return resolveChunkUrl('./chunks/isogit-runtime.js', {
-    explicitUrl,
-    configuredUrl: _isoGitRuntimeUrl,
-    globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
-    capturedScriptSrc: _capturedScmScriptSrc,
-    scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
-    defaultFallbackPath: '/dist/chunks/isogit-runtime.js'
-  });
-}
-
 function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
   if (isValidIsoGitRuntime(mod)) return mod;
   if (mod && typeof mod === 'object' && 'default' in mod) {
@@ -114,52 +74,31 @@ function unwrapIsoGitModule(mod: unknown): IsoGitRuntime | null {
 }
 
 async function loadIsoGitRuntimeInNode(): Promise<IsoGitRuntime | null> {
-  const rt = await loadNodeChunkAsync<IsoGitRuntime>(
-    'chunks/isogit-runtime.js',
-    unwrapIsoGitModule,
-    readGlobalIsoGitRuntime
+  return loadNodeChunkAsync<IsoGitRuntime>('chunks/isogit-runtime.js', unwrapIsoGitModule, () =>
+    _isoGitLoader.getLoaded()
   );
-  if (rt) {
-    _cachedIsoGitRuntime = rt;
-  }
-  return rt;
+}
+
+const _isoGitLoader = createLazyChunkLoader<IsoGitRuntime>({
+  chunkFile: 'isogit-runtime.js',
+  globalName: 'CodeLabIsoGitRuntime',
+  globalOverrideKey: '__CODELAB_ISOGIT_RUNTIME_URL__',
+  dataAttr: 'data-codelab-isogit-runtime',
+  scriptPattern: /\/(?:code-lab|shell)(?:\.esm)?\.js(?:[?#]|$)/,
+  validate: isValidIsoGitRuntime,
+  loadInNode: loadIsoGitRuntimeInNode
+});
+
+export function registerIsoGitRuntime(runtime: IsoGitRuntime | null): void {
+  _isoGitLoader.register(runtime);
+}
+
+export function configureIsoGitRuntimeUrl(url: string | null): void {
+  _isoGitLoader.configureUrl(url);
 }
 
 export function loadIsoGitRuntime(explicitUrl?: string): Promise<IsoGitRuntime | null> {
-  const existing = _cachedIsoGitRuntime || readGlobalIsoGitRuntime();
-  if (existing) return Promise.resolve(existing);
-
-  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
-    if (!_isoGitLoadPromise) {
-      _isoGitLoadPromise = loadIsoGitRuntimeInNode().then((rt) => {
-        if (!rt) _isoGitLoadPromise = null;
-        return rt;
-      });
-    }
-    return _isoGitLoadPromise;
-  }
-
-  if (_isoGitLoadPromise && !explicitUrl) {
-    return _isoGitLoadPromise;
-  }
-
-  const url = resolveIsoGitRuntimeUrl(explicitUrl);
-  const promise = loadBrowserScriptChunk<IsoGitRuntime>(url, {
-    dataAttr: 'data-codelab-isogit-runtime',
-    readGlobal: () => _cachedIsoGitRuntime || readGlobalIsoGitRuntime()
-  }).then((rt) => {
-    if (rt) {
-      _cachedIsoGitRuntime = rt;
-    } else if (!explicitUrl) {
-      _isoGitLoadPromise = null;
-    }
-    return rt;
-  });
-
-  if (!explicitUrl) {
-    _isoGitLoadPromise = promise;
-  }
-  return promise;
+  return _isoGitLoader.load(explicitUrl);
 }
 
 export type GitFileChangeType = 'modified' | 'added' | 'deleted' | 'untracked';
@@ -351,8 +290,14 @@ export interface GitGutterRange {
 export interface GitIgnoreRule {
   negated: boolean;
   dirOnly: boolean;
-  regex: RegExp;
+  anchored: boolean;
+  pattern: string;
+  dirPrefixPattern: string | null;
 }
+
+const MAX_GITIGNORE_LINES = 2048;
+const MAX_GITIGNORE_RULES = 1024;
+const MAX_GITIGNORE_LINE_LENGTH = MAX_GLOB_PATTERN_LENGTH - 6;
 
 export interface BlameLineEntry {
   lineNumber: number;
@@ -380,13 +325,30 @@ export function computeShortCommitHash(input: string): string {
 }
 
 /**
- * Compiles `.gitignore` text into ordered glob/negation match rules.
+ * Compiles `.gitignore` text into ordered bounded linear-time glob/negation match rules.
  */
 export function parseGitignoreRules(gitignoreContent: string | undefined): GitIgnoreRule[] {
   if (!gitignoreContent || typeof gitignoreContent !== 'string') return [];
   const rules: GitIgnoreRule[] = [];
-  for (const rawLine of gitignoreContent.split(/\r?\n/)) {
-    let line = rawLine.trim();
+  const len = gitignoreContent.length;
+  let pos = 0;
+  let linesScanned = 0;
+
+  while (pos < len && linesScanned < MAX_GITIGNORE_LINES && rules.length < MAX_GITIGNORE_RULES) {
+    const nl = gitignoreContent.indexOf('\n', pos);
+    const end = nl === -1 ? len : nl;
+    const lineEnd = end > pos && gitignoreContent.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    const nextPos = nl === -1 ? len : nl + 1;
+    linesScanned++;
+
+    if (lineEnd - pos > MAX_GITIGNORE_LINE_LENGTH) {
+      pos = nextPos;
+      continue;
+    }
+
+    let line = gitignoreContent.slice(pos, lineEnd).trim();
+    pos = nextPos;
+
     if (!line || line.startsWith('#')) continue;
     let negated = false;
     if (line.startsWith('!')) {
@@ -401,51 +363,32 @@ export function parseGitignoreRules(gitignoreContent: string | undefined): GitIg
     if (!line) continue;
 
     const hasSlash = line.includes('/');
-    let rxBody = '';
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (c === '*') {
-        if (line[i + 1] === '*') {
-          if (line[i + 2] === '/') {
-            rxBody += '(?:.+/)?';
-            i += 2;
-          } else {
-            rxBody += '.*';
-            i += 1;
-          }
-        } else {
-          rxBody += '[^/]*';
-        }
-      } else if (c === '?') {
-        rxBody += '[^/]';
-      } else if ('\\^$.|+()[]{}'.includes(c)) {
-        rxBody += `\\${c}`;
-      } else {
-        rxBody += c;
-      }
-    }
+    const normalized = normalizeGlobPattern(line);
+    if (!normalized || normalized.length > MAX_GITIGNORE_LINE_LENGTH) continue;
 
-    const prefix = anchored || hasSlash ? '^' : '(?:^|/)';
-    const suffix = dirOnly ? '(?:/|$)' : '(?:$|/)';
-    try {
-      rules.push({
-        negated,
-        dirOnly,
-        regex: new RegExp(`${prefix}${rxBody}${suffix}`)
-      });
-    } catch (err) {
-      const _ignored = err;
-      void _ignored;
-    }
+    const isAnchored = anchored || hasSlash;
+    const pattern = isAnchored ? normalized : `**/${normalized}`;
+    const dirPrefixPattern = pattern === '**' || pattern.endsWith('/**') ? null : `${pattern}/**`;
+
+    rules.push({
+      negated,
+      dirOnly,
+      anchored: isAnchored,
+      pattern,
+      dirPrefixPattern
+    });
   }
   return rules;
 }
 
 export function isIgnoredByRules(relPath: string, rules: ReadonlyArray<GitIgnoreRule>): boolean {
-  if (!rules.length) return false;
+  if (!relPath || !rules.length) return false;
   let ignored = false;
   for (const rule of rules) {
-    if (rule.regex.test(relPath)) {
+    if (
+      matchGlobLinear(relPath, rule.pattern) ||
+      (rule.dirPrefixPattern !== null && matchGlobLinear(relPath, rule.dirPrefixPattern))
+    ) {
       ignored = !rule.negated;
     }
   }
@@ -548,9 +491,7 @@ function cleanFileMap(
   for (const [k, v] of Object.entries(rawFiles)) {
     const rel = normalizeScmRelPath(k, repoRoot);
     if (!rel || isIgnoredScmPath(rel)) continue;
-    const isTracked = Boolean(
-      trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel)
-    );
+    const isTracked = Boolean(trackedFiles && Object.hasOwn(trackedFiles, rel));
     if (!isTracked && gitignoreRules && isIgnoredScmPath(rel, gitignoreRules)) {
       continue;
     }
@@ -576,7 +517,7 @@ export function isEffectiveStagedChange(
   const headFiles =
     resolvedHeadFiles ??
     cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
   if (normalizedVal === null) {
@@ -698,12 +639,7 @@ export function saveBranchTip(gitState: GitState, branchName = gitState.branch):
   }
   const repoRoot = gitState.repoRoot || '/workspace';
   const headCopy = cleanFileMap(gitState.headFiles || gitState.headSnapshot || {}, repoRoot);
-  const commitsCopy = Array.isArray(gitState.commits)
-    ? gitState.commits.map((c) => ({
-        ...c,
-        ...(c.files ? { files: { ...c.files } } : {})
-      }))
-    : [];
+  const commitsCopy = Array.isArray(gitState.commits) ? gitState.commits.slice() : [];
   gitState.branchHeads[branchName] = {
     headCommit: gitState.headCommit || '',
     headFiles: headCopy,
@@ -726,9 +662,9 @@ function ensureStagedMap(
   const head = cleanFileMap(gitState.headFiles || gitState.headSnapshot || {}, repoRoot);
   const resolveContent = (rel: string): string | null => {
     if (vfsFiles) {
-      return Object.prototype.hasOwnProperty.call(vfsFiles, rel) ? vfsFiles[rel] : null;
+      return Object.hasOwn(vfsFiles, rel) ? vfsFiles[rel] : null;
     }
-    return Object.prototype.hasOwnProperty.call(head, rel) ? head[rel] : null;
+    return Object.hasOwn(head, rel) ? head[rel] : null;
   };
 
   if (gitState.staged instanceof Map) {
@@ -777,7 +713,7 @@ export function createGitState(
           timestamp: now,
           author: 'CodeLab Developer <dev@codelab.internal>',
           date: new Date(now).toUTCString(),
-          files: { ..._headFiles }
+          files: Object.freeze({ ..._headFiles })
         }
       ]
     : [];
@@ -790,7 +726,7 @@ export function createGitState(
           [branch]: {
             headCommit: _headCommit,
             headFiles: { ..._headFiles },
-            commits: _commits.map((c) => ({ ...c, files: { ..._headFiles } }))
+            commits: _commits.slice()
           }
         }
       : {},
@@ -808,7 +744,7 @@ export function createGitState(
   } as unknown as GitState;
 
   const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
-    Object.prototype.hasOwnProperty.call(_headFiles, rel) ? _headFiles[rel] : null;
+    Object.hasOwn(_headFiles, rel) ? _headFiles[rel] : null;
   const contentResolver: StagedContentResolver = options?.resolveContent ?? resolveFromHead;
   const hasCustomResolver = typeof options?.resolveContent === 'function';
   const checkInitialized = options?.checkInitialized;
@@ -1127,7 +1063,7 @@ export function computeGitStatus(
     for (const rawK of state.staged.values()) {
       const k = normalizeScmRelPath(rawK, repoRoot);
       if (!k || isIgnoredScmPath(k)) continue;
-      const existsInVfs = Object.prototype.hasOwnProperty.call(vfsFiles, k);
+      const existsInVfs = Object.hasOwn(vfsFiles, k);
       const normalizedV = existsInVfs ? vfsFiles[k] : null;
       if (!isEffectiveStagedChange(state, k, normalizedV, headFiles)) continue;
       currentStaged.set(k, normalizedV);
@@ -1136,11 +1072,11 @@ export function computeGitStatus(
 
   // Ensure files explicitly staged remain visible in vfsFiles comparison even if matched by .gitignore
   for (const stagedPath of currentStaged.keys()) {
-    if (!Object.prototype.hasOwnProperty.call(vfsFiles, stagedPath)) {
+    if (!Object.hasOwn(vfsFiles, stagedPath)) {
       const rawKey = `${repoRoot.replace(/\/+$/, '')}/${stagedPath}`;
-      if (Object.prototype.hasOwnProperty.call(rawVfsFiles, stagedPath)) {
+      if (Object.hasOwn(rawVfsFiles, stagedPath)) {
         vfsFiles[stagedPath] = String(rawVfsFiles[stagedPath] ?? '');
-      } else if (Object.prototype.hasOwnProperty.call(rawVfsFiles, rawKey)) {
+      } else if (Object.hasOwn(rawVfsFiles, rawKey)) {
         vfsFiles[stagedPath] = String(rawVfsFiles[rawKey] ?? '');
       }
     }
@@ -1152,7 +1088,7 @@ export function computeGitStatus(
   const staged: GitFileStatus[] = [];
 
   for (const [filePath, stagedContent] of currentStaged.entries()) {
-    const inHead = Object.prototype.hasOwnProperty.call(headFiles, filePath);
+    const inHead = Object.hasOwn(headFiles, filePath);
     const effectiveInHead = inHead && !unbornHead;
     if (stagedContent === null) {
       if (inHead) {
@@ -1171,7 +1107,7 @@ export function computeGitStatus(
         oldContent: effectiveInHead ? headFiles[filePath] : undefined,
         newContent: stagedContent
       });
-      if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath)) {
+      if (!Object.hasOwn(vfsFiles, filePath)) {
         deleted.push({
           path: filePath,
           status: 'deleted',
@@ -1201,7 +1137,7 @@ export function computeGitStatus(
           newContent: content
         });
       }
-    } else if (Object.prototype.hasOwnProperty.call(headFiles, filePath)) {
+    } else if (Object.hasOwn(headFiles, filePath)) {
       if (headFiles[filePath] !== content) {
         modified.push({
           path: filePath,
@@ -1222,7 +1158,7 @@ export function computeGitStatus(
   }
 
   for (const filePath of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath) && !currentStaged.has(filePath)) {
+    if (!Object.hasOwn(vfsFiles, filePath) && !currentStaged.has(filePath)) {
       deleted.push({
         path: filePath,
         status: 'deleted',
@@ -1332,7 +1268,7 @@ export function stageAll(
   }
 
   for (const rel of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(cleanVfs, rel)) {
+    if (!Object.hasOwn(cleanVfs, rel)) {
       applyStagedEntry(gitState, stagedMap, rel, null, headFiles);
     }
   }
@@ -1342,8 +1278,7 @@ export function stageAll(
     if (
       !normKey ||
       isIgnoredScmPath(normKey) ||
-      (!Object.prototype.hasOwnProperty.call(cleanVfs, normKey) &&
-        !Object.prototype.hasOwnProperty.call(headFiles, normKey))
+      (!Object.hasOwn(cleanVfs, normKey) && !Object.hasOwn(headFiles, normKey))
     ) {
       stagedMap.delete(stagedKey);
     }
@@ -1427,7 +1362,7 @@ export function commitChanges(
     timestamp,
     author,
     date: new Date(timestamp).toUTCString(),
-    files: { ...syncedHead },
+    files: Object.freeze({ ...syncedHead }),
     parents: parentHashes
   };
 
@@ -1504,7 +1439,7 @@ export function discardChanges(
 
   const absPath = repoRoot === '/' ? `/${relPath}` : `${repoRoot}/${relPath}`;
   const headFiles = gs ? cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot) : {};
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const vfs = shell.vfs ?? null;
   const stagedMap = gs ? ensureStagedMap(gs) : null;
 
@@ -1540,9 +1475,7 @@ export function discardChanges(
     vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath)
   );
   const existsInMapVfs = Boolean(vfs && vfs.files instanceof Map && vfs.files.has(absPath));
-  const existsInWs = Boolean(
-    workspaceFiles && Object.prototype.hasOwnProperty.call(workspaceFiles, relPath)
-  );
+  const existsInWs = Boolean(workspaceFiles && Object.hasOwn(workspaceFiles, relPath));
   const existsInStaged = Boolean(stagedMap && stagedMap.has(relPath));
 
   if (!existsInVfs && !existsInMapVfs && !existsInWs && !existsInStaged) {
@@ -1899,9 +1832,9 @@ export function checkoutBranch(
     const liveFiles = vfs ? readVfsTree(vfs, repoRoot) : { ...(options?.workspaceFiles || {}) };
     const allTracked = new Set([...Object.keys(prevHead), ...Object.keys(nextHead)]);
     for (const rel of allTracked) {
-      const inPrev = Object.prototype.hasOwnProperty.call(prevHead, rel);
-      const inNext = Object.prototype.hasOwnProperty.call(nextHead, rel);
-      const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+      const inPrev = Object.hasOwn(prevHead, rel);
+      const inNext = Object.hasOwn(nextHead, rel);
+      const inLive = Object.hasOwn(liveFiles, rel);
       const isDirtyWorktree =
         stagedMap.has(rel) ||
         (inPrev && (!inLive || liveFiles[rel] !== prevHead[rel])) ||
@@ -1932,10 +1865,7 @@ export function checkoutBranch(
   gs.branch = trimmed;
   ensureBranchList(gs, trimmed);
   if (tip) {
-    gs.commits = tip.commits.map((c) => ({
-      ...c,
-      ...(c.files ? { files: { ...c.files } } : {})
-    }));
+    gs.commits = Array.isArray(tip.commits) ? tip.commits.slice() : [];
     gs.headCommit = tip.headCommit;
     syncGitHead(gs, nextHead);
     if (tip.remoteBaseCommitSha !== undefined) {
@@ -2048,7 +1978,7 @@ export function resetToRef(
       applyStagedEntry(gs, stagedMap, k, v, targetHead);
     }
     for (const k of Object.keys(targetHead)) {
-      if (!Object.prototype.hasOwnProperty.call(prevEffective, k)) {
+      if (!Object.hasOwn(prevEffective, k)) {
         applyStagedEntry(gs, stagedMap, k, null, targetHead);
       }
     }
@@ -2059,7 +1989,7 @@ export function resetToRef(
     if (vfs) {
       const liveFiles = readVfsTree(vfs, repoRoot);
       for (const rel of Object.keys(liveFiles)) {
-        if (!Object.prototype.hasOwnProperty.call(targetHead, rel)) {
+        if (!Object.hasOwn(targetHead, rel)) {
           deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
           if (workspaceFiles) delete workspaceFiles[rel];
         }
@@ -2108,14 +2038,14 @@ export function stashPush(
   const untrackedSnap: Record<string, string> = {};
   if (includeUntracked) {
     for (const u of status.untracked) {
-      if (Object.prototype.hasOwnProperty.call(liveFiles, u.path)) {
+      if (Object.hasOwn(liveFiles, u.path)) {
         untrackedSnap[u.path] = liveFiles[u.path];
       }
     }
   }
   const trackedWorktree: Record<string, string> = {};
   for (const [k, v] of Object.entries(liveFiles)) {
-    if (Object.prototype.hasOwnProperty.call(headFiles, k) || stagedMap.has(k)) {
+    if (Object.hasOwn(headFiles, k) || stagedMap.has(k)) {
       trackedWorktree[k] = v;
     }
   }
@@ -2141,7 +2071,7 @@ export function stashPush(
     if (workspaceFiles) delete workspaceFiles[rel];
   }
   for (const rel of Object.keys(trackedWorktree)) {
-    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+    if (!Object.hasOwn(headFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2174,7 +2104,7 @@ export function stashApply(
   const stagedMap = ensureStagedMap(gs);
 
   for (const rel of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(entry.worktreeFiles, rel)) {
+    if (!Object.hasOwn(entry.worktreeFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2195,6 +2125,61 @@ export function stashApply(
       ? `Dropped refs/stash@{${stashIndex}} (${entry.message})`
       : `Applied stash@{${stashIndex}}`
   };
+}
+
+export function stashDrop(
+  shell: GitShellLike,
+  stashIndex = 0
+): { ok: boolean; error?: string; message?: string } {
+  const gs = shell.gitState ?? null;
+  if (!gs || !Array.isArray(gs.stashes) || gs.stashes.length === 0) {
+    return { ok: false, error: 'No stash entries found.' };
+  }
+  if (stashIndex < 0 || stashIndex >= gs.stashes.length) {
+    return { ok: false, error: `error: stash@{${stashIndex}} is not a valid reference` };
+  }
+  const entry = gs.stashes[stashIndex];
+  gs.stashes.splice(stashIndex, 1);
+  return {
+    ok: true,
+    message: `Dropped stash@{${stashIndex}}${entry?.message ? ` (${entry.message})` : ''}`
+  };
+}
+
+export function deleteBranch(
+  shell: GitShellLike,
+  branchName: string
+): { ok: boolean; error?: string; message?: string } {
+  const gs = shell.gitState ?? null;
+  if (!gs) {
+    return { ok: false, error: 'fatal: not a git repository' };
+  }
+  const target = String(branchName || '').trim();
+  if (!target) {
+    return { ok: false, error: 'error: branch name required' };
+  }
+  if (target === gs.branch) {
+    return {
+      ok: false,
+      error: `error: Cannot delete branch '${target}' checked out`
+    };
+  }
+  if (!(gs.branches instanceof Set)) {
+    gs.branches = new Set(Array.isArray(gs.branches) ? gs.branches : [gs.branch || 'main']);
+  }
+  if (!gs.branches.has(target)) {
+    return { ok: false, error: `error: branch '${target}' not found.` };
+  }
+  gs.branches.delete(target);
+  if (gs.branchHeads) {
+    delete gs.branchHeads[target];
+  }
+  const vfs = shell.vfs ?? null;
+  const repoRoot = (gs.repoRoot || shell.cwd || '/workspace').replace(/\/+$/, '') || '/';
+  const refPath =
+    repoRoot === '/' ? `/.git/refs/heads/${target}` : `${repoRoot}/.git/refs/heads/${target}`;
+  deleteVfsFileSafe(vfs, refPath, shell);
+  return { ok: true, message: `Deleted branch ${target}.` };
 }
 
 export interface MergeBranchOptions {
@@ -2295,7 +2280,7 @@ function arraysEqualStrings(a: string[], b: string[]): boolean {
   return true;
 }
 
-function merge3WayLines(
+export function merge3WayLines(
   baseText: string,
   oursText: string,
   theirsText: string,
@@ -2432,6 +2417,57 @@ function merge3WayLines(
   return { content, hasConflict };
 }
 
+export interface Merge3WayFileSnapshotsResult {
+  mergedFiles: Record<string, string>;
+  conflicts: string[];
+}
+
+export function merge3WayFileSnapshots(
+  baseFiles: Record<string, string>,
+  ourFiles: Record<string, string>,
+  theirFiles: Record<string, string>,
+  theirsLabel: string
+): Merge3WayFileSnapshotsResult {
+  const allPaths = new Set([
+    ...Object.keys(baseFiles),
+    ...Object.keys(ourFiles),
+    ...Object.keys(theirFiles)
+  ]);
+  const mergedFiles: Record<string, string> = {};
+  const conflicts: string[] = [];
+
+  for (const rel of allPaths) {
+    const b = Object.hasOwn(baseFiles, rel) ? baseFiles[rel] : undefined;
+    const o = Object.hasOwn(ourFiles, rel) ? ourFiles[rel] : undefined;
+    const t = Object.hasOwn(theirFiles, rel) ? theirFiles[rel] : undefined;
+    if (o === t) {
+      if (o !== undefined) mergedFiles[rel] = o;
+    } else if (o === b) {
+      if (t !== undefined) mergedFiles[rel] = t;
+    } else if (t === b) {
+      if (o !== undefined) mergedFiles[rel] = o;
+    } else if (o === undefined || t === undefined) {
+      // Modify-delete conflict
+      conflicts.push(rel);
+      mergedFiles[rel] =
+        `<<<<<<< HEAD\n${o ?? ''}` +
+        (o && !o.endsWith('\n') ? '\n' : '') +
+        `=======\n${t ?? ''}` +
+        (t && !t.endsWith('\n') ? '\n' : '') +
+        `>>>>>>> ${theirsLabel}\n`;
+    } else {
+      const merged = merge3WayLines(b ?? '', o, t, theirsLabel);
+      mergedFiles[rel] = merged.content;
+      if (merged.hasConflict) {
+        conflicts.push(rel);
+      }
+    }
+  }
+
+  conflicts.sort();
+  return { mergedFiles, conflicts };
+}
+
 export function mergeBranch(
   shell: GitShellLike,
   sourceBranch: string,
@@ -2477,7 +2513,7 @@ export function mergeBranch(
     const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
-      if (!Object.prototype.hasOwnProperty.call(nextHead, rel)) {
+      if (!Object.hasOwn(nextHead, rel)) {
         deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
         if (workspaceFiles) delete workspaceFiles[rel];
       }
@@ -2486,10 +2522,7 @@ export function mergeBranch(
       writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
       if (workspaceFiles) workspaceFiles[rel] = text;
     }
-    gs.commits = srcTip.commits.map((c) => ({
-      ...c,
-      ...(c.files ? { files: { ...c.files } } : {})
-    }));
+    gs.commits = Array.isArray(srcTip.commits) ? srcTip.commits.slice() : [];
     gs.headCommit = srcTip.headCommit;
     syncGitHead(gs, nextHead);
     saveBranchTip(gs, gs.branch);
@@ -2509,44 +2542,15 @@ export function mergeBranch(
   const ourFiles = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
   const theirFiles = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
 
-  const allPaths = new Set([
-    ...Object.keys(baseFiles),
-    ...Object.keys(ourFiles),
-    ...Object.keys(theirFiles)
-  ]);
-  const mergedFiles: Record<string, string> = {};
-  const conflicts: string[] = [];
-
-  for (const rel of allPaths) {
-    const b = baseFiles[rel];
-    const o = ourFiles[rel];
-    const t = theirFiles[rel];
-    if (o === t) {
-      if (o !== undefined) mergedFiles[rel] = o;
-    } else if (o === b) {
-      if (t !== undefined) mergedFiles[rel] = t;
-    } else if (t === b) {
-      if (o !== undefined) mergedFiles[rel] = o;
-    } else if (o === undefined || t === undefined) {
-      // Modify-delete conflict
-      conflicts.push(rel);
-      mergedFiles[rel] =
-        `<<<<<<< HEAD\n${o ?? ''}` +
-        (o && !o.endsWith('\n') ? '\n' : '') +
-        `=======\n${t ?? ''}` +
-        (t && !t.endsWith('\n') ? '\n' : '') +
-        `>>>>>>> ${srcName}\n`;
-    } else {
-      const merged = merge3WayLines(b ?? '', o, t, srcName);
-      mergedFiles[rel] = merged.content;
-      if (merged.hasConflict) {
-        conflicts.push(rel);
-      }
-    }
-  }
+  const { mergedFiles, conflicts } = merge3WayFileSnapshots(
+    baseFiles,
+    ourFiles,
+    theirFiles,
+    srcName
+  );
 
   for (const rel of Object.keys(ourFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(mergedFiles, rel)) {
+    if (!Object.hasOwn(mergedFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2577,7 +2581,7 @@ export function mergeBranch(
     timestamp: ts,
     author: 'CodeLab Developer <dev@codelab.internal>',
     date: new Date(ts).toUTCString(),
-    files: { ...synced },
+    files: Object.freeze({ ...synced }),
     parents: [gs.headCommit, srcTip.headCommit].filter(Boolean)
   });
   gs.headCommit = hash;
@@ -2620,6 +2624,163 @@ export function showCommit(gitState: GitState, refSpec = 'HEAD'): { ok: boolean;
   return { ok: true, output: out };
 }
 
+export interface CommitChangedFile {
+  path: string;
+  status: 'A' | 'M' | 'D';
+  oldText: string;
+  newText: string;
+}
+
+export interface CommitDetailsResult {
+  ok: boolean;
+  commit?: GitCommitRecord;
+  parentHash: string | null;
+  files: CommitChangedFile[];
+}
+
+export function getCommitDetails(gitState: GitState, refSpec = 'HEAD'): CommitDetailsResult {
+  const { commit, index } = resolveCommitRef(gitState, refSpec);
+  if (!commit) {
+    return { ok: false, parentHash: null, files: [] };
+  }
+  let parent: GitCommitRecord | undefined;
+  if (Array.isArray(commit.parents) && commit.parents.length > 0 && commit.parents[0]) {
+    const firstParentHash = commit.parents[0];
+    parent = gitState.commits.find(
+      (c) => c.hash === firstParentHash || c.hash.startsWith(firstParentHash)
+    );
+  }
+  if (!parent && index >= 0 && index + 1 < gitState.commits.length) {
+    parent = gitState.commits[index + 1];
+  }
+  const parentFiles = parent?.files || {};
+  const currFiles = commit.files || {};
+  const allPaths = Array.from(
+    new Set([...Object.keys(parentFiles), ...Object.keys(currFiles)])
+  ).sort();
+
+  const files: CommitChangedFile[] = [];
+  for (const rel of allPaths) {
+    const inParent = Object.hasOwn(parentFiles, rel);
+    const inCurr = Object.hasOwn(currFiles, rel);
+    const oldText = inParent ? String(parentFiles[rel] ?? '') : '';
+    const newText = inCurr ? String(currFiles[rel] ?? '') : '';
+    if (!inParent && inCurr) {
+      files.push({ path: rel, status: 'A', oldText: '', newText });
+    } else if (inParent && !inCurr) {
+      files.push({ path: rel, status: 'D', oldText, newText: '' });
+    } else if (oldText !== newText) {
+      files.push({ path: rel, status: 'M', oldText, newText });
+    }
+  }
+  return {
+    ok: true,
+    commit,
+    parentHash: parent?.hash ?? null,
+    files
+  };
+}
+
+export type MergeConflictChoice = 'current' | 'incoming' | 'both';
+
+export interface MergeConflictBlock {
+  index: number;
+  startLine: number;
+  separatorLine: number;
+  endLine: number;
+  currentLabel: string;
+  incomingLabel: string;
+  currentText: string;
+  incomingText: string;
+}
+
+export function parseMergeConflicts(content: string): MergeConflictBlock[] {
+  if (!content || !content.includes('<<<<<<<') || !content.includes('>>>>>>>')) {
+    return [];
+  }
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: MergeConflictBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith('<<<<<<<')) {
+      const startIdx = i;
+      const currentLabel = line.slice(7).trim() || 'HEAD';
+      let sepIdx = -1;
+      let endIdx = -1;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (sepIdx === -1 && lines[j] === '=======') {
+          sepIdx = j;
+        } else if (sepIdx !== -1 && lines[j].startsWith('>>>>>>>')) {
+          endIdx = j;
+          break;
+        } else if (lines[j].startsWith('<<<<<<<')) {
+          break;
+        }
+      }
+      if (sepIdx !== -1 && endIdx !== -1) {
+        const incomingLabel = lines[endIdx].slice(7).trim() || 'incoming';
+        blocks.push({
+          index: blocks.length,
+          startLine: startIdx + 1,
+          separatorLine: sepIdx + 1,
+          endLine: endIdx + 1,
+          currentLabel,
+          incomingLabel,
+          currentText: lines.slice(startIdx + 1, sepIdx).join('\n'),
+          incomingText: lines.slice(sepIdx + 1, endIdx).join('\n')
+        });
+        i = endIdx + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return blocks;
+}
+
+export function hasMergeConflictMarkers(content: string): boolean {
+  return parseMergeConflicts(content).length > 0;
+}
+
+export function resolveMergeConflictBlock(
+  content: string,
+  blockIndex: number,
+  choice: MergeConflictChoice
+): string {
+  const blocks = parseMergeConflicts(content);
+  if (blockIndex < 0 || blockIndex >= blocks.length) {
+    return content;
+  }
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const block = blocks[blockIndex];
+  const currentLines = lines.slice(block.startLine, block.separatorLine - 1);
+  const incomingLines = lines.slice(block.separatorLine, block.endLine - 1);
+  const replacement =
+    choice === 'current'
+      ? currentLines
+      : choice === 'incoming'
+        ? incomingLines
+        : [...currentLines, ...incomingLines];
+  const nextLines = [
+    ...lines.slice(0, block.startLine - 1),
+    ...replacement,
+    ...lines.slice(block.endLine)
+  ];
+  return nextLines.join(eol);
+}
+
+export function resolveAllMergeConflicts(content: string, choice: MergeConflictChoice): string {
+  const blocks = parseMergeConflicts(content);
+  if (blocks.length === 0) return content;
+  let result = content;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    result = resolveMergeConflictBlock(result, i, choice);
+  }
+  return result;
+}
+
 export function blameFile(
   gitState: GitState,
   relPath: string,
@@ -2631,7 +2792,7 @@ export function blameFile(
   const targetText =
     liveContent !== undefined
       ? liveContent
-      : Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+      : Object.hasOwn(headFiles, cleanRel)
         ? headFiles[cleanRel]
         : null;
   if (targetText === null) {
@@ -2934,7 +3095,7 @@ function areFileMapsEqual(a: Record<string, string>, b: Record<string, string>):
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) {
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) {
       return false;
     }
   }
@@ -2991,15 +3152,12 @@ async function runSingleIsoGitSyncPass(
         }
       } else {
         for (const rel of Object.keys(nextFiles)) {
-          if (
-            !Object.prototype.hasOwnProperty.call(prevFiles, rel) ||
-            prevFiles[rel] !== nextFiles[rel]
-          ) {
+          if (!Object.hasOwn(prevFiles, rel) || prevFiles[rel] !== nextFiles[rel]) {
             pathsToAdd.push(rel);
           }
         }
         for (const rel of Object.keys(prevFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(nextFiles, rel)) {
+          if (!Object.hasOwn(nextFiles, rel)) {
             pathsToRemove.push(rel);
           }
         }
@@ -3138,7 +3296,7 @@ export async function hydrateFromIsoGitRepo(
     });
     gs.branches = branches.length > 0 ? branches : [String(currentBranch)];
     if (commits.length > 0) {
-      commits[0].files = { ...liveTree };
+      commits[0].files = Object.freeze({ ...liveTree });
       gs.commits = commits;
       gs.headCommit = commits[0].hash;
       syncGitHead(gs, liveTree);
@@ -3228,8 +3386,17 @@ export default {
   resetToRef,
   stashPush,
   stashApply,
+  stashDrop,
+  deleteBranch,
+  merge3WayLines,
+  merge3WayFileSnapshots,
   mergeBranch,
   showCommit,
+  getCommitDetails,
+  parseMergeConflicts,
+  hasMergeConflictMarkers,
+  resolveMergeConflictBlock,
+  resolveAllMergeConflicts,
   blameFile,
   createIsoGitFsAdapter,
   syncToIsoGitRepo,

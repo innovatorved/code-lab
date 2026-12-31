@@ -24,18 +24,38 @@
  */
 
 import { createLogger } from './logger';
+import {
+  BUN_PACKAGE_MANAGER_CONFIG,
+  BUN_TEST_FILE_FILTER,
+  dispatchPackageManagerCommand,
+  NODE_TEST_FILE_FILTER,
+  NPM_PACKAGE_MANAGER_CONFIG,
+  PNPM_PACKAGE_MANAGER_CONFIG,
+  runJsInShellContext,
+  runJsTestSuite,
+  type ShellCommandResult
+} from './shell/js-runtime-dispatch';
 import type * as ScmExports from './scm';
 
 type ScmModule = typeof ScmExports;
 
-const _shellRoot: any =
-  typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
+const _shellRoot: any = globalThis;
 const _shellLogger = createLogger();
+const _shellTextEncoder = new TextEncoder();
+const _shellTextDecoder = new TextDecoder('utf-8', { fatal: false });
+function getNpmSpec() {
+  return (_shellRoot && _shellRoot.CodeLabNpmSpec) || (globalThis as any).CodeLabNpmSpec || null;
+}
+const isValidNpmPackageName = (name: unknown) => getNpmSpec().isValidNpmPackageName(name);
+const isValidResolvedNpmVersion = (v: unknown) => getNpmSpec().isValidResolvedNpmVersion(v);
+const isValidNpmVersionRange = (r: unknown) => getNpmSpec().isValidNpmVersionRange(r);
+const normalizeNpmVersionRange = (r: unknown, opts?: any) =>
+  getNpmSpec().normalizeNpmVersionRange(r, opts);
+const normalizeNpmSubpath = (s: unknown, opts?: any) => getNpmSpec().normalizeNpmSubpath(s, opts);
+const buildCdnPackageUrl = (opts: any) => getNpmSpec().buildCdnPackageUrl(opts);
 
 function getRuntimeModule() {
-  if (_shellRoot && _shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
-  if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabRuntime)
-    return (globalThis as any).CodeLabRuntime;
+  if (_shellRoot.CodeLabRuntime) return _shellRoot.CodeLabRuntime;
   try {
     const runtimeSpec = './runtime.js';
     if (typeof require !== 'undefined') return require(runtimeSpec);
@@ -46,9 +66,7 @@ function getRuntimeModule() {
 }
 
 function getScmModule(): ScmModule | null {
-  if (_shellRoot && _shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
-  if (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabScm)
-    return (globalThis as any).CodeLabScm as ScmModule;
+  if (_shellRoot.CodeLabScm) return _shellRoot.CodeLabScm as ScmModule;
   try {
     const scmSpec = './scm.js';
     if (typeof require !== 'undefined') return require(scmSpec) as ScmModule;
@@ -237,12 +255,10 @@ function transpileTS(code, filename) {
 // =========================================================================
 // 1. POSIX PATH UTILITIES (Thin adapter over @code-lab/core PosixPath)
 // =========================================================================
-const _corePathMod =
-  (_shellRoot && _shellRoot.CodeLabPath) ||
-  (typeof globalThis !== 'undefined' && (globalThis as any).CodeLabPath) ||
-  null;
+const _corePathMod = _shellRoot.CodeLabPath || null;
 const _corePosixPath = _corePathMod && _corePathMod.PosixPath;
 const _coreGlobToRegExp = _corePathMod && _corePathMod.globToRegExp;
+const _coreMatchGlobLinear = _corePathMod && _corePathMod.matchGlobLinear;
 
 const PosixPath: any = {
   isAbsolute(p) {
@@ -307,6 +323,420 @@ function globToRegExp(glob, isPathOrOptions: any = true) {
     return _coreGlobToRegExp(glob, isPathOrOptions);
   }
   return _coreGlobToRegExp(glob, { isPath: isPathOrOptions, characterClasses: true });
+}
+
+const MAX_SHELL_REGEX_LENGTH = 1024;
+
+interface SafeShellRegExpResult {
+  ok: boolean;
+  regex?: RegExp;
+  error?: string;
+}
+
+interface RegexCharSet {
+  wildcard: boolean;
+  chars: Set<number>;
+}
+
+interface RegexBranchState {
+  nullable: boolean;
+  firstChars: RegexCharSet;
+}
+
+interface RegexGroupFrame {
+  isLookaround: boolean;
+  hasRepeatingQuantifier: boolean;
+  branches: RegexBranchState[];
+  currentBranch: RegexBranchState;
+}
+
+function createRegexCharSet(wildcard = false): RegexCharSet {
+  return { wildcard, chars: new Set<number>() };
+}
+
+function createRegexBranch(): RegexBranchState {
+  return { nullable: true, firstChars: createRegexCharSet(false) };
+}
+
+function createRegexGroupFrame(isLookaround = false): RegexGroupFrame {
+  return {
+    isLookaround,
+    hasRepeatingQuantifier: false,
+    branches: [],
+    currentBranch: createRegexBranch()
+  };
+}
+
+function addRegexChar(set: RegexCharSet, code: number, ignoreCase: boolean) {
+  set.chars.add(code);
+  if (ignoreCase) {
+    if (code >= 65 && code <= 90) set.chars.add(code + 32);
+    else if (code >= 97 && code <= 122) set.chars.add(code - 32);
+  }
+}
+
+function addRegexRange(set: RegexCharSet, start: number, end: number, ignoreCase: boolean) {
+  if (start <= end && end <= 127 && end - start <= 128) {
+    for (let c = start; c <= end; c++) {
+      addRegexChar(set, c, ignoreCase);
+    }
+  } else {
+    set.wildcard = true;
+  }
+}
+
+function addRegexEscapeChar(set: RegexCharSet, ch: string, ignoreCase: boolean) {
+  if (ch === 'd') {
+    addRegexRange(set, 48, 57, false);
+  } else if (ch === 'w') {
+    addRegexRange(set, 48, 57, false);
+    addRegexRange(set, 65, 90, false);
+    set.chars.add(95);
+    addRegexRange(set, 97, 122, false);
+  } else if (ch === 's') {
+    set.chars.add(32);
+    set.chars.add(9);
+    set.chars.add(10);
+    set.chars.add(13);
+    set.chars.add(12);
+    set.chars.add(11);
+  } else if (ch === 'D' || ch === 'W' || ch === 'S') {
+    set.wildcard = true;
+  } else if (ch === 't') {
+    set.chars.add(9);
+  } else if (ch === 'n') {
+    set.chars.add(10);
+  } else if (ch === 'r') {
+    set.chars.add(13);
+  } else if (ch === 'f') {
+    set.chars.add(12);
+  } else if (ch === 'v') {
+    set.chars.add(11);
+  } else if (ch === '0') {
+    set.chars.add(0);
+  } else {
+    addRegexChar(set, ch.charCodeAt(0), ignoreCase);
+  }
+}
+
+function mergeRegexCharSets(target: RegexCharSet, source: RegexCharSet) {
+  if (source.wildcard) {
+    target.wildcard = true;
+    return;
+  }
+  for (const c of source.chars) {
+    target.chars.add(c);
+  }
+}
+
+function regexCharSetsOverlap(a: RegexCharSet, b: RegexCharSet): boolean {
+  if (a.wildcard || b.wildcard) return true;
+  for (const c of a.chars) {
+    if (b.chars.has(c)) return true;
+  }
+  return false;
+}
+
+function readRegexQuantifier(
+  pattern: string,
+  pos: number
+): { nextPos: number; repeating: boolean; optional: boolean } | null {
+  if (pos >= pattern.length) return null;
+  const ch = pattern[pos];
+  let nextPos = pos;
+  let repeating = false;
+  let optional = false;
+
+  if (ch === '*') {
+    nextPos = pos + 1;
+    repeating = true;
+    optional = true;
+  } else if (ch === '+') {
+    nextPos = pos + 1;
+    repeating = true;
+    optional = false;
+  } else if (ch === '?') {
+    nextPos = pos + 1;
+    repeating = false;
+    optional = true;
+  } else if (ch === '{') {
+    const m = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(pos));
+    if (!m) return null;
+    const min = parseInt(m[1], 10);
+    const hasComma = Boolean(m[2]);
+    const max = hasComma ? (m[3] === '' ? Infinity : parseInt(m[3], 10)) : min;
+    nextPos = pos + m[0].length;
+    repeating = max > 1;
+    optional = min === 0;
+  } else {
+    return null;
+  }
+
+  if (nextPos < pattern.length && pattern[nextPos] === '?') {
+    nextPos++;
+  }
+  return { nextPos, repeating, optional };
+}
+
+function applyRegexAtom(
+  frame: RegexGroupFrame,
+  atomFirstChars: RegexCharSet | null,
+  isAssertion: boolean,
+  quant: { repeating: boolean; optional: boolean } | null
+) {
+  if (quant && quant.repeating) {
+    frame.hasRepeatingQuantifier = true;
+  }
+  if (isAssertion) return;
+  if (frame.currentBranch.nullable) {
+    if (atomFirstChars) {
+      mergeRegexCharSets(frame.currentBranch.firstChars, atomFirstChars);
+    } else {
+      frame.currentBranch.firstChars.wildcard = true;
+    }
+  }
+  if (!quant || !quant.optional) {
+    frame.currentBranch.nullable = false;
+  }
+}
+
+function validateSafeShellRegExpPattern(pattern: string, flags = ''): string | null {
+  if (pattern.length > MAX_SHELL_REGEX_LENGTH) {
+    return `pattern exceeds maximum length of ${MAX_SHELL_REGEX_LENGTH} characters`;
+  }
+
+  const ignoreCase = flags.includes('i');
+  const len = pattern.length;
+  const stack: RegexGroupFrame[] = [createRegexGroupFrame(false)];
+  let i = 0;
+
+  while (i < len) {
+    const ch = pattern[i];
+    const top = stack[stack.length - 1];
+
+    if (ch === '\\') {
+      if (i + 1 >= len) break;
+      const next = pattern[i + 1];
+      if (next >= '1' && next <= '9') {
+        return 'backreferences are not allowed in shell regex patterns';
+      }
+      if (next === 'k' && pattern[i + 2] === '<') {
+        return 'backreferences are not allowed in shell regex patterns';
+      }
+
+      let atomEnd = i + 2;
+      const cs = createRegexCharSet(false);
+      let isAssertion = false;
+
+      if (next === 'b' || next === 'B') {
+        isAssertion = true;
+      } else if (
+        next === 'x' &&
+        i + 4 <= len &&
+        /^[0-9a-fA-F]{2}$/.test(pattern.slice(i + 2, i + 4))
+      ) {
+        addRegexChar(cs, parseInt(pattern.slice(i + 2, i + 4), 16), ignoreCase);
+        atomEnd = i + 4;
+      } else if (next === 'u') {
+        if (pattern[i + 2] === '{') {
+          const closeBrace = pattern.indexOf('}', i + 3);
+          if (closeBrace !== -1) {
+            cs.wildcard = true;
+            atomEnd = closeBrace + 1;
+          } else {
+            addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+          }
+        } else if (i + 6 <= len && /^[0-9a-fA-F]{4}$/.test(pattern.slice(i + 2, i + 6))) {
+          addRegexChar(cs, parseInt(pattern.slice(i + 2, i + 6), 16), ignoreCase);
+          atomEnd = i + 6;
+        } else {
+          addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+        }
+      } else if ((next === 'p' || next === 'P') && pattern[i + 2] === '{') {
+        const closeBrace = pattern.indexOf('}', i + 3);
+        if (closeBrace !== -1) {
+          cs.wildcard = true;
+          atomEnd = closeBrace + 1;
+        } else {
+          addRegexChar(cs, next.charCodeAt(0), ignoreCase);
+        }
+      } else if (next === 'c' && i + 2 < len) {
+        cs.wildcard = true;
+        atomEnd = i + 3;
+      } else {
+        addRegexEscapeChar(cs, next, ignoreCase);
+      }
+
+      const quant = isAssertion ? null : readRegexQuantifier(pattern, atomEnd);
+      applyRegexAtom(top, cs, isAssertion, quant);
+      i = quant ? quant.nextPos : atomEnd;
+      continue;
+    }
+
+    if (ch === '[') {
+      let j = i + 1;
+      const negated = j < len && pattern[j] === '^';
+      if (negated) j++;
+      const cs = createRegexCharSet(negated);
+      let prevCharCode: number | null = null;
+
+      while (j < len && pattern[j] !== ']') {
+        if (pattern[j] === '\\' && j + 1 < len) {
+          const esc = pattern[j + 1];
+          if (!negated) addRegexEscapeChar(cs, esc, ignoreCase);
+          prevCharCode = null;
+          j += 2;
+        } else if (
+          pattern[j] === '-' &&
+          prevCharCode !== null &&
+          j + 1 < len &&
+          pattern[j + 1] !== ']'
+        ) {
+          let endCode: number;
+          if (pattern[j + 1] === '\\' && j + 2 < len) {
+            endCode = pattern.charCodeAt(j + 2);
+            j += 3;
+          } else {
+            endCode = pattern.charCodeAt(j + 1);
+            j += 2;
+          }
+          if (!negated) addRegexRange(cs, prevCharCode, endCode, ignoreCase);
+          prevCharCode = null;
+        } else {
+          const code = pattern.charCodeAt(j);
+          if (!negated) addRegexChar(cs, code, ignoreCase);
+          prevCharCode = code;
+          j++;
+        }
+      }
+      if (j < len && pattern[j] === ']') j++;
+
+      const quant = readRegexQuantifier(pattern, j);
+      applyRegexAtom(top, cs, false, quant);
+      i = quant ? quant.nextPos : j;
+      continue;
+    }
+
+    if (ch === '(') {
+      let j = i + 1;
+      let isLookaround = false;
+      if (j < len && pattern[j] === '?') {
+        j++;
+        if (pattern[j] === ':') {
+          j++;
+        } else if (pattern[j] === '=' || pattern[j] === '!') {
+          isLookaround = true;
+          j++;
+        } else if (pattern[j] === '<') {
+          if (pattern[j + 1] === '=' || pattern[j + 1] === '!') {
+            isLookaround = true;
+            j += 2;
+          } else {
+            const closeAngle = pattern.indexOf('>', j + 1);
+            if (closeAngle !== -1) j = closeAngle + 1;
+          }
+        } else {
+          const colon = pattern.indexOf(':', j);
+          if (colon !== -1 && /^[ims-]+$/.test(pattern.slice(j, colon))) {
+            j = colon + 1;
+          }
+        }
+      }
+      stack.push(createRegexGroupFrame(isLookaround));
+      i = j;
+      continue;
+    }
+
+    if (ch === '|') {
+      top.branches.push(top.currentBranch);
+      top.currentBranch = createRegexBranch();
+      i++;
+      continue;
+    }
+
+    if (ch === ')') {
+      if (stack.length === 1) {
+        i++;
+        continue;
+      }
+      const closed = stack.pop() as RegexGroupFrame;
+      closed.branches.push(closed.currentBranch);
+      const quant = readRegexQuantifier(pattern, i + 1);
+      i = quant ? quant.nextPos : i + 1;
+
+      if (quant && quant.repeating) {
+        if (closed.hasRepeatingQuantifier) {
+          return 'nested quantifiers are not allowed in shell regex patterns';
+        }
+        if (closed.branches.some((b) => b.nullable)) {
+          return 'quantified nullable group is not allowed in shell regex patterns';
+        }
+        if (closed.branches.length > 1) {
+          for (let a = 0; a < closed.branches.length; a++) {
+            for (let b = a + 1; b < closed.branches.length; b++) {
+              if (
+                regexCharSetsOverlap(closed.branches[a].firstChars, closed.branches[b].firstChars)
+              ) {
+                return 'quantified overlapping alternation is not allowed in shell regex patterns';
+              }
+            }
+          }
+        }
+      }
+
+      const parent = stack[stack.length - 1];
+      if (closed.hasRepeatingQuantifier || (quant && quant.repeating)) {
+        parent.hasRepeatingQuantifier = true;
+      }
+      if (!closed.isLookaround) {
+        const groupFirstChars = createRegexCharSet(false);
+        for (const branch of closed.branches) {
+          mergeRegexCharSets(groupFirstChars, branch.firstChars);
+        }
+        const groupNullable =
+          closed.branches.some((b) => b.nullable) || Boolean(quant && quant.optional);
+        if (parent.currentBranch.nullable) {
+          mergeRegexCharSets(parent.currentBranch.firstChars, groupFirstChars);
+        }
+        if (!groupNullable) {
+          parent.currentBranch.nullable = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === '^' || ch === '$') {
+      i++;
+      continue;
+    }
+
+    const cs = createRegexCharSet(ch === '.');
+    if (ch !== '.') {
+      addRegexChar(cs, ch.charCodeAt(0), ignoreCase);
+    }
+    const quant = readRegexQuantifier(pattern, i + 1);
+    applyRegexAtom(top, cs, false, quant);
+    i = quant ? quant.nextPos : i + 1;
+  }
+
+  return null;
+}
+
+function compileSafeShellRegExp(pattern: string, flags = ''): SafeShellRegExpResult {
+  const src = String(pattern);
+  const validationError = validateSafeShellRegExpPattern(src, flags);
+  if (validationError) {
+    return { ok: false, error: validationError };
+  }
+  try {
+    return { ok: true, regex: new RegExp(src, flags) };
+  } catch (err: any) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+function matchGlobLinear(target, pattern, options?) {
+  return _coreMatchGlobLinear(target, pattern, options);
 }
 
 /**
@@ -913,6 +1343,94 @@ function expandGlob(pattern, cwd, vfs) {
 // =========================================================================
 // 3. POSIX SHELL LEXER & TOKENIZER
 // =========================================================================
+function scanShellExpansion(commandLine, startIndex) {
+  const len = commandLine.length;
+  let i = startIndex;
+  const c = commandLine[i];
+
+  // Arithmetic expansion: $((...))
+  if (c === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
+    i += 3;
+    let depth = 2;
+    let expr = '';
+    while (i < len && depth > 0) {
+      if (commandLine[i] === '(') {
+        depth++;
+        expr += '(';
+        i++;
+      } else if (commandLine[i] === ')') {
+        if (depth === 2 && commandLine[i + 1] === ')') {
+          depth = 0;
+          i += 2;
+          break;
+        }
+        depth--;
+        if (depth > 0) expr += ')';
+        i++;
+      } else {
+        expr += commandLine[i++];
+      }
+    }
+    return { segment: { type: 'arith', expr }, raw: `$((${expr}))`, nextIndex: i };
+  }
+
+  // Command substitution: $(...)
+  if (c === '$' && commandLine[i + 1] === '(') {
+    i += 2;
+    let depth = 1;
+    let subCmd = '';
+    while (i < len && depth > 0) {
+      if (commandLine[i] === '(') depth++;
+      else if (commandLine[i] === ')') depth--;
+      if (depth > 0) subCmd += commandLine[i];
+      i++;
+    }
+    return { segment: { type: 'subshell', command: subCmd }, raw: `$(${subCmd})`, nextIndex: i };
+  }
+
+  // Backtick command substitution: `...`
+  if (c === '`') {
+    i++;
+    let subCmd = '';
+    while (i < len && commandLine[i] !== '`') {
+      subCmd += commandLine[i++];
+    }
+    if (i < len && commandLine[i] === '`') i++;
+    return { segment: { type: 'subshell', command: subCmd }, raw: `\`${subCmd}\``, nextIndex: i };
+  }
+
+  // Variable: ${VAR} or $VAR (or bare $)
+  if (c === '$') {
+    i++;
+    if (commandLine[i] === '{') {
+      i++;
+      let varName = '';
+      let bDepth = 1;
+      while (i < len && bDepth > 0) {
+        if (commandLine[i] === '{') bDepth++;
+        else if (commandLine[i] === '}') bDepth--;
+        if (bDepth > 0) varName += commandLine[i];
+        i++;
+      }
+      return { segment: { type: 'variable', name: varName }, raw: `\${${varName}}`, nextIndex: i };
+    }
+    if (/[0-9?!$#@*]/.test(commandLine[i])) {
+      const varName = commandLine[i++];
+      return { segment: { type: 'variable', name: varName }, raw: `$${varName}`, nextIndex: i };
+    }
+    if (/[a-zA-Z_]/.test(commandLine[i])) {
+      let varName = '';
+      while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
+        varName += commandLine[i++];
+      }
+      return { segment: { type: 'variable', name: varName }, raw: `$${varName}`, nextIndex: i };
+    }
+    return { segment: { type: 'literal', value: '$' }, raw: '$', nextIndex: i };
+  }
+
+  return null;
+}
+
 /**
  * Tokenizes a POSIX shell command string into structured tokens:
  * Words with segment types (literal, single_quoted, double_quoted, variable, subshell, arith)
@@ -1209,103 +1727,22 @@ function tokenizeShell(commandLine) {
             continue;
           }
 
-          // Arithmetic expansion inside double quotes: $((...))
-          if (dc === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i += 3;
-            let depth = 2;
-            let expr = '';
-            while (i < len && depth > 0) {
-              if (commandLine[i] === '(') {
-                depth++;
-                expr += '(';
-                i++;
-              } else if (commandLine[i] === ')') {
-                if (depth === 2 && commandLine[i + 1] === ')') {
-                  depth = 0;
-                  i += 2;
-                  break;
-                }
-                depth--;
-                if (depth > 0) expr += ')';
-                i++;
+          // Expansions inside double quotes: $((...)), $(...), `...`, ${VAR}, $VAR
+          if (dc === '$' || dc === '`') {
+            const expansion = scanShellExpansion(commandLine, i);
+            if (expansion) {
+              if (currentLit) {
+                dqParts.push({ type: 'literal', value: currentLit });
+                currentLit = '';
+              }
+              if (expansion.segment.type === 'literal') {
+                currentLit += expansion.segment.value;
               } else {
-                expr += commandLine[i++];
+                dqParts.push(expansion.segment);
               }
+              i = expansion.nextIndex;
+              continue;
             }
-            dqParts.push({ type: 'arith', expr });
-            continue;
-          }
-
-          // Command substitution inside double quotes: $(...)
-          if (dc === '$' && commandLine[i + 1] === '(') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i += 2;
-            let depth = 1;
-            let subCmd = '';
-            while (i < len && depth > 0) {
-              if (commandLine[i] === '(') depth++;
-              else if (commandLine[i] === ')') depth--;
-              if (depth > 0) subCmd += commandLine[i];
-              i++;
-            }
-            dqParts.push({ type: 'subshell', command: subCmd });
-            continue;
-          }
-
-          // Backtick substitution inside double quotes: `...`
-          if (dc === '`') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i++;
-            let subCmd = '';
-            while (i < len && commandLine[i] !== '`') {
-              subCmd += commandLine[i++];
-            }
-            if (i < len && commandLine[i] === '`') i++;
-            dqParts.push({ type: 'subshell', command: subCmd });
-            continue;
-          }
-
-          // Variable inside double quotes: ${VAR} or $VAR
-          if (dc === '$') {
-            if (currentLit) {
-              dqParts.push({ type: 'literal', value: currentLit });
-              currentLit = '';
-            }
-            i++;
-            if (commandLine[i] === '{') {
-              i++;
-              let varName = '';
-              let bDepth = 1;
-              while (i < len && bDepth > 0) {
-                if (commandLine[i] === '{') bDepth++;
-                else if (commandLine[i] === '}') bDepth--;
-                if (bDepth > 0) varName += commandLine[i];
-                i++;
-              }
-              dqParts.push({ type: 'variable', name: varName });
-            } else if (/[0-9?!$#@*]/.test(commandLine[i])) {
-              const varName = commandLine[i++];
-              dqParts.push({ type: 'variable', name: varName });
-            } else if (/[a-zA-Z_]/.test(commandLine[i])) {
-              let varName = '';
-              while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
-                varName += commandLine[i++];
-              }
-              dqParts.push({ type: 'variable', name: varName });
-            } else {
-              currentLit += '$';
-            }
-            continue;
           }
 
           currentLit += dc;
@@ -1326,95 +1763,15 @@ function tokenizeShell(commandLine) {
         continue;
       }
 
-      // Arithmetic expansion $((...)) outside quotes
-      if (c === '$' && commandLine[i + 1] === '(' && commandLine[i + 2] === '(') {
-        i += 3;
-        let depth = 2;
-        let expr = '';
-        while (i < len && depth > 0) {
-          if (commandLine[i] === '(') {
-            depth++;
-            expr += '(';
-            i++;
-          } else if (commandLine[i] === ')') {
-            if (depth === 2 && commandLine[i + 1] === ')') {
-              depth = 0;
-              i += 2;
-              break;
-            }
-            depth--;
-            if (depth > 0) expr += ')';
-            i++;
-          } else {
-            expr += commandLine[i++];
-          }
+      // Expansions outside quotes: $((...)), $(...), `...`, ${VAR}, $VAR
+      if (c === '$' || c === '`') {
+        const expansion = scanShellExpansion(commandLine, i);
+        if (expansion) {
+          segments.push(expansion.segment);
+          rawWord += expansion.raw;
+          i = expansion.nextIndex;
+          continue;
         }
-        segments.push({ type: 'arith', expr });
-        rawWord += `$((${expr}))`;
-        continue;
-      }
-
-      // Command substitution $(...) outside quotes
-      if (c === '$' && commandLine[i + 1] === '(') {
-        i += 2;
-        let depth = 1;
-        let subCmd = '';
-        while (i < len && depth > 0) {
-          if (commandLine[i] === '(') depth++;
-          else if (commandLine[i] === ')') depth--;
-          if (depth > 0) subCmd += commandLine[i];
-          i++;
-        }
-        segments.push({ type: 'subshell', command: subCmd });
-        rawWord += `$(${subCmd})`;
-        continue;
-      }
-
-      // Backtick command substitution `...`
-      if (c === '`') {
-        i++;
-        let subCmd = '';
-        while (i < len && commandLine[i] !== '`') {
-          subCmd += commandLine[i];
-          i++;
-        }
-        if (i < len && commandLine[i] === '`') i++;
-        segments.push({ type: 'subshell', command: subCmd });
-        rawWord += `\`${subCmd}\``;
-        continue;
-      }
-
-      // Variable ${VAR} or $VAR outside quotes
-      if (c === '$') {
-        i++;
-        if (commandLine[i] === '{') {
-          i++;
-          let varName = '';
-          let bDepth = 1;
-          while (i < len && bDepth > 0) {
-            if (commandLine[i] === '{') bDepth++;
-            else if (commandLine[i] === '}') bDepth--;
-            if (bDepth > 0) varName += commandLine[i];
-            i++;
-          }
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `\${${varName}}`;
-        } else if (/[0-9?!$#@*]/.test(commandLine[i])) {
-          const varName = commandLine[i++];
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `$${varName}`;
-        } else if (/[a-zA-Z_]/.test(commandLine[i])) {
-          let varName = '';
-          while (i < len && /[a-zA-Z0-9_]/.test(commandLine[i])) {
-            varName += commandLine[i++];
-          }
-          segments.push({ type: 'variable', name: varName });
-          rawWord += `$${varName}`;
-        } else {
-          segments.push({ type: 'literal', value: '$' });
-          rawWord += '$';
-        }
-        continue;
       }
 
       // Wildcard detection
@@ -2222,16 +2579,11 @@ function createFallbackVfs() {
     },
     getSnapshot() {
       const items = [];
-      const encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-      const decoder =
-        typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
       for (const [fPath, entry] of files.entries()) {
         const bytes =
           entry.rawBytes instanceof Uint8Array
             ? entry.rawBytes
-            : encoder
-              ? encoder.encode(String(entry.data || ''))
-              : new Uint8Array(0);
+            : _shellTextEncoder.encode(String(entry.data || ''));
         const slice = bytes.subarray(0, 256);
         let printable = 0;
         for (let i = 0; i < slice.length; i++) {
@@ -2241,9 +2593,7 @@ function createFallbackVfs() {
         const isMostlyText = slice.length === 0 || printable / slice.length >= 0.75;
         const preview = isMostlyText
           ? entry.rawBytes instanceof Uint8Array
-            ? decoder
-              ? decoder.decode(bytes.subarray(0, 512))
-              : ''
+            ? _shellTextDecoder.decode(bytes.subarray(0, 512))
             : String(entry.data || '').slice(0, 512)
           : null;
         const hexParts = [];
@@ -2353,10 +2703,7 @@ function decodeBase64Utf8(b64: string): string {
     for (let i = 0; i < bin.length; i++) {
       bytes[i] = bin.charCodeAt(i);
     }
-    if (typeof TextDecoder !== 'undefined') {
-      return new TextDecoder('utf-8').decode(bytes);
-    }
-    return bin;
+    return _shellTextDecoder.decode(bytes);
   }
   return '';
 }
@@ -2841,7 +3188,7 @@ function isEffectiveShellStagedChange(gitState, relPath, stagedVal, resolvedHead
   if (!relPath) return false;
   const headFiles =
     resolvedHeadFiles || (gitState && (gitState.headSnapshot || gitState.headFiles)) || {};
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
   if (normalizedVal === null) {
@@ -3807,6 +4154,38 @@ function initGitHubRemoteCtx(
   return { owner, repo, remoteUrl, token, fetchFn, branch, signal, apiBase, apiHeaders, errCtx };
 }
 
+const DEFAULT_PULL_BLOB_CONCURRENCY = 8;
+const DEFAULT_PUSH_BLOB_CONCURRENCY = 6;
+const MAX_GITHUB_BLOB_CONCURRENCY = 16;
+
+function resolveGitHubBlobConcurrency(rawConcurrency: unknown, defaultLimit: number): number {
+  return typeof rawConcurrency === 'number' &&
+    Number.isFinite(rawConcurrency) &&
+    rawConcurrency >= 1
+    ? Math.min(MAX_GITHUB_BLOB_CONCURRENCY, Math.floor(rawConcurrency))
+    : defaultLimit;
+}
+
+function createLinkedAbortController(parentSignal: AbortSignal | null | undefined) {
+  const controller = new AbortController();
+  let onParentAbort: (() => void) | null = null;
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      onParentAbort = () => controller.abort(parentSignal.reason);
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const cleanup = () => {
+    if (parentSignal && onParentAbort) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+      onParentAbort = null;
+    }
+  };
+  return { controller, signal: controller.signal, cleanup };
+}
+
 async function fetchGitHubRemote(gitState: any, options: any = {}) {
   const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
     initGitHubRemoteCtx(gitState, options, 'fetch', false);
@@ -3963,6 +4342,10 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
     false
   );
   const maxFileSize = options.maxFileSize || 512 * 1024;
+  const concurrency = resolveGitHubBlobConcurrency(
+    options.concurrency,
+    DEFAULT_PULL_BLOB_CONCURRENCY
+  );
 
   let remoteTreeSha = null;
   let remoteCommitMeta: any = null;
@@ -4022,7 +4405,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
       remoteBlobPaths.add(rel);
       changeEntries.push({
         filename: rel,
-        status: Object.prototype.hasOwnProperty.call(headFiles, rel) ? 'modified' : 'added',
+        status: Object.hasOwn(headFiles, rel) ? 'modified' : 'added',
         sha: item.sha ? String(item.sha) : undefined
       });
     }
@@ -4043,8 +4426,8 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
   }
   const conflicts: string[] = [];
   for (const rel of touchedPaths) {
-    const inHead = Object.prototype.hasOwnProperty.call(headFiles, rel);
-    const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+    const inHead = Object.hasOwn(headFiles, rel);
+    const inLive = Object.hasOwn(liveFiles, rel);
     if (
       stagedMap.has(rel) ||
       (inHead && (!inLive || liveFiles[rel] !== headFiles[rel])) ||
@@ -4068,7 +4451,21 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
   const downloadedMap: Record<string, string> = {};
   const toDelete = new Set<string>();
 
-  for (const entry of changeEntries) {
+  type PullBlobOutcome = { kind: 'skipped' | 'downloaded'; rel: string; content?: string };
+  const entryOutcomes: Array<PullBlobOutcome | null> = new Array(changeEntries.length).fill(null);
+  const fetchQueue: Array<{
+    entry: {
+      filename: string;
+      status: string;
+      sha?: string;
+      previous_filename?: string;
+    };
+    rel: string;
+    index: number;
+  }> = [];
+
+  for (let i = 0; i < changeEntries.length; i++) {
+    const entry = changeEntries[i];
     if (entry.status === 'removed') {
       toDelete.add(entry.filename);
       continue;
@@ -4086,50 +4483,283 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
       continue;
     }
     if (BINARY_OR_HEAVY_EXT_RE.test(rel)) {
-      skippedFiles.push(rel);
+      entryOutcomes[i] = { kind: 'skipped', rel };
       continue;
     }
-    let content: string | null = null;
-    if (entry.sha) {
-      const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
-        headers: apiHeaders,
-        signal
+    fetchQueue.push({ entry, rel, index: i });
+  }
+
+  const throwIfPullAborted = (cause?: unknown) => {
+    if (signal && signal.aborted) {
+      throw new GitHubCloneError('ABORTED', 'fatal: pull cancelled (SIGINT)', {
+        repo: `${owner}/${repo}`,
+        cause
       });
-      if (blobRes && blobRes.ok) {
-        const blobJson = await blobRes.json();
-        if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
-          skippedFiles.push(rel);
-          continue;
-        }
-        if (typeof blobJson?.content === 'string') {
-          content =
-            blobJson.encoding === 'base64'
-              ? decodeBase64Utf8(blobJson.content)
-              : String(blobJson.content);
-        }
-      } else if (blobRes && blobRes.status !== 404) {
-        throw await classifyGitHubApiResponse(blobRes, errCtx);
-      }
     }
-    if (content === null) {
-      const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
-      const rawRes = await fetchFn(
-        `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
-        token ? { headers: { Authorization: `Bearer ${token}` }, signal } : { signal }
-      );
-      if (rawRes && rawRes.ok) {
-        content = await rawRes.text();
-      } else if (rawRes && rawRes.status !== 404) {
-        throw await classifyGitHubApiResponse(rawRes, errCtx);
+  };
+  throwIfPullAborted();
+
+  if (fetchQueue.length > 0) {
+    const blobAbort = createLinkedAbortController(signal);
+    const blobSignal = blobAbort.signal;
+    let firstError: any = null;
+    try {
+      await drainDynamicQueue(fetchQueue, concurrency, async ({ entry, rel, index }) => {
+        throwIfPullAborted();
+        if (blobSignal.aborted) return;
+        try {
+          let content: string | null = null;
+          if (entry.sha) {
+            const blobRes = await fetchFn(`${apiBase}/git/blobs/${encodeURIComponent(entry.sha)}`, {
+              headers: apiHeaders,
+              signal: blobSignal
+            });
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            if (blobRes && blobRes.ok) {
+              const blobJson = await blobRes.json();
+              if (typeof blobJson?.size === 'number' && blobJson.size > maxFileSize) {
+                entryOutcomes[index] = { kind: 'skipped', rel };
+                return;
+              }
+              if (typeof blobJson?.content === 'string') {
+                content =
+                  blobJson.encoding === 'base64'
+                    ? decodeBase64Utf8(blobJson.content)
+                    : String(blobJson.content);
+              }
+            } else if (blobRes && blobRes.status !== 404) {
+              throw await classifyGitHubApiResponse(blobRes, errCtx);
+            }
+          }
+          if (content === null) {
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            const encodedPath = rel.split('/').map(encodeURIComponent).join('/');
+            const rawRes = await fetchFn(
+              `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(remoteSha)}/${encodedPath}`,
+              token
+                ? { headers: { Authorization: `Bearer ${token}` }, signal: blobSignal }
+                : { signal: blobSignal }
+            );
+            throwIfPullAborted();
+            if (blobSignal.aborted) return;
+            if (rawRes && rawRes.ok) {
+              content = await rawRes.text();
+            } else if (rawRes && rawRes.status !== 404) {
+              throw await classifyGitHubApiResponse(rawRes, errCtx);
+            }
+          }
+          if (content !== null) {
+            if (content.length > maxFileSize) {
+              entryOutcomes[index] = { kind: 'skipped', rel };
+              return;
+            }
+            entryOutcomes[index] = { kind: 'downloaded', rel, content };
+          }
+        } catch (err) {
+          if (!firstError) firstError = err;
+          if (!blobSignal.aborted) blobAbort.controller.abort(err);
+          throw err;
+        }
+      });
+    } catch (err) {
+      const rootErr = firstError || err;
+      if (rootErr instanceof GitHubCloneError) {
+        throw rootErr;
       }
+      if (
+        (signal && signal.aborted) ||
+        (rootErr && (rootErr.name === 'AbortError' || rootErr.code === 'ABORTED'))
+      ) {
+        throw new GitHubCloneError('ABORTED', 'fatal: pull cancelled (SIGINT)', {
+          repo: `${owner}/${repo}`,
+          cause: rootErr
+        });
+      }
+      throw rootErr;
+    } finally {
+      blobAbort.cleanup();
     }
-    if (content !== null) {
-      if (content.length > maxFileSize) {
-        skippedFiles.push(rel);
+  }
+
+  throwIfPullAborted();
+
+  for (let i = 0; i < entryOutcomes.length; i++) {
+    const outcome = entryOutcomes[i];
+    if (!outcome) continue;
+    if (outcome.kind === 'skipped') {
+      skippedFiles.push(outcome.rel);
+    } else if (outcome.kind === 'downloaded' && typeof outcome.content === 'string') {
+      downloadedMap[outcome.rel] = outcome.content;
+    }
+  }
+
+  const isDiverged = fetchRes.ahead > 0 && fetchRes.behind > 0;
+  if (isDiverged) {
+    const scmMod = getScmModule();
+    if (!scmMod || typeof scmMod.merge3WayFileSnapshots !== 'function') {
+      throw new Error('fatal: SCM 3-way merge engine is unavailable for diverged pull');
+    }
+
+    const baseFiles: Record<string, string> = Object.assign({}, gitState?.remoteBaseFiles || {});
+    const remoteFiles: Record<string, string> = Object.assign({}, baseFiles);
+    for (const rel of toDelete) {
+      if (
+        !rel ||
+        rel.startsWith('.git/') ||
+        rel.startsWith('node_modules/') ||
+        rel.includes('/node_modules/') ||
+        BINARY_OR_HEAVY_EXT_RE.test(rel)
+      ) {
         continue;
       }
-      downloadedMap[rel] = content;
+      delete remoteFiles[rel];
     }
+    for (const [rel, text] of Object.entries(downloadedMap)) {
+      remoteFiles[rel] = text;
+    }
+
+    const theirsLabel = `origin/${branch}`;
+    const { mergedFiles, conflicts: mergeConflicts } = scmMod.merge3WayFileSnapshots(
+      baseFiles,
+      headFiles,
+      remoteFiles,
+      theirsLabel
+    );
+
+    for (const rel of Object.keys(headFiles)) {
+      if (!Object.hasOwn(mergedFiles, rel)) {
+        const absPath = PosixPath.join(repoRoot, rel);
+        if (typeof vfs.rmSync === 'function') vfs.rmSync(absPath, { force: true });
+        else if (typeof vfs.unlinkSync === 'function' && vfs.existsSync?.(absPath))
+          vfs.unlinkSync(absPath);
+        removedFiles.push(rel);
+        if (typeof options.onDelete === 'function') options.onDelete(absPath, rel);
+      }
+    }
+
+    for (const [rel, text] of Object.entries(mergedFiles)) {
+      if (Object.hasOwn(headFiles, rel) && headFiles[rel] === text) {
+        continue;
+      }
+      const absPath = PosixPath.join(repoRoot, rel);
+      const parentDir = PosixPath.dirname(absPath);
+      if (parentDir && vfs.existsSync && !vfs.existsSync(parentDir)) {
+        vfs.mkdirSync(parentDir, { recursive: true });
+      }
+      vfs.writeFileSync(absPath, text);
+      updatedFiles.push(rel);
+      if (typeof options.onFile === 'function') options.onFile(absPath, text, rel);
+    }
+
+    if (gitState) {
+      gitState.remoteBaseFiles = remoteFiles;
+      gitState.remoteBaseCommitSha = remoteSha;
+      gitState.remoteBranchTips = gitState.remoteBranchTips || {};
+      gitState.remoteBranchTips[branch] = remoteSha;
+      if (remoteTreeSha) {
+        gitState.remoteBaseTreeSha = remoteTreeSha;
+        gitState.remoteBranchTrees = gitState.remoteBranchTrees || {};
+        gitState.remoteBranchTrees[branch] = remoteTreeSha;
+      }
+    }
+
+    if (mergeConflicts.length > 0) {
+      const aheadAfterConflict = Math.max(1, fetchRes.ahead);
+      if (gitState) {
+        gitState.remoteTracking = {
+          branch,
+          ahead: aheadAfterConflict,
+          behind: 0,
+          remoteSha,
+          unpublished: false,
+          status: 'ahead',
+          fetchedAt: Date.now()
+        };
+        if (typeof scmMod.saveBranchTip === 'function') {
+          scmMod.saveBranchTip(gitState, branch);
+        }
+      }
+      return {
+        status: 'conflict',
+        fastForward: false,
+        owner,
+        repo,
+        remoteUrl,
+        branch,
+        remoteSha,
+        remoteTreeSha,
+        updatedFiles,
+        removedFiles,
+        skippedFiles,
+        conflicts: mergeConflicts,
+        ahead: aheadAfterConflict,
+        behind: 0
+      };
+    }
+
+    const prevHeadCommit = gitState?.headCommit || '';
+    const remoteShortHash = remoteSha.slice(0, 7);
+    const ts = Date.now();
+    const mergeHash =
+      typeof scmMod.computeShortCommitHash === 'function'
+        ? scmMod.computeShortCommitHash(`${prevHeadCommit}:${remoteSha}:${ts}`)
+        : remoteShortHash;
+    const mergeMessage = `Merge remote-tracking branch '${theirsLabel}' into ${branch}`;
+    const aheadAfterMerge = Math.max(1, fetchRes.ahead + 1);
+
+    if (gitState) {
+      const syncedHead =
+        typeof scmMod.syncGitHead === 'function'
+          ? scmMod.syncGitHead(gitState, mergedFiles)
+          : Object.assign({}, mergedFiles);
+      if (typeof scmMod.syncGitHead !== 'function') {
+        gitState.headFiles = syncedHead;
+        gitState.headSnapshot = syncedHead;
+      }
+      if (!Array.isArray(gitState.commits)) gitState.commits = [];
+      gitState.commits.unshift({
+        hash: mergeHash,
+        author: 'CodeLab Developer <dev@codelab.internal>',
+        date: new Date(ts).toUTCString(),
+        timestamp: ts,
+        message: mergeMessage,
+        files: { ...syncedHead },
+        parents: [prevHeadCommit, remoteShortHash].filter(Boolean)
+      });
+      gitState.headCommit = mergeHash;
+      gitState.remoteTracking = {
+        branch,
+        ahead: aheadAfterMerge,
+        behind: 0,
+        remoteSha,
+        unpublished: false,
+        status: 'ahead',
+        fetchedAt: Date.now()
+      };
+      if (typeof scmMod.saveBranchTip === 'function') {
+        scmMod.saveBranchTip(gitState, branch);
+      }
+    }
+
+    return {
+      status: 'merged',
+      fastForward: false,
+      owner,
+      repo,
+      remoteUrl,
+      branch,
+      remoteSha,
+      remoteTreeSha,
+      commitHash: mergeHash,
+      updatedFiles,
+      removedFiles,
+      skippedFiles,
+      conflicts: [],
+      ahead: aheadAfterMerge,
+      behind: 0
+    };
   }
 
   const nextHeadFiles = Object.assign({}, headFiles);
@@ -4196,7 +4826,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
         date: new Date(ts).toUTCString(),
         timestamp: ts,
         message: msgText,
-        files: { ...nextHeadFiles }
+        files: Object.freeze({ ...nextHeadFiles })
       });
     }
     gitState.headCommit = shortHash;
@@ -4216,6 +4846,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
 
   return {
     status: 'updated',
+    fastForward: true,
     owner,
     repo,
     remoteUrl,
@@ -4225,6 +4856,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
     updatedFiles,
     removedFiles,
     skippedFiles,
+    conflicts: [],
     ahead: 0,
     behind: 0
   };
@@ -4252,6 +4884,10 @@ async function ghApiJson(
 async function pushGitHubRemote(gitState: any, options: any = {}) {
   const { owner, repo, remoteUrl, fetchFn, branch, signal, apiBase, apiHeaders, errCtx } =
     initGitHubRemoteCtx(gitState, options, 'push', true);
+  const concurrency = resolveGitHubBlobConcurrency(
+    options.concurrency,
+    DEFAULT_PUSH_BLOB_CONCURRENCY
+  );
 
   // 1. Check live remote branch ref
   let refRes;
@@ -4344,13 +4980,13 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
 
   for (const [rel, content] of Object.entries(headFiles)) {
     if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
-    if (!Object.prototype.hasOwnProperty.call(baseFiles, rel) || baseFiles[rel] !== content) {
+    if (!Object.hasOwn(baseFiles, rel) || baseFiles[rel] !== content) {
       addedOrModified.push(rel);
     }
   }
   for (const rel of Object.keys(baseFiles)) {
     if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
-    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+    if (!Object.hasOwn(headFiles, rel)) {
       deletedPaths.push(rel);
     }
   }
@@ -4381,20 +5017,84 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
   let newTreeSha = baseTreeSha;
 
   if (addedOrModified.length > 0 || deletedPaths.length > 0 || !parentSha) {
+    const throwIfPushAborted = (cause?: unknown) => {
+      if (signal && signal.aborted) {
+        throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+          repo: `${owner}/${repo}`,
+          cause
+        });
+      }
+    };
+    throwIfPushAborted();
+
+    const uploadedEntries: Array<{
+      path: string;
+      mode: string;
+      type: string;
+      sha: string;
+    } | null> = new Array(addedOrModified.length).fill(null);
+
+    if (addedOrModified.length > 0) {
+      const uploadQueue = addedOrModified.map((rel, index) => ({ rel, index }));
+      const blobAbort = createLinkedAbortController(signal);
+      const blobSignal = blobAbort.signal;
+      let firstError: any = null;
+      try {
+        await drainDynamicQueue(uploadQueue, concurrency, async ({ rel, index }) => {
+          throwIfPushAborted();
+          if (blobSignal.aborted) return;
+          try {
+            const blobJson = await ghApiJson(
+              fetchFn,
+              `${apiBase}/git/blobs`,
+              {
+                method: 'POST',
+                headers: apiHeaders,
+                body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
+                signal: blobSignal
+              },
+              errCtx
+            );
+            throwIfPushAborted();
+            if (blobSignal.aborted) return;
+            uploadedEntries[index] = {
+              path: rel,
+              mode: '100644',
+              type: 'blob',
+              sha: String(blobJson.sha)
+            };
+          } catch (err) {
+            if (!firstError) firstError = err;
+            if (!blobSignal.aborted) blobAbort.controller.abort(err);
+            throw err;
+          }
+        });
+      } catch (err) {
+        const rootErr = firstError || err;
+        if (rootErr instanceof GitHubCloneError) {
+          throw rootErr;
+        }
+        if (
+          (signal && signal.aborted) ||
+          (rootErr && (rootErr.name === 'AbortError' || rootErr.code === 'ABORTED'))
+        ) {
+          throw new GitHubCloneError('ABORTED', 'fatal: push cancelled (SIGINT)', {
+            repo: `${owner}/${repo}`,
+            cause: rootErr
+          });
+        }
+        throw rootErr;
+      } finally {
+        blobAbort.cleanup();
+      }
+    }
+
+    throwIfPushAborted();
+
     const treeEntries: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
-    for (const rel of addedOrModified) {
-      const blobJson = await ghApiJson(
-        fetchFn,
-        `${apiBase}/git/blobs`,
-        {
-          method: 'POST',
-          headers: apiHeaders,
-          body: JSON.stringify({ content: headFiles[rel], encoding: 'utf-8' }),
-          signal
-        },
-        errCtx
-      );
-      treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: String(blobJson.sha) });
+    for (let i = 0; i < uploadedEntries.length; i++) {
+      const item = uploadedEntries[i];
+      if (item) treeEntries.push(item);
     }
     for (const rel of deletedPaths) {
       treeEntries.push({ path: rel, mode: '100644', type: 'blob', sha: null });
@@ -4471,7 +5171,7 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
     }
     gitState.remoteBaseFiles = { ...headFiles };
     if (Array.isArray(gitState.commits) && gitState.commits[0] && newCommitSha) {
-      gitState.commits[0].remoteSha = newCommitSha;
+      gitState.commits[0] = { ...gitState.commits[0], remoteSha: newCommitSha };
     }
     gitState.remoteTracking = {
       branch,
@@ -4672,26 +5372,68 @@ function pickConditionalEntry(value) {
 }
 
 function resolveEntryRelPath(pkgJson) {
-  let entry = null;
+  let entry = '';
   const exp = pkgJson && pkgJson.exports;
   if (typeof exp === 'string') {
-    entry = exp;
+    entry = stripRelPath(exp);
   } else if (exp && typeof exp === 'object' && exp['.'] !== undefined) {
-    entry = pickConditionalEntry(exp['.']);
+    entry = stripRelPath(pickConditionalEntry(exp['.']));
   }
   if (!entry) {
-    entry =
-      pkgJson.main ||
-      pkgJson.module ||
-      (typeof pkgJson.browser === 'string' ? pkgJson.browser : '') ||
-      'index.js';
+    const candidates = [
+      pkgJson && pkgJson.main,
+      pkgJson && pkgJson.module,
+      pkgJson && typeof pkgJson.browser === 'string' ? pkgJson.browser : ''
+    ];
+    for (const cand of candidates) {
+      const safe = stripRelPath(cand);
+      if (safe) {
+        entry = safe;
+        break;
+      }
+    }
   }
-  entry = String(entry).replace(/^[./]+/, '');
-  return entry || 'index.js';
+  const normalizedEntry = entry
+    ? normalizeNpmSubpath(String(entry), { allowLeadingDotSlash: true })
+    : '';
+  return normalizedEntry || 'index.js';
 }
 
 function stripRelPath(rel) {
-  return String(rel || '').replace(/^[./]+/, '');
+  if (
+    typeof rel !== 'string' ||
+    !rel ||
+    rel.includes('\0') ||
+    rel.includes('\\') ||
+    rel.startsWith('/')
+  ) {
+    return '';
+  }
+  return normalizeNpmSubpath(rel, { allowLeadingDotSlash: true }) || '';
+}
+
+function isSafeBinName(binName) {
+  if (typeof binName !== 'string') return false;
+  if (!binName || binName === '.' || binName === '..') return false;
+  if (
+    binName.includes('/') ||
+    binName.includes('\\') ||
+    binName.includes('\0') ||
+    binName.includes('..')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolveContainedPath(baseDir, relPath) {
+  const safeRel = stripRelPath(relPath);
+  if (!safeRel) return null;
+  const normalizedBase = PosixPath.normalize(String(baseDir || ''));
+  if (!normalizedBase || !normalizedBase.startsWith('/') || normalizedBase === '/') return null;
+  const resolved = PosixPath.join(normalizedBase, safeRel);
+  if (!resolved.startsWith(normalizedBase + '/')) return null;
+  return resolved;
 }
 
 function extractRelativeSpecifiers(code) {
@@ -4710,15 +5452,27 @@ function extractRelativeSpecifiers(code) {
 }
 
 function normalizeRelPath(baseDir, rel) {
+  if (
+    typeof rel !== 'string' ||
+    !rel ||
+    rel.startsWith('/') ||
+    /[\x00-\x1f\x7f\\?#%]|\s/.test(rel)
+  ) {
+    return '';
+  }
   const parts = String(baseDir || '')
     .split('/')
     .filter(Boolean);
-  for (const seg of String(rel).split('/')) {
+  for (const seg of rel.split('/')) {
     if (!seg || seg === '.') continue;
-    if (seg === '..') parts.pop();
-    else parts.push(seg);
+    if (seg === '..') {
+      if (parts.length === 0) return '';
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
   }
-  return parts.join('/');
+  return normalizeNpmSubpath(parts.join('/')) || '';
 }
 
 // Small promise-based delay. Used only for CDN retry backoff; falls back to an
@@ -4780,31 +5534,53 @@ async function fetchTextFromCdn(fetchImpl, url) {
   return null;
 }
 
-function isValidNpmPackageName(name) {
-  if (typeof name !== 'string') return false;
-  const trimmed = name.trim();
-  if (!trimmed || trimmed.length > 214) return false;
-  if (trimmed.includes('..') || /\s/.test(trimmed)) return false;
-  return /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i.test(trimmed);
-}
-
 async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
+  if (!isValidNpmPackageName(name)) return null;
   const strictVersion = Boolean(opts && opts.strictVersion);
-  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  const rangeRes = normalizeNpmVersionRange(range);
+  if (!rangeRes.ok) return null;
+  const effectiveRange = rangeRes.range;
   for (const base of CDN_NPM_BASES) {
-    const urls = effectiveRange
-      ? strictVersion
-        ? [`${base}/${name}@${effectiveRange}/package.json`]
-        : [`${base}/${name}@${effectiveRange}/package.json`, `${base}/${name}/package.json`]
-      : [`${base}/${name}/package.json`];
+    const urls = [];
+    if (effectiveRange) {
+      const versionedUrl = buildCdnPackageUrl({
+        base,
+        pkgName: name,
+        version: effectiveRange,
+        suffix: 'package.json'
+      });
+      if (versionedUrl) urls.push(versionedUrl);
+      if (!strictVersion) {
+        const unversionedUrl = buildCdnPackageUrl({
+          base,
+          pkgName: name,
+          suffix: 'package.json'
+        });
+        if (unversionedUrl) urls.push(unversionedUrl);
+      }
+    } else {
+      const unversionedUrl = buildCdnPackageUrl({
+        base,
+        pkgName: name,
+        suffix: 'package.json'
+      });
+      if (unversionedUrl) urls.push(unversionedUrl);
+    }
     for (const url of urls) {
       const text = await fetchTextFromCdn(fetchImpl, url);
       if (!text) continue;
       try {
         const parsed = JSON.parse(text);
-        if (parsed && parsed.version) {
+        if (parsed && isValidResolvedNpmVersion(parsed.version)) {
           parsed._resolvedCdnBase = base;
           return parsed;
+        }
+        if (parsed && parsed.version !== undefined) {
+          _shellLogger.warn('Rejected invalid resolved package version from CDN.', {
+            name,
+            version: parsed.version,
+            url
+          });
         }
       } catch (err) {
         _shellLogger.debug('Invalid package.json metadata from CDN.', url, err);
@@ -4819,7 +5595,22 @@ async function resolvePackageMetadata(fetchImpl, name, range, opts: any = {}) {
 async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}) {
   const strict = Boolean(opts && opts.strict);
   const force = Boolean(opts && opts.force);
-  const effectiveRange = range && range !== 'latest' && range !== '*' ? String(range).trim() : null;
+  if (!isValidNpmPackageName(name)) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}: invalid npm package name`
+    };
+  }
+  const rangeRes = normalizeNpmVersionRange(range);
+  if (!rangeRes.ok) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}@${range}: invalid npm version range`
+    };
+  }
+  const effectiveRange = rangeRes.range;
   const meta = await resolvePackageMetadata(fetchImpl, name, effectiveRange, {
     strictVersion: Boolean(strict && effectiveRange)
   });
@@ -4827,7 +5618,7 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     if (!strict) {
       const fallback = OFFLINE_PACKAGE_FALLBACKS[name];
       if (fallback) {
-        const v = range ? range.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
+        const v = effectiveRange ? effectiveRange.replace(/^[\^~>=<\s]+/, '') || '1.0.0' : '1.0.0';
         return {
           ok: true,
           offline: true,
@@ -4847,6 +5638,13 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 
   const activeCdnBase = meta._resolvedCdnBase || CDN_NPM_BASE;
   const version = meta.version;
+  if (!isValidResolvedNpmVersion(version)) {
+    return {
+      ok: false,
+      invalidSpec: true,
+      reason: `${name}: invalid resolved package version "${version}"`
+    };
+  }
   const key = `${name}@${version}`;
   if (!force && seen.has(key)) {
     return {
@@ -4889,7 +5687,8 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     for (const key of Object.keys(expMap)) {
       if (key === '.' || key.slice(0, 2) !== './' || key.includes('*')) continue;
       const target = pickConditionalEntry(expMap[key]);
-      if (target) seed.push(target);
+      const safeTarget = stripRelPath(target);
+      if (safeTarget) seed.push(safeTarget);
     }
   }
   let frontier = seed;
@@ -4906,7 +5705,17 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
     frontier = [];
     if (batch.length === 0) break;
     const texts = await Promise.all(
-      batch.map((rel) => fetchTextFromCdn(fetchImpl, `${activeCdnBase}/${name}@${version}/${rel}`))
+      batch.map((rel) => {
+        const fileUrl = buildCdnPackageUrl({
+          base: activeCdnBase,
+          pkgName: name,
+          version,
+          exactVersion: true,
+          subpath: rel
+        });
+        if (!fileUrl) return Promise.resolve(null);
+        return fetchTextFromCdn(fetchImpl, fileUrl);
+      })
     );
     for (let idx = 0; idx < batch.length; idx++) {
       const rel = batch[idx];
@@ -4916,6 +5725,7 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
       const baseDir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       for (const spec of extractRelativeSpecifiers(text)) {
         const target = normalizeRelPath(baseDir, spec);
+        if (!target) continue;
         // Only guess extensions when the specifier omits one; non-existent
         // candidates 404 harmlessly.
         const cands = /\.[a-z0-9]+$/i.test(target)
@@ -4930,17 +5740,21 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
             ];
         for (const cand of cands) {
           const c = stripRelPath(cand);
-          if (c && !visited.has(c)) frontier.push(cand);
+          if (c && !visited.has(c)) frontier.push(c);
         }
       }
     }
   }
   // The declared entry may be missing on the CDN; fall back to index.js.
   if (!files.some((f) => f.rel === entry)) {
-    const idxText = await fetchTextFromCdn(
-      fetchImpl,
-      `${activeCdnBase}/${name}@${version}/index.js`
-    );
+    const idxUrl = buildCdnPackageUrl({
+      base: activeCdnBase,
+      pkgName: name,
+      version,
+      exactVersion: true,
+      subpath: 'index.js'
+    });
+    const idxText = idxUrl ? await fetchTextFromCdn(fetchImpl, idxUrl) : null;
     if (idxText !== null) files.push({ rel: 'index.js', content: idxText });
   }
 
@@ -4955,16 +5769,48 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
   const declared = meta.dependencies || {};
   for (const depName of Object.keys(declared)) {
     if (depSeen.has(depName)) continue;
+    if (!isValidNpmPackageName(depName)) {
+      _shellLogger.warn('Skipped transitive dependency with invalid package name.', {
+        parent: name,
+        depName
+      });
+      continue;
+    }
+    const depRangeRes = normalizeNpmVersionRange(declared[depName] || null);
+    if (!depRangeRes.ok) {
+      _shellLogger.warn('Skipped transitive dependency with invalid version range.', {
+        parent: name,
+        depName,
+        range: declared[depName]
+      });
+      continue;
+    }
     depSeen.add(depName);
-    depSpecs.push({ name: depName, range: declared[depName] || null });
+    depSpecs.push({ name: depName, range: depRangeRes.range });
   }
   const peerMeta = meta.peerDependenciesMeta || {};
   const peers = meta.peerDependencies || {};
   for (const peer of Object.keys(peers)) {
     if (peerMeta[peer] && peerMeta[peer].optional) continue;
     if (depSeen.has(peer)) continue;
+    if (!isValidNpmPackageName(peer)) {
+      _shellLogger.warn('Skipped peer dependency with invalid package name.', {
+        parent: name,
+        peer
+      });
+      continue;
+    }
+    const peerRangeRes = normalizeNpmVersionRange(peers[peer] || null);
+    if (!peerRangeRes.ok) {
+      _shellLogger.warn('Skipped peer dependency with invalid version range.', {
+        parent: name,
+        peer,
+        range: peers[peer]
+      });
+      continue;
+    }
     depSeen.add(peer);
-    depSpecs.push({ name: peer, range: peers[peer] || null });
+    depSpecs.push({ name: peer, range: peerRangeRes.range });
   }
 
   return {
@@ -4979,9 +5825,16 @@ async function downloadPackageFiles(fetchImpl, name, range, seen, opts: any = {}
 }
 
 function installTargetDirs(ctx, name) {
-  const dirs = ['/workspace/node_modules/' + name];
-  const cwdTarget = PosixPath.join(ctx.cwd || '/workspace', 'node_modules', name);
-  if (!dirs.includes(cwdTarget)) dirs.push(cwdTarget);
+  if (!isValidNpmPackageName(name)) return [];
+  const wsNodeModules = '/workspace/node_modules';
+  const wsTarget = PosixPath.join(wsNodeModules, name);
+  const dirs = [];
+  if (wsTarget.startsWith(wsNodeModules + '/')) dirs.push(wsTarget);
+  const cwdNodeModules = PosixPath.join(ctx.cwd || '/workspace', 'node_modules');
+  const cwdTarget = PosixPath.join(cwdNodeModules, name);
+  if (cwdTarget.startsWith(cwdNodeModules + '/') && !dirs.includes(cwdTarget)) {
+    dirs.push(cwdTarget);
+  }
   return dirs;
 }
 
@@ -4990,7 +5843,8 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
     ensureDirSync(ctx.vfs, dir, ctx.emitMutation);
     for (const f of info.files) {
       if (!f || !f.rel || f.rel.endsWith('/')) continue;
-      const full = PosixPath.join(dir, f.rel);
+      const full = resolveContainedPath(dir, f.rel);
+      if (!full) continue;
       // Never overwrite a directory with a file body (defensive: a stray
       // directory target would otherwise raise EISDIR).
       try {
@@ -5002,19 +5856,34 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
       ctx.vfs.writeFileSync(full, f.content);
       if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', full);
     }
+    const safeEntry = stripRelPath(info.entry) || 'index.js';
     const modPkgPath = PosixPath.join(dir, 'package.json');
     const modPkg: any = {
       name,
       version: info.version || '1.0.0',
-      main: './' + (info.entry || 'index.js')
+      main: './' + safeEntry
     };
-    if (info.pkgBin) modPkg.bin = info.pkgBin;
+    if (info.pkgBin) {
+      if (typeof info.pkgBin === 'string') {
+        const safeBin = stripRelPath(info.pkgBin);
+        if (safeBin) modPkg.bin = './' + safeBin;
+      } else if (typeof info.pkgBin === 'object') {
+        const safeBinMap = {};
+        for (const [k, v] of Object.entries(info.pkgBin)) {
+          if (!isSafeBinName(k) || typeof v !== 'string') continue;
+          const safeBin = stripRelPath(v);
+          if (safeBin) safeBinMap[k] = './' + safeBin;
+        }
+        if (Object.keys(safeBinMap).length > 0) modPkg.bin = safeBinMap;
+      }
+    }
     if (info.pkgExports && typeof info.pkgExports === 'object') {
-      const normalized = { '.': './' + (info.entry || 'index.js') };
+      const normalized = { '.': './' + safeEntry };
       for (const key of Object.keys(info.pkgExports)) {
         if (key === '.' || key.indexOf('*') !== -1) continue;
         const target = pickConditionalEntry(info.pkgExports[key]);
-        if (target) normalized[key] = target.charAt(0) === '.' ? target : './' + target;
+        const safeTarget = stripRelPath(target);
+        if (safeTarget) normalized[key] = './' + safeTarget;
       }
       modPkg.exports = normalized;
     }
@@ -5025,27 +5894,34 @@ function writeInstalledPackageFiles(ctx, dirs, name, info) {
     if (info.pkgBin) {
       const nodeModulesRoot = dir.slice(0, dir.length - name.length - 1);
       const binDir = PosixPath.join(nodeModulesRoot, '.bin');
-      ensureDirSync(ctx.vfs, binDir, ctx.emitMutation);
       const binEntries =
         typeof info.pkgBin === 'string'
           ? { [name.includes('/') ? name.split('/').pop() : name]: info.pkgBin }
           : typeof info.pkgBin === 'object'
             ? info.pkgBin
             : {};
+      const validShims = [];
       for (const [binName, relBin] of Object.entries(binEntries)) {
-        if (!binName || !relBin) continue;
-        const targetScript = PosixPath.join(dir, String(relBin).replace(/^\.\//, ''));
-        const shimPath = PosixPath.join(binDir, binName);
-        const shimSource = `// Auto-generated bin shim for ${name}\nrequire(${JSON.stringify(targetScript)});\n`;
-        ctx.vfs.writeFileSync(shimPath, shimSource);
-        if (typeof ctx.vfs.chmodSync === 'function') {
-          try {
-            ctx.vfs.chmodSync(shimPath, 0o755);
-          } catch (_err) {
-            void _err;
+        if (!isSafeBinName(binName) || typeof relBin !== 'string') continue;
+        const targetScript = resolveContainedPath(dir, relBin);
+        const shimPath = resolveContainedPath(binDir, binName);
+        if (!targetScript || !shimPath) continue;
+        validShims.push({ shimPath, targetScript });
+      }
+      if (validShims.length > 0) {
+        ensureDirSync(ctx.vfs, binDir, ctx.emitMutation);
+        for (const { shimPath, targetScript } of validShims) {
+          const shimSource = `// Auto-generated bin shim for ${name}\nrequire(${JSON.stringify(targetScript)});\n`;
+          ctx.vfs.writeFileSync(shimPath, shimSource);
+          if (typeof ctx.vfs.chmodSync === 'function') {
+            try {
+              ctx.vfs.chmodSync(shimPath, 0o755);
+            } catch (_err) {
+              void _err;
+            }
           }
+          if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', shimPath);
         }
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', shimPath);
       }
     }
   }
@@ -5122,9 +5998,12 @@ function writeInstallManifests(ctx, directSpecs, installed, isDev) {
     }
     for (const inst of installed) {
       if (inst && inst.name) {
+        const ver = inst.version || '1.0.0';
+        const resolvedUrl =
+          buildCdnPackageUrl({ base: CDN_NPM_BASE, pkgName: inst.name, version: ver }) || '';
         lockData.packages[`node_modules/${inst.name}`] = {
-          version: inst.version || '1.0.0',
-          resolved: `${CDN_NPM_BASE}/${inst.name}@${inst.version || '1.0.0'}`
+          version: ver,
+          resolved: resolvedUrl
         };
       }
     }
@@ -5159,18 +6038,26 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
   for (const rawSpec of pkgSpecs || []) {
     const { name: pkgName, range } = parsePackageSpec(rawSpec);
     if (!pkgName) continue;
-    if (strict && !isValidNpmPackageName(pkgName)) {
+    if (!isValidNpmPackageName(pkgName)) {
       const reason = `${pkgName}: invalid npm package name`;
       failed.push({ name: pkgName, range, reason });
       if (lineCb) lineCb({ name: pkgName, error: reason });
       continue;
     }
+    const rangeRes = normalizeNpmVersionRange(range);
+    if (!rangeRes.ok) {
+      const reason = `${pkgName}@${range}: invalid npm version range`;
+      failed.push({ name: pkgName, range, reason });
+      if (lineCb) lineCb({ name: pkgName, error: reason });
+      continue;
+    }
+    const normalizedRange = rangeRes.range;
     if (!directMap.has(pkgName)) {
-      directMap.set(pkgName, { name: pkgName, range, version: null });
+      directMap.set(pkgName, { name: pkgName, range: normalizedRange, version: null });
     }
     if (!requested.has(pkgName)) {
       requested.add(pkgName);
-      queue.push({ name: pkgName, range, direct: true });
+      queue.push({ name: pkgName, range: normalizedRange, direct: true });
     }
   }
 
@@ -5193,7 +6080,7 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
       : { ok: false, reason: `${item.name}: no fetch implementation available` };
 
     if (!info.ok) {
-      if (strict && item.direct) {
+      if (info.invalidSpec || (strict && item.direct)) {
         directMap.delete(item.name);
         failed.push({ name: item.name, range: item.range, reason: info.reason });
         if (!warning) warning = info.reason;
@@ -5230,9 +6117,15 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     for (const dep of info.deps || []) {
       const depName = dep && typeof dep === 'object' ? dep.name : parsePackageSpec(dep).name;
       const depRange = dep && typeof dep === 'object' ? dep.range : parsePackageSpec(dep).range;
-      if (depName && !requested.has(depName)) {
+      if (!depName || !isValidNpmPackageName(depName)) continue;
+      const depRangeRes = normalizeNpmVersionRange(depRange || null);
+      if (!depRangeRes.ok) {
+        if (!warning) warning = `${depName}@${depRange}: invalid npm version range`;
+        continue;
+      }
+      if (!requested.has(depName)) {
         requested.add(depName);
-        queue.push({ name: depName, range: depRange || null, direct: false });
+        queue.push({ name: depName, range: depRangeRes.range, direct: false });
       }
     }
   });
@@ -5271,7 +6164,7 @@ async function installPackage(pkgSpec, ctx, onLine, opts) {
   const direct = batch.directSpecs[0];
   return {
     name: pkgName,
-    ok: true,
+    ok: batch.ok,
     version: direct ? direct.version : null,
     installed: batch.installed,
     warning: batch.warning
@@ -5340,7 +6233,7 @@ async function runInstallTranscript(pkgs, ctx, opts) {
     emit(`Saved lockfile\n\n${count} package(s) installed [${ms}ms]\n`);
   }
   return {
-    code: 0,
+    code: batch.failed.length > 0 && batch.installed.length === 0 ? 1 : 0,
     stdout: out.join(''),
     stderr: warning
       ? `${manager === 'npm' ? 'npm warn' : manager === 'pnpm' ? 'pnpm warn' : 'bun warn'} ${warning}\n`
@@ -5421,7 +6314,7 @@ function quoteShellArg(arg) {
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
-async function runPackageScript(scriptName, scriptArgs, ctx) {
+async function runPackageScript(scriptName, scriptArgs, ctx): Promise<ShellCommandResult> {
   const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
   if (!pkgData.scripts || !pkgData.scripts[scriptName]) {
     return { code: 1, stdout: '', stderr: `npm ERR! Missing script: "${scriptName}"\n` };
@@ -5430,7 +6323,7 @@ async function runPackageScript(scriptName, scriptArgs, ctx) {
   if (scriptArgs && scriptArgs.length > 0) {
     cmd += ' ' + scriptArgs.map(quoteShellArg).join(' ');
   }
-  const fallback = await tryDevScriptFallback(scriptName, cmd, ctx);
+  const fallback = (await tryDevScriptFallback(scriptName, cmd, ctx)) as ShellCommandResult | null;
   if (fallback) return fallback;
   const binPrefix = `${PosixPath.join(ctx.cwd || '/workspace', 'node_modules/.bin')}:/workspace/node_modules/.bin`;
   const scriptEnv = {
@@ -5555,11 +6448,13 @@ const PINNED_REACT_MAJOR_VERSIONS = {
 };
 
 function normalizeVersionRange(range) {
-  if (!range || typeof range !== 'string') return 'latest';
+  if (range === null || range === undefined) return 'latest';
+  if (typeof range !== 'string') return null;
   const v = range.trim();
-  if (!v || v === '*' || /^(?:latest|next|beta|canary)$/.test(v)) return 'latest';
-  if (/^(?:file|link|workspace|portal|git|https?):/.test(v)) return 'latest';
-  return v.replace(/\s+/g, '').replace(/^(?:>=|<=|[\^~><=v])+/, '') || 'latest';
+  if (!v || v === '*' || v === 'latest' || /^workspace:(?:\*|\^|~)$/.test(v)) return 'latest';
+  const res = normalizeNpmVersionRange(v, { stripRangePrefix: true });
+  if (!res.ok) return null;
+  return res.range || 'latest';
 }
 
 function pinFloatingReactVersion(pkgName, version) {
@@ -5572,11 +6467,19 @@ function pinFloatingReactVersion(pkgName, version) {
 }
 
 function resolveBareVersion(vfs, rootDir, pkgName) {
+  if (!isValidNpmPackageName(pkgName)) return null;
   try {
     const modPkg = PosixPath.join(rootDir, 'node_modules', pkgName, 'package.json');
     if (vfs.existsSync(modPkg)) {
       const parsed = JSON.parse(vfs.readFileSync(modPkg, 'utf8'));
-      if (parsed && parsed.version) return parsed.version;
+      if (parsed && parsed.version !== undefined) {
+        if (isValidResolvedNpmVersion(parsed.version)) return parsed.version;
+        _shellLogger.warn('Rejected invalid installed module version.', {
+          pkgName,
+          version: parsed.version
+        });
+        return null;
+      }
     }
   } catch (err) {
     _shellLogger.debug('Could not read installed module package.json.', pkgName, err);
@@ -5592,8 +6495,17 @@ function resolveBareVersion(vfs, rootDir, pkgName) {
         parsed.devDependencies || {},
         parsed.peerDependencies || {}
       );
-      if (deps[pkgName])
-        return pinFloatingReactVersion(pkgName, normalizeVersionRange(deps[pkgName]));
+      if (Object.hasOwn(deps, pkgName)) {
+        const normalized = normalizeVersionRange(deps[pkgName]);
+        if (!normalized) {
+          _shellLogger.warn('Rejected invalid package.json version range in preview.', {
+            pkgName,
+            range: deps[pkgName]
+          });
+          return null;
+        }
+        return pinFloatingReactVersion(pkgName, normalized);
+      }
     }
   } catch (err) {
     _shellLogger.debug(
@@ -5606,9 +6518,13 @@ function resolveBareVersion(vfs, rootDir, pkgName) {
 }
 
 function cdnEsmUrl(pkgName, version, subpath) {
-  const base = `${CDN_ESM_BASE}/${pkgName}@${version}`;
-  const sub = subpath ? '/' + String(subpath).replace(/^\/+|\/+$/g, '') : '';
-  return `${base}${sub}/+esm`;
+  return buildCdnPackageUrl({
+    base: CDN_ESM_BASE,
+    pkgName,
+    version,
+    subpath: subpath ? String(subpath).replace(/^\/+|\/+$/g, '') : null,
+    suffix: '+esm'
+  });
 }
 
 function buildPreviewImportMap(vfs, rootDir, specifiers) {
@@ -5616,13 +6532,38 @@ function buildPreviewImportMap(vfs, rootDir, specifiers) {
   const entries = [];
   const resolvedByPkg = {};
   for (const spec of specifiers) {
-    const parts = String(spec).split('/');
-    const pkgName = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-    if (!pkgName) continue;
-    const subpath = spec.slice(pkgName.length).replace(/^\/+/, '');
+    const rawSpec = String(spec || '');
+    const parts = rawSpec.split('/');
+    const pkgName = rawSpec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+    if (!pkgName || !isValidNpmPackageName(pkgName)) {
+      _shellLogger.warn('Omitted invalid npm package specifier from preview import map.', {
+        spec: rawSpec
+      });
+      continue;
+    }
+    const rawSubpath = rawSpec.slice(pkgName.length).replace(/^\/+/, '');
+    let subpath = '';
+    if (rawSubpath) {
+      const normalizedSub = normalizeNpmSubpath(rawSubpath);
+      if (!normalizedSub) {
+        _shellLogger.warn('Omitted invalid npm subpath from preview import map.', {
+          spec: rawSpec
+        });
+        continue;
+      }
+      subpath = normalizedSub;
+    }
     const version = resolveBareVersion(vfs, rootDir, pkgName);
+    if (!version || !isValidNpmVersionRange(version)) {
+      _shellLogger.warn('Omitted specifier with invalid version from preview import map.', {
+        spec: rawSpec,
+        pkgName,
+        version
+      });
+      continue;
+    }
     if (!resolvedByPkg[pkgName]) resolvedByPkg[pkgName] = version;
-    entries.push({ spec, pkgName, subpath, version });
+    entries.push({ spec: rawSpec, pkgName, subpath, version });
   }
   const reactVer = resolvedByPkg['react'];
   const reactDomVer = resolvedByPkg['react-dom'];
@@ -5641,12 +6582,36 @@ function buildPreviewImportMap(vfs, rootDir, specifiers) {
         ? sharedReactVersion
         : pinFloatingReactVersion(pkgName, entry.version);
     if (subpath && /\.css$/i.test(subpath)) {
-      const cssHref = `${CDN_ESM_BASE}/${pkgName}@${version}/${subpath.replace(/^\/+/, '')}`;
+      const cssHref = buildCdnPackageUrl({
+        base: CDN_ESM_BASE,
+        pkgName,
+        version,
+        subpath
+      });
+      if (!cssHref) {
+        _shellLogger.warn('Omitted unsafe CSS loader URL from preview import map.', {
+          spec,
+          pkgName,
+          version,
+          subpath
+        });
+        continue;
+      }
       const loader = `if(typeof document!=='undefined'){const l=document.createElement('link');l.rel='stylesheet';l.href=${JSON.stringify(cssHref)};document.head.appendChild(l);}export default ${JSON.stringify(cssHref)};`;
       imports[spec] = `data:text/javascript;charset=utf-8,${encodeURIComponent(loader)}`;
       continue;
     }
-    imports[spec] = cdnEsmUrl(pkgName, version, subpath || undefined);
+    const esmUrl = cdnEsmUrl(pkgName, version, subpath || undefined);
+    if (!esmUrl) {
+      _shellLogger.warn('Omitted unsafe ESM URL from preview import map.', {
+        spec,
+        pkgName,
+        version,
+        subpath
+      });
+      continue;
+    }
+    imports[spec] = esmUrl;
   }
   return imports;
 }
@@ -5668,18 +6633,33 @@ function aliasPinnedCdnUrls(vfs, rootDir, text, importMap) {
   while ((match = re.exec(text)) !== null) {
     const url = match[0];
     if (url.includes('${')) continue;
-    const pkgName = decodeURIComponent(match[1]);
+    let pkgName;
+    let decodedPinnedVersion;
+    try {
+      pkgName = decodeURIComponent(match[1]);
+      decodedPinnedVersion = decodeURIComponent(match[2].split(/[\/?]/)[0]);
+    } catch (_err) {
+      continue;
+    }
+    if (!isValidNpmPackageName(pkgName)) continue;
     const rest = match[2];
     const pinnedVersion = rest.split(/[\/?]/)[0];
     const tail = rest.slice(pinnedVersion.length);
     const rawSubpath =
       tail.startsWith('/') && tail !== '/+esm' ? tail.slice(1).split(/[?#]/)[0] : '';
-    const subpath = rawSubpath.replace(/^\/+|\/+$/g, '');
+    const trimmedSubpath = rawSubpath.replace(/^\/+|\/+$/g, '');
+    const subpath = trimmedSubpath ? normalizeNpmSubpath(trimmedSubpath) : '';
+    if (trimmedSubpath && !subpath) continue;
     const bare = subpath ? `${pkgName}/${subpath}` : pkgName;
 
     const declared = resolveBareVersion(vfs, rootDir, pkgName);
     const version =
-      declared && declared !== 'latest' ? declared : decodeURIComponent(pinnedVersion);
+      declared && declared !== 'latest'
+        ? declared
+        : isValidNpmVersionRange(decodedPinnedVersion)
+          ? decodedPinnedVersion
+          : null;
+    if (!version) continue;
     const target = importMap[bare] || cdnEsmUrl(pkgName, version, subpath || undefined);
     if (target && target !== url) importMap[url] = target;
   }
@@ -6084,9 +7064,7 @@ function registerPreviewServer(ctx, rootDir, preferredPort) {
       target = !exists(rootIdx) && exists(pubIdx) ? pubIdx : rootIdx; // SPA fallback
     }
     if (!exists(target)) {
-      const htmlHelper =
-        (_shellRoot && _shellRoot.CodeLabHtml) ||
-        (typeof globalThis !== 'undefined' ? (globalThis as any).CodeLabHtml : null);
+      const htmlHelper = _shellRoot.CodeLabHtml || null;
       const safePath =
         htmlHelper && typeof htmlHelper.escapeHtml === 'function'
           ? htmlHelper.escapeHtml(pathname)
@@ -6901,12 +7879,11 @@ const COREUTILS = {
       return { code: 2, stdout: '', stderr: 'grep: missing pattern\n' };
     }
 
-    let regex;
-    try {
-      regex = new RegExp(pattern, ignoreCase ? 'i' : '');
-    } catch (e) {
-      return { code: 2, stdout: '', stderr: `grep: invalid pattern: ${e.message}\n` };
+    const compiled = compileSafeShellRegExp(pattern, ignoreCase ? 'i' : '');
+    if (!compiled.ok || !compiled.regex) {
+      return { code: 2, stdout: '', stderr: `grep: invalid pattern: ${compiled.error}\n` };
     }
+    const regex = compiled.regex;
 
     // Collect target files
     const targets = [];
@@ -7118,9 +8095,7 @@ const COREUTILS = {
       const bytes =
         typeof Buffer !== 'undefined'
           ? Buffer.byteLength(text, 'utf8')
-          : typeof TextEncoder !== 'undefined'
-            ? new TextEncoder().encode(text).length
-            : text.length;
+          : _shellTextEncoder.encode(text).length;
       return { lines, words, bytes };
     }
 
@@ -7405,7 +8380,11 @@ const COREUTILS = {
           const find = parts[0];
           const repl = parts[1];
           const flags = parts[2] || '';
-          const regex = new RegExp(find, flags.includes('g') ? 'g' : '');
+          const compiled = compileSafeShellRegExp(find, flags.includes('g') ? 'g' : '');
+          if (!compiled.ok || !compiled.regex) {
+            throw new Error(`invalid pattern: ${compiled.error}`);
+          }
+          const regex = compiled.regex;
           return content
             .split('\n')
             .map((line) => line.replace(regex, repl))
@@ -7424,7 +8403,11 @@ const COREUTILS = {
         }
         if (addr.startsWith('/') && addr.endsWith('/')) {
           const pattern = addr.slice(1, -1);
-          const regex = new RegExp(pattern);
+          const compiled = compileSafeShellRegExp(pattern);
+          if (!compiled.ok || !compiled.regex) {
+            throw new Error(`invalid pattern: ${compiled.error}`);
+          }
+          const regex = compiled.regex;
           return content
             .split('\n')
             .filter((line) => !regex.test(line))
@@ -7497,6 +8480,19 @@ const COREUTILS = {
 
     if (!script) return { code: 1, stdout: '', stderr: 'awk: missing script\n' };
 
+    let delimRegex: RegExp | null = null;
+    if (delim && delim.length > 1) {
+      const compiled = compileSafeShellRegExp(delim);
+      if (!compiled.ok || !compiled.regex) {
+        return {
+          code: 2,
+          stdout: '',
+          stderr: `awk: invalid field separator: ${compiled.error}\n`
+        };
+      }
+      delimRegex = compiled.regex;
+    }
+
     let text = ctx.stdin || '';
     if (files.length > 0) {
       text = '';
@@ -7530,7 +8526,7 @@ const COREUTILS = {
       const cols = delim
         ? delim.length === 1
           ? line.split(delim)
-          : line.split(new RegExp(delim))
+          : line.split(delimRegex as RegExp)
         : line.trim().split(/\s+/);
       const NR = lIdx + 1;
       const NF = cols.length;
@@ -8656,7 +9652,7 @@ const COREUTILS = {
         const currentLive = snapshotWorktree(ctx.vfs, initDir);
         const bootSnap = getBootSnapshotForDir(ctx.shell, initDir);
         for (const [rel, content] of Object.entries(currentLive)) {
-          if (Object.prototype.hasOwnProperty.call(bootSnap, rel) && bootSnap[rel] === content) {
+          if (Object.hasOwn(bootSnap, rel) && bootSnap[rel] === content) {
             initSnap[rel] = content;
           }
         }
@@ -8732,8 +9728,8 @@ const COREUTILS = {
 
       for (const relPath of stagedKeysSorted) {
         const stagedVal = stagedMap.get(relPath);
-        const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
-        const inLive = Object.prototype.hasOwnProperty.call(liveFiles, relPath);
+        const inHead = Object.hasOwn(headFiles, relPath);
+        const inLive = Object.hasOwn(liveFiles, relPath);
 
         if (stagedVal === null) {
           if (inHead) {
@@ -8759,7 +9755,7 @@ const COREUTILS = {
 
       for (const relPath of Object.keys(headFiles).sort()) {
         if (stagedMap.has(relPath)) continue;
-        if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+        if (!Object.hasOwn(liveFiles, relPath)) {
           unstagedList.push({ status: 'deleted', code: 'D', path: relPath });
         } else if (liveFiles[relPath] !== headFiles[relPath]) {
           unstagedList.push({ status: 'modified', code: 'M', path: relPath });
@@ -8767,7 +9763,7 @@ const COREUTILS = {
       }
 
       for (const relPath of Object.keys(liveFiles).sort()) {
-        if (!Object.prototype.hasOwnProperty.call(headFiles, relPath) && !stagedMap.has(relPath)) {
+        if (!Object.hasOwn(headFiles, relPath) && !stagedMap.has(relPath)) {
           if (!isIgnored(relPath)) {
             untrackedList.push(relPath);
           }
@@ -8854,23 +9850,18 @@ const COREUTILS = {
           const stagedVal = stagedMap.get(relPath);
           if (!isEffectiveShellStagedChange(gitState, relPath, stagedVal, headFiles)) continue;
           const oldText =
-            !unbornHead && Object.prototype.hasOwnProperty.call(headFiles, relPath)
-              ? headFiles[relPath]
-              : '';
+            !unbornHead && Object.hasOwn(headFiles, relPath) ? headFiles[relPath] : '';
           const newText = stagedVal === null ? '' : String(stagedVal);
           if (oldText !== newText) {
             const uDiff = computeUnifiedDiff(`a/${relPath}`, `b/${relPath}`, oldText, newText);
             if (uDiff) stdout += `diff --git a/${relPath} b/${relPath}\n${uDiff}`;
           }
         } else {
-          const isTrackedOrStaged =
-            Object.prototype.hasOwnProperty.call(headFiles, relPath) || stagedMap.has(relPath);
+          const isTrackedOrStaged = Object.hasOwn(headFiles, relPath) || stagedMap.has(relPath);
           if (!isTrackedOrStaged) continue;
           const baseVal = stagedMap.has(relPath) ? stagedMap.get(relPath) : headFiles[relPath];
           const oldText = baseVal === null || baseVal === undefined ? '' : String(baseVal);
-          const newText = Object.prototype.hasOwnProperty.call(liveFiles, relPath)
-            ? liveFiles[relPath]
-            : '';
+          const newText = Object.hasOwn(liveFiles, relPath) ? liveFiles[relPath] : '';
           if (oldText !== newText) {
             const uDiff = computeUnifiedDiff(`a/${relPath}`, `b/${relPath}`, oldText, newText);
             if (uDiff) stdout += `diff --git a/${relPath} b/${relPath}\n${uDiff}`;
@@ -8890,8 +9881,8 @@ const COREUTILS = {
       const stagePath = (relPath, explicitTarget = false) => {
         const clean = normalizeGitRelPath(relPath, repoRoot);
         if (!clean) return;
-        const inLive = Object.prototype.hasOwnProperty.call(liveFiles, clean);
-        const inHead = Object.prototype.hasOwnProperty.call(headFiles, clean);
+        const inLive = Object.hasOwn(liveFiles, clean);
+        const inHead = Object.hasOwn(headFiles, clean);
         if (!inHead && !stagedMap.has(clean) && !explicitTarget && isIgnored(clean)) {
           return;
         }
@@ -8912,7 +9903,7 @@ const COREUTILS = {
       ) {
         const includeUntracked = !targets.includes('-u');
         for (const relPath of Object.keys(liveFiles)) {
-          const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+          const inHead = Object.hasOwn(headFiles, relPath);
           if (!inHead && includeUntracked) {
             stagePath(relPath, false);
           } else if (inHead) {
@@ -8920,15 +9911,12 @@ const COREUTILS = {
           }
         }
         for (const relPath of Object.keys(headFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+          if (!Object.hasOwn(liveFiles, relPath)) {
             stagePath(relPath, false);
           }
         }
         for (const stagedKey of Array.from(stagedMap.keys())) {
-          if (
-            !Object.prototype.hasOwnProperty.call(liveFiles, stagedKey) &&
-            !Object.prototype.hasOwnProperty.call(headFiles, stagedKey)
-          ) {
+          if (!Object.hasOwn(liveFiles, stagedKey) && !Object.hasOwn(headFiles, stagedKey)) {
             stagedMap.delete(stagedKey);
           }
         }
@@ -8940,13 +9928,10 @@ const COREUTILS = {
           if (rel === '.') {
             for (const k of Object.keys(liveFiles)) stagePath(k, false);
             for (const k of Object.keys(headFiles)) {
-              if (!Object.prototype.hasOwnProperty.call(liveFiles, k)) stagePath(k, false);
+              if (!Object.hasOwn(liveFiles, k)) stagePath(k, false);
             }
             for (const stagedKey of Array.from(stagedMap.keys())) {
-              if (
-                !Object.prototype.hasOwnProperty.call(liveFiles, stagedKey) &&
-                !Object.prototype.hasOwnProperty.call(headFiles, stagedKey)
-              ) {
+              if (!Object.hasOwn(liveFiles, stagedKey) && !Object.hasOwn(headFiles, stagedKey)) {
                 stagedMap.delete(stagedKey);
               }
             }
@@ -8962,11 +9947,7 @@ const COREUTILS = {
             if (matchedSubfiles.length > 0) {
               for (const k of matchedSubfiles) stagePath(k, false);
             } else {
-              if (
-                !Object.prototype.hasOwnProperty.call(headFiles, rel) &&
-                !stagedMap.has(rel) &&
-                isIgnored(rel)
-              ) {
+              if (!Object.hasOwn(headFiles, rel) && !stagedMap.has(rel) && isIgnored(rel)) {
                 return {
                   code: 1,
                   stdout: '',
@@ -8992,7 +9973,7 @@ const COREUTILS = {
       );
       if (autoStageTracked) {
         for (const relPath of Object.keys(headFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+          if (!Object.hasOwn(liveFiles, relPath)) {
             applyShellStagedEntry(gitState, stagedMap, relPath, null, headFiles);
           } else {
             applyShellStagedEntry(gitState, stagedMap, relPath, liveFiles[relPath], headFiles);
@@ -9038,7 +10019,7 @@ const COREUTILS = {
         date: new Date(commitTs).toUTCString(),
         timestamp: commitTs,
         message: msg,
-        files: Object.assign({}, nextHead)
+        files: Object.freeze(Object.assign({}, nextHead))
       });
       gitState.headCommit = hash;
       stagedMap.clear();
@@ -9055,6 +10036,21 @@ const COREUTILS = {
       const dIdx = args.findIndex((a) => a === '-d' || a === '-D');
       if (dIdx !== -1 && dIdx + 1 < args.length) {
         const target = args[dIdx + 1];
+        if (scmMod && typeof scmMod.deleteBranch === 'function') {
+          const res = scmMod.deleteBranch(ctx.shell, target);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: (res.error || `error: Cannot delete branch '${target}'`) + '\n'
+            };
+          }
+          return {
+            code: 0,
+            stdout: (res.message || `Deleted branch ${target}.`) + '\n',
+            stderr: ''
+          };
+        }
         if (target === gitState.branch) {
           return {
             code: 1,
@@ -9154,7 +10150,7 @@ const COREUTILS = {
 
       const rel = toRepoRel(target);
       const headFiles = gitState.headSnapshot || gitState.headFiles || {};
-      if (rel && Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+      if (rel && Object.hasOwn(headFiles, rel)) {
         const abs = PosixPath.join(repoRoot, rel);
         ensureDirSync(ctx.vfs, PosixPath.dirname(abs), ctx.emitMutation);
         ctx.vfs.writeFileSync(abs, headFiles[rel]);
@@ -9203,10 +10199,7 @@ const COREUTILS = {
             const cleanRel = rel.replace(/\/+$/, '');
             const dirPrefix = cleanRel + '/';
             const subHeadKeys = Object.keys(headFiles).filter((k) => k.startsWith(dirPrefix));
-            if (
-              subHeadKeys.length > 0 &&
-              !Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
-            ) {
+            if (subHeadKeys.length > 0 && !Object.hasOwn(headFiles, cleanRel)) {
               for (const k of subHeadKeys) {
                 const sourceText =
                   !isStaged && stagedMap.has(k) && stagedMap.get(k) !== null
@@ -9221,7 +10214,7 @@ const COREUTILS = {
               const sourceText =
                 !isStaged && stagedMap.has(cleanRel) && stagedMap.get(cleanRel) !== null
                   ? stagedMap.get(cleanRel)
-                  : Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+                  : Object.hasOwn(headFiles, cleanRel)
                     ? headFiles[cleanRel]
                     : undefined;
               if (sourceText !== undefined) {
@@ -9300,7 +10293,7 @@ const COREUTILS = {
         const headFiles = gitState.headSnapshot || gitState.headFiles || {};
         const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
         for (const rel of Object.keys(liveFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+          if (!Object.hasOwn(headFiles, rel)) {
             const abs = PosixPath.join(repoRoot, rel);
             if (typeof ctx.vfs.rmSync === 'function') {
               ctx.vfs.rmSync(abs, { force: true });
@@ -9343,7 +10336,7 @@ const COREUTILS = {
           }
           ctx.emitMutation('delete', abs);
         }
-        if (Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+        if (Object.hasOwn(headFiles, rel)) {
           stagedMap.set(rel, null);
         } else {
           stagedMap.delete(rel);
@@ -9499,7 +10492,26 @@ const COREUTILS = {
             stderr: ''
           };
         }
+        if (result.status === 'conflict') {
+          const conflictList = Array.isArray(result.conflicts) ? result.conflicts : [];
+          const conflictLines = conflictList
+            .map((c) => `CONFLICT (content): Merge conflict in ${c}`)
+            .join('\n');
+          return {
+            code: 1,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${conflictLines}\nAutomatic merge failed; fix conflicts and then commit the result.\n`,
+            stderr: ''
+          };
+        }
         const totalChanged = result.updatedFiles.length + result.removedFiles.length;
+        if (result.status === 'merged') {
+          const summary = `Merge made by the 'ort' strategy. (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
+          return {
+            code: 0,
+            stdout: `From ${cleanUrl}\n * branch            ${result.branch} -> FETCH_HEAD\n${summary}`,
+            stderr: ''
+          };
+        }
         const summary = `Updating to ${result.remoteSha.slice(0, 7)}\nFast-forward (${totalChanged} file${totalChanged === 1 ? '' : 's'} changed)\n`;
         return {
           code: 0,
@@ -9529,6 +10541,17 @@ const COREUTILS = {
       if (action === 'drop') {
         const idxMatch = (args[2] || 'stash@{0}').match(/(\d+)/);
         const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
+        if (scmMod && typeof scmMod.stashDrop === 'function') {
+          const res = scmMod.stashDrop(ctx.shell, idx);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr: (res.error || `error: stash@{${idx}} is not a valid reference`) + '\n'
+            };
+          }
+          return { code: 0, stdout: `Dropped stash@{${idx}}\n`, stderr: '' };
+        }
         if (idx < 0 || idx >= gitState.stashes.length) {
           return {
             code: 1,
@@ -9671,9 +10694,7 @@ const COREUTILS = {
       const rel = toRepoRel(fileArg);
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       if (scmMod && typeof scmMod.blameFile === 'function') {
-        const liveContent = Object.prototype.hasOwnProperty.call(liveFiles, rel)
-          ? liveFiles[rel]
-          : undefined;
+        const liveContent = Object.hasOwn(liveFiles, rel) ? liveFiles[rel] : undefined;
         const blameRes = scmMod.blameFile(gitState, rel, liveContent);
         if (!blameRes.ok) {
           return {
@@ -9845,24 +10866,16 @@ const COREUTILS = {
           ? ctx.shell.options.onRequestStdin
           : null);
       if (ctx.stdin && !onRequestStdin) {
-        const res = await executeJsInShellRuntime(
+        return await runJsInShellContext(
+          executeJsInShellRuntime,
           {
             mode: 'repl',
             replCode: ctx.stdin,
             printReplResult: true,
-            stdin: '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
+            stdin: ''
           },
           ctx
         );
-        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
       if (onRequestStdin && !ctx.stdin) {
         const banner = 'Welcome to Node.js v22.0.0.\nType ".help" for more information.\n';
@@ -9937,98 +10950,35 @@ const COREUTILS = {
 
     if (args[0] === '-e' || args[0] === '--eval') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: false
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (args[0] === '-p' || args[0] === '--print') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: true,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: true
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (args[0] === '--test') {
-      const testFile = args[1] ? ctx.resolvePath(args[1]) : null;
-      let filesToRun = [];
-      if (testFile) {
-        filesToRun.push(testFile);
-      } else {
-        const findTests = (dir) => {
-          if (!ctx.vfs.existsSync(dir)) return;
-          for (const item of ctx.vfs.readdirSync(dir)) {
-            const full = PosixPath.join(dir, item);
-            const st = ctx.vfs.statSync(full);
-            if (st.isDirectory() && item !== 'node_modules' && item !== '.git') {
-              findTests(full);
-            } else if (
-              item.endsWith('.test.js') ||
-              item.endsWith('.test.ts') ||
-              item === 'test.js'
-            ) {
-              filesToRun.push(full);
-            }
-          }
-        };
-        findTests(ctx.cwd);
-      }
-
-      let combinedOut = '';
-      let combinedErr = '';
-      let allOk = true;
-      for (const f of filesToRun) {
-        const res = await executeJsInShellRuntime(
-          {
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          },
-          ctx
-        );
-        combinedOut += res.stdout;
-        combinedErr += res.stderr;
-        if (!res.ok) allOk = false;
-      }
-      return { code: allOk ? 0 : 1, stdout: combinedOut, stderr: combinedErr };
+      return await runJsTestSuite(executeJsInShellRuntime, ctx, {
+        targetArg: args[1],
+        matchFile: NODE_TEST_FILE_FILTER
+      });
     }
 
     const scriptFile = ctx.resolvePath(args[0]);
@@ -10037,24 +10987,15 @@ const COREUTILS = {
     }
 
     const scriptArgs = args.slice(1);
-    const res = await executeJsInShellRuntime(
+    return await runJsInShellContext(
+      executeJsInShellRuntime,
       {
         mode: 'run',
         entry: scriptFile,
-        argv: ['node', scriptFile, ...scriptArgs],
-        stdin: ctx.stdin || '',
-        env: ctx.env,
-        cwd: ctx.cwd,
-        vfs: ctx.vfs,
-        pid: ctx.pid,
-        isBackground: ctx.isBackground,
-        onStdout: ctx.onStdout,
-        onStderr: ctx.onStderr,
-        signal: ctx.signal
+        argv: ['node', scriptFile, ...scriptArgs]
       },
       ctx
     );
-    return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
   },
 
   async 'g++'(args, ctx) {
@@ -10120,10 +11061,23 @@ const COREUTILS = {
       }
     }
 
-    const cppCompiler =
+    let cppCompiler =
       (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabCppCompiler) ||
+      (globalThis as any).__codelabCppCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
+
+    if (
+      typeof cppCompiler !== 'function' &&
+      ctx.shell &&
+      ctx.shell.options &&
+      typeof ctx.shell.options.ensureLanguageExtension === 'function'
+    ) {
+      await ctx.shell.options.ensureLanguageExtension('cpp');
+      cppCompiler =
+        (ctx.shell && ctx.shell.options && ctx.shell.options.cppCompiler) ||
+        (typeof globalThis !== 'undefined' && (globalThis as any).__codelabCppCompiler) ||
+        (typeof window !== 'undefined' && (window as any).__codelabCppCompiler);
+    }
 
     if (typeof cppCompiler !== 'function') {
       return {
@@ -10226,10 +11180,23 @@ const COREUTILS = {
       return await waitForForegroundServer(entry, ctx, banner);
     }
 
-    const pyCompiler =
+    const resolvePyCompiler = () =>
       (ctx.shell && ctx.shell.options && ctx.shell.options.pythonCompiler) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonCompiler) ||
+      (globalThis as any).__codelabPythonCompiler ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonCompiler);
+    const ensurePyCompiler = async () => {
+      let compiler = resolvePyCompiler();
+      if (
+        typeof compiler !== 'function' &&
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof ctx.shell.options.ensureLanguageExtension === 'function'
+      ) {
+        await ctx.shell.options.ensureLanguageExtension('py');
+        compiler = resolvePyCompiler();
+      }
+      return compiler;
+    };
 
     const onRequestStdin =
       (typeof ctx.onRequestStdin === 'function' ? ctx.onRequestStdin : null) ||
@@ -10237,10 +11204,46 @@ const COREUTILS = {
         ? ctx.shell.options.onRequestStdin
         : undefined);
 
+    const onFigure =
+      (typeof ctx.onFigure === 'function' ? ctx.onFigure : null) ||
+      (typeof ctx.shell?.options?.onPythonFigure === 'function'
+        ? ctx.shell.options.onPythonFigure
+        : undefined);
+
+    const onPythonRunStart =
+      (typeof ctx.onPythonRunStart === 'function' ? ctx.onPythonRunStart : null) ||
+      (typeof ctx.shell?.options?.onPythonRunStart === 'function'
+        ? ctx.shell.options.onPythonRunStart
+        : undefined);
+
+    const runPy = async (extraReq: Record<string, unknown>, resetPlots: boolean) => {
+      const figs: unknown[] = [];
+      if (resetPlots && onPythonRunStart) onPythonRunStart();
+      const res = await pyCompiler({
+        env: ctx.env,
+        cwd: ctx.cwd,
+        vfs: ctx.vfs,
+        signal: ctx.signal,
+        ...extraReq,
+        onFigure: (fig: unknown) => {
+          figs.push(fig);
+          if (onFigure) onFigure(fig);
+        }
+      });
+      if (!figs.length && Array.isArray(res?.figures)) {
+        for (const fig of res.figures) {
+          figs.push(fig);
+          if (onFigure) onFigure(fig);
+        }
+      }
+      return { res, figs };
+    };
+
     if (args.length === 0 || args[0] === '-i') {
       if (!ctx.stdin && !onRequestStdin) {
         return { code: 0, stdout: 'Python 3.12.8 (CPython WebAssembly via Pyodide)\n', stderr: '' };
       }
+      const pyCompiler = await ensurePyCompiler();
       if (typeof pyCompiler !== 'function') {
         return {
           code: 1,
@@ -10252,26 +11255,26 @@ const COREUTILS = {
       if (ctx.stdin && !onRequestStdin) {
         let outText = '';
         let errText = '';
-        const res = await pyCompiler({
-          source: ctx.stdin,
-          stdin: '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          signal: ctx.signal,
-          onStdout: (t) => {
-            outText += t;
-            if (ctx.onStdout) ctx.onStdout(t);
+        const { res, figs } = await runPy(
+          {
+            source: ctx.stdin,
+            stdin: '',
+            onStdout: (t: string) => {
+              outText += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t: string) => {
+              errText += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           },
-          onStderr: (t) => {
-            errText += t;
-            if (ctx.onStderr) ctx.onStderr(t);
-          }
-        });
+          true
+        );
         return {
           code: res && res.ok ? 0 : (res && res.exitCode) || 1,
           stdout: outText,
-          stderr: errText
+          stderr: errText,
+          ...(figs.length > 0 ? { figures: figs } : {})
         };
       }
       const banner =
@@ -10285,24 +11288,23 @@ const COREUTILS = {
         const trimmed = String(line).trim();
         if (trimmed === 'exit()' || trimmed === 'quit()') break;
         if (!trimmed) continue;
-        await pyCompiler({
-          source: String(line),
-          repl: true,
-          stdin: '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          signal: ctx.signal,
-          onRequestStdin,
-          onStdout: (t) => {
-            fullOut += t;
-            if (ctx.onStdout) ctx.onStdout(t);
+        await runPy(
+          {
+            source: String(line),
+            repl: true,
+            stdin: '',
+            onRequestStdin,
+            onStdout: (t: string) => {
+              fullOut += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t: string) => {
+              fullErr += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           },
-          onStderr: (t) => {
-            fullErr += t;
-            if (ctx.onStderr) ctx.onStderr(t);
-          }
-        });
+          false
+        );
       }
       return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
     }
@@ -10316,6 +11318,7 @@ const COREUTILS = {
       entryFile = ctx.resolvePath(args[0]);
     }
 
+    const pyCompiler = await ensurePyCompiler();
     if (typeof pyCompiler !== 'function') {
       return {
         code: 1,
@@ -10327,29 +11330,29 @@ const COREUTILS = {
 
     let outText = '';
     let errText = '';
-    const res = await pyCompiler({
-      entry: entryFile,
-      source: codeToRun,
-      stdin: ctx.stdin || '',
-      env: ctx.env,
-      cwd: ctx.cwd,
-      vfs: ctx.vfs,
-      signal: ctx.signal,
-      onRequestStdin,
-      onStdout: (t) => {
-        outText += t;
-        if (ctx.onStdout) ctx.onStdout(t);
+    const { res, figs } = await runPy(
+      {
+        entry: entryFile,
+        source: codeToRun,
+        stdin: ctx.stdin || '',
+        onRequestStdin,
+        onStdout: (t: string) => {
+          outText += t;
+          if (ctx.onStdout) ctx.onStdout(t);
+        },
+        onStderr: (t: string) => {
+          errText += t;
+          if (ctx.onStderr) ctx.onStderr(t);
+        }
       },
-      onStderr: (t) => {
-        errText += t;
-        if (ctx.onStderr) ctx.onStderr(t);
-      }
-    });
+      true
+    );
 
     return {
       code: res && res.ok ? 0 : (res && res.exitCode) || 1,
       stdout: outText,
-      stderr: errText
+      stderr: errText,
+      ...(figs.length > 0 ? { figures: figs } : {})
     };
   },
 
@@ -10460,13 +11463,13 @@ const COREUTILS = {
         if (candidate !== undefined) return String(candidate);
       } else if (files && typeof files === 'object') {
         const noLead = resolvedPath.replace(/^\/+/, '');
-        if (Object.prototype.hasOwnProperty.call(files, resolvedPath)) {
+        if (Object.hasOwn(files, resolvedPath)) {
           return String(files[resolvedPath]);
         }
-        if (Object.prototype.hasOwnProperty.call(files, noLead)) {
+        if (Object.hasOwn(files, noLead)) {
           return String(files[noLead]);
         }
-        if (Object.prototype.hasOwnProperty.call(files, rawPath)) {
+        if (Object.hasOwn(files, rawPath)) {
           return String(files[rawPath]);
         }
       }
@@ -10508,8 +11511,22 @@ const COREUTILS = {
 
     const getToolchain = () =>
       (ctx.shell && ctx.shell.options && ctx.shell.options.pythonToolchain) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any).__codelabPythonToolchain) ||
+      (globalThis as any).__codelabPythonToolchain ||
       (typeof window !== 'undefined' && (window as any).__codelabPythonToolchain);
+
+    const ensureToolchain = async () => {
+      let tc = getToolchain();
+      if (
+        !tc &&
+        ctx.shell &&
+        ctx.shell.options &&
+        typeof ctx.shell.options.ensureLanguageExtension === 'function'
+      ) {
+        await ctx.shell.options.ensureLanguageExtension('py');
+        tc = getToolchain();
+      }
+      return tc;
+    };
 
     const noToolchainResult = () => ({
       code: 1,
@@ -10601,7 +11618,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.installPackages !== 'function') {
         return noToolchainResult();
       }
@@ -10646,7 +11663,7 @@ const COREUTILS = {
         }
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.listPackages !== 'function') {
         return noToolchainResult();
       }
@@ -10701,7 +11718,7 @@ const COREUTILS = {
         }
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.freezePackages !== 'function') {
         return noToolchainResult();
       }
@@ -10745,7 +11762,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.showPackage !== 'function') {
         return noToolchainResult();
       }
@@ -10843,7 +11860,7 @@ const COREUTILS = {
         };
       }
 
-      const toolchain = getToolchain();
+      const toolchain = await ensureToolchain();
       if (!toolchain || typeof toolchain.uninstallPackages !== 'function') {
         return noToolchainResult();
       }
@@ -10894,117 +11911,6 @@ const COREUTILS = {
       };
     }
 
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      const dirName = PosixPath.basename(ctx.cwd) || 'app';
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: dirName,
-              module: 'index.ts',
-              type: 'module',
-              devDependencies: {
-                '@types/bun': 'latest'
-              },
-              peerDependencies: {
-                typescript: '^5.0.0'
-              }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      const indexTsPath = PosixPath.join(ctx.cwd, 'index.ts');
-      if (!ctx.vfs.existsSync(indexTsPath)) {
-        ctx.vfs.writeFileSync(indexTsPath, 'console.log("Hello via Bun!");\n');
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', indexTsPath);
-      }
-      const tsconfigPath = PosixPath.join(ctx.cwd, 'tsconfig.json');
-      if (!ctx.vfs.existsSync(tsconfigPath)) {
-        ctx.vfs.writeFileSync(
-          tsconfigPath,
-          JSON.stringify(
-            {
-              compilerOptions: {
-                lib: ['ESNext'],
-                module: 'esnext',
-                target: 'esnext',
-                moduleResolution: 'bundler',
-                moduleDetection: 'force',
-                allowImportingTsExtensions: true,
-                noEmit: true,
-                composite: true,
-                strict: true,
-                downlevelIteration: true,
-                skipLibCheck: true,
-                jsx: 'react-jsx',
-                allowSyntheticDefaultImports: true,
-                forceConsistentCasingInFileNames: true,
-                allowJs: true,
-                types: ['bun-types']
-              }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', tsconfigPath);
-      }
-      return {
-        code: 0,
-        stdout: 'Done! A package.json file was created in ' + ctx.cwd + '\n',
-        stderr: ''
-      };
-    }
-
-    if (sub === 'install' || sub === 'i' || sub === 'ci') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        const deps = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (deps.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-        return await runInstallTranscript(deps, ctx, {
-          manager: 'bun',
-          header: 'bun install v1.1.20 (1.1.20)'
-        });
-      }
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'bun',
-        dev,
-        header: 'bun add v1.1.20 (1.1.20)'
-      });
-    }
-
-    if (sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--dev' || a === '--save-dev' || a === '-d');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(pkgData.dependencies || {});
-      }
-      if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'bun',
-        dev,
-        header: 'bun add v1.1.20 (1.1.20)'
-      });
-    }
-
-    if (sub === 'remove' || sub === 'rm') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) {
-        uninstallPackage(p, ctx);
-      }
-      return { code: 0, stdout: `removed ${pkgs.length} package(s)\n`, stderr: '' };
-    }
-
     if (sub === 'pm') {
       if (args[1] === 'ls') {
         return { code: 0, stdout: listDependencies(ctx), stderr: '' };
@@ -11014,72 +11920,22 @@ const COREUTILS = {
 
     if (sub === '-e') {
       const code = args[1] || '';
-      const res = await executeJsInShellRuntime(
+      return await runJsInShellContext(
+        executeJsInShellRuntime,
         {
           mode: 'repl',
           replCode: code,
-          printReplResult: false,
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
+          printReplResult: false
         },
         ctx
       );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
     }
 
     if (sub === 'test') {
-      const testTarget = args[1] ? ctx.resolvePath(args[1]) : null;
-      let filesToRun = [];
-      if (testTarget) {
-        filesToRun.push(testTarget);
-      } else {
-        const findTests = (dir) => {
-          if (!ctx.vfs.existsSync(dir)) return;
-          for (const item of ctx.vfs.readdirSync(dir)) {
-            const full = PosixPath.join(dir, item);
-            const st = ctx.vfs.statSync(full);
-            if (st.isDirectory() && item !== 'node_modules' && item !== '.git') {
-              findTests(full);
-            } else if (item.endsWith('.test.js') || item.endsWith('.test.ts')) {
-              filesToRun.push(full);
-            }
-          }
-        };
-        findTests(ctx.cwd);
-      }
-
-      let combinedOut = '';
-      let combinedErr = '';
-      let allOk = true;
-      for (const f of filesToRun) {
-        const res = await executeJsInShellRuntime(
-          {
-            mode: 'test',
-            entry: f,
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
-          },
-          ctx
-        );
-        combinedOut += res.stdout;
-        combinedErr += res.stderr;
-        if (!res.ok) allOk = false;
-      }
-      return { code: allOk ? 0 : 1, stdout: combinedOut, stderr: combinedErr };
+      return await runJsTestSuite(executeJsInShellRuntime, ctx, {
+        targetArg: args[1],
+        matchFile: BUN_TEST_FILE_FILTER
+      });
     }
 
     if (sub === 'run') {
@@ -11090,61 +11946,45 @@ const COREUTILS = {
       const resolved = ctx.resolvePath(target);
       if (ctx.vfs.existsSync(resolved)) {
         const scriptArgs = args.slice(2);
-        const res = await executeJsInShellRuntime(
+        return await runJsInShellContext(
+          executeJsInShellRuntime,
           {
             mode: 'run',
             entry: resolved,
-            argv: ['bun', resolved, ...scriptArgs],
-            stdin: ctx.stdin || '',
-            env: ctx.env,
-            cwd: ctx.cwd,
-            vfs: ctx.vfs,
-            pid: ctx.pid,
-            isBackground: ctx.isBackground,
-            onStdout: ctx.onStdout,
-            onStderr: ctx.onStderr,
-            signal: ctx.signal
+            argv: ['bun', resolved, ...scriptArgs]
           },
           ctx
         );
-        return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
       }
-      const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-      if (pkgData.scripts && pkgData.scripts[target]) {
-        return await runPackageScript(target, args.slice(2), ctx);
+    }
+
+    return await dispatchPackageManagerCommand(
+      args,
+      ctx,
+      {
+        ...BUN_PACKAGE_MANAGER_CONFIG,
+        beforeScriptFallback: async (targetSub, cmdArgs, cmdCtx) => {
+          const resolved = cmdCtx.resolvePath(targetSub);
+          if (!cmdCtx.vfs.existsSync(resolved)) return null;
+          return await runJsInShellContext(
+            executeJsInShellRuntime,
+            {
+              mode: 'run',
+              entry: resolved,
+              argv: ['bun', resolved, ...cmdArgs.slice(1)]
+            },
+            cmdCtx
+          );
+        }
+      },
+      {
+        readPackageJson,
+        runInstallTranscript,
+        uninstallPackage,
+        listDependencies,
+        runPackageScript
       }
-      return { code: 1, stdout: '', stderr: `error: Script or file not found "${target}"\n` };
-    }
-
-    const resolved = ctx.resolvePath(sub);
-    if (ctx.vfs.existsSync(resolved)) {
-      const scriptArgs = args.slice(1);
-      const res = await executeJsInShellRuntime(
-        {
-          mode: 'run',
-          entry: resolved,
-          argv: ['bun', resolved, ...scriptArgs],
-          stdin: ctx.stdin || '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          pid: ctx.pid,
-          isBackground: ctx.isBackground,
-          onStdout: ctx.onStdout,
-          onStderr: ctx.onStderr,
-          signal: ctx.signal
-        },
-        ctx
-      );
-      return { code: res.ok ? 0 : res.exitCode || 1, stdout: res.stdout, stderr: res.stderr };
-    }
-
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return { code: 1, stdout: '', stderr: `bun: file or command not found: ${sub}\n` };
+    );
   },
 
   async npm(args, ctx) {
@@ -11164,84 +12004,13 @@ const COREUTILS = {
       };
     }
 
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: PosixPath.basename(ctx.cwd) || 'app',
-              version: '1.0.0',
-              description: '',
-              main: 'index.js',
-              scripts: {
-                test: 'echo "Error: no test specified" && exit 1'
-              },
-              keywords: [],
-              author: '',
-              license: 'ISC'
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
-    }
-
-    if (sub === 'i' || sub === 'install' || sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      const dev = args.some((a) => a === '-D' || a === '--save-dev' || a === '--dev');
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (pkgs.length === 0) return { code: 0, stdout: 'up to date\n', stderr: '' };
-      }
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'npm',
-        dev,
-        header: 'npm install v10.2.0'
-      });
-    }
-
-    if (sub === 'uninstall' || sub === 'remove' || sub === 'rm') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) {
-        uninstallPackage(p, ctx);
-      }
-      return { code: 0, stdout: `removed ${pkgs.length} package(s) in 0.1s\n`, stderr: '' };
-    }
-
-    if (sub === 'list' || sub === 'ls') {
-      return { code: 0, stdout: listDependencies(ctx), stderr: '' };
-    }
-
-    if (sub === 'run' || sub === 'run-script') {
-      const scriptName = args[1];
-      if (!scriptName) {
-        return { code: 1, stdout: '', stderr: 'npm ERR! missing script name\n' };
-      }
-      return await runPackageScript(scriptName, args.slice(2), ctx);
-    }
-
-    if (sub === 'test') {
-      return await runPackageScript('test', args.slice(1), ctx);
-    }
-
-    if (sub === 'start') {
-      return await runPackageScript('start', args.slice(1), ctx);
-    }
-
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return { code: 1, stdout: '', stderr: `npm ERR! Unknown command: "${sub}"\n` };
+    return await dispatchPackageManagerCommand(args, ctx, NPM_PACKAGE_MANAGER_CONFIG, {
+      readPackageJson,
+      runInstallTranscript,
+      uninstallPackage,
+      listDependencies,
+      runPackageScript
+    });
   },
 
   async npx(args, ctx) {
@@ -11299,66 +12068,6 @@ const COREUTILS = {
     if (sub === '--version' || sub === '-v') {
       return { code: 0, stdout: '9.0.0\n', stderr: '' };
     }
-    const dev = args.some((a) => a === '-D' || a === '--save-dev' || a === '--dev' || a === '-d');
-
-    if (sub === 'init') {
-      const pkgPath = PosixPath.join(ctx.cwd, 'package.json');
-      if (!ctx.vfs.existsSync(pkgPath)) {
-        ctx.vfs.writeFileSync(
-          pkgPath,
-          JSON.stringify(
-            {
-              name: PosixPath.basename(ctx.cwd) || 'app',
-              version: '1.0.0',
-              main: 'index.js',
-              scripts: { test: 'echo "Error: no test specified" && exit 1' }
-            },
-            null,
-            2
-          ) + '\n'
-        );
-        if (typeof ctx.emitMutation === 'function') ctx.emitMutation('create', pkgPath);
-      }
-      return { code: 0, stdout: 'Wrote to ' + pkgPath + '\n', stderr: '' };
-    }
-
-    if (sub === 'install' || sub === 'i' || sub === 'add') {
-      let pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      if (pkgs.length === 0) {
-        const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-        pkgs = Object.keys(
-          Object.assign({}, pkgData.dependencies || {}, pkgData.devDependencies || {})
-        );
-        if (pkgs.length === 0) return { code: 0, stdout: 'Already up to date\n', stderr: '' };
-      }
-      const verb = sub === 'add' ? 'add' : 'install';
-      return await runInstallTranscript(pkgs, ctx, {
-        manager: 'pnpm',
-        dev,
-        header: `pnpm ${verb} v9.0.0`
-      });
-    }
-
-    if (sub === 'remove' || sub === 'rm' || sub === 'uninstall') {
-      const pkgs = args.slice(1).filter((a) => !a.startsWith('-'));
-      for (const p of pkgs) uninstallPackage(p, ctx);
-      return { code: 0, stdout: `removed ${pkgs.length} package(s)\n`, stderr: '' };
-    }
-
-    if (sub === 'list' || sub === 'ls') {
-      return { code: 0, stdout: listDependencies(ctx), stderr: '' };
-    }
-
-    if (sub === 'run' || sub === 'run-script') {
-      const scriptName = args[1];
-      if (!scriptName) return { code: 1, stdout: '', stderr: 'pnpm: missing script name\n' };
-      return await runPackageScript(scriptName, args.slice(2), ctx);
-    }
-
-    if (sub === 'test') {
-      return await runPackageScript('test', args.slice(1), ctx);
-    }
-
     if (sub === 'exec') {
       const cmd = args[1];
       if (!cmd) return { code: 1, stdout: '', stderr: 'pnpm: exec requires a command\n' };
@@ -11369,16 +12078,13 @@ const COREUTILS = {
       return await this.npx(args.slice(1), ctx);
     }
 
-    const { data: pkgData } = readPackageJson(ctx.vfs, ctx.cwd);
-    if (pkgData.scripts && pkgData.scripts[sub]) {
-      return await runPackageScript(sub, args.slice(1), ctx);
-    }
-
-    return {
-      code: 1,
-      stdout: '',
-      stderr: `ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL  Unknown command: "${sub}"\n`
-    };
+    return await dispatchPackageManagerCommand(args, ctx, PNPM_PACKAGE_MANAGER_CONFIG, {
+      readPackageJson,
+      runInstallTranscript,
+      uninstallPackage,
+      listDependencies,
+      runPackageScript
+    });
   },
 
   async serve(args, ctx) {
@@ -11661,15 +12367,13 @@ const COREUTILS = {
     let totalBytes = 0;
     let issued = 0;
 
-    const tStart =
-      typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const tStart = performance.now();
 
     const worker = async () => {
       while (true) {
         const idx = issued++;
         if (idx >= totalRequests) break;
-        const reqStart =
-          typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        const reqStart = performance.now();
         try {
           let resp;
           if (portTable && isLoopback) {
@@ -11677,8 +12381,7 @@ const COREUTILS = {
           } else {
             resp = await fetchImpl(url, { method, headers: { ...headers }, body });
           }
-          const reqEnd =
-            typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+          const reqEnd = performance.now();
           const dur = Math.max(0.05, reqEnd - reqStart);
           latencies.push(dur);
           const code = (resp && resp.status) || 200;
@@ -11689,8 +12392,7 @@ const COREUTILS = {
               : String((resp && resp.body) || '');
           totalBytes += txt.length;
         } catch (err) {
-          const reqEnd =
-            typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+          const reqEnd = performance.now();
           latencies.push(Math.max(0.05, reqEnd - reqStart));
           const key = (err && (err.chaosEffect || err.code)) || 'ERROR';
           errorCounts[key] = (errorCounts[key] || 0) + 1;
@@ -11704,8 +12406,7 @@ const COREUTILS = {
     }
     await Promise.all(workers);
 
-    const tEnd =
-      typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    const tEnd = performance.now();
     const totalSec = Math.max(0.001, (tEnd - tStart) / 1000);
     latencies.sort((a, b) => a - b);
 
@@ -12022,7 +12723,7 @@ const COREUTILS = {
     const rm = getRuntimeModule();
     const createDb =
       (rm && typeof rm.createSqliteDatabase === 'function' ? rm.createSqliteDatabase : null) ||
-      (typeof globalThis !== 'undefined' && (globalThis as any)._codeLabCreateSqliteDatabase);
+      (globalThis as any)._codeLabCreateSqliteDatabase;
 
     if (typeof createDb !== 'function') {
       return { code: 1, stdout: '', stderr: 'sqlite3: SQLite engine not initialized in runtime\n' };
@@ -12058,33 +12759,40 @@ const COREUTILS = {
         .map((s) => s.trim())
         .filter(Boolean);
       const outputs = [];
-      for (const stmt of stmts) {
-        const isQuery = /^(SELECT|EXPLAIN|PRAGMA)\b/i.test(stmt);
-        const res = isQuery ? db.query(stmt).all() : (db.run(stmt), []);
-        if (Array.isArray(res) && res.length > 0) {
-          if (format === 'json') {
-            outputs.push(JSON.stringify(res, null, 2));
-          } else if (format === 'column') {
-            const cols = Object.keys(res[0]);
-            const widths = cols.map((c) =>
-              Math.max(c.length, ...res.map((r) => String(r[c] ?? '').length))
-            );
-            if (showHeader) {
-              outputs.push(cols.map((c, i) => c.padEnd(widths[i])).join('  '));
-              outputs.push(widths.map((w) => '-'.repeat(w)).join('  '));
-            }
-            for (const row of res) {
-              outputs.push(cols.map((c, i) => String(row[c] ?? '').padEnd(widths[i])).join('  '));
-            }
-          } else {
-            const cols = Object.keys(res[0]);
-            const sep = format === 'csv' ? ',' : '|';
-            if (showHeader) outputs.push(cols.join(sep));
-            for (const row of res) {
-              outputs.push(cols.map((c) => String(row[c] ?? '')).join(sep));
+      const runStmts = () => {
+        for (const stmt of stmts) {
+          const isQuery = /^(SELECT|EXPLAIN|PRAGMA)\b/i.test(stmt);
+          const res = isQuery ? db.query(stmt).all() : (db.run(stmt), []);
+          if (Array.isArray(res) && res.length > 0) {
+            if (format === 'json') {
+              outputs.push(JSON.stringify(res, null, 2));
+            } else if (format === 'column') {
+              const cols = Object.keys(res[0]);
+              const widths = cols.map((c) =>
+                Math.max(c.length, ...res.map((r) => String(r[c] ?? '').length))
+              );
+              if (showHeader) {
+                outputs.push(cols.map((c, i) => c.padEnd(widths[i])).join('  '));
+                outputs.push(widths.map((w) => '-'.repeat(w)).join('  '));
+              }
+              for (const row of res) {
+                outputs.push(cols.map((c, i) => String(row[c] ?? '').padEnd(widths[i])).join('  '));
+              }
+            } else {
+              const cols = Object.keys(res[0]);
+              const sep = format === 'csv' ? ',' : '|';
+              if (showHeader) outputs.push(cols.join(sep));
+              for (const row of res) {
+                outputs.push(cols.map((c) => String(row[c] ?? '')).join(sep));
+              }
             }
           }
         }
+      };
+      if (typeof db._withDeferredPersist === 'function') {
+        db._withDeferredPersist(runStmts);
+      } else {
+        runStmts();
       }
       return outputs.length ? outputs.join('\n') + '\n' : '';
     };
@@ -12282,8 +12990,7 @@ const COREUTILS = {
       }
       const src = String(ctx.vfs.readFileSync(filePath, 'utf8') || '');
       try {
-        const tsCompiler =
-          typeof globalThis !== 'undefined' && globalThis.ts ? globalThis.ts : null;
+        const tsCompiler = globalThis.ts || null;
         let jsOut = '';
         if (tsCompiler && typeof tsCompiler.transpileModule === 'function') {
           const tr = tsCompiler.transpileModule(src, {
@@ -12503,7 +13210,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
       else if (u === 'EX' && opts[i + 1]) ttlMs = parseInt(opts[++i], 10) * 1000;
       else if (u === 'PX' && opts[i + 1]) ttlMs = parseInt(opts[++i], 10);
     }
-    const exists = Object.prototype.hasOwnProperty.call(state.kv, key);
+    const exists = Object.hasOwn(state.kv, key);
     if (nx && exists) return { code: 0, stdout: '(nil)\n', stderr: '' };
     if (xx && !exists) return { code: 0, stdout: '(nil)\n', stderr: '' };
     state.kv[key] = String(val);
@@ -12514,7 +13221,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'GET') {
     const key = rest[0];
-    const val = Object.prototype.hasOwnProperty.call(state.kv, key) ? state.kv[key] : null;
+    const val = Object.hasOwn(state.kv, key) ? state.kv[key] : null;
     saveState(state);
     return { code: 0, stdout: outBulk(val), stderr: '' };
   }
@@ -12527,8 +13234,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'MGET') {
     const lines = rest.map(
-      (k, i) =>
-        `${i + 1}) ${Object.prototype.hasOwnProperty.call(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`
+      (k, i) => `${i + 1}) ${Object.hasOwn(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`
     );
     return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
   }
@@ -12536,11 +13242,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     let count = 0;
     for (const k of rest) {
       if (
-        Object.prototype.hasOwnProperty.call(state.kv, k) ||
-        Object.prototype.hasOwnProperty.call(state.hashes, k) ||
-        Object.prototype.hasOwnProperty.call(state.lists, k) ||
-        Object.prototype.hasOwnProperty.call(state.sets, k) ||
-        Object.prototype.hasOwnProperty.call(state.zsets, k)
+        Object.hasOwn(state.kv, k) ||
+        Object.hasOwn(state.hashes, k) ||
+        Object.hasOwn(state.lists, k) ||
+        Object.hasOwn(state.sets, k) ||
+        Object.hasOwn(state.zsets, k)
       ) {
         delete state.kv[k];
         delete state.hashes[k];
@@ -12558,11 +13264,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     let count = 0;
     for (const k of rest) {
       if (
-        Object.prototype.hasOwnProperty.call(state.kv, k) ||
-        Object.prototype.hasOwnProperty.call(state.hashes, k) ||
-        Object.prototype.hasOwnProperty.call(state.lists, k) ||
-        Object.prototype.hasOwnProperty.call(state.sets, k) ||
-        Object.prototype.hasOwnProperty.call(state.zsets, k)
+        Object.hasOwn(state.kv, k) ||
+        Object.hasOwn(state.hashes, k) ||
+        Object.hasOwn(state.lists, k) ||
+        Object.hasOwn(state.sets, k) ||
+        Object.hasOwn(state.zsets, k)
       )
         count++;
     }
@@ -12585,11 +13291,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'EXPIRE') {
     const [key, secs] = rest;
     const hasKey =
-      Object.prototype.hasOwnProperty.call(state.kv, key) ||
-      Object.prototype.hasOwnProperty.call(state.hashes, key) ||
-      Object.prototype.hasOwnProperty.call(state.lists, key) ||
-      Object.prototype.hasOwnProperty.call(state.sets, key) ||
-      Object.prototype.hasOwnProperty.call(state.zsets, key);
+      Object.hasOwn(state.kv, key) ||
+      Object.hasOwn(state.hashes, key) ||
+      Object.hasOwn(state.lists, key) ||
+      Object.hasOwn(state.sets, key) ||
+      Object.hasOwn(state.zsets, key);
     if (!hasKey) return { code: 0, stdout: outInt(0), stderr: '' };
     state.expires[key] = now + (parseInt(secs, 10) || 0) * 1000;
     saveState(state);
@@ -12598,11 +13304,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'TTL') {
     const key = rest[0];
     const hasKey =
-      Object.prototype.hasOwnProperty.call(state.kv, key) ||
-      Object.prototype.hasOwnProperty.call(state.hashes, key) ||
-      Object.prototype.hasOwnProperty.call(state.lists, key) ||
-      Object.prototype.hasOwnProperty.call(state.sets, key) ||
-      Object.prototype.hasOwnProperty.call(state.zsets, key);
+      Object.hasOwn(state.kv, key) ||
+      Object.hasOwn(state.hashes, key) ||
+      Object.hasOwn(state.lists, key) ||
+      Object.hasOwn(state.sets, key) ||
+      Object.hasOwn(state.zsets, key);
     if (!hasKey) return { code: 0, stdout: outInt(-2), stderr: '' };
     if (!state.expires[key]) return { code: 0, stdout: outInt(-1), stderr: '' };
     const rem = Math.max(0, Math.ceil((state.expires[key] - now) / 1000));
@@ -12610,14 +13316,6 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'KEYS') {
     const pat = rest[0] || '*';
-    const re = new RegExp(
-      '^' +
-        pat
-          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*/g, '.*')
-          .replace(/\?/g, '.') +
-        '$'
-    );
     const allKeys = Array.from(
       new Set([
         ...Object.keys(state.kv),
@@ -12626,7 +13324,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
         ...Object.keys(state.sets),
         ...Object.keys(state.zsets)
       ])
-    ).filter((k) => re.test(k));
+    ).filter((k) => matchGlobLinear(k, pat, { isPath: false }));
     return { code: 0, stdout: outArray(allKeys), stderr: '' };
   }
   if (cmd === 'HSET') {
@@ -12634,7 +13332,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     state.hashes[key] = state.hashes[key] || {};
     let added = 0;
     for (let i = 1; i + 1 < rest.length; i += 2) {
-      if (!Object.prototype.hasOwnProperty.call(state.hashes[key], rest[i])) added++;
+      if (!Object.hasOwn(state.hashes[key], rest[i])) added++;
       state.hashes[key][rest[i]] = String(rest[i + 1]);
     }
     saveState(state);
@@ -12643,7 +13341,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'HGET') {
     const [key, field] = rest;
     const val =
-      state.hashes[key] && Object.prototype.hasOwnProperty.call(state.hashes[key], field)
+      state.hashes[key] && Object.hasOwn(state.hashes[key], field)
         ? state.hashes[key][field]
         : null;
     return { code: 0, stdout: outBulk(val), stderr: '' };
@@ -12660,7 +13358,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const h = state.hashes[key] || {};
     let count = 0;
     for (const f of fields) {
-      if (Object.prototype.hasOwnProperty.call(h, f)) {
+      if (Object.hasOwn(h, f)) {
         delete h[f];
         count++;
       }
@@ -12739,7 +13437,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     for (let i = 0; i + 1 < pairs.length; i += 2) {
       const score = parseFloat(pairs[i]);
       const member = String(pairs[i + 1]);
-      if (!Object.prototype.hasOwnProperty.call(state.zsets[key], member)) added++;
+      if (!Object.hasOwn(state.zsets[key], member)) added++;
       state.zsets[key][member] = isNaN(score) ? 0 : score;
     }
     saveState(state);
@@ -12750,9 +13448,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const z = state.zsets[key] || {};
     return {
       code: 0,
-      stdout: Object.prototype.hasOwnProperty.call(z, member)
-        ? outBulk(String(z[member]))
-        : '(nil)\n',
+      stdout: Object.hasOwn(z, member) ? outBulk(String(z[member])) : '(nil)\n',
       stderr: ''
     };
   }
@@ -12787,7 +13483,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const z = state.zsets[key] || {};
     let removed = 0;
     for (const m of members) {
-      if (Object.prototype.hasOwnProperty.call(z, m)) {
+      if (Object.hasOwn(z, m)) {
         delete z[m];
         removed++;
       }
@@ -12928,8 +13624,8 @@ class PosixShell {
   hasCommand(name) {
     if (!name) return false;
     const n = String(name);
-    if (this.functions && Object.prototype.hasOwnProperty.call(this.functions, n)) return true;
-    if (this.commands && Object.prototype.hasOwnProperty.call(this.commands, n)) return true;
+    if (this.functions && Object.hasOwn(this.functions, n)) return true;
+    if (this.commands && Object.hasOwn(this.commands, n)) return true;
     return Boolean(this._resolvePathBinary(n));
   }
 
@@ -13385,12 +14081,12 @@ class PosixShell {
         if (op === '!=')
           return !globToRegExp(right, { isPath: false, characterClasses: false }).test(left);
         if (op === '=~') {
-          try {
-            return new RegExp(right).test(left);
-          } catch (err) {
-            _shellLogger.debug('[[ =~ invalid regex', right, err);
+          const compiled = compileSafeShellRegExp(right);
+          if (!compiled.ok || !compiled.regex) {
+            _shellLogger.debug('[[ =~ invalid or unsafe regex', right, compiled.error);
             return false;
           }
+          return compiled.regex.test(left);
         }
         if (op === '<') return left < right;
         if (op === '>') return left > right;
@@ -13864,19 +14560,11 @@ class PosixShell {
           let matched = false;
           for (const patTok of clause.patterns || []) {
             const patStr = await this.evaluateWord(patTok, innerCtx.env);
-            if (patStr === '*' || patStr === targetWord) {
-              matched = true;
-              break;
-            }
-            const reg = new RegExp(
-              '^' +
-                patStr
-                  .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                  .replace(/\*/g, '.*')
-                  .replace(/\?/g, '.') +
-                '$'
-            );
-            if (reg.test(targetWord)) {
+            if (
+              patStr === '*' ||
+              patStr === targetWord ||
+              matchGlobLinear(targetWord, patStr, { isPath: false })
+            ) {
               matched = true;
               break;
             }

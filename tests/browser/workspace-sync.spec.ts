@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.route('https://unpkg.com/**', (route) => route.abort());
   await page.route('https://esm.sh/**', (route) => route.abort());
+  await page.route('https://api.github.com/**', (route) => route.abort());
 });
 
 test('switching from ?demo=sql clears demo param, updates session storage, and survives reload', async ({
@@ -295,4 +296,346 @@ test('deleting recent workspaces from modal and Welcome Tab requires confirmatio
   await expect
     .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
     .not.toBe(wsB);
+});
+
+test('switching from ?demo=sql to a cached repository syncs URL, top bar label, session metadata, and survives reload', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide?demo=sql');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe('sql-studio-demo');
+
+  const cachedRepo = 'mdn/todo-react';
+  const cachedLabId = 'repo-mdn-todo-react';
+
+  // Seed saved files for the cached repository so executeClone takes the cached fast path.
+  await page.evaluate((labId) => {
+    localStorage.setItem(
+      `sd-codelab-v1:${labId}`,
+      JSON.stringify({
+        mode: 'sandbox',
+        lang: 'js',
+        hasSnapshot: { 'sandbox:js': true },
+        customFiles: {
+          'sandbox:js': {
+            'README.md': '# Cached Todo React\n',
+            'src/App.jsx': 'export default function App() { return "cached"; }\n'
+          }
+        },
+        updatedAt: Date.now()
+      })
+    );
+  }, cachedLabId);
+
+  let githubApiRequests = 0;
+  await page.route('https://api.github.com/**', (route) => {
+    githubApiRequests += 1;
+    return route.abort();
+  });
+
+  // Open the launcher and click the cached repository chip.
+  await page.click('#open-launcher-btn');
+  await expect(page.locator('#landing-overlay')).not.toHaveClass(/hidden/);
+  await page.click(`.chip-item[data-repo="${cachedRepo}"]`);
+
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(cachedLabId);
+  expect(githubApiRequests).toBe(0);
+
+  // URL must drop ?demo=sql and reflect the cached repository and workspace.
+  const urlAfterSwitch = new URL(page.url());
+  expect(urlAfterSwitch.searchParams.get('demo')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('repo')).toBe(cachedRepo);
+  expect(urlAfterSwitch.searchParams.get('workspace')).toBe(cachedLabId);
+
+  // Top bar workspace label must display the repository name instead of the raw slug.
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(cachedRepo);
+
+  // Session metadata must record mode/kind/repo/labId for the cached repository.
+  const sessionAfterSwitch = await page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, SESSION_STORAGE_KEY);
+  expect(sessionAfterSwitch).not.toBeNull();
+  expect(sessionAfterSwitch.mode).toBe('repo');
+  expect(sessionAfterSwitch.kind).toBe('repo');
+  expect(sessionAfterSwitch.repo).toBe(cachedRepo);
+  expect(sessionAfterSwitch.labId).toBe(cachedLabId);
+
+  // Reloading must stay on the cached repository with its readable label instead of reverting to SQL Studio.
+  await page.reload();
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(cachedLabId);
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(cachedRepo);
+  const restoredReadme = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['README.md']
+  );
+  expect(restoredReadme).toContain('Cached Todo React');
+  expect(githubApiRequests).toBe(0);
+});
+
+test('loading ?workspace=repo-<slug> directly restores readable repository title from saved workspace metadata and falls back safely', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const repoLabId = 'repo-acme-demo-app';
+  const repoSlug = 'acme/demo-app';
+
+  // Seed saved files and WorkspaceStorage registry metadata, then clear session storage.
+  await page.evaluate(
+    ({ labId, repo, sessionKey }) => {
+      localStorage.setItem(
+        `sd-codelab-v1:${labId}`,
+        JSON.stringify({
+          mode: 'sandbox',
+          lang: 'js',
+          hasSnapshot: { 'sandbox:js': true },
+          customFiles: {
+            'sandbox:js': {
+              'index.js': 'console.log("hydrated repo");\n'
+            }
+          },
+          updatedAt: Date.now()
+        })
+      );
+      const wsStorage = (window as any).CodeLab?.WorkspaceStorage;
+      wsStorage.upsertWorkspaceMeta({
+        labId,
+        title: repo,
+        kind: 'repo',
+        repo,
+        fileCount: 1,
+        updatedAt: Date.now()
+      });
+      localStorage.removeItem(sessionKey);
+    },
+    { labId: repoLabId, repo: repoSlug, sessionKey: SESSION_STORAGE_KEY }
+  );
+
+  // Direct navigation to ?workspace=repo-acme-demo-app must restore the readable title and repo metadata.
+  await page.goto(`/cloud-ide?workspace=${repoLabId}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(repoLabId);
+
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(repoSlug);
+  const hydratedState = await page.evaluate((key) => {
+    const ide = (window as any).__codelabIde;
+    const rawSession = localStorage.getItem(key);
+    return {
+      title: ide?.title,
+      optionRepo: ide?.options?.repo || ide?.repo || null,
+      session: rawSession ? JSON.parse(rawSession) : null
+    };
+  }, SESSION_STORAGE_KEY);
+
+  expect(hydratedState.title).toBe(repoSlug);
+  expect(hydratedState.optionRepo).toBe(repoSlug);
+  expect(hydratedState.session).not.toBeNull();
+  expect(hydratedState.session.mode).toBe('repo');
+  expect(hydratedState.session.kind).toBe('repo');
+  expect(hydratedState.session.repo).toBe(repoSlug);
+  expect(hydratedState.session.labId).toBe(repoLabId);
+
+  // Direct navigation to an unregistered repo-* slug must fall back safely to the workspace ID without throwing.
+  const unregisteredLabId = 'repo-unregistered-slug';
+  await page.goto(`/cloud-ide?workspace=${unregisteredLabId}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(unregisteredLabId);
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(unregisteredLabId);
+});
+
+async function createSnapshotToken(
+  page: any,
+  payload: { lang?: string; activeFile?: string; files: Record<string, string>; stdin?: string }
+): Promise<string> {
+  await page.goto('/workbench?nomount=1');
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => typeof (window as any).CodeLabWorkbenchComponents?.compressWorkspaceSnapshot
+      )
+    )
+    .toBe('function');
+  return page.evaluate(
+    (snap: any) => (window as any).CodeLabWorkbenchComponents.compressWorkspaceSnapshot(snap),
+    payload
+  );
+}
+
+test('first-time visitor opening #codelab= boots directly into an isolated snapshot workspace without overwriting SESSION_STORAGE_KEY', async ({
+  page
+}) => {
+  const token = await createSnapshotToken(page, {
+    lang: 'js',
+    activeFile: 'hello.js',
+    files: {
+      'hello.js': 'console.log("hello from shared snapshot");\n',
+      'utils/math.js': 'export const add = (a, b) => a + b;\n'
+    }
+  });
+
+  // Clear all storage to simulate a brand-new first-time visitor.
+  await page.evaluate(() => localStorage.clear());
+
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () =>
+      page.evaluate(() => ({
+        labId: (window as any).__codelabIde?.labId || '',
+        hello: (window as any).__codelabIde?.files?.['hello.js'] || ''
+      }))
+    )
+    .toEqual({
+      labId: expect.stringMatching(/^snapshot-/),
+      hello: 'console.log("hello from shared snapshot");\n'
+    });
+
+  const sessionMeta = await page.evaluate((key) => localStorage.getItem(key), SESSION_STORAGE_KEY);
+  expect(sessionMeta).toBeNull();
+});
+
+test('returning visitor opening #codelab= isolates snapshot from saved workspace and switching workspaces clears hash', async ({
+  page
+}) => {
+  const token = await createSnapshotToken(page, {
+    lang: 'js',
+    activeFile: 'shared.js',
+    files: {
+      'shared.js': 'console.log("shared link code");\n'
+    }
+  });
+
+  await page.evaluate(() => localStorage.clear());
+
+  // 1. Returning visitor sets up and saves an existing workspace.
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const savedLabId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    ide.setFiles({ 'private-work.js': 'export const secret = "keep me";\n' });
+    ide.openFile('private-work.js');
+    ide._saveState({ flushFiles: true });
+    return ide.labId as string;
+  });
+  expect(savedLabId).toBeTruthy();
+
+  const savedRawBefore = await page.evaluate(
+    (labId) => localStorage.getItem(`sd-codelab-v1:${labId}`),
+    savedLabId
+  );
+  expect(savedRawBefore).toContain('keep me');
+
+  // 2. Open a shared #codelab= link in the same browser profile.
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () =>
+      page.evaluate(() => ({
+        labId: (window as any).__codelabIde?.labId || '',
+        shared: (window as any).__codelabIde?.files?.['shared.js'] || ''
+      }))
+    )
+    .toEqual({
+      labId: expect.stringMatching(/^snapshot-/),
+      shared: 'console.log("shared link code");\n'
+    });
+
+  // Mutate and persist inside the snapshot workspace.
+  const snapshotLabId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    ide.files['shared.js'] = 'console.log("edited in snapshot");\n';
+    ide._saveState({ flushFiles: true });
+    return ide.labId as string;
+  });
+  expect(snapshotLabId).not.toBe(savedLabId);
+
+  // Original workspace storage and SESSION_STORAGE_KEY must remain untouched.
+  const isolationCheck = await page.evaluate(
+    ({ origId, sessionKey }) => {
+      const rawSession = localStorage.getItem(sessionKey);
+      const rawOrig = localStorage.getItem(`sd-codelab-v1:${origId}`);
+      return {
+        origParsed: rawOrig ? JSON.parse(rawOrig) : null,
+        session: rawSession ? JSON.parse(rawSession) : null
+      };
+    },
+    { origId: savedLabId, sessionKey: SESSION_STORAGE_KEY }
+  );
+  expect(isolationCheck.origParsed?.customFiles?.['sandbox:js']).toEqual({
+    'private-work.js': 'export const secret = "keep me";\n'
+  });
+  expect(isolationCheck.origParsed?.activeFile).toBe('private-work.js');
+  expect(isolationCheck.session?.labId).toBe(savedLabId);
+
+  // Visiting /cloud-ide without a hash still restores the returning user's original workspace.
+  await page.goto('/cloud-ide');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(savedLabId);
+  const restoredOrigFile = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['private-work.js']
+  );
+  expect(restoredOrigFile).toContain('keep me');
+
+  // 3. Re-open the snapshot on a fresh page load, then switch to another workspace -> hash must be cleared so reload does not re-apply snapshot.
+  await page.goto('about:blank');
+  await page.goto(`/cloud-ide#codelab=${token}`);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.files?.['shared.js']))
+    .toContain('shared link code');
+
+  const switchedBlankId = await page.evaluate(() => {
+    const ide = (window as any).__codelabIde;
+    return ide._createIsolatedBlankWorkspace('After Snapshot') as string;
+  });
+  expect(switchedBlankId).toMatch(/^(?:blank-|workspace-)/);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(new URL(page.url()).searchParams.get('workspace')).toBe(switchedBlankId);
+
+  await page.reload();
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(switchedBlankId);
+  const leakedSnapshotFile = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['shared.js']
+  );
+  expect(leakedSnapshotFile).toBeUndefined();
+});
+
+test('corrupted #codelab= hash boots workbench with error banner and clears broken hash on dismiss', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide#codelab=corrupted_truncated_payload!!!');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const banner = page.locator('#cl-snapshot-error-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveAttribute('role', 'alert');
+
+  await page.click('[data-cl-action="dismiss-snapshot-banner"]');
+  await expect(banner).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe('');
 });

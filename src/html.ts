@@ -77,9 +77,8 @@ const _htmlNamespace = {
   html
 };
 
-const _globalRoot =
-  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
-if (_globalRoot && !_globalRoot.CodeLabHtml) {
+const _globalRoot = globalThis as Record<string, unknown>;
+if (!_globalRoot.CodeLabHtml) {
   _globalRoot.CodeLabHtml = _htmlNamespace;
 }
 

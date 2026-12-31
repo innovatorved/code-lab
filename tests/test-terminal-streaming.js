@@ -586,6 +586,115 @@ async function runTestSuite() {
     );
   });
 
+  await test('[T5.5b] _runWithExecutionHarness preserves run vs test ordering, HTTP trace rules, error prefixes, and abort cleanup', async () => {
+    const createMockWb = (files) => {
+      const mockContainer = {
+        innerHTML: '',
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener: () => {}
+      };
+      return new workbench.CodeLabWorkbench(mockContainer, {
+        id: 'harness-contract',
+        files
+      });
+    };
+
+    // 1. _executeEntryFile: fallback logs before telemetry HUD, live HTTP trace preserved
+    const wbRun = createMockWb({ 'demo.js': 'console.log("hi");' });
+    assert.equal(typeof wbRun._runWithExecutionHarness, 'function');
+    const runOrder = [];
+    const origPushRun = wbRun._pushTerminalLog.bind(wbRun);
+    wbRun._pushTerminalLog = (entry) => {
+      if (entry.type === 'stdout') runOrder.push('fallback-stdout');
+      origPushRun(entry);
+    };
+    wbRun._updateTelemetryHud = () => {
+      runOrder.push('telemetry');
+    };
+    wbRun._executeRuntime = async (opts) => {
+      assert.equal(opts.mode, 'run');
+      assert.equal(typeof opts.onHttpTrace, 'function');
+      opts.onHttpTrace({ id: 'live-1', method: 'GET', url: '/live' });
+      return {
+        exitCode: 0,
+        stdout: 'fallback-out\n',
+        stderr: '',
+        httpTrace: [{ id: 'res-1', method: 'GET', url: '/stale' }],
+        durationMs: 12
+      };
+    };
+    const runRes = await wbRun._executeEntryFile('demo.js');
+    assert.equal(runRes.exitCode, 0);
+    assert.deepEqual(runOrder, ['fallback-stdout', 'telemetry']);
+    assert.equal(wbRun.lastHttpTrace.length, 1);
+    assert.equal(wbRun.lastHttpTrace[0].id, 'live-1');
+    assert.equal(wbRun.isRunning, false);
+    assert.equal(wbRun._activeCommandAbortController, null);
+
+    // 2. runTests: telemetry HUD & lastTestResults before fallback logs, unconditional lastHttpTrace
+    const wbTest = createMockWb({ 'test.js': 'test("a", () => {});' });
+    wbTest.lastHttpTrace = [{ id: 'pre-existing', method: 'GET', url: '/old' }];
+    const testOrder = [];
+    const origPushTest = wbTest._pushTerminalLog.bind(wbTest);
+    wbTest._pushTerminalLog = (entry) => {
+      if (entry.type === 'stdout') testOrder.push('fallback-stdout');
+      origPushTest(entry);
+    };
+    wbTest._updateTelemetryHud = () => {
+      testOrder.push('telemetry');
+    };
+    wbTest._executeRuntime = async (opts) => {
+      assert.equal(opts.mode, 'test');
+      assert.equal(opts.onHttpTrace, undefined);
+      assert.deepEqual(opts.testFilter, ['a']);
+      return {
+        exitCode: 0,
+        stdout: 'test-fallback\n',
+        stderr: '',
+        testResults: [{ name: 'a', status: 'pass' }],
+        httpTrace: [{ id: 'test-trace', method: 'POST', url: '/test' }],
+        durationMs: 7
+      };
+    };
+    const testRes = await wbTest.runTests(['a']);
+    assert.equal(testRes.exitCode, 0);
+    assert.deepEqual(testOrder, ['telemetry', 'fallback-stdout']);
+    assert.equal(wbTest.lastTestResults.length, 1);
+    assert.equal(wbTest.lastHttpTrace.length, 1);
+    assert.equal(wbTest.lastHttpTrace[0].id, 'test-trace');
+    assert.equal(wbTest.isRunning, false);
+    assert.equal(wbTest._activeCommandAbortController, null);
+
+    // 3. Error prefixes & abort error suppression
+    const wbErr = createMockWb({ 'demo.js': '1', 'test.js': '1' });
+    const errLogs = [];
+    wbErr._pushTerminalLog = (entry) => {
+      if (entry.type === 'stderr') errLogs.push(entry.text);
+    };
+    wbErr._executeRuntime = async () => {
+      throw new Error('boom');
+    };
+    await wbErr._executeEntryFile('demo.js');
+    await wbErr.runTests();
+    assert.ok(errLogs[0].startsWith('Execution error: ') && errLogs[0].includes('boom'));
+    assert.ok(errLogs[1].startsWith('Test runner error: ') && errLogs[1].includes('boom'));
+
+    const abortErrLogs = [];
+    wbErr._pushTerminalLog = (entry) => {
+      if (entry.type === 'stderr') abortErrLogs.push(entry.text);
+    };
+    wbErr._executeRuntime = async () => {
+      const e = new Error('aborted');
+      e.name = 'AbortError';
+      throw e;
+    };
+    await wbErr._executeEntryFile('demo.js');
+    assert.equal(abortErrLogs.length, 0);
+    assert.equal(wbErr.isRunning, false);
+    assert.equal(wbErr._activeCommandAbortController, null);
+  });
+
   await test('[T5.6] Interrupting a command prints exactly one ^C and no SIGINT/error spam', () => {
     const mockContainer = {
       innerHTML: '',
@@ -859,6 +968,16 @@ async function runTestSuite() {
 
     // Ensure _refreshDrawerTabs does not throw ReferenceError when stdin/tests tabs are absent
     assert.doesNotThrow(() => wb._refreshDrawerTabs());
+
+    // Uninitialized workspace returns empty git status
+    assert.equal(
+      wb.getGitStatus().length,
+      0,
+      'Uninitialized workspace must return empty git status'
+    );
+
+    // Initialize repository before testing stage / unstage / commit
+    wb._initGitRepoInScm();
 
     // Modify file and test stage / unstage / commit
     wb.files['index.js'] = 'const a = 2;\n';

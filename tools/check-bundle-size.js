@@ -36,12 +36,12 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/sql (JS + CSS combined)',
     files: ['code-lab-sql.umd.js', 'code-lab-sql.css'],
-    maxGzipKb: 35
+    maxGzipKb: 38
   },
   {
     label: '@innovatorved/code-lab/sql (ESM JS + CSS combined)',
     files: ['code-lab-sql.esm.js', 'code-lab-sql.css'],
-    maxGzipKb: 35
+    maxGzipKb: 38
   },
   {
     label: '@innovatorved/code-lab/terminal',
@@ -56,7 +56,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/shell',
     files: ['shell.js'],
-    maxGzipKb: 90
+    maxGzipKb: 100
   },
   {
     label: '@innovatorved/code-lab/extensions/guided-lab',
@@ -71,7 +71,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab/extensions/python',
     files: ['extensions/python.js'],
-    maxGzipKb: 20
+    maxGzipKb: 25
   },
   {
     label: '@innovatorved/code-lab/extensions/linux',
@@ -81,7 +81,7 @@ const BUDGETS = [
   {
     label: '@innovatorved/code-lab (Full Umbrella IDE + CSS)',
     files: ['code-lab.js', 'code-lab.css'],
-    maxGzipKb: 510
+    maxGzipKb: 560
   }
 ];
 

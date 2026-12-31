@@ -156,6 +156,7 @@ const workbenchCode =
 // "keep this string in sync" comment.
 const cspCode = bundleIife('src/csp.ts', 'CodeLabCsp');
 const loggerCode = bundleIife('src/logger.ts', 'CodeLabLogger');
+const npmSpecCode = bundleIife('src/npm-spec.ts', 'CodeLabNpmSpec');
 const pathCode = bundleIife('src/path.ts', 'CodeLabPath');
 const terminalLineControllerCode = bundleIife(
   'src/terminal-line-controller.ts',
@@ -174,7 +175,9 @@ const sqlIifeMinCode = bundleIifeWithMinifiedCss('packages/sql/src/index.ts', 'C
   'SQL_EDITOR_CSS'
 ]);
 
-const LAZY_BRIDGES_SNIPPET = `
+const LAZY_BRIDGES_SNIPPET = esbuild
+  .transformSync(
+    `
   const _UI_DIALOG_EXPORTS = [
     'SettingsDialogController',
     'KeybindingsEditorController',
@@ -193,7 +196,7 @@ const LAZY_BRIDGES_SNIPPET = `
   ];
   for (let _i = 0; _i < _UI_DIALOG_EXPORTS.length; _i++) {
     const _key = _UI_DIALOG_EXPORTS[_i];
-    if (!Object.prototype.hasOwnProperty.call(CodeLabModular, _key)) {
+    if (!Object.hasOwn(CodeLabModular, _key)) {
       Object.defineProperty(CodeLabModular, _key, {
         enumerable: true,
         configurable: true,
@@ -228,6 +231,12 @@ const LAZY_BRIDGES_SNIPPET = `
     extractTableAliases: _makeLazySqlMethod('extractTableAliases'),
     completeSql: _makeLazySqlMethod('completeSql'),
     parseSqlEngineError: _makeLazySqlMethod('parseSqlEngineError'),
+    normalizeSqlResultSet: _makeLazySqlMethod('normalizeSqlResultSet'),
+    normalizeSqlResultSets: _makeLazySqlMethod('normalizeSqlResultSets'),
+    serializeSqlResultToCsv: _makeLazySqlMethod('serializeSqlResultToCsv'),
+    serializeSqlResultToJson: _makeLazySqlMethod('serializeSqlResultToJson'),
+    serializeSqlResultToMarkdown: _makeLazySqlMethod('serializeSqlResultToMarkdown'),
+    createSqlResultsViewer: _makeLazySqlMethod('createSqlResultsViewer'),
     ensureSqlStylesInjected: _makeLazySqlMethod('ensureSqlStylesInjected'),
     ensureSqlPack: CodeLabModular.ensureSqlPack
   };
@@ -243,7 +252,82 @@ const LAZY_BRIDGES_SNIPPET = `
       const _pack = CodeLabModular.getSqlPackSync();
       return _pack ? _pack.SQL_EDITOR_CSS : '';
     }
-  });`;
+  });
+  const _defineLazyWorkbenchExports = function (_keys, _getChunk) {
+    const _targets = [CodeLabWorkbenchComponents];
+    if (
+      CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.CodeLabWorkbenchComponents &&
+      CodeLabWorkbenchComponents.CodeLabWorkbenchComponents !== CodeLabWorkbenchComponents
+    ) {
+      _targets.push(CodeLabWorkbenchComponents.CodeLabWorkbenchComponents);
+    }
+    for (let _t = 0; _t < _targets.length; _t++) {
+      const _target = _targets[_t];
+      if (!_target) continue;
+      for (let _i = 0; _i < _keys.length; _i++) {
+        const _key = _keys[_i];
+        if (!Object.prototype.hasOwnProperty.call(_target, _key)) {
+          Object.defineProperty(_target, _key, {
+            enumerable: true,
+            configurable: true,
+            get: function () {
+              const _chunk = _getChunk();
+              return _chunk ? _chunk[_key] : undefined;
+            }
+          });
+        }
+      }
+    }
+  };
+  _defineLazyWorkbenchExports(
+    ['XtermTerminalEngine', 'getXtermTheme', 'XTERM_CSS', 'ensureXtermStylesInjected'],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getXtermChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getXtermChunkSync()
+        : null;
+    }
+  );
+  _defineLazyWorkbenchExports(
+    [
+      'CodeLabDiffEditorManager',
+      'computeSimpleDiff',
+      'DIFF_SIDE_BY_SIDE_STORAGE_KEY',
+      'getDiffRenderSideBySidePreference',
+      'setDiffRenderSideBySidePreference'
+    ],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getDiffEditorChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getDiffEditorChunkSync()
+        : null;
+    }
+  );
+  _defineLazyWorkbenchExports(
+    [
+      'registerCodeLabMonacoThemes',
+      'fromWorkspaceModelUri',
+      'parseJsoncSafe',
+      'syncTsConfigToMonaco',
+      'extractBarePackageSpecifiers',
+      'WorkspaceAtaController',
+      'registerCrossFileEditorOpener',
+      'attachAutoCloseTagBehavior',
+      'initializeMonacoIntelligence',
+      'extractDocumentSymbols',
+      'findEnclosingSymbolAtLine'
+    ],
+    function () {
+      return CodeLabWorkbenchComponents &&
+        typeof CodeLabWorkbenchComponents.getIntellisenseChunkSync === 'function'
+        ? CodeLabWorkbenchComponents.getIntellisenseChunkSync()
+        : null;
+    }
+  );`,
+    { loader: 'js', minify: true }
+  )
+  .code.trim();
 
 const BANNER = `/**
  * ============================================================
@@ -316,6 +400,7 @@ ${terminalCode}
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
   root.CodeLabModular = CodeLabModular;
+  root.CodeLabNpmSpec = CodeLabModular;
   root.CodeLabSql = CodeLabSql;
 
   // --- Module 4: IDE Workbench & Web Component ---
@@ -528,6 +613,7 @@ _root.parseAnsiToHtml = CodeLabTerminal.parseAnsiToHtml;
 ${modularKernelCode}
 ${LAZY_BRIDGES_SNIPPET}
 _root.CodeLabModular = CodeLabModular;
+_root.CodeLabNpmSpec = CodeLabModular;
 _root.CodeLabSql = CodeLabSql;
 
 // --- Module 4: IDE Workbench & Web Component ---
@@ -632,6 +718,9 @@ const renderMarkdown = CodeLab ? CodeLab.renderMarkdown : null;
 const renderSimpleMarkdown = CodeLab ? CodeLab.renderSimpleMarkdown : null;
 const cloneRepo = CodeLab ? CodeLab.cloneRepo : null;
 const extensions = CodeLab ? CodeLab.extensions : null;
+const DEFAULT_WELCOME_TEMPLATES = CodeLab ? CodeLab.DEFAULT_WELCOME_TEMPLATES : [];
+const WELCOME_TEMPLATE_CATEGORIES = CodeLab ? CodeLab.WELCOME_TEMPLATE_CATEGORIES : [];
+const filterWelcomeTemplates = CodeLab ? CodeLab.filterWelcomeTemplates : null;
 const CodeLabError = CodeLabLogger.CodeLabError;
 const isCodeLabError = CodeLabLogger.isCodeLabError;
 const createLogger = CodeLabLogger.createLogger;
@@ -767,6 +856,9 @@ export {
   createSqliteDatabase,
   createWorkerRuntimeSource,
   CodeLabWorkbenchComponents,
+  DEFAULT_WELCOME_TEMPLATES,
+  WELCOME_TEMPLATE_CATEGORIES,
+  filterWelcomeTemplates,
   CodeLabSql,
   CodeLabModular,
   CodeLabModular as Modular,
@@ -803,6 +895,8 @@ export default CodeLab;
 const RUNTIME_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${npmSpecCode}
+  if (typeof CodeLabNpmSpec !== 'undefined') root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${runtimeCode}
   root.CodeLabRuntime = CodeLabRuntime;
   if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
@@ -815,6 +909,8 @@ ${runtimeCode}
 
 const RUNTIME_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${npmSpecCode}
+if (typeof CodeLabNpmSpec !== 'undefined') _root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${runtimeCode}
 _root.CodeLabRuntime = CodeLabRuntime;
 if (typeof window !== 'undefined') window.VirtualNodeRuntime = CodeLabRuntime;
@@ -891,6 +987,8 @@ export default CodeLabRuntime;
 const SHELL_IIFE = `${BANNER}(function (root) {
   'use strict';
 ${loggerCode}
+${npmSpecCode}
+  if (typeof CodeLabNpmSpec !== 'undefined') root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${htmlCode}
   if (typeof CodeLabHtml !== 'undefined' && !root.CodeLabHtml) root.CodeLabHtml = CodeLabHtml;
 ${pathCode}
@@ -916,6 +1014,8 @@ ${shellCode}
 
 const SHELL_ESM = `${BANNER}const _root = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {};
 ${loggerCode}
+${npmSpecCode}
+if (typeof CodeLabNpmSpec !== 'undefined') _root.CodeLabNpmSpec = CodeLabNpmSpec;
 ${htmlCode}
 if (typeof CodeLabHtml !== 'undefined' && !_root.CodeLabHtml) _root.CodeLabHtml = CodeLabHtml;
 ${pathCode}
@@ -1860,7 +1960,31 @@ export interface CodeLabStatic {
   parseSqlEngineError: typeof parseSqlEngineError;
   modular: any;
   createCodeLabKernel: (options?: any) => any;
+  DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[];
+  WELCOME_TEMPLATE_CATEGORIES: readonly WelcomeTemplateCategory[];
+  filterWelcomeTemplates: typeof filterWelcomeTemplates;
 }
+
+export type WelcomeTemplateCategory = 'Web' | 'Backend' | 'Data & SQL' | 'Python' | 'Systems';
+
+export interface WelcomeTemplate {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly badge: string;
+  readonly category: WelcomeTemplateCategory | string;
+  readonly language: string;
+  readonly entry: string;
+  readonly files: Readonly<Record<string, string>>;
+}
+
+export declare const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[];
+export declare const WELCOME_TEMPLATE_CATEGORIES: readonly WelcomeTemplateCategory[];
+export declare function filterWelcomeTemplates<T extends Partial<WelcomeTemplate>>(
+  templates: readonly T[],
+  query?: string,
+  category?: string
+): T[];
 
 export declare function ensureSqlPack(explicitUrl?: string): Promise<typeof CodeLabSql | null>;
 export declare function ensureUiDialogs(explicitUrl?: string): Promise<Record<string, any> | null>;
@@ -1871,6 +1995,12 @@ export declare function highlightSql(sql: string, dialect?: 'postgres' | 'sqlite
 export declare function completeSql(sql: string, cursorOffset: number, schema?: any, dialect?: 'postgres' | 'sqlite', maxItems?: number): any[];
 export declare function extractTableAliases(sql: string, dialect?: 'postgres' | 'sqlite'): any;
 export declare function parseSqlEngineError(error: unknown, sql: string, dialect?: 'postgres' | 'sqlite'): any;
+export declare function normalizeSqlResultSet(raw: any, index?: number): any;
+export declare function normalizeSqlResultSets(result: any): any[];
+export declare function serializeSqlResultToCsv(resultSet: any, options?: Record<string, any>): string;
+export declare function serializeSqlResultToJson(resultSet: any, options?: Record<string, any>): string;
+export declare function serializeSqlResultToMarkdown(resultSet: any, options?: Record<string, any>): string;
+export declare function createSqlResultsViewer(containerEl: HTMLElement, options?: Record<string, any>): any;
 export declare const CodeLabSql: {
   createSqlEditor: typeof createSqlEditor;
   formatSql: typeof formatSql;
@@ -1879,6 +2009,12 @@ export declare const CodeLabSql: {
   completeSql: typeof completeSql;
   extractTableAliases: typeof extractTableAliases;
   parseSqlEngineError: typeof parseSqlEngineError;
+  normalizeSqlResultSet: typeof normalizeSqlResultSet;
+  normalizeSqlResultSets: typeof normalizeSqlResultSets;
+  serializeSqlResultToCsv: typeof serializeSqlResultToCsv;
+  serializeSqlResultToJson: typeof serializeSqlResultToJson;
+  serializeSqlResultToMarkdown: typeof serializeSqlResultToMarkdown;
+  createSqlResultsViewer: typeof createSqlResultsViewer;
   SQL_EDITOR_CSS: string;
   ensureSqlStylesInjected: (doc?: Document) => void;
 };
@@ -1948,8 +2084,28 @@ const getSqlBuiltinFunctions = CodeLabSqlCore.getSqlBuiltinFunctions;
 const extractTableAliases = CodeLabSqlCore.extractTableAliases;
 const completeSql = CodeLabSqlCore.completeSql;
 const parseSqlEngineError = CodeLabSqlCore.parseSqlEngineError;
+const normalizeSqlResultSet = CodeLabSqlCore.normalizeSqlResultSet;
+const normalizeSqlResultSets = CodeLabSqlCore.normalizeSqlResultSets;
+const serializeSqlResultToCsv = CodeLabSqlCore.serializeSqlResultToCsv;
+const serializeSqlResultToJson = CodeLabSqlCore.serializeSqlResultToJson;
+const serializeSqlResultToMarkdown = CodeLabSqlCore.serializeSqlResultToMarkdown;
+const createSqlResultsViewer = CodeLabSqlCore.createSqlResultsViewer;
 const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
 const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
+const MAX_SQL_HISTORY_ENTRIES = CodeLabSqlCore.MAX_SQL_HISTORY_ENTRIES;
+const formatSqlIdentifier = CodeLabSqlCore.formatSqlIdentifier;
+const buildQuickPreviewQuery = CodeLabSqlCore.buildQuickPreviewQuery;
+const normalizeSqlSchema = CodeLabSqlCore.normalizeSqlSchema;
+const introspectSqliteSchema = CodeLabSqlCore.introspectSqliteSchema;
+const renderSqlSchemaTreeHtml = CodeLabSqlCore.renderSqlSchemaTreeHtml;
+const createSqlHistoryEntry = CodeLabSqlCore.createSqlHistoryEntry;
+const appendSqlHistoryEntry = CodeLabSqlCore.appendSqlHistoryEntry;
+const serializeSqlHistoryForStorage = CodeLabSqlCore.serializeSqlHistoryForStorage;
+const hydrateSqlHistoryFromStorage = CodeLabSqlCore.hydrateSqlHistoryFromStorage;
+const renderSqlResultsDrawerHtml = CodeLabSqlCore.renderSqlResultsDrawerHtml;
+const handleSqlSchemaTreeKeydown = CodeLabSqlCore.handleSqlSchemaTreeKeydown;
+const dispatchSqlStudioClick = CodeLabSqlCore.dispatchSqlStudioClick;
+const dispatchSqlStudioAction = CodeLabSqlCore.dispatchSqlStudioAction;
 if (typeof globalThis !== 'undefined') {
   globalThis.CodeLabSql = CodeLabSql;
   if (globalThis.CodeLab) {
@@ -1969,8 +2125,28 @@ export {
   extractTableAliases,
   completeSql,
   parseSqlEngineError,
+  normalizeSqlResultSet,
+  normalizeSqlResultSets,
+  serializeSqlResultToCsv,
+  serializeSqlResultToJson,
+  serializeSqlResultToMarkdown,
+  createSqlResultsViewer,
   SQL_EDITOR_CSS,
-  ensureSqlStylesInjected
+  ensureSqlStylesInjected,
+  MAX_SQL_HISTORY_ENTRIES,
+  formatSqlIdentifier,
+  buildQuickPreviewQuery,
+  normalizeSqlSchema,
+  introspectSqliteSchema,
+  renderSqlSchemaTreeHtml,
+  createSqlHistoryEntry,
+  appendSqlHistoryEntry,
+  serializeSqlHistoryForStorage,
+  hydrateSqlHistoryFromStorage,
+  renderSqlResultsDrawerHtml,
+  handleSqlSchemaTreeKeydown,
+  dispatchSqlStudioClick,
+  dispatchSqlStudioAction
 };
 export default CodeLabSql;
 `;
@@ -1989,6 +2165,12 @@ const SQL_DTS_CONTENT = [
   `export declare function extractTableAliases(sql: string, dialect?: SqlDialect): ParsedSqlContext;`,
   `export declare function completeSql(sql: string, cursorOffset: number, schema?: SqlSchema | null, dialectOverride?: SqlDialect, maxItems?: number): SqlCompletionItem[];`,
   `export declare function parseSqlEngineError(error: unknown, sql: string, dialect?: SqlDialect): SqlDiagnostic;`,
+  `export declare function normalizeSqlResultSet(raw: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount' | 'statement' | 'label' | 'execMs'>, index?: number): SqlNormalizedResultSet;`,
+  `export declare function normalizeSqlResultSets(result: SqlRunnerResult | null | undefined): SqlNormalizedResultSet[];`,
+  `export declare function serializeSqlResultToCsv(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlCsvSerializeOptions): string;`,
+  `export declare function serializeSqlResultToJson(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlJsonSerializeOptions): string;`,
+  `export declare function serializeSqlResultToMarkdown(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlMarkdownSerializeOptions): string;`,
+  `export declare function createSqlResultsViewer(containerEl: HTMLElement, options?: SqlResultsViewerOptions): SqlResultsViewerInstance;`,
   `export declare const SQL_EDITOR_CSS: string;`,
   `export declare function ensureSqlStylesInjected(doc?: Document): void;`,
   `export declare function createSqlEditor(containerEl: HTMLElement, options?: SqlEditorOptions): SqlEditorInstance;`,
@@ -2003,6 +2185,12 @@ const SQL_DTS_CONTENT = [
   `  extractTableAliases: typeof extractTableAliases;`,
   `  completeSql: typeof completeSql;`,
   `  parseSqlEngineError: typeof parseSqlEngineError;`,
+  `  normalizeSqlResultSet: typeof normalizeSqlResultSet;`,
+  `  normalizeSqlResultSets: typeof normalizeSqlResultSets;`,
+  `  serializeSqlResultToCsv: typeof serializeSqlResultToCsv;`,
+  `  serializeSqlResultToJson: typeof serializeSqlResultToJson;`,
+  `  serializeSqlResultToMarkdown: typeof serializeSqlResultToMarkdown;`,
+  `  createSqlResultsViewer: typeof createSqlResultsViewer;`,
   `  SQL_EDITOR_CSS: string;`,
   `  ensureSqlStylesInjected: typeof ensureSqlStylesInjected;`,
   `};`,
@@ -2052,14 +2240,12 @@ fs.writeFileSync(path.join(DIST_DIR, 'terminal.js'), TERMINAL_IIFE, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'terminal.esm.js'), TERMINAL_ESM, 'utf8');
 fs.writeFileSync(path.join(DIST_DIR, 'code-lab.d.ts'), DTS_CONTENT, 'utf8');
 
-// 2. Copy CSS (with @xterm/xterm stylesheet prepended) to dist/code-lab.css
+// 2. Copy CSS to dist/code-lab.css (xterm.css is embedded in dist/chunks/xterm-runtime.js)
 if (fs.existsSync(cssPath)) {
-  const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
-  const xtermCss = fs.existsSync(xtermCssPath) ? fs.readFileSync(xtermCssPath, 'utf8') + '\n' : '';
   const mainCss = fs.readFileSync(cssPath, 'utf8');
   const minCss = execFileSync(localBin('esbuild'), ['--loader=css', '--minify'], {
     cwd: PKG_DIR,
-    input: `${xtermCss}${mainCss}`,
+    input: mainCss,
     encoding: 'utf8'
   }).replace(/\[data-cl-theme=(light|dark|high-contrast)\]/g, '[data-cl-theme="$1"]');
   fs.writeFileSync(path.join(DIST_DIR, 'code-lab.css'), minCss, 'utf8');
@@ -2151,40 +2337,69 @@ try {
   process.exit(1);
 }
 
-// 3c. Build lazy runtime chunks (@xterm/xterm + addons, isomorphic-git + buffer, UI dialogs)
+// 3c. Build lazy runtime chunks (@xterm/xterm + adapter + CSS, isomorphic-git + buffer, UI dialogs, diff-editor, intellisense)
 const CHUNKS_DIR = path.join(DIST_DIR, 'chunks');
 fs.mkdirSync(CHUNKS_DIR, { recursive: true });
 try {
+  const xtermCssPath = path.join(PKG_DIR, 'node_modules', '@xterm', 'xterm', 'css', 'xterm.css');
+  const minXtermCss = fs.existsSync(xtermCssPath)
+    ? minifyCss(fs.readFileSync(xtermCssPath, 'utf8'))
+    : '';
   const chunkFooterJs = (globalName) =>
     `if(typeof module!=="undefined"&&module.exports)module.exports=${globalName};if(typeof globalThis!=="undefined")globalThis.${globalName}=${globalName};`;
+  // @xterm/xterm and @xterm/addon-search check `typeof globalThis.postMessage === "function"`
+  // at module evaluation time and register `globalThis.addEventListener("message", ...)`.
+  // In Bun, `globalThis.postMessage` exists and adding a `message` listener refs the event
+  // loop indefinitely, causing Bun test processes to hang on exit. Temporarily hiding
+  // `globalThis.postMessage` during chunk evaluation makes xterm fall back to `setTimeout`
+  // (matching Node.js) with zero effect in browsers or Node.js.
+  const xtermBunBannerJs =
+    'var __clSavedPostMessage;var __clHideBunPostMessage=typeof process!=="undefined"&&!!(process.versions&&process.versions.bun)&&typeof globalThis!=="undefined"&&typeof globalThis.postMessage==="function";if(__clHideBunPostMessage){__clSavedPostMessage=globalThis.postMessage;try{globalThis.postMessage=undefined;}catch(_e){void _e;}}try{';
+  const xtermBunFooterJs =
+    '}finally{if(__clHideBunPostMessage){try{globalThis.postMessage=__clSavedPostMessage;}catch(_e){void _e;}}}' +
+    chunkFooterJs('CodeLabXtermRuntime');
   const CHUNKS = [
-    ['xterm-runtime', 'CodeLabXtermRuntime', null],
-    ['isogit-runtime', 'CodeLabIsoGitRuntime', null],
-    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS']]
+    [
+      'xterm-runtime',
+      'CodeLabXtermRuntime',
+      null,
+      [`--define:__CODELAB_XTERM_CSS__=${JSON.stringify(minXtermCss)}`],
+      xtermBunBannerJs,
+      xtermBunFooterJs
+    ],
+    ['isogit-runtime', 'CodeLabIsoGitRuntime', null, [], null, null],
+    ['ui-dialogs', 'CodeLabUiDialogs', ['SETTINGS_COMPONENT_CSS'], [], null, null],
+    ['diff-editor', 'CodeLabDiffEditor', null, [], null, null],
+    ['intellisense', 'CodeLabIntellisense', null, [], null, null]
   ];
-  for (const [chunkName, globalName, cssTargets] of CHUNKS) {
+  for (const [chunkName, globalName, cssTargets, extraArgs, bannerJs, footerJs] of CHUNKS) {
     if (cssTargets) {
       const code = bundleIifeWithMinifiedCss(`src/chunks/${chunkName}.ts`, globalName, cssTargets, {
-        footer: { js: chunkFooterJs(globalName) }
+        footer: { js: footerJs || chunkFooterJs(globalName) }
       });
       fs.writeFileSync(path.join(CHUNKS_DIR, `${chunkName}.js`), code, 'utf8');
     } else {
-      execFileSync(
-        localBin('esbuild'),
-        [
-          `src/chunks/${chunkName}.ts`,
-          '--bundle',
-          '--minify',
-          '--format=iife',
-          `--global-name=${globalName}`,
-          `--footer:js=${chunkFooterJs(globalName)}`,
-          `--outfile=dist/chunks/${chunkName}.js`
-        ],
-        { stdio: 'inherit', cwd: PKG_DIR }
+      const esbuildArgs = [
+        `src/chunks/${chunkName}.ts`,
+        '--bundle',
+        '--minify',
+        '--format=iife',
+        `--global-name=${globalName}`,
+        ...extraArgs
+      ];
+      if (bannerJs) {
+        esbuildArgs.push(`--banner:js=${bannerJs}`);
+      }
+      esbuildArgs.push(
+        `--footer:js=${footerJs || chunkFooterJs(globalName)}`,
+        `--outfile=dist/chunks/${chunkName}.js`
       );
+      execFileSync(localBin('esbuild'), esbuildArgs, { stdio: 'inherit', cwd: PKG_DIR });
     }
   }
-  console.log('✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs}.js');
+  console.log(
+    '✓ Built dist/chunks/{xterm-runtime,isogit-runtime,ui-dialogs,diff-editor,intellisense}.js'
+  );
 } catch (e) {
   console.error('Failed to bundle lazy runtime chunks:', e.message);
   process.exit(1);

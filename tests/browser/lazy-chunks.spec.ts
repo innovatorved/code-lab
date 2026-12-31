@@ -106,4 +106,219 @@ test.describe('Lazy-loaded optional feature chunks', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('JS-only mount with deferred python and cpp extensions injects zero extension scripts, lints once at boot, and activates on file/shell triggers', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const requestedUrls: string[] = [];
+    page.on('request', (req) => {
+      requestedUrls.push(req.url());
+    });
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    const bootStats = await page.evaluate(async () => {
+      const w = window as any;
+      w.__codelabTest.unmount();
+
+      let lintCalls = 0;
+      const proto = w.CodeLab.CodeLabWorkbench.prototype;
+      const origLint = proto._lintAllWorkspaceFiles;
+      proto._lintAllWorkspaceFiles = function (...args: unknown[]) {
+        lintCalls++;
+        return origLint.apply(this, args);
+      };
+
+      const progressEvents: string[] = [];
+      const exts = w.CodeLab.extensions;
+      try {
+        w.__codelabTest.mount({
+          labId: 'js-only-deferred-test',
+          files: {
+            'README.md': '# JS Workspace\n',
+            'demo.js': 'console.log("hello");\n'
+          },
+          entry: 'demo.js',
+          extensions: [
+            exts.typescript,
+            exts.python({ onProgress: () => progressEvents.push('py') }),
+            exts.cpp({ onProgress: () => progressEvents.push('cpp') })
+          ]
+        });
+      } finally {
+        proto._lintAllWorkspaceFiles = origLint;
+      }
+
+      // Wait briefly to confirm no delayed post-boot chunk loads or lint passes occur
+      await new Promise((r) => setTimeout(r, 250));
+      return {
+        lintCalls,
+        cppScriptTags: document.querySelectorAll('script[data-codelab-ext-cpp]').length,
+        pyScriptTags: document.querySelectorAll('script[data-codelab-ext-python]').length,
+        hasDeferredPy: w.__codelabTest.ide._deferredLanguageExtensions.has('py'),
+        hasDeferredCpp: w.__codelabTest.ide._deferredLanguageExtensions.has('cpp')
+      };
+    });
+
+    expect(bootStats.cppScriptTags).toBe(0);
+    expect(bootStats.pyScriptTags).toBe(0);
+    expect(bootStats.hasDeferredPy).toBe(true);
+    expect(bootStats.hasDeferredCpp).toBe(true);
+    expect(bootStats.lintCalls).toBe(1);
+    expect(requestedUrls.filter((u) => /\/extensions\/cpp\.js/.test(u)).length).toBe(0);
+    expect(requestedUrls.filter((u) => /\/extensions\/python\.js/.test(u)).length).toBe(0);
+
+    // Creating/opening a .py file activates ONLY Python on demand
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide.createFile('main.py', 'print("hello from python")\n');
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const ide = (window as any).__codelabTest.ide;
+          return Boolean(
+            ide.enabledLanguages.has('py') && typeof ide.pythonCompiler === 'function'
+          );
+        })
+      )
+      .toBe(true);
+    expect(requestedUrls.filter((u) => /\/extensions\/python\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/extensions\/cpp\.js/.test(u)).length).toBe(0);
+
+    // Running clang++ in the POSIX shell activates C++ on demand (even without opening a .cpp tab)
+    await page.evaluate(async () => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.shell.vfs.writeFileSync('/workspace/main.cpp', 'int main() { return 0; }\n');
+      await ide.shell.execute('clang++ main.cpp');
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const ide = (window as any).__codelabTest.ide;
+          return Boolean(ide.enabledLanguages.has('cpp') && typeof ide.cppCompiler === 'function');
+        })
+      )
+      .toBe(true);
+    expect(requestedUrls.filter((u) => /\/extensions\/cpp\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/extensions\/python\.js/.test(u)).length).toBe(1);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Python-initialized mount loads only extensions/python.js and keeps extensions/cpp.js deferred', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const requestedUrls: string[] = [];
+    page.on('request', (req) => {
+      requestedUrls.push(req.url());
+    });
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__codelabTest.unmount();
+      const exts = w.CodeLab.extensions;
+      w.__codelabTest.mount({
+        labId: 'python-only-mount-test',
+        language: 'py',
+        entry: 'main.py',
+        files: {
+          'README.md': '# Python Demo\n',
+          'main.py': 'print("ready")\n'
+        },
+        extensions: [exts.typescript, exts.python({}), exts.cpp({})]
+      });
+    });
+
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const ide = (window as any).__codelabTest.ide;
+          return Boolean(
+            ide.enabledLanguages.has('py') && typeof ide.pythonCompiler === 'function'
+          );
+        })
+      )
+      .toBe(true);
+
+    expect(requestedUrls.filter((u) => /\/extensions\/python\.js/.test(u)).length).toBe(1);
+    expect(requestedUrls.filter((u) => /\/extensions\/cpp\.js/.test(u)).length).toBe(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('diff-editor and xterm-runtime chunks load on demand and inject deduplicated xterm styles', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const requestedUrls: string[] = [];
+    page.on('request', (req) => {
+      requestedUrls.push(req.url());
+    });
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    expect(requestedUrls.some((u) => /\/chunks\/diff-editor\.js/.test(u))).toBe(false);
+
+    // Trigger compareFiles -> fetches dist/chunks/diff-editor.js on demand
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.setFile('left.js', 'const a = 1;\n');
+      ide.setFile('right.js', 'const a = 2;\n');
+      ide.compareFiles('left.js', 'right.js');
+    });
+    await expect(page.locator('#cl-inline-diff-container')).toBeVisible();
+    expect(requestedUrls.filter((u) => /\/chunks\/diff-editor\.js/.test(u)).length).toBe(1);
+
+    // Activate terminal -> fetches dist/chunks/xterm-runtime.js and injects deduplicated #codelab-xterm-styles
+    await page.evaluate(() => {
+      const ide = (window as any).__codelabTest.ide;
+      ide.switchDrawerTab('terminal');
+    });
+    await expect
+      .poll(() => requestedUrls.filter((u) => /\/chunks\/xterm-runtime\.js/.test(u)).length)
+      .toBe(1);
+    await expect(page.locator('style#codelab-xterm-styles')).toHaveCount(1);
+    await expect(page.locator('.codelab-terminal--xterm .xterm')).toBeVisible();
+
+    // Calling ensureXtermStylesInjected again must remain deduplicated
+    const styleCount = await page.evaluate(() => {
+      (window as any).CodeLabWorkbenchComponents.ensureXtermStylesInjected();
+      return document.querySelectorAll('style#codelab-xterm-styles').length;
+    });
+    expect(styleCount).toBe(1);
+
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('terminal falls back cleanly to DOM terminal when xterm-runtime chunk is unreachable', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.route('**/chunks/xterm-runtime.js*', (route) => route.abort());
+
+    await page.goto('/tests/browser/fixtures/');
+    await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+    await page.evaluate(() => {
+      (window as any).__codelabTest.ide.switchDrawerTab('terminal');
+    });
+
+    await expect(page.locator('#cl-terminal-surface')).toBeVisible();
+    await expect(page.locator('style#codelab-xterm-styles')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
 });

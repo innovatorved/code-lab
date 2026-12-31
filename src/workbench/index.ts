@@ -1,29 +1,49 @@
 /**
  * @innovatorved/code-lab — Workbench Subsystem Entrypoint
+ *
+ * Keeps only eager workbench helpers and lightweight lazy chunk loaders in the
+ * umbrella bundle (`dist/code-lab.js`). Heavy subsystems (`xterm-adapter.ts`,
+ * `diff-editor.ts`, and `intellisense.ts`) are loaded on demand from
+ * `dist/chunks/{xterm-runtime,diff-editor,intellisense}.js`.
  */
 
 export * from './icons';
-export * from './diff-editor';
+export * from './diff-loader';
 export * from './command-palette';
 export * from './share';
 export * from './editor';
-export * from './xterm-adapter';
-export * from './intellisense';
+export * from './xterm-loader';
+export * from './intellisense-meta';
+export * from './templates';
+export * from './explorer-tree';
+
+export type * from './diff-editor';
+export type { XtermAdapterOptions } from './xterm-adapter';
+export type {
+  CodeLabSymbolItem,
+  SymbolKindName,
+  WorkspaceAtaControllerOptions,
+  WorkspaceFilesGetter
+} from './intellisense';
 
 import * as icons from './icons';
-import * as diffEditor from './diff-editor';
+import * as diffLoader from './diff-loader';
 import * as commandPalette from './command-palette';
 import * as share from './share';
 import * as editor from './editor';
-import * as xtermAdapter from './xterm-adapter';
-import * as intellisense from './intellisense';
+import * as xtermLoader from './xterm-loader';
+import * as intellisenseMeta from './intellisense-meta';
+import * as templates from './templates';
+import * as explorerTree from './explorer-tree';
 
 export const CodeLabWorkbenchComponents = {
   ...icons,
-  ...diffEditor,
+  ...diffLoader,
   ...commandPalette,
   ...share,
   ...editor,
-  ...xtermAdapter,
-  ...intellisense
+  ...xtermLoader,
+  ...intellisenseMeta,
+  ...templates,
+  ...explorerTree
 };

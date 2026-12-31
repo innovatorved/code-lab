@@ -9,21 +9,30 @@
 import {
   PosixPath,
   globToRegExp,
+  matchGlobLinear,
   matchesGlob,
-  type GlobToRegExpOptions
+  type GlobToRegExpOptions,
+  type MatchGlobLinearOptions
 } from '../packages/core/src/path';
 
-export { PosixPath, globToRegExp, matchesGlob, type GlobToRegExpOptions };
+export {
+  PosixPath,
+  globToRegExp,
+  matchGlobLinear,
+  matchesGlob,
+  type GlobToRegExpOptions,
+  type MatchGlobLinearOptions
+};
 
 const _pathNamespace = {
   PosixPath,
   globToRegExp,
+  matchGlobLinear,
   matchesGlob
 };
 
-const _globalRoot =
-  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
-if (_globalRoot && !_globalRoot.CodeLabPath) {
+const _globalRoot = globalThis as Record<string, unknown>;
+if (!_globalRoot.CodeLabPath) {
   _globalRoot.CodeLabPath = _pathNamespace;
 }
 

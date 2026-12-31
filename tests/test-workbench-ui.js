@@ -2957,6 +2957,139 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.16',
+    'Git Guard: Non-Git workspaces omit Explorer badges & hide statusbar-scm until initialized via SCM or terminal',
+    async () => {
+      const { workbench } = createTestLab({
+        id: 'git-guard-scm-init',
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hello");\n',
+          'utils.js': 'export const x = 1;\n'
+        },
+        entry: 'index.js'
+      });
+
+      assert.equal(
+        workbench._hasActiveGitRepository(),
+        false,
+        'Non-Git workspace has no active repo'
+      );
+      assert.deepEqual(
+        workbench.getGitStatus(),
+        [],
+        'Non-Git workspace must return empty array from getGitStatus()'
+      );
+
+      const explorer = workbench.container.querySelector('#cl-explorer-list');
+      assert.equal(
+        explorer.querySelectorAll('[data-git-status]').length,
+        0,
+        'Non-Git workspace must render zero data-git-status badges in File Explorer'
+      );
+
+      const scmBtn = workbench.container.querySelector('[data-cl-action="statusbar-scm"]');
+      const scmText = workbench.container.querySelector('#cl-status-scm-text');
+      assert.ok(scmBtn, 'statusbar-scm button element exists in DOM');
+      assert.equal(scmBtn.hidden, true, 'statusbar-scm must be hidden when no Git repo is active');
+      assert.equal(
+        scmBtn.style.display,
+        'none',
+        'statusbar-scm display must be none when inactive'
+      );
+      assert.equal(scmText.textContent, '', 'statusbar-scm text must be empty when inactive');
+
+      // Source Control icon remains accessible in the Activity Bar and shows empty-state prompt
+      const activityScmBtn = workbench.container.querySelector('[data-cl-activity="scm"]');
+      assert.ok(activityScmBtn, 'Source Control Activity Bar button must remain present');
+      workbench.openScmView();
+      const scmBody = workbench.container.querySelector('#cl-scm-view-body');
+      assert.ok(
+        scmBody.textContent.includes(
+          'The current workspace does not have an active Git repository.'
+        ),
+        'SCM sidebar must display non-Git empty state'
+      );
+      assert.ok(
+        scmBody.querySelector('#cl-scm-init-btn'),
+        'SCM sidebar must render Initialize Repository button'
+      );
+      assert.ok(
+        scmBody.querySelector('#cl-scm-clone-btn'),
+        'SCM sidebar must render Clone Repository button'
+      );
+
+      // Initializing via SCM immediately refreshes Explorer, status bar, and SCM activity badge
+      workbench._initGitRepoInScm();
+      assert.equal(
+        workbench._hasActiveGitRepository(),
+        true,
+        'Repo is active after _initGitRepoInScm'
+      );
+      assert.equal(scmBtn.hidden, false, 'statusbar-scm becomes visible after init');
+      assert.equal(
+        scmBtn.style.display,
+        'inline-flex',
+        'statusbar-scm uses inline-flex when active'
+      );
+      assert.equal(scmText.textContent, 'main', 'statusbar-scm displays active branch name');
+      assert.equal(
+        scmBtn.getAttribute('aria-label'),
+        'main — Source Control',
+        'statusbar-scm aria-label syncs with branch name'
+      );
+      assert.equal(
+        explorer.querySelector('[data-cl-file="index.js"]')?.getAttribute('data-git-status'),
+        'U',
+        'File Explorer refreshes to display U badges after _initGitRepoInScm'
+      );
+      const badgeEl = workbench.container.querySelector('#cl-activity-scm-badge');
+      assert.equal(badgeEl.hidden, false, 'SCM activity badge becomes visible after init');
+      assert.equal(badgeEl.textContent, '2', 'SCM activity badge reflects untracked file count');
+
+      // Initializing via terminal `git init` also synchronizes all surfaces
+      const { workbench: termWb } = createTestLab({
+        id: 'git-guard-term-init',
+        persistState: false,
+        files: { 'app.js': 'export const ok = true;\n' },
+        entry: 'app.js'
+      });
+      termWb.createFile('extra.js', 'export const extra = 1;\n');
+      const termScmBtn = termWb.container.querySelector('[data-cl-action="statusbar-scm"]');
+      const termExplorer = termWb.container.querySelector('#cl-explorer-list');
+      assert.equal(termScmBtn.hidden, true, 'Fresh terminal workspace hides statusbar-scm');
+      assert.equal(
+        termExplorer.querySelectorAll('[data-git-status]').length,
+        0,
+        'Fresh terminal workspace has zero Explorer git badges'
+      );
+      await termWb._handleReplCommand('git init');
+      assert.equal(
+        termWb._hasActiveGitRepository(),
+        true,
+        'Terminal git init activates repository'
+      );
+      assert.equal(termScmBtn.hidden, false, 'Terminal git init reveals statusbar-scm');
+      assert.equal(
+        termWb.container.querySelector('#cl-status-scm-text').textContent,
+        'main',
+        'Terminal git init updates statusbar branch text'
+      );
+      assert.equal(
+        termExplorer.querySelector('[data-cl-file="extra.js"]')?.getAttribute('data-git-status'),
+        'U',
+        'Terminal git init refreshes File Explorer U badges'
+      );
+      assert.equal(
+        termWb.container.querySelector('#cl-activity-scm-badge').textContent,
+        '1',
+        'Terminal git init updates SCM activity badge'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.10',
     'VSCode-4: Inline & Side-by-Side Diff Viewer (Compare with Solution & Starter)',
     () => {
@@ -4099,6 +4232,338 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.18b',
+    'Packages modal binds version picker to active package with abort, staleness, submit, and row-dedupe guards',
+    async () => {
+      const { workbench, container } = createTestLab({
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hi");\n',
+          'package.json': JSON.stringify(
+            { name: 'pkg-version-guards-test', version: '1.0.0', dependencies: { axios: '1.7.0' } },
+            null,
+            2
+          )
+        }
+      });
+
+      const createDeferred = () => {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      const versionRequests = [];
+      const installedSpecs = [];
+      const origAddNpmPackage = workbench.addNpmPackage.bind(workbench);
+      workbench.addNpmPackage = async (spec, opts = {}) => {
+        installedSpecs.push(String(spec));
+        return { ok: true, spec };
+      };
+
+      let lodashDeferred = null;
+      let zodDeferred = null;
+      let axiosDeferred = null;
+      let axiosRequestCount = 0;
+
+      const cannedFetch = async (url, init = {}) => {
+        const u = String(url);
+        const signal = init && init.signal ? init.signal : null;
+        if (u.startsWith('https://registry.npmjs.org/-/v1/search')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              objects: [
+                {
+                  package: {
+                    name: 'lodash',
+                    version: '4.17.21',
+                    description: 'Lodash modular utilities'
+                  }
+                },
+                {
+                  package: {
+                    name: 'zod',
+                    version: '3.23.8',
+                    description: 'TypeScript-first schema validation'
+                  }
+                }
+              ]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/lodash') {
+          const rec = { pkg: 'lodash', signal };
+          versionRequests.push(rec);
+          if (lodashDeferred) {
+            return await lodashDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '4.17.21' },
+              versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/zod') {
+          const rec = { pkg: 'zod', signal };
+          versionRequests.push(rec);
+          if (zodDeferred) {
+            return await zodDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '3.23.8' },
+              versions: [{ version: '3.23.8' }, { version: '3.22.4' }]
+            })
+          };
+        }
+        if (u === 'https://data.jsdelivr.com/v1/packages/npm/axios') {
+          axiosRequestCount += 1;
+          const rec = { pkg: 'axios', signal };
+          versionRequests.push(rec);
+          if (axiosDeferred) {
+            return await axiosDeferred.promise;
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              tags: { latest: '1.7.7' },
+              versions: [{ version: '1.7.7' }, { version: '1.7.0' }]
+            })
+          };
+        }
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => 'text/plain' },
+          text: async () => 'not found',
+          json: async () => ({})
+        };
+      };
+
+      if (workbench.shell && workbench.shell.options) {
+        workbench.shell.options.fetchImpl = cannedFetch;
+      }
+
+      try {
+        workbench.showPackagesModal();
+        const input = container.querySelector('#cl-pkg-input');
+        const verSelect = container.querySelector('#cl-pkg-version-select');
+        assert.ok(input && verSelect, 'Packages modal must render input and version select');
+
+        // 1. Out-of-order version fetches: pick lodash, then quickly pick zod before lodash settles
+        await workbench._searchNpmRegistry('lodash');
+        lodashDeferred = createDeferred();
+        zodDeferred = createDeferred();
+
+        workbench._selectPkgSuggestion(0); // lodash
+        assert.equal(input.value, 'lodash');
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'lodash');
+        const lodashReq = versionRequests.find((r) => r.pkg === 'lodash');
+        assert.ok(lodashReq && lodashReq.signal, 'lodash version lookup must receive AbortSignal');
+        assert.equal(lodashReq.signal.aborted, false);
+
+        // Quickly switch to zod suggestion before lodash resolves
+        workbench._pkgSuggestions = [
+          { name: 'lodash', version: '4.17.21' },
+          { name: 'zod', version: '3.23.8' }
+        ];
+        workbench._selectPkgSuggestion(1); // zod
+        assert.equal(input.value, 'zod');
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'zod');
+        assert.equal(
+          lodashReq.signal.aborted,
+          true,
+          'Selecting zod must abort in-flight lodash version lookup'
+        );
+
+        // Resolve zod first, then resolve delayed lodash out of order
+        zodDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '3.23.8' },
+            versions: [{ version: '3.23.8' }, { version: '3.22.4' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(
+          verSelect.innerHTML.includes('3.22.4'),
+          'Version select must display zod versions'
+        );
+
+        lodashDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '4.17.21' },
+            versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(
+          verSelect.innerHTML.includes('3.22.4') && !verSelect.innerHTML.includes('4.17.20'),
+          'Stale delayed lodash response must not overwrite zod versions'
+        );
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'zod');
+
+        // 2. Input-edit reset: pick lodash 4.17.20, then edit input to zod -> resets to latest & submits zod
+        workbench._pkgVersionCache.delete('lodash');
+        lodashDeferred = null;
+        zodDeferred = null;
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.ok(verSelect.innerHTML.includes('4.17.20'));
+        verSelect.value = '4.17.20';
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), 'lodash');
+
+        input.value = 'zod';
+        input.dispatchEvent(new DOMEvent('input', {}));
+        assert.equal(
+          verSelect.value,
+          'latest',
+          'Editing input to another package must reset version to latest'
+        );
+        assert.equal(
+          verSelect.getAttribute('data-bound-pkg'),
+          null,
+          'Editing input to another package must clear data-bound-pkg'
+        );
+        assert.equal(
+          verSelect.innerHTML.includes('4.17.20'),
+          false,
+          'Previous package versions must be cleared on input edit'
+        );
+
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod',
+          'Submitting edited package must install zod rather than zod@4.17.20'
+        );
+
+        // 3. Explicit spec input resets dropdown to latest and still installs exact spec
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        verSelect.value = '4.17.20';
+        input.value = 'zod@3.22.4';
+        input.dispatchEvent(new DOMEvent('input', {}));
+        assert.equal(
+          verSelect.value,
+          'latest',
+          'Explicit @version input must reset dropdown to latest'
+        );
+        assert.equal(verSelect.getAttribute('data-bound-pkg'), null);
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod@3.22.4',
+          'Submitting explicit spec must install zod@3.22.4'
+        );
+
+        // 4. Submit-time binding guard protects against stale dropdown even without an input event
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        await new Promise((r) => setTimeout(r, 15));
+        verSelect.value = '4.17.20';
+        input.value = 'zod'; // mutate directly without dispatching 'input'
+        workbench._submitPkgModalInput();
+        assert.equal(
+          installedSpecs[installedSpecs.length - 1],
+          'zod',
+          'Submit guard must ignore dropdown version when bound package does not match input'
+        );
+
+        // 5. Installed-row lazy fetch deduplication across pointerdown + focusin
+        const rowVerSel = container.querySelector('[data-pkg-version-select="axios"]');
+        assert.ok(rowVerSel, 'Installed axios row must render a version select');
+        axiosDeferred = createDeferred();
+        axiosRequestCount = 0;
+        rowVerSel.dispatchEvent(new DOMEvent('pointerdown', {}));
+        rowVerSel.dispatchEvent(new DOMEvent('focusin', {}));
+        assert.equal(
+          axiosRequestCount,
+          1,
+          'Concurrent pointerdown and focusin on installed row must issue at most one version fetch'
+        );
+        const axiosReq1 = versionRequests[versionRequests.length - 1];
+        assert.equal(axiosReq1.pkg, 'axios');
+        assert.ok(axiosReq1.signal && !axiosReq1.signal.aborted);
+
+        // 6. Modal close aborts pending add-form and installed-row fetches and prevents detached mutations
+        workbench._pkgVersionCache.delete('lodash');
+        lodashDeferred = createDeferred();
+        workbench._pkgSuggestions = [{ name: 'lodash', version: '4.17.21' }];
+        workbench._selectPkgSuggestion(0);
+        const lodashBeforeClose = versionRequests[versionRequests.length - 1];
+        assert.equal(lodashBeforeClose.pkg, 'lodash');
+        assert.equal(lodashBeforeClose.signal.aborted, false);
+
+        const rowHtmlBeforeClose = rowVerSel.innerHTML;
+        const addHtmlBeforeClose = verSelect.innerHTML;
+        workbench.closeModal();
+        assert.equal(
+          axiosReq1.signal.aborted,
+          true,
+          'Closing modal must abort pending installed-row version fetch'
+        );
+        assert.equal(
+          lodashBeforeClose.signal.aborted,
+          true,
+          'Closing modal must abort pending add-form version fetch'
+        );
+
+        // Resolving aborted promises after close must not mutate detached selects
+        axiosDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '1.7.7' },
+            versions: [{ version: '1.7.7' }, { version: '1.7.0' }]
+          })
+        });
+        lodashDeferred.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tags: { latest: '4.17.21' },
+            versions: [{ version: '4.17.21' }, { version: '4.17.20' }]
+          })
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(
+          rowVerSel.innerHTML,
+          rowHtmlBeforeClose,
+          'Detached installed-row select must not be mutated after modal close'
+        );
+        assert.equal(
+          verSelect.innerHTML,
+          addHtmlBeforeClose,
+          'Detached add-form select must not be mutated after modal close'
+        );
+      } finally {
+        workbench.addNpmPackage = origAddNpmPackage;
+        workbench.closeModal();
+        if (typeof workbench.destroy === 'function') workbench.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.19',
     'Non-guided workspaces hide lab diff items, orphan dividers, and unbound ⌘W in menus and palette',
     () => {
@@ -4482,6 +4947,340 @@ async function runTier4() {
           emptyEl.querySelector('[data-cl-action="new-file-root"] kbd'),
           null,
           'Clearing user keybindings must remove badge from Empty Editor'
+        );
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.22',
+    'Single-file deletion undo restores content, dirty flag, VFS, open/pinned tabs, and modal copy omits permanent claim',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-single-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'index.js': 'console.log("index");\n',
+          'utils.js': 'export const answer = 42;\n',
+          'notes.md': '# Notes\n'
+        });
+        wb.openFile('index.js');
+        wb.openFile('utils.js');
+        wb.openFile('notes.md');
+        wb.openFile('utils.js');
+        const primaryGrp = wb.editorGroups[0];
+        primaryGrp.pinnedTabs = ['utils.js'];
+        wb._dirtyFiles.add('utils.js');
+        wb._savedSnapshot['utils.js'] = 'export const answer = 41;\n';
+
+        // Confirm modal copy must not claim deletion is permanent
+        const confirmPromise = wb._confirmDeletePath('file', 'utils.js');
+        const descEl = wb.container.querySelector('#cl-delete-modal-desc');
+        assert.ok(descEl, 'Delete confirmation dialog should render description');
+        assert.ok(
+          !/permanently/i.test(descEl.textContent),
+          `Delete modal copy must not claim permanent deletion, got: ${descEl.textContent}`
+        );
+        const cancelBtn = wb.container.querySelector('[data-cl-action="cancel-delete"]');
+        assert.ok(cancelBtn);
+        cancelBtn.click();
+        void confirmPromise;
+
+        assert.equal(wb.deleteFile('utils.js', { force: true }), true);
+        assert.equal(wb.files['utils.js'], undefined, 'Deleted file should be removed');
+        assert.equal(
+          wb._deleteUndoStack.length,
+          1,
+          'Deleting a file should push one transaction onto _deleteUndoStack'
+        );
+
+        const res = wb.undoLastDelete();
+        assert.equal(res.undone, true, 'undoLastDelete should succeed');
+        assert.deepEqual(res.restoredFiles, ['utils.js']);
+        assert.equal(wb.files['utils.js'], 'export const answer = 42;\n');
+        assert.equal(wb._dirtyFiles.has('utils.js'), true, 'Dirty flag should be restored');
+        assert.equal(
+          wb._savedSnapshot['utils.js'],
+          'export const answer = 41;\n',
+          'Saved snapshot baseline should be restored'
+        );
+        assert.equal(primaryGrp.activeFile, 'utils.js', 'Active file should be restored');
+        assert.ok(primaryGrp.openTabs.includes('utils.js'), 'Open tab should be restored');
+        assert.ok(primaryGrp.pinnedTabs.includes('utils.js'), 'Pinned tab should be restored');
+        if (wb.shell && wb.shell.vfs && typeof wb.shell.vfs.readFile === 'function') {
+          const vfsContent = wb.shell.vfs.readFile(`${wb.cwd}/utils.js`);
+          assert.equal(vfsContent, 'export const answer = 42;\n', 'VFS file should be restored');
+        }
+        assert.equal(wb._deleteUndoStack.length, 0, 'Stack should be empty after undoing');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.23',
+    'Recursive folder deletion undo restores nested files, empty subfolders, and collapsed state',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-folder-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'README.md': '# Root\n',
+          'src/app.js': 'export const app = true;\n',
+          'src/nested/helper.js': 'export const help = () => 1;\n'
+        });
+        wb.createFolder('src/empty-sub');
+        wb.createFolder('src/nested/deep-empty');
+        wb.collapsedFolders.add('src/nested');
+        wb.openFile('src/app.js');
+
+        assert.equal(wb.deleteFolder('src', { force: true }), true);
+        assert.equal(wb.files['src/app.js'], undefined);
+        assert.equal(wb.files['src/nested/helper.js'], undefined);
+        assert.equal(wb.folders.has('src'), false);
+        assert.equal(wb.folders.has('src/empty-sub'), false);
+        assert.equal(wb.folders.has('src/nested/deep-empty'), false);
+
+        const res = wb.undoLastDelete();
+        assert.equal(res.undone, true);
+        assert.equal(wb.files['src/app.js'], 'export const app = true;\n');
+        assert.equal(wb.files['src/nested/helper.js'], 'export const help = () => 1;\n');
+        assert.equal(wb.folders.has('src'), true, 'Root deleted folder should be restored');
+        assert.equal(wb.folders.has('src/empty-sub'), true, 'Empty subfolder should be restored');
+        assert.equal(
+          wb.folders.has('src/nested/deep-empty'),
+          true,
+          'Deep empty subfolder should be restored'
+        );
+        assert.equal(
+          wb.collapsedFolders.has('src/nested'),
+          true,
+          'Collapsed folder state should be restored'
+        );
+        assert.equal(wb.editorGroups[0].activeFile, 'src/app.js');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.24',
+    'Actionable Undo toast button restores deleted file and silent mode suppresses toast',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-toast-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'a.js': 'const a = 1;\n',
+          'b.js': 'const b = 2;\n'
+        });
+        const toastHost = wb.container.querySelector('#cl-toast-container');
+        assert.ok(toastHost, 'Toast container must exist');
+
+        // Silent delete must record undo transaction without showing a toast
+        toastHost.innerHTML = '';
+        assert.equal(wb.deleteFile('a.js', { force: true, silent: true }), true);
+        assert.equal(
+          toastHost.querySelectorAll('.codelab-toast').length,
+          0,
+          'Silent delete must not render a toast'
+        );
+        assert.equal(wb._deleteUndoStack.length, 1);
+
+        // Non-silent delete must show an actionable Undo toast
+        assert.equal(wb.deleteFile('b.js', { force: true }), true);
+        const actionBtn = toastHost.querySelector('[data-cl-toast-action="true"]');
+        assert.ok(actionBtn, 'Delete toast should render an Undo action button');
+        assert.equal(actionBtn.textContent.trim(), 'Undo');
+
+        actionBtn.click();
+        assert.equal(
+          wb.files['b.js'],
+          'const b = 2;\n',
+          'Clicking Undo toast button must restore b.js'
+        );
+        assert.equal(
+          wb.files['a.js'],
+          undefined,
+          'Clicking b.js Undo toast must only restore its own transaction'
+        );
+        assert.equal(wb._deleteUndoStack.length, 1, 'a.js transaction should remain on stack');
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.25',
+    'Explorer Ctrl+Z and Command Palette File: Undo Last Delete restore deleted entries',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-triggers-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        wb.setFiles({
+          'keep.js': 'const keep = 1;\n',
+          'first.js': 'const first = 1;\n',
+          'second.js': 'const second = 2;\n'
+        });
+
+        assert.equal(wb.deleteFile('first.js', { force: true, silent: true }), true);
+        assert.equal(wb.deleteFile('second.js', { force: true, silent: true }), true);
+
+        const explorerList = wb.container.querySelector('#cl-explorer-list');
+        assert.ok(explorerList, 'Explorer list must exist');
+
+        // Ctrl+Z inside an input in explorer must be ignored
+        const inputEl = document.createElement('input');
+        explorerList.appendChild(inputEl);
+        const inputEv = new DOMEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true });
+        inputEl.dispatchEvent(inputEv);
+        assert.equal(
+          wb.files['second.js'],
+          undefined,
+          'Ctrl+Z inside an input must not trigger delete undo'
+        );
+        inputEl.remove();
+
+        // Ctrl+Z inside #cl-explorer-list outside input must restore second.js
+        const fileItem = explorerList.querySelector('.codelab-file-item[data-cl-file="keep.js"]');
+        assert.ok(fileItem, 'Remaining file item should be rendered in explorer');
+        const explorerEv = new DOMEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true });
+        fileItem.dispatchEvent(explorerEv);
+        assert.equal(
+          wb.files['second.js'],
+          'const second = 2;\n',
+          'Explorer Ctrl+Z must restore the most recently deleted file'
+        );
+
+        // Command palette must expose File: Undo Last Delete and restore first.js
+        const commands = wb._getPaletteCommands();
+        const undoDeleteCmd = commands.find((c) => c.id === 'undo-delete');
+        assert.ok(undoDeleteCmd, 'Command palette must register undo-delete command');
+        assert.equal(undoDeleteCmd.label, 'File: Undo Last Delete');
+        undoDeleteCmd.action();
+        assert.equal(
+          wb.files['first.js'],
+          'const first = 1;\n',
+          'Command palette File: Undo Last Delete must restore first.js'
+        );
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await registerTest(
+    'tier4',
+    'T4.26',
+    'Deletion undo stack caps at 20 entries, clears on reset/setFiles, and avoids overwriting path conflicts',
+    () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'delete-undo-edge-test',
+        blank: true,
+        persistState: false
+      });
+      try {
+        // 1. 20-entry stack eviction
+        const manyFiles = {};
+        for (let i = 1; i <= 25; i++) {
+          manyFiles[`file-${i}.js`] = `// file ${i}\n`;
+        }
+        wb.setFiles(manyFiles);
+        for (let i = 1; i <= 25; i++) {
+          wb.deleteFile(`file-${i}.js`, { force: true, silent: true });
+        }
+        assert.equal(
+          wb._deleteUndoStack.length,
+          20,
+          'Deletion undo stack must be capped at 20 entries'
+        );
+        assert.equal(
+          wb._deleteUndoStack[0].targetPath,
+          'file-6.js',
+          'Oldest entries beyond 20 must be evicted FIFO'
+        );
+        assert.equal(wb._deleteUndoStack[19].targetPath, 'file-25.js');
+
+        // 2. setFiles clears deletion undo stack
+        wb.setFiles({ 'fresh.js': 'const fresh = 1;\n' });
+        assert.equal(wb._deleteUndoStack.length, 0, 'setFiles must clear _deleteUndoStack');
+
+        // 3. resetLab clears deletion undo stack
+        wb.deleteFile('fresh.js', { force: true, silent: true });
+        assert.equal(wb._deleteUndoStack.length, 1);
+        wb.resetLab({ force: true });
+        assert.equal(wb._deleteUndoStack.length, 0, 'resetLab must clear _deleteUndoStack');
+
+        // 4. Path conflict handling must not overwrite newly created files
+        wb.setFiles({
+          'conflict.js': 'const original = 1;\n',
+          'dir/a.js': 'const origA = 1;\n',
+          'dir/b.js': 'const origB = 2;\n'
+        });
+        wb.deleteFile('conflict.js', { force: true, silent: true });
+        wb.createFile('conflict.js', 'const newerWork = 999;\n');
+        const singleConflictRes = wb.undoLastDelete({ silent: true });
+        assert.equal(
+          singleConflictRes.undone,
+          false,
+          'Conflicting single-file undo must not overwrite'
+        );
+        assert.equal(singleConflictRes.conflict, true);
+        assert.deepEqual(singleConflictRes.conflictedPaths, ['conflict.js']);
+        assert.equal(
+          wb.files['conflict.js'],
+          'const newerWork = 999;\n',
+          'Newer file content must remain intact'
+        );
+
+        // Folder partial conflict: recreate dir/a.js, undo folder should restore dir/b.js without overwriting dir/a.js
+        wb.deleteFolder('dir', { force: true, silent: true });
+        wb.createFile('dir/a.js', 'const newerA = 777;\n');
+        const folderConflictRes = wb.undoLastDelete({ silent: true });
+        assert.equal(folderConflictRes.undone, true);
+        assert.equal(folderConflictRes.partial, true);
+        assert.deepEqual(folderConflictRes.conflictedPaths, ['dir/a.js']);
+        assert.deepEqual(folderConflictRes.restoredFiles, ['dir/b.js']);
+        assert.equal(
+          wb.files['dir/a.js'],
+          'const newerA = 777;\n',
+          'Recreated file inside deleted folder must not be overwritten'
+        );
+        assert.equal(
+          wb.files['dir/b.js'],
+          'const origB = 2;\n',
+          'Non-conflicting sibling file inside deleted folder should be restored'
         );
       } finally {
         wb.destroy();

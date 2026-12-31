@@ -434,6 +434,137 @@ async function runAll() {
     }
   );
 
+  await testCase(
+    '7.4 ReDoS nested quantifiers rejected quickly in grep, sed, awk, and [[ =~ ]]',
+    async () => {
+      const shell = shellModule.createPosixShell();
+      const s = 'a'.repeat(24) + '!';
+      const start = Date.now();
+
+      const grepRes = await shell.execute(`printf '%s\\n' '${s}' | grep '(a+)+$'`);
+      assert.strictEqual(grepRes.code, 2, 'grep must return exit code 2 for unsafe pattern');
+      assert.ok(grepRes.stderr.length > 0, 'grep must report diagnostic on stderr');
+
+      const sedSubRes = await shell.execute(`printf '%s\\n' '${s}' | sed 's/(a+)+$/x/'`);
+      assert.strictEqual(
+        sedSubRes.code,
+        1,
+        'sed substitute must return exit code 1 for unsafe pattern'
+      );
+      assert.ok(sedSubRes.stderr.length > 0, 'sed substitute must report diagnostic on stderr');
+
+      const sedDelRes = await shell.execute(`printf '%s\\n' '${s}' | sed '/(a+)+$/d'`);
+      assert.strictEqual(
+        sedDelRes.code,
+        1,
+        'sed delete must return exit code 1 for unsafe pattern'
+      );
+      assert.ok(sedDelRes.stderr.length > 0, 'sed delete must report diagnostic on stderr');
+
+      const awkRes = await shell.execute(`printf '%s\\n' '${s}' | awk -F '(a+)+$' '{print $1}'`);
+      assert.strictEqual(awkRes.code, 2, 'awk -F must return exit code 2 for unsafe delimiter');
+      assert.ok(awkRes.stderr.length > 0, 'awk -F must report diagnostic on stderr');
+
+      const dblRes = await shell.execute(`[[ '${s}' =~ '(a+)+$' ]]`);
+      assert.strictEqual(dblRes.code, 1, '[[ =~ ]] must return exit code 1 for unsafe pattern');
+
+      const elapsed = Date.now() - start;
+      assert.ok(
+        elapsed < 500,
+        `Unsafe regex checks took ${elapsed}ms; expected immediate rejection without backtracking`
+      );
+    }
+  );
+
+  await testCase(
+    '7.5 Overlapping quantified alternations, backreferences, overlong patterns, and invalid awk -F rejected',
+    async () => {
+      const shell = shellModule.createPosixShell();
+
+      const overlap1 = await shell.execute(
+        `printf 'aaaaaaaaaaaaaaaaaaaaaaaa!\\n' | grep '(a|a)+$'`
+      );
+      assert.strictEqual(overlap1.code, 2);
+
+      const overlap2 = await shell.execute(
+        `printf 'aaaaaaaaaaaaaaaaaaaaaaaa!\\n' | grep '(a|ab)+$'`
+      );
+      assert.strictEqual(overlap2.code, 2);
+
+      const overlapCase = await shell.execute(`printf 'aAaAaA!\\n' | grep -i '(a|A)+$'`);
+      assert.strictEqual(overlapCase.code, 2);
+
+      const overlapClass = await shell.execute(`printf '123456!\\n' | grep '(\\w|\\d)+$'`);
+      assert.strictEqual(overlapClass.code, 2);
+
+      const backref = await shell.execute(`printf 'aa\\n' | grep '(a)\\1'`);
+      assert.strictEqual(backref.code, 2);
+
+      const overlong = 'a'.repeat(1025);
+      const longRes = await shell.execute(`printf 'a\\n' | grep '${overlong}'`);
+      assert.strictEqual(longRes.code, 2);
+
+      const invalidAwk = await shell.execute(`printf 'a:b\\n' | awk -F '(unclosed' '{print $1}'`);
+      assert.strictEqual(invalidAwk.code, 2);
+      assert.ok(invalidAwk.stderr.includes('awk:'));
+    }
+  );
+
+  await testCase(
+    '7.6 Normal regexes, escaped parens, char classes, disjoint alternations, and single-char awk -F still work',
+    async () => {
+      const shell = shellModule.createPosixShell();
+
+      // Standard grep regex with anchors, char classes, and simple quantifiers
+      const g1 = await shell.execute(`printf 'ERROR_42\\nINFO_1\\n' | grep '^ERROR_[0-9]+$'`);
+      assert.strictEqual(g1.code, 0);
+      assert.strictEqual(g1.stdout.trim(), 'ERROR_42');
+
+      // Escaped parentheses must not trigger nested-quantifier false positive
+      const g2 = await shell.execute(`printf '(aaa))\\n' | grep '\\(a+\\)+$'`);
+      assert.strictEqual(g2.code, 0);
+      assert.strictEqual(g2.stdout.trim(), '(aaa))');
+
+      // Quantifier characters inside character class must not trigger false positive
+      const g3 = await shell.execute(`printf '(a+)\\n' | grep '^[(a+)]+$'`);
+      assert.strictEqual(g3.code, 0);
+      assert.strictEqual(g3.stdout.trim(), '(a+)');
+
+      // Disjoint quantified alternation and optional subgroup with quantifier
+      const g4 = await shell.execute(`printf 'foobarfoo\\n' | grep '^(foo|bar)+$'`);
+      assert.strictEqual(g4.code, 0);
+
+      const g5 = await shell.execute(`printf '12.34\\n56\\n' | grep '^([0-9]+\\.)?[0-9]+$'`);
+      assert.strictEqual(g5.code, 0);
+      assert.strictEqual(g5.stdout.trim(), '12.34\n56');
+
+      // sed substitute and delete
+      const s1 = await shell.execute(`printf 'foo123\\nbar456\\n' | sed 's/[0-9]+/NUM/g'`);
+      assert.strictEqual(s1.code, 0);
+      assert.strictEqual(s1.stdout.trim(), 'fooNUM\nbarNUM');
+
+      const s2 = await shell.execute(`printf 'keep\\ndrop_99\\n' | sed '/^drop_[0-9]+$/d'`);
+      assert.strictEqual(s2.code, 0);
+      assert.strictEqual(s2.stdout.trim(), 'keep');
+
+      // awk single-character literal delimiter (including regex metachar '(') and safe regex delimiter
+      const a1 = await shell.execute(`printf 'left(right\\n' | awk -F '(' '{print $2}'`);
+      assert.strictEqual(a1.code, 0);
+      assert.strictEqual(a1.stdout.trim(), 'right');
+
+      const a2 = await shell.execute(`printf 'one::two::three\\n' | awk -F ':+' '{print $2}'`);
+      assert.strictEqual(a2.code, 0);
+      assert.strictEqual(a2.stdout.trim(), 'two');
+
+      // [[ =~ ]] normal match and non-match
+      const b1 = await shell.execute(`[[ 'hello_123' =~ '^[a-z]+_[0-9]+$' ]]`);
+      assert.strictEqual(b1.code, 0);
+
+      const b2 = await shell.execute(`[[ 'nope' =~ '^[0-9]+$' ]]`);
+      assert.strictEqual(b2.code, 1);
+    }
+  );
+
   // -------------------------------------------------------------------------
   // SUMMARY
   // -------------------------------------------------------------------------

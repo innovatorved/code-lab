@@ -601,6 +601,493 @@ function createMockGitHubServer(initialState = {}) {
     }
   );
 
+  await runTest(
+    'pushGitHubRemote updates remoteSha via copy-on-write without mutating shared branch tips and pullGitHubRemote freezes commit.files',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      setGitHubToken('ghp_cow_test_token');
+
+      assert.equal((await shell.execute('git clone acme/demo .')).code, 0);
+
+      // Make a local commit on main
+      vfs.writeFileSync('/workspace/README.md', '# Updated locally\n');
+      assert.equal((await shell.execute('git add README.md')).code, 0);
+      assert.equal((await shell.execute('git commit -m "feat: local edit"')).code, 0);
+
+      // Create a second branch at the same commit, then switch back to main
+      assert.equal((await shell.execute('git checkout -b backup')).code, 0);
+      assert.equal((await shell.execute('git checkout main')).code, 0);
+
+      const prePushCommit = shell.gitState.commits[0];
+      const backupTipCommit = shell.gitState.branchHeads.backup.commits[0];
+      assert.strictEqual(
+        prePushCommit,
+        backupTipCommit,
+        'main and backup should share the same immutable commit record before push'
+      );
+      assert.equal(Object.isFrozen(prePushCommit.files), true);
+      assert.equal(backupTipCommit.remoteSha, undefined);
+
+      // Push main — copy-on-write must replace gitState.commits[0] without mutating backup's commit record
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      const pushedSha = mock.refs.main;
+      assert.ok(pushedSha);
+
+      const postPushMainCommit = shell.gitState.commits[0];
+      assert.equal(postPushMainCommit.remoteSha, pushedSha);
+      assert.equal(shell.gitState.branchHeads.main.commits[0].remoteSha, pushedSha);
+      assert.notStrictEqual(
+        postPushMainCommit,
+        backupTipCommit,
+        'pushGitHubRemote must replace commits[0] via copy-on-write'
+      );
+      assert.equal(
+        shell.gitState.branchHeads.backup.commits[0].remoteSha,
+        undefined,
+        'updating remoteSha on main must not corrupt the shared backup branch tip'
+      );
+      assert.strictEqual(
+        postPushMainCommit.files,
+        backupTipCommit.files,
+        'frozen files snapshot reference should remain shared across branches'
+      );
+
+      // Advance remote and pull; verify pulled commit.files is frozen
+      const nextRemoteSha = '9999999999999999999999999999999999999999';
+      mock.refs.main = nextRemoteSha;
+      mock.commits[nextRemoteSha] = {
+        sha: nextRemoteSha,
+        message: 'remote: update README',
+        tree: { sha: '8888888888888888888888888888888888888888' },
+        parents: [{ sha: pushedSha }],
+        author: {
+          name: 'acme',
+          email: 'acme@users.noreply.github.com',
+          date: '2026-01-02T00:00:00Z'
+        }
+      };
+      mock.rawFiles['README.md'] = '# Remote update\n';
+      mock.setCompare({
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        commits: [{ sha: nextRemoteSha, commit: { message: 'remote: update README' } }],
+        files: [{ filename: 'README.md', status: 'modified' }]
+      });
+
+      const pullRes = await shell.execute('git pull');
+      assert.equal(pullRes.code, 0, pullRes.stderr);
+      assert.equal(
+        Object.isFrozen(shell.gitState.commits[0].files),
+        true,
+        'pullGitHubRemote must freeze pulled commit.files snapshot'
+      );
+    }
+  );
+
+  await runTest(
+    'diverged git pull runs 3-way merge, preserves local commits, and allows immediate git push',
+    async () => {
+      const mock = createMockGitHubServer({
+        rawFiles: {
+          'README.md': '# Demo\n',
+          'index.js': 'const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n'
+        }
+      });
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+      setGitHubToken('ghp_diverged_clean_token');
+
+      // Local commit: edit first line of index.js and add local.js
+      vfs.writeFileSync(
+        '/workspace/index.js',
+        'const a = 10;\nconst b = 2;\nconst c = 3;\nconst d = 4;\n'
+      );
+      vfs.writeFileSync('/workspace/local.js', 'export const localOnly = true;\n');
+      await shell.execute('git add -A');
+      const localCommitRes = await shell.execute('git commit -m "Local change to a and local.js"');
+      assert.equal(localCommitRes.code, 0, localCommitRes.stderr);
+
+      // Remote advances independently: edit last line of index.js, add remote.js, remove README.md
+      const remoteSha2 = '6666666666666666666666666666666666666666';
+      const remoteTree2 = '7777777777777777777777777777777777777777';
+      mock.refs.main = remoteSha2;
+      mock.commits[remoteSha2] = {
+        sha: remoteSha2,
+        message: 'Remote update to d and remote.js',
+        tree: { sha: remoteTree2 },
+        author: { name: 'upstream', email: 'up@example.com', date: '2026-01-03T00:00:00Z' }
+      };
+      const remoteIndex = 'const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 40;\n';
+      mock.blobs['blob-index-remote'] = {
+        sha: 'blob-index-remote',
+        size: remoteIndex.length,
+        encoding: 'base64',
+        content: Buffer.from(remoteIndex, 'utf8').toString('base64')
+      };
+      mock.blobs['blob-remote-js'] = {
+        sha: 'blob-remote-js',
+        size: 31,
+        encoding: 'base64',
+        content: Buffer.from('export const remoteOnly = true;\n', 'utf8').toString('base64')
+      };
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [
+          { filename: 'index.js', status: 'modified', sha: 'blob-index-remote' },
+          { filename: 'remote.js', status: 'added', sha: 'blob-remote-js' },
+          { filename: 'README.md', status: 'removed' }
+        ],
+        commits: []
+      });
+
+      // Push first fails with NON_FAST_FORWARD
+      const nffRes = await shell.execute('git push');
+      assert.equal(nffRes.code, 1);
+      assert.ok(/non-fast-forward/i.test(nffRes.stderr), nffRes.stderr);
+
+      // Pull runs 3-way merge cleanly
+      const pullRes = await shell.execute('git pull');
+      assert.equal(pullRes.code, 0, pullRes.stderr);
+      assert.ok(pullRes.stdout.includes("Merge made by the 'ort' strategy"), pullRes.stdout);
+      assert.ok(!pullRes.stdout.includes('Fast-forward'), pullRes.stdout);
+
+      // Verify merged VFS state preserves both local and remote changes
+      const expectedMerged = 'const a = 10;\nconst b = 2;\nconst c = 3;\nconst d = 40;\n';
+      assert.equal(vfs.readFileSync('/workspace/index.js', 'utf8'), expectedMerged);
+      assert.equal(
+        vfs.readFileSync('/workspace/local.js', 'utf8'),
+        'export const localOnly = true;\n'
+      );
+      assert.equal(
+        vfs.readFileSync('/workspace/remote.js', 'utf8'),
+        'export const remoteOnly = true;\n'
+      );
+      assert.equal(vfs.existsSync('/workspace/README.md'), false);
+
+      // Verify gitState has merge commit, updated remoteBase*, and ahead >= 1
+      assert.equal(shell.gitState.remoteBaseCommitSha, remoteSha2);
+      assert.equal(shell.gitState.remoteBaseTreeSha, remoteTree2);
+      assert.equal(shell.gitState.remoteBaseFiles['index.js'], remoteIndex);
+      assert.equal(shell.gitState.headFiles['index.js'], expectedMerged);
+      assert.equal(shell.gitState.headFiles['local.js'], 'export const localOnly = true;\n');
+      assert.ok(shell.gitState.remoteTracking.ahead >= 1);
+      assert.equal(shell.gitState.remoteTracking.behind, 0);
+      assert.equal(shell.gitState.remoteTracking.status, 'ahead');
+      assert.ok(shell.gitState.commits[0].message.includes('Merge remote-tracking branch'));
+      assert.equal(shell.gitState.commits[0].parents.length, 2);
+
+      // Subsequent git push succeeds immediately with exact combined delta & partial-clone safety
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      assert.equal(mock.createdTrees.length, 1);
+      assert.equal(mock.createdTrees[0].base_tree, remoteTree2);
+      const pushedPaths = mock.createdTrees[0].tree.map((e) => e.path).sort();
+      assert.deepEqual(pushedPaths, ['index.js', 'local.js']);
+      assert.ok(!mock.createdTrees[0].tree.some((e) => e.path === 'logo.png'));
+      assert.equal(mock.refUpdates.length, 1);
+      assert.equal(mock.refUpdates[0].force, false);
+    }
+  );
+
+  await runTest(
+    'diverged git pull with conflicting edits writes conflict markers, preserves headFiles, and exits 1',
+    async () => {
+      const mock = createMockGitHubServer({
+        rawFiles: {
+          'README.md': '# Demo\n',
+          'index.js': 'const greeting = "hello";\n'
+        }
+      });
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+      setGitHubToken('ghp_diverged_conflict_token');
+
+      // Local commit edits line 1
+      const localContent = 'const greeting = "hello local";\n';
+      vfs.writeFileSync('/workspace/index.js', localContent);
+      await shell.execute('git add index.js');
+      await shell.execute('git commit -m "Local greeting"');
+
+      // Remote edits same line 1
+      const remoteSha2 = '8888888888888888888888888888888888888888';
+      const remoteTree2 = '8999999999999999999999999999999999999999';
+      const remoteContent = 'const greeting = "hello remote";\n';
+      mock.refs.main = remoteSha2;
+      mock.commits[remoteSha2] = {
+        sha: remoteSha2,
+        message: 'Remote greeting',
+        tree: { sha: remoteTree2 },
+        author: { name: 'upstream', email: 'up@example.com', date: '2026-01-03T00:00:00Z' }
+      };
+      mock.blobs['blob-index-conflict'] = {
+        sha: 'blob-index-conflict',
+        size: remoteContent.length,
+        encoding: 'base64',
+        content: Buffer.from(remoteContent, 'utf8').toString('base64')
+      };
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [{ filename: 'index.js', status: 'modified', sha: 'blob-index-conflict' }],
+        commits: []
+      });
+
+      const pullRes = await shell.execute('git pull');
+      assert.equal(pullRes.code, 1);
+      assert.ok(pullRes.stdout.includes('CONFLICT (content): Merge conflict in index.js'));
+      assert.ok(pullRes.stdout.includes('Automatic merge failed'));
+
+      // Conflict markers written to VFS
+      const vfsContent = vfs.readFileSync('/workspace/index.js', 'utf8');
+      assert.ok(vfsContent.includes('<<<<<<< HEAD'), vfsContent);
+      assert.ok(vfsContent.includes('const greeting = "hello local";'), vfsContent);
+      assert.ok(vfsContent.includes('======='), vfsContent);
+      assert.ok(vfsContent.includes('const greeting = "hello remote";'), vfsContent);
+      assert.ok(vfsContent.includes('>>>>>>> origin/main'), vfsContent);
+
+      // Local headFiles preserved; remoteBase* advanced
+      assert.equal(shell.gitState.headFiles['index.js'], localContent);
+      assert.equal(shell.gitState.remoteBaseCommitSha, remoteSha2);
+      assert.equal(shell.gitState.remoteBaseFiles['index.js'], remoteContent);
+      assert.ok(shell.gitState.remoteTracking.ahead >= 1);
+
+      // Resolve conflict, commit, and push cleanly
+      const resolved = 'const greeting = "hello both";\n';
+      vfs.writeFileSync('/workspace/index.js', resolved);
+      await shell.execute('git add index.js');
+      const commitRes = await shell.execute('git commit -m "Resolve conflict"');
+      assert.equal(commitRes.code, 0, commitRes.stderr);
+
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      assert.equal(mock.createdBlobs[0].content, resolved);
+    }
+  );
+
+  await runTest(
+    'diverged git pull detects modify-delete collision and returns structured conflict result',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+
+      // Local commit modifies README.md
+      vfs.writeFileSync('/workspace/README.md', '# Demo Updated Locally\n');
+      await shell.execute('git add README.md');
+      await shell.execute('git commit -m "Update README"');
+
+      // Remote deletes README.md
+      const remoteSha2 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      mock.refs.main = remoteSha2;
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [{ filename: 'README.md', status: 'removed' }],
+        commits: []
+      });
+
+      const res = await pullGitHubRemote(shell.gitState, vfs, {
+        targetDir: '/workspace',
+        fetchImpl: mock.fetchImpl
+      });
+      assert.equal(res.status, 'conflict');
+      assert.deepEqual(res.conflicts, ['README.md']);
+      const vfsReadme = vfs.readFileSync('/workspace/README.md', 'utf8');
+      assert.ok(vfsReadme.includes('<<<<<<< HEAD'));
+      assert.ok(vfsReadme.includes('# Demo Updated Locally'));
+      assert.ok(vfsReadme.includes('>>>>>>> origin/main'));
+      assert.equal(shell.gitState.headFiles['README.md'], '# Demo Updated Locally\n');
+    }
+  );
+
+  await runTest(
+    'workbench pullGitHubChanges syncs all open models, disposes deleted tabs, and alerts on conflict',
+    async () => {
+      const { CodeLabWorkbench } = require('./helpers/load').workbench;
+      const mock = createMockGitHubServer({
+        rawFiles: {
+          'README.md': '# Demo\n',
+          'index.js': 'console.log("v1");\n',
+          'keep.js': 'export const k = 1;\n'
+        },
+        tree: [
+          { path: 'README.md', type: 'blob', size: 7, sha: 'blob-readme' },
+          { path: 'index.js', type: 'blob', size: 19, sha: 'blob-index' },
+          { path: 'keep.js', type: 'blob', size: 20, sha: 'blob-keep' }
+        ]
+      });
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      await shell.execute('git clone acme/demo .');
+
+      const makeMockModel = (initial) => {
+        let value = initial;
+        let setValueCalls = 0;
+        let disposed = false;
+        return {
+          getValue: () => value,
+          setValue: (next) => {
+            setValueCalls++;
+            value = next;
+          },
+          dispose: () => {
+            disposed = true;
+          },
+          get setValueCalls() {
+            return setValueCalls;
+          },
+          get disposed() {
+            return disposed;
+          }
+        };
+      };
+
+      const readmeModel = makeMockModel('# Demo\n');
+      const indexModel = makeMockModel('console.log("v1");\n');
+      const keepModel = makeMockModel('export const k = 1;\n');
+      const clearedDiags = [];
+      let syncViewCalls = 0;
+      let collapsedSecondary = false;
+      const openedFiles = [];
+
+      const primaryGroup = {
+        id: 'primary',
+        openTabs: ['index.js', 'README.md'],
+        pinnedTabs: ['index.js'],
+        activeFile: 'index.js',
+        activeTab: 'index.js'
+      };
+      const secondaryGroup = {
+        id: 'secondary',
+        openTabs: ['index.js'],
+        pinnedTabs: [],
+        activeFile: 'index.js',
+        activeTab: 'index.js'
+      };
+
+      const wb = Object.create(CodeLabWorkbench.prototype);
+      wb.shell = shell;
+      wb.options = { fetchImpl: mock.fetchImpl };
+      wb.files = {
+        'README.md': '# Demo\n',
+        'index.js': 'console.log("v1");\n',
+        'keep.js': 'export const k = 1;\n'
+      };
+      wb.folders = new Set();
+      wb.models = new Map([
+        ['README.md', readmeModel],
+        ['index.js', indexModel],
+        ['keep.js', keepModel]
+      ]);
+      wb.editorGroups = [primaryGroup, secondaryGroup];
+      wb.activeTab = 'index.js';
+      wb._dirtyFiles = new Set();
+      wb._savedSnapshot = { ...wb.files };
+      wb._compareSelectedFile = 'index.js';
+      wb._scmRemoteNotice = null;
+      wb._scmRemoteBusy = '';
+      wb._getGitState = () => shell.gitState;
+      wb.getGitHubToken = () => '';
+      wb._getRemoteFetchImpl = () => mock.fetchImpl;
+      wb._getSecondaryGroup = () => secondaryGroup;
+      wb._collapseSecondaryGroup = () => {
+        collapsedSecondary = true;
+      };
+      wb._clearDiagnosticsForPath = (rel) => clearedDiags.push(rel);
+      wb._lintFile = () => {};
+      wb._syncActiveFileToView = () => {
+        syncViewCalls++;
+      };
+      wb._updateProblemsBadge = () => {};
+      wb._renderFileLists = () => {};
+      wb._renderScmSidebar = () => {};
+      wb._updateStatusBar = () => {};
+      wb._updateEditorGitGutter = () => {};
+      wb._saveState = () => {};
+      wb.openFile = (rel) => {
+        openedFiles.push(rel);
+        primaryGroup.activeFile = rel;
+        wb.activeTab = rel;
+      };
+
+      // Remote updates background tab README.md and deletes active tab index.js
+      const remoteSha2 = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      mock.refs.main = remoteSha2;
+      const updatedReadme = '# Demo v2 from remote\n';
+      mock.blobs['blob-readme-v2'] = {
+        sha: 'blob-readme-v2',
+        size: updatedReadme.length,
+        encoding: 'base64',
+        content: Buffer.from(updatedReadme, 'utf8').toString('base64')
+      };
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [
+          { filename: 'README.md', status: 'modified', sha: 'blob-readme-v2' },
+          { filename: 'index.js', status: 'removed' }
+        ],
+        commits: []
+      });
+
+      const res1 = await wb.pullGitHubChanges();
+      assert.equal(res1.status, 'updated');
+      // Non-active tab model updated
+      assert.equal(readmeModel.getValue(), updatedReadme);
+      assert.equal(readmeModel.setValueCalls, 1);
+      // Deleted active tab model disposed, diagnostics cleared, removed from both groups, focus shifted
+      assert.equal(indexModel.disposed, true);
+      assert.equal(wb.models.has('index.js'), false);
+      assert.ok(clearedDiags.includes('index.js'));
+      assert.deepEqual(primaryGroup.openTabs, ['README.md']);
+      assert.deepEqual(primaryGroup.pinnedTabs, []);
+      assert.equal(primaryGroup.activeFile, 'README.md');
+      assert.equal(wb.activeTab, 'README.md');
+      assert.deepEqual(secondaryGroup.openTabs, []);
+      assert.equal(collapsedSecondary, true);
+      assert.equal(wb._compareSelectedFile, null);
+      assert.equal(syncViewCalls, 1);
+
+      // Now diverge on README.md with conflicting edits -> alert banner & model conflict markers
+      vfs.writeFileSync('/workspace/README.md', '# Demo Local Conflict\n');
+      wb.files['README.md'] = '# Demo Local Conflict\n';
+      readmeModel.setValue('# Demo Local Conflict\n');
+      await shell.execute('git add README.md');
+      await shell.execute('git commit -m "Local README conflict"');
+
+      const remoteSha3 = 'cccccccccccccccccccccccccccccccccccccccc';
+      mock.refs.main = remoteSha3;
+      const remoteReadmeConflict = '# Demo Remote Conflict\n';
+      mock.blobs['blob-readme-v3'] = {
+        sha: 'blob-readme-v3',
+        size: remoteReadmeConflict.length,
+        encoding: 'base64',
+        content: Buffer.from(remoteReadmeConflict, 'utf8').toString('base64')
+      };
+      mock.setCompare({
+        ahead_by: 1,
+        behind_by: 0,
+        files: [{ filename: 'README.md', status: 'modified', sha: 'blob-readme-v3' }],
+        commits: []
+      });
+
+      const res2 = await wb.pullGitHubChanges();
+      assert.equal(res2.status, 'conflict');
+      assert.equal(wb._scmRemoteNotice.kind, 'error');
+      assert.ok(wb._scmRemoteNotice.message.includes('README.md'));
+      assert.ok(readmeModel.getValue().includes('<<<<<<< HEAD'));
+      assert.ok(readmeModel.getValue().includes('>>>>>>> origin/main'));
+    }
+  );
+
   console.log(`\nGitHub remote workflow tests: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();
