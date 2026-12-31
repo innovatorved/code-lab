@@ -8,7 +8,7 @@ import {
   getMonacoLanguageForFile,
   getMonacoThemeName,
   type MonacoNamespaceLike
-} from './intellisense';
+} from './intellisense-meta';
 
 export interface DiffMonacoDisposableLike {
   dispose: () => void;

@@ -35,121 +35,38 @@ export interface CodeLabSymbolItem {
   containerName?: string;
 }
 
+import {
+  getLanguageDisplayLabel,
+  getMonacoLanguageForFile,
+  normalizeWorkspaceRelPath,
+  toWorkspaceModelUri,
+  type MonacoChangeEventLike,
+  type MonacoEditorLike,
+  type MonacoNamespaceLike,
+  type MonacoPositionLike,
+  type MonacoRangeLike,
+  type MonacoTextModelLike,
+  type MonacoTsDefaultsLike,
+  type MonacoUriLike
+} from './intellisense-meta';
+
+export {
+  getLanguageDisplayLabel,
+  getMonacoLanguageForFile,
+  normalizeWorkspaceRelPath,
+  toWorkspaceModelUri,
+  type MonacoChangeEventLike,
+  type MonacoEditorLike,
+  type MonacoNamespaceLike,
+  type MonacoPositionLike,
+  type MonacoRangeLike,
+  type MonacoTextModelLike,
+  type MonacoTsDefaultsLike,
+  type MonacoUriLike
+};
+
 export interface WorkspaceFilesGetter {
   (): Record<string, string>;
-}
-
-export interface MonacoUriLike {
-  path?: string;
-  toString?: () => string;
-}
-
-export interface MonacoPositionLike {
-  lineNumber: number;
-  column: number;
-}
-
-export interface MonacoRangeLike {
-  startLineNumber: number;
-  startColumn: number;
-  endLineNumber: number;
-  endColumn: number;
-}
-
-export interface MonacoTextModelLike {
-  getLineContent: (lineNumber: number) => string;
-  getValue?: () => string;
-  getLanguageId?: () => string;
-  getWordUntilPosition: (pos: MonacoPositionLike) => {
-    word: string;
-    startColumn: number;
-    endColumn: number;
-  };
-  getWordAtPosition: (
-    pos: MonacoPositionLike
-  ) => { word: string; startColumn: number; endColumn: number } | null;
-}
-
-export interface MonacoChangeEventLike {
-  changes?: Array<{ text: string; range: MonacoRangeLike }>;
-}
-
-export interface MonacoEditorLike {
-  onDidChangeModelContent?: (
-    cb: (event: MonacoChangeEventLike) => void
-  ) => { dispose: () => void } | undefined;
-  getModel?: () => MonacoTextModelLike | null;
-  executeEdits: (
-    source: string,
-    edits: Array<{ range: MonacoRangeLike; text: string; forceMoveMarkers?: boolean }>
-  ) => void;
-  setPosition: (pos: MonacoPositionLike) => void;
-}
-
-export interface MonacoTsDefaultsLike {
-  setCompilerOptions?: (opts: Record<string, unknown>) => void;
-  setEagerModelSync?: (value: boolean) => void;
-  setDiagnosticsOptions?: (opts: Record<string, unknown>) => void;
-  addExtraLib?: (content: string, filePath?: string) => { dispose?: () => void } | undefined;
-}
-
-export interface MonacoNamespaceLike {
-  Uri?: {
-    file?: (path: string) => MonacoUriLike;
-    parse?: (uri: string) => MonacoUriLike;
-  };
-  Range?: new (
-    startLine: number,
-    startCol: number,
-    endLine: number,
-    endCol: number
-  ) => MonacoRangeLike;
-  editor?: {
-    defineTheme?: (name: string, data: Record<string, unknown>) => void;
-    registerEditorOpener?: (opener: {
-      openCodeEditor: (
-        source: unknown,
-        resource: MonacoUriLike | string,
-        selectionOrPosition?: Partial<MonacoRangeLike & MonacoPositionLike>
-      ) => boolean;
-    }) => { dispose: () => void };
-  };
-  languages?: {
-    CompletionItemKind?: Record<string, number>;
-    CompletionItemInsertTextRule?: Record<string, number>;
-    registerCompletionItemProvider?: (
-      lang: string,
-      provider: {
-        triggerCharacters?: string[];
-        provideCompletionItems: (
-          model: MonacoTextModelLike,
-          position: MonacoPositionLike
-        ) => { suggestions: Array<Record<string, unknown>> };
-      }
-    ) => { dispose: () => void };
-    registerHoverProvider?: (
-      lang: string,
-      provider: {
-        provideHover: (
-          model: MonacoTextModelLike,
-          position: MonacoPositionLike
-        ) => Record<string, unknown> | null;
-      }
-    ) => { dispose: () => void };
-    typescript?: {
-      ScriptTarget?: Record<string, number>;
-      ModuleKind?: Record<string, number>;
-      ModuleResolutionKind?: Record<string, number>;
-      JsxEmit?: Record<string, number>;
-      typescriptDefaults?: MonacoTsDefaultsLike;
-      javascriptDefaults?: MonacoTsDefaultsLike;
-    };
-    json?: {
-      jsonDefaults?: {
-        setDiagnosticsOptions?: (opts: Record<string, unknown>) => void;
-      };
-    };
-  };
 }
 
 const VOID_HTML_TAGS = new Set([
@@ -718,160 +635,6 @@ export function getMonacoThemeName(
     return hasCustomThemes ? 'codelab-hc-black' : 'hc-black';
   }
   return hasCustomThemes ? 'codelab-dark-modern' : 'vs-dark';
-}
-
-/**
- * Maps a workspace filename to its exact Monaco language ID.
- */
-export function getMonacoLanguageForFile(filePath: string, fallbackLang = 'javascript'): string {
-  const raw = String(filePath || '').trim();
-  if (!raw || raw === '__welcome__') return 'markdown';
-  const base = raw.split('/').pop() || raw;
-  const lower = base.toLowerCase();
-
-  if (lower === 'dockerfile' || lower.startsWith('dockerfile.')) return 'dockerfile';
-  if (lower === 'makefile' || lower === 'gnumakefile') return 'makefile';
-  if (lower === '.gitignore' || lower === '.npmrc' || lower.startsWith('.env')) return 'ini';
-
-  const dotIdx = lower.lastIndexOf('.');
-  const ext = dotIdx >= 0 ? lower.slice(dotIdx) : '';
-
-  switch (ext) {
-    case '.ts':
-    case '.tsx':
-    case '.mts':
-    case '.cts':
-      return 'typescript';
-    case '.js':
-    case '.jsx':
-    case '.mjs':
-    case '.cjs':
-      return 'javascript';
-    case '.json':
-    case '.jsonc':
-    case '.prettierrc':
-    case '.eslintrc':
-      return 'json';
-    case '.css':
-      return 'css';
-    case '.scss':
-      return 'scss';
-    case '.less':
-      return 'less';
-    case '.html':
-    case '.htm':
-      return 'html';
-    case '.md':
-    case '.mdx':
-    case '.markdown':
-      return 'markdown';
-    case '.py':
-    case '.pyw':
-      return 'python';
-    case '.cpp':
-    case '.cc':
-    case '.cxx':
-    case '.c':
-    case '.h':
-    case '.hpp':
-    case '.hxx':
-      return 'cpp';
-    case '.sql':
-      return 'sql';
-    case '.sh':
-    case '.bash':
-    case '.zsh':
-      return 'shell';
-    case '.yml':
-    case '.yaml':
-      return 'yaml';
-    case '.xml':
-    case '.svg':
-      return 'xml';
-    case '.toml':
-    case '.ini':
-    case '.conf':
-      return 'ini';
-    case '.txt':
-    case '.log':
-      return 'plaintext';
-    default:
-      if (fallbackLang === 'ts') return 'typescript';
-      if (fallbackLang === 'py') return 'python';
-      if (fallbackLang === 'cpp') return 'cpp';
-      if (fallbackLang === 'sql') return 'sql';
-      return 'javascript';
-  }
-}
-
-/**
- * Human-readable VS Code Status Bar language mode label.
- */
-export function getLanguageDisplayLabel(filePath: string, fallbackLang = 'js'): string {
-  const raw = String(filePath || '').trim();
-  if (!raw || raw === '__welcome__') return 'Welcome';
-  const lower = (raw.split('/').pop() || raw).toLowerCase();
-  if (lower.endsWith('.tsx')) return 'TypeScript JSX';
-  if (lower.endsWith('.jsx')) return 'JavaScript JSX';
-  if (lower.endsWith('.jsonc') || lower === 'tsconfig.json' || lower === 'jsconfig.json')
-    return 'JSON with Comments';
-  const langId = getMonacoLanguageForFile(raw, fallbackLang);
-  const labels: Record<string, string> = {
-    typescript: 'TypeScript',
-    javascript: 'JavaScript',
-    json: 'JSON',
-    css: 'CSS',
-    scss: 'SCSS',
-    less: 'Less',
-    html: 'HTML',
-    markdown: 'Markdown',
-    python: 'Python',
-    cpp: 'C++',
-    sql: 'SQL',
-    shell: 'Shell Script',
-    yaml: 'YAML',
-    xml: 'XML',
-    ini: 'Properties',
-    dockerfile: 'Dockerfile',
-    makefile: 'Makefile',
-    plaintext: 'Plain Text'
-  };
-  return labels[langId] || 'Plain Text';
-}
-
-export function normalizeWorkspaceRelPath(filePath: string): string {
-  let clean = String(filePath || '')
-    .replace(/\\/g, '/')
-    .trim();
-  const wsMatch = clean.match(/^(?:file:\/\/)?\/workspace(?:-[^/]+)?\/(.*)$/);
-  if (wsMatch) {
-    clean = wsMatch[1];
-  } else if (clean.startsWith('file:///')) {
-    clean = clean.slice('file:///'.length);
-  }
-  return clean.replace(/^\/+/, '');
-}
-
-/**
- * Builds a canonical `file:///workspace[-instance]/<relPath>` Monaco Uri so multi-file TS/JS imports resolve cleanly.
- */
-export function toWorkspaceModelUri(
-  monaco: MonacoNamespaceLike | null | undefined,
-  filePath: string,
-  workspacePrefix = '/workspace'
-): MonacoUriLike | undefined {
-  const clean = normalizeWorkspaceRelPath(filePath);
-  const normPrefix = (
-    '/' + String(workspacePrefix || '/workspace').replace(/^\/+|\/+$/g, '')
-  ).replace(/\/+$/, '');
-  if (!monaco || !monaco.Uri) return undefined;
-  if (typeof monaco.Uri.file === 'function') {
-    return monaco.Uri.file(`${normPrefix}/${clean}`);
-  }
-  if (typeof monaco.Uri.parse === 'function') {
-    return monaco.Uri.parse(`file://${normPrefix}/${clean}`);
-  }
-  return undefined;
 }
 
 export function fromWorkspaceModelUri(

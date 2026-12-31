@@ -11,7 +11,6 @@
 import type { Terminal, ITheme, IDisposable } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon, ISearchOptions, ISearchResultChangeEvent } from '@xterm/addon-search';
-import type { WebLinksAddon } from '@xterm/addon-web-links';
 import { escapeHtml } from '../../packages/core/src/html';
 import { TerminalLineController, sanitizeLogType } from '../terminal-line-controller';
 import {
@@ -20,61 +19,29 @@ import {
   type TabEscapeChangeReason,
   type TabEscapeController
 } from '@code-lab/core';
-import { createLazyChunkLoader } from '../chunk-loader';
+import {
+  canUseXtermInEnvironment,
+  configureXtermRuntimeUrl,
+  getLoadedXtermRuntimeClasses,
+  hasXtermRuntimeLoadFailed,
+  isXtermRuntimeLoaded,
+  loadXtermRuntimeClasses,
+  registerXtermRuntime,
+  type XtermRuntimeClasses
+} from './xterm-loader';
+
+export {
+  canUseXtermInEnvironment,
+  configureXtermRuntimeUrl,
+  getLoadedXtermRuntimeClasses,
+  hasXtermRuntimeLoadFailed,
+  isXtermRuntimeLoaded,
+  loadXtermRuntimeClasses,
+  registerXtermRuntime,
+  type XtermRuntimeClasses
+};
 
 let _xtermHintSeq = 0;
-
-export interface XtermRuntimeClasses {
-  Terminal: typeof Terminal;
-  FitAddon: typeof FitAddon;
-  SearchAddon?: typeof SearchAddon;
-  WebLinksAddon: typeof WebLinksAddon;
-}
-
-function isValidXtermRuntime(candidate: unknown): candidate is XtermRuntimeClasses {
-  if (!candidate || typeof candidate !== 'object') return false;
-  const obj = candidate as Partial<XtermRuntimeClasses>;
-  return (
-    typeof obj.Terminal === 'function' &&
-    typeof obj.FitAddon === 'function' &&
-    typeof obj.WebLinksAddon === 'function' &&
-    (obj.SearchAddon === undefined || typeof obj.SearchAddon === 'function')
-  );
-}
-
-const _xtermLoader = createLazyChunkLoader<XtermRuntimeClasses>({
-  chunkFile: 'xterm-runtime.js',
-  globalName: 'CodeLabXtermRuntime',
-  globalOverrideKey: '__CODELAB_XTERM_RUNTIME_URL__',
-  dataAttr: 'data-codelab-xterm-runtime',
-  scriptPattern: /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/,
-  validate: isValidXtermRuntime
-});
-
-export function registerXtermRuntime(classes: XtermRuntimeClasses | null): void {
-  _xtermLoader.register(classes);
-}
-
-export function configureXtermRuntimeUrl(url: string | null): void {
-  _xtermLoader.configureUrl(url);
-}
-
-export function getLoadedXtermRuntimeClasses(): XtermRuntimeClasses | null {
-  return _xtermLoader.getLoaded();
-}
-
-export function isXtermRuntimeLoaded(): boolean {
-  return _xtermLoader.isLoaded();
-}
-
-export function hasXtermRuntimeLoadFailed(): boolean {
-  return _xtermLoader.hasFailed();
-}
-
-export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRuntimeClasses | null> {
-  return _xtermLoader.load(explicitUrl);
-}
-
 interface SharedTerminalHelpers {
   ansiToHtml?: (text: string) => string;
   resolveAnsiControlCodes?: (text: string) => string;
@@ -228,29 +195,6 @@ export function getXtermTheme(mode: string = 'dark'): ITheme {
     brightCyan: '#5eead4',
     brightWhite: '#ffffff'
   };
-}
-
-export function canUseXtermInEnvironment(container?: unknown): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  if (typeof HTMLCanvasElement === 'undefined') return false;
-  if (
-    container !== undefined &&
-    (!container || typeof (container as Element).appendChild !== 'function')
-  ) {
-    return false;
-  }
-  // Detect lightweight Node mock-DOMs that do not implement real Element layout APIs
-  const probe = document.createElement('div');
-  if (
-    typeof probe.getBoundingClientRect !== 'function' ||
-    typeof window.getComputedStyle !== 'function'
-  ) {
-    return false;
-  }
-  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) {
-    return false;
-  }
-  return true;
 }
 
 const FILE_LINK_RE =
