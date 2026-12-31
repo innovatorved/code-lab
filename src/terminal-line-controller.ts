@@ -490,9 +490,8 @@ const _terminalLineControllerNamespace = {
   TerminalLineController
 };
 
-const _globalRoot =
-  typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
-if (_globalRoot && !_globalRoot.CodeLabTerminalLineController) {
+const _globalRoot = globalThis as Record<string, unknown>;
+if (!_globalRoot.CodeLabTerminalLineController) {
   _globalRoot.CodeLabTerminalLineController = _terminalLineControllerNamespace;
 }
 

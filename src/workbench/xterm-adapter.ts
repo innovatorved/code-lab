@@ -848,7 +848,7 @@ export class XtermTerminalEngine {
   private _cancelScheduledMirrorFlush(): void {
     if (this._mirrorRafId !== null) {
       const cancelRaf =
-        typeof globalThis !== 'undefined' && typeof globalThis.cancelAnimationFrame === 'function'
+        typeof globalThis.cancelAnimationFrame === 'function'
           ? globalThis.cancelAnimationFrame
           : typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
             ? window.cancelAnimationFrame
@@ -894,7 +894,7 @@ export class XtermTerminalEngine {
 
   private _scheduleMirrorDomFlush(): void {
     const raf =
-      typeof globalThis !== 'undefined' && typeof globalThis.requestAnimationFrame === 'function'
+      typeof globalThis.requestAnimationFrame === 'function'
         ? globalThis.requestAnimationFrame
         : typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
           ? window.requestAnimationFrame
