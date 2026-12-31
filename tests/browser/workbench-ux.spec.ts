@@ -81,6 +81,7 @@ test('preview docks into a right split pane by default on desktop and toggles to
   const workspace = page.locator('.codelab-workspace');
   const split = page.locator('#cl-preview-split');
   const splitter = page.locator('#cl-splitter-preview');
+  const moreBtn = page.locator('#cl-preview-more-btn').filter({ visible: true }).first();
   const dockToggle = page
     .locator('[data-cl-action="preview-dock-toggle"]')
     .filter({ visible: true })
@@ -92,7 +93,9 @@ test('preview docks into a right split pane by default on desktop and toggles to
   await expect(splitter).toBeVisible();
   await expect(split.locator('.codelab-preview')).toBeVisible();
   await expect(page.locator('.codelab-editor-col')).toBeVisible();
+  await moreBtn.click();
   await expect(dockToggle).toContainText('Dock Bottom');
+  await page.keyboard.press('Escape');
   const activeDrawerTab = await page.evaluate(() => (window as any).__codelabTest.ide.drawerTab);
   expect(activeDrawerTab).toBe('terminal');
 
@@ -128,16 +131,19 @@ test('preview docks into a right split pane by default on desktop and toggles to
     .toBe(0);
 
   // Dock to the bottom drawer.
+  await moreBtn.click();
   await dockToggle.click();
   await expect(workspace).not.toHaveClass(/has-preview-split/);
   await expect(split).toBeHidden();
   await expect(page.locator('.codelab-preview')).toBeVisible();
+  await moreBtn.click();
   await expect(dockToggle).toContainText('Dock Right');
 
   // Dock back to the right split pane.
   await dockToggle.click();
   await expect(workspace).toHaveClass(/has-preview-split/);
   await expect(split).toBeVisible();
+  await moreBtn.click();
   await expect(dockToggle).toContainText('Dock Bottom');
 });
 
@@ -152,6 +158,7 @@ test('a narrow viewport stacks the split preview instead of overflowing', async 
     await ide._openWebPreview(3100);
   });
 
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   await page
     .locator('[data-cl-action="preview-dock-toggle"]')
     .filter({ visible: true })
@@ -190,7 +197,8 @@ test('web preview toolbar supports responsive device frame modes', async ({ page
   await expect(page.locator('.codelab-preview')).toBeVisible();
   const viewport = page.locator('#cl-preview-viewport');
 
-  // Toggle Mobile mode
+  // Toggle Mobile mode (inside More popover)
+  await page.locator('#cl-preview-more-btn').filter({ visible: true }).first().click();
   await page.click('[data-cl-action="preview-mode"][data-mode="mobile"]');
   await expect(viewport).toHaveClass(/codelab-preview-viewport--mobile/);
 
