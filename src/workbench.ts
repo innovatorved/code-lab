@@ -6603,6 +6603,7 @@ class CodeLabWorkbench {
                 if (hydrated && !this._destroyed) {
                   this._gitState = hydrated;
                   if (this.shell) this.shell.gitState = hydrated;
+                  this._renderFileLists();
                   if (this.activeSidebarView === 'scm') this._renderScmSidebar();
                   this._updateStatusBar();
                 }
@@ -7248,15 +7249,42 @@ class CodeLabWorkbench {
       fileEl.textContent =
         this.activeTab === '__settings__' ? 'Settings' : this.activeFile || 'workspace';
     }
-    if (scmTextEl) {
+    if (scmTextEl || scmBtn) {
       const gs =
         typeof this._getGitState === 'function'
           ? this._getGitState()
           : this.shell && this.shell.gitState;
-      const gitBranch = gs && gs.initialized ? gs.branch || 'main' : 'git';
-      scmTextEl.textContent = gitBranch;
-      if (scmBtn && typeof scmBtn.setAttribute === 'function') {
-        scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`);
+      const hasActiveRepo =
+        typeof this._hasActiveGitRepository === 'function'
+          ? this._hasActiveGitRepository(gs)
+          : Boolean(gs && gs.initialized);
+      if (hasActiveRepo) {
+        const gitBranch = (gs && gs.branch) || 'main';
+        if (scmTextEl) {
+          scmTextEl.textContent = gitBranch;
+        }
+        if (scmBtn) {
+          scmBtn.hidden = false;
+          if (scmBtn.style) {
+            scmBtn.style.display = 'inline-flex';
+          }
+          if (typeof scmBtn.setAttribute === 'function') {
+            scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`);
+          }
+        }
+      } else {
+        if (scmTextEl) {
+          scmTextEl.textContent = '';
+        }
+        if (scmBtn) {
+          scmBtn.hidden = true;
+          if (scmBtn.style) {
+            scmBtn.style.display = 'none';
+          }
+          if (typeof scmBtn.setAttribute === 'function') {
+            scmBtn.setAttribute('aria-label', 'Source Control');
+          }
+        }
       }
     }
     if (options && options.deferScmBadge) {
@@ -9250,10 +9278,24 @@ class CodeLabWorkbench {
                 <button type="button" class="codelab-statusbar__btn" id="cl-status-cancel" data-cl-action="interrupt" title="Cancel runtime download" aria-label="Cancel runtime download" style="display:none">Cancel</button>
               </span>
               <span class="codelab-statusbar__sep" aria-hidden="true"></span>
-              <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="git — Source Control">
+              ${(() => {
+                const gs =
+                  typeof this._getGitState === 'function'
+                    ? this._getGitState()
+                    : this.shell && this.shell.gitState;
+                const hasActiveRepo =
+                  typeof this._hasActiveGitRepository === 'function'
+                    ? this._hasActiveGitRepository(gs)
+                    : Boolean(gs && gs.initialized);
+                const gitBranch = hasActiveRepo ? (gs && gs.branch) || 'main' : '';
+                const scmAriaLabel = hasActiveRepo
+                  ? `${gitBranch} — Source Control`
+                  : 'Source Control';
+                return `<button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut('Source Control', 'workbench.view.scm'))}" aria-label="${escapeHtml(scmAriaLabel)}"${hasActiveRepo ? '' : ' hidden style="display:none"'}>
                 ${CL_ICONS.gitBranch}
-                <span id="cl-status-scm-text">git</span>
-              </button>
+                <span id="cl-status-scm-text">${escapeHtml(gitBranch)}</span>
+              </button>`;
+              })()}
               <button type="button" class="codelab-statusbar__btn" data-cl-action="statusbar-problems" title="${escapeHtml(this._formatTitleWithShortcut('Problems', 'workbench.actions.view.problems'))}" aria-label="⊗ 0 ⚠ 0 — Problems">
                 <span id="cl-status-problems-text">⊗ 0 ⚠ 0</span>
               </button>
@@ -32327,10 +32369,7 @@ class CodeLabWorkbench {
           this.cwd = nextCwd;
         }
         this._syncVfsSnapshot(null, true);
-        if (
-          /^\s*git\b/.test(trimmed) ||
-          (this.shell && this.shell.gitState && this.shell.gitState.initialized)
-        ) {
+        if (/^\s*git\b/.test(trimmed) || this._hasActiveGitRepository()) {
           this._saveState();
           this._updateEditorGitGutter();
           this._renderFileLists();
@@ -33156,12 +33195,30 @@ class CodeLabWorkbench {
     return this._gitState || null;
   }
 
+  _hasActiveGitRepository(gitState = undefined) {
+    const gs =
+      gitState !== undefined
+        ? gitState
+        : typeof this._getGitState === 'function'
+          ? this._getGitState()
+          : this.shell && this.shell.gitState;
+    return Boolean(
+      gs &&
+      (gs.initialized ||
+        (Array.isArray(gs.commits) && gs.commits.length > 0) ||
+        (gs.staged && gs.staged.size > 0))
+    );
+  }
+
   getGitStatus() {
     const scmMod = root.CodeLabScm;
     if (!scmMod || typeof scmMod.computeGitStatus !== 'function') {
       return [];
     }
-    const gs = this._getGitState() || scmMod.createGitState(this.files || {});
+    const gs = this._getGitState();
+    if (!this._hasActiveGitRepository(gs)) {
+      return [];
+    }
     const res = scmMod.computeGitStatus(this.files || {}, '/workspace', gs);
     return res && Array.isArray(res.entries) ? res.entries : Array.isArray(res) ? res : [];
   }
@@ -34920,10 +34977,7 @@ class CodeLabWorkbench {
     const badgeEl = dom ? dom.scmBadgeEl : null;
     if (!badgeEl) return;
     const gs = this._getGitState();
-    const isInit = Boolean(
-      gs &&
-      (gs.initialized || (gs.commits && gs.commits.length > 0) || (gs.staged && gs.staged.size > 0))
-    );
+    const isInit = this._hasActiveGitRepository(gs);
     const count = isInit ? this.getGitStatus().length : 0;
     badgeEl.textContent = String(count);
     badgeEl.hidden = count <= 0;
@@ -35490,6 +35544,7 @@ class CodeLabWorkbench {
       if (gs) gs.initialized = true;
     }
     this._saveState();
+    this._renderFileLists();
     this._renderScmSidebar();
     this._updateStatusBar();
   }
@@ -35870,12 +35925,7 @@ class CodeLabWorkbench {
     const bodyEl = this.container.querySelector('#cl-scm-view-body');
     if (!bodyEl) return;
     const gs = this._getGitState();
-    const isInitialized = Boolean(
-      gs &&
-      (gs.initialized ||
-        (Array.isArray(gs.commits) && gs.commits.length > 0) ||
-        (gs.staged && gs.staged.size > 0))
-    );
+    const isInitialized = this._hasActiveGitRepository(gs);
 
     if (!isInitialized) {
       bodyEl.innerHTML = `
@@ -39745,6 +39795,7 @@ class CodeLabWorkbench {
         this._saveState({ flushFiles: true });
         this._syncAllModels();
         this._syncActiveFileToView();
+        this._renderFileLists();
         this._renderScmSidebar();
         this._updateStatusBar();
       } else {

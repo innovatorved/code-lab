@@ -860,6 +860,16 @@ async function runTestSuite() {
     // Ensure _refreshDrawerTabs does not throw ReferenceError when stdin/tests tabs are absent
     assert.doesNotThrow(() => wb._refreshDrawerTabs());
 
+    // Uninitialized workspace returns empty git status
+    assert.equal(
+      wb.getGitStatus().length,
+      0,
+      'Uninitialized workspace must return empty git status'
+    );
+
+    // Initialize repository before testing stage / unstage / commit
+    wb._initGitRepoInScm();
+
     // Modify file and test stage / unstage / commit
     wb.files['index.js'] = 'const a = 2;\n';
     wb.files['new.js'] = 'export const b = 3;\n';

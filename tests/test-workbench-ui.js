@@ -2957,6 +2957,139 @@ async function runTier4() {
 
   await registerTest(
     'tier4',
+    'T4.16',
+    'Git Guard: Non-Git workspaces omit Explorer badges & hide statusbar-scm until initialized via SCM or terminal',
+    async () => {
+      const { workbench } = createTestLab({
+        id: 'git-guard-scm-init',
+        persistState: false,
+        files: {
+          'index.js': 'console.log("hello");\n',
+          'utils.js': 'export const x = 1;\n'
+        },
+        entry: 'index.js'
+      });
+
+      assert.equal(
+        workbench._hasActiveGitRepository(),
+        false,
+        'Non-Git workspace has no active repo'
+      );
+      assert.deepEqual(
+        workbench.getGitStatus(),
+        [],
+        'Non-Git workspace must return empty array from getGitStatus()'
+      );
+
+      const explorer = workbench.container.querySelector('#cl-explorer-list');
+      assert.equal(
+        explorer.querySelectorAll('[data-git-status]').length,
+        0,
+        'Non-Git workspace must render zero data-git-status badges in File Explorer'
+      );
+
+      const scmBtn = workbench.container.querySelector('[data-cl-action="statusbar-scm"]');
+      const scmText = workbench.container.querySelector('#cl-status-scm-text');
+      assert.ok(scmBtn, 'statusbar-scm button element exists in DOM');
+      assert.equal(scmBtn.hidden, true, 'statusbar-scm must be hidden when no Git repo is active');
+      assert.equal(
+        scmBtn.style.display,
+        'none',
+        'statusbar-scm display must be none when inactive'
+      );
+      assert.equal(scmText.textContent, '', 'statusbar-scm text must be empty when inactive');
+
+      // Source Control icon remains accessible in the Activity Bar and shows empty-state prompt
+      const activityScmBtn = workbench.container.querySelector('[data-cl-activity="scm"]');
+      assert.ok(activityScmBtn, 'Source Control Activity Bar button must remain present');
+      workbench.openScmView();
+      const scmBody = workbench.container.querySelector('#cl-scm-view-body');
+      assert.ok(
+        scmBody.textContent.includes(
+          'The current workspace does not have an active Git repository.'
+        ),
+        'SCM sidebar must display non-Git empty state'
+      );
+      assert.ok(
+        scmBody.querySelector('#cl-scm-init-btn'),
+        'SCM sidebar must render Initialize Repository button'
+      );
+      assert.ok(
+        scmBody.querySelector('#cl-scm-clone-btn'),
+        'SCM sidebar must render Clone Repository button'
+      );
+
+      // Initializing via SCM immediately refreshes Explorer, status bar, and SCM activity badge
+      workbench._initGitRepoInScm();
+      assert.equal(
+        workbench._hasActiveGitRepository(),
+        true,
+        'Repo is active after _initGitRepoInScm'
+      );
+      assert.equal(scmBtn.hidden, false, 'statusbar-scm becomes visible after init');
+      assert.equal(
+        scmBtn.style.display,
+        'inline-flex',
+        'statusbar-scm uses inline-flex when active'
+      );
+      assert.equal(scmText.textContent, 'main', 'statusbar-scm displays active branch name');
+      assert.equal(
+        scmBtn.getAttribute('aria-label'),
+        'main — Source Control',
+        'statusbar-scm aria-label syncs with branch name'
+      );
+      assert.equal(
+        explorer.querySelector('[data-cl-file="index.js"]')?.getAttribute('data-git-status'),
+        'U',
+        'File Explorer refreshes to display U badges after _initGitRepoInScm'
+      );
+      const badgeEl = workbench.container.querySelector('#cl-activity-scm-badge');
+      assert.equal(badgeEl.hidden, false, 'SCM activity badge becomes visible after init');
+      assert.equal(badgeEl.textContent, '2', 'SCM activity badge reflects untracked file count');
+
+      // Initializing via terminal `git init` also synchronizes all surfaces
+      const { workbench: termWb } = createTestLab({
+        id: 'git-guard-term-init',
+        persistState: false,
+        files: { 'app.js': 'export const ok = true;\n' },
+        entry: 'app.js'
+      });
+      termWb.createFile('extra.js', 'export const extra = 1;\n');
+      const termScmBtn = termWb.container.querySelector('[data-cl-action="statusbar-scm"]');
+      const termExplorer = termWb.container.querySelector('#cl-explorer-list');
+      assert.equal(termScmBtn.hidden, true, 'Fresh terminal workspace hides statusbar-scm');
+      assert.equal(
+        termExplorer.querySelectorAll('[data-git-status]').length,
+        0,
+        'Fresh terminal workspace has zero Explorer git badges'
+      );
+      await termWb._handleReplCommand('git init');
+      assert.equal(
+        termWb._hasActiveGitRepository(),
+        true,
+        'Terminal git init activates repository'
+      );
+      assert.equal(termScmBtn.hidden, false, 'Terminal git init reveals statusbar-scm');
+      assert.equal(
+        termWb.container.querySelector('#cl-status-scm-text').textContent,
+        'main',
+        'Terminal git init updates statusbar branch text'
+      );
+      assert.equal(
+        termExplorer.querySelector('[data-cl-file="extra.js"]')?.getAttribute('data-git-status'),
+        'U',
+        'Terminal git init refreshes File Explorer U badges'
+      );
+      assert.equal(
+        termWb.container.querySelector('#cl-activity-scm-badge').textContent,
+        '1',
+        'Terminal git init updates SCM activity badge'
+      );
+    }
+  );
+
+  await registerTest(
+    'tier4',
     'T4.10',
     'VSCode-4: Inline & Side-by-Side Diff Viewer (Compare with Solution & Starter)',
     () => {

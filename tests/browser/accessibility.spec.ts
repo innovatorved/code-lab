@@ -50,11 +50,10 @@ test.describe('Workbench & Host Accessibility', () => {
     await expect(page.locator('#cl-status-announcer')).toHaveAttribute('role', 'status');
     await expect(page.locator('#cl-status-announcer')).toHaveAttribute('aria-live', 'polite');
 
-    // Statusbar button accessible names contain their visible text
+    // Non-Git workspace hides statusbar-scm and renders zero Explorer git badges
     const scmBtn = page.locator('[data-cl-action="statusbar-scm"]');
-    const scmVisible = (await scmBtn.innerText()).trim();
-    const scmLabel = await scmBtn.getAttribute('aria-label');
-    expect(scmLabel || '').toContain(scmVisible);
+    await expect(scmBtn).toBeHidden();
+    await expect(page.locator('#cl-explorer-list [data-git-status]')).toHaveCount(0);
 
     const probsBtn = page.locator('[data-cl-action="statusbar-problems"]');
     const probsVisible = (await probsBtn.innerText()).trim();
@@ -83,6 +82,18 @@ test.describe('Workbench & Host Accessibility', () => {
     await expect(skipLink).toBeFocused();
     const box = await skipLink.boundingBox();
     expect(box && box.width > 40 && box.height > 15).toBeTruthy();
+
+    // Initializing a Git repository reveals statusbar-scm with aria-label matching visible branch text
+    await page.locator('[data-cl-activity="scm"]').click();
+    await expect(page.locator('#cl-scm-init-btn')).toBeVisible();
+    await page.locator('#cl-scm-init-btn').click();
+    await expect(scmBtn).toBeVisible();
+    const scmVisible = (await scmBtn.innerText()).trim();
+    const scmLabel = await scmBtn.getAttribute('aria-label');
+    expect(scmVisible).toBe('main');
+    expect(scmLabel || '').toContain(scmVisible);
+    await page.locator('[data-cl-activity="explorer"]').click();
+    await expect(page.locator('#cl-explorer-list [data-git-status="U"]').first()).toBeVisible();
   });
 
   test('host pages with <main> avoid duplicate main landmarks and expose focus-visible skip links', async ({
