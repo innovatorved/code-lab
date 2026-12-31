@@ -19,6 +19,8 @@ export interface ChunkUrlOptions {
 export interface BrowserScriptChunkOptions<T> {
   dataAttr: string;
   readGlobal: () => T | null;
+  timeoutMs?: number;
+  maxRetries?: number;
 }
 
 export interface LazyChunkLoaderOptions<T> {
@@ -51,8 +53,27 @@ export interface LazyChunkLoader<T> {
 }
 
 const DEFAULT_SCRIPT_PATTERN = /\/code-lab(?:\.esm)?\.js(?:[?#]|$)/;
+const DEFAULT_CHUNK_TIMEOUT_MS = 15000;
+const DEFAULT_CHUNK_MAX_RETRIES = 1;
 
 const _inFlightScriptLoads = new Map<string, Promise<unknown>>();
+
+function evictScript(script: HTMLScriptElement | null): void {
+  if (!script) return;
+  try {
+    if (typeof script.remove === 'function') script.remove();
+    else if (script.parentNode) script.parentNode.removeChild(script);
+  } catch (_err) {
+    void _err;
+  }
+}
+
+function cacheBustUrl(rawUrl: string, attempt: number): string {
+  const tok = `_codelab_retry=${attempt}_${Date.now()}`;
+  const i = rawUrl.indexOf('#');
+  const base = i >= 0 ? rawUrl.slice(0, i) : rawUrl;
+  return `${base}${base.includes('?') ? '&' : '?'}${tok}${i >= 0 ? rawUrl.slice(i) : ''}`;
+}
 
 export function captureCurrentScriptSrc(): string | null {
   try {
@@ -261,14 +282,64 @@ export function loadBrowserScriptChunk<T>(
     return inFlight as Promise<T | null>;
   }
 
-  const promise = new Promise<T | null>((resolve) => {
-    const alreadyLoaded = opts.readGlobal();
-    if (alreadyLoaded) {
-      resolve(alreadyLoaded);
-      return;
-    }
+  const gTimeout = (globalThis as unknown as Record<string, unknown>).__CODELAB_CHUNK_TIMEOUT_MS__;
+  const timeoutMs =
+    typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : typeof gTimeout === 'number' && gTimeout > 0
+        ? gTimeout
+        : DEFAULT_CHUNK_TIMEOUT_MS;
+  const maxRetries =
+    typeof opts.maxRetries === 'number' && opts.maxRetries >= 0
+      ? Math.floor(opts.maxRetries)
+      : DEFAULT_CHUNK_MAX_RETRIES;
 
+  const watchScript = (script: HTMLScriptElement): Promise<{ value: T | null; failed: boolean }> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = (value: T | null, failed: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        script.removeEventListener?.('load', onLoad);
+        script.removeEventListener?.('error', onError);
+        if (failed) evictScript(script);
+        resolve({ value, failed });
+      };
+      const onLoad = (): void => {
+        const loaded = opts.readGlobal();
+        if (loaded) {
+          if (script.dataset) script.dataset.codelabLoaded = 'true';
+          done(loaded, false);
+        } else {
+          done(null, true);
+        }
+      };
+      const onError = (): void => done(null, true);
+      script.addEventListener('load', onLoad, { once: true });
+      script.addEventListener('error', onError, { once: true });
+      const timer = setTimeout(() => done(null, true), timeoutMs);
+    });
+
+  const loadAttempt = async (scriptUrl: string): Promise<{ value: T | null; failed: boolean }> => {
+    const already = opts.readGlobal();
+    if (already) return { value: already, failed: false };
+    const target = document.head || document.documentElement || document.body;
+    if (!target || typeof target.appendChild !== 'function') return { value: null, failed: false };
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = scriptUrl;
+    script.setAttribute(opts.dataAttr, url);
+    const pending = watchScript(script);
+    target.appendChild(script);
+    return pending;
+  };
+
+  const run = async (): Promise<T | null> => {
+    const already = opts.readGlobal();
+    if (already) return already;
     try {
+      let res: { value: T | null; failed: boolean } | null = null;
       const existingScript =
         typeof document.querySelector === 'function'
           ? (document.querySelector(
@@ -276,50 +347,34 @@ export function loadBrowserScriptChunk<T>(
             ) as HTMLScriptElement | null)
           : null;
       if (existingScript) {
-        if (existingScript.dataset.codelabLoaded === 'true') {
-          resolve(opts.readGlobal());
-          return;
+        const state = existingScript.dataset?.codelabLoaded;
+        if (state === 'true') {
+          const resolved = opts.readGlobal();
+          if (resolved) return resolved;
+          evictScript(existingScript);
+        } else if (state === 'error') {
+          evictScript(existingScript);
+        } else {
+          res = await watchScript(existingScript);
+          if (res.value) return res.value;
         }
-        if (existingScript.dataset.codelabLoaded === 'error') {
-          resolve(null);
-          return;
-        }
-        existingScript.addEventListener('load', () => resolve(opts.readGlobal()), { once: true });
-        existingScript.addEventListener('error', () => resolve(null), { once: true });
-        return;
       }
-
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = url;
-      script.setAttribute(opts.dataAttr, url);
-      script.addEventListener(
-        'load',
-        () => {
-          script.dataset.codelabLoaded = 'true';
-          resolve(opts.readGlobal());
-        },
-        { once: true }
-      );
-      script.addEventListener(
-        'error',
-        () => {
-          script.dataset.codelabLoaded = 'error';
-          resolve(null);
-        },
-        { once: true }
-      );
-      const target = document.head || document.documentElement || document.body;
-      if (!target || typeof target.appendChild !== 'function') {
-        resolve(null);
-        return;
+      if (!res) {
+        res = await loadAttempt(url);
+        if (res.value) return res.value;
       }
-      target.appendChild(script);
+      for (let attempt = 1; res.failed && attempt <= maxRetries; attempt++) {
+        res = await loadAttempt(cacheBustUrl(url, attempt));
+        if (res.value) return res.value;
+      }
+      return null;
     } catch (_err) {
       void _err;
-      resolve(null);
+      return null;
     }
-  }).finally(() => {
+  };
+
+  const promise = run().finally(() => {
     _inFlightScriptLoads.delete(cacheKey);
   });
 

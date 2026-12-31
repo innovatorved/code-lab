@@ -1345,6 +1345,565 @@ async function test(name, fn) {
     }
   });
 
+  function createBrowserChunkSandbox(onAppendScript) {
+    const headChildren = [];
+    const createdScripts = [];
+
+    function makeScript() {
+      const attrs = Object.create(null);
+      const listeners = { load: [], error: [] };
+      const el = {
+        tagName: 'SCRIPT',
+        async: false,
+        src: '',
+        dataset: Object.create(null),
+        parentNode: null,
+        setAttribute(k, v) {
+          attrs[k] = String(v);
+        },
+        getAttribute(k) {
+          return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null;
+        },
+        addEventListener(type, fn) {
+          if (listeners[type]) listeners[type].push(fn);
+        },
+        removeEventListener(type, fn) {
+          if (!listeners[type]) return;
+          const idx = listeners[type].indexOf(fn);
+          if (idx >= 0) listeners[type].splice(idx, 1);
+        },
+        dispatch(type) {
+          const list = (listeners[type] || []).slice();
+          listeners[type] = [];
+          for (const fn of list) fn();
+        },
+        remove() {
+          const idx = headChildren.indexOf(el);
+          if (idx >= 0) headChildren.splice(idx, 1);
+          el.parentNode = null;
+        }
+      };
+      return el;
+    }
+
+    const head = {
+      children: headChildren,
+      appendChild(node) {
+        node.parentNode = head;
+        headChildren.push(node);
+        if (onAppendScript) onAppendScript(node);
+        return node;
+      },
+      removeChild(node) {
+        const idx = headChildren.indexOf(node);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        node.parentNode = null;
+        return node;
+      }
+    };
+
+    const mockDocument = {
+      head,
+      documentElement: head,
+      body: head,
+      currentScript: null,
+      createElement(tag) {
+        if (String(tag).toLowerCase() === 'script') {
+          const s = makeScript();
+          createdScripts.push(s);
+          return s;
+        }
+        return {
+          tagName: String(tag).toUpperCase(),
+          dataset: Object.create(null),
+          style: {},
+          setAttribute() {},
+          addEventListener() {},
+          remove() {}
+        };
+      },
+      querySelector(sel) {
+        const m = /^script\[([^=\]]+)="([^"]+)"\]$/.exec(sel);
+        if (!m) return null;
+        return headChildren.find((el) => el.getAttribute(m[1]) === m[2]) || null;
+      },
+      querySelectorAll() {
+        return [];
+      }
+    };
+
+    const sandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      URL,
+      TextEncoder,
+      TextDecoder,
+      performance,
+      Event: class Event {
+        constructor(type) {
+          this.type = type;
+        }
+      },
+      document: mockDocument,
+      navigator: { userAgent: 'Mozilla/5.0', platform: 'Linux' }
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.self = sandbox;
+
+    const ctx = vm.createContext(sandbox);
+    const codeLabSrc = fs.readFileSync(path.join(DIST, 'code-lab.js'), 'utf8');
+    vm.runInContext(codeLabSrc, ctx, { filename: 'dist/code-lab.js' });
+    return { ctx, sandbox, head, headChildren, createdScripts, makeScript };
+  }
+
+  await test('loadBrowserScriptChunk evicts failed script tags, cleans pre-existing error scripts, and auto-retries with cache busting', async () => {
+    let behavior = 'error-then-load';
+    let calls = 0;
+    const { sandbox, head, headChildren, createdScripts, makeScript } = createBrowserChunkSandbox(
+      (script) => {
+        calls++;
+        setTimeout(() => {
+          if (behavior === 'error-then-load' && calls === 1) {
+            script.dispatch('error');
+            return;
+          }
+          sandbox.CodeLabUiDialogs = {
+            SettingsDialogController: function MockSettings() {},
+            KeybindingsEditorController: function MockKeybindings() {}
+          };
+          script.dispatch('load');
+        }, 5);
+      }
+    );
+
+    // Seed a pre-existing errored script tag in document.head
+    const poisoned = makeScript();
+    poisoned.src = '/dist/chunks/ui-dialogs.js';
+    poisoned.setAttribute('data-codelab-ui-dialogs', '/dist/chunks/ui-dialogs.js');
+    poisoned.dataset.codelabLoaded = 'error';
+    head.children.push(poisoned);
+    poisoned.parentNode = head;
+
+    const loaded = await sandbox.CodeLab.ensureUiDialogs();
+    assert.ok(loaded && typeof loaded.SettingsDialogController === 'function');
+    assert.equal(
+      headChildren.includes(poisoned),
+      false,
+      'pre-existing errored script must be evicted from DOM'
+    );
+    assert.equal(
+      createdScripts.length,
+      2,
+      'initial error must trigger exactly 1 automatic cache-busted retry'
+    );
+    assert.equal(
+      headChildren.includes(createdScripts[0]),
+      false,
+      'failed first attempt script must be evicted from DOM'
+    );
+    assert.match(
+      createdScripts[1].src,
+      /[?&]_codelab_retry=1_/,
+      'automatic retry must append cache-busting query param'
+    );
+    assert.equal(
+      createdScripts[1].dataset.codelabLoaded,
+      'true',
+      'successful retry script should remain marked loaded'
+    );
+  });
+
+  await test('loadBrowserScriptChunk enforces timeout cleanup, caps automatic retries at 1, and recovers on next user retry', async () => {
+    let mode = 'timeout';
+    const { sandbox, headChildren, createdScripts } = createBrowserChunkSandbox((script) => {
+      if (mode === 'timeout') {
+        // Never fire load or error -> must time out and evict
+        return;
+      }
+      setTimeout(() => {
+        sandbox.CodeLabUiDialogs = {
+          SettingsDialogController: function MockSettings() {},
+          KeybindingsEditorController: function MockKeybindings() {}
+        };
+        script.dispatch('load');
+      }, 5);
+    });
+
+    sandbox.__CODELAB_CHUNK_TIMEOUT_MS__ = 25;
+    const firstAttempt = await sandbox.CodeLab.ensureUiDialogs();
+    assert.equal(firstAttempt, null, 'timed-out chunk should resolve null after 1 retry');
+    assert.equal(
+      createdScripts.length,
+      2,
+      'should attempt initial load + 1 automatic retry (2 scripts total)'
+    );
+    assert.equal(headChildren.length, 0, 'all timed-out script tags must be evicted from DOM');
+
+    // Network recovers -> user clicks Retry
+    mode = 'succeed';
+    const secondAttempt = await sandbox.CodeLab.ensureUiDialogs();
+    assert.ok(
+      secondAttempt && typeof secondAttempt.SettingsDialogController === 'function',
+      'subsequent user retry must succeed after timeout eviction'
+    );
+    assert.equal(createdScripts.length, 3, 'user retry should create a fresh 3rd script element');
+  });
+
+  await test('all six lazy consumers recover on retry after simulated first-attempt script errors', async () => {
+    const failCountByAttr = Object.create(null);
+    const { sandbox, headChildren, createdScripts } = createBrowserChunkSandbox((script) => {
+      const attrs = [
+        'data-codelab-ui-dialogs',
+        'data-codelab-sql-pack',
+        'data-codelab-isogit-runtime',
+        'data-codelab-xterm-runtime',
+        'data-codelab-ext-python',
+        'data-codelab-ext-cpp'
+      ];
+      const attr = attrs.find((a) => script.getAttribute(a));
+      failCountByAttr[attr] = (failCountByAttr[attr] || 0) + 1;
+      setTimeout(() => {
+        // Fail both attempt 1 and automatic retry 1 (first 2 scripts), succeed on user retry (3rd script)
+        if (failCountByAttr[attr] <= 2) {
+          script.dispatch('error');
+          return;
+        }
+        if (attr === 'data-codelab-ui-dialogs') {
+          sandbox.CodeLabUiDialogs = {
+            SettingsDialogController: function S() {},
+            KeybindingsEditorController: function K() {}
+          };
+        } else if (attr === 'data-codelab-sql-pack') {
+          sandbox.CodeLabSql = {
+            createSqlEditor: () => ({}),
+            formatSql: (s) => s,
+            parseSqlEngineError: () => null
+          };
+        } else if (attr === 'data-codelab-isogit-runtime') {
+          sandbox.CodeLabIsoGitRuntime = {
+            init: async () => {},
+            add: async () => {},
+            commit: async () => 'abc',
+            currentBranch: async () => 'main',
+            listBranches: async () => ['main'],
+            log: async () => []
+          };
+        } else if (attr === 'data-codelab-xterm-runtime') {
+          sandbox.CodeLabXtermRuntime = {
+            Terminal: function T() {},
+            FitAddon: function F() {},
+            WebLinksAddon: function W() {}
+          };
+        } else if (attr === 'data-codelab-ext-python') {
+          sandbox.CodeLabPython = { pythonExtension: () => ({ activated: 'python' }) };
+        } else if (attr === 'data-codelab-ext-cpp') {
+          sandbox.CodeLabCpp = { cppExtension: () => ({ activated: 'cpp' }) };
+        }
+        script.dispatch('load');
+      }, 5);
+    });
+
+    const consumers = [
+      ['ui-dialogs', () => sandbox.CodeLab.ensureUiDialogs()],
+      ['sql-pack', () => sandbox.CodeLab.ensureSqlPack()],
+      ['isogit-runtime', () => sandbox.CodeLabScm.loadIsoGitRuntime()],
+      ['xterm-runtime', () => sandbox.CodeLabWorkbenchComponents.loadXtermRuntimeClasses()],
+      ['python', () => sandbox.CodeLab.extensions.python.load()],
+      ['cpp', () => sandbox.CodeLab.extensions.cpp.load()]
+    ];
+
+    for (const [label, invoke] of consumers) {
+      const first = await invoke();
+      assert.equal(first, null, `${label}: first call should fail cleanly when offline`);
+      const second = await invoke();
+      assert.ok(second, `${label}: retry call must recover once network returns`);
+    }
+    assert.equal(createdScripts.length, 18, '6 consumers * (2 failed + 1 recovered) = 18 scripts');
+    assert.equal(headChildren.length, 6, 'only the 6 succeeded script tags should remain in DOM');
+    assert.equal(
+      sandbox.CodeLabWorkbenchComponents.hasXtermRuntimeLoadFailed(),
+      false,
+      'xterm adapter failure flag should clear after recovery'
+    );
+  });
+
+  await test('openSettings and showKeyboardShortcutsReference show loading UI, cancel stale loads, and show Retry toast on failure', async () => {
+    let pendingScripts = [];
+    let scriptOutcome = 'error';
+    const { sandbox } = createBrowserChunkSandbox((script) => {
+      pendingScripts.push(script);
+      if (scriptOutcome === 'immediate-error') {
+        setTimeout(() => script.dispatch('error'), 5);
+      } else if (scriptOutcome === 'immediate-load') {
+        setTimeout(() => {
+          sandbox.CodeLabUiDialogs = {
+            SettingsDialogController: function MockSettings() {
+              this.mountInline = (host) => {
+                host.innerHTML = '<div data-role="settings-inline-root">Mounted</div>';
+                this.isInlineMounted = true;
+              };
+            },
+            KeybindingsEditorController: function MockKb() {
+              this.mount = (slot) => {
+                slot.innerHTML = '<dialog class="codelab-dialog" data-role="kb-mounted"></dialog>';
+              };
+              this.dispose = () => {};
+            }
+          };
+          script.dispatch('load');
+        }, 5);
+      }
+    });
+
+    const proto = sandbox.CodeLab.CodeLabWorkbench.prototype;
+
+    function makeElement() {
+      return {
+        innerHTML: '',
+        style: {},
+        hidden: false,
+        querySelector(sel) {
+          if (sel === '[data-cl-lazy-loading="settings"]') {
+            return this.innerHTML.includes('data-cl-lazy-loading="settings"') ? {} : null;
+          }
+          if (sel === '[data-cl-lazy-loading="shortcuts"]') {
+            return this.innerHTML.includes('data-cl-lazy-loading="shortcuts"') ? {} : null;
+          }
+          return null;
+        }
+      };
+    }
+
+    // 1. Stale cancellation test for openSettings (tab switch before chunk resolves)
+    const settingsHost = makeElement();
+    const modalSlot = makeElement();
+    const toasts = [];
+    let openedJsonCount = 0;
+    let mountedKbCount = 0;
+    const fakeWb = {
+      configuration: {},
+      keybindings: {},
+      commands: {},
+      files: {},
+      activeTab: 'main.js',
+      settingsTabOpen: false,
+      _modalOpenSeq: 0,
+      container: {
+        querySelector(sel) {
+          if (sel === '#cl-settings-host') return settingsHost;
+          if (sel === '#cl-modal-slot') return modalSlot;
+          return null;
+        }
+      },
+      _lazyLoadingMarkup: proto._lazyLoadingMarkup,
+      _mountSettingsInline: proto._mountSettingsInline,
+      openSettings: proto.openSettings,
+      closeSettings: proto.closeSettings,
+      showKeyboardShortcutsReference: proto.showKeyboardShortcutsReference,
+      _syncActiveFileToView() {
+        if (this.settingsTabOpen && this.activeTab === '__settings__') {
+          this._mountSettingsInline(settingsHost);
+        }
+      },
+      _captureModalReturnFocus() {},
+      _renderModalCloseButton() {
+        return '<button type="button" data-cl-action="close-modal" aria-label="Close">x</button>';
+      },
+      _openModalDialog() {
+        this._modalOpenSeq = (this._modalOpenSeq || 0) + 1;
+      },
+      _renderKeyboardShortcutsFallback(slot) {
+        slot.innerHTML = '<div data-role="kb-fallback">Fallback</div>';
+      },
+      _mountKeybindingsEditorModal(slot, uiDialogs) {
+        mountedKbCount++;
+        new uiDialogs.KeybindingsEditorController().mount(slot);
+      },
+      openWorkspaceSettingsJson() {
+        openedJsonCount++;
+        this.activeTab = '.codelab/settings.json';
+      },
+      _showToast(message, kind, opts) {
+        toasts.push({ message, kind, opts });
+      }
+    };
+
+    // Start openSettings while chunk is pending -> loading indicator must be visible
+    scriptOutcome = 'manual';
+    const staleSettingsPromise = fakeWb.openSettings();
+    assert.ok(
+      settingsHost.innerHTML.includes('data-cl-lazy-loading="settings"'),
+      'openSettings must render loading indicator while ensureUiDialogs is pending'
+    );
+    // User switches to another file tab before chunk resolves
+    fakeWb.activeTab = 'other.js';
+    while (pendingScripts.length > 0) {
+      pendingScripts.shift().dispatch('error');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await staleSettingsPromise;
+    assert.equal(fakeWb.activeTab, 'other.js', 'stale settings load must not overwrite newer tab');
+    assert.equal(openedJsonCount, 0, 'stale settings load must not open settings.json');
+    assert.equal(toasts.length, 0, 'stale settings load must not show failure toast');
+
+    // 2. Failure + Retry toast for openSettings
+    scriptOutcome = 'immediate-error';
+    await fakeWb.openSettings();
+    assert.equal(openedJsonCount, 1, 'failed openSettings should fall back to settings.json');
+    assert.equal(toasts.length, 1, 'failed openSettings should show error toast');
+    assert.equal(toasts[0].kind, 'error');
+    assert.equal(toasts[0].opts.actionLabel, 'Retry');
+
+    // 3. Stale cancellation test for showKeyboardShortcutsReference (modal replaced while loading)
+    scriptOutcome = 'manual';
+    pendingScripts = [];
+    const staleKbPromise = fakeWb.showKeyboardShortcutsReference();
+    assert.ok(
+      modalSlot.innerHTML.includes('data-cl-lazy-loading="shortcuts"'),
+      'showKeyboardShortcutsReference must show loading indicator while pending'
+    );
+    // User opens another modal before chunk resolves
+    fakeWb._openModalDialog();
+    while (pendingScripts.length > 0) {
+      pendingScripts.shift().dispatch('error');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await staleKbPromise;
+    assert.equal(
+      mountedKbCount,
+      0,
+      'stale shortcuts load must not mount after another modal opened'
+    );
+    assert.equal(toasts.length, 1, 'stale shortcuts load must not emit toast');
+
+    // 4. Failure + Retry toast for showKeyboardShortcutsReference, then Retry succeeds
+    scriptOutcome = 'immediate-error';
+    await fakeWb.showKeyboardShortcutsReference();
+    assert.ok(modalSlot.innerHTML.includes('data-role="kb-fallback"'));
+    assert.equal(toasts.length, 2, 'failed shortcuts modal should show error toast');
+    assert.equal(toasts[1].kind, 'error');
+    assert.equal(toasts[1].opts.actionLabel, 'Retry');
+
+    // Click Retry after network recovers
+    scriptOutcome = 'immediate-load';
+    await toasts[1].opts.onAction();
+    assert.equal(mountedKbCount, 1, 'clicking Retry must mount full KeybindingsEditorController');
+  });
+
+  await test('activateOnWorkbench for Python and C++ shows Retry error toast on failure and recovers on Retry', async () => {
+    let fail = true;
+    const { sandbox } = createBrowserChunkSandbox((script) => {
+      setTimeout(() => {
+        if (fail) {
+          script.dispatch('error');
+          return;
+        }
+        if (script.getAttribute('data-codelab-ext-python')) {
+          sandbox.CodeLabPython = {
+            pythonExtension: (wb) => {
+              wb.activated.push('python');
+              return 'py-ok';
+            }
+          };
+        }
+        if (script.getAttribute('data-codelab-ext-cpp')) {
+          sandbox.CodeLabCpp = {
+            cppExtension: (wb) => {
+              wb.activated.push('cpp');
+              return 'cpp-ok';
+            }
+          };
+        }
+        script.dispatch('load');
+      }, 5);
+    });
+
+    const toasts = [];
+    const fakeWb = {
+      files: {},
+      activated: [],
+      _showToast(message, kind, opts) {
+        toasts.push({ message, kind, opts });
+      }
+    };
+
+    const pyRes = await sandbox.CodeLab.extensions.python(fakeWb);
+    assert.equal(pyRes, null);
+    const cppRes = await sandbox.CodeLab.extensions.cpp(fakeWb);
+    assert.equal(cppRes, null);
+    assert.equal(toasts.length, 2, 'both Python and C++ failures must emit Retry error toasts');
+    assert.equal(toasts[0].kind, 'error');
+    assert.equal(toasts[0].opts.actionLabel, 'Retry');
+    assert.equal(toasts[1].kind, 'error');
+    assert.equal(toasts[1].opts.actionLabel, 'Retry');
+
+    // Network recovers -> click Retry on both toasts
+    fail = false;
+    toasts[0].opts.onAction();
+    toasts[1].opts.onAction();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(fakeWb.activated.includes('python'), true, 'Python Retry action must activate');
+    assert.equal(fakeWb.activated.includes('cpp'), true, 'C++ Retry action must activate');
+  });
+
+  await test('_requestXtermRuntimeLoad uses a cooldown window instead of a permanent failure latch', async () => {
+    let shouldSucceed = false;
+    const { sandbox, createdScripts } = createBrowserChunkSandbox((script) => {
+      setTimeout(() => {
+        if (!shouldSucceed) {
+          script.dispatch('error');
+          return;
+        }
+        sandbox.CodeLabXtermRuntime = {
+          Terminal: function T() {},
+          FitAddon: function F() {},
+          WebLinksAddon: function W() {}
+        };
+        script.dispatch('load');
+      }, 5);
+    });
+    const proto = sandbox.CodeLab.CodeLabWorkbench.prototype;
+    let drawerRenders = 0;
+
+    const fakeWb = {
+      options: { xtermRetryCooldownMs: 40 },
+      container: {},
+      drawerTab: 'terminal',
+      _disposed: false,
+      _isXtermLoadInCooldown: proto._isXtermLoadInCooldown,
+      _requestXtermRuntimeLoad: proto._requestXtermRuntimeLoad,
+      _renderDrawerBody() {
+        drawerRenders++;
+      }
+    };
+
+    fakeWb._requestXtermRuntimeLoad();
+    await new Promise((r) => setTimeout(r, 30));
+    const scriptsAfterFail = createdScripts.length;
+    assert.equal(scriptsAfterFail, 2, 'initial xterm load should attempt + 1 auto-retry');
+    assert.equal(fakeWb._isXtermLoadInCooldown(), true, 'failed load should enter cooldown');
+
+    // Immediate retry during cooldown is suppressed
+    fakeWb._requestXtermRuntimeLoad();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(
+      createdScripts.length,
+      scriptsAfterFail,
+      'retry during cooldown should be skipped'
+    );
+
+    // After cooldown expires, retry runs and recovers
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(fakeWb._isXtermLoadInCooldown(), false, 'cooldown should expire');
+    shouldSucceed = true;
+    fakeWb._requestXtermRuntimeLoad();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(createdScripts.length, 3, 'xterm load must retry after cooldown expires');
+    assert.equal(drawerRenders, 1, 'successful xterm retry must re-render terminal drawer');
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Lazy Bundles Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

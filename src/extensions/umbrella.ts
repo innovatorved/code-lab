@@ -224,13 +224,33 @@ function createLazyExtension(config: LazyExtensionConfig): LazyExtensionFactory 
     }
     const activationPromise = loadModule()
       .then((loaded) => {
-        if (!loaded || workbench._destroyed) return null;
+        if (workbench._destroyed) return null;
+        if (!loaded) {
+          const showToast = workbench._showToast as
+            | ((
+                msg: string,
+                kind?: string,
+                opts?: { actionLabel?: string; onAction?: () => void }
+              ) => void)
+            | undefined;
+          showToast?.(
+            `Failed to load ${config.exportName === 'cppExtension' ? 'C++' : 'Python'} extension.`,
+            'error',
+            { actionLabel: 'Retry', onAction: () => void activateOnWorkbench(workbench, options) }
+          );
+          return null;
+        }
         const result = loaded.factory(workbench, options);
         if (
           workbench.enabledLanguages instanceof Set &&
           (workbench.enabledLanguages as Set<unknown>).size > 1
         ) {
           workbench.hasMultipleLanguages = true;
+        }
+        if (typeof workbench._refreshToolbarAndTabs === 'function') {
+          (workbench._refreshToolbarAndTabs as () => void)();
+        } else if (typeof workbench._refreshLanguageSwitcher === 'function') {
+          (workbench._refreshLanguageSwitcher as () => void)();
         }
         if (
           !workbench._isBooting &&
