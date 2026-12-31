@@ -97,7 +97,7 @@ export function normalizeGlobPattern(pattern: string): string {
     .replace(/\*\*\/\*\*(?!\/)/g, '**');
 }
 
-function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
+function tokenizeGlob(normalizedPattern: string, isPath = true): GlobToken[] | null {
   const tokens: GlobToken[] = [];
   let literalBuf = '';
 
@@ -113,7 +113,13 @@ function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
     const ch = normalizedPattern[i];
     if (ch === '*') {
       flushLiteral();
-      if (normalizedPattern[i + 1] === '*') {
+      if (!isPath) {
+        tokens.push({ kind: 'globstar' });
+        i += 1;
+        while (i < normalizedPattern.length && normalizedPattern[i] === '*') {
+          i += 1;
+        }
+      } else if (normalizedPattern[i + 1] === '*') {
         if (normalizedPattern[i + 2] === '/') {
           tokens.push({ kind: 'globstar-dir' });
           i += 3;
@@ -143,20 +149,30 @@ function tokenizeGlob(normalizedPattern: string): GlobToken[] | null {
   return tokens.length > MAX_GLOB_TOKENS ? null : tokens;
 }
 
+export interface MatchGlobLinearOptions {
+  /** When true (default), `*` and `?` do not cross `/` and `**\/` matches zero or more path segments. */
+  isPath?: boolean;
+}
+
 /**
- * Matches a POSIX path against a glob pattern in bounded O(N * T) time
+ * Matches a string or POSIX path against a glob pattern in bounded O(N * T) time
  * using iterative dynamic programming (zero regex backtracking).
  */
-export function matchGlobLinear(targetPath: string, pattern: string): boolean {
+export function matchGlobLinear(
+  targetPath: string,
+  pattern: string,
+  options: MatchGlobLinearOptions = {}
+): boolean {
   if (pattern.length > MAX_GLOB_PATTERN_LENGTH) {
     return false;
   }
 
-  const normalized = normalizeGlobPattern(pattern);
+  const isPath = options.isPath ?? true;
+  const normalized = isPath ? normalizeGlobPattern(pattern) : pattern.replace(/\*{2,}/g, '*');
   if (normalized === targetPath) return true;
-  if (normalized === '**') return true;
+  if (isPath ? normalized === '**' : normalized === '*') return true;
 
-  const tokens = tokenizeGlob(normalized);
+  const tokens = tokenizeGlob(normalized, isPath);
   if (!tokens) return false;
 
   const n = targetPath.length;
@@ -211,9 +227,9 @@ export function matchGlobLinear(targetPath: string, pattern: string): boolean {
         }
       }
     } else if (tok.kind === 'question') {
-      // Equivalent to `[^/]`: matches a single non-`/` character
+      // Matches a single non-`/` character in path mode, or any single character in non-path mode
       for (let k = 1; k <= n; k++) {
-        if (prev[k - 1] === 1 && targetPath[k - 1] !== '/') {
+        if (prev[k - 1] === 1 && (!isPath || targetPath[k - 1] !== '/')) {
           next[k] = 1;
           anyReachable = true;
         }

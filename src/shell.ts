@@ -243,6 +243,7 @@ const _corePathMod =
   null;
 const _corePosixPath = _corePathMod && _corePathMod.PosixPath;
 const _coreGlobToRegExp = _corePathMod && _corePathMod.globToRegExp;
+const _coreMatchGlobLinear = _corePathMod && _corePathMod.matchGlobLinear;
 
 const PosixPath: any = {
   isAbsolute(p) {
@@ -307,6 +308,10 @@ function globToRegExp(glob, isPathOrOptions: any = true) {
     return _coreGlobToRegExp(glob, isPathOrOptions);
   }
   return _coreGlobToRegExp(glob, { isPath: isPathOrOptions, characterClasses: true });
+}
+
+function matchGlobLinear(target, pattern, options?) {
+  return _coreMatchGlobLinear(target, pattern, options);
 }
 
 /**
@@ -12610,14 +12615,6 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'KEYS') {
     const pat = rest[0] || '*';
-    const re = new RegExp(
-      '^' +
-        pat
-          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-          .replace(/\*/g, '.*')
-          .replace(/\?/g, '.') +
-        '$'
-    );
     const allKeys = Array.from(
       new Set([
         ...Object.keys(state.kv),
@@ -12626,7 +12623,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
         ...Object.keys(state.sets),
         ...Object.keys(state.zsets)
       ])
-    ).filter((k) => re.test(k));
+    ).filter((k) => matchGlobLinear(k, pat, { isPath: false }));
     return { code: 0, stdout: outArray(allKeys), stderr: '' };
   }
   if (cmd === 'HSET') {
@@ -13864,19 +13861,11 @@ class PosixShell {
           let matched = false;
           for (const patTok of clause.patterns || []) {
             const patStr = await this.evaluateWord(patTok, innerCtx.env);
-            if (patStr === '*' || patStr === targetWord) {
-              matched = true;
-              break;
-            }
-            const reg = new RegExp(
-              '^' +
-                patStr
-                  .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                  .replace(/\*/g, '.*')
-                  .replace(/\?/g, '.') +
-                '$'
-            );
-            if (reg.test(targetWord)) {
+            if (
+              patStr === '*' ||
+              patStr === targetWord ||
+              matchGlobLinear(targetWord, patStr, { isPath: false })
+            ) {
               matched = true;
               break;
             }

@@ -27,6 +27,7 @@ const SUITES = [
   'tests/test-all-builds.js',
   'tests/test-vfs-adjacency-index.js',
   'tests/test-expand-glob.js',
+  'tests/test-shell-wildcard-linear.js',
   'tests/test-runtime-advanced.js',
   'tests/test-worker-vfs-deltas.js',
   'tests/test-option1-shell-bun-http.js',

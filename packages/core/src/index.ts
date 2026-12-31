@@ -39,6 +39,7 @@ export {
 
 export {
   type GlobToRegExpOptions,
+  type MatchGlobLinearOptions,
   PosixPath,
   MAX_GLOB_PATTERN_LENGTH,
   normalizeGlobPattern,
