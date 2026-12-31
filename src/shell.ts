@@ -4196,7 +4196,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
         date: new Date(ts).toUTCString(),
         timestamp: ts,
         message: msgText,
-        files: { ...nextHeadFiles }
+        files: Object.freeze({ ...nextHeadFiles })
       });
     }
     gitState.headCommit = shortHash;
@@ -4471,7 +4471,7 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
     }
     gitState.remoteBaseFiles = { ...headFiles };
     if (Array.isArray(gitState.commits) && gitState.commits[0] && newCommitSha) {
-      gitState.commits[0].remoteSha = newCommitSha;
+      gitState.commits[0] = { ...gitState.commits[0], remoteSha: newCommitSha };
     }
     gitState.remoteTracking = {
       branch,
@@ -9038,7 +9038,7 @@ const COREUTILS = {
         date: new Date(commitTs).toUTCString(),
         timestamp: commitTs,
         message: msg,
-        files: Object.assign({}, nextHead)
+        files: Object.freeze(Object.assign({}, nextHead))
       });
       gitState.headCommit = hash;
       stagedMap.clear();

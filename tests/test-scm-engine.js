@@ -958,6 +958,103 @@ async function run() {
     assert.equal(vfs.readFileSync('/workspace/file.ts', 'utf8'), 'const a = 1;\n');
   });
 
+  await test('T6.7: Historical commit.files stay frozen and shared across saveBranchTip, checkoutBranch, and mergeBranch', async () => {
+    const scm = getScmEngine();
+    const gs = scm.createGitState({ 'a.txt': 'v1\n', 'b.txt': 'b1\n' }, 'main');
+    const initCommit = gs.commits[0];
+
+    assert.equal(Object.isFrozen(initCommit.files), true, 'initial commit.files must be frozen');
+    assert.strictEqual(
+      gs.branchHeads.main.commits[0],
+      initCommit,
+      'initial branch tip must share commit record reference'
+    );
+    assert.strictEqual(
+      gs.branchHeads.main.commits[0].files,
+      initCommit.files,
+      'initial branch tip must share commit.files reference'
+    );
+    assert.notStrictEqual(
+      gs.branchHeads.main.commits,
+      gs.commits,
+      'branch tip commits array container must be distinct'
+    );
+    assert.notStrictEqual(
+      gs.branchHeads.main.headFiles,
+      gs.headFiles,
+      'branch tip headFiles must remain cloned and isolated'
+    );
+
+    // Commit on main and verify saveBranchTip shares commit + files references
+    scm.stageFile(gs, 'a.txt', 'v2\n');
+    scm.commitChanges(gs, 'feat: v2 on main');
+    const c1 = gs.commits[0];
+    assert.equal(Object.isFrozen(c1.files), true, 'commitChanges must freeze commit.files');
+    scm.saveBranchTip(gs, 'main');
+    assert.strictEqual(gs.branchHeads.main.commits[0], c1);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, c1.files);
+    assert.strictEqual(gs.branchHeads.main.commits[1], initCommit);
+    assert.strictEqual(gs.branchHeads.main.commits[1].files, initCommit.files);
+
+    // Branch off to feature, commit on feature, and verify shared historical references + isolated headFiles
+    assert.equal(scm.checkoutBranch(gs, 'feature', { create: true }).ok, true);
+    scm.stageFile(gs, 'b.txt', 'b2\n');
+    scm.commitChanges(gs, 'feat: b2 on feature');
+    const featCommit = gs.commits[0];
+    assert.equal(Object.isFrozen(featCommit.files), true);
+    assert.strictEqual(gs.branchHeads.feature.commits[1], c1);
+    assert.strictEqual(gs.branchHeads.feature.commits[1].files, c1.files);
+    assert.strictEqual(gs.branchHeads.feature.commits[2].files, initCommit.files);
+    assert.equal(
+      gs.branchHeads.main.headFiles['b.txt'],
+      'b1\n',
+      'main headFiles must stay isolated'
+    );
+    assert.equal(gs.branchHeads.feature.headFiles['b.txt'], 'b2\n');
+
+    // Switch back to main via checkoutBranch and verify commit references are preserved
+    assert.equal(scm.checkoutBranch(gs, 'main').ok, true);
+    assert.strictEqual(gs.commits[0], c1);
+    assert.strictEqual(gs.commits[0].files, c1.files);
+    assert.strictEqual(gs.commits[1].files, initCommit.files);
+    assert.notStrictEqual(gs.commits, gs.branchHeads.main.commits);
+
+    // Fast-forward merge feature into main
+    const shellLike = { gitState: gs, cwd: '/workspace', vfs: null };
+    const ffRes = scm.mergeBranch(shellLike, 'feature');
+    assert.equal(ffRes.ok, true);
+    assert.equal(ffRes.fastForward, true);
+    assert.strictEqual(gs.commits[0], featCommit);
+    assert.strictEqual(gs.commits[0].files, featCommit.files);
+    assert.strictEqual(gs.commits[1].files, c1.files);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, featCommit.files);
+
+    // Diverge main and feature, then perform a 3-way merge
+    scm.stageFile(gs, 'a.txt', 'v3-main\n');
+    scm.commitChanges(gs, 'feat: v3 on main');
+    const mainDiverge = gs.commits[0];
+
+    assert.equal(scm.checkoutBranch(gs, 'feature').ok, true);
+    scm.stageFile(gs, 'b.txt', 'b3-feature\n');
+    scm.commitChanges(gs, 'feat: b3 on feature');
+
+    assert.equal(scm.checkoutBranch(gs, 'main').ok, true);
+    const mergeRes = scm.mergeBranch(shellLike, 'feature');
+    assert.equal(mergeRes.ok, true);
+    assert.equal(mergeRes.fastForward, false);
+    const mergeCommit = gs.commits[0];
+    assert.equal(
+      Object.isFrozen(mergeCommit.files),
+      true,
+      '3-way merge commit.files must be frozen'
+    );
+    assert.strictEqual(gs.branchHeads.main.commits[0], mergeCommit);
+    assert.strictEqual(gs.branchHeads.main.commits[0].files, mergeCommit.files);
+    assert.strictEqual(gs.commits[1], mainDiverge);
+    assert.strictEqual(gs.commits[1].files, mainDiverge.files);
+    assert.strictEqual(gs.commits[2].files, featCommit.files);
+  });
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`Git SCM Suite Complete: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

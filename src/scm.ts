@@ -698,12 +698,7 @@ export function saveBranchTip(gitState: GitState, branchName = gitState.branch):
   }
   const repoRoot = gitState.repoRoot || '/workspace';
   const headCopy = cleanFileMap(gitState.headFiles || gitState.headSnapshot || {}, repoRoot);
-  const commitsCopy = Array.isArray(gitState.commits)
-    ? gitState.commits.map((c) => ({
-        ...c,
-        ...(c.files ? { files: { ...c.files } } : {})
-      }))
-    : [];
+  const commitsCopy = Array.isArray(gitState.commits) ? gitState.commits.slice() : [];
   gitState.branchHeads[branchName] = {
     headCommit: gitState.headCommit || '',
     headFiles: headCopy,
@@ -777,7 +772,7 @@ export function createGitState(
           timestamp: now,
           author: 'CodeLab Developer <dev@codelab.internal>',
           date: new Date(now).toUTCString(),
-          files: { ..._headFiles }
+          files: Object.freeze({ ..._headFiles })
         }
       ]
     : [];
@@ -790,7 +785,7 @@ export function createGitState(
           [branch]: {
             headCommit: _headCommit,
             headFiles: { ..._headFiles },
-            commits: _commits.map((c) => ({ ...c, files: { ..._headFiles } }))
+            commits: _commits.slice()
           }
         }
       : {},
@@ -1427,7 +1422,7 @@ export function commitChanges(
     timestamp,
     author,
     date: new Date(timestamp).toUTCString(),
-    files: { ...syncedHead },
+    files: Object.freeze({ ...syncedHead }),
     parents: parentHashes
   };
 
@@ -1932,10 +1927,7 @@ export function checkoutBranch(
   gs.branch = trimmed;
   ensureBranchList(gs, trimmed);
   if (tip) {
-    gs.commits = tip.commits.map((c) => ({
-      ...c,
-      ...(c.files ? { files: { ...c.files } } : {})
-    }));
+    gs.commits = Array.isArray(tip.commits) ? tip.commits.slice() : [];
     gs.headCommit = tip.headCommit;
     syncGitHead(gs, nextHead);
     if (tip.remoteBaseCommitSha !== undefined) {
@@ -2486,10 +2478,7 @@ export function mergeBranch(
       writeVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, text, shell);
       if (workspaceFiles) workspaceFiles[rel] = text;
     }
-    gs.commits = srcTip.commits.map((c) => ({
-      ...c,
-      ...(c.files ? { files: { ...c.files } } : {})
-    }));
+    gs.commits = Array.isArray(srcTip.commits) ? srcTip.commits.slice() : [];
     gs.headCommit = srcTip.headCommit;
     syncGitHead(gs, nextHead);
     saveBranchTip(gs, gs.branch);
@@ -2577,7 +2566,7 @@ export function mergeBranch(
     timestamp: ts,
     author: 'CodeLab Developer <dev@codelab.internal>',
     date: new Date(ts).toUTCString(),
-    files: { ...synced },
+    files: Object.freeze({ ...synced }),
     parents: [gs.headCommit, srcTip.headCommit].filter(Boolean)
   });
   gs.headCommit = hash;
@@ -3138,7 +3127,7 @@ export async function hydrateFromIsoGitRepo(
     });
     gs.branches = branches.length > 0 ? branches : [String(currentBranch)];
     if (commits.length > 0) {
-      commits[0].files = { ...liveTree };
+      commits[0].files = Object.freeze({ ...liveTree });
       gs.commits = commits;
       gs.headCommit = commits[0].hash;
       syncGitHead(gs, liveTree);

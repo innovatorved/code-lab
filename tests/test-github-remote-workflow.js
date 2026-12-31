@@ -601,6 +601,93 @@ function createMockGitHubServer(initialState = {}) {
     }
   );
 
+  await runTest(
+    'pushGitHubRemote updates remoteSha via copy-on-write without mutating shared branch tips and pullGitHubRemote freezes commit.files',
+    async () => {
+      const mock = createMockGitHubServer();
+      const vfs = createVirtualFs({});
+      const shell = createPosixShell({ vfs, fetchImpl: mock.fetchImpl });
+      setGitHubToken('ghp_cow_test_token');
+
+      assert.equal((await shell.execute('git clone acme/demo .')).code, 0);
+
+      // Make a local commit on main
+      vfs.writeFileSync('/workspace/README.md', '# Updated locally\n');
+      assert.equal((await shell.execute('git add README.md')).code, 0);
+      assert.equal((await shell.execute('git commit -m "feat: local edit"')).code, 0);
+
+      // Create a second branch at the same commit, then switch back to main
+      assert.equal((await shell.execute('git checkout -b backup')).code, 0);
+      assert.equal((await shell.execute('git checkout main')).code, 0);
+
+      const prePushCommit = shell.gitState.commits[0];
+      const backupTipCommit = shell.gitState.branchHeads.backup.commits[0];
+      assert.strictEqual(
+        prePushCommit,
+        backupTipCommit,
+        'main and backup should share the same immutable commit record before push'
+      );
+      assert.equal(Object.isFrozen(prePushCommit.files), true);
+      assert.equal(backupTipCommit.remoteSha, undefined);
+
+      // Push main — copy-on-write must replace gitState.commits[0] without mutating backup's commit record
+      const pushRes = await shell.execute('git push');
+      assert.equal(pushRes.code, 0, pushRes.stderr);
+      const pushedSha = mock.refs.main;
+      assert.ok(pushedSha);
+
+      const postPushMainCommit = shell.gitState.commits[0];
+      assert.equal(postPushMainCommit.remoteSha, pushedSha);
+      assert.equal(shell.gitState.branchHeads.main.commits[0].remoteSha, pushedSha);
+      assert.notStrictEqual(
+        postPushMainCommit,
+        backupTipCommit,
+        'pushGitHubRemote must replace commits[0] via copy-on-write'
+      );
+      assert.equal(
+        shell.gitState.branchHeads.backup.commits[0].remoteSha,
+        undefined,
+        'updating remoteSha on main must not corrupt the shared backup branch tip'
+      );
+      assert.strictEqual(
+        postPushMainCommit.files,
+        backupTipCommit.files,
+        'frozen files snapshot reference should remain shared across branches'
+      );
+
+      // Advance remote and pull; verify pulled commit.files is frozen
+      const nextRemoteSha = '9999999999999999999999999999999999999999';
+      mock.refs.main = nextRemoteSha;
+      mock.commits[nextRemoteSha] = {
+        sha: nextRemoteSha,
+        message: 'remote: update README',
+        tree: { sha: '8888888888888888888888888888888888888888' },
+        parents: [{ sha: pushedSha }],
+        author: {
+          name: 'acme',
+          email: 'acme@users.noreply.github.com',
+          date: '2026-01-02T00:00:00Z'
+        }
+      };
+      mock.rawFiles['README.md'] = '# Remote update\n';
+      mock.setCompare({
+        status: 'ahead',
+        ahead_by: 1,
+        behind_by: 0,
+        commits: [{ sha: nextRemoteSha, commit: { message: 'remote: update README' } }],
+        files: [{ filename: 'README.md', status: 'modified' }]
+      });
+
+      const pullRes = await shell.execute('git pull');
+      assert.equal(pullRes.code, 0, pullRes.stderr);
+      assert.equal(
+        Object.isFrozen(shell.gitState.commits[0].files),
+        true,
+        'pullGitHubRemote must freeze pulled commit.files snapshot'
+      );
+    }
+  );
+
   console.log(`\nGitHub remote workflow tests: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();
