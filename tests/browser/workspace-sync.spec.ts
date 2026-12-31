@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort());
   await page.route('https://unpkg.com/**', (route) => route.abort());
   await page.route('https://esm.sh/**', (route) => route.abort());
+  await page.route('https://api.github.com/**', (route) => route.abort());
 });
 
 test('switching from ?demo=sql clears demo param, updates session storage, and survives reload', async ({
@@ -295,4 +296,156 @@ test('deleting recent workspaces from modal and Welcome Tab requires confirmatio
   await expect
     .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
     .not.toBe(wsB);
+});
+
+test('switching from ?demo=sql to a cached repository syncs URL, top bar label, session metadata, and survives reload', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide?demo=sql');
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe('sql-studio-demo');
+
+  const cachedRepo = 'mdn/todo-react';
+  const cachedLabId = 'repo-mdn-todo-react';
+
+  // Seed saved files for the cached repository so executeClone takes the cached fast path.
+  await page.evaluate((labId) => {
+    localStorage.setItem(
+      `sd-codelab-v1:${labId}`,
+      JSON.stringify({
+        mode: 'sandbox',
+        lang: 'js',
+        hasSnapshot: { 'sandbox:js': true },
+        customFiles: {
+          'sandbox:js': {
+            'README.md': '# Cached Todo React\n',
+            'src/App.jsx': 'export default function App() { return "cached"; }\n'
+          }
+        },
+        updatedAt: Date.now()
+      })
+    );
+  }, cachedLabId);
+
+  // Open the launcher and click the cached repository chip.
+  await page.click('#open-launcher-btn');
+  await expect(page.locator('#landing-overlay')).not.toHaveClass(/hidden/);
+  await page.click(`.chip-item[data-repo="${cachedRepo}"]`);
+
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(cachedLabId);
+
+  // URL must drop ?demo=sql and reflect the cached repository and workspace.
+  const urlAfterSwitch = new URL(page.url());
+  expect(urlAfterSwitch.searchParams.get('demo')).toBeNull();
+  expect(urlAfterSwitch.searchParams.get('repo')).toBe(cachedRepo);
+  expect(urlAfterSwitch.searchParams.get('workspace')).toBe(cachedLabId);
+
+  // Top bar workspace label must display the repository name instead of the raw slug.
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(cachedRepo);
+
+  // Session metadata must record mode/kind/repo/labId for the cached repository.
+  const sessionAfterSwitch = await page.evaluate((key) => {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  }, SESSION_STORAGE_KEY);
+  expect(sessionAfterSwitch).not.toBeNull();
+  expect(sessionAfterSwitch.mode).toBe('repo');
+  expect(sessionAfterSwitch.kind).toBe('repo');
+  expect(sessionAfterSwitch.repo).toBe(cachedRepo);
+  expect(sessionAfterSwitch.labId).toBe(cachedLabId);
+
+  // Reloading must stay on the cached repository with its readable label instead of reverting to SQL Studio.
+  await page.reload();
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(cachedLabId);
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(cachedRepo);
+  const restoredReadme = await page.evaluate(
+    () => (window as any).__codelabIde?.files?.['README.md']
+  );
+  expect(restoredReadme).toContain('Cached Todo React');
+});
+
+test('loading ?workspace=repo-<slug> directly restores readable repository title from saved workspace metadata and falls back safely', async ({
+  page
+}) => {
+  await page.goto('/cloud-ide?blank=1');
+  await expect(page.locator('.codelab-workbench')).toBeVisible();
+
+  const repoLabId = 'repo-acme-demo-app';
+  const repoSlug = 'acme/demo-app';
+
+  // Seed saved files and WorkspaceStorage registry metadata, then clear session storage.
+  await page.evaluate(
+    ({ labId, repo, sessionKey }) => {
+      localStorage.setItem(
+        `sd-codelab-v1:${labId}`,
+        JSON.stringify({
+          mode: 'sandbox',
+          lang: 'js',
+          hasSnapshot: { 'sandbox:js': true },
+          customFiles: {
+            'sandbox:js': {
+              'index.js': 'console.log("hydrated repo");\n'
+            }
+          },
+          updatedAt: Date.now()
+        })
+      );
+      const wsStorage = (window as any).CodeLab?.WorkspaceStorage;
+      wsStorage.upsertWorkspaceMeta({
+        labId,
+        title: repo,
+        kind: 'repo',
+        repo,
+        fileCount: 1,
+        updatedAt: Date.now()
+      });
+      localStorage.removeItem(sessionKey);
+    },
+    { labId: repoLabId, repo: repoSlug, sessionKey: SESSION_STORAGE_KEY }
+  );
+
+  // Direct navigation to ?workspace=repo-acme-demo-app must restore the readable title and repo metadata.
+  await page.goto(`/cloud-ide?workspace=${repoLabId}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(repoLabId);
+
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(repoSlug);
+  const hydratedState = await page.evaluate((key) => {
+    const ide = (window as any).__codelabIde;
+    const rawSession = localStorage.getItem(key);
+    return {
+      title: ide?.title,
+      optionRepo: ide?.options?.repo || ide?.repo || null,
+      session: rawSession ? JSON.parse(rawSession) : null
+    };
+  }, SESSION_STORAGE_KEY);
+
+  expect(hydratedState.title).toBe(repoSlug);
+  expect(hydratedState.optionRepo).toBe(repoSlug);
+  expect(hydratedState.session).not.toBeNull();
+  expect(hydratedState.session.mode).toBe('repo');
+  expect(hydratedState.session.kind).toBe('repo');
+  expect(hydratedState.session.repo).toBe(repoSlug);
+  expect(hydratedState.session.labId).toBe(repoLabId);
+
+  // Direct navigation to an unregistered repo-* slug must fall back safely to the workspace ID without throwing.
+  const unregisteredLabId = 'repo-unregistered-slug';
+  await page.goto(`/cloud-ide?workspace=${unregisteredLabId}`);
+  await expect(page.locator('#landing-overlay')).toHaveClass(/hidden/);
+  await expect
+    .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+    .toBe(unregisteredLabId);
+  await expect(page.locator('#cloud-topbar-workspace')).toHaveText(unregisteredLabId);
 });
