@@ -77,8 +77,15 @@ test('A3: Statusbar SCM and Problems buttons match visible text in aria-label', 
   const src = fs.readFileSync(path.join(ROOT, 'src', 'workbench.ts'), 'utf8');
   assert.ok(
     src.includes(
-      'data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut(\'Source Control\', \'workbench.view.scm\'))}" aria-label="git — Source Control"'
-    )
+      'data-cl-action="statusbar-scm" title="${escapeHtml(this._formatTitleWithShortcut(\'Source Control\', \'workbench.view.scm\'))}" aria-label="${escapeHtml(scmAriaLabel)}"${hasActiveRepo ? \'\' : \' hidden style="display:none"\'}'
+    ),
+    'statusbar-scm button must default to hidden when no Git repository is active'
+  );
+  assert.ok(
+    src.includes(
+      "const scmAriaLabel = hasActiveRepo\n                  ? `${gitBranch} — Source Control`\n                  : 'Source Control';"
+    ) || src.includes('? `${gitBranch} — Source Control`'),
+    'statusbar-scm initial aria-label must match active branch text when initialized'
   );
   assert.ok(
     src.includes(
@@ -86,6 +93,7 @@ test('A3: Statusbar SCM and Problems buttons match visible text in aria-label', 
     )
   );
   assert.ok(src.includes("scmBtn.setAttribute('aria-label', `${gitBranch} — Source Control`)"));
+  assert.ok(src.includes("scmBtn.setAttribute('aria-label', 'Source Control')"));
   assert.ok(src.includes("probsBtn.setAttribute('aria-label', `${probsText} — Problems`)"));
 });
 
