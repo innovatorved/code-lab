@@ -2060,7 +2060,12 @@ class CodeLabWorkbench {
       port: null,
       path: '/',
       url: '',
-      frameMode: 'desktop', // 'desktop' | 'tablet' | 'mobile'
+      frameMode: 'desktop', // 'desktop' | 'tablet' | 'mobile' | 'custom'
+      viewportWidth: null,
+      viewportHeight: null,
+      orientation: 'portrait', // 'portrait' | 'landscape'
+      zoomMode: 'auto', // 'auto' | number
+      computedScale: 1,
       dockMode: explicitPreviewDock || savedPreviewDock || this._resolveResponsivePreviewDockMode(), // 'bottom' | 'split'
       maximized: false,
       consoleOpen: false,
@@ -2079,6 +2084,7 @@ class CodeLabWorkbench {
       stale: false,
       autoReload: true
     };
+    this._previewViewportResizeObserver = null;
     this._previewEvalSeq = 0;
     this._pendingPreviewEvals = new Map();
     this.previewHistory = [];
@@ -17158,14 +17164,185 @@ class CodeLabWorkbench {
     return this._loadPreviewFrame();
   }
 
-  _previewSetFrameMode(mode) {
-    if (!['desktop', 'tablet', 'mobile'].includes(mode)) return;
-    this.previewState.frameMode = mode;
+  _previewClampDimension(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    return Math.min(2560, Math.max(240, Math.round(num)));
+  }
+
+  _previewApplyViewportStateInPlace() {
+    const hasPreview = Boolean(this.container && this.container.querySelector('.codelab-preview'));
+    if (hasPreview) {
+      this._renderWebPreviewControls();
+      return;
+    }
     this._renderDrawerBody();
     if (this.previewState.dockMode === 'split') {
       const splitHost = this.container ? this.container.querySelector('#cl-preview-split') : null;
       if (splitHost) this._renderWebPreview(splitHost);
     }
+  }
+
+  _previewSetFrameMode(mode) {
+    if (!['desktop', 'tablet', 'mobile', 'custom'].includes(mode)) return;
+    this.previewState.frameMode = mode;
+    if (mode === 'tablet') {
+      this.previewState.viewportWidth = 768;
+      this.previewState.viewportHeight = 1024;
+      this.previewState.orientation = 'portrait';
+    } else if (mode === 'mobile') {
+      this.previewState.viewportWidth = 375;
+      this.previewState.viewportHeight = 667;
+      this.previewState.orientation = 'portrait';
+    } else if (mode === 'desktop') {
+      this.previewState.viewportWidth = null;
+      this.previewState.viewportHeight = null;
+      this.previewState.orientation = 'portrait';
+    } else if (mode === 'custom') {
+      const w = this._previewClampDimension(this.previewState.viewportWidth) || 768;
+      const h = this._previewClampDimension(this.previewState.viewportHeight) || 1024;
+      this.previewState.viewportWidth = w;
+      this.previewState.viewportHeight = h;
+      this.previewState.orientation = w > h ? 'landscape' : 'portrait';
+    }
+    this._previewApplyViewportStateInPlace();
+  }
+
+  _previewSetCustomDimensions(width, height) {
+    const clampedW = this._previewClampDimension(width);
+    const clampedH = this._previewClampDimension(height);
+    if (clampedW === null && clampedH === null) {
+      this._renderWebPreviewControls();
+      return;
+    }
+    const nextW =
+      clampedW !== null
+        ? clampedW
+        : this._previewClampDimension(this.previewState.viewportWidth) || 768;
+    const nextH =
+      clampedH !== null
+        ? clampedH
+        : this._previewClampDimension(this.previewState.viewportHeight) || 1024;
+    this.previewState.frameMode = 'custom';
+    this.previewState.viewportWidth = nextW;
+    this.previewState.viewportHeight = nextH;
+    this.previewState.orientation = nextW > nextH ? 'landscape' : 'portrait';
+    this._previewApplyViewportStateInPlace();
+  }
+
+  _previewRotateViewport() {
+    if (this.previewState.frameMode === 'desktop') return;
+    const curW = this._previewClampDimension(this.previewState.viewportWidth);
+    const curH = this._previewClampDimension(this.previewState.viewportHeight);
+    if (curW === null || curH === null) return;
+    this.previewState.viewportWidth = curH;
+    this.previewState.viewportHeight = curW;
+    this.previewState.orientation =
+      this.previewState.orientation === 'landscape' ? 'portrait' : 'landscape';
+    this._previewApplyViewportStateInPlace();
+  }
+
+  _previewSetZoom(zoom) {
+    if (zoom === 'auto') {
+      this.previewState.zoomMode = 'auto';
+    } else {
+      const parsed = Number(zoom);
+      if (!Number.isFinite(parsed) || parsed <= 0) return;
+      this.previewState.zoomMode = Math.min(2, Math.max(0.25, parsed));
+    }
+    this._previewApplyViewportStateInPlace();
+  }
+
+  _observePreviewViewport(viewportEl) {
+    if (this._previewViewportResizeObserver) {
+      this._previewViewportResizeObserver.disconnect();
+      this._previewViewportResizeObserver = null;
+    }
+    if (typeof ResizeObserver !== 'undefined' && viewportEl) {
+      this._previewViewportResizeObserver = new ResizeObserver(() => {
+        this._updatePreviewViewportScale();
+      });
+      this._previewViewportResizeObserver.observe(viewportEl);
+    }
+  }
+
+  _updatePreviewViewportScale() {
+    if (!this.container) return 1;
+    const viewport = this.container.querySelector('#cl-preview-viewport');
+    const stage = this.container.querySelector('#cl-preview-stage');
+    const iframe = this.container.querySelector('#cl-preview-iframe');
+    const zoomSelect = this.container.querySelector('#cl-preview-zoom-select');
+    const autoOption = zoomSelect ? zoomSelect.querySelector('option[value="auto"]') : null;
+
+    if (!viewport || !stage || !iframe) return 1;
+
+    const mode = this.previewState.frameMode;
+    const targetWidth = this._previewClampDimension(this.previewState.viewportWidth);
+    const targetHeight = this._previewClampDimension(this.previewState.viewportHeight);
+
+    if (mode === 'desktop' || targetWidth === null || targetHeight === null) {
+      stage.style.width = '100%';
+      stage.style.height = '100%';
+      iframe.style.width = '100%';
+      iframe.style.height = '100%';
+      iframe.style.transform = 'none';
+      iframe.style.transformOrigin = '';
+      this.previewState.computedScale = 1;
+      viewport.setAttribute('data-scale', '1');
+      if (autoOption) autoOption.textContent = 'Auto';
+      return 1;
+    }
+
+    let scale = 1;
+    if (this.previewState.zoomMode === 'auto') {
+      const rawW = Number(viewport.clientWidth) || 0;
+      const rawH = Number(viewport.clientHeight) || 0;
+      let padX = 0;
+      let padY = 0;
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        try {
+          const cs = window.getComputedStyle(viewport);
+          if (cs) {
+            padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+            padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+          }
+        } catch (err) {
+          this.logger.debug('Unable to read computed preview viewport padding.', err);
+        }
+      }
+      const availableW = Math.max(0, rawW - padX);
+      const availableH = Math.max(0, rawH - padY);
+
+      if (availableW > 0 && availableH > 0) {
+        scale = Math.max(0.25, Math.min(1, availableW / targetWidth, availableH / targetHeight));
+      } else if (availableW > 0) {
+        scale = Math.max(0.25, Math.min(1, availableW / targetWidth));
+      } else if (availableH > 0) {
+        scale = Math.max(0.25, Math.min(1, availableH / targetHeight));
+      } else {
+        scale = 1;
+      }
+    } else {
+      const explicit = Number(this.previewState.zoomMode);
+      scale = Number.isFinite(explicit) && explicit > 0 ? Math.min(2, Math.max(0.25, explicit)) : 1;
+    }
+
+    const scaledWidth = Math.floor(targetWidth * scale * 100) / 100;
+    const scaledHeight = Math.floor(targetHeight * scale * 100) / 100;
+
+    iframe.style.width = `${targetWidth}px`;
+    iframe.style.height = `${targetHeight}px`;
+    iframe.style.transformOrigin = 'top left';
+    iframe.style.transform = `scale(${scale})`;
+    stage.style.width = `${scaledWidth}px`;
+    stage.style.height = `${scaledHeight}px`;
+    this.previewState.computedScale = scale;
+    viewport.setAttribute('data-scale', String(scale));
+    if (autoOption) {
+      autoOption.textContent =
+        this.previewState.zoomMode === 'auto' ? `Auto (${Math.round(scale * 100)}%)` : 'Auto';
+    }
+    return scale;
   }
 
   _togglePreviewDock() {
@@ -17220,6 +17397,7 @@ class CodeLabWorkbench {
     if (maxBtn) {
       maxBtn.classList.toggle('active', Boolean(this.previewState.maximized));
     }
+    this._updatePreviewViewportScale();
   }
 
   _pushPreviewConsoleEntry(entry) {
@@ -17647,10 +17825,44 @@ class CodeLabWorkbench {
   }
 
   _renderWebPreviewControls() {
+    if (!this.container) return;
     const viewport = this.container.querySelector('#cl-preview-viewport');
     if (viewport) {
       viewport.className = `codelab-preview-viewport codelab-preview-viewport--${this.previewState.frameMode}`;
     }
+    const modeBtns = this.container.querySelectorAll('[data-cl-action="preview-mode"]');
+    for (const btn of modeBtns) {
+      const isActive = btn.dataset && btn.dataset.mode === this.previewState.frameMode;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+    const isDesktop = this.previewState.frameMode === 'desktop';
+    const widthInput = this.container.querySelector('#cl-preview-width-input');
+    if (widthInput) {
+      widthInput.value =
+        !isDesktop && this.previewState.viewportWidth
+          ? String(this.previewState.viewportWidth)
+          : '';
+    }
+    const heightInput = this.container.querySelector('#cl-preview-height-input');
+    if (heightInput) {
+      heightInput.value =
+        !isDesktop && this.previewState.viewportHeight
+          ? String(this.previewState.viewportHeight)
+          : '';
+    }
+    const rotateBtn = this.container.querySelector('[data-cl-action="preview-rotate"]');
+    if (rotateBtn) {
+      rotateBtn.disabled = isDesktop;
+      const isLandscape = !isDesktop && this.previewState.orientation === 'landscape';
+      rotateBtn.classList.toggle('active', isLandscape);
+      rotateBtn.setAttribute('aria-pressed', isLandscape ? 'true' : 'false');
+    }
+    const zoomSelect = this.container.querySelector('#cl-preview-zoom-select');
+    if (zoomSelect) {
+      zoomSelect.value = String(this.previewState.zoomMode || 'auto');
+    }
+    this._updatePreviewViewportScale();
     const backBtn = this.container.querySelector('[data-cl-action="preview-back"]');
     if (backBtn) backBtn.disabled = this.previewHistoryIdx <= 0;
     const fwdBtn = this.container.querySelector('[data-cl-action="preview-forward"]');
@@ -17720,7 +17932,7 @@ class CodeLabWorkbench {
       }
     }
 
-    const renderKey = `${this.previewState.port}|${this.previewState.path}|${this.previewState.frameMode}|${this.previewState.dockMode}|${this._previewSwReady}`;
+    const renderKey = `${this.previewState.port}|${this.previewState.path}|${this.previewState.dockMode}|${this._previewSwReady}`;
     if (
       targetHost.querySelector &&
       targetHost.querySelector('.codelab-preview') &&
@@ -17790,9 +18002,22 @@ class CodeLabWorkbench {
             <select class="codelab-preview-port-select" data-cl-action="preview-port-change" aria-label="Preview port">${portOptions}</select>
             <input type="text" class="codelab-preview-url-input" id="cl-preview-url-input" value="${escapeHtml(this.previewState.url)}" placeholder="127.0.0.1:3000/ or https://example.com" aria-label="Preview URL" title="Localhost/virtual ports load in-frame; public URLs open in a new tab" />
             <div class="codelab-preview-modes">
-              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'desktop' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="desktop" title="Desktop">${CL_ICONS.monitor || '▭'}</button>
-              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'tablet' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="tablet" title="Tablet">${CL_ICONS.tablet || '▢'}</button>
-              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'mobile' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="mobile" title="Mobile">${CL_ICONS.smartphone || '▯'}</button>
+              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'desktop' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="desktop" aria-pressed="${this.previewState.frameMode === 'desktop' ? 'true' : 'false'}" title="Desktop">${CL_ICONS.monitor || '▭'}</button>
+              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'tablet' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="tablet" aria-pressed="${this.previewState.frameMode === 'tablet' ? 'true' : 'false'}" title="Tablet (768×1024)">${CL_ICONS.tablet || '▢'}</button>
+              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode === 'mobile' ? 'active' : ''}" data-cl-action="preview-mode" data-mode="mobile" aria-pressed="${this.previewState.frameMode === 'mobile' ? 'true' : 'false'}" title="Mobile (375×667)">${CL_ICONS.smartphone || '▯'}</button>
+            </div>
+            <div class="codelab-preview-viewport-controls">
+              <input type="number" class="codelab-preview-dim-input" id="cl-preview-width-input" data-cl-action="preview-width-change" min="240" max="2560" step="1" value="${this.previewState.frameMode !== 'desktop' && this.previewState.viewportWidth ? this.previewState.viewportWidth : ''}" placeholder="W" aria-label="Viewport width (px)" title="Viewport width (240–2560px)" />
+              <span class="codelab-preview-dim-sep" aria-hidden="true">×</span>
+              <input type="number" class="codelab-preview-dim-input" id="cl-preview-height-input" data-cl-action="preview-height-change" min="240" max="2560" step="1" value="${this.previewState.frameMode !== 'desktop' && this.previewState.viewportHeight ? this.previewState.viewportHeight : ''}" placeholder="H" aria-label="Viewport height (px)" title="Viewport height (240–2560px)" />
+              <button type="button" class="codelab-preview-btn ${this.previewState.frameMode !== 'desktop' && this.previewState.orientation === 'landscape' ? 'active' : ''}" data-cl-action="preview-rotate" aria-label="Rotate viewport" aria-pressed="${this.previewState.frameMode !== 'desktop' && this.previewState.orientation === 'landscape' ? 'true' : 'false'}" title="Rotate viewport" ${this.previewState.frameMode === 'desktop' ? 'disabled' : ''}>${CL_ICONS.rotate || '↻'}</button>
+              <select class="codelab-preview-zoom-select" id="cl-preview-zoom-select" data-cl-action="preview-zoom-change" aria-label="Viewport zoom" title="Viewport zoom">
+                <option value="auto" ${this.previewState.zoomMode === 'auto' ? 'selected' : ''}>Auto</option>
+                <option value="0.5" ${Number(this.previewState.zoomMode) === 0.5 ? 'selected' : ''}>50%</option>
+                <option value="0.75" ${Number(this.previewState.zoomMode) === 0.75 ? 'selected' : ''}>75%</option>
+                <option value="1" ${Number(this.previewState.zoomMode) === 1 ? 'selected' : ''}>100%</option>
+                <option value="1.25" ${Number(this.previewState.zoomMode) === 1.25 ? 'selected' : ''}>125%</option>
+              </select>
             </div>
             <span class="codelab-preview-csp" id="cl-preview-csp-badge" title="${escapeHtml(cspBadgeTitle)}">${escapeHtml(cspBadge)}</span>
             <span class="codelab-preview-csp codelab-preview-csp--blocked" id="cl-preview-csp-status" role="status" hidden></span>
@@ -17808,7 +18033,9 @@ class CodeLabWorkbench {
             <button type="button" class="codelab-btn codelab-btn--sm" data-cl-action="preview-popout" title="${escapeHtml(popoutTitle)}" ${swReady ? '' : 'disabled aria-disabled="true"'}>${CL_ICONS.externalLink || '↗'} <span>Pop Out</span></button>
           </div>
           <div class="codelab-preview-viewport codelab-preview-viewport--${this.previewState.frameMode}" id="cl-preview-viewport">
-            <iframe class="codelab-preview-iframe" id="cl-preview-iframe" sandbox="allow-scripts allow-forms allow-modals" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'" referrerpolicy="no-referrer-when-downgrade" title="Web Preview"></iframe>
+            <div class="codelab-preview-stage" id="cl-preview-stage">
+              <iframe class="codelab-preview-iframe" id="cl-preview-iframe" sandbox="allow-scripts allow-forms allow-modals" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'" referrerpolicy="no-referrer-when-downgrade" title="Web Preview"></iframe>
+            </div>
           </div>
           <div class="codelab-preview-console" id="cl-preview-console" style="display:${this.previewState.consoleOpen ? 'flex' : 'none'}">
             <div class="codelab-preview-console__bar">
@@ -17852,10 +18079,11 @@ class CodeLabWorkbench {
           }
         </div>
       `;
+    this._observePreviewViewport(
+      this.container ? this.container.querySelector('#cl-preview-viewport') : null
+    );
+    this._renderWebPreviewControls();
     this._updatePreviewCspStatus();
-    this._updatePreviewConsoleUI();
-    this._updatePreviewAutoReloadUI();
-    this._updatePreviewPopoutUI();
     this._loadPreviewFrame();
   }
 
@@ -22640,6 +22868,8 @@ class CodeLabWorkbench {
           this._togglePreviewAutoReload();
         } else if (action === 'preview-mode') {
           this._previewSetFrameMode(actionBtn.dataset.mode);
+        } else if (action === 'preview-rotate') {
+          this._previewRotateViewport();
         } else if (action === 'preview-popout') {
           this._popoutPreview();
         } else if (action === 'preview-dock-toggle') {
@@ -22860,6 +23090,30 @@ class CodeLabWorkbench {
           : null;
       if (previewPortSelect) {
         this._openWebPreview(Number(previewPortSelect.value));
+        return;
+      }
+      const previewWidthInput =
+        e.target && typeof e.target.closest === 'function'
+          ? e.target.closest('[data-cl-action="preview-width-change"]')
+          : null;
+      if (previewWidthInput) {
+        this._previewSetCustomDimensions(previewWidthInput.value, this.previewState.viewportHeight);
+        return;
+      }
+      const previewHeightInput =
+        e.target && typeof e.target.closest === 'function'
+          ? e.target.closest('[data-cl-action="preview-height-change"]')
+          : null;
+      if (previewHeightInput) {
+        this._previewSetCustomDimensions(this.previewState.viewportWidth, previewHeightInput.value);
+        return;
+      }
+      const previewZoomSelect =
+        e.target && typeof e.target.closest === 'function'
+          ? e.target.closest('[data-cl-action="preview-zoom-change"]')
+          : null;
+      if (previewZoomSelect) {
+        this._previewSetZoom(previewZoomSelect.value);
         return;
       }
       const checkbox = e.target.closest('.codelab-task-checkbox');
@@ -40446,6 +40700,10 @@ class CodeLabWorkbench {
     if (this._tabsResizeObserver) {
       this._tabsResizeObserver.disconnect();
       this._tabsResizeObserver = null;
+    }
+    if (this._previewViewportResizeObserver) {
+      this._previewViewportResizeObserver.disconnect();
+      this._previewViewportResizeObserver = null;
     }
     if (
       this._swMessageHandler &&
