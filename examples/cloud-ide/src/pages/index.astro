@@ -1809,8 +1809,22 @@
             }
             if (launchSeq !== pendingLaunchSeq) return;
           }
-          const ide = ensureIde({ labId });
-          saveSessionMeta({ mode: 'repo', repo: targetRepo, labId });
+          const ide = ensureIde({ labId, title: targetRepo });
+          const activeLabId = (ide && ide.labId) || labId;
+          if (ide) {
+            ide.repo = targetRepo;
+            ide.title = targetRepo;
+            if (typeof ide._registerWorkspaceMetaInStorage === 'function') {
+              ide._registerWorkspaceMetaInStorage({
+                repo: targetRepo,
+                title: targetRepo,
+                kind: 'repo'
+              });
+            }
+          }
+          replaceUrlParams({ repo: targetRepo, workspace: activeLabId });
+          saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: activeLabId });
+          updateTopbarWorkspaceLabel(targetRepo);
           hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {
@@ -2484,13 +2498,78 @@
           return ide;
         }
         const isBlank = targetWorkspaceId.startsWith('workspace-') || targetWorkspaceId.startsWith('blank-');
-        const ide = ensureIde({ labId: targetWorkspaceId, blank: isBlank, files: {} });
+        const isRepo = targetWorkspaceId.startsWith('repo-');
+        let recoveredRepo = null;
+        let recoveredTitle = null;
+        if (isRepo) {
+          let savedMeta = null;
+          try {
+            const wsStorage =
+              (window.CodeLab && window.CodeLab.WorkspaceStorage)
+              || (window.CodeLab && window.CodeLab.storage)
+              || window.CodeLabWorkspaceStorage
+              || null;
+            if (wsStorage && typeof wsStorage.getWorkspaceMeta === 'function') {
+              savedMeta = wsStorage.getWorkspaceMeta(targetWorkspaceId);
+            }
+          } catch (err) {
+            void err;
+          }
+          const sessionMeta = loadSessionMeta();
+          const matchingSession = sessionMeta && sessionMeta.labId === targetWorkspaceId ? sessionMeta : null;
+          recoveredRepo =
+            (savedMeta && typeof savedMeta.repo === 'string' && savedMeta.repo.trim())
+            || (matchingSession && typeof matchingSession.repo === 'string' && matchingSession.repo.trim())
+            || null;
+          const metaTitle = savedMeta && typeof savedMeta.title === 'string' ? savedMeta.title.trim() : '';
+          recoveredTitle =
+            (metaTitle && metaTitle !== targetWorkspaceId)
+              ? metaTitle
+              : (recoveredRepo || metaTitle || targetWorkspaceId);
+        }
+        const ide = ensureIde(
+          isRepo
+            ? {
+                labId: targetWorkspaceId,
+                blank: false,
+                files: {},
+                title: recoveredTitle
+              }
+            : { labId: targetWorkspaceId, blank: isBlank, files: {} }
+        );
+        if (isRepo && ide) {
+          if (recoveredRepo) {
+            ide.repo = recoveredRepo;
+          }
+          if (recoveredTitle) {
+            ide.title = recoveredTitle;
+          }
+          if (recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
+            ide._registerWorkspaceMetaInStorage({
+              repo: recoveredRepo,
+              title: recoveredTitle,
+              kind: 'repo'
+            });
+          }
+        }
         hideLandingOverlay({ restoreFocus: false });
-        saveSessionMeta({
-          mode: isBlank ? 'blank' : (targetWorkspaceId.startsWith('repo-') ? 'repo' : 'workspace'),
-          kind: isBlank ? 'blank' : (targetWorkspaceId.startsWith('repo-') ? 'repo' : 'lab'),
-          labId: targetWorkspaceId
-        });
+        saveSessionMeta(
+          isRepo
+            ? {
+                mode: 'repo',
+                kind: 'repo',
+                ...(recoveredRepo ? { repo: recoveredRepo } : {}),
+                labId: targetWorkspaceId
+              }
+            : {
+                mode: isBlank ? 'blank' : 'workspace',
+                kind: isBlank ? 'blank' : 'lab',
+                labId: targetWorkspaceId
+              }
+        );
+        if (isRepo) {
+          updateTopbarWorkspaceLabel(recoveredTitle);
+        }
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
