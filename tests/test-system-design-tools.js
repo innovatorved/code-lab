@@ -205,6 +205,209 @@ async function runSuite() {
     assert.match(p5Score[0].detail, /USING INDEX idx_score \(score=\?\)/);
   });
 
+  await test('B3 hash join preserves exact semantics across INNER/LEFT joins, reversed ON, duplicates, chains, nulls, and same-side predicates', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+
+    db.exec(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, alt_id INTEGER);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, amount INTEGER);
+      CREATE TABLE items (id INTEGER PRIMARY KEY, order_id INTEGER, sku TEXT);
+      CREATE TABLE empty_tbl (id INTEGER PRIMARY KEY, user_id INTEGER, label TEXT);
+    `);
+
+    db.exec(`
+      INSERT INTO users (id, name, alt_id) VALUES
+        (1, 'Alice', 1),
+        (2, 'Bob', 99),
+        (3, 'Cara', 3),
+        (4, 'NullUser', NULL);
+      INSERT INTO orders (id, user_id, amount) VALUES
+        (10, 1, 50),
+        (11, 1, 75),
+        (12, 3, 20),
+        (13, NULL, 999);
+      INSERT INTO items (id, order_id, sku) VALUES
+        (100, 10, 'sku-a'),
+        (101, 11, 'sku-b'),
+        (102, 12, 'sku-c');
+    `);
+
+    // INNER JOIN with duplicate keys preserves joinTbl.rows order
+    const inner = db
+      .query(
+        'SELECT u.id AS uid, u.name, o.id AS oid, o.amount FROM users u INNER JOIN orders o ON u.id = o.user_id'
+      )
+      .all();
+    assert.equal(inner.length, 3);
+    assert.equal(inner[0].uid, 1);
+    assert.equal(inner[0].oid, 10);
+    assert.equal(inner[1].uid, 1);
+    assert.equal(inner[1].oid, 11);
+    assert.equal(inner[2].uid, 3);
+    assert.equal(inner[2].oid, 12);
+
+    // Reversed ON keys (right table key on LHS, left table key on RHS)
+    const reversed = db
+      .query('SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON o.user_id = u.id')
+      .all();
+    assert.equal(reversed.length, 3);
+    assert.deepEqual(
+      reversed.map((r) => [r.uid, r.oid]),
+      [
+        [1, 10],
+        [1, 11],
+        [3, 12]
+      ]
+    );
+
+    // LEFT JOIN with unmatched rows and null-padding
+    const left = db
+      .query(
+        'SELECT u.id AS uid, u.name, o.id AS oid, o.amount FROM users u LEFT JOIN orders o ON u.id = o.user_id'
+      )
+      .all();
+    assert.equal(left.length, 5);
+    assert.equal(left[2].uid, 2);
+    assert.equal(left[2].oid, null);
+    assert.equal(left[2].amount, null);
+    assert.equal(left[4].uid, 4);
+    assert.equal(left[4].oid, null);
+
+    // Multi-table join chain (3 tables)
+    const chain = db
+      .query(
+        'SELECT u.name, o.id AS oid, i.sku FROM users u INNER JOIN orders o ON u.id = o.user_id INNER JOIN items i ON o.id = i.order_id'
+      )
+      .all();
+    assert.deepEqual(
+      chain.map((r) => [r.name, r.oid, r.sku]),
+      [
+        ['Alice', 10, 'sku-a'],
+        ['Alice', 11, 'sku-b'],
+        ['Cara', 12, 'sku-c']
+      ]
+    );
+
+    // Null equality preserves existing String(lv) === String(rv) semantics
+    const nullJoin = db
+      .query(
+        'SELECT u.id AS uid, o.id AS oid FROM users u INNER JOIN orders o ON u.alt_id = o.user_id'
+      )
+      .all();
+    assert.deepEqual(
+      nullJoin.map((r) => [r.uid, r.oid]),
+      [
+        [1, 10],
+        [1, 11],
+        [3, 12],
+        [4, 13]
+      ]
+    );
+
+    // Empty right-side table: empty for INNER JOIN, null-padded for LEFT JOIN
+    const emptyInner = db
+      .query('SELECT u.id, e.label FROM users u INNER JOIN empty_tbl e ON u.id = e.user_id')
+      .all();
+    assert.equal(emptyInner.length, 0);
+    const emptyLeft = db
+      .query('SELECT u.id, e.label FROM users u LEFT JOIN empty_tbl e ON u.id = e.user_id')
+      .all();
+    assert.equal(emptyLeft.length, 4);
+    assert.ok(emptyLeft.every((r) => r.label === null));
+
+    // Empty left-side table short-circuits cleanly
+    const emptyLeftSide = db
+      .query('SELECT e.id, u.name FROM empty_tbl e LEFT JOIN users u ON e.user_id = u.id')
+      .all();
+    assert.equal(emptyLeftSide.length, 0);
+
+    // Shared unqualified column name (ON id = id)
+    db.exec(`
+      CREATE TABLE left_shared (id INTEGER PRIMARY KEY, lval TEXT);
+      CREATE TABLE right_shared (id INTEGER PRIMARY KEY, rval TEXT);
+      INSERT INTO left_shared (id, lval) VALUES (1, 'L1'), (2, 'L2');
+      INSERT INTO right_shared (id, rval) VALUES (2, 'R2'), (3, 'R3');
+    `);
+    const shared = db
+      .query(
+        'SELECT left_shared.lval, right_shared.rval FROM left_shared INNER JOIN right_shared ON id = id'
+      )
+      .all();
+    assert.equal(shared.length, 1);
+    assert.equal(shared[0].lval, 'L2');
+    assert.equal(shared[0].rval, 'R2');
+
+    // Numeric-string coercion matches String(lv) === String(rv)
+    db.exec(`
+      CREATE TABLE str_keys (k TEXT, tag TEXT);
+      INSERT INTO str_keys (k, tag) VALUES ('1', 'one'), ('3', 'three');
+    `);
+    const coerced = db
+      .query('SELECT u.name, s.tag FROM users u INNER JOIN str_keys s ON u.id = s.k')
+      .all();
+    assert.deepEqual(
+      coerced.map((r) => [r.name, r.tag]),
+      [
+        ['Alice', 'one'],
+        ['Cara', 'three']
+      ]
+    );
+
+    // Degenerate same-side predicate (ON u.id = u.alt_id) falls back cleanly
+    const sameSide = db
+      .query('SELECT u.id AS uid, s.tag FROM users u INNER JOIN str_keys s ON u.id = u.alt_id')
+      .all();
+    // Alice (id=1, alt_id=1) and Cara (id=3, alt_id=3) each pair with both rows in str_keys
+    assert.equal(sameSide.length, 4);
+    assert.deepEqual(
+      sameSide.map((r) => [r.uid, r.tag]),
+      [
+        [1, 'one'],
+        [1, 'three'],
+        [3, 'one'],
+        [3, 'three']
+      ]
+    );
+  });
+
+  await test('B4 hash join scales linearly on 1000x1000 INNER and LEFT joins', () => {
+    const vfs = runtime.createVirtualFs({});
+    const SqliteDatabase = runtime.createSqliteDatabase(vfs, () => '/workspace');
+    const db = new SqliteDatabase(':memory:');
+
+    db.run('CREATE TABLE a (id INTEGER PRIMARY KEY, val TEXT)');
+    db.run('CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER, note TEXT)');
+    const insA = db.prepare('INSERT INTO a (id, val) VALUES (?, ?)');
+    const insB = db.prepare('INSERT INTO b (id, a_id, note) VALUES (?, ?, ?)');
+    for (let i = 1; i <= 1000; i++) {
+      insA.run(i, 'v' + i);
+      insB.run(i, i, 'n' + i);
+    }
+
+    const t0 = performance.now();
+    const innerRows = db.query('SELECT a.id, b.note FROM a INNER JOIN b ON a.id = b.a_id').all();
+    const innerMs = performance.now() - t0;
+    assert.equal(innerRows.length, 1000);
+    assert.equal(innerRows[0].id, 1);
+    assert.equal(innerRows[0].note, 'n1');
+    assert.equal(innerRows[999].id, 1000);
+    assert.equal(innerRows[999].note, 'n1000');
+    assert.ok(
+      innerMs < 250,
+      `expected 1000x1000 INNER JOIN in <250ms, got ${innerMs.toFixed(2)}ms`
+    );
+
+    const t1 = performance.now();
+    const leftRows = db.query('SELECT a.id, b.note FROM a LEFT JOIN b ON a.id = b.a_id').all();
+    const leftMs = performance.now() - t1;
+    assert.equal(leftRows.length, 1000);
+    assert.equal(leftRows[0].note, 'n1');
+    assert.equal(leftRows[999].note, 'n1000');
+    assert.ok(leftMs < 250, `expected 1000x1000 LEFT JOIN in <250ms, got ${leftMs.toFixed(2)}ms`);
+  });
+
   console.log('\n--- Suite C: System Design Shell Coreutils (hey, chaos, sqlite3, redis-cli) ---');
 
   await test('C1 hey load generator benchmarks virtual HTTP server and prints latency histogram', async () => {
