@@ -10237,6 +10237,41 @@ const COREUTILS = {
         ? ctx.shell.options.onRequestStdin
         : undefined);
 
+    const onFigure =
+      (typeof ctx.onFigure === 'function' ? ctx.onFigure : null) ||
+      (typeof ctx.shell?.options?.onPythonFigure === 'function'
+        ? ctx.shell.options.onPythonFigure
+        : undefined);
+
+    const onPythonRunStart =
+      (typeof ctx.onPythonRunStart === 'function' ? ctx.onPythonRunStart : null) ||
+      (typeof ctx.shell?.options?.onPythonRunStart === 'function'
+        ? ctx.shell.options.onPythonRunStart
+        : undefined);
+
+    const runPy = async (extraReq: Record<string, unknown>, resetPlots: boolean) => {
+      const figs: unknown[] = [];
+      if (resetPlots && onPythonRunStart) onPythonRunStart();
+      const res = await pyCompiler({
+        env: ctx.env,
+        cwd: ctx.cwd,
+        vfs: ctx.vfs,
+        signal: ctx.signal,
+        ...extraReq,
+        onFigure: (fig: unknown) => {
+          figs.push(fig);
+          if (onFigure) onFigure(fig);
+        }
+      });
+      if (!figs.length && Array.isArray(res?.figures)) {
+        for (const fig of res.figures) {
+          figs.push(fig);
+          if (onFigure) onFigure(fig);
+        }
+      }
+      return { res, figs };
+    };
+
     if (args.length === 0 || args[0] === '-i') {
       if (!ctx.stdin && !onRequestStdin) {
         return { code: 0, stdout: 'Python 3.12.8 (CPython WebAssembly via Pyodide)\n', stderr: '' };
@@ -10252,26 +10287,26 @@ const COREUTILS = {
       if (ctx.stdin && !onRequestStdin) {
         let outText = '';
         let errText = '';
-        const res = await pyCompiler({
-          source: ctx.stdin,
-          stdin: '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          signal: ctx.signal,
-          onStdout: (t) => {
-            outText += t;
-            if (ctx.onStdout) ctx.onStdout(t);
+        const { res, figs } = await runPy(
+          {
+            source: ctx.stdin,
+            stdin: '',
+            onStdout: (t: string) => {
+              outText += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t: string) => {
+              errText += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           },
-          onStderr: (t) => {
-            errText += t;
-            if (ctx.onStderr) ctx.onStderr(t);
-          }
-        });
+          true
+        );
         return {
           code: res && res.ok ? 0 : (res && res.exitCode) || 1,
           stdout: outText,
-          stderr: errText
+          stderr: errText,
+          ...(figs.length > 0 ? { figures: figs } : {})
         };
       }
       const banner =
@@ -10285,24 +10320,23 @@ const COREUTILS = {
         const trimmed = String(line).trim();
         if (trimmed === 'exit()' || trimmed === 'quit()') break;
         if (!trimmed) continue;
-        await pyCompiler({
-          source: String(line),
-          repl: true,
-          stdin: '',
-          env: ctx.env,
-          cwd: ctx.cwd,
-          vfs: ctx.vfs,
-          signal: ctx.signal,
-          onRequestStdin,
-          onStdout: (t) => {
-            fullOut += t;
-            if (ctx.onStdout) ctx.onStdout(t);
+        await runPy(
+          {
+            source: String(line),
+            repl: true,
+            stdin: '',
+            onRequestStdin,
+            onStdout: (t: string) => {
+              fullOut += t;
+              if (ctx.onStdout) ctx.onStdout(t);
+            },
+            onStderr: (t: string) => {
+              fullErr += t;
+              if (ctx.onStderr) ctx.onStderr(t);
+            }
           },
-          onStderr: (t) => {
-            fullErr += t;
-            if (ctx.onStderr) ctx.onStderr(t);
-          }
-        });
+          false
+        );
       }
       return { code: 0, stdout: fullOut, stderr: fullErr, alreadyStreamed: true };
     }
@@ -10327,29 +10361,29 @@ const COREUTILS = {
 
     let outText = '';
     let errText = '';
-    const res = await pyCompiler({
-      entry: entryFile,
-      source: codeToRun,
-      stdin: ctx.stdin || '',
-      env: ctx.env,
-      cwd: ctx.cwd,
-      vfs: ctx.vfs,
-      signal: ctx.signal,
-      onRequestStdin,
-      onStdout: (t) => {
-        outText += t;
-        if (ctx.onStdout) ctx.onStdout(t);
+    const { res, figs } = await runPy(
+      {
+        entry: entryFile,
+        source: codeToRun,
+        stdin: ctx.stdin || '',
+        onRequestStdin,
+        onStdout: (t: string) => {
+          outText += t;
+          if (ctx.onStdout) ctx.onStdout(t);
+        },
+        onStderr: (t: string) => {
+          errText += t;
+          if (ctx.onStderr) ctx.onStderr(t);
+        }
       },
-      onStderr: (t) => {
-        errText += t;
-        if (ctx.onStderr) ctx.onStderr(t);
-      }
-    });
+      true
+    );
 
     return {
       code: res && res.ok ? 0 : (res && res.exitCode) || 1,
       stdout: outText,
-      stderr: errText
+      stderr: errText,
+      ...(figs.length > 0 ? { figures: figs } : {})
     };
   },
 

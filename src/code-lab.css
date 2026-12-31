@@ -7142,6 +7142,149 @@ dialog.cl-settings-dialog {
   }
 }
 
+/* Plots drawer gallery */
+.cl-plots-empty {
+  color: var(--cl-fg-muted, #8e8e93);
+  padding: 16px;
+  font-size: 12.5px;
+}
+.cl-plots-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+}
+.cl-plots-toolbar,
+.cl-plots-stage,
+.cl-plots-thumb,
+.cl-plots-zoom-group {
+  border: 1px solid var(--cl-border, #262626);
+  border-radius: 6px;
+}
+.cl-plots-toolbar,
+.cl-plots-toolbar__meta,
+.cl-plots-toolbar__actions,
+.cl-plots-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cl-plots-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  background: var(--cl-bg-panel, #161618);
+}
+.cl-plots-toolbar__meta,
+.cl-plots-toolbar__actions {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cl-plots-toolbar__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cl-fg, #f5f5f5);
+}
+.cl-plots-toolbar__dims {
+  font: 11px var(--cl-font-mono, ui-monospace, monospace);
+  color: var(--cl-fg-muted, #8e8e93);
+}
+.cl-plots-zoom-group {
+  display: inline-flex;
+  overflow: hidden;
+}
+.cl-plots-zoom-group .cl-plots-btn {
+  border: none;
+  border-radius: 0;
+}
+.cl-plots-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+.cl-plots-btn.active {
+  background: var(--cl-accent-subtle, rgba(59, 130, 246, 0.18));
+  color: var(--cl-accent, #60a5fa);
+  font-weight: 600;
+}
+.cl-plots-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+}
+.cl-plots-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  background: var(--cl-bg-elevated, #0f0f10);
+}
+.cl-plots-stage.is-actual {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.cl-plots-img {
+  display: block;
+  background: #fff;
+  border-radius: 4px;
+}
+.cl-plots-stage.is-fit .cl-plots-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.cl-plots-thumbs {
+  flex-direction: column;
+  align-items: stretch;
+  overflow-y: auto;
+  padding: 2px;
+  flex-shrink: 0;
+}
+.cl-plots-thumb {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--cl-bg-panel, #161618);
+  color: var(--cl-fg-muted, #a1a1aa);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.cl-plots-thumb.active {
+  border-color: var(--cl-accent, #3b82f6);
+  color: var(--cl-fg, #f5f5f5);
+}
+.cl-plots-thumb__img,
+.cl-plots-thumb__placeholder {
+  width: 64px;
+  height: 44px;
+  border-radius: 3px;
+}
+.cl-plots-thumb__img {
+  object-fit: contain;
+  background: #fff;
+}
+.cl-plots-thumb__placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+}
+.cl-plots-thumb__label {
+  font-size: 10.5px;
+}
+
 :where(.codelab, .codelab-workbench, dialog.codelab-dialog)
   :where(button, a[href], input, select, textarea, [role='menuitem'], [tabindex]):focus-visible {
   outline: 2px solid var(--cl-focus-ring);
