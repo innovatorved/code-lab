@@ -111,6 +111,8 @@ export function loadXtermRuntimeClasses(explicitUrl?: string): Promise<XtermRunt
     if (!rt) {
       _xtermLoadFailed = true;
       if (!explicitUrl) _xtermLoadPromise = null;
+    } else {
+      _xtermLoadFailed = false;
     }
     return rt;
   });

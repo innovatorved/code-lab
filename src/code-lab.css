@@ -1431,6 +1431,23 @@ code-lab {
   }
 }
 
+.cl-lazy-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--cl-fg-muted);
+}
+.cl-lazy-loading__spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--cl-border);
+  border-top-color: var(--cl-accent);
+  animation: cl-spin 0.7s linear infinite;
+}
+
 .codelab-file-git-status {
   margin-left: auto;
   padding-left: 6px;

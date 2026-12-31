@@ -14402,10 +14402,21 @@ class CodeLabWorkbench {
     return this.shell ? this.shell.vfs : null;
   }
 
+  _isXtermLoadInCooldown() {
+    if (!this._xtermLoadFailedAt) return false;
+    const ms =
+      typeof this._xtermRetryCooldownMs === 'number'
+        ? this._xtermRetryCooldownMs
+        : typeof this.options?.xtermRetryCooldownMs === 'number'
+          ? this.options.xtermRetryCooldownMs
+          : 10000;
+    return ms >= 0 && Date.now() - this._xtermLoadFailedAt < ms;
+  }
+
   _shouldUseXterm() {
     const mode = (this.options && this.options.terminalEngine) || 'auto';
     if (mode === 'dom') return false;
-    if (this._xtermLoadFailed) return false;
+    if (this._isXtermLoadInCooldown()) return false;
     if (
       !_wbComponents ||
       typeof _wbComponents.canUseXtermInEnvironment !== 'function' ||
@@ -14427,9 +14438,9 @@ class CodeLabWorkbench {
   }
 
   _requestXtermRuntimeLoad() {
-    if (this._xtermLoadFailed || this._xtermChunkLoading) return;
+    if (this._xtermChunkLoading || this._isXtermLoadInCooldown()) return;
     if (!_wbComponents || typeof _wbComponents.loadXtermRuntimeClasses !== 'function') {
-      this._xtermLoadFailed = true;
+      this._xtermLoadFailedAt = Date.now();
       return;
     }
     this._xtermChunkLoading = true;
@@ -14438,9 +14449,10 @@ class CodeLabWorkbench {
       .then((classes) => {
         this._xtermChunkLoading = false;
         if (!classes) {
-          this._xtermLoadFailed = true;
+          this._xtermLoadFailedAt = Date.now();
           return;
         }
+        this._xtermLoadFailedAt = 0;
         if (this._disposed || !this.container) return;
         if (this.drawerTab === 'terminal' && typeof this._renderDrawerBody === 'function') {
           this._renderDrawerBody();
@@ -14448,7 +14460,7 @@ class CodeLabWorkbench {
       })
       .catch((err) => {
         this._xtermChunkLoading = false;
-        this._xtermLoadFailed = true;
+        this._xtermLoadFailedAt = Date.now();
         if (this.logger && typeof this.logger.debug === 'function') {
           this.logger.debug('xterm runtime chunk load failed, falling back to DOM terminal', err);
         }
@@ -27043,6 +27055,7 @@ class CodeLabWorkbench {
     if (!slot || typeof slot.querySelector !== 'function') return null;
     const dlg = slot.querySelector('dialog.codelab-dialog');
     if (!dlg) return null;
+    this._modalOpenSeq = (this._modalOpenSeq || 0) + 1;
     const resolvedTheme = this._resolvedTheme();
     if (typeof dlg.setAttribute === 'function') {
       dlg.setAttribute('data-cl-theme', resolvedTheme);
@@ -27156,6 +27169,7 @@ class CodeLabWorkbench {
   }
 
   closeModal(opts: any = {}) {
+    this._shortcutsLoadToken = (this._shortcutsLoadToken || 0) + 1;
     this._lastBackdropPointerDownTarget = null;
     this._cleanupPackagesModalState();
     this._paletteFileSelectCallback = null;
@@ -30717,6 +30731,10 @@ class CodeLabWorkbench {
     }
   }
 
+  _lazyLoadingMarkup(kind, label) {
+    return `<div class="cl-lazy-loading" data-cl-lazy-loading="${kind}" role="status" aria-live="polite"><span class="cl-lazy-loading__spinner" aria-hidden="true"></span><span>Loading ${label}…</span></div>`;
+  }
+
   _mountSettingsInline(settingsHost) {
     if (!settingsHost) return;
     const uiDialogs = getUiDialogsSync();
@@ -30725,6 +30743,9 @@ class CodeLabWorkbench {
       typeof uiDialogs.SettingsDialogController !== 'function' ||
       !this.configuration
     ) {
+      if (this._settingsChunkLoading) {
+        settingsHost.innerHTML = this._lazyLoadingMarkup('settings', 'Settings');
+      }
       return;
     }
     if (!this._settingsDialog) {
@@ -30804,14 +30825,39 @@ class CodeLabWorkbench {
     }
     const uiDialogs = getUiDialogsSync();
     if (!uiDialogs || typeof uiDialogs.SettingsDialogController !== 'function') {
+      const reqToken = (this._settingsLoadToken = (this._settingsLoadToken || 0) + 1);
+      const startModalSeq = this._modalOpenSeq || 0;
+      this._activeScmDiffFile = null;
+      this.settingsTabOpen = true;
+      this.activeTab = '__settings__';
+      this._settingsChunkLoading = true;
+      if (typeof this._syncActiveFileToView === 'function') {
+        this._syncActiveFileToView();
+      }
       return ensureUiDialogs().then((loaded) => {
-        if (this._destroyed) return undefined;
+        if (this._settingsLoadToken === reqToken) this._settingsChunkLoading = false;
+        const host = this.container?.querySelector('#cl-settings-host');
+        if (host?.querySelector('[data-cl-lazy-loading="settings"]')) host.innerHTML = '';
+        const stale =
+          this._destroyed ||
+          this._disposed ||
+          this._settingsLoadToken !== reqToken ||
+          !this.settingsTabOpen ||
+          this.activeTab !== '__settings__' ||
+          (this._modalOpenSeq || 0) !== startModalSeq;
+        if (stale) return undefined;
         if (loaded && typeof loaded.SettingsDialogController === 'function') {
           return this.openSettings(opts);
         }
+        this.settingsTabOpen = false;
+        this._showToast?.('Failed to load Settings UI. Opened settings.json instead.', 'error', {
+          actionLabel: 'Retry',
+          onAction: () => this.openSettings(opts)
+        });
         return this.openWorkspaceSettingsJson();
       });
     }
+    this._settingsChunkLoading = false;
     this._activeScmDiffFile = null;
     this.settingsTabOpen = true;
     this.activeTab = '__settings__';
@@ -30856,6 +30902,8 @@ class CodeLabWorkbench {
   }
 
   closeSettings() {
+    this._settingsLoadToken = (this._settingsLoadToken || 0) + 1;
+    this._settingsChunkLoading = false;
     if (!this.settingsTabOpen && this.activeTab !== '__settings__') return;
     this.settingsTabOpen = false;
     this._savedSettingsScrollTop = 0;
@@ -35785,14 +35833,31 @@ class CodeLabWorkbench {
       this._mountKeybindingsEditorModal(slot, uiDialogs);
       return;
     }
+    const reqToken = (this._shortcutsLoadToken = (this._shortcutsLoadToken || 0) + 1);
+    const startActiveTab = this.activeTab;
+    slot.innerHTML = `<dialog class="codelab-dialog codelab-dialog--wide" closedby="any" aria-label="Keyboard Shortcuts"><div class="codelab-modal" role="document"><div class="codelab-modal__header"><span>Keyboard Shortcuts</span>${this._renderModalCloseButton()}</div><div class="codelab-modal__body">${this._lazyLoadingMarkup('shortcuts', 'Keyboard Shortcuts')}</div></div></dialog>`;
+    this._openModalDialog(slot, { initialFocus: '[data-cl-action="close-modal"]' });
+    const expectedModalSeq = this._modalOpenSeq || 0;
     return ensureUiDialogs().then((loaded) => {
-      if (this._destroyed) return;
-      const liveSlot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
-      if (!liveSlot) return;
+      if (
+        this._destroyed ||
+        this._disposed ||
+        this._shortcutsLoadToken !== reqToken ||
+        (this._modalOpenSeq || 0) !== expectedModalSeq ||
+        this.activeTab !== startActiveTab
+      ) {
+        return;
+      }
+      const liveSlot = this.container?.querySelector('#cl-modal-slot');
+      if (!liveSlot?.querySelector('[data-cl-lazy-loading="shortcuts"]')) return;
       if (loaded && typeof loaded.KeybindingsEditorController === 'function') {
         this._mountKeybindingsEditorModal(liveSlot, loaded);
       } else {
         this._renderKeyboardShortcutsFallback(liveSlot);
+        this._showToast?.('Failed to load Keyboard Shortcuts editor.', 'error', {
+          actionLabel: 'Retry',
+          onAction: () => this.showKeyboardShortcutsReference()
+        });
       }
     });
   }

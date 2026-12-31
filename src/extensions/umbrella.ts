@@ -147,7 +147,21 @@ function createLazyExtension(config: LazyExtensionConfig): LazyExtensionFactory 
       return sync.factory(workbench, options);
     }
     return loadModule().then((loaded) => {
-      if (!loaded) return null;
+      if (!loaded) {
+        const showToast = workbench._showToast as
+          | ((
+              msg: string,
+              kind?: string,
+              opts?: { actionLabel?: string; onAction?: () => void }
+            ) => void)
+          | undefined;
+        showToast?.(
+          `Failed to load ${config.exportName === 'cppExtension' ? 'C++' : 'Python'} extension.`,
+          'error',
+          { actionLabel: 'Retry', onAction: () => void activateOnWorkbench(workbench, options) }
+        );
+        return null;
+      }
       const result = loaded.factory(workbench, options);
       if (
         workbench.enabledLanguages instanceof Set &&
