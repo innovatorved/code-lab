@@ -31,6 +31,24 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     schema: { type: 'integer', minimum: 1, maximum: 8, default: 2 }
   },
   {
+    key: 'editor.insertSpaces',
+    category: 'Editor',
+    title: 'Insert Spaces',
+    description:
+      'Insert spaces when pressing Tab. This setting is overridden based on file contents when editor.detectIndentation is on.',
+    defaultValue: true,
+    schema: { type: 'boolean', default: true }
+  },
+  {
+    key: 'editor.detectIndentation',
+    category: 'Editor',
+    title: 'Detect Indentation',
+    description:
+      'Controls whether editor.tabSize and editor.insertSpaces will be automatically detected when a file is opened based on file contents.',
+    defaultValue: true,
+    schema: { type: 'boolean', default: true }
+  },
+  {
     key: 'editor.wordWrap',
     category: 'Editor',
     title: 'Word Wrap',
@@ -170,6 +188,19 @@ export const BUILTIN_SETTINGS: readonly SettingDescriptor[] = [
     description: 'Delay in milliseconds before an unsaved file is saved automatically.',
     defaultValue: 300,
     schema: { type: 'integer', minimum: 50, maximum: 30000, default: 300 }
+  },
+  {
+    key: 'files.eol',
+    category: 'Files',
+    title: 'End of Line',
+    description: 'The default end of line character.',
+    defaultValue: 'auto',
+    schema: { type: 'string', enum: ['auto', '\n', '\r\n'], default: 'auto' },
+    enumLabels: {
+      auto: 'Auto',
+      '\n': 'LF (\\n)',
+      '\r\n': 'CRLF (\\r\\n)'
+    }
   },
   {
     key: 'files.exclude',
