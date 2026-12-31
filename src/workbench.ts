@@ -1998,7 +1998,15 @@ class CodeLabWorkbench {
     this._problemNavIdx = -1;
     this._lintDebounceTimer = null;
     this._gitGutterDebounceTimer = null;
+    this._outlineDebounceTimer = null;
+    this._breadcrumbsDebounceTimer = null;
     this._scmBadgeDebounceTimer = null;
+    this._documentSymbolCache = new Map();
+    this._documentSymbolParseCount = 0;
+    this._lastOutlineRenderState = null;
+    this._lastTimelineRenderState = null;
+    this._lastBreadcrumbsRenderState = null;
+    this._lastSecondaryBreadcrumbsRenderState = null;
     this._statusBarDomCache = null;
     this._activeScmDiffFile = null;
     this._activeScmDiffStaged = false;
@@ -2784,14 +2792,36 @@ class CodeLabWorkbench {
     const host = this.container.querySelector('#cl-breadcrumbs-secondary');
     if (!host) return;
     if (!sec || !sec.activeFile || !sec.openTabs || sec.openTabs.length === 0) {
+      if (
+        this._lastSecondaryBreadcrumbsRenderState &&
+        this._lastSecondaryBreadcrumbsRenderState.el === host &&
+        this._lastSecondaryBreadcrumbsRenderState.hidden
+      ) {
+        return;
+      }
       host.innerHTML = '';
       host.hidden = true;
       if (host.style) host.style.display = 'none';
+      this._lastSecondaryBreadcrumbsRenderState = { el: host, hidden: true, key: '' };
+      return;
+    }
+    const symbol = this._detectActiveSymbol(sec.activeFile);
+    const quickOpenTitle = this._formatTitleWithShortcut(
+      'Quick Open File',
+      'workbench.action.quickOpen'
+    );
+    const renderKey = `${sec.activeFile}\0${symbol}\0${quickOpenTitle}`;
+    if (
+      this._lastSecondaryBreadcrumbsRenderState &&
+      this._lastSecondaryBreadcrumbsRenderState.el === host &&
+      !this._lastSecondaryBreadcrumbsRenderState.hidden &&
+      this._lastSecondaryBreadcrumbsRenderState.key === renderKey
+    ) {
       return;
     }
     host.hidden = false;
     if (host.style) host.style.display = '';
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
     const segments = sec.activeFile.split('/');
     for (let i = 0; i < segments.length - 1; i++) {
       const folderPath = segments.slice(0, i + 1).join('/');
@@ -2801,12 +2831,12 @@ class CodeLabWorkbench {
     const fileName = segments[segments.length - 1];
     pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
     pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-file="${escapeHtml(sec.activeFile)}" data-file="${escapeHtml(sec.activeFile)}">${escapeHtml(fileName)}</button>`;
-    const symbol = this._detectActiveSymbol(sec.activeFile);
     if (symbol) {
       pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
       pathHtml += `<span class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}">ƒ ${escapeHtml(symbol)}</span>`;
     }
     host.innerHTML = `<div class="codelab-breadcrumbs__left"><div class="codelab-breadcrumbs__path">${pathHtml}</div></div>`;
+    this._lastSecondaryBreadcrumbsRenderState = { el: host, hidden: false, key: renderKey };
   }
 
   _syncSecondaryGroupToView() {
@@ -8997,6 +9027,42 @@ class CodeLabWorkbench {
     return rawTarget;
   }
 
+  _getDocumentSymbols(filePath, content) {
+    if (!filePath || !_wbComponents || typeof _wbComponents.extractDocumentSymbols !== 'function') {
+      return [];
+    }
+    const key = String(filePath);
+    const text = typeof content === 'string' ? content : String(content ?? '');
+    if (!text) return [];
+    if (!this._documentSymbolCache) {
+      this._documentSymbolCache = new Map();
+    }
+    const cached = this._documentSymbolCache.get(key);
+    if (cached && cached.content === text) {
+      this._documentSymbolCache.delete(key);
+      this._documentSymbolCache.set(key, cached);
+      return cached.symbols;
+    }
+    this._documentSymbolParseCount = (this._documentSymbolParseCount || 0) + 1;
+    const symbols = _wbComponents.extractDocumentSymbols(key, text);
+    if (this._documentSymbolCache.has(key)) {
+      this._documentSymbolCache.delete(key);
+    }
+    this._documentSymbolCache.set(key, { content: text, symbols });
+    const maxEntries = 64;
+    while (this._documentSymbolCache.size > maxEntries) {
+      const oldestKey = this._documentSymbolCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._documentSymbolCache.delete(oldestKey);
+    }
+    return symbols;
+  }
+
+  _evictDocumentSymbolCache(filePath) {
+    if (!filePath || !this._documentSymbolCache) return;
+    this._documentSymbolCache.delete(String(filePath));
+  }
+
   _detectActiveSymbol(filePath) {
     if (!filePath || !this.files || typeof this.files[filePath] !== 'string') return '';
     if (this.mode === 'guided' && this.steps && this.steps.length > 0) {
@@ -9016,7 +9082,7 @@ class CodeLabWorkbench {
       typeof _wbComponents.findEnclosingSymbolAtLine === 'function'
     ) {
       const curLine = this.cursorPos && this.cursorPos.lineNumber ? this.cursorPos.lineNumber : 1;
-      const symbols = _wbComponents.extractDocumentSymbols(filePath, code);
+      const symbols = this._getDocumentSymbols(filePath, code);
       const sym = _wbComponents.findEnclosingSymbolAtLine(symbols, curLine);
       if (sym && sym.name) {
         return sym.containerName ? `${sym.containerName}.${sym.name}` : sym.name;
@@ -9030,6 +9096,10 @@ class CodeLabWorkbench {
   }
 
   _renderBreadcrumbs() {
+    if (this._breadcrumbsDebounceTimer) {
+      clearTimeout(this._breadcrumbsDebounceTimer);
+      this._breadcrumbsDebounceTimer = null;
+    }
     const host = this.container.querySelector('#cl-breadcrumbs');
     if (this._isSplitOpen()) {
       this._renderSecondaryBreadcrumbs();
@@ -9045,11 +9115,56 @@ class CodeLabWorkbench {
       this.activeTab === '__settings__' ||
       this.activeTab === '__welcome__'
     ) {
+      if (
+        this._lastBreadcrumbsRenderState &&
+        this._lastBreadcrumbsRenderState.el === host &&
+        this._lastBreadcrumbsRenderState.hidden
+      ) {
+        return;
+      }
       host.innerHTML = '';
       host.hidden = true;
       if (host.style) host.style.display = 'none';
+      this._lastBreadcrumbsRenderState = { el: host, hidden: true, key: '' };
       return;
     }
+
+    const folderOptions = this._listWorkspaceFolders();
+    const scope = this.explorerFolder || '';
+    const scopeLabel = scope ? scope.split('/').pop() : 'workspace';
+    const showFolderSwitcher =
+      folderOptions.length > 0 || Boolean(scope) || Boolean(this.folderSwitcherOpen);
+    const symbol = primaryFile ? this._detectActiveSymbol(primaryFile) : '';
+    const hasSolutions = Boolean(
+      this.hasGuidedLab &&
+      ((this.referenceFiles && Object.keys(this.referenceFiles).length > 0) ||
+        (this.tsReferenceFiles && Object.keys(this.tsReferenceFiles).length > 0) ||
+        (this.solutionFiles && Object.keys(this.solutionFiles).length > 0))
+    );
+    const quickOpenTitle = this._formatTitleWithShortcut(
+      'Quick Open File',
+      'workbench.action.quickOpen'
+    );
+    const renderKey = [
+      primaryFile,
+      symbol,
+      this.hasGuidedLab ? '1' : '0',
+      scope,
+      this.folderSwitcherOpen ? '1' : '0',
+      showFolderSwitcher ? '1' : '0',
+      (folderOptions as string[]).join('\x1f'),
+      hasSolutions ? '1' : '0',
+      quickOpenTitle
+    ].join('\0');
+    if (
+      this._lastBreadcrumbsRenderState &&
+      this._lastBreadcrumbsRenderState.el === host &&
+      !this._lastBreadcrumbsRenderState.hidden &&
+      this._lastBreadcrumbsRenderState.key === renderKey
+    ) {
+      return;
+    }
+
     host.hidden = false;
     if (host.style) host.style.display = '';
 
@@ -9063,12 +9178,6 @@ class CodeLabWorkbench {
         </button>
       `
       : '';
-
-    const folderOptions = this._listWorkspaceFolders();
-    const scope = this.explorerFolder || '';
-    const scopeLabel = scope ? scope.split('/').pop() : 'workspace';
-    const showFolderSwitcher =
-      folderOptions.length > 0 || Boolean(scope) || Boolean(this.folderSwitcherOpen);
 
     const switcherHtml = showFolderSwitcher
       ? `
@@ -9110,7 +9219,7 @@ class CodeLabWorkbench {
       `
       : '';
 
-    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(this._formatTitleWithShortcut('Quick Open File', 'workbench.action.quickOpen'))}">workspace</button>`;
+    let pathHtml = `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--root" data-action="command-palette-files" data-cl-action="command-palette-files" title="${escapeHtml(quickOpenTitle)}">workspace</button>`;
 
     if (primaryFile) {
       const segments = primaryFile.split('/');
@@ -9123,19 +9232,11 @@ class CodeLabWorkbench {
       pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
       pathHtml += `<button type="button" class="codelab-breadcrumbs__item codelab-breadcrumbs__item--file active" data-cl-breadcrumb-file="${escapeHtml(primaryFile)}" data-file="${escapeHtml(primaryFile)}">${escapeHtml(fileName)}</button>`;
 
-      const symbol = this._detectActiveSymbol(primaryFile);
       if (symbol) {
         pathHtml += `<span class="codelab-breadcrumbs__sep" aria-hidden="true">›</span>`;
         pathHtml += `<span class="codelab-breadcrumbs__item codelab-breadcrumbs__item--symbol" data-cl-breadcrumb-symbol="${escapeHtml(symbol)}">ƒ ${escapeHtml(symbol)}</span>`;
       }
     }
-
-    const hasSolutions = Boolean(
-      this.hasGuidedLab &&
-      ((this.referenceFiles && Object.keys(this.referenceFiles).length > 0) ||
-        (this.tsReferenceFiles && Object.keys(this.tsReferenceFiles).length > 0) ||
-        (this.solutionFiles && Object.keys(this.solutionFiles).length > 0))
-    );
 
     const diffBtnHtml = hasSolutions
       ? `
@@ -9160,6 +9261,7 @@ class CodeLabWorkbench {
           </button>
         </div>
       `;
+    this._lastBreadcrumbsRenderState = { el: host, hidden: false, key: renderKey };
   }
 
   _renderStepPills() {
@@ -11086,6 +11188,8 @@ class CodeLabWorkbench {
     this._vfsRenamePath(cleanSrc, targetPath, false);
     this._mirrorLocalFileRename(cleanSrc, targetPath, content);
     this._clearDiagnosticsForPath(cleanSrc, false);
+    this._evictDocumentSymbolCache(cleanSrc);
+    this._evictDocumentSymbolCache(targetPath);
 
     const oldModel = this.models.get(cleanSrc);
     if (oldModel) {
@@ -11305,6 +11409,8 @@ class CodeLabWorkbench {
     for (const { oldPath, newPath, content } of fileRenames) {
       delete this.files[oldPath];
       this.files[newPath] = content;
+      this._evictDocumentSymbolCache(oldPath);
+      this._evictDocumentSymbolCache(newPath);
       if (this._compareSelectedFile === oldPath) {
         this._compareSelectedFile = null;
       }
@@ -11492,6 +11598,7 @@ class CodeLabWorkbench {
 
     for (const f of matchingFiles) {
       delete this.files[f];
+      this._evictDocumentSymbolCache(f);
       if (this._compareSelectedFile === f) {
         this._compareSelectedFile = null;
       }
@@ -11653,6 +11760,15 @@ class CodeLabWorkbench {
       if (grp.openTabs.length === 0) {
         this._collapseSecondaryGroup();
       }
+    }
+
+    const stillOpenInAnotherGroup =
+      Array.isArray(this.editorGroups) &&
+      this.editorGroups.some(
+        (g) => g && Array.isArray(g.openTabs) && g.openTabs.includes(filename)
+      );
+    if (!stillOpenInAnotherGroup) {
+      this._evictDocumentSymbolCache(filename);
     }
 
     this._saveState({ uiOnly: true });
@@ -11928,6 +12044,7 @@ class CodeLabWorkbench {
     }
     this._userEditSeq = (this._userEditSeq || 0) + 1;
     delete this.files[clean];
+    this._evictDocumentSymbolCache(clean);
     if (this._compareSelectedFile === clean) {
       this._compareSelectedFile = null;
     }
@@ -15086,62 +15203,99 @@ class CodeLabWorkbench {
     return null;
   }
 
-  _renderExplorerOutlineAndTimeline() {
+  _renderExplorerOutline() {
+    if (this._outlineDebounceTimer) {
+      clearTimeout(this._outlineDebounceTimer);
+      this._outlineDebounceTimer = null;
+    }
     if (!this.container || typeof this.container.querySelector !== 'function') return;
     const outlineBody = this.container.querySelector('#cl-explorer-outline-body');
-    const timelineBody = this.container.querySelector('#cl-explorer-timeline-body');
-    if (outlineBody) {
-      const activeFile =
-        this.activeTab === '__settings__' || this.activeTab === '__welcome__'
-          ? null
-          : this.activeFile;
-      const code =
-        activeFile && this.files && typeof this.files[activeFile] === 'string'
-          ? this.files[activeFile]
-          : '';
-      const symbols =
-        activeFile &&
-        code &&
-        _wbComponents &&
-        typeof _wbComponents.extractDocumentSymbols === 'function'
-          ? _wbComponents.extractDocumentSymbols(activeFile, code)
-          : [];
-      if (!symbols || symbols.length === 0) {
-        outlineBody.innerHTML = `<div class="codelab-explorer-section__empty">${activeFile ? 'No symbols found in active editor.' : 'Open a file to inspect symbols.'}</div>`;
-      } else {
-        outlineBody.innerHTML = symbols
-          .slice(0, 80)
-          .map(
-            (sym) => `
+    if (!outlineBody) return;
+    const activeFile =
+      this.activeTab === '__settings__' || this.activeTab === '__welcome__'
+        ? null
+        : this.activeFile;
+    const code =
+      activeFile && this.files && typeof this.files[activeFile] === 'string'
+        ? this.files[activeFile]
+        : '';
+    const symbols = activeFile && code ? this._getDocumentSymbols(activeFile, code) : [];
+    const last = this._lastOutlineRenderState;
+    if (
+      last &&
+      last.el === outlineBody &&
+      last.activeFile === activeFile &&
+      last.symbols === symbols &&
+      (symbols.length > 0 || last.empty)
+    ) {
+      return;
+    }
+    const nextHtml =
+      !symbols || symbols.length === 0
+        ? `<div class="codelab-explorer-section__empty">${activeFile ? 'No symbols found in active editor.' : 'Open a file to inspect symbols.'}</div>`
+        : symbols
+            .slice(0, 80)
+            .map(
+              (sym) => `
             <button type="button" class="codelab-outline-item" data-cl-action="reveal-symbol" data-symbol-file="${escapeHtml(sym.file || activeFile)}" data-symbol-line="${Number(sym.line || 1)}" data-symbol-col="${Number(sym.column || 1)}" title="${escapeHtml(sym.name)} (Ln ${Number(sym.line || 1)})">
               <span class="codelab-outline-item__kind codelab-outline-item__kind--${escapeHtml(sym.kind || 'variable')}">${escapeHtml((sym.kind || 'sym').slice(0, 1).toUpperCase())}</span>
               <span class="codelab-outline-item__name">${escapeHtml(sym.name)}</span>
               <span class="codelab-outline-item__line">:${Number(sym.line || 1)}</span>
             </button>
           `
-          )
-          .join('');
-      }
+            )
+            .join('');
+    if (last && last.el === outlineBody && last.html === nextHtml) {
+      last.activeFile = activeFile;
+      last.symbols = symbols;
+      last.empty = !symbols || symbols.length === 0;
+      return;
     }
-    if (timelineBody) {
-      const commits = typeof this.getGitLog === 'function' ? this.getGitLog(15) : [];
-      if (!commits || commits.length === 0) {
-        timelineBody.innerHTML =
-          '<div class="codelab-explorer-section__empty">No Git commits recorded yet.</div>';
-      } else {
-        timelineBody.innerHTML = commits
-          .map(
-            (c) => `
+    outlineBody.innerHTML = nextHtml;
+    this._lastOutlineRenderState = {
+      el: outlineBody,
+      activeFile,
+      symbols,
+      empty: !symbols || symbols.length === 0,
+      html: nextHtml
+    };
+  }
+
+  _renderExplorerTimeline() {
+    if (!this.container || typeof this.container.querySelector !== 'function') return;
+    const timelineBody = this.container.querySelector('#cl-explorer-timeline-body');
+    if (!timelineBody) return;
+    const commits = typeof this.getGitLog === 'function' ? this.getGitLog(15) : [];
+    const signature =
+      !commits || commits.length === 0
+        ? ''
+        : commits.map((c) => `${c.hash}\x1f${c.author || ''}\x1f${c.message || ''}`).join('\n');
+    const last = this._lastTimelineRenderState;
+    if (last && last.el === timelineBody && last.signature === signature) {
+      return;
+    }
+    if (!commits || commits.length === 0) {
+      timelineBody.innerHTML =
+        '<div class="codelab-explorer-section__empty">No Git commits recorded yet.</div>';
+    } else {
+      timelineBody.innerHTML = commits
+        .map(
+          (c) => `
             <div class="codelab-timeline-item" title="${escapeHtml(c.hash)} — ${escapeHtml(c.author || '')}">
               <span class="codelab-timeline-item__dot" aria-hidden="true"></span>
               <span class="codelab-timeline-item__msg">${escapeHtml(c.message)}</span>
               <span class="codelab-timeline-item__hash">${escapeHtml(String(c.hash || '').slice(0, 7))}</span>
             </div>
           `
-          )
-          .join('');
-      }
+        )
+        .join('');
     }
+    this._lastTimelineRenderState = { el: timelineBody, signature };
+  }
+
+  _renderExplorerOutlineAndTimeline() {
+    this._renderExplorerOutline();
+    this._renderExplorerTimeline();
   }
 
   switchDrawerTab(tab, opts: any = {}) {
@@ -18350,9 +18504,9 @@ class CodeLabWorkbench {
     }, 150);
     if (
       this.activeSidebarView === 'explorer' &&
-      typeof this._renderExplorerOutlineAndTimeline === 'function'
+      typeof this._scheduleExplorerOutline === 'function'
     ) {
-      this._renderExplorerOutlineAndTimeline();
+      this._scheduleExplorerOutline();
     }
     const allowPreviewReload = this._isPreviewAutoReloadEnabled();
     const previewActive =
@@ -18389,10 +18543,41 @@ class CodeLabWorkbench {
     this._emitEvent('codelab:change', detail);
     this._emitEvent('codelab:code-change', detail);
     this._updateStatusBar({ deferScmBadge: true });
-    this._renderBreadcrumbs();
+    this._scheduleBreadcrumbsEdit();
+  }
+
+  _scheduleExplorerOutline() {
+    if (this._outlineDebounceTimer) {
+      clearTimeout(this._outlineDebounceTimer);
+    }
+    this._outlineDebounceTimer = setTimeout(() => {
+      this._outlineDebounceTimer = null;
+      if (!this._destroyed && this.activeSidebarView === 'explorer') {
+        this._renderExplorerOutline();
+      }
+    }, 150);
+  }
+
+  _scheduleBreadcrumbsEdit() {
+    if (this._breadcrumbRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._breadcrumbRafId);
+      this._breadcrumbRafId = null;
+    }
+    if (this._breadcrumbsDebounceTimer) {
+      clearTimeout(this._breadcrumbsDebounceTimer);
+    }
+    this._breadcrumbsDebounceTimer = setTimeout(() => {
+      this._breadcrumbsDebounceTimer = null;
+      if (!this._destroyed) {
+        this._renderBreadcrumbs();
+      }
+    }, 150);
   }
 
   _scheduleBreadcrumbs() {
+    if (this._breadcrumbsDebounceTimer) {
+      return;
+    }
     if (typeof requestAnimationFrame !== 'function') {
       this._renderBreadcrumbs();
       return;
@@ -23247,13 +23432,9 @@ class CodeLabWorkbench {
         this.activeFile && this.activeTab !== '__settings__' && this.activeTab !== '__welcome__'
           ? this.activeFile
           : this._pickDefaultFile();
-      const symbols =
-        activeTarget && _wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function'
-          ? _wbComponents.extractDocumentSymbols(
-              activeTarget,
-              String(this.files[activeTarget] ?? '')
-            )
-          : [];
+      const symbols = activeTarget
+        ? this._getDocumentSymbols(activeTarget, String(this.files[activeTarget] ?? ''))
+        : [];
       items = symbols
         .filter((sym) => !query || sym.name.toLowerCase().includes(query))
         .map((sym) => ({
@@ -23271,13 +23452,11 @@ class CodeLabWorkbench {
         }));
     } else if (isWsSymbolQuery) {
       const allSymbols = [];
-      if (_wbComponents && typeof _wbComponents.extractDocumentSymbols === 'function') {
-        for (const fname of this._orderedFileNames()) {
-          if (this._isPathExcluded(fname)) continue;
-          const syms = _wbComponents.extractDocumentSymbols(fname, String(this.files[fname] ?? ''));
-          for (const sym of syms) {
-            allSymbols.push({ file: fname, sym });
-          }
+      for (const fname of this._orderedFileNames()) {
+        if (this._isPathExcluded(fname)) continue;
+        const syms = this._getDocumentSymbols(fname, String(this.files[fname] ?? ''));
+        for (const sym of syms) {
+          allSymbols.push({ file: fname, sym });
         }
       }
       items = allSymbols
@@ -37791,10 +37970,25 @@ class CodeLabWorkbench {
       clearTimeout(this._gitGutterDebounceTimer);
       this._gitGutterDebounceTimer = null;
     }
+    if (this._outlineDebounceTimer) {
+      clearTimeout(this._outlineDebounceTimer);
+      this._outlineDebounceTimer = null;
+    }
+    if (this._breadcrumbsDebounceTimer) {
+      clearTimeout(this._breadcrumbsDebounceTimer);
+      this._breadcrumbsDebounceTimer = null;
+    }
     if (this._scmBadgeDebounceTimer) {
       clearTimeout(this._scmBadgeDebounceTimer);
       this._scmBadgeDebounceTimer = null;
     }
+    if (this._documentSymbolCache) {
+      this._documentSymbolCache.clear();
+    }
+    this._lastOutlineRenderState = null;
+    this._lastTimelineRenderState = null;
+    this._lastBreadcrumbsRenderState = null;
+    this._lastSecondaryBreadcrumbsRenderState = null;
     this._clearStatusBarDomCache();
     if (this._statusAnnounceTimer) {
       clearTimeout(this._statusAnnounceTimer);
