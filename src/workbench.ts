@@ -30199,29 +30199,31 @@ class CodeLabWorkbench {
     return this._executeEntryFile(file);
   }
 
-  async _executeEntryFile(entry) {
+  async _runWithExecutionHarness(options) {
     if (this.isRunning) return;
-    if (!entry || this.files[entry] === undefined) {
-      this._pushTerminalLog({ type: 'stderr', text: `File not found: ${entry || 'entry'}` });
-      this.drawerTab = 'terminal';
-      this._renderDrawerBody();
-      return;
-    }
+    const { entry, mode, testFilter, onHttpTrace, shouldAssignHttpTrace, afterRun } = options;
+    const isTest = mode === 'test';
+    const fallbackFirst = options.logFallbackBeforeState ?? !isTest;
+    const errorPrefix = options.errorPrefix || (isTest ? 'Test runner error' : 'Execution error');
 
     this.isRunning = true;
+    this.drawerTab = isTest ? 'tests' : 'terminal';
+    if (isTest) this._refreshDrawerTabs();
     this._updateRunStateUI();
-    this.drawerTab = 'terminal';
     const isCpp = /\.(cpp|cc|cxx)$/i.test(entry);
     const isPy = /\.py$/i.test(entry);
-    const cmdText = isCpp
-      ? `\n$ g++ -std=c++20 ${entry} -o a.out && ./a.out`
-      : isPy
-        ? `\n$ python3 ${entry}`
-        : `\n$ node ${entry}`;
-    this._pushTerminalLog({ type: 'system', text: cmdText });
-    this._renderDrawerBody();
+    const pyCmd = isTest ? 'pytest' : 'python3';
+    this._pushTerminalLog({
+      type: 'system',
+      text: isCpp
+        ? `\n$ g++ -std=c++20 ${entry} -o a.out && ./a.out`
+        : isPy
+          ? `\n$ ${pyCmd} ${entry}`
+          : `\n$ node ${entry}`
+    });
+    if (!isTest) this._renderDrawerBody();
 
-    let abortCtrl = new AbortController();
+    const abortCtrl = new AbortController();
     this._activeCommandAbortController = abortCtrl;
     let streamedStdout = false;
     let streamedStderr = false;
@@ -30229,12 +30231,10 @@ class CodeLabWorkbench {
 
     try {
       const wantFsSnapshot = this.drawerTab === 'inspector';
-      const traceStartLen = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
-      let liveTracesAdded = 0;
-      const res = await this._executeRuntime({
+      const execOptions: any = {
         files: { ...this.files },
         entry,
-        mode: 'run',
+        mode,
         stdin: this.customStdin || '',
         includeFsSnapshot: wantFsSnapshot,
         signal: abortCtrl.signal,
@@ -30245,26 +30245,30 @@ class CodeLabWorkbench {
         onStderr: (c) => {
           streamedStderr = true;
           this._appendTerminalStream('stderr', c);
-        },
-        onHttpTrace: (trace) => {
-          liveTracesAdded++;
-          this._recordLiveHttpTrace(trace);
         }
-      });
+      };
+      if (testFilter !== undefined) execOptions.testFilter = testFilter;
+      if (onHttpTrace) execOptions.onHttpTrace = onHttpTrace;
+
+      const res = await this._executeRuntime(execOptions);
       lastRes = res;
       this._flushTerminalStream();
       const aborted = this._isAbortResult(res, abortCtrl.signal);
 
-      if (!aborted && !streamedStdout && res.stdout) {
-        this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
-      }
-      if (!aborted && !streamedStderr && res.stderr) {
-        this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
-      }
-      if (!aborted && res.error) {
-        this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
-      }
       if (!aborted) {
+        const logFallback = () => {
+          if (!streamedStdout && res.stdout) {
+            this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
+          }
+          if (!streamedStderr && res.stderr) {
+            this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
+          }
+          if (res.error) {
+            this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
+          }
+        };
+        if (fallbackFirst) logFallback();
+        if (isTest) this.lastTestResults = res.testResults || [];
         if (wantFsSnapshot && Array.isArray(res.fsSnapshot)) {
           this.lastFsSnapshot = res.fsSnapshot;
           this._fsSnapshotDirty = false;
@@ -30274,29 +30278,31 @@ class CodeLabWorkbench {
         }
         this.lastFsFileCount =
           typeof res.fsFileCount === 'number' ? res.fsFileCount : this.lastFsSnapshot.length;
-        if (
-          liveTracesAdded === 0 &&
-          (!Array.isArray(this.lastHttpTrace) || this.lastHttpTrace.length === traceStartLen)
-        ) {
+        if (!shouldAssignHttpTrace || shouldAssignHttpTrace()) {
           this.lastHttpTrace = res.httpTrace || [];
         }
         if (res.durationMs !== undefined) this.lastDurationMs = res.durationMs;
         if (res.peakMemoryBytes !== undefined) this.lastPeakMemoryBytes = res.peakMemoryBytes;
         this._updateTelemetryHud();
+        if (!fallbackFirst) logFallback();
       }
 
-      if (this.onRun) {
+      const invokeHook = (fn, label) => {
+        if (!fn) return;
         try {
-          this.onRun(res);
+          fn(res);
         } catch (err) {
-          this.logger.error('onRun callback threw.', err);
+          this.logger.error(`${label} callback threw.`, err);
         }
-      }
-      this._emitEvent('codelab:run', { labId: this.labId, mode: 'run', entry, result: res });
+      };
+      if (isTest) invokeHook(this.onTestResult, 'onTestResult');
+      invokeHook(this.onRun, 'onRun');
+      this._emitEvent('codelab:run', { labId: this.labId, mode, entry, result: res });
+      if (typeof afterRun === 'function') afterRun(res);
     } catch (err) {
       this._flushTerminalStream();
       if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
-        this._pushTerminalLog({ type: 'stderr', text: `Execution error: ${formatErrorText(err)}` });
+        this._pushTerminalLog({ type: 'stderr', text: `${errorPrefix}: ${formatErrorText(err)}` });
       }
     } finally {
       if (this._activeCommandAbortController === abortCtrl) {
@@ -30306,8 +30312,39 @@ class CodeLabWorkbench {
       this._updateRunStateUI();
     }
 
+    if (isTest) {
+      this._renderStepPills();
+      this._renderGuidePane();
+    }
     this._renderDrawerBody();
     return lastRes;
+  }
+
+  async _executeEntryFile(entry) {
+    if (this.isRunning) return;
+    if (!entry || this.files[entry] === undefined) {
+      this._pushTerminalLog({ type: 'stderr', text: `File not found: ${entry || 'entry'}` });
+      this.drawerTab = 'terminal';
+      this._renderDrawerBody();
+      return;
+    }
+
+    const traceStartLen = Array.isArray(this.lastHttpTrace) ? this.lastHttpTrace.length : 0;
+    let liveTracesAdded = 0;
+
+    return this._runWithExecutionHarness({
+      entry,
+      mode: 'run',
+      logFallbackBeforeState: true,
+      errorPrefix: 'Execution error',
+      onHttpTrace: (trace) => {
+        liveTracesAdded++;
+        this._recordLiveHttpTrace(trace);
+      },
+      shouldAssignHttpTrace: () =>
+        liveTracesAdded === 0 &&
+        (!Array.isArray(this.lastHttpTrace) || this.lastHttpTrace.length === traceStartLen)
+    });
   }
 
   async runDemo() {
@@ -31283,158 +31320,60 @@ class CodeLabWorkbench {
       return;
     }
 
-    this.isRunning = true;
-    this.drawerTab = 'tests';
-    this._refreshDrawerTabs();
-    this._updateRunStateUI();
-    const isCppTest = /\.(cpp|cc|cxx)$/i.test(entry);
-    const isPyTest = /\.py$/i.test(entry);
-    this._pushTerminalLog({
-      type: 'system',
-      text: isCppTest
-        ? `\n$ g++ -std=c++20 ${entry} -o a.out && ./a.out`
-        : isPyTest
-          ? `\n$ pytest ${entry}`
-          : `\n$ node ${entry}`
-    });
-
-    let abortCtrl = new AbortController();
-    this._activeCommandAbortController = abortCtrl;
-    let streamedStdout = false;
-    let streamedStderr = false;
-    let lastRes = null;
-
-    try {
-      const wantFsSnapshot = this.drawerTab === 'inspector';
-      const res = await this._executeRuntime({
-        files: { ...this.files },
-        entry,
-        mode: 'test',
-        stdin: this.customStdin || '',
-        testFilter: filterTestNames,
-        includeFsSnapshot: wantFsSnapshot,
-        signal: abortCtrl.signal,
-        onStdout: (c) => {
-          streamedStdout = true;
-          this._appendTerminalStream('stdout', c);
-        },
-        onStderr: (c) => {
-          streamedStderr = true;
-          this._appendTerminalStream('stderr', c);
-        }
-      });
-      lastRes = res;
-      this._flushTerminalStream();
-      const aborted = this._isAbortResult(res, abortCtrl.signal);
-
-      if (!aborted) {
-        this.lastTestResults = res.testResults || [];
-        if (wantFsSnapshot && Array.isArray(res.fsSnapshot)) {
-          this.lastFsSnapshot = res.fsSnapshot;
-          this._fsSnapshotDirty = false;
-        } else {
-          this.lastFsSnapshot = Array.isArray(res.fsSnapshot) ? res.fsSnapshot : [];
-          this._fsSnapshotDirty = true;
-        }
-        this.lastFsFileCount =
-          typeof res.fsFileCount === 'number' ? res.fsFileCount : this.lastFsSnapshot.length;
-        this.lastHttpTrace = res.httpTrace || [];
-        if (res.durationMs !== undefined) this.lastDurationMs = res.durationMs;
-        if (res.peakMemoryBytes !== undefined) this.lastPeakMemoryBytes = res.peakMemoryBytes;
-        this._updateTelemetryHud();
-      }
-
-      if (!aborted && !streamedStdout && res.stdout) {
-        this._pushTerminalLog({ type: 'stdout', text: res.stdout.replace(/\n$/, '') });
-      }
-      if (!aborted && !streamedStderr && res.stderr) {
-        this._pushTerminalLog({ type: 'stderr', text: res.stderr.replace(/\n$/, '') });
-      }
-      if (!aborted && res.error) {
-        this._pushTerminalLog({ type: 'stderr', text: formatErrorText(res.error) });
-      }
-
-      if (this.onTestResult) {
-        try {
-          this.onTestResult(res);
-        } catch (err) {
-          this.logger.error('onTestResult callback threw.', err);
-        }
-      }
-      if (this.onRun) {
-        try {
-          this.onRun(res);
-        } catch (err) {
-          this.logger.error('onRun callback threw.', err);
-        }
-      }
-      this._emitEvent('codelab:run', { labId: this.labId, mode: 'test', entry, result: res });
-
-      // Check guided step completion
-      const resultMap = new Map(this.lastTestResults.map((r) => [r.name, r.status === 'pass']));
-      let newlyCompleted = false;
-      this.steps.forEach((step, sIdx) => {
-        if (Array.isArray(step.testNames) && step.testNames.length > 0) {
-          const allStepPass = step.testNames.every((tName) => resultMap.get(tName) === true);
-          if (allStepPass && !this.completedSteps.has(step.id)) {
-            this.completedSteps.add(step.id);
-            newlyCompleted = true;
-            if (this.onStepComplete) {
+    return this._runWithExecutionHarness({
+      entry,
+      mode: 'test',
+      testFilter: filterTestNames,
+      logFallbackBeforeState: false,
+      errorPrefix: 'Test runner error',
+      afterRun: () => {
+        // Check guided step completion
+        const resultMap = new Map(this.lastTestResults.map((r) => [r.name, r.status === 'pass']));
+        let newlyCompleted = false;
+        this.steps.forEach((step, sIdx) => {
+          if (Array.isArray(step.testNames) && step.testNames.length > 0) {
+            const allStepPass = step.testNames.every((tName) => resultMap.get(tName) === true);
+            if (allStepPass && !this.completedSteps.has(step.id)) {
+              this.completedSteps.add(step.id);
+              newlyCompleted = true;
+              if (this.onStepComplete) {
+                try {
+                  this.onStepComplete(step, sIdx);
+                } catch (err) {
+                  this.logger.error('onStepComplete callback threw.', err);
+                }
+              }
+              const stepDetail = {
+                labId: this.labId,
+                step,
+                stepId: step.id,
+                stepIndex: sIdx,
+                index: sIdx,
+                completedSteps: Array.from(this.completedSteps)
+              };
+              this._emitEvent('codelab:step-complete', stepDetail);
+              this._emitEvent('codelab:step:pass', stepDetail);
+            }
+          }
+        });
+        if (newlyCompleted) {
+          this._saveState();
+          if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
+            if (this.onLabComplete) {
               try {
-                this.onStepComplete(step, sIdx);
+                this.onLabComplete(this.labId);
               } catch (err) {
-                this.logger.error('onStepComplete callback threw.', err);
+                this.logger.error('onLabComplete callback threw.', err);
               }
             }
-            const stepDetail = {
+            this._emitEvent('codelab:lab-complete', {
               labId: this.labId,
-              step,
-              stepId: step.id,
-              stepIndex: sIdx,
-              index: sIdx,
               completedSteps: Array.from(this.completedSteps)
-            };
-            this._emitEvent('codelab:step-complete', stepDetail);
-            this._emitEvent('codelab:step:pass', stepDetail);
+            });
           }
         }
-      });
-      if (newlyCompleted) {
-        this._saveState();
-        if (this.steps.length > 0 && this.completedSteps.size >= this.steps.length) {
-          if (this.onLabComplete) {
-            try {
-              this.onLabComplete(this.labId);
-            } catch (err) {
-              this.logger.error('onLabComplete callback threw.', err);
-            }
-          }
-          this._emitEvent('codelab:lab-complete', {
-            labId: this.labId,
-            completedSteps: Array.from(this.completedSteps)
-          });
-        }
       }
-    } catch (err) {
-      this._flushTerminalStream();
-      if (!(abortCtrl.signal.aborted || (err && err.name === 'AbortError'))) {
-        this._pushTerminalLog({
-          type: 'stderr',
-          text: `Test runner error: ${formatErrorText(err)}`
-        });
-      }
-    } finally {
-      if (this._activeCommandAbortController === abortCtrl) {
-        this._activeCommandAbortController = null;
-      }
-      this.isRunning = false;
-      this._updateRunStateUI();
-    }
-
-    this._renderStepPills();
-    this._renderGuidePane();
-    this._renderDrawerBody();
-    return lastRes;
+    });
   }
 
   async verifyCurrentStep(payloadOverride = null) {
