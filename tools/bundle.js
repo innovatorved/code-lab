@@ -712,6 +712,9 @@ const renderMarkdown = CodeLab ? CodeLab.renderMarkdown : null;
 const renderSimpleMarkdown = CodeLab ? CodeLab.renderSimpleMarkdown : null;
 const cloneRepo = CodeLab ? CodeLab.cloneRepo : null;
 const extensions = CodeLab ? CodeLab.extensions : null;
+const DEFAULT_WELCOME_TEMPLATES = CodeLab ? CodeLab.DEFAULT_WELCOME_TEMPLATES : [];
+const WELCOME_TEMPLATE_CATEGORIES = CodeLab ? CodeLab.WELCOME_TEMPLATE_CATEGORIES : [];
+const filterWelcomeTemplates = CodeLab ? CodeLab.filterWelcomeTemplates : null;
 const CodeLabError = CodeLabLogger.CodeLabError;
 const isCodeLabError = CodeLabLogger.isCodeLabError;
 const createLogger = CodeLabLogger.createLogger;
@@ -847,6 +850,9 @@ export {
   createSqliteDatabase,
   createWorkerRuntimeSource,
   CodeLabWorkbenchComponents,
+  DEFAULT_WELCOME_TEMPLATES,
+  WELCOME_TEMPLATE_CATEGORIES,
+  filterWelcomeTemplates,
   CodeLabSql,
   CodeLabModular,
   CodeLabModular as Modular,
@@ -1948,7 +1954,31 @@ export interface CodeLabStatic {
   parseSqlEngineError: typeof parseSqlEngineError;
   modular: any;
   createCodeLabKernel: (options?: any) => any;
+  DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[];
+  WELCOME_TEMPLATE_CATEGORIES: readonly WelcomeTemplateCategory[];
+  filterWelcomeTemplates: typeof filterWelcomeTemplates;
 }
+
+export type WelcomeTemplateCategory = 'Web' | 'Backend' | 'Data & SQL' | 'Python' | 'Systems';
+
+export interface WelcomeTemplate {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly badge: string;
+  readonly category: WelcomeTemplateCategory | string;
+  readonly language: string;
+  readonly entry: string;
+  readonly files: Readonly<Record<string, string>>;
+}
+
+export declare const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[];
+export declare const WELCOME_TEMPLATE_CATEGORIES: readonly WelcomeTemplateCategory[];
+export declare function filterWelcomeTemplates<T extends Partial<WelcomeTemplate>>(
+  templates: readonly T[],
+  query?: string,
+  category?: string
+): T[];
 
 export declare function ensureSqlPack(explicitUrl?: string): Promise<typeof CodeLabSql | null>;
 export declare function ensureUiDialogs(explicitUrl?: string): Promise<Record<string, any> | null>;

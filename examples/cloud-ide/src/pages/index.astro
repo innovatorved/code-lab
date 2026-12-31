@@ -650,6 +650,160 @@
       gap: 6px;
     }
 
+    .starter-toolbar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .starter-search {
+      width: 100%;
+      height: 34px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--r-md);
+      padding: 0 11px;
+      font-size: 12.5px;
+      font-family: var(--font-sans);
+      color: var(--fg);
+      transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+    }
+
+    .starter-search::placeholder {
+      color: var(--fg-faint);
+    }
+
+    .starter-search:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 1px var(--border-focus);
+    }
+
+    .starter-search:focus:not(:focus-visible) {
+      outline: none;
+    }
+
+    .starter-categories {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .starter-cat-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg-muted);
+      font-size: 11px;
+      font-weight: 500;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+    }
+
+    .starter-cat-chip:hover {
+      background: var(--bg-hover);
+      color: var(--fg);
+    }
+
+    .starter-cat-chip.is-active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .starter-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      gap: 7px;
+      max-height: 216px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .starter-card,
+    .chip-item.starter-card {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      padding: 9px 11px;
+      border-radius: var(--r-md);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      text-align: left;
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    }
+
+    .starter-card:hover,
+    .chip-item.starter-card:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+
+    .starter-card-badge {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--fg-muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
+    .starter-card-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--fg);
+      line-height: 1.3;
+    }
+
+    .starter-card-desc {
+      font-size: 11px;
+      color: var(--fg-muted);
+      line-height: 1.35;
+    }
+
+    .starter-empty {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--r-md);
+      border: 1px dashed var(--border);
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    .starter-reset-btn {
+      padding: 4px 10px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-family: var(--font-sans);
+      cursor: pointer;
+    }
+
+    .starter-reset-btn:hover {
+      background: var(--bg-hover);
+    }
+
+    .cloud-topbar__btn[hidden] {
+      display: none !important;
+    }
+
     .chip-item {
       display: inline-flex;
       align-items: center;
@@ -1107,6 +1261,10 @@
       <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
     </div>
     <div class="cloud-topbar__right">
+      <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="copy-badge-btn" hidden aria-label="Copy Open in CodeLab Markdown badge" title="Copy Open in CodeLab Markdown badge">
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span id="copy-badge-label">Copy Badge</span>
+      </button>
       <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="open-welcome-btn" aria-label="Open Welcome Tab" title="Open Welcome Tab">
         <span>Welcome</span>
       </button>
@@ -1158,17 +1316,30 @@
             </button>
           </div>
 
-          <!-- Interactive Sandboxes -->
+          <!-- Searchable Starter Catalog -->
           <div class="chip-container">
-            <div class="chip-label">Interactive Sandboxes</div>
-            <div class="chip-list">
-              <button type="button" class="chip-item chip-item--demo" data-demo="sd-cluster"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>L7 Load Balancer &amp; Chaos Cluster</span></button>
-              <button type="button" class="chip-item chip-item--demo" data-demo="sd-shortener"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>URL Shortener &middot; SQLite + Singleflight</span></button>
-              <button type="button" class="chip-item chip-item--demo" data-demo="sql"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg><span>SQL Studio &middot; Guided Query Lab</span></button>
-              <button type="button" class="chip-item chip-item--demo" data-demo="react"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(30 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(90 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(150 12 12)"/></svg><span>React App &middot; live preview</span></button>
-              <button type="button" class="chip-item chip-item--demo" data-demo="cpp"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg><span>C++20 WASI &middot; DSA Benchmark</span></button>
-              <button type="button" class="chip-item chip-item--demo" data-demo="python"><svg class="chip-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span>Python 3.12 &middot; Async &amp; VFS</span></button>
+            <div class="chip-label">Starter Projects</div>
+            <div class="starter-toolbar">
+              <label for="landing-starter-search" class="visually-hidden">Search starter projects</label>
+              <input
+                type="search"
+                id="landing-starter-search"
+                class="starter-search"
+                placeholder="Search starters (Vanilla, React, TypeScript, Node, Python, SQL, C++)..."
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search starter projects"
+              />
+              <div class="starter-categories" id="landing-starter-categories" role="group" aria-label="Filter starters by category">
+                <button type="button" class="starter-cat-chip is-active" data-starter-category="All" aria-pressed="true">All</button>
+                <button type="button" class="starter-cat-chip" data-starter-category="Web" aria-pressed="false">Web</button>
+                <button type="button" class="starter-cat-chip" data-starter-category="Backend" aria-pressed="false">Backend</button>
+                <button type="button" class="starter-cat-chip" data-starter-category="Data & SQL" aria-pressed="false">Data &amp; SQL</button>
+                <button type="button" class="starter-cat-chip" data-starter-category="Python" aria-pressed="false">Python</button>
+                <button type="button" class="starter-cat-chip" data-starter-category="Systems" aria-pressed="false">Systems</button>
+              </div>
             </div>
+            <div class="starter-grid" id="landing-starter-grid" aria-label="Starter project templates"></div>
           </div>
 
           <!-- Sample GitHub Repositories -->
@@ -1264,6 +1435,11 @@
       const openEmptyBtn = document.getElementById('open-empty-btn');
       const openLauncherBtn = document.getElementById('open-launcher-btn');
       const openWelcomeBtn = document.getElementById('open-welcome-btn');
+      const copyBadgeBtn = document.getElementById('copy-badge-btn');
+      const copyBadgeLabel = document.getElementById('copy-badge-label');
+      const starterSearchInput = document.getElementById('landing-starter-search');
+      const starterCategoriesEl = document.getElementById('landing-starter-categories');
+      const starterGridEl = document.getElementById('landing-starter-grid');
       const topbarWorkspaceLabel = document.getElementById('cloud-topbar-workspace');
       const chipItems = document.querySelectorAll('.chip-item');
       const versionStatusLabel = document.getElementById('version-status-label');
@@ -1273,6 +1449,145 @@
         }
       }
       syncVersionStatusLabel();
+
+      // Restore static 404.html GitHub Pages fallback path if present
+      (function restoreStaticFallbackPath() {
+        try {
+          const savedPath = sessionStorage.getItem('codelab:gh-route-fallback');
+          if (savedPath) {
+            sessionStorage.removeItem('codelab:gh-route-fallback');
+            if (/^(?:\/cloud-ide)?\/(?:github|github\.com)(?:\/|$)/i.test(savedPath)) {
+              window.history.replaceState({}, '', savedPath);
+            }
+          }
+        } catch (err) {
+          void err;
+        }
+      })();
+
+      const FALLBACK_STARTER_CATALOG = [
+        { id: 'sd-cluster', title: 'Distributed Cluster Lab', description: 'L7 load balancer, workers & chaos failover', badge: 'SYS', category: 'Backend', language: 'js', entry: 'cluster.js' },
+        { id: 'sd-shortener', title: 'URL Shortener Architecture', description: 'Cache-aside & singleflight backed by SQLite', badge: 'SYS', category: 'Backend', language: 'js', entry: 'server.js' },
+        { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & guided lab', badge: 'SQL', category: 'Data & SQL', language: 'sql', entry: 'query.sql' },
+        { id: 'vanilla-web', title: 'Vanilla HTML / CSS / JS', description: 'Zero-build interactive web page with DOM state', badge: 'HTML/JS', category: 'Web', language: 'js', entry: 'index.html' },
+        { id: 'react', title: 'React 19 + TypeScript', description: 'Interactive counter & state app with TSX preview', badge: 'JSX / TS', category: 'Web', language: 'ts', entry: 'main.tsx' },
+        { id: 'typescript', title: 'TypeScript 5 Starter', description: 'Typed interfaces, generics & strict checks', badge: 'TS', category: 'Web', language: 'ts', entry: 'index.ts' },
+        { id: 'vite-esm', title: 'Vite / Browser ESM App', description: 'Modular ES imports with live browser preview', badge: 'ESM', category: 'Web', language: 'js', entry: 'src/main.js' },
+        { id: 'node-api', title: 'Node.js REST API', description: 'In-browser HTTP JSON API with health endpoint', badge: 'Node', category: 'Backend', language: 'js', entry: 'server.js' },
+        { id: 'sql-analytics', title: 'SQL Window Functions & CTEs', description: 'Running totals & cohort rollups in SQLite', badge: 'SQL', category: 'Data & SQL', language: 'sql', entry: 'analytics.sql' },
+        { id: 'python', title: 'Python 3 Data & Algorithms', description: 'Pyodide WASM with VFS read/write & stdio', badge: 'PY', category: 'Python', language: 'py', entry: 'main.py' },
+        { id: 'python-data', title: 'Python Data & CSV Pipeline', description: 'CSV parsing, grouping & latency summary stats', badge: 'PY', category: 'Python', language: 'py', entry: 'pipeline.py' },
+        { id: 'cpp', title: 'C++20 Systems Playground', description: 'Clang/WASI compiler & binary execution', badge: 'C++20', category: 'Systems', language: 'cpp', entry: 'main.cpp' }
+      ];
+
+      function getStarterCatalog() {
+        if (window.CodeLab && Array.isArray(window.CodeLab.DEFAULT_WELCOME_TEMPLATES) && window.CodeLab.DEFAULT_WELCOME_TEMPLATES.length > 0) {
+          return window.CodeLab.DEFAULT_WELCOME_TEMPLATES;
+        }
+        return FALLBACK_STARTER_CATALOG;
+      }
+
+      let landingStarterQuery = '';
+      let landingStarterCategory = 'All';
+
+      function filterLandingStarters(list, query, category) {
+        if (window.CodeLab && typeof window.CodeLab.filterWelcomeTemplates === 'function') {
+          return window.CodeLab.filterWelcomeTemplates(list, query, category);
+        }
+        const q = String(query || '').trim().toLowerCase();
+        const cat = String(category || 'All').trim();
+        const byCat = cat !== '' && cat.toLowerCase() !== 'all';
+        return list.filter((tpl) => {
+          if (!tpl) return false;
+          if (byCat && String(tpl.category || '').trim().toLowerCase() !== cat.toLowerCase()) return false;
+          if (!q) return true;
+          return [tpl.title, tpl.description, tpl.badge, tpl.category, tpl.id].filter(Boolean).join(' ').toLowerCase().includes(q);
+        });
+      }
+
+      function renderLandingStarters() {
+        if (!starterGridEl) return;
+        const catalog = getStarterCatalog();
+        const filtered = filterLandingStarters(catalog, landingStarterQuery, landingStarterCategory);
+        starterGridEl.innerHTML = '';
+        if (filtered.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'starter-empty';
+          const msg = document.createElement('span');
+          msg.textContent = 'No starters match your search.';
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.id = 'landing-starter-reset';
+          resetBtn.className = 'starter-reset-btn';
+          resetBtn.textContent = 'Reset filters';
+          resetBtn.addEventListener('click', () => {
+            landingStarterQuery = '';
+            landingStarterCategory = 'All';
+            if (starterSearchInput) starterSearchInput.value = '';
+            syncLandingCategoryChips();
+            renderLandingStarters();
+          });
+          empty.appendChild(msg);
+          empty.appendChild(resetBtn);
+          starterGridEl.appendChild(empty);
+          return;
+        }
+        for (const tpl of filtered) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chip-item starter-card';
+          btn.setAttribute('data-demo', tpl.id);
+          btn.setAttribute('data-category', tpl.category || '');
+          const badge = document.createElement('span');
+          badge.className = 'starter-card-badge';
+          badge.textContent = tpl.badge || 'Stack';
+          const title = document.createElement('strong');
+          title.className = 'starter-card-title';
+          title.textContent = tpl.title || tpl.id;
+          const desc = document.createElement('span');
+          desc.className = 'starter-card-desc';
+          desc.textContent = tpl.description || '';
+          btn.appendChild(badge);
+          btn.appendChild(title);
+          btn.appendChild(desc);
+          starterGridEl.appendChild(btn);
+        }
+      }
+
+      function syncLandingCategoryChips() {
+        if (!starterCategoriesEl) return;
+        const chips = starterCategoriesEl.querySelectorAll('[data-starter-category]');
+        chips.forEach((chip) => {
+          const active = chip.getAttribute('data-starter-category') === landingStarterCategory;
+          chip.classList.toggle('is-active', active);
+          chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      }
+
+      if (starterSearchInput) {
+        starterSearchInput.addEventListener('input', () => {
+          landingStarterQuery = String(starterSearchInput.value || '');
+          renderLandingStarters();
+        });
+      }
+      if (starterCategoriesEl) {
+        starterCategoriesEl.addEventListener('click', (e) => {
+          const chip = e.target && e.target.closest ? e.target.closest('[data-starter-category]') : null;
+          if (!chip) return;
+          landingStarterCategory = chip.getAttribute('data-starter-category') || 'All';
+          syncLandingCategoryChips();
+          renderLandingStarters();
+        });
+      }
+      if (starterGridEl) {
+        starterGridEl.addEventListener('click', (e) => {
+          const card = e.target && e.target.closest ? e.target.closest('[data-demo]') : null;
+          if (!card) return;
+          const demoId = card.getAttribute('data-demo');
+          if (demoId) openStarterById(demoId, { forceReset: false });
+        });
+      }
+      renderLandingStarters();
 
       let codeLabReadyPromise = null;
       let pendingLaunchSeq = 0;
@@ -1383,6 +1698,157 @@
         launcherOpenedByButton = false;
       }
 
+      function parseGitHubRepoSpecFallback(input) {
+        if (!input || typeof input !== 'string') return null;
+        if (window.CodeLab && typeof window.CodeLab.parseGitHubRepoUrl === 'function') {
+          return window.CodeLab.parseGitHubRepoUrl(input);
+        }
+        const cleaned = input.trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
+        const segs = cleaned.split('/').filter(Boolean);
+        if (segs.length < 2) return null;
+        const owner = segs[0];
+        const repo = segs[1].replace(/\.git$/i, '');
+        if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !repo || !/^[A-Za-z0-9_.-]+$/.test(repo)) return null;
+        let branch = null;
+        let commitSha = null;
+        let pullNumber = null;
+        let subpath = null;
+        if (segs.length > 2) {
+          const kind = segs[2];
+          if (kind === 'tree' || kind === 'blob') {
+            if (segs.length < 4 || !segs[3]) return null;
+            branch = segs[3];
+            subpath = segs.length > 4 ? segs.slice(4).join('/') : null;
+          } else if (kind === 'commit') {
+            if (segs.length !== 4 || !/^[0-9a-fA-F]{4,40}$/.test(segs[3])) return null;
+            commitSha = segs[3];
+          } else if (kind === 'pull') {
+            if (segs.length < 4 || !/^\d+$/.test(segs[3])) return null;
+            if (segs.length > 5 || (segs.length === 5 && !/^(?:files|commits|checks)$/.test(segs[4]))) return null;
+            pullNumber = Number(segs[3]);
+          } else {
+            return null;
+          }
+        }
+        return { owner, repo, branch, commitSha, pullNumber, subpath, fullName: `${owner}/${repo}` };
+      }
+
+      function buildGitHubCanonicalTail(parsed, rawTail) {
+        if (!parsed || !parsed.owner || !parsed.repo) return '';
+        const base = `${parsed.owner}/${parsed.repo}`;
+        if (rawTail) {
+          const parts = rawTail.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+          if (parts.length > 2 && /^(?:tree|blob|commit|pull)$/i.test(parts[2])) {
+            return `${base}/${parts.slice(2).join('/')}`;
+          }
+        }
+        if (parsed.commitSha) return `${base}/commit/${parsed.commitSha}`;
+        if (parsed.pullNumber) return `${base}/pull/${parsed.pullNumber}`;
+        if (parsed.branch && parsed.subpath) return `${base}/tree/${parsed.branch}/${parsed.subpath}`;
+        if (parsed.branch) return `${base}/tree/${parsed.branch}`;
+        return base;
+      }
+
+      function parseGitHubRoutePath(pathname) {
+        const rawPath = String(pathname || '/');
+        const match = rawPath.match(/^(\/cloud-ide)?\/(github|github\.com)(?:\/(.*))?$/i);
+        if (!match) {
+          return { isGitHubRoute: false, valid: false, basePrefix: '' };
+        }
+        const basePrefix = match[1] || '';
+        const rawTail = (match[3] || '').replace(/^\/+|\/+$/g, '');
+        if (!rawTail) {
+          return { isGitHubRoute: true, valid: false, rawTail: '', basePrefix };
+        }
+        const candidateUrl = `https://github.com/${rawTail}`;
+        const parsed = parseGitHubRepoSpecFallback(candidateUrl);
+        if (!parsed) {
+          return { isGitHubRoute: true, valid: false, rawTail, basePrefix };
+        }
+        const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
+        const hasExtraSegments = canonicalTail !== `${parsed.owner}/${parsed.repo}`;
+        return {
+          isGitHubRoute: true,
+          valid: true,
+          parsed,
+          rawTail,
+          basePrefix,
+          canonicalPath: `${basePrefix}/github/${canonicalTail}`,
+          targetRepo: hasExtraSegments ? `https://github.com/${canonicalTail}` : `${parsed.owner}/${parsed.repo}`
+        };
+      }
+
+      let copyBadgeResetTimer = null;
+
+      function updateCopyBadgeButton(repoSpec) {
+        if (!copyBadgeBtn) return;
+        const parsed = repoSpec ? parseGitHubRepoSpecFallback(String(repoSpec)) : null;
+        if (!parsed || !parsed.owner || !parsed.repo) {
+          copyBadgeBtn.hidden = true;
+          delete copyBadgeBtn.dataset.badgeMarkdown;
+          delete copyBadgeBtn.dataset.badgeUrl;
+          return;
+        }
+        const rawTail = String(repoSpec).replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
+        const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
+        const origin = window.location.origin && window.location.origin !== 'null'
+          ? window.location.origin
+          : 'https://code-lab.vedgupta.in';
+        const badgeUrl = `${origin}/github/${canonicalTail}`;
+        const badgeMarkdown = `[![Open in CodeLab](https://img.shields.io/badge/Open%20in-CodeLab-2f6feb?logo=github)](${badgeUrl})`;
+        copyBadgeBtn.hidden = false;
+        copyBadgeBtn.dataset.badgeUrl = badgeUrl;
+        copyBadgeBtn.dataset.badgeMarkdown = badgeMarkdown;
+        copyBadgeBtn.setAttribute('title', `Copy Open in CodeLab Markdown badge for ${parsed.owner}/${parsed.repo}`);
+      }
+
+      if (copyBadgeBtn) {
+        copyBadgeBtn.addEventListener('click', () => {
+          const snippet = copyBadgeBtn.dataset.badgeMarkdown || '';
+          if (!snippet) return;
+          const finishCopy = () => {
+            if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copied!';
+            if (copyBadgeResetTimer) clearTimeout(copyBadgeResetTimer);
+            copyBadgeResetTimer = setTimeout(() => {
+              if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copy Badge';
+            }, 1800);
+          };
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(snippet).then(finishCopy).catch(() => {
+              try {
+                const ta = document.createElement('textarea');
+                ta.value = snippet;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                finishCopy();
+              } catch (err) {
+                void err;
+              }
+            });
+          } else {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = snippet;
+              ta.setAttribute('readonly', '');
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+              finishCopy();
+            } catch (err) {
+              void err;
+            }
+          }
+        });
+      }
+
       function replaceUrlParams(nextParams) {
         try {
           const url = new URL(window.location.href);
@@ -1392,11 +1858,34 @@
           url.searchParams.delete('empty');
           url.searchParams.delete('workspace');
           url.searchParams.delete('labId');
+<<<<<<< HEAD
           if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
             url.hash = '';
           }
+=======
+          const curPath = url.pathname || '/';
+          const isRootHost = curPath === '/' || curPath === '/index.html' || /^\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
+          const isCloudIdeGhPath = /^\/cloud-ide\/(?:github|github\.com)(?:\/|$)/i.test(curPath);
+          const repoValue = nextParams && typeof nextParams === 'object' ? nextParams.repo : null;
+          let normalizedToGitHubPath = false;
+
+          if (repoValue && (isRootHost || isCloudIdeGhPath)) {
+            const parsed = parseGitHubRepoSpecFallback(String(repoValue));
+            if (parsed && parsed.owner && parsed.repo) {
+              const rawTail = String(repoValue).replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
+              const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
+              const prefix = isCloudIdeGhPath ? '/cloud-ide' : '';
+              url.pathname = `${prefix}/github/${canonicalTail}`;
+              normalizedToGitHubPath = true;
+            }
+          } else if (!repoValue && (/^\/(?:github|github\.com)(?:\/|$)/i.test(curPath) || isCloudIdeGhPath)) {
+            url.pathname = isCloudIdeGhPath ? '/cloud-ide' : '/';
+          }
+
+>>>>>>> origin/stitch/static-github-routing-starter-catalog-jm1-3be872bc-6f41-4b6e-b92a-b562b1c6cbf3
           if (nextParams && typeof nextParams === 'object') {
             for (const [k, v] of Object.entries(nextParams)) {
+              if (k === 'repo' && normalizedToGitHubPath) continue;
               if (v !== null && v !== undefined && v !== '') {
                 url.searchParams.set(k, String(v));
               }
@@ -1719,14 +2208,6 @@
               targetLabId.startsWith('blank-') ||
               targetLabId.startsWith('snapshot-')
           );
-          const defaultWelcomeTemplates = [
-            { id: 'react', title: 'React 19 + TypeScript', description: 'Interactive counter & state app', badge: 'JSX / TS' },
-            { id: 'sql', title: 'SQL Studio (SQLite WASM)', description: 'Schema browser, EXPLAIN plan & Guided Lab', badge: 'SQL' },
-            { id: 'python', title: 'Python 3 Data & Algorithms', description: 'Pyodide WASM + browser stdin/stdout', badge: 'PY' },
-            { id: 'cpp', title: 'C++20 Systems Playground', description: 'Clang/WASI compiler & binary execution', badge: 'C++20' },
-            { id: 'sd-cluster', title: 'Distributed Cluster Lab', description: 'Consistent hashing & node failover', badge: 'SYS' },
-            { id: 'sd-shortener', title: 'URL Shortener Architecture', description: 'Base62 encoding & rate-limiting', badge: 'SYS' }
-          ];
           ideInstance = window.CodeLab.mount(mountEl, {
             labId: targetLabId,
             title: options.title || 'code-lab',
@@ -1736,12 +2217,9 @@
             // and explicit `options.previewDock` overrides.
             theme: document.documentElement.getAttribute('data-theme') || 'dark',
             extensions: options.extensions || defaultExtensions,
-            welcomeTemplates: options.welcomeTemplates || defaultWelcomeTemplates,
+            welcomeTemplates: options.welcomeTemplates !== undefined ? options.welcomeTemplates : undefined,
             onSelectWelcomeTemplate: options.onSelectWelcomeTemplate || ((demoId) => {
-              if (demoId === 'react') openFrameworkDemo({ forceReset: false });
-              else if (demoId === 'sql') openSqlDemo({ forceReset: false });
-              else if (demoId === 'sd-cluster' || demoId === 'sd-shortener') openSystemDesignDemo(demoId, { forceReset: false });
-              else if (demoId === 'cpp' || demoId === 'python') openLanguageDemo(demoId, { forceReset: false });
+              openStarterById(demoId, { forceReset: false });
             }),
             files: options.files || (isBlank ? {} : {
               'README.md': '# Welcome to code-lab v0.10.0\n\n- **Settings UI & Workspace JSON**: Press `Cmd+,` / `Ctrl+,` (or click **Settings** in the top bar) to configure editor, terminal, and SQL dialect preferences, backed by `.codelab/settings.json`.\n- **SQL Studio & Guided Labs**: Open the **SQL Studio** demo from the home screen or run `sqlite3` directly in the POSIX terminal.\n- **Multi-Runtime Terminal**: Click `+` in the terminal drawer header for multiple sessions, or run `git clone <owner/repo>`, `node`, `bun`, `python3`, or `clang++`.\n',
@@ -1765,12 +2243,16 @@
               updateTopbarWorkspaceLabel(switchedTitle);
               if (demoDesc) {
                 saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId });
+                updateCopyBadgeButton(null);
               } else if (switchedKind === 'repo' || switchedRepo) {
                 saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId });
+                updateCopyBadgeButton(switchedRepo);
               } else if (switchedKind === 'blank') {
                 saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId });
+                updateCopyBadgeButton(null);
               } else {
                 saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId });
+                updateCopyBadgeButton(switchedRepo);
               }
             });
 
@@ -1783,6 +2265,7 @@
               const clonedLabId = (detail && detail.labId) || (ideInstance && ideInstance.labId) || targetLabId;
               saveSessionMeta({ mode: 'repo', kind: 'repo', repo: repoSlug || null, labId: clonedLabId });
               updateTopbarWorkspaceLabel(repoSlug || clonedLabId);
+              updateCopyBadgeButton(repoSlug || null);
             });
 
             ideInstance.on('workspace:deleted', (detail) => {
@@ -1833,6 +2316,7 @@
           replaceUrlParams({ repo: targetRepo, workspace: activeLabId });
           saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: activeLabId });
           updateTopbarWorkspaceLabel(targetRepo);
+          updateCopyBadgeButton(targetRepo);
           hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {
@@ -1963,6 +2447,7 @@
           replaceUrlParams({ repo: targetRepo, workspace: ide.labId || undefined });
           saveSessionMeta({ mode: 'repo', kind: 'repo', repo: targetRepo, labId: ide.labId || targetLabId });
           updateTopbarWorkspaceLabel(targetRepo);
+          updateCopyBadgeButton(targetRepo);
 
           // Transition to full IDE (do not auto-run/preview cloned repos; let the user run explicitly)
           setTimeout(() => {
@@ -1982,6 +2467,7 @@
             hideCloneError();
             logProgress('cancelled', 'Clone cancelled. Previous workspace preserved.');
           } else {
+            showLandingOverlay();
             logProgress('error', `Error: ${err && err.message ? err.message : err}`);
             renderCloneError(err, targetRepo);
           }
@@ -2003,23 +2489,48 @@
         }
       });
 
+      function openStarterById(starterId, opts = {}) {
+        if (!starterId) return;
+        updateCopyBadgeButton(null);
+        if (starterId === 'react') return openFrameworkDemo(opts);
+        if (starterId === 'sql') return openSqlDemo(opts);
+        if (starterId === 'sd-cluster' || starterId === 'sd-shortener') return openSystemDesignDemo(starterId, opts);
+        if (starterId === 'cpp' || starterId === 'python') return openLanguageDemo(starterId, opts);
+        if (!window.CodeLab) {
+          return runWhenCodeLabReady(() => openStarterById(starterId, opts));
+        }
+        const catalog = getStarterCatalog();
+        const tpl = catalog.find((t) => t && t.id === starterId);
+        if (!tpl || !tpl.files) return;
+        const labId = `starter-${tpl.id}`;
+        const hadSaved = hasSavedFilesForLab(labId);
+        const ide = ensureIde({
+          labId,
+          title: tpl.title || tpl.id,
+          language: tpl.language || 'js',
+          files: tpl.files,
+          entry: tpl.entry || Object.keys(tpl.files)[0]
+        });
+        hideLandingOverlay({ restoreFocus: false });
+        if (opts.forceReset && ide && typeof ide.setFiles === 'function') {
+          ide.setFiles(tpl.files);
+        } else if (!hadSaved && ide && typeof ide.setFiles === 'function' && (!ide.files || !ide.files[tpl.entry])) {
+          ide.setFiles(tpl.files);
+        }
+        replaceUrlParams({ demo: tpl.id });
+        saveSessionMeta({ mode: 'demo', demo: tpl.id, kind: 'demo', labId });
+        setTimeout(() => {
+          const ed = ide && (ide._editor || ide.editor);
+          if (ed && typeof ed.layout === 'function') ed.layout();
+          if (tpl.entry && ide && typeof ide.openFile === 'function') ide.openFile(tpl.entry);
+        }, 120);
+      }
+
       chipItems.forEach(chip => {
         chip.addEventListener('click', () => {
           const demoKind = chip.getAttribute('data-demo');
-          if (demoKind === 'react') {
-            openFrameworkDemo({ forceReset: false });
-            return;
-          }
-          if (demoKind === 'sd-cluster' || demoKind === 'sd-shortener') {
-            openSystemDesignDemo(demoKind, { forceReset: false });
-            return;
-          }
-          if (demoKind === 'sql') {
-            openSqlDemo({ forceReset: false });
-            return;
-          }
-          if (demoKind === 'cpp' || demoKind === 'python') {
-            openLanguageDemo(demoKind, { forceReset: false });
+          if (demoKind) {
+            openStarterById(demoKind, { forceReset: false });
             return;
           }
           const repo = chip.getAttribute('data-repo');
@@ -2094,6 +2605,7 @@
         }
         replaceUrlParams({ demo: 'react' });
         saveSessionMeta({ mode: 'demo', demo: 'react', kind: 'demo', labId });
+        updateCopyBadgeButton(null);
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
@@ -2291,6 +2803,7 @@
         }
         replaceUrlParams({ demo: 'sql' });
         saveSessionMeta({ mode: 'demo', demo: 'sql', kind: 'sql', labId });
+        updateCopyBadgeButton(null);
         setTimeout(() => {
           if (ide && typeof ide.openFile === 'function') ide.openFile('query.sql');
         }, 120);
@@ -2468,6 +2981,7 @@
         .then(() => {
           syncVersionStatusLabel();
           initLandingDialogController();
+          renderLandingStarters();
         })
         .catch(() => {
           // Native <dialog> fallback and static version label remain active.
@@ -2590,7 +3104,8 @@
         return ide;
       }
 
-      // Auto-clone if URL has ?repo=, open the demo if ?demo=, hydrate #codelab=/#snapshot=, or restore last saved session
+      // Auto-clone if URL has /github/ path or ?repo=, open the demo if ?demo=, hydrate #codelab=/#snapshot=, or restore last saved session
+      const githubRoute = parseGitHubRoutePath(window.location.pathname);
       const initialParams = new URLSearchParams(window.location.search);
       const initialHash = typeof window.location.hash === 'string' ? window.location.hash : '';
       const hasUrlSnapshotHash = /#(?:codelab|snapshot)=/.test(initialHash);
@@ -2600,25 +3115,17 @@
       const urlWorkspace = initialParams.get('workspace') || initialParams.get('labId');
       const savedSession = loadSessionMeta();
 
+      const knownStarterIds = new Set(getStarterCatalog().map((t) => t.id));
+      const isKnownDemo = (id) => Boolean(id && knownStarterIds.has(id));
+
       const hasAutoHydrationTarget = Boolean(
         hasUrlSnapshotHash ||
+        githubRoute.isGitHubRoute ||
         urlBlank ||
         urlWorkspace ||
-        urlDemo === 'react' ||
-        urlDemo === 'sql' ||
-        urlDemo === 'sd-cluster' ||
-        urlDemo === 'sd-shortener' ||
-        urlDemo === 'cpp' ||
-        urlDemo === 'python' ||
+        isKnownDemo(urlDemo) ||
         urlRepo ||
-        (savedSession && savedSession.mode === 'demo' && (
-          savedSession.demo === 'react' ||
-          savedSession.demo === 'sql' ||
-          savedSession.demo === 'sd-cluster' ||
-          savedSession.demo === 'sd-shortener' ||
-          savedSession.demo === 'cpp' ||
-          savedSession.demo === 'python'
-        )) ||
+        (savedSession && savedSession.mode === 'demo' && isKnownDemo(savedSession.demo)) ||
         (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) ||
         (savedSession && savedSession.mode === 'repo' && savedSession.repo && hasSavedFilesForLab('repo-' + savedSession.repo.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase())) ||
         (savedSession && savedSession.mode === 'workspace' && savedSession.labId) ||
@@ -2642,29 +3149,34 @@
               if (ed && typeof ed.layout === 'function') ed.layout();
             }, 50);
           }
+        } else if (githubRoute.isGitHubRoute) {
+          if (githubRoute.valid) {
+            repoInput.value = githubRoute.targetRepo;
+            executeClone(githubRoute.targetRepo, { forceClone: false });
+          } else {
+            showLandingOverlay();
+            if (githubRoute.rawTail) repoInput.value = githubRoute.rawTail;
+            renderCloneError(
+              {
+                code: 'INVALID_URL',
+                message: `Malformed GitHub route path: ${window.location.pathname}`,
+                hint: 'Use /github/<owner>/<repo> (or /tree/<branch>/<path>, /blob/<branch>/<path>, /commit/<sha>, /pull/<number>).'
+              },
+              githubRoute.rawTail || window.location.pathname
+            );
+          }
         } else if (urlBlank) {
+          updateCopyBadgeButton(null);
           openBlankWorkspace({ force: true });
         } else if (urlWorkspace) {
           hydrateWorkspaceById(urlWorkspace);
-        } else if (urlDemo === 'react') {
-          openFrameworkDemo({ forceReset: false });
-        } else if (urlDemo === 'sql') {
-          openSqlDemo({ forceReset: false });
-        } else if (urlDemo === 'sd-cluster' || urlDemo === 'sd-shortener') {
-          openSystemDesignDemo(urlDemo, { forceReset: false });
-        } else if (urlDemo === 'cpp' || urlDemo === 'python') {
-          openLanguageDemo(urlDemo, { forceReset: false });
+        } else if (isKnownDemo(urlDemo)) {
+          openStarterById(urlDemo, { forceReset: false });
         } else if (urlRepo) {
           repoInput.value = urlRepo;
           executeClone(urlRepo, { forceClone: false });
-        } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'react') {
-          openFrameworkDemo({ forceReset: false });
-        } else if (savedSession && savedSession.mode === 'demo' && savedSession.demo === 'sql') {
-          openSqlDemo({ forceReset: false });
-        } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'sd-cluster' || savedSession.demo === 'sd-shortener')) {
-          openSystemDesignDemo(savedSession.demo, { forceReset: false });
-        } else if (savedSession && savedSession.mode === 'demo' && (savedSession.demo === 'cpp' || savedSession.demo === 'python')) {
-          openLanguageDemo(savedSession.demo, { forceReset: false });
+        } else if (savedSession && savedSession.mode === 'demo' && isKnownDemo(savedSession.demo)) {
+          openStarterById(savedSession.demo, { forceReset: false });
         } else if (savedSession && savedSession.mode === 'repo' && savedSession.labId && hasSavedFilesForLab(savedSession.labId)) {
           if (savedSession.repo) repoInput.value = savedSession.repo;
           const ide = ensureIde({
@@ -2672,6 +3184,7 @@
             repo: savedSession.repo || undefined,
             title: savedSession.repo || savedSession.labId
           });
+          if (savedSession.repo) updateCopyBadgeButton(savedSession.repo);
           landingOverlay.classList.add('hidden');
           if (ide) {
             setTimeout(() => {
