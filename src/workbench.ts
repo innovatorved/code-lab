@@ -252,9 +252,9 @@ function sanitizeUrl(raw) {
 
   if (!schemeMatch) {
     // No scheme: a fragment, an absolute path, or a relative path.
-    // Backslashes are treated as slashes by the URL parser and can turn a
-    // "relative" URL into a protocol-relative one, so reject those.
-    if (/^[\\/]{2}/.test(normalized) && !normalized.startsWith('/')) return '#';
+    // Reject protocol-relative URLs (//, /\, \/, \\) because browsers treat
+    // backslashes as slashes when resolving URLs and resolve them cross-origin.
+    if (/^[\\/]{2}/.test(normalized)) return '#';
     return trimmed;
   }
 

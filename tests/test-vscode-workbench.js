@@ -700,6 +700,29 @@ async function main() {
       } finally {
         unsafe.cleanup();
       }
+
+      // Protocol-relative URLs are also rejected by sanitizeUrl() and omitted from the Help menu
+      const protocolRelative = mountFreshWorkbench({
+        labId: 'vw-f13-proto-relative',
+        helpLinks: {
+          documentation: '//example.invalid/docs',
+          releaseNotes: '/\\example.invalid/notes',
+          reportIssue: '\\\\example.invalid/issues'
+        }
+      });
+      try {
+        const links = protocolRelative.wb._getHelpLinks();
+        assert.equal(links.documentation, null);
+        assert.equal(links.releaseNotes, null);
+        assert.equal(links.reportIssue, null);
+        const cmds = protocolRelative.wb
+          ._getTopbarMenuDefinitions()
+          .help.filter((item) => !item.divider)
+          .map((item) => item.cmd);
+        assert.deepEqual(cmds, ['help:welcome', 'help:shortcuts', 'help:about']);
+      } finally {
+        protocolRelative.cleanup();
+      }
     }
   );
 
