@@ -140,9 +140,7 @@ async function main() {
     return;
   }
   const outDir = resolveOutDir(args.out);
-  const distro = Object.prototype.hasOwnProperty.call(DISTROS, args.distro)
-    ? DISTROS[args.distro]
-    : null;
+  const distro = Object.hasOwn(DISTROS, args.distro) ? DISTROS[args.distro] : null;
   if (!distro)
     throw new Error(
       `Unsupported distro "${args.distro}" (supported: ${Object.keys(DISTROS).join(', ')})`

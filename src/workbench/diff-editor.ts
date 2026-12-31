@@ -589,7 +589,7 @@ export class CodeLabDiffEditorManager {
     const editableFile =
       opts.modifiedFile &&
       this.workbench.files &&
-      Object.prototype.hasOwnProperty.call(this.workbench.files, opts.modifiedFile)
+      Object.hasOwn(this.workbench.files, opts.modifiedFile)
         ? opts.modifiedFile
         : null;
 
@@ -794,9 +794,7 @@ export class CodeLabDiffEditorManager {
       (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
         ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
         : {});
-    const hasStarterSnapshot = Boolean(
-      starterMap && Object.prototype.hasOwnProperty.call(starterMap, file)
-    );
+    const hasStarterSnapshot = Boolean(starterMap && Object.hasOwn(starterMap, file));
     const revertTitle = hasStarterSnapshot
       ? 'Revert file to its original starter version'
       : 'No starter snapshot is available for this file';
@@ -805,9 +803,7 @@ export class CodeLabDiffEditorManager {
       (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
         ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
         : {});
-    const hasSolutionSnapshot = Boolean(
-      solutionMap && Object.prototype.hasOwnProperty.call(solutionMap, file)
-    );
+    const hasSolutionSnapshot = Boolean(solutionMap && Object.hasOwn(solutionMap, file));
     const applyTitle = hasSolutionSnapshot
       ? 'Apply reference solution to this file'
       : 'No reference solution snapshot is available for this file';
@@ -883,7 +879,7 @@ export class CodeLabDiffEditorManager {
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('guided', this.workbench.lang)
           : {});
-      if (!currentStarterMap || !Object.prototype.hasOwnProperty.call(currentStarterMap, file)) {
+      if (!currentStarterMap || !Object.hasOwn(currentStarterMap, file)) {
         return;
       }
       const starterCode = currentStarterMap[file];
@@ -914,7 +910,7 @@ export class CodeLabDiffEditorManager {
         (typeof this.workbench._getBaseFilesForModeAndLang === 'function'
           ? this.workbench._getBaseFilesForModeAndLang('sandbox', this.workbench.lang)
           : {});
-      if (!currentSolutionMap || !Object.prototype.hasOwnProperty.call(currentSolutionMap, file)) {
+      if (!currentSolutionMap || !Object.hasOwn(currentSolutionMap, file)) {
         return;
       }
       if (typeof this.workbench.applyReferenceSolution === 'function') {

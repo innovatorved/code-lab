@@ -1429,9 +1429,7 @@ class CodeLabWorkbench {
           }
         : null;
     const hasExplicitFilesProp = Boolean(
-      options &&
-      (Object.prototype.hasOwnProperty.call(options, 'files') ||
-        Object.prototype.hasOwnProperty.call(options, 'solutionFiles'))
+      options && (Object.hasOwn(options, 'files') || Object.hasOwn(options, 'solutionFiles'))
     );
     this._hasExplicitFilesProp = hasExplicitFilesProp;
     const isExplicitBlank = Boolean(
@@ -3138,11 +3136,7 @@ class CodeLabWorkbench {
   }
 
   get entry() {
-    if (
-      this.explicitEntry &&
-      this.files &&
-      Object.prototype.hasOwnProperty.call(this.files, this.explicitEntry)
-    ) {
+    if (this.explicitEntry && this.files && Object.hasOwn(this.files, this.explicitEntry)) {
       return this.explicitEntry;
     }
     return this._findEntryFile('demo') || null;
@@ -3224,11 +3218,7 @@ class CodeLabWorkbench {
         if (typeof this.configuration.setOverrides === 'function') {
           const origSetOv = this.configuration.setOverrides.bind(this.configuration);
           this.configuration.setOverrides = (ov) => {
-            if (
-              ov &&
-              typeof ov === 'object' &&
-              Object.prototype.hasOwnProperty.call(ov, 'files.exclude')
-            ) {
+            if (ov && typeof ov === 'object' && Object.hasOwn(ov, 'files.exclude')) {
               return origSetOv({ ...ov, 'files.exclude': coerceExcludeMap(ov['files.exclude']) });
             }
             return origSetOv(ov);
@@ -4122,7 +4112,7 @@ class CodeLabWorkbench {
             const clean = String(rel || '').replace(/^\/+/, '');
             if (!clean) continue;
             if (keepGitDir && (clean === '.git' || clean.startsWith('.git/'))) continue;
-            if (!Object.prototype.hasOwnProperty.call(this.files || {}, clean)) {
+            if (!Object.hasOwn(this.files || {}, clean)) {
               try {
                 kfs.deleteFile('/workspace/' + clean, { recursive: true });
               } catch (_e) {
@@ -5209,9 +5199,7 @@ class CodeLabWorkbench {
     } else if (gs.staged && typeof gs.staged[Symbol.iterator] === 'function') {
       for (const item of gs.staged) {
         if (typeof item === 'string') {
-          const cur = Object.prototype.hasOwnProperty.call(this.files || {}, item)
-            ? this.files[item]
-            : null;
+          const cur = Object.hasOwn(this.files || {}, item) ? this.files[item] : null;
           stagedEntries.push([item, cur]);
         } else if (Array.isArray(item) && item.length >= 2) {
           stagedEntries.push([item[0], item[1] === null ? null : String(item[1])]);
@@ -5468,7 +5456,7 @@ class CodeLabWorkbench {
         if (isBinaryData || !rel || !this._cachedBinaryFilesSnapshot) {
           this._binaryVfsDirty = true;
         } else if (
-          Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, rel) ||
+          Object.hasOwn(this._cachedBinaryFilesSnapshot, rel) ||
           Object.keys(this._cachedBinaryFilesSnapshot).some((k) => k.startsWith(rel + '/'))
         ) {
           this._binaryVfsDirty = true;
@@ -5478,8 +5466,8 @@ class CodeLabWorkbench {
       if (
         (rel &&
           this._cachedBinaryFilesSnapshot &&
-          Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, rel)) ||
-        (rel && (!this.files || !Object.prototype.hasOwnProperty.call(this.files, rel)))
+          Object.hasOwn(this._cachedBinaryFilesSnapshot, rel)) ||
+        (rel && (!this.files || !Object.hasOwn(this.files, rel)))
       ) {
         this._binaryVfsDirty = true;
       }
@@ -5822,7 +5810,7 @@ class CodeLabWorkbench {
       isUiOnly &&
       this.savedState &&
       this.savedState.customFiles &&
-      Object.prototype.hasOwnProperty.call(this.savedState.customFiles, key)
+      Object.hasOwn(this.savedState.customFiles, key)
     ) {
       customFiles = this.savedState.customFiles;
       hasSnapshot =
@@ -6367,7 +6355,7 @@ class CodeLabWorkbench {
                         );
                       } else {
                         const rel = full.slice('/workspace/'.length);
-                        if (!Object.prototype.hasOwnProperty.call(filesSnapshot, rel)) {
+                        if (!Object.hasOwn(filesSnapshot, rel)) {
                           binaryFilesSnapshot[rel] = new Uint8Array(rawBuf);
                         }
                       }
@@ -7159,7 +7147,7 @@ class CodeLabWorkbench {
       }
 
       for (const rel of Object.keys(this.files)) {
-        if (!Object.prototype.hasOwnProperty.call(pulledFiles, rel)) {
+        if (!Object.hasOwn(pulledFiles, rel)) {
           delete this.files[rel];
           if (this._dirtyFiles) this._dirtyFiles.delete(rel);
           if (this._savedSnapshot) delete this._savedSnapshot[rel];
@@ -11077,7 +11065,7 @@ class CodeLabWorkbench {
       if (wasDirty) this._dirtyFiles.add(targetPath);
     }
     if (this._savedSnapshot) {
-      const hadSaved = Object.prototype.hasOwnProperty.call(this._savedSnapshot, cleanSrc);
+      const hadSaved = Object.hasOwn(this._savedSnapshot, cleanSrc);
       const savedVal = hadSaved ? this._savedSnapshot[cleanSrc] : content;
       delete this._savedSnapshot[cleanSrc];
       this._savedSnapshot[targetPath] = wasDirty ? savedVal : content;
@@ -11315,7 +11303,7 @@ class CodeLabWorkbench {
         if (wasDirty) this._dirtyFiles.add(newPath);
       }
       if (this._savedSnapshot) {
-        const hadSaved = Object.prototype.hasOwnProperty.call(this._savedSnapshot, oldPath);
+        const hadSaved = Object.hasOwn(this._savedSnapshot, oldPath);
         const savedVal = hadSaved ? this._savedSnapshot[oldPath] : content;
         delete this._savedSnapshot[oldPath];
         this._savedSnapshot[newPath] = wasDirty ? savedVal : content;
@@ -13464,11 +13452,7 @@ class CodeLabWorkbench {
       this._problemNavIdx = (this._problemNavIdx + (reverse ? -1 : 1) + len) % len;
     }
     const target = list[this._problemNavIdx];
-    if (
-      target &&
-      target.file &&
-      Object.prototype.hasOwnProperty.call(this.files || {}, target.file)
-    ) {
+    if (target && target.file && Object.hasOwn(this.files || {}, target.file)) {
       this.openFile(target.file);
       this._revealLineColInActiveEditor(target.line || 1, target.col || target.column || 1);
     }
@@ -14503,7 +14487,7 @@ class CodeLabWorkbench {
         onOpenFileLink: (relFile, lineNum, colNum) => {
           const sessionCwd = session.cwd || (eng && eng.cwd) || this.cwd || '/workspace';
           const clean = this._resolveTerminalFileLink(relFile, sessionCwd);
-          if (clean && this.files && Object.prototype.hasOwnProperty.call(this.files, clean)) {
+          if (clean && this.files && Object.hasOwn(this.files, clean)) {
             this.openFile(clean);
             this._revealLineColInActiveEditor(lineNum || 1, colNum || 1);
           }
@@ -14558,12 +14542,12 @@ class CodeLabWorkbench {
     const baseCwd = String(sessionCwd || this.cwd || '/workspace').trim() || '/workspace';
     const normalizedCwd = normalizeAgainst('/workspace', baseCwd);
     const fromCwd = toWorkspaceRel(normalizeAgainst(normalizedCwd, raw));
-    if (fromCwd && this.files && Object.prototype.hasOwnProperty.call(this.files, fromCwd)) {
+    if (fromCwd && this.files && Object.hasOwn(this.files, fromCwd)) {
       return fromCwd;
     }
 
     const fromRoot = toWorkspaceRel(normalizeAgainst('/workspace', raw));
-    if (fromRoot && this.files && Object.prototype.hasOwnProperty.call(this.files, fromRoot)) {
+    if (fromRoot && this.files && Object.hasOwn(this.files, fromRoot)) {
       return fromRoot;
     }
 
@@ -16712,12 +16696,12 @@ class CodeLabWorkbench {
     candidatePath = candidatePath.replace(/^\.\//, '').replace(/^\/+/, '');
     if (!candidatePath) return null;
 
-    if (Object.prototype.hasOwnProperty.call(this.files, candidatePath)) {
+    if (Object.hasOwn(this.files, candidatePath)) {
       return candidatePath;
     }
     try {
       const decoded = decodeURIComponent(candidatePath);
-      if (Object.prototype.hasOwnProperty.call(this.files, decoded)) {
+      if (Object.hasOwn(this.files, decoded)) {
         return decoded;
       }
     } catch (err) {
@@ -18167,7 +18151,7 @@ class CodeLabWorkbench {
           this._editorOpenerDisposable = _wbComponents.registerCrossFileEditorOpener(
             m,
             (relFile, ln, col) => {
-              if (this.files && Object.prototype.hasOwnProperty.call(this.files, relFile)) {
+              if (this.files && Object.hasOwn(this.files, relFile)) {
                 this.openFile(relFile);
                 this._revealLineColInActiveEditor(ln || 1, col || 1);
                 return true;
@@ -18328,11 +18312,7 @@ class CodeLabWorkbench {
     }
     this._lintDebounceTimer = setTimeout(() => {
       this._lintDebounceTimer = null;
-      if (
-        !this._destroyed &&
-        this.files &&
-        Object.prototype.hasOwnProperty.call(this.files, cleanRel)
-      ) {
+      if (!this._destroyed && this.files && Object.hasOwn(this.files, cleanRel)) {
         this._runStaticLintersForFile(cleanRel, this.files[cleanRel]);
       }
     }, 150);
@@ -18660,7 +18640,7 @@ class CodeLabWorkbench {
       return;
     }
     const headMap = gs.headFiles || gs.headSnapshot || {};
-    const hasHead = Object.prototype.hasOwnProperty.call(headMap, this.activeFile);
+    const hasHead = Object.hasOwn(headMap, this.activeFile);
     const headText = hasHead ? String(headMap[this.activeFile] ?? '') : '';
     const curText = String(this.files[this.activeFile] ?? '');
     const changes = hasHead
@@ -21026,7 +21006,7 @@ class CodeLabWorkbench {
       if (searchOptBtn) {
         const opt = searchOptBtn.dataset.clSearchOpt;
         const state = this._ensureSearchState();
-        if (opt && Object.prototype.hasOwnProperty.call(state, opt)) {
+        if (opt && Object.hasOwn(state, opt)) {
           state[opt] = !state[opt];
           const active = Boolean(state[opt]);
           searchOptBtn.classList.toggle('active', active);
@@ -21743,7 +21723,7 @@ class CodeLabWorkbench {
         } else if (action === 'scm-diff-open-editor') {
           const p = actionBtn.dataset.scmPath || this._activeScmDiffFile;
           this.closeScmDiff();
-          if (p && Object.prototype.hasOwnProperty.call(this.files, p)) {
+          if (p && Object.hasOwn(this.files, p)) {
             this.openFile(p);
           }
         } else if (action === 'scm-close-diff') {
@@ -22276,9 +22256,7 @@ class CodeLabWorkbench {
     const mode = target === 'starter' ? 'guided' : 'sandbox';
     const baseFiles = this._getBaseFilesForModeAndLang(mode, this.lang);
     return Boolean(
-      baseFiles &&
-      Object.prototype.hasOwnProperty.call(baseFiles, file) &&
-      typeof baseFiles[file] === 'string'
+      baseFiles && Object.hasOwn(baseFiles, file) && typeof baseFiles[file] === 'string'
     );
   }
 
@@ -22360,7 +22338,7 @@ class CodeLabWorkbench {
       if (
         this._compareSelectedFile &&
         this._compareSelectedFile !== fname &&
-        Object.prototype.hasOwnProperty.call(this.files, this._compareSelectedFile)
+        Object.hasOwn(this.files, this._compareSelectedFile)
       ) {
         items.push({
           label: 'Compare with Selected',
@@ -23527,8 +23505,8 @@ class CodeLabWorkbench {
     if (
       !originalFile ||
       !modifiedFile ||
-      !Object.prototype.hasOwnProperty.call(this.files, originalFile) ||
-      !Object.prototype.hasOwnProperty.call(this.files, modifiedFile)
+      !Object.hasOwn(this.files, originalFile) ||
+      !Object.hasOwn(this.files, modifiedFile)
     ) {
       this._showToast('Unable to compare: one or both selected files no longer exist.', 'error');
       return false;
@@ -23550,10 +23528,10 @@ class CodeLabWorkbench {
 
   compareActiveFileWith() {
     const activeFile =
-      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+      this.activeFile && Object.hasOwn(this.files, this.activeFile)
         ? this.activeFile
         : this._pickDefaultFile();
-    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+    if (!activeFile || !Object.hasOwn(this.files, activeFile)) {
       this._showToast('No active file to compare.', 'info');
       return false;
     }
@@ -23568,10 +23546,10 @@ class CodeLabWorkbench {
 
   async compareActiveFileWithClipboard() {
     const activeFile =
-      this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)
+      this.activeFile && Object.hasOwn(this.files, this.activeFile)
         ? this.activeFile
         : this._pickDefaultFile();
-    if (!activeFile || !Object.prototype.hasOwnProperty.call(this.files, activeFile)) {
+    if (!activeFile || !Object.hasOwn(this.files, activeFile)) {
       this._showToast('No active file to compare.', 'info');
       return false;
     }
@@ -24460,16 +24438,13 @@ class CodeLabWorkbench {
         }
       }
       for (const baseKey of Object.keys(prevBase)) {
-        if (
-          !Object.prototype.hasOwnProperty.call(prevFiles, baseKey) &&
-          merged[baseKey] === prevBase[baseKey]
-        ) {
+        if (!Object.hasOwn(prevFiles, baseKey) && merged[baseKey] === prevBase[baseKey]) {
           delete merged[baseKey];
         }
       }
     } else {
       for (const [fPath, fContent] of Object.entries(prevFiles)) {
-        if (!Object.prototype.hasOwnProperty.call(prevBase, fPath) && merged[fPath] === undefined) {
+        if (!Object.hasOwn(prevBase, fPath) && merged[fPath] === undefined) {
           merged[fPath] = fContent;
         }
       }
@@ -24622,9 +24597,8 @@ class CodeLabWorkbench {
       }
     } else {
       for (const [fPath, fContent] of Object.entries(prevFiles)) {
-        const wasCustom = !Object.prototype.hasOwnProperty.call(prevBase, fPath);
-        const wasModified =
-          Object.prototype.hasOwnProperty.call(prevBase, fPath) && prevBase[fPath] !== fContent;
+        const wasCustom = !Object.hasOwn(prevBase, fPath);
+        const wasModified = Object.hasOwn(prevBase, fPath) && prevBase[fPath] !== fContent;
         if ((wasCustom || wasModified) && merged[fPath] === undefined) {
           merged[fPath] = fContent;
         }
@@ -26042,7 +26016,7 @@ class CodeLabWorkbench {
     const baseKeys = Object.keys(base);
     if (curKeys.length !== baseKeys.length) return true;
     for (const k of curKeys) {
-      if (!Object.prototype.hasOwnProperty.call(base, k)) return true;
+      if (!Object.hasOwn(base, k)) return true;
       if (this.files[k] !== base[k]) return true;
     }
     return false;
@@ -27224,7 +27198,7 @@ class CodeLabWorkbench {
     if (
       !file ||
       !refFiles ||
-      !Object.prototype.hasOwnProperty.call(refFiles, file) ||
+      !Object.hasOwn(refFiles, file) ||
       typeof refFiles[file] !== 'string'
     ) {
       return false;
@@ -27500,7 +27474,7 @@ class CodeLabWorkbench {
         }
         if (absPath.startsWith('/workspace/')) {
           const rel = absPath.slice('/workspace/'.length);
-          if (rel && Object.prototype.hasOwnProperty.call(this.files, rel)) {
+          if (rel && Object.hasOwn(this.files, rel)) {
             delete this.files[rel];
             const model = this.models.get(rel);
             if (model) {
@@ -28679,7 +28653,7 @@ class CodeLabWorkbench {
           !snapshot.activeFile.startsWith('\\')
             ? this._normalizeWorkspaceRelPath(snapshot.activeFile)
             : null;
-        if (cleanActive && Object.prototype.hasOwnProperty.call(this.files, cleanActive)) {
+        if (cleanActive && Object.hasOwn(this.files, cleanActive)) {
           this.activeFile = cleanActive;
         } else {
           this.activeFile =
@@ -30250,10 +30224,7 @@ class CodeLabWorkbench {
     this._ensureDiagnosticsStore();
 
     // 1. .codelab/settings.json
-    const hasSettingsFile = Object.prototype.hasOwnProperty.call(
-      this.files,
-      '.codelab/settings.json'
-    );
+    const hasSettingsFile = Object.hasOwn(this.files, '.codelab/settings.json');
     const rawSettings = hasSettingsFile ? this.files['.codelab/settings.json'] : '';
     if (
       !hasSettingsFile &&
@@ -30291,7 +30262,7 @@ class CodeLabWorkbench {
 
     // 2. .codelab/keybindings.json
     if (this.keybindings && typeof this.keybindings.setUserKeybindings === 'function') {
-      const rawKb = Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
+      const rawKb = Object.hasOwn(this.files, '.codelab/keybindings.json')
         ? this.files['.codelab/keybindings.json']
         : '';
       if (rawKb && rawKb.trim() && typeof mod.parseJsonc === 'function') {
@@ -30312,7 +30283,7 @@ class CodeLabWorkbench {
     }
 
     // 3. .codelab/tasks.json
-    const rawTasks = Object.prototype.hasOwnProperty.call(this.files, '.codelab/tasks.json')
+    const rawTasks = Object.hasOwn(this.files, '.codelab/tasks.json')
       ? this.files['.codelab/tasks.json']
       : '';
     if (rawTasks && rawTasks.trim() && typeof mod.parseTasksConfig === 'function') {
@@ -30354,7 +30325,7 @@ class CodeLabWorkbench {
     }
 
     // 4. .codelab/extensions.json
-    const rawExt = Object.prototype.hasOwnProperty.call(this.files, '.codelab/extensions.json')
+    const rawExt = Object.hasOwn(this.files, '.codelab/extensions.json')
       ? this.files['.codelab/extensions.json']
       : '';
     if (
@@ -30662,7 +30633,7 @@ class CodeLabWorkbench {
         ? Math.max(1, Math.min(8, Number(this.configuration.get('editor.tabSize', 2)) || 2))
         : 2;
       const jsonStr = JSON.stringify(cleanObj, null, tabSize) + '\n';
-      const hadFile = Object.prototype.hasOwnProperty.call(this.files, '.codelab/settings.json');
+      const hadFile = Object.hasOwn(this.files, '.codelab/settings.json');
       if (Object.keys(cleanObj).length === 0 && !hadFile) {
         return;
       }
@@ -30890,7 +30861,7 @@ class CodeLabWorkbench {
   }
 
   openWorkspaceSettingsJson() {
-    if (!Object.prototype.hasOwnProperty.call(this.files, '.codelab/settings.json')) {
+    if (!Object.hasOwn(this.files, '.codelab/settings.json')) {
       const defaultContent =
         this.configuration && typeof this.configuration.toWorkspaceJsonString === 'function'
           ? this.configuration.toWorkspaceJsonString()
@@ -30905,7 +30876,7 @@ class CodeLabWorkbench {
     if (this._keybindingsEditor) {
       this.closeModal({ restoreFocus: false });
     }
-    if (!Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')) {
+    if (!Object.hasOwn(this.files, '.codelab/keybindings.json')) {
       const defaultContent =
         '// Place your key bindings in this file to override the defaults\n[\n]\n';
       this.setFile('.codelab/keybindings.json', defaultContent, { open: true });
@@ -31701,7 +31672,7 @@ class CodeLabWorkbench {
     if (changed.length === 0) return;
 
     for (const relPath of changed) {
-      if (!Object.prototype.hasOwnProperty.call(nextFiles, relPath)) continue;
+      if (!Object.hasOwn(nextFiles, relPath)) continue;
       const content = String(nextFiles[relPath] ?? '');
       this.files[relPath] = content;
       if (typeof this._markFileDirty === 'function') {
@@ -31849,12 +31820,12 @@ class CodeLabWorkbench {
     const changedFiles: string[] = [];
     for (const relPath of params.filesAffected) {
       const before = String(
-        params.beforeFiles && Object.prototype.hasOwnProperty.call(params.beforeFiles, relPath)
+        params.beforeFiles && Object.hasOwn(params.beforeFiles, relPath)
           ? params.beforeFiles[relPath]
           : ''
       );
       const after = String(
-        params.afterFiles && Object.prototype.hasOwnProperty.call(params.afterFiles, relPath)
+        params.afterFiles && Object.hasOwn(params.afterFiles, relPath)
           ? params.afterFiles[relPath]
           : ''
       );
@@ -31888,7 +31859,7 @@ class CodeLabWorkbench {
         return String(m.getValue());
       }
     }
-    if (this.files && Object.prototype.hasOwnProperty.call(this.files, relPath)) {
+    if (this.files && Object.hasOwn(this.files, relPath)) {
       return String(this.files[relPath] ?? '');
     }
     return '';
@@ -32074,9 +32045,7 @@ class CodeLabWorkbench {
     if (!gs) return false;
     const scmMod = root.CodeLabScm;
     const skipSave = Boolean(opts && opts.skipSave);
-    const currentContent = Object.prototype.hasOwnProperty.call(this.files, relPath)
-      ? this.files[relPath]
-      : null;
+    const currentContent = Object.hasOwn(this.files, relPath) ? this.files[relPath] : null;
     if (scmMod && typeof scmMod.stageFile === 'function') {
       scmMod.stageFile(gs, relPath, currentContent);
     } else if (gs.staged instanceof Map) {
@@ -32140,17 +32109,17 @@ class CodeLabWorkbench {
       );
     } else if (gs) {
       const headMap = gs.headFiles || gs.headSnapshot || {};
-      if (Object.prototype.hasOwnProperty.call(headMap, cleanRel)) {
+      if (Object.hasOwn(headMap, cleanRel)) {
         this.files[cleanRel] = headMap[cleanRel];
         ok = true;
-      } else if (Object.prototype.hasOwnProperty.call(this.files, cleanRel)) {
+      } else if (Object.hasOwn(this.files, cleanRel)) {
         delete this.files[cleanRel];
         ok = true;
       }
       this.unstageGitFile(cleanRel);
     }
     if (ok) {
-      if (!Object.prototype.hasOwnProperty.call(this.files, cleanRel)) {
+      if (!Object.hasOwn(this.files, cleanRel)) {
         if (Array.isArray(this.openTabs)) {
           this.openTabs = this.openTabs.filter((t) => t !== cleanRel);
         }
@@ -32205,7 +32174,7 @@ class CodeLabWorkbench {
         this.activeFile === cleanRel &&
         this.container &&
         !this.editor &&
-        Object.prototype.hasOwnProperty.call(this.files, cleanRel)
+        Object.hasOwn(this.files, cleanRel)
       ) {
         const fb = this.container.querySelector('#cl-fallback-editor');
         if (fb) fb.value = this.files[cleanRel];
@@ -32319,7 +32288,7 @@ class CodeLabWorkbench {
     const cleanRel = String(relPath).replace(/^\/+/, '');
     const gs = this._getGitState();
     const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
-    const isUntracked = !Object.prototype.hasOwnProperty.call(headMap, cleanRel);
+    const isUntracked = !Object.hasOwn(headMap, cleanRel);
     const desc = isUntracked
       ? `Are you sure you want to delete untracked file "${cleanRel}"? This action cannot be undone.`
       : `Are you sure you want to discard all working-tree changes in "${cleanRel}" and restore HEAD?`;
@@ -32371,7 +32340,7 @@ class CodeLabWorkbench {
       if (gs.staged.size === 0) return null;
       const nextHead = { ...(gs.headFiles || gs.headSnapshot || {}) };
       for (const relPath of gs.staged) {
-        if (Object.prototype.hasOwnProperty.call(this.files, relPath)) {
+        if (Object.hasOwn(this.files, relPath)) {
           nextHead[relPath] = this.files[relPath];
         } else {
           delete nextHead[relPath];
@@ -32604,9 +32573,9 @@ class CodeLabWorkbench {
           const nextHead = { ...(targetInfo.headFiles || targetInfo.headSnapshot || {}) };
           const allTracked = new Set([...Object.keys(prevHead), ...Object.keys(nextHead)]);
           for (const rel of allTracked) {
-            const inPrev = Object.prototype.hasOwnProperty.call(prevHead, rel);
-            const inNext = Object.prototype.hasOwnProperty.call(nextHead, rel);
-            const inLive = Object.prototype.hasOwnProperty.call(this.files, rel);
+            const inPrev = Object.hasOwn(prevHead, rel);
+            const inNext = Object.hasOwn(nextHead, rel);
+            const inLive = Object.hasOwn(this.files, rel);
             const isStaged =
               gs.staged instanceof Map
                 ? gs.staged.has(rel)
@@ -32648,11 +32617,9 @@ class CodeLabWorkbench {
       }
     }
     if (Array.isArray(this.openTabs)) {
-      this.openTabs = this.openTabs.filter((t) =>
-        Object.prototype.hasOwnProperty.call(this.files, t)
-      );
+      this.openTabs = this.openTabs.filter((t) => Object.hasOwn(this.files, t));
     }
-    if (this.activeFile && !Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
+    if (this.activeFile && !Object.hasOwn(this.files, this.activeFile)) {
       this.activeFile = this.openTabs[0] || this._pickDefaultFile() || null;
       if (this.activeTab !== '__settings__' && this.activeTab !== '__welcome__') {
         this.activeTab = this.activeFile;
@@ -32719,9 +32686,7 @@ class CodeLabWorkbench {
     const isStaged = Boolean(this._activeScmDiffStaged);
     const gs = this._getGitState();
     const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
-    const leftText = Object.prototype.hasOwnProperty.call(headMap, relPath)
-      ? String(headMap[relPath] ?? '')
-      : '';
+    const leftText = Object.hasOwn(headMap, relPath) ? String(headMap[relPath] ?? '') : '';
     let rightText = '';
     if (isStaged && gs && (gs.staged instanceof Map || gs.stagedFiles instanceof Map)) {
       const sMap = gs.staged instanceof Map ? gs.staged : gs.stagedFiles;
@@ -32729,21 +32694,17 @@ class CodeLabWorkbench {
         const val = sMap.get(relPath);
         rightText = val === null || val === undefined ? '' : String(val);
       } else {
-        rightText = Object.prototype.hasOwnProperty.call(this.files, relPath)
-          ? String(this.files[relPath] ?? '')
-          : '';
+        rightText = Object.hasOwn(this.files, relPath) ? String(this.files[relPath] ?? '') : '';
       }
     } else {
-      rightText = Object.prototype.hasOwnProperty.call(this.files, relPath)
-        ? String(this.files[relPath] ?? '')
-        : '';
+      rightText = Object.hasOwn(this.files, relPath) ? String(this.files[relPath] ?? '') : '';
     }
-    const leftLabel = Object.prototype.hasOwnProperty.call(headMap, relPath)
+    const leftLabel = Object.hasOwn(headMap, relPath)
       ? `HEAD:${relPath}`
       : `${relPath} (Untracked)`;
     const rightLabel = isStaged ? `Index (Staged): ${relPath}` : `Working Tree: ${relPath}`;
     const diff = this._computeLineDiff(leftText, rightText);
-    const hasFileInWorktree = Object.prototype.hasOwnProperty.call(this.files, relPath);
+    const hasFileInWorktree = Object.hasOwn(this.files, relPath);
     const canUseMonacoDiff = Boolean(
       this.monaco &&
       this.monaco.editor &&
@@ -33140,7 +33101,7 @@ class CodeLabWorkbench {
     if (!(this._searchState.dismissedMatches instanceof Set)) {
       this._searchState.dismissedMatches = new Set();
     }
-    if (!Object.prototype.hasOwnProperty.call(this._searchState, 'activeMatch')) {
+    if (!Object.hasOwn(this._searchState, 'activeMatch')) {
       this._searchState.activeMatch = null;
     }
     return this._searchState;
@@ -33477,11 +33438,7 @@ class CodeLabWorkbench {
   }
 
   _executeSidebarReplaceMatch(targetFile, line, col, matchLen) {
-    if (
-      !targetFile ||
-      !this.files ||
-      !Object.prototype.hasOwnProperty.call(this.files, targetFile)
-    ) {
+    if (!targetFile || !this.files || !Object.hasOwn(this.files, targetFile)) {
       return false;
     }
     const state = this._ensureSearchState();
@@ -33774,7 +33731,7 @@ class CodeLabWorkbench {
           kind: 'success',
           message: `Pulled ${changed} file${changed === 1 ? '' : 's'} from origin/${res.branch} (${String(res.remoteSha || '').slice(0, 7)}).`
         };
-        if (this.activeFile && Object.prototype.hasOwnProperty.call(this.files, this.activeFile)) {
+        if (this.activeFile && Object.hasOwn(this.files, this.activeFile)) {
           this._syncActiveFileToView();
         }
         this._renderFileLists();
@@ -35723,7 +35680,7 @@ class CodeLabWorkbench {
       commands: this.commands,
       isMac,
       readKeybindingsJsonc: () =>
-        Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
+        Object.hasOwn(this.files, '.codelab/keybindings.json')
           ? String(this.files['.codelab/keybindings.json'] || '')
           : '',
       writeKeybindingsJsonc: (jsoncContent, nextUserRules) => {
@@ -35803,7 +35760,7 @@ class CodeLabWorkbench {
         ? this.options.helpLinks
         : {};
     const resolveLink = (key) => {
-      const hasOverride = Object.prototype.hasOwnProperty.call(overrides, key);
+      const hasOverride = Object.hasOwn(overrides, key);
       const rawUrl = hasOverride ? overrides[key] : DEFAULT_HELP_LINKS[key];
       if (rawUrl === null || rawUrl === false) return null;
       if (rawUrl === undefined) return DEFAULT_HELP_LINKS[key] || null;
@@ -36375,7 +36332,7 @@ class CodeLabWorkbench {
     ) {
       const stale = this._diagnosticsStore
         .getAll()
-        .filter((d) => d && d.file && !Object.prototype.hasOwnProperty.call(this.files, d.file));
+        .filter((d) => d && d.file && !Object.hasOwn(this.files, d.file));
       if (stale.length > 0) {
         const pruneFn = () => {
           for (const d of stale) {
@@ -36524,7 +36481,7 @@ class CodeLabWorkbench {
     }
     if (
       this._cachedBinaryFilesSnapshot &&
-      Object.prototype.hasOwnProperty.call(this._cachedBinaryFilesSnapshot, cleanRel)
+      Object.hasOwn(this._cachedBinaryFilesSnapshot, cleanRel)
     ) {
       const cached = this._cachedBinaryFilesSnapshot[cleanRel];
       if (cached instanceof Uint8Array && cached.byteLength > 0) {

@@ -548,9 +548,7 @@ function cleanFileMap(
   for (const [k, v] of Object.entries(rawFiles)) {
     const rel = normalizeScmRelPath(k, repoRoot);
     if (!rel || isIgnoredScmPath(rel)) continue;
-    const isTracked = Boolean(
-      trackedFiles && Object.prototype.hasOwnProperty.call(trackedFiles, rel)
-    );
+    const isTracked = Boolean(trackedFiles && Object.hasOwn(trackedFiles, rel));
     if (!isTracked && gitignoreRules && isIgnoredScmPath(rel, gitignoreRules)) {
       continue;
     }
@@ -576,7 +574,7 @@ export function isEffectiveStagedChange(
   const headFiles =
     resolvedHeadFiles ??
     cleanFileMap(gitState?.headFiles || gitState?.headSnapshot || {}, repoRoot);
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
   if (normalizedVal === null) {
@@ -726,9 +724,9 @@ function ensureStagedMap(
   const head = cleanFileMap(gitState.headFiles || gitState.headSnapshot || {}, repoRoot);
   const resolveContent = (rel: string): string | null => {
     if (vfsFiles) {
-      return Object.prototype.hasOwnProperty.call(vfsFiles, rel) ? vfsFiles[rel] : null;
+      return Object.hasOwn(vfsFiles, rel) ? vfsFiles[rel] : null;
     }
-    return Object.prototype.hasOwnProperty.call(head, rel) ? head[rel] : null;
+    return Object.hasOwn(head, rel) ? head[rel] : null;
   };
 
   if (gitState.staged instanceof Map) {
@@ -808,7 +806,7 @@ export function createGitState(
   } as unknown as GitState;
 
   const resolveFromHead: StagedContentResolver = (rel: string): string | null =>
-    Object.prototype.hasOwnProperty.call(_headFiles, rel) ? _headFiles[rel] : null;
+    Object.hasOwn(_headFiles, rel) ? _headFiles[rel] : null;
   const contentResolver: StagedContentResolver = options?.resolveContent ?? resolveFromHead;
   const hasCustomResolver = typeof options?.resolveContent === 'function';
   const checkInitialized = options?.checkInitialized;
@@ -1127,7 +1125,7 @@ export function computeGitStatus(
     for (const rawK of state.staged.values()) {
       const k = normalizeScmRelPath(rawK, repoRoot);
       if (!k || isIgnoredScmPath(k)) continue;
-      const existsInVfs = Object.prototype.hasOwnProperty.call(vfsFiles, k);
+      const existsInVfs = Object.hasOwn(vfsFiles, k);
       const normalizedV = existsInVfs ? vfsFiles[k] : null;
       if (!isEffectiveStagedChange(state, k, normalizedV, headFiles)) continue;
       currentStaged.set(k, normalizedV);
@@ -1136,11 +1134,11 @@ export function computeGitStatus(
 
   // Ensure files explicitly staged remain visible in vfsFiles comparison even if matched by .gitignore
   for (const stagedPath of currentStaged.keys()) {
-    if (!Object.prototype.hasOwnProperty.call(vfsFiles, stagedPath)) {
+    if (!Object.hasOwn(vfsFiles, stagedPath)) {
       const rawKey = `${repoRoot.replace(/\/+$/, '')}/${stagedPath}`;
-      if (Object.prototype.hasOwnProperty.call(rawVfsFiles, stagedPath)) {
+      if (Object.hasOwn(rawVfsFiles, stagedPath)) {
         vfsFiles[stagedPath] = String(rawVfsFiles[stagedPath] ?? '');
-      } else if (Object.prototype.hasOwnProperty.call(rawVfsFiles, rawKey)) {
+      } else if (Object.hasOwn(rawVfsFiles, rawKey)) {
         vfsFiles[stagedPath] = String(rawVfsFiles[rawKey] ?? '');
       }
     }
@@ -1152,7 +1150,7 @@ export function computeGitStatus(
   const staged: GitFileStatus[] = [];
 
   for (const [filePath, stagedContent] of currentStaged.entries()) {
-    const inHead = Object.prototype.hasOwnProperty.call(headFiles, filePath);
+    const inHead = Object.hasOwn(headFiles, filePath);
     const effectiveInHead = inHead && !unbornHead;
     if (stagedContent === null) {
       if (inHead) {
@@ -1171,7 +1169,7 @@ export function computeGitStatus(
         oldContent: effectiveInHead ? headFiles[filePath] : undefined,
         newContent: stagedContent
       });
-      if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath)) {
+      if (!Object.hasOwn(vfsFiles, filePath)) {
         deleted.push({
           path: filePath,
           status: 'deleted',
@@ -1201,7 +1199,7 @@ export function computeGitStatus(
           newContent: content
         });
       }
-    } else if (Object.prototype.hasOwnProperty.call(headFiles, filePath)) {
+    } else if (Object.hasOwn(headFiles, filePath)) {
       if (headFiles[filePath] !== content) {
         modified.push({
           path: filePath,
@@ -1222,7 +1220,7 @@ export function computeGitStatus(
   }
 
   for (const filePath of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(vfsFiles, filePath) && !currentStaged.has(filePath)) {
+    if (!Object.hasOwn(vfsFiles, filePath) && !currentStaged.has(filePath)) {
       deleted.push({
         path: filePath,
         status: 'deleted',
@@ -1332,7 +1330,7 @@ export function stageAll(
   }
 
   for (const rel of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(cleanVfs, rel)) {
+    if (!Object.hasOwn(cleanVfs, rel)) {
       applyStagedEntry(gitState, stagedMap, rel, null, headFiles);
     }
   }
@@ -1342,8 +1340,7 @@ export function stageAll(
     if (
       !normKey ||
       isIgnoredScmPath(normKey) ||
-      (!Object.prototype.hasOwnProperty.call(cleanVfs, normKey) &&
-        !Object.prototype.hasOwnProperty.call(headFiles, normKey))
+      (!Object.hasOwn(cleanVfs, normKey) && !Object.hasOwn(headFiles, normKey))
     ) {
       stagedMap.delete(stagedKey);
     }
@@ -1504,7 +1501,7 @@ export function discardChanges(
 
   const absPath = repoRoot === '/' ? `/${relPath}` : `${repoRoot}/${relPath}`;
   const headFiles = gs ? cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot) : {};
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const vfs = shell.vfs ?? null;
   const stagedMap = gs ? ensureStagedMap(gs) : null;
 
@@ -1540,9 +1537,7 @@ export function discardChanges(
     vfs && typeof vfs.existsSync === 'function' && vfs.existsSync(absPath)
   );
   const existsInMapVfs = Boolean(vfs && vfs.files instanceof Map && vfs.files.has(absPath));
-  const existsInWs = Boolean(
-    workspaceFiles && Object.prototype.hasOwnProperty.call(workspaceFiles, relPath)
-  );
+  const existsInWs = Boolean(workspaceFiles && Object.hasOwn(workspaceFiles, relPath));
   const existsInStaged = Boolean(stagedMap && stagedMap.has(relPath));
 
   if (!existsInVfs && !existsInMapVfs && !existsInWs && !existsInStaged) {
@@ -1899,9 +1894,9 @@ export function checkoutBranch(
     const liveFiles = vfs ? readVfsTree(vfs, repoRoot) : { ...(options?.workspaceFiles || {}) };
     const allTracked = new Set([...Object.keys(prevHead), ...Object.keys(nextHead)]);
     for (const rel of allTracked) {
-      const inPrev = Object.prototype.hasOwnProperty.call(prevHead, rel);
-      const inNext = Object.prototype.hasOwnProperty.call(nextHead, rel);
-      const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+      const inPrev = Object.hasOwn(prevHead, rel);
+      const inNext = Object.hasOwn(nextHead, rel);
+      const inLive = Object.hasOwn(liveFiles, rel);
       const isDirtyWorktree =
         stagedMap.has(rel) ||
         (inPrev && (!inLive || liveFiles[rel] !== prevHead[rel])) ||
@@ -2048,7 +2043,7 @@ export function resetToRef(
       applyStagedEntry(gs, stagedMap, k, v, targetHead);
     }
     for (const k of Object.keys(targetHead)) {
-      if (!Object.prototype.hasOwnProperty.call(prevEffective, k)) {
+      if (!Object.hasOwn(prevEffective, k)) {
         applyStagedEntry(gs, stagedMap, k, null, targetHead);
       }
     }
@@ -2059,7 +2054,7 @@ export function resetToRef(
     if (vfs) {
       const liveFiles = readVfsTree(vfs, repoRoot);
       for (const rel of Object.keys(liveFiles)) {
-        if (!Object.prototype.hasOwnProperty.call(targetHead, rel)) {
+        if (!Object.hasOwn(targetHead, rel)) {
           deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
           if (workspaceFiles) delete workspaceFiles[rel];
         }
@@ -2108,14 +2103,14 @@ export function stashPush(
   const untrackedSnap: Record<string, string> = {};
   if (includeUntracked) {
     for (const u of status.untracked) {
-      if (Object.prototype.hasOwnProperty.call(liveFiles, u.path)) {
+      if (Object.hasOwn(liveFiles, u.path)) {
         untrackedSnap[u.path] = liveFiles[u.path];
       }
     }
   }
   const trackedWorktree: Record<string, string> = {};
   for (const [k, v] of Object.entries(liveFiles)) {
-    if (Object.prototype.hasOwnProperty.call(headFiles, k) || stagedMap.has(k)) {
+    if (Object.hasOwn(headFiles, k) || stagedMap.has(k)) {
       trackedWorktree[k] = v;
     }
   }
@@ -2141,7 +2136,7 @@ export function stashPush(
     if (workspaceFiles) delete workspaceFiles[rel];
   }
   for (const rel of Object.keys(trackedWorktree)) {
-    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+    if (!Object.hasOwn(headFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2174,7 +2169,7 @@ export function stashApply(
   const stagedMap = ensureStagedMap(gs);
 
   for (const rel of Object.keys(headFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(entry.worktreeFiles, rel)) {
+    if (!Object.hasOwn(entry.worktreeFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2477,7 +2472,7 @@ export function mergeBranch(
     const nextHead = cleanFileMap(srcTip.headFiles ?? srcTip.headSnapshot ?? {}, repoRoot);
     const prevHead = cleanFileMap(gs.headFiles || gs.headSnapshot || {}, repoRoot);
     for (const rel of Object.keys(prevHead)) {
-      if (!Object.prototype.hasOwnProperty.call(nextHead, rel)) {
+      if (!Object.hasOwn(nextHead, rel)) {
         deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
         if (workspaceFiles) delete workspaceFiles[rel];
       }
@@ -2546,7 +2541,7 @@ export function mergeBranch(
   }
 
   for (const rel of Object.keys(ourFiles)) {
-    if (!Object.prototype.hasOwnProperty.call(mergedFiles, rel)) {
+    if (!Object.hasOwn(mergedFiles, rel)) {
       deleteVfsFileSafe(vfs, repoRoot === '/' ? `/${rel}` : `${repoRoot}/${rel}`, shell);
       if (workspaceFiles) delete workspaceFiles[rel];
     }
@@ -2631,7 +2626,7 @@ export function blameFile(
   const targetText =
     liveContent !== undefined
       ? liveContent
-      : Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+      : Object.hasOwn(headFiles, cleanRel)
         ? headFiles[cleanRel]
         : null;
   if (targetText === null) {
@@ -2934,7 +2929,7 @@ function areFileMapsEqual(a: Record<string, string>, b: Record<string, string>):
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) {
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) {
       return false;
     }
   }
@@ -2991,15 +2986,12 @@ async function runSingleIsoGitSyncPass(
         }
       } else {
         for (const rel of Object.keys(nextFiles)) {
-          if (
-            !Object.prototype.hasOwnProperty.call(prevFiles, rel) ||
-            prevFiles[rel] !== nextFiles[rel]
-          ) {
+          if (!Object.hasOwn(prevFiles, rel) || prevFiles[rel] !== nextFiles[rel]) {
             pathsToAdd.push(rel);
           }
         }
         for (const rel of Object.keys(prevFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(nextFiles, rel)) {
+          if (!Object.hasOwn(nextFiles, rel)) {
             pathsToRemove.push(rel);
           }
         }

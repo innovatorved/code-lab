@@ -2961,7 +2961,7 @@ function __initVirtualRuntime(rootScope) {
         const rawV = idx === -1 ? '' : part.slice(idx + (eq || '=').length);
         const k = VirtualQuerystring.unescape(rawK);
         const v = VirtualQuerystring.unescape(rawV);
-        if (Object.prototype.hasOwnProperty.call(out, k)) {
+        if (Object.hasOwn(out, k)) {
           if (Array.isArray(out[k])) out[k].push(v);
           else out[k] = [out[k], v];
         } else {
@@ -4636,7 +4636,7 @@ function __initVirtualRuntime(rootScope) {
     if (keysA.length !== keysB.length) return false;
     for (let i = 0; i < keysA.length; i++) {
       const k = keysA[i];
-      if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+      if (!Object.hasOwn(b, k)) return false;
       if (!isDeepEqual(a[k], b[k], strict, seen)) return false;
     }
     return true;
@@ -6932,7 +6932,7 @@ function __initVirtualRuntime(rootScope) {
       if (hasEsmExport) {
         code +=
           '\nObject.defineProperty(exports, "__esModule", { value: true, enumerable: false, configurable: true });\n' +
-          'if (Object.prototype.hasOwnProperty.call(exports, "default") && module.exports === exports) {\n' +
+          'if (Object.hasOwn(exports, "default") && module.exports === exports) {\n' +
           '  if ((typeof exports.default === "object" && exports.default !== null) || typeof exports.default === "function") {\n' +
           '    module.exports = Object.assign(exports.default, exports);\n' +
           '    Object.defineProperty(module.exports, "__esModule", { value: true, enumerable: false, configurable: true });\n' +
@@ -8654,11 +8654,7 @@ function __initVirtualRuntime(rootScope) {
           !(row instanceof RegExp);
         const cells = [String(idxKey)];
         for (const col of cols) {
-          cells.push(
-            isRowObj && Object.prototype.hasOwnProperty.call(row, col)
-              ? formatTableCell(row[col])
-              : ''
-          );
+          cells.push(isRowObj && Object.hasOwn(row, col) ? formatTableCell(row[col]) : '');
         }
         if (hasPrimitiveRow) {
           cells.push(isRowObj ? '' : formatTableCell(row));
@@ -9573,8 +9569,7 @@ function __initVirtualRuntime(rootScope) {
               exports: {}
             };
             const subRequire = (id) => {
-              if (Object.prototype.hasOwnProperty.call(builtinModules, id))
-                return builtinModules[id];
+              if (Object.hasOwn(builtinModules, id)) return builtinModules[id];
               if (injectedPackages.has(id)) return injectedPackages.get(id);
               const resolved = resolveModulePath(id, scriptDir);
               return loadModule(resolved, false);
@@ -10624,13 +10619,13 @@ function __initVirtualRuntime(rootScope) {
       builtinModules: Object.keys(builtinModules),
       Module: class Module {},
       isBuiltin(name) {
-        return Object.prototype.hasOwnProperty.call(builtinModules, String(name));
+        return Object.hasOwn(builtinModules, String(name));
       },
       createRequire(from) {
         const base = typeof from === 'string' ? from : '/workspace';
         const dir = /\.(?:js|mjs|cjs|ts|json)$/.test(base) ? VirtualPath.dirname(base) : base;
         const req = (id) => {
-          if (Object.prototype.hasOwnProperty.call(builtinModules, id)) return builtinModules[id];
+          if (Object.hasOwn(builtinModules, id)) return builtinModules[id];
           return loadModule(resolveModulePath(id, dir), false);
         };
         req.resolve = (id) => resolveModulePath(id, dir);
@@ -10879,7 +10874,7 @@ function __initVirtualRuntime(rootScope) {
 
       const dir = VirtualPath.dirname(absPath);
       const localRequire = function require(id) {
-        if (Object.prototype.hasOwnProperty.call(builtinModules, id)) {
+        if (Object.hasOwn(builtinModules, id)) {
           return builtinModules[id];
         }
         if (injectedPackages.has(id)) {
@@ -11100,7 +11095,7 @@ function __initVirtualRuntime(rootScope) {
         vfs.writeFileSync(replPath, replCode || '');
         const dir = '/workspace';
         const localRequire = function require(id) {
-          if (Object.prototype.hasOwnProperty.call(builtinModules, id)) return builtinModules[id];
+          if (Object.hasOwn(builtinModules, id)) return builtinModules[id];
           if (injectedPackages.has(id)) return injectedPackages.get(id);
           const resolved = resolveModulePath(id, dir);
           return loadModule(resolved, false);
@@ -12091,10 +12086,10 @@ function __initVirtualRuntime(rootScope) {
         if (aggMatch) {
           return this._evalAggregate(aggMatch[1].toUpperCase(), aggMatch[2].trim(), rows);
         }
-        if (fallbackRow && Object.prototype.hasOwnProperty.call(fallbackRow, trimmed)) {
+        if (fallbackRow && Object.hasOwn(fallbackRow, trimmed)) {
           return fallbackRow[trimmed];
         }
-        if (rows[0] && Object.prototype.hasOwnProperty.call(rows[0], trimmed)) {
+        if (rows[0] && Object.hasOwn(rows[0], trimmed)) {
           return rows[0][trimmed];
         }
         return null;
@@ -12250,12 +12245,8 @@ function __initVirtualRuntime(rootScope) {
               for (const jr of joinTbl.rows) {
                 const qJr = qualifyRow(jr, joinTblName, joinAlias);
                 const merged = Object.assign({}, baseRow, qJr);
-                const lv = Object.prototype.hasOwnProperty.call(baseRow, leftKey)
-                  ? baseRow[leftKey]
-                  : qJr[leftKey];
-                const rv = Object.prototype.hasOwnProperty.call(qJr, rightKey)
-                  ? qJr[rightKey]
-                  : baseRow[rightKey];
+                const lv = Object.hasOwn(baseRow, leftKey) ? baseRow[leftKey] : qJr[leftKey];
+                const rv = Object.hasOwn(qJr, rightKey) ? qJr[rightKey] : baseRow[rightKey];
                 if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
                   nextRows.push(merged);
                   matchedAny = true;
@@ -12629,7 +12620,7 @@ function __workerMessageLoop(workerScope) {
     if (Array.isArray(vfsChanges.deletedFiles) && vfsChanges.deletedFiles.length > 0) return true;
     if (vfsChanges.modifiedFiles && typeof vfsChanges.modifiedFiles === 'object') {
       for (const _k in vfsChanges.modifiedFiles) {
-        if (Object.prototype.hasOwnProperty.call(vfsChanges.modifiedFiles, _k)) return true;
+        if (Object.hasOwn(vfsChanges.modifiedFiles, _k)) return true;
       }
     }
     return false;

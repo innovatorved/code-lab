@@ -2841,7 +2841,7 @@ function isEffectiveShellStagedChange(gitState, relPath, stagedVal, resolvedHead
   if (!relPath) return false;
   const headFiles =
     resolvedHeadFiles || (gitState && (gitState.headSnapshot || gitState.headFiles)) || {};
-  const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+  const inHead = Object.hasOwn(headFiles, relPath);
   const normalizedVal = stagedVal === undefined || stagedVal === null ? null : String(stagedVal);
 
   if (normalizedVal === null) {
@@ -4022,7 +4022,7 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
       remoteBlobPaths.add(rel);
       changeEntries.push({
         filename: rel,
-        status: Object.prototype.hasOwnProperty.call(headFiles, rel) ? 'modified' : 'added',
+        status: Object.hasOwn(headFiles, rel) ? 'modified' : 'added',
         sha: item.sha ? String(item.sha) : undefined
       });
     }
@@ -4043,8 +4043,8 @@ async function pullGitHubRemote(gitState: any, vfs: any, options: any = {}) {
   }
   const conflicts: string[] = [];
   for (const rel of touchedPaths) {
-    const inHead = Object.prototype.hasOwnProperty.call(headFiles, rel);
-    const inLive = Object.prototype.hasOwnProperty.call(liveFiles, rel);
+    const inHead = Object.hasOwn(headFiles, rel);
+    const inLive = Object.hasOwn(liveFiles, rel);
     if (
       stagedMap.has(rel) ||
       (inHead && (!inLive || liveFiles[rel] !== headFiles[rel])) ||
@@ -4344,13 +4344,13 @@ async function pushGitHubRemote(gitState: any, options: any = {}) {
 
   for (const [rel, content] of Object.entries(headFiles)) {
     if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
-    if (!Object.prototype.hasOwnProperty.call(baseFiles, rel) || baseFiles[rel] !== content) {
+    if (!Object.hasOwn(baseFiles, rel) || baseFiles[rel] !== content) {
       addedOrModified.push(rel);
     }
   }
   for (const rel of Object.keys(baseFiles)) {
     if (!rel || rel.startsWith('.git/') || rel.startsWith('node_modules/')) continue;
-    if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+    if (!Object.hasOwn(headFiles, rel)) {
       deletedPaths.push(rel);
     }
   }
@@ -8656,7 +8656,7 @@ const COREUTILS = {
         const currentLive = snapshotWorktree(ctx.vfs, initDir);
         const bootSnap = getBootSnapshotForDir(ctx.shell, initDir);
         for (const [rel, content] of Object.entries(currentLive)) {
-          if (Object.prototype.hasOwnProperty.call(bootSnap, rel) && bootSnap[rel] === content) {
+          if (Object.hasOwn(bootSnap, rel) && bootSnap[rel] === content) {
             initSnap[rel] = content;
           }
         }
@@ -8732,8 +8732,8 @@ const COREUTILS = {
 
       for (const relPath of stagedKeysSorted) {
         const stagedVal = stagedMap.get(relPath);
-        const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
-        const inLive = Object.prototype.hasOwnProperty.call(liveFiles, relPath);
+        const inHead = Object.hasOwn(headFiles, relPath);
+        const inLive = Object.hasOwn(liveFiles, relPath);
 
         if (stagedVal === null) {
           if (inHead) {
@@ -8759,7 +8759,7 @@ const COREUTILS = {
 
       for (const relPath of Object.keys(headFiles).sort()) {
         if (stagedMap.has(relPath)) continue;
-        if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+        if (!Object.hasOwn(liveFiles, relPath)) {
           unstagedList.push({ status: 'deleted', code: 'D', path: relPath });
         } else if (liveFiles[relPath] !== headFiles[relPath]) {
           unstagedList.push({ status: 'modified', code: 'M', path: relPath });
@@ -8767,7 +8767,7 @@ const COREUTILS = {
       }
 
       for (const relPath of Object.keys(liveFiles).sort()) {
-        if (!Object.prototype.hasOwnProperty.call(headFiles, relPath) && !stagedMap.has(relPath)) {
+        if (!Object.hasOwn(headFiles, relPath) && !stagedMap.has(relPath)) {
           if (!isIgnored(relPath)) {
             untrackedList.push(relPath);
           }
@@ -8854,23 +8854,18 @@ const COREUTILS = {
           const stagedVal = stagedMap.get(relPath);
           if (!isEffectiveShellStagedChange(gitState, relPath, stagedVal, headFiles)) continue;
           const oldText =
-            !unbornHead && Object.prototype.hasOwnProperty.call(headFiles, relPath)
-              ? headFiles[relPath]
-              : '';
+            !unbornHead && Object.hasOwn(headFiles, relPath) ? headFiles[relPath] : '';
           const newText = stagedVal === null ? '' : String(stagedVal);
           if (oldText !== newText) {
             const uDiff = computeUnifiedDiff(`a/${relPath}`, `b/${relPath}`, oldText, newText);
             if (uDiff) stdout += `diff --git a/${relPath} b/${relPath}\n${uDiff}`;
           }
         } else {
-          const isTrackedOrStaged =
-            Object.prototype.hasOwnProperty.call(headFiles, relPath) || stagedMap.has(relPath);
+          const isTrackedOrStaged = Object.hasOwn(headFiles, relPath) || stagedMap.has(relPath);
           if (!isTrackedOrStaged) continue;
           const baseVal = stagedMap.has(relPath) ? stagedMap.get(relPath) : headFiles[relPath];
           const oldText = baseVal === null || baseVal === undefined ? '' : String(baseVal);
-          const newText = Object.prototype.hasOwnProperty.call(liveFiles, relPath)
-            ? liveFiles[relPath]
-            : '';
+          const newText = Object.hasOwn(liveFiles, relPath) ? liveFiles[relPath] : '';
           if (oldText !== newText) {
             const uDiff = computeUnifiedDiff(`a/${relPath}`, `b/${relPath}`, oldText, newText);
             if (uDiff) stdout += `diff --git a/${relPath} b/${relPath}\n${uDiff}`;
@@ -8890,8 +8885,8 @@ const COREUTILS = {
       const stagePath = (relPath, explicitTarget = false) => {
         const clean = normalizeGitRelPath(relPath, repoRoot);
         if (!clean) return;
-        const inLive = Object.prototype.hasOwnProperty.call(liveFiles, clean);
-        const inHead = Object.prototype.hasOwnProperty.call(headFiles, clean);
+        const inLive = Object.hasOwn(liveFiles, clean);
+        const inHead = Object.hasOwn(headFiles, clean);
         if (!inHead && !stagedMap.has(clean) && !explicitTarget && isIgnored(clean)) {
           return;
         }
@@ -8912,7 +8907,7 @@ const COREUTILS = {
       ) {
         const includeUntracked = !targets.includes('-u');
         for (const relPath of Object.keys(liveFiles)) {
-          const inHead = Object.prototype.hasOwnProperty.call(headFiles, relPath);
+          const inHead = Object.hasOwn(headFiles, relPath);
           if (!inHead && includeUntracked) {
             stagePath(relPath, false);
           } else if (inHead) {
@@ -8920,15 +8915,12 @@ const COREUTILS = {
           }
         }
         for (const relPath of Object.keys(headFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+          if (!Object.hasOwn(liveFiles, relPath)) {
             stagePath(relPath, false);
           }
         }
         for (const stagedKey of Array.from(stagedMap.keys())) {
-          if (
-            !Object.prototype.hasOwnProperty.call(liveFiles, stagedKey) &&
-            !Object.prototype.hasOwnProperty.call(headFiles, stagedKey)
-          ) {
+          if (!Object.hasOwn(liveFiles, stagedKey) && !Object.hasOwn(headFiles, stagedKey)) {
             stagedMap.delete(stagedKey);
           }
         }
@@ -8940,13 +8932,10 @@ const COREUTILS = {
           if (rel === '.') {
             for (const k of Object.keys(liveFiles)) stagePath(k, false);
             for (const k of Object.keys(headFiles)) {
-              if (!Object.prototype.hasOwnProperty.call(liveFiles, k)) stagePath(k, false);
+              if (!Object.hasOwn(liveFiles, k)) stagePath(k, false);
             }
             for (const stagedKey of Array.from(stagedMap.keys())) {
-              if (
-                !Object.prototype.hasOwnProperty.call(liveFiles, stagedKey) &&
-                !Object.prototype.hasOwnProperty.call(headFiles, stagedKey)
-              ) {
+              if (!Object.hasOwn(liveFiles, stagedKey) && !Object.hasOwn(headFiles, stagedKey)) {
                 stagedMap.delete(stagedKey);
               }
             }
@@ -8962,11 +8951,7 @@ const COREUTILS = {
             if (matchedSubfiles.length > 0) {
               for (const k of matchedSubfiles) stagePath(k, false);
             } else {
-              if (
-                !Object.prototype.hasOwnProperty.call(headFiles, rel) &&
-                !stagedMap.has(rel) &&
-                isIgnored(rel)
-              ) {
+              if (!Object.hasOwn(headFiles, rel) && !stagedMap.has(rel) && isIgnored(rel)) {
                 return {
                   code: 1,
                   stdout: '',
@@ -8992,7 +8977,7 @@ const COREUTILS = {
       );
       if (autoStageTracked) {
         for (const relPath of Object.keys(headFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(liveFiles, relPath)) {
+          if (!Object.hasOwn(liveFiles, relPath)) {
             applyShellStagedEntry(gitState, stagedMap, relPath, null, headFiles);
           } else {
             applyShellStagedEntry(gitState, stagedMap, relPath, liveFiles[relPath], headFiles);
@@ -9154,7 +9139,7 @@ const COREUTILS = {
 
       const rel = toRepoRel(target);
       const headFiles = gitState.headSnapshot || gitState.headFiles || {};
-      if (rel && Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+      if (rel && Object.hasOwn(headFiles, rel)) {
         const abs = PosixPath.join(repoRoot, rel);
         ensureDirSync(ctx.vfs, PosixPath.dirname(abs), ctx.emitMutation);
         ctx.vfs.writeFileSync(abs, headFiles[rel]);
@@ -9203,10 +9188,7 @@ const COREUTILS = {
             const cleanRel = rel.replace(/\/+$/, '');
             const dirPrefix = cleanRel + '/';
             const subHeadKeys = Object.keys(headFiles).filter((k) => k.startsWith(dirPrefix));
-            if (
-              subHeadKeys.length > 0 &&
-              !Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
-            ) {
+            if (subHeadKeys.length > 0 && !Object.hasOwn(headFiles, cleanRel)) {
               for (const k of subHeadKeys) {
                 const sourceText =
                   !isStaged && stagedMap.has(k) && stagedMap.get(k) !== null
@@ -9221,7 +9203,7 @@ const COREUTILS = {
               const sourceText =
                 !isStaged && stagedMap.has(cleanRel) && stagedMap.get(cleanRel) !== null
                   ? stagedMap.get(cleanRel)
-                  : Object.prototype.hasOwnProperty.call(headFiles, cleanRel)
+                  : Object.hasOwn(headFiles, cleanRel)
                     ? headFiles[cleanRel]
                     : undefined;
               if (sourceText !== undefined) {
@@ -9300,7 +9282,7 @@ const COREUTILS = {
         const headFiles = gitState.headSnapshot || gitState.headFiles || {};
         const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
         for (const rel of Object.keys(liveFiles)) {
-          if (!Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+          if (!Object.hasOwn(headFiles, rel)) {
             const abs = PosixPath.join(repoRoot, rel);
             if (typeof ctx.vfs.rmSync === 'function') {
               ctx.vfs.rmSync(abs, { force: true });
@@ -9343,7 +9325,7 @@ const COREUTILS = {
           }
           ctx.emitMutation('delete', abs);
         }
-        if (Object.prototype.hasOwnProperty.call(headFiles, rel)) {
+        if (Object.hasOwn(headFiles, rel)) {
           stagedMap.set(rel, null);
         } else {
           stagedMap.delete(rel);
@@ -9671,9 +9653,7 @@ const COREUTILS = {
       const rel = toRepoRel(fileArg);
       const liveFiles = snapshotWorktree(ctx.vfs, repoRoot);
       if (scmMod && typeof scmMod.blameFile === 'function') {
-        const liveContent = Object.prototype.hasOwnProperty.call(liveFiles, rel)
-          ? liveFiles[rel]
-          : undefined;
+        const liveContent = Object.hasOwn(liveFiles, rel) ? liveFiles[rel] : undefined;
         const blameRes = scmMod.blameFile(gitState, rel, liveContent);
         if (!blameRes.ok) {
           return {
@@ -10460,13 +10440,13 @@ const COREUTILS = {
         if (candidate !== undefined) return String(candidate);
       } else if (files && typeof files === 'object') {
         const noLead = resolvedPath.replace(/^\/+/, '');
-        if (Object.prototype.hasOwnProperty.call(files, resolvedPath)) {
+        if (Object.hasOwn(files, resolvedPath)) {
           return String(files[resolvedPath]);
         }
-        if (Object.prototype.hasOwnProperty.call(files, noLead)) {
+        if (Object.hasOwn(files, noLead)) {
           return String(files[noLead]);
         }
-        if (Object.prototype.hasOwnProperty.call(files, rawPath)) {
+        if (Object.hasOwn(files, rawPath)) {
           return String(files[rawPath]);
         }
       }
@@ -12503,7 +12483,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
       else if (u === 'EX' && opts[i + 1]) ttlMs = parseInt(opts[++i], 10) * 1000;
       else if (u === 'PX' && opts[i + 1]) ttlMs = parseInt(opts[++i], 10);
     }
-    const exists = Object.prototype.hasOwnProperty.call(state.kv, key);
+    const exists = Object.hasOwn(state.kv, key);
     if (nx && exists) return { code: 0, stdout: '(nil)\n', stderr: '' };
     if (xx && !exists) return { code: 0, stdout: '(nil)\n', stderr: '' };
     state.kv[key] = String(val);
@@ -12514,7 +12494,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'GET') {
     const key = rest[0];
-    const val = Object.prototype.hasOwnProperty.call(state.kv, key) ? state.kv[key] : null;
+    const val = Object.hasOwn(state.kv, key) ? state.kv[key] : null;
     saveState(state);
     return { code: 0, stdout: outBulk(val), stderr: '' };
   }
@@ -12527,8 +12507,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   }
   if (cmd === 'MGET') {
     const lines = rest.map(
-      (k, i) =>
-        `${i + 1}) ${Object.prototype.hasOwnProperty.call(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`
+      (k, i) => `${i + 1}) ${Object.hasOwn(state.kv, k) ? `"${state.kv[k]}"` : '(nil)'}`
     );
     return { code: 0, stdout: lines.join('\n') + '\n', stderr: '' };
   }
@@ -12536,11 +12515,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     let count = 0;
     for (const k of rest) {
       if (
-        Object.prototype.hasOwnProperty.call(state.kv, k) ||
-        Object.prototype.hasOwnProperty.call(state.hashes, k) ||
-        Object.prototype.hasOwnProperty.call(state.lists, k) ||
-        Object.prototype.hasOwnProperty.call(state.sets, k) ||
-        Object.prototype.hasOwnProperty.call(state.zsets, k)
+        Object.hasOwn(state.kv, k) ||
+        Object.hasOwn(state.hashes, k) ||
+        Object.hasOwn(state.lists, k) ||
+        Object.hasOwn(state.sets, k) ||
+        Object.hasOwn(state.zsets, k)
       ) {
         delete state.kv[k];
         delete state.hashes[k];
@@ -12558,11 +12537,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     let count = 0;
     for (const k of rest) {
       if (
-        Object.prototype.hasOwnProperty.call(state.kv, k) ||
-        Object.prototype.hasOwnProperty.call(state.hashes, k) ||
-        Object.prototype.hasOwnProperty.call(state.lists, k) ||
-        Object.prototype.hasOwnProperty.call(state.sets, k) ||
-        Object.prototype.hasOwnProperty.call(state.zsets, k)
+        Object.hasOwn(state.kv, k) ||
+        Object.hasOwn(state.hashes, k) ||
+        Object.hasOwn(state.lists, k) ||
+        Object.hasOwn(state.sets, k) ||
+        Object.hasOwn(state.zsets, k)
       )
         count++;
     }
@@ -12585,11 +12564,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'EXPIRE') {
     const [key, secs] = rest;
     const hasKey =
-      Object.prototype.hasOwnProperty.call(state.kv, key) ||
-      Object.prototype.hasOwnProperty.call(state.hashes, key) ||
-      Object.prototype.hasOwnProperty.call(state.lists, key) ||
-      Object.prototype.hasOwnProperty.call(state.sets, key) ||
-      Object.prototype.hasOwnProperty.call(state.zsets, key);
+      Object.hasOwn(state.kv, key) ||
+      Object.hasOwn(state.hashes, key) ||
+      Object.hasOwn(state.lists, key) ||
+      Object.hasOwn(state.sets, key) ||
+      Object.hasOwn(state.zsets, key);
     if (!hasKey) return { code: 0, stdout: outInt(0), stderr: '' };
     state.expires[key] = now + (parseInt(secs, 10) || 0) * 1000;
     saveState(state);
@@ -12598,11 +12577,11 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'TTL') {
     const key = rest[0];
     const hasKey =
-      Object.prototype.hasOwnProperty.call(state.kv, key) ||
-      Object.prototype.hasOwnProperty.call(state.hashes, key) ||
-      Object.prototype.hasOwnProperty.call(state.lists, key) ||
-      Object.prototype.hasOwnProperty.call(state.sets, key) ||
-      Object.prototype.hasOwnProperty.call(state.zsets, key);
+      Object.hasOwn(state.kv, key) ||
+      Object.hasOwn(state.hashes, key) ||
+      Object.hasOwn(state.lists, key) ||
+      Object.hasOwn(state.sets, key) ||
+      Object.hasOwn(state.zsets, key);
     if (!hasKey) return { code: 0, stdout: outInt(-2), stderr: '' };
     if (!state.expires[key]) return { code: 0, stdout: outInt(-1), stderr: '' };
     const rem = Math.max(0, Math.ceil((state.expires[key] - now) / 1000));
@@ -12634,7 +12613,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     state.hashes[key] = state.hashes[key] || {};
     let added = 0;
     for (let i = 1; i + 1 < rest.length; i += 2) {
-      if (!Object.prototype.hasOwnProperty.call(state.hashes[key], rest[i])) added++;
+      if (!Object.hasOwn(state.hashes[key], rest[i])) added++;
       state.hashes[key][rest[i]] = String(rest[i + 1]);
     }
     saveState(state);
@@ -12643,7 +12622,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
   if (cmd === 'HGET') {
     const [key, field] = rest;
     const val =
-      state.hashes[key] && Object.prototype.hasOwnProperty.call(state.hashes[key], field)
+      state.hashes[key] && Object.hasOwn(state.hashes[key], field)
         ? state.hashes[key][field]
         : null;
     return { code: 0, stdout: outBulk(val), stderr: '' };
@@ -12660,7 +12639,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const h = state.hashes[key] || {};
     let count = 0;
     for (const f of fields) {
-      if (Object.prototype.hasOwnProperty.call(h, f)) {
+      if (Object.hasOwn(h, f)) {
         delete h[f];
         count++;
       }
@@ -12739,7 +12718,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     for (let i = 0; i + 1 < pairs.length; i += 2) {
       const score = parseFloat(pairs[i]);
       const member = String(pairs[i + 1]);
-      if (!Object.prototype.hasOwnProperty.call(state.zsets[key], member)) added++;
+      if (!Object.hasOwn(state.zsets[key], member)) added++;
       state.zsets[key][member] = isNaN(score) ? 0 : score;
     }
     saveState(state);
@@ -12750,9 +12729,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const z = state.zsets[key] || {};
     return {
       code: 0,
-      stdout: Object.prototype.hasOwnProperty.call(z, member)
-        ? outBulk(String(z[member]))
-        : '(nil)\n',
+      stdout: Object.hasOwn(z, member) ? outBulk(String(z[member])) : '(nil)\n',
       stderr: ''
     };
   }
@@ -12787,7 +12764,7 @@ COREUTILS['redis-cli'] = async function redisCli(args, ctx) {
     const z = state.zsets[key] || {};
     let removed = 0;
     for (const m of members) {
-      if (Object.prototype.hasOwnProperty.call(z, m)) {
+      if (Object.hasOwn(z, m)) {
         delete z[m];
         removed++;
       }
@@ -12928,8 +12905,8 @@ class PosixShell {
   hasCommand(name) {
     if (!name) return false;
     const n = String(name);
-    if (this.functions && Object.prototype.hasOwnProperty.call(this.functions, n)) return true;
-    if (this.commands && Object.prototype.hasOwnProperty.call(this.commands, n)) return true;
+    if (this.functions && Object.hasOwn(this.functions, n)) return true;
+    if (this.commands && Object.hasOwn(this.commands, n)) return true;
     return Boolean(this._resolvePathBinary(n));
   }
 

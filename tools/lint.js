@@ -7,6 +7,7 @@
  *   2. `@ts-nocheck` is restricted to the legacy allowlist (forbidden outside allowlisted `src/` files).
  *   3. Strict modules (`src/` and `packages/` `.ts` files not in `tsconfig.strict.json` `exclude`) must not use `any`.
  *   4. 4-layer one-way package DAG, `index.ts` encapsulation, 0 cycles, and 0 DOM globals in `core`.
+ *   5. Prefer `Object.hasOwn()` over legacy `hasOwnProperty.call()` across scanned directories.
  */
 
 'use strict';
@@ -48,6 +49,21 @@ function walk(dir, out = []) {
 function lineAndCol(sourceFile, pos) {
   const lc = sourceFile.getLineAndCharacterOfPosition(pos);
   return `${lc.line + 1}:${lc.character + 1}`;
+}
+
+function isObjectPrototypeHasOwnPropertyCall(node) {
+  if (!ts.isCallExpression(node)) return false;
+  const callExpr = node.expression;
+  if (!ts.isPropertyAccessExpression(callExpr) || callExpr.name.text !== 'call') return false;
+  const hasOwnExpr = callExpr.expression;
+  if (!ts.isPropertyAccessExpression(hasOwnExpr) || hasOwnExpr.name.text !== 'hasOwnProperty') {
+    return false;
+  }
+  const protoExpr = hasOwnExpr.expression;
+  if (!ts.isPropertyAccessExpression(protoExpr) || protoExpr.name.text !== 'prototype') {
+    return false;
+  }
+  return ts.isIdentifier(protoExpr.expression) && protoExpr.expression.text === 'Object';
 }
 
 const strictConfig = JSON.parse(fs.readFileSync(path.join(ROOT, 'tsconfig.strict.json'), 'utf8'));
@@ -110,6 +126,11 @@ for (const absPath of files) {
     if (isStrictModule && node.kind === ts.SyntaxKind.AnyKeyword) {
       violations.push(
         `${rel}:${lineAndCol(sf, node.getStart(sf))}: [no-explicit-any] 'any' is forbidden in strict module ${rel}`
+      );
+    }
+    if (isObjectPrototypeHasOwnPropertyCall(node)) {
+      violations.push(
+        `${rel}:${lineAndCol(sf, node.getStart(sf))}: [prefer-object-has-own] Use Object.hasOwn() instead of legacy hasOwnProperty.call()`
       );
     }
     ts.forEachChild(node, visit);
