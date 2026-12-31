@@ -90,6 +90,7 @@ const SUITES = [
   'tests/test-untracked-dist.js',
   'tests/test-confirmation-dialogs.js',
   'tests/test-vscode-workbench.js',
+  'tests/test-symbol-cache-palette.js',
   'tests/test-accessibility.js',
   'tests/test-tablist-accessibility.js',
   'tests/test-split-editor-groups.js',
