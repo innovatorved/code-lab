@@ -56,10 +56,16 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
   let clock = 1700000000000;
   let activeWritables = 0;
   let maxConcurrentWritables = 0;
+  let activeReads = 0;
+  let maxConcurrentReads = 0;
+  let activeOps = 0;
+  let maxConcurrentOps = 0;
+  let getFileCalls = 0;
   const opLog = [];
   let permissionState = opts.permission || 'granted';
   let requestResult = opts.requestResult || 'granted';
   let failNextWrite = null;
+  const failReadNames = opts.failReadNames || null;
 
   function makeDirNode(name) {
     return { kind: 'directory', name, children: new Map() };
@@ -146,21 +152,49 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
         return node.name;
       },
       async getFile() {
-        const snapshot = new Uint8Array(node.bytes);
-        const lm = node.lastModified;
-        return {
-          size: snapshot.byteLength,
-          lastModified: lm,
-          async arrayBuffer() {
-            return snapshot.buffer.slice(
-              snapshot.byteOffset,
-              snapshot.byteOffset + snapshot.byteLength
-            );
-          },
-          async text() {
-            return decoder.decode(snapshot);
+        getFileCalls++;
+        if (failReadNames && failReadNames.has(node.name)) {
+          throw makeDomError('NotReadableError', `Failed to read: ${node.name}`);
+        }
+        activeReads++;
+        activeOps++;
+        if (activeReads > maxConcurrentReads) maxConcurrentReads = activeReads;
+        if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+        try {
+          if (opts.readDelayMs) {
+            await new Promise((r) => setTimeout(r, opts.readDelayMs));
           }
-        };
+          const snapshot = new Uint8Array(node.bytes);
+          const lm = node.lastModified;
+          return {
+            size: snapshot.byteLength,
+            lastModified: lm,
+            async arrayBuffer() {
+              activeReads++;
+              activeOps++;
+              if (activeReads > maxConcurrentReads) maxConcurrentReads = activeReads;
+              if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+              try {
+                if (opts.readDelayMs) {
+                  await new Promise((r) => setTimeout(r, opts.readDelayMs));
+                }
+                return snapshot.buffer.slice(
+                  snapshot.byteOffset,
+                  snapshot.byteOffset + snapshot.byteLength
+                );
+              } finally {
+                activeReads--;
+                activeOps--;
+              }
+            },
+            async text() {
+              return decoder.decode(snapshot);
+            }
+          };
+        } finally {
+          activeReads--;
+          activeOps--;
+        }
       },
       async createWritable() {
         if (failNextWrite) {
@@ -285,12 +319,21 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
         opLog.push(`remove:${name}`);
       },
       async *entries() {
-        for (const [entryName, child] of dirNode.children.entries()) {
-          if (child.kind === 'directory') {
-            yield [entryName, wrapDirHandle(child)];
-          } else {
-            yield [entryName, wrapFileHandle(child, dirNode)];
+        activeOps++;
+        if (activeOps > maxConcurrentOps) maxConcurrentOps = activeOps;
+        try {
+          if (opts.dirDelayMs) {
+            await new Promise((r) => setTimeout(r, opts.dirDelayMs));
           }
+          for (const [entryName, child] of dirNode.children.entries()) {
+            if (child.kind === 'directory') {
+              yield [entryName, wrapDirHandle(child)];
+            } else {
+              yield [entryName, wrapFileHandle(child, dirNode)];
+            }
+          }
+        } finally {
+          activeOps--;
         }
       }
     };
@@ -304,6 +347,9 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
     externalDelete,
     opLog,
     getMaxConcurrentWritables: () => maxConcurrentWritables,
+    getMaxConcurrentReads: () => maxConcurrentReads,
+    getMaxConcurrentOps: () => maxConcurrentOps,
+    getFileCallCount: () => getFileCalls,
     setPermission: (p) => {
       permissionState = p;
     },
@@ -771,6 +817,177 @@ async function main() {
         if (origPicker !== undefined) globalThis.showDirectoryPicker = origPicker;
         cleanup();
       }
+    }
+  );
+
+  await runTest(
+    '[L12] LocalDirectoryBackend.scanWorkspace runs concurrent reads within configured scanConcurrency bound',
+    async () => {
+      const files = {};
+      for (let d = 0; d < 6; d++) {
+        for (let f = 0; f < 4; f++) {
+          files[`dir${d}/file${f}.txt`] = `content-${d}-${f}`;
+        }
+      }
+
+      // Custom scanConcurrency bound of 4
+      const boundedMock = createMockFs('bounded-scan', files, { readDelayMs: 5, dirDelayMs: 5 });
+      const boundedBackend = new Modular.LocalDirectoryBackend(boundedMock.handle, {
+        scanConcurrency: 4
+      });
+      const boundedScan = await boundedBackend.scanWorkspace();
+      assert.equal(boundedScan.files.size, 24);
+      assert.equal(boundedScan.folders.size, 6);
+      assert.equal(boundedScan.truncatedByFileLimit, false);
+      assert.ok(
+        boundedMock.getMaxConcurrentReads() > 1,
+        `expected parallel file reads (>1), got ${boundedMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        boundedMock.getMaxConcurrentReads() <= 4,
+        `expected peak concurrent reads <= 4, got ${boundedMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        boundedMock.getMaxConcurrentOps() <= 4,
+        `expected peak concurrent FS ops <= 4, got ${boundedMock.getMaxConcurrentOps()}`
+      );
+
+      // Default scanConcurrency (16)
+      const largeFiles = {};
+      for (let i = 0; i < 32; i++) {
+        largeFiles[`pkg${i % 8}/mod${i}.js`] = `export const v = ${i};\n`;
+      }
+      const defaultMock = createMockFs('default-concurrency', largeFiles, { readDelayMs: 5 });
+      const defaultBackend = new Modular.LocalDirectoryBackend(defaultMock.handle);
+      const defaultScan = await defaultBackend.scanWorkspace();
+      assert.equal(defaultScan.files.size, 32);
+      assert.ok(
+        defaultMock.getMaxConcurrentReads() > 1,
+        `expected parallel file reads with default concurrency, got ${defaultMock.getMaxConcurrentReads()}`
+      );
+      assert.ok(
+        defaultMock.getMaxConcurrentReads() <= 16,
+        `expected default concurrency bound <= 16, got ${defaultMock.getMaxConcurrentReads()}`
+      );
+    }
+  );
+
+  await runTest(
+    '[L13] LocalDirectoryBackend.scanWorkspace enforces maxFiles truncation under concurrent reads',
+    async () => {
+      const files = {};
+      for (let i = 0; i < 30; i++) {
+        files[`src/file-${String(i).padStart(2, '0')}.txt`] = `payload-${i}`;
+      }
+      const mock = createMockFs('maxfiles-concurrent', files, { readDelayMs: 4 });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle, {
+        maxFiles: 5,
+        scanConcurrency: 12
+      });
+      const scan = await backend.scanWorkspace();
+      assert.equal(scan.truncatedByFileLimit, true);
+      assert.equal(scan.files.size, 5, 'files.size must never exceed maxFiles');
+      assert.equal(
+        Object.keys(scan.textFiles).length,
+        5,
+        'textFiles count must never exceed maxFiles'
+      );
+      assert.equal(scan.metadata.size, 5, 'metadata must not store truncated files');
+      assert.ok(
+        mock.getFileCallCount() < 30,
+        `workers must stop starting new reads once maxFiles is reached (got ${mock.getFileCallCount()} calls)`
+      );
+
+      // Exact-fit count must not mark truncatedByFileLimit
+      const exactFiles = {
+        'a.txt': 'a',
+        'b.txt': 'b',
+        'c.txt': 'c',
+        'd.txt': 'd',
+        'e.txt': 'e'
+      };
+      const exactMock = createMockFs('exact-maxfiles', exactFiles, { readDelayMs: 3 });
+      const exactBackend = new Modular.LocalDirectoryBackend(exactMock.handle, {
+        maxFiles: 5,
+        scanConcurrency: 12
+      });
+      const exactScan = await exactBackend.scanWorkspace();
+      assert.equal(exactScan.truncatedByFileLimit, false);
+      assert.equal(exactScan.files.size, 5);
+    }
+  );
+
+  await runTest(
+    '[L14] LocalDirectoryBackend.scanWorkspace enforces maxTotalBytes and mixed filtering under concurrency',
+    async () => {
+      const hundredBytes = 'x'.repeat(100);
+      const files = {
+        'node_modules/ignored/index.js': 'ignored',
+        '.git/HEAD': 'ref: refs/heads/main',
+        '.git/config': '[core]',
+        '.git/description': 'desc',
+        'assets/bin.dat': new Uint8Array([0, 1, 2, 3, 4]),
+        'docs/oversized.txt': 'y'.repeat(300),
+        'docs/broken.txt': 'unreadable'
+      };
+      for (let i = 0; i < 8; i++) {
+        files[`src/f${i}.txt`] = hundredBytes;
+      }
+
+      const mock = createMockFs('mixed-concurrent', files, {
+        readDelayMs: 3,
+        failReadNames: new Set(['broken.txt'])
+      });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle, {
+        maxFileBytes: 250,
+        maxTotalBytes: 350,
+        scanConcurrency: 8,
+        includeGit: true,
+        maxGitFiles: 1
+      });
+      const scan = await backend.scanWorkspace();
+
+      let acceptedBytes = 0;
+      for (const bytes of scan.files.values()) {
+        acceptedBytes += bytes.byteLength;
+      }
+      assert.ok(
+        acceptedBytes <= 350,
+        `accepted bytes (${acceptedBytes}) must never exceed maxTotalBytes (350)`
+      );
+      assert.equal(scan.skippedBinary, 1, 'should skip binary file');
+      assert.equal(
+        scan.metadata.has('assets/bin.dat'),
+        true,
+        'should record metadata for readable non-oversized file before binary filtering'
+      );
+      assert.ok(
+        backend.getTrackedMeta('assets/bin.dat'),
+        'backend.fileMeta should be updated when scan finishes'
+      );
+      assert.equal(
+        scan.skippedOversized,
+        1 +
+          (8 -
+            (scan.files.size -
+              (scan.files.has('.git/HEAD') ||
+              scan.files.has('.git/config') ||
+              scan.files.has('.git/description')
+                ? 1
+                : 0))),
+        'oversized single file and files exceeding maxTotalBytes should be counted in skippedOversized'
+      );
+      assert.equal(
+        scan.skippedIgnored,
+        4,
+        'should count node_modules dir (1) + excess .git files (2) + per-file read error (1)'
+      );
+      assert.equal(scan.truncatedByFileLimit, false);
+      assert.equal(scan.folders.has('src'), true);
+      assert.equal(scan.folders.has('assets'), true);
+      assert.equal(scan.folders.has('docs'), true);
+      assert.equal(scan.folders.has('.git'), true);
+      assert.equal(scan.folders.has('node_modules'), false);
     }
   );
 

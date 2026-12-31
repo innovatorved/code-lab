@@ -62,6 +62,7 @@ export interface LocalDirectoryBackendOptions {
   readonly includeGit?: boolean;
   readonly maxGitFiles?: number;
   readonly ignoredDirectories?: readonly string[];
+  readonly scanConcurrency?: number;
 }
 
 export interface LocalWorkspaceScanResult {
@@ -80,6 +81,7 @@ const DEFAULT_MAX_FILES = 2000;
 const DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const DEFAULT_MAX_GIT_FILES = 200;
+const DEFAULT_SCAN_CONCURRENCY = 16;
 const DEFAULT_IGNORED_DIRS = new Set<string>(['__MACOSX', '.DS_Store']);
 
 const textEncoder = new TextEncoder();
@@ -175,6 +177,7 @@ export class LocalDirectoryBackend implements IFsBackend {
   private readonly includeNodeModules: boolean;
   private readonly includeGit: boolean;
   private readonly maxGitFiles: number;
+  private readonly scanConcurrency: number;
   private readonly ignoredDirectories: Set<string>;
   private readonly fileMeta = new Map<string, LocalFileMeta>();
   private writeQueue: Promise<void> = Promise.resolve();
@@ -205,6 +208,12 @@ export class LocalDirectoryBackend implements IFsBackend {
       typeof options.maxGitFiles === 'number' && options.maxGitFiles >= 0
         ? Math.floor(options.maxGitFiles)
         : DEFAULT_MAX_GIT_FILES;
+    this.scanConcurrency =
+      typeof options.scanConcurrency === 'number' &&
+      Number.isFinite(options.scanConcurrency) &&
+      options.scanConcurrency >= 1
+        ? Math.floor(options.scanConcurrency)
+        : DEFAULT_SCAN_CONCURRENCY;
     this.ignoredDirectories = new Set<string>(DEFAULT_IGNORED_DIRS);
     if (options.ignoredDirectories) {
       for (const dir of options.ignoredDirectories) {
@@ -308,70 +317,145 @@ export class LocalDirectoryBackend implements IFsBackend {
     let totalBytes = 0;
     let gitFilesVisited = 0;
 
-    const walk = async (dirHandle: FsAccessDirectoryHandle, prefix: string): Promise<void> => {
-      for await (const [entryName, handle] of dirHandle.entries()) {
-        if (!entryName) continue;
-        if (handle.kind === 'directory') {
-          if (this.shouldSkipDirectory(entryName, prefix)) {
-            skippedIgnored++;
+    const concurrency = this.scanConcurrency;
+    const fileTasks: Array<{ handle: FsAccessFileHandle; relPath: string }> = [];
+
+    // Phase 1: Traverse non-ignored directories with a bounded worker pool.
+    await new Promise<void>((resolve, reject) => {
+      const dirQueue: Array<{ dirHandle: FsAccessDirectoryHandle; prefix: string }> = [
+        { dirHandle: this.rootHandle, prefix: '' }
+      ];
+      let dirQueueIdx = 0;
+      let activeDirs = 0;
+      let failed = false;
+
+      const processDir = async (
+        dirHandle: FsAccessDirectoryHandle,
+        prefix: string
+      ): Promise<void> => {
+        for await (const [entryName, handle] of dirHandle.entries()) {
+          if (failed) return;
+          if (!entryName) continue;
+          if (handle.kind === 'directory') {
+            if (this.shouldSkipDirectory(entryName, prefix)) {
+              skippedIgnored++;
+              continue;
+            }
+            const subPath = prefix ? `${prefix}/${entryName}` : entryName;
+            folders.add(subPath);
+            dirQueue.push({ dirHandle: handle, prefix: subPath });
+            pump();
             continue;
           }
-          const subPath = prefix ? `${prefix}/${entryName}` : entryName;
-          folders.add(subPath);
-          await walk(handle, subPath);
-          continue;
-        }
 
+          const relPath = prefix ? `${prefix}/${entryName}` : entryName;
+          if (relPath.startsWith('.git/')) {
+            if (gitFilesVisited >= this.maxGitFiles) {
+              skippedIgnored++;
+              continue;
+            }
+            gitFilesVisited++;
+          }
+          fileTasks.push({ handle, relPath });
+        }
+      };
+
+      const pump = (): void => {
+        if (failed) return;
+        if (activeDirs === 0 && dirQueueIdx >= dirQueue.length) {
+          resolve();
+          return;
+        }
+        while (activeDirs < concurrency && dirQueueIdx < dirQueue.length) {
+          const next = dirQueue[dirQueueIdx++];
+          if (!next) break;
+          activeDirs++;
+          void processDir(next.dirHandle, next.prefix)
+            .then(() => {
+              activeDirs--;
+              pump();
+            })
+            .catch((err: unknown) => {
+              if (!failed) {
+                failed = true;
+                reject(err);
+              }
+            });
+        }
+      };
+
+      pump();
+    });
+
+    // Phase 2: Read discovered files with a bounded worker pool.
+    const processFile = async (handle: FsAccessFileHandle, relPath: string): Promise<void> => {
+      if (files.size >= this.maxFiles) {
+        truncatedByFileLimit = true;
+        return;
+      }
+
+      try {
+        const fileObj = await handle.getFile();
         if (files.size >= this.maxFiles) {
           truncatedByFileLimit = true;
           return;
         }
-
-        const relPath = prefix ? `${prefix}/${entryName}` : entryName;
-        if (relPath.startsWith('.git/')) {
-          if (gitFilesVisited >= this.maxGitFiles) {
-            skippedIgnored++;
-            continue;
-          }
-          gitFilesVisited++;
+        const size = typeof fileObj.size === 'number' ? fileObj.size : 0;
+        const lastModified =
+          typeof fileObj.lastModified === 'number' ? fileObj.lastModified : Date.now();
+        if (size > this.maxFileBytes || totalBytes + size > this.maxTotalBytes) {
+          skippedOversized++;
+          return;
         }
-
-        try {
-          const fileObj = await handle.getFile();
-          const size = typeof fileObj.size === 'number' ? fileObj.size : 0;
-          const lastModified =
-            typeof fileObj.lastModified === 'number' ? fileObj.lastModified : Date.now();
-          if (size > this.maxFileBytes || totalBytes + size > this.maxTotalBytes) {
-            skippedOversized++;
-            continue;
-          }
-          const buf = await fileObj.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          if (
-            bytes.byteLength > this.maxFileBytes ||
-            totalBytes + bytes.byteLength > this.maxTotalBytes
-          ) {
-            skippedOversized++;
-            continue;
-          }
-          const meta: LocalFileMeta = { lastModified, size: bytes.byteLength };
-          metadata.set(relPath, meta);
-          if (isBinaryBuffer(bytes)) {
-            skippedBinary++;
-            continue;
-          }
-          totalBytes += bytes.byteLength;
-          files.set(relPath, bytes);
-          textFiles[relPath] = textDecoder.decode(bytes);
-        } catch (err) {
-          const _ignored = err;
-          void _ignored;
-          skippedIgnored++;
+        const buf = await fileObj.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        // Synchronous commit checks ensure parallel completions never overshoot caps.
+        if (files.size >= this.maxFiles) {
+          truncatedByFileLimit = true;
+          return;
         }
+        if (
+          bytes.byteLength > this.maxFileBytes ||
+          totalBytes + bytes.byteLength > this.maxTotalBytes
+        ) {
+          skippedOversized++;
+          return;
+        }
+        const meta: LocalFileMeta = { lastModified, size: bytes.byteLength };
+        metadata.set(relPath, meta);
+        if (isBinaryBuffer(bytes)) {
+          skippedBinary++;
+          return;
+        }
+        totalBytes += bytes.byteLength;
+        files.set(relPath, bytes);
+        textFiles[relPath] = textDecoder.decode(bytes);
+      } catch (err) {
+        const _ignored = err;
+        void _ignored;
+        skippedIgnored++;
       }
     };
 
-    await walk(this.rootHandle, '');
+    let nextFileIdx = 0;
+    const workerCount = Math.min(concurrency, fileTasks.length);
+    const workers: Array<Promise<void>> = [];
+    for (let i = 0; i < workerCount; i++) {
+      workers.push(
+        (async () => {
+          while (nextFileIdx < fileTasks.length) {
+            if (files.size >= this.maxFiles) {
+              truncatedByFileLimit = true;
+              return;
+            }
+            const task = fileTasks[nextFileIdx++];
+            if (!task) return;
+            await processFile(task.handle, task.relPath);
+          }
+        })()
+      );
+    }
+    await Promise.all(workers);
 
     this.fileMeta.clear();
     for (const [k, v] of metadata.entries()) {
