@@ -30294,20 +30294,66 @@ class CodeLabWorkbench {
       const rawKb = Object.prototype.hasOwnProperty.call(this.files, '.codelab/keybindings.json')
         ? this.files['.codelab/keybindings.json']
         : '';
+      const kbDiags: any[] = [];
       if (rawKb && rawKb.trim() && typeof mod.parseJsonc === 'function') {
         const parsedKb = mod.parseJsonc(rawKb);
         if (Array.isArray(parsedKb.value)) {
-          const validRules = parsedKb.value.filter(
-            (r) =>
-              r &&
-              typeof r === 'object' &&
-              typeof r.key === 'string' &&
-              typeof r.command === 'string'
-          );
+          const validRules: any[] = [];
+          const maxWhenLen =
+            typeof mod.MAX_WHEN_EXPRESSION_LENGTH === 'number'
+              ? mod.MAX_WHEN_EXPRESSION_LENGTH
+              : 512;
+          for (let idx = 0; idx < parsedKb.value.length; idx++) {
+            const r = parsedKb.value[idx];
+            if (
+              !r ||
+              typeof r !== 'object' ||
+              typeof r.key !== 'string' ||
+              typeof r.command !== 'string'
+            ) {
+              continue;
+            }
+            if (r.when !== undefined) {
+              const check =
+                typeof mod.validateWhenExpression === 'function'
+                  ? mod.validateWhenExpression(r.when)
+                  : {
+                      valid: typeof r.when === 'string' && r.when.trim().length <= maxWhenLen,
+                      reason:
+                        typeof r.when !== 'string'
+                          ? '"when" expression must be a string'
+                          : `"when" expression exceeds maximum length of ${maxWhenLen} characters`
+                    };
+              if (!check.valid) {
+                kbDiags.push({
+                  file: '.codelab/keybindings.json',
+                  line: 1,
+                  column: 1,
+                  severity: 'warning',
+                  message: `Dropped keybinding rule #${idx + 1} (${r.command}): ${check.reason || 'unsafe or invalid "when" expression'}`,
+                  source: 'keybindings'
+                });
+                continue;
+              }
+            }
+            validRules.push(r);
+          }
           this.keybindings.setUserKeybindings(validRules);
+        } else {
+          this.keybindings.setUserKeybindings([]);
         }
       } else {
         this.keybindings.setUserKeybindings([]);
+      }
+      if (
+        this._diagnosticsStore &&
+        typeof this._diagnosticsStore.setFileDiagnostics === 'function'
+      ) {
+        this._diagnosticsStore.setFileDiagnostics(
+          '.codelab/keybindings.json',
+          kbDiags,
+          'keybindings'
+        );
       }
     }
 
