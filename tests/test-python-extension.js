@@ -1578,6 +1578,283 @@ ZeroDivisionError: division by zero
     assert.equal(calls.at(-1).cwd, '/workspace');
   });
 
+  console.log('\n--- Suite 8: Matplotlib Agg PNG Figure Capture & Plots Drawer Tab ---');
+
+  // Minimal valid 1x1 PNG (67 bytes) for deterministic figure tests
+  const SAMPLE_PNG_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const SAMPLE_PNG_BYTES = Uint8Array.from(Buffer.from(SAMPLE_PNG_BASE64, 'base64'));
+
+  await test('execute() configures MPLBACKEND=Agg and lazy matplotlib.pyplot.show() hook without eager import', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const env = createMockPyodideEnv();
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = env.pyodide;
+
+      const res = await mgr.execute({ source: 'print("no plots here")' });
+      assert.equal(res.ok, true);
+      assert.equal(res.figures, undefined, 'non-plotting run must not populate figures');
+
+      const script = env.getScripts().at(-1);
+      assert.ok(script.includes("os.environ['MPLBACKEND'] = 'Agg'"));
+      assert.ok(script.includes('_CodelabMatplotlibHook'));
+      assert.ok(script.includes("fullname != 'matplotlib.pyplot'"));
+      assert.ok(script.includes('_cl_capture_pyplot_show'));
+      assert.equal(
+        /^\s*import\s+matplotlib/m.test(script),
+        false,
+        'runnerWrapper must not eagerly import matplotlib'
+      );
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('execute() streams figures via onFigure, returns figures in order, and enforces figure count & byte caps', async () => {
+    const origWindow = globalThis.window;
+    globalThis.window = {};
+    try {
+      const globalsMap = new Map();
+      const mockPyodide = {
+        FS: {
+          mkdirTree: () => {},
+          writeFile: () => {},
+          readFile: () => new Uint8Array(0),
+          readdir: () => [],
+          stat: () => ({ mode: 0, size: 0 }),
+          isDir: () => false,
+          unlink: () => {},
+          rmdir: () => {}
+        },
+        globals: {
+          get: (k) => globalsMap.get(k),
+          set: (k, v) => globalsMap.set(k, v),
+          delete: (k) => globalsMap.delete(k)
+        },
+        setStdout: () => {},
+        setStderr: () => {},
+        setStdin: () => {},
+        runPythonAsync: async (code) => {
+          const emit = globalsMap.get('__cl_emit_figure__');
+          if (typeof emit === 'function') {
+            if (code.includes('EMIT_TWO')) {
+              emit(0, SAMPLE_PNG_BASE64, 640, 480, 'Line Chart');
+              emit(1, SAMPLE_PNG_BASE64, 800, 600, 'Bar Chart');
+            } else if (code.includes('EMIT_OVER_CAP')) {
+              for (let i = 0; i < pyExtMod.PYTHON_MAX_FIGURES_PER_RUN + 5; i++) {
+                emit(i, SAMPLE_PNG_BASE64, 100, 100, `Fig ${i + 1}`);
+              }
+            } else if (code.includes('EMIT_OVERSIZE')) {
+              const huge = new Uint8Array(pyExtMod.PYTHON_MAX_FIGURE_BYTES + 16);
+              emit(0, huge, 4000, 4000, 'Too Big');
+            }
+          }
+        }
+      };
+
+      const mgr = new pyExtMod.PythonToolchainManager();
+      mgr.pyodide = mockPyodide;
+
+      // 1. Multi-figure capture in order
+      const streamed = [];
+      const resMulti = await mgr.execute({
+        source: '# EMIT_TWO',
+        onFigure: (fig) => streamed.push(fig)
+      });
+      assert.equal(resMulti.ok, true);
+      assert.equal(streamed.length, 2);
+      assert.equal(resMulti.figures.length, 2);
+      assert.equal(resMulti.figures[0].index, 0);
+      assert.equal(resMulti.figures[0].title, 'Line Chart');
+      assert.equal(resMulti.figures[0].width, 640);
+      assert.equal(resMulti.figures[0].height, 480);
+      assert.equal(resMulti.figures[0].mimeType, 'image/png');
+      assert.deepEqual(resMulti.figures[0].data, SAMPLE_PNG_BYTES);
+      assert.equal(resMulti.figures[1].index, 1);
+      assert.equal(resMulti.figures[1].title, 'Bar Chart');
+      assert.equal(
+        globalsMap.has('__cl_emit_figure__'),
+        false,
+        '__cl_emit_figure__ must be cleaned up after run'
+      );
+
+      // 2. Figure count cap emits warning to stderr and stops capturing
+      let capStderr = '';
+      const resCap = await mgr.execute({
+        source: '# EMIT_OVER_CAP',
+        onStderr: (msg) => {
+          capStderr += msg;
+        }
+      });
+      assert.equal(resCap.figures.length, pyExtMod.PYTHON_MAX_FIGURES_PER_RUN);
+      assert.match(capStderr, /Plot capture limit/i);
+
+      // 3. Oversized figure is skipped with clear stderr warning
+      let sizeStderr = '';
+      const resOversize = await mgr.execute({
+        source: '# EMIT_OVERSIZE',
+        onStderr: (msg) => {
+          sizeStderr += msg;
+        }
+      });
+      assert.equal(resOversize.figures, undefined);
+      assert.match(sizeStderr, /exceeded maximum size limit/i);
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
+
+  await test('shell python3 forwards captured figures and run-start events into workbench', async () => {
+    const { COREUTILS } = require(path.join(DIST, 'shell.js'));
+    const { createVirtualFs } = require(path.join(DIST, 'runtime.js'));
+
+    const received = [];
+    let runStarts = 0;
+    const stubCompiler = async (req) => {
+      if (typeof req.onFigure === 'function') {
+        req.onFigure({
+          index: 0,
+          mimeType: 'image/png',
+          data: SAMPLE_PNG_BYTES,
+          width: 640,
+          height: 480,
+          title: 'CLI Plot'
+        });
+      }
+      return {
+        ok: true,
+        exitCode: 0,
+        stdout: 'plotted\n',
+        stderr: '',
+        peakMemoryBytes: 0,
+        durationMs: 2
+      };
+    };
+
+    const vfs = createVirtualFs({ 'plot.py': 'import matplotlib.pyplot as plt\nplt.show()\n' });
+    const ctx = {
+      cwd: '/workspace',
+      vfs,
+      env: {},
+      stdin: '',
+      resolvePath: (p) => (p.startsWith('/') ? p : `/workspace/${p}`),
+      shell: {
+        options: {
+          pythonCompiler: stubCompiler,
+          onPythonFigure: (fig) => received.push(fig),
+          onPythonRunStart: () => {
+            runStarts++;
+          }
+        }
+      }
+    };
+
+    const shellRes = await COREUTILS['python3'](['plot.py'], ctx);
+    assert.equal(shellRes.code, 0);
+    assert.equal(runStarts, 1);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].title, 'CLI Plot');
+    assert.equal(shellRes.figures.length, 1);
+  });
+
+  await test('Workbench Plots drawer tab auto-focuses, tracks figures, clears stale plots, revokes URLs, and saves PNG to /workspace', async () => {
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createdUrls = [];
+    const revokedUrls = [];
+    let urlCounter = 0;
+    URL.createObjectURL = () => {
+      const u = `blob:codelab-test-plot-${++urlCounter}`;
+      createdUrls.push(u);
+      return u;
+    };
+    URL.revokeObjectURL = (u) => {
+      revokedUrls.push(u);
+    };
+
+    try {
+      const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+        labId: 'py-plots-drawer-test',
+        lang: 'py',
+        files: {
+          'plot.py': 'import matplotlib.pyplot as plt\nplt.plot([1,2,3])\nplt.show()\n',
+          'plain.py': 'print("hello")\n'
+        }
+      });
+
+      // Initially hidden with no plots
+      assert.equal(wb._shouldShowDrawerTabInStrip('plots'), false);
+      assert.equal(wb.drawerTab, 'terminal');
+
+      // Run plotting script via workbench _executeEntryFile
+      wb.pythonCompiler = async (req) => {
+        if (req.entry === 'plot.py' && typeof req.onFigure === 'function') {
+          req.onFigure({
+            index: 0,
+            mimeType: 'image/png',
+            data: SAMPLE_PNG_BYTES,
+            width: 640,
+            height: 480,
+            title: 'First Plot'
+          });
+          req.onFigure({
+            index: 1,
+            mimeType: 'image/png',
+            data: SAMPLE_PNG_BYTES,
+            width: 640,
+            height: 480,
+            title: 'Second Plot'
+          });
+        }
+        return {
+          ok: true,
+          exitCode: 0,
+          stdout: 'ok\n',
+          stderr: '',
+          peakMemoryBytes: 0,
+          durationMs: 1
+        };
+      };
+
+      await wb._executeEntryFile('plot.py');
+      assert.equal(
+        wb.drawerTab,
+        'plots',
+        'drawerTab must auto-focus to plots when figures are emitted'
+      );
+      assert.equal(wb.lastPlots.length, 2);
+      assert.equal(wb._shouldShowDrawerTabInStrip('plots'), true);
+      assert.equal(createdUrls.length, 2);
+
+      // Save Figure 1 to /workspace and verify valid PNG bytes are readable for #cl-image-preview
+      const savedPath = wb._savePlotFigureToWorkspace(0);
+      assert.equal(savedPath, 'plot-1.png');
+      assert.ok(Object.prototype.hasOwnProperty.call(wb.files, 'plot-1.png'));
+      const readBack = wb._readBinaryFileBytes('plot-1.png');
+      assert.ok(readBack instanceof Uint8Array);
+      assert.deepEqual(readBack, SAMPLE_PNG_BYTES);
+
+      // Ensure _syncFilesToShellVfs preserves binary PNG bytes without UTF-8 corruption
+      wb._syncFilesToShellVfs();
+      const afterSyncBytes = wb._readBinaryFileBytes('plot-1.png');
+      assert.deepEqual(afterSyncBytes, SAMPLE_PNG_BYTES);
+
+      // Running a non-plotting Python script clears stale plots, revokes object URLs, and stays on terminal
+      await wb._executeEntryFile('plain.py');
+      assert.equal(wb.drawerTab, 'terminal');
+      assert.equal(wb.lastPlots.length, 0);
+      assert.equal(wb._shouldShowDrawerTabInStrip('plots'), false);
+      assert.deepEqual(revokedUrls, createdUrls);
+
+      if (typeof wb.destroy === 'function') wb.destroy();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`Python Extension Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');

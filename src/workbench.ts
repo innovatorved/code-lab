@@ -2045,6 +2045,9 @@ class CodeLabWorkbench {
           : 'terminal');
     this.lastDurationMs = null;
     this.lastPeakMemoryBytes = null;
+    this.lastPlots = [];
+    this._selectedPlotIndex = 0;
+    this._plotZoomMode = 'fit';
     this.customStdin = (options && options.stdin) || '';
     this._eventsBound = false;
     // ── Web Preview (M3) state ──
@@ -4268,6 +4271,8 @@ class CodeLabWorkbench {
           portTable: this.portTable,
           ensureLanguageExtension: (lang) => this._ensureLanguageExtension(lang),
           onRequestStdin: (promptText) => this._requestInteractiveTerminalStdin(promptText),
+          onPythonFigure: (fig) => this._receivePythonFigure(fig),
+          onPythonRunStart: () => this._clearPlots({ render: false }),
           env: {
             PWD: this.cwd || '/workspace',
             TERM: 'xterm-256color',
@@ -4889,14 +4894,18 @@ class CodeLabWorkbench {
             vfs.mkdirSync(absPath.slice(0, slashIdx), { recursive: true });
           }
           if (typeof vfs.writeFileSync === 'function') {
-            if (isAllowlistedRasterImage(clean)) {
+            const cachedBinary =
+              this._cachedBinaryFilesSnapshot &&
+              Object.hasOwn(this._cachedBinaryFilesSnapshot, clean)
+                ? this._cachedBinaryFilesSnapshot[clean]
+                : null;
+            if (content instanceof Uint8Array) {
+              vfs.writeFileSync(absPath, content);
+            } else if (cachedBinary instanceof Uint8Array) {
+              vfs.writeFileSync(absPath, new Uint8Array(cachedBinary));
+            } else if (isAllowlistedRasterImage(clean)) {
               let existingBytes = null;
-              if (
-                this._cachedBinaryFilesSnapshot &&
-                this._cachedBinaryFilesSnapshot[clean] instanceof Uint8Array
-              ) {
-                existingBytes = this._cachedBinaryFilesSnapshot[clean];
-              } else if (typeof vfs.readFileSync === 'function') {
+              if (typeof vfs.readFileSync === 'function') {
                 try {
                   const rawExisting = vfs.readFileSync(absPath);
                   if (rawExisting instanceof Uint8Array && rawExisting.byteLength > 0) {
@@ -4910,8 +4919,10 @@ class CodeLabWorkbench {
                 vfs.writeFileSync(absPath, new Uint8Array(existingBytes));
                 continue;
               }
+              vfs.writeFileSync(absPath, String(content ?? ''));
+            } else {
+              vfs.writeFileSync(absPath, String(content ?? ''));
             }
-            vfs.writeFileSync(absPath, String(content ?? ''));
           }
         }
       } catch (err) {
@@ -5054,7 +5065,8 @@ class CodeLabWorkbench {
       'network',
       'inspector',
       'observability',
-      'sql-results'
+      'sql-results',
+      'plots'
     ]);
     if (typeof rawTab === 'string' && valid.has(rawTab)) return rawTab;
     return 'terminal';
@@ -5122,7 +5134,10 @@ class CodeLabWorkbench {
           : null;
       if (defTabInsp && defTabInsp.effectiveSource !== 'default' && defTabInsp.effectiveValue) {
         const candidate = this._normalizeDrawerTabId(String(defTabInsp.effectiveValue));
-        if (candidate === 'sql-results' && this.lang !== 'sql') {
+        if (
+          (candidate === 'sql-results' && this.lang !== 'sql') ||
+          (candidate === 'plots' && !this.lastPlots?.length)
+        ) {
           this.drawerTab = 'terminal';
         } else {
           this.drawerTab = candidate;
@@ -8479,6 +8494,7 @@ class CodeLabWorkbench {
     } else if (sqlTab && sqlTab.style) {
       sqlTab.style.display = showSqlTab ? 'inline-flex' : 'none';
     }
+    this._syncPlotsTabBadge();
 
     let probTab = drawerTabs.querySelector('[data-cl-drawertab="problems"]');
     const probBadgeClass =
@@ -8618,6 +8634,11 @@ class CodeLabWorkbench {
     const isSingleSql = this._isSingleFileSqlMode();
     if (tabId === 'sql-results') {
       return Boolean(this.lang === 'sql' || this.lastSqlResult || this.drawerTab === 'sql-results');
+    }
+    if (tabId === 'plots') {
+      return Boolean(
+        (Array.isArray(this.lastPlots) && this.lastPlots.length > 0) || this.drawerTab === 'plots'
+      );
     }
     if (tabId === 'problems') return true;
     if (tabId === 'output' || tabId === 'terminal') {
@@ -9172,6 +9193,7 @@ class CodeLabWorkbench {
       'problems',
       'output',
       'terminal',
+      'plots',
       'tests',
       'ports',
       'stdin',
@@ -9223,7 +9245,11 @@ class CodeLabWorkbench {
         if (!el) continue;
         const visible = this._shouldShowDrawerTabInStrip(tabId);
         if (el.style) {
-          el.style.display = visible ? (tabId === 'sql-results' ? 'inline-flex' : '') : 'none';
+          el.style.display = visible
+            ? tabId === 'sql-results' || tabId === 'plots'
+              ? 'inline-flex'
+              : ''
+            : 'none';
         }
         if (visible) {
           candidateTabs.push({ id: tabId, el, isPlugin: false });
@@ -9921,6 +9947,11 @@ class CodeLabWorkbench {
                     <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-terminal" tabindex="${this.drawerTab === 'terminal' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'terminal'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'terminal' ? 'active' : ''}" data-cl-drawertab="terminal" style="${this._shouldShowDrawerTabInStrip('terminal') ? '' : 'display:none'}">
                       ${CL_ICONS.terminal}
                       <span>Terminal</span>
+                    </button>
+                    <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-plots" tabindex="${this.drawerTab === 'plots' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'plots'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'plots' ? 'active' : ''}" data-cl-drawertab="plots" title="Python Matplotlib Plots" style="display:${this._shouldShowDrawerTabInStrip('plots') ? 'inline-flex' : 'none'}">
+                      ${CL_ICONS.activity}
+                      <span>Plots</span>
+                      <span class="codelab-badge" id="cl-plots-count" style="display:${Array.isArray(this.lastPlots) && this.lastPlots.length > 0 ? 'inline-flex' : 'none'}">${Array.isArray(this.lastPlots) ? this.lastPlots.length : 0}</span>
                     </button>
                     <button type="button" role="tab" id="${escapeHtml(this._getA11yIdPrefix())}-drawer-tab-tests" tabindex="${this.drawerTab === 'tests' ? '0' : '-1'}" aria-selected="${this.drawerTab === 'tests'}" aria-controls="cl-drawer-body" class="codelab-drawer__tab ${this.drawerTab === 'tests' ? 'active' : ''}" data-cl-drawertab="tests" title="Test Suite" style="${this._shouldShowDrawerTabInStrip('tests') ? '' : 'display:none'}">
                       ${CL_ICONS.check}
@@ -14850,6 +14881,34 @@ class CodeLabWorkbench {
             </div>
           </div>
         `;
+      return;
+    }
+
+    if (this.drawerTab === 'plots') {
+      const plots = Array.isArray(this.lastPlots) ? this.lastPlots : [];
+      if (!plots.length) {
+        bodyEl.innerHTML =
+          '<div class="cl-plots-empty">No plots captured yet. Run a Python script calling <code>plt.show()</code> to render figures here.</div>';
+        return;
+      }
+      const idx = Math.min(Math.max(0, Number(this._selectedPlotIndex) || 0), plots.length - 1);
+      this._selectedPlotIndex = idx;
+      const fig = plots[idx];
+      const actual = this._plotZoomMode === 'actual';
+      const dims = fig && fig.width && fig.height ? `${fig.width} × ${fig.height} px` : '';
+      const titleSuffix = fig && fig.title ? ` — ${escapeHtml(fig.title)}` : '';
+      const src = fig && fig.objectUrl ? escapeHtml(fig.objectUrl) : '';
+      const alt = `Figure ${idx + 1}${fig && fig.title ? `: ${fig.title}` : ''}`;
+      const thumbs =
+        plots.length > 1
+          ? `<div class="cl-plots-thumbs" role="list" aria-label="Captured figures">${plots
+              .map(
+                (f, i) =>
+                  `<button type="button" role="listitem" class="cl-plots-thumb ${i === idx ? 'active' : ''}" data-cl-action="plots-select" data-plot-index="${i}" aria-current="${i === idx}">${f && f.objectUrl ? `<img class="cl-plots-thumb__img" src="${escapeHtml(f.objectUrl)}" alt="Figure ${i + 1}" />` : '<span class="cl-plots-thumb__placeholder">PNG</span>'}<span class="cl-plots-thumb__label">Figure ${i + 1}</span></button>`
+              )
+              .join('')}</div>`
+          : '';
+      bodyEl.innerHTML = `<div class="cl-plots-panel" id="cl-plots-panel"><div class="cl-plots-toolbar"><div class="cl-plots-toolbar__meta"><span class="cl-plots-toolbar__title">Figure ${idx + 1} of ${plots.length}${titleSuffix}</span>${dims ? `<span class="cl-plots-toolbar__dims">${escapeHtml(dims)}</span>` : ''}</div><div class="cl-plots-toolbar__actions"><div class="cl-plots-zoom-group" role="group" aria-label="Plot zoom"><button type="button" class="codelab-btn cl-plots-btn ${actual ? '' : 'active'}" data-cl-action="plots-zoom-fit" aria-pressed="${!actual}">Fit</button><button type="button" class="codelab-btn cl-plots-btn ${actual ? 'active' : ''}" data-cl-action="plots-zoom-actual" aria-pressed="${actual}">Actual Size</button></div><button type="button" class="codelab-btn cl-plots-btn" data-cl-action="plots-download" data-plot-index="${idx}">${CL_ICONS.download || ''}<span>Download PNG</span></button><button type="button" class="codelab-btn cl-plots-btn" data-cl-action="plots-save-workspace" data-plot-index="${idx}">${CL_ICONS.newFile || CL_ICONS.file || ''}<span>Save to Workspace</span></button></div></div><div class="cl-plots-main">${thumbs}<div class="cl-plots-stage ${actual ? 'is-actual' : 'is-fit'}" tabindex="0" role="region" aria-label="${escapeHtml(alt)}">${src ? `<img class="cl-plots-img" src="${src}" alt="${escapeHtml(alt)}" />` : '<div class="cl-plots-empty">Figure preview unavailable.</div>'}</div></div></div>`;
       return;
     }
 
@@ -25518,6 +25577,24 @@ class CodeLabWorkbench {
           const grp = this._getGroupById(groupId);
           const targetFile = actionBtn.dataset.clFile || (grp && grp.activeFile) || this.activeFile;
           if (targetFile) this._downloadImagePreviewFile(targetFile);
+        } else if (action === 'plots-select') {
+          const idx = parseInt(String(actionBtn.dataset.plotIndex ?? ''), 10);
+          if (!Number.isNaN(idx) && idx >= 0 && idx < (this.lastPlots || []).length) {
+            this._selectedPlotIndex = idx;
+            this._renderDrawerBody();
+          }
+        } else if (action === 'plots-zoom-fit') {
+          this._plotZoomMode = 'fit';
+          this._renderDrawerBody();
+        } else if (action === 'plots-zoom-actual') {
+          this._plotZoomMode = 'actual';
+          this._renderDrawerBody();
+        } else if (action === 'plots-download') {
+          const idx = parseInt(String(actionBtn.dataset.plotIndex ?? this._selectedPlotIndex), 10);
+          this._downloadPlotFigure(Number.isNaN(idx) ? this._selectedPlotIndex : idx);
+        } else if (action === 'plots-save-workspace') {
+          const idx = parseInt(String(actionBtn.dataset.plotIndex ?? this._selectedPlotIndex), 10);
+          this._savePlotFigureToWorkspace(Number.isNaN(idx) ? this._selectedPlotIndex : idx);
         }
         return;
       }
@@ -32923,6 +33000,9 @@ class CodeLabWorkbench {
     this._updateRunStateUI();
     const isCpp = /\.(cpp|cc|cxx)$/i.test(entry);
     const isPy = /\.py$/i.test(entry);
+    if (isPy) {
+      this._clearPlots({ render: false });
+    }
     const pyCmd = isTest ? 'pytest' : 'python3';
     this._pushTerminalLog({
       type: 'system',
@@ -32938,6 +33018,7 @@ class CodeLabWorkbench {
     this._activeCommandAbortController = abortCtrl;
     let streamedStdout = false;
     let streamedStderr = false;
+    let liveFiguresAdded = 0;
     let lastRes = null;
 
     try {
@@ -32956,6 +33037,10 @@ class CodeLabWorkbench {
         onStderr: (c) => {
           streamedStderr = true;
           this._appendTerminalStream('stderr', c);
+        },
+        onFigure: (fig) => {
+          liveFiguresAdded++;
+          this._receivePythonFigure(fig);
         }
       };
       if (testFilter !== undefined) execOptions.testFilter = testFilter;
@@ -32966,6 +33051,17 @@ class CodeLabWorkbench {
       this._flushTerminalStream();
       const aborted = this._isAbortResult(res, abortCtrl.signal);
 
+      if (
+        !aborted &&
+        liveFiguresAdded === 0 &&
+        res &&
+        Array.isArray(res.figures) &&
+        res.figures.length > 0
+      ) {
+        for (const fig of res.figures) {
+          this._receivePythonFigure(fig);
+        }
+      }
       if (!aborted) {
         const logFallback = () => {
           if (!streamedStdout && res.stdout) {
@@ -35762,7 +35858,8 @@ class CodeLabWorkbench {
         'network',
         'inspector',
         'observability',
-        'sql-results'
+        'sql-results',
+        'plots'
       ]);
       const normTab = validTabs.has(rawTab) ? rawTab : 'terminal';
       if (changeEvent) {
@@ -43686,6 +43783,136 @@ class CodeLabWorkbench {
     return false;
   }
 
+  _syncPlotsTabBadge() {
+    const tab = this.container?.querySelector('[data-cl-drawertab="plots"]');
+    if (!tab) return;
+    const count = this.lastPlots?.length || 0;
+    if (tab.style)
+      tab.style.display = this._shouldShowDrawerTabInStrip('plots') ? 'inline-flex' : 'none';
+    const badge = tab.querySelector('#cl-plots-count');
+    if (badge) {
+      badge.textContent = String(count);
+      if (badge.style) badge.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+    this._syncDrawerOverflowMenu();
+  }
+
+  _clearPlots(opts: { render?: boolean } = {}) {
+    for (const fig of this.lastPlots || []) {
+      if (fig?.objectUrl && typeof URL?.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(fig.objectUrl);
+        } catch (err) {
+          this.logger.debug('revokeObjectURL failed', err);
+        }
+      }
+    }
+    this.lastPlots = [];
+    this._selectedPlotIndex = 0;
+    this._syncPlotsTabBadge();
+    if (opts.render !== false && this.drawerTab === 'plots') this._renderDrawerBody();
+  }
+
+  _receivePythonFigure(rawFig) {
+    if (!rawFig || typeof rawFig !== 'object') return;
+    const d = rawFig.data;
+    const bytes =
+      d instanceof Uint8Array
+        ? new Uint8Array(d)
+        : ArrayBuffer.isView(d)
+          ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength)
+          : null;
+    if (!bytes || !bytes.byteLength) return;
+    let objectUrl = '';
+    if (typeof Blob !== 'undefined' && typeof URL?.createObjectURL === 'function') {
+      try {
+        objectUrl = URL.createObjectURL(
+          new Blob([new Uint8Array(bytes)], { type: rawFig.mimeType || 'image/png' })
+        );
+      } catch (err) {
+        this.logger.debug('createObjectURL failed', err);
+      }
+    }
+    if (!Array.isArray(this.lastPlots)) this.lastPlots = [];
+    const wasEmpty = this.lastPlots.length === 0;
+    this.lastPlots.push({
+      index: this.lastPlots.length,
+      mimeType: rawFig.mimeType || 'image/png',
+      data: bytes,
+      width: typeof rawFig.width === 'number' ? rawFig.width : undefined,
+      height: typeof rawFig.height === 'number' ? rawFig.height : undefined,
+      title:
+        typeof rawFig.title === 'string' && rawFig.title.trim() ? rawFig.title.trim() : undefined,
+      objectUrl
+    });
+    this._syncPlotsTabBadge();
+    if (wasEmpty) {
+      this._selectedPlotIndex = 0;
+      this.switchDrawerTab('plots', { ensureVisible: true, skipSave: true });
+    } else if (this.drawerTab === 'plots') {
+      this._renderDrawerBody();
+    }
+  }
+
+  _downloadPlotFigure(index = 0) {
+    const fig = (this.lastPlots || [])[index];
+    if (!fig || !(fig.data instanceof Uint8Array) || !fig.data.byteLength) return false;
+    if (
+      typeof Blob === 'undefined' ||
+      typeof URL?.createObjectURL !== 'function' ||
+      typeof document === 'undefined'
+    ) {
+      return false;
+    }
+    try {
+      const url = URL.createObjectURL(
+        new Blob([new Uint8Array(fig.data)], { type: fig.mimeType || 'image/png' })
+      );
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `plot-${index + 1}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL?.(url), 500);
+      return true;
+    } catch (err) {
+      this.logger.error('Failed to download plot figure.', err);
+      return false;
+    }
+  }
+
+  _savePlotFigureToWorkspace(index = 0) {
+    const fig = (this.lastPlots || [])[index];
+    if (!fig || !(fig.data instanceof Uint8Array) || !fig.data.byteLength) return null;
+    const base = index + 1;
+    let rel = `plot-${base}.png`;
+    let n = 2;
+    const vfs = this.shell?.vfs;
+    while (
+      Object.hasOwn(this.files || {}, rel) ||
+      (vfs?.existsSync && vfs.existsSync('/workspace/' + rel))
+    ) {
+      rel = `plot-${base}-${n++}.png`;
+    }
+    const bytes = new Uint8Array(fig.data);
+    if (vfs?.writeFileSync) {
+      try {
+        vfs.mkdirSync?.('/workspace', { recursive: true });
+        vfs.writeFileSync('/workspace/' + rel, bytes);
+      } catch (err) {
+        this.logger.debug('writeFileSync plot PNG failed', err);
+      }
+    }
+    this._cachedBinaryFilesSnapshot = this._cachedBinaryFilesSnapshot || {};
+    this._cachedBinaryFilesSnapshot[rel] = bytes;
+    this._binaryVfsDirty = false;
+    this.files[rel] = '';
+    this._renderFileLists();
+    this._saveState();
+    this.openFile?.(rel);
+    this._showToast?.(`Saved ${rel} to /workspace`, 'success');
+    return rel;
+  }
+
   _toggleMarkdownTask(filename, targetTaskIdx, newCheckedState) {
     const clean = String(filename || '')
       .trim()
@@ -44753,6 +44980,7 @@ class CodeLabWorkbench {
     this._terminalFindBarEl = null;
     this._revokeImagePreviewUrl('primary');
     this._revokeImagePreviewUrl('secondary');
+    this._clearPlots({ render: false });
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {

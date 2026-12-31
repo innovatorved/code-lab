@@ -113,10 +113,26 @@ export interface PyodideInstanceLike {
   setStdout?: (options: { batched: (msg: string) => void }) => void;
   setStderr?: (options: { batched: (msg: string) => void }) => void;
   setStdin?: (options: { stdin: () => number | null }) => void;
-  globals?: { get?: (name: string) => unknown };
+  globals?: {
+    get?: (name: string) => unknown;
+    set?: (name: string, value: unknown) => void;
+    delete?: (name: string) => void;
+  };
   lockfile_packages?: Record<string, unknown>;
   _api?: { lockfile_packages?: Record<string, unknown> };
   _mockMicropip?: PyodideMicropipMockLike;
+}
+
+export const PYTHON_MAX_FIGURES_PER_RUN = 20;
+export const PYTHON_MAX_FIGURE_BYTES = 8 * 1024 * 1024;
+
+export interface PythonFigureItem {
+  index: number;
+  mimeType: 'image/png';
+  data: Uint8Array;
+  width?: number;
+  height?: number;
+  title?: string;
 }
 
 export interface PythonExecuteRequest {
@@ -130,6 +146,7 @@ export interface PythonExecuteRequest {
   signal?: AbortSignal;
   onStdout?: (msg: string) => void;
   onStderr?: (msg: string) => void;
+  onFigure?: (figure: PythonFigureItem) => void;
   onRequestStdin?: (
     prompt: string
   ) => string | null | undefined | Promise<string | null | undefined>;
@@ -572,6 +589,24 @@ export interface PythonCompileResult {
   durationMs: number;
   testResults?: TestResultItem[];
   vfsChanges?: PythonVfsChanges;
+  figures?: PythonFigureItem[];
+}
+
+function decodeBase64ToUint8Array(b64: string): Uint8Array {
+  if (!b64) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    const buf = Buffer.from(b64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (typeof atob === 'function') {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i) & 0xff;
+    }
+    return out;
+  }
+  return new Uint8Array(0);
 }
 
 function normalizeWorkspaceCwd(rawCwd?: string): string {
@@ -2531,6 +2566,57 @@ export class PythonToolchainManager {
     let peakMemoryBytes = 1024 * 1024; // 1 MB default estimate
     let exitCode = 0;
     const execStartMs = Date.now();
+    const capturedFigures: PythonFigureItem[] = [];
+    let jsFigureCapWarned = false;
+
+    const recordCapturedFigure = (
+      rawB64OrBytes: unknown,
+      rawWidth?: unknown,
+      rawHeight?: unknown,
+      rawTitle?: unknown
+    ) => {
+      if (capturedFigures.length >= PYTHON_MAX_FIGURES_PER_RUN) {
+        if (!jsFigureCapWarned) {
+          jsFigureCapWarned = true;
+          handleErr(
+            `Warning: Plot capture limit (${PYTHON_MAX_FIGURES_PER_RUN} figures per run) reached; skipping additional figures.\n`
+          );
+        }
+        return;
+      }
+      let bytes: Uint8Array;
+      if (rawB64OrBytes instanceof Uint8Array) {
+        bytes = new Uint8Array(rawB64OrBytes);
+      } else if (typeof rawB64OrBytes === 'string') {
+        bytes = decodeBase64ToUint8Array(rawB64OrBytes);
+      } else {
+        return;
+      }
+      if (bytes.byteLength === 0) return;
+      if (bytes.byteLength > PYTHON_MAX_FIGURE_BYTES) {
+        const maxMb = Math.round(PYTHON_MAX_FIGURE_BYTES / (1024 * 1024));
+        handleErr(
+          `Warning: Figure ${capturedFigures.length + 1} exceeded maximum size limit (${maxMb} MB) and was skipped.\n`
+        );
+        return;
+      }
+      const figure: PythonFigureItem = {
+        index: capturedFigures.length,
+        mimeType: 'image/png',
+        data: bytes,
+        width: typeof rawWidth === 'number' && rawWidth > 0 ? rawWidth : undefined,
+        height: typeof rawHeight === 'number' && rawHeight > 0 ? rawHeight : undefined,
+        title: typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim() : undefined
+      };
+      capturedFigures.push(figure);
+      if (typeof req.onFigure === 'function') {
+        try {
+          req.onFigure(figure);
+        } catch (err) {
+          void err;
+        }
+      }
+    };
 
     try {
       if (typeof window !== 'undefined' && pyodide.setStdout) {
@@ -2578,6 +2664,16 @@ export class PythonToolchainManager {
           }
         }
 
+        const hasGlobalsSet = Boolean(pyodide.globals && typeof pyodide.globals.set === 'function');
+        if (hasGlobalsSet && pyodide.globals && typeof pyodide.globals.set === 'function') {
+          pyodide.globals.set(
+            '__cl_emit_figure__',
+            (_idx: unknown, b64: unknown, w: unknown, h: unknown, title: unknown) => {
+              recordCapturedFigure(b64, w, h, title);
+            }
+          );
+        }
+
         const fileLabel = JSON.stringify(req.entry || '<exec>');
         const encodedCode = JSON.stringify(codeToRun);
         const encodedCwd = JSON.stringify(targetCwd);
@@ -2617,6 +2713,7 @@ importlib.invalidate_caches()
 `;
         const runnerWrapper = `
 import os, sys, builtins, importlib, tracemalloc
+os.environ['MPLBACKEND'] = 'Agg'
 _cl_target_cwd = ${encodedCwd}
 try:
     if not os.path.isdir(_cl_target_cwd):
@@ -2632,6 +2729,117 @@ if '/workspace' not in sys.path:
 if _cl_target_cwd != '/workspace' and _cl_target_cwd not in sys.path:
     sys.path.insert(0, _cl_target_cwd)
 ${evictWorkspaceModulesBlock}
+_cl_captured_figures = []
+_cl_figure_cap_warned = False
+_CL_MAX_FIGURES = ${PYTHON_MAX_FIGURES_PER_RUN}
+_CL_MAX_FIGURE_BYTES = ${PYTHON_MAX_FIGURE_BYTES}
+
+def _cl_capture_pyplot_show(*args, **kwargs):
+    global _cl_figure_cap_warned
+    _plt = sys.modules.get('matplotlib.pyplot')
+    if _plt is None:
+        return
+    try:
+        _fignums = list(_plt.get_fignums())
+    except Exception:
+        return
+    import io, base64, struct
+    for _num in _fignums:
+        _fig = _plt.figure(_num)
+        try:
+            if len(_cl_captured_figures) >= _CL_MAX_FIGURES:
+                if not _cl_figure_cap_warned:
+                    sys.stderr.write(f"Warning: Plot capture limit ({_CL_MAX_FIGURES} figures per run) reached; skipping additional figures.\\n")
+                    _cl_figure_cap_warned = True
+                continue
+            _buf = io.BytesIO()
+            try:
+                _fig.savefig(_buf, format='png', dpi=getattr(_fig, 'dpi', 100), bbox_inches='tight')
+            except Exception:
+                _buf = io.BytesIO()
+                _fig.savefig(_buf, format='png')
+            _raw = _buf.getvalue()
+            if len(_raw) > _CL_MAX_FIGURE_BYTES:
+                _max_mb = _CL_MAX_FIGURE_BYTES // (1024 * 1024)
+                sys.stderr.write(f"Warning: Figure {len(_cl_captured_figures) + 1} exceeded maximum size limit ({_max_mb} MB) and was skipped.\\n")
+                continue
+            _w = None
+            _h = None
+            if len(_raw) >= 24 and _raw[:8] == b'\\x89PNG\\r\\n\\x1a\\n':
+                _w, _h = struct.unpack('>II', _raw[16:24])
+            _title = ''
+            try:
+                _st = getattr(_fig, '_suptitle', None)
+                if _st is not None and hasattr(_st, 'get_text'):
+                    _title = str(_st.get_text() or '').strip()
+                if not _title and hasattr(_fig, 'axes') and _fig.axes:
+                    _ax0 = _fig.axes[0]
+                    if hasattr(_ax0, 'get_title'):
+                        _title = str(_ax0.get_title() or '').strip()
+            except Exception:
+                _title = ''
+            _b64 = base64.b64encode(_raw).decode('ascii')
+            _idx = len(_cl_captured_figures)
+            _cl_captured_figures.append((_idx, _b64, _w, _h, _title))
+            _emit_cb = globals().get('__cl_emit_figure__')
+            if callable(_emit_cb):
+                try:
+                    _emit_cb(_idx, _b64, _w, _h, _title)
+                except Exception:
+                    pass
+        finally:
+            try:
+                _plt.close(_fig)
+            except Exception:
+                pass
+
+def _cl_patch_pyplot(_plt_mod):
+    if _plt_mod is None:
+        return
+    if not hasattr(_plt_mod, '_cl_orig_show'):
+        try:
+            _plt_mod._cl_orig_show = getattr(_plt_mod, 'show', None)
+        except Exception:
+            pass
+    try:
+        _plt_mod.show = _cl_capture_pyplot_show
+    except Exception:
+        pass
+
+if 'matplotlib.pyplot' in sys.modules:
+    _cl_patch_pyplot(sys.modules['matplotlib.pyplot'])
+if not any(getattr(_h, '_cl_mpl_hook', False) for _h in sys.meta_path):
+    import importlib.util as _cl_importlib_util
+    class _CodelabMatplotlibHook:
+        _cl_mpl_hook = True
+        def __init__(self):
+            self._in_find = False
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname != 'matplotlib.pyplot' or self._in_find:
+                return None
+            self._in_find = True
+            try:
+                spec = _cl_importlib_util.find_spec(fullname)
+            finally:
+                self._in_find = False
+            if spec is None or spec.loader is None:
+                return None
+            orig_loader = spec.loader
+            if getattr(orig_loader, '_cl_mpl_wrapped', False):
+                return spec
+            class _LoaderWrapper:
+                _cl_mpl_wrapped = True
+                def __getattr__(self, name):
+                    return getattr(orig_loader, name)
+                def create_module(self, s):
+                    return orig_loader.create_module(s) if hasattr(orig_loader, 'create_module') else None
+                def exec_module(self, module):
+                    orig_loader.exec_module(module)
+                    _cl_patch_pyplot(module)
+            spec.loader = _LoaderWrapper()
+            return spec
+    sys.meta_path.insert(0, _CodelabMatplotlibHook())
+
 try:
     import codelab_test as _cl_test_mod
     if hasattr(_cl_test_mod, '_reset_codelab_test'):
@@ -2653,7 +2861,21 @@ finally:
     _, _peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
 `;
-        await pyodide.runPythonAsync(runnerWrapper);
+        try {
+          await pyodide.runPythonAsync(runnerWrapper);
+        } finally {
+          if (hasGlobalsSet && pyodide.globals) {
+            try {
+              if (typeof pyodide.globals.delete === 'function') {
+                pyodide.globals.delete('__cl_emit_figure__');
+              } else if (typeof pyodide.globals.set === 'function') {
+                pyodide.globals.set('__cl_emit_figure__', null);
+              }
+            } catch (err) {
+              void err;
+            }
+          }
+        }
         if (pyodide.globals && typeof pyodide.globals.get === 'function') {
           try {
             const rawPeak = pyodide.globals.get('_peak');
@@ -2662,6 +2884,30 @@ finally:
             }
           } catch (err) {
             void err;
+          }
+          if (!hasGlobalsSet && capturedFigures.length === 0) {
+            try {
+              const rawFigs = pyodide.globals.get('_cl_captured_figures');
+              const figList =
+                rawFigs && typeof (rawFigs as { toJs?: () => unknown }).toJs === 'function'
+                  ? (rawFigs as { toJs: () => unknown }).toJs()
+                  : rawFigs;
+              if (Array.isArray(figList)) {
+                for (const item of figList) {
+                  if (Array.isArray(item) && item.length >= 2) {
+                    recordCapturedFigure(item[1], item[2], item[3], item[4]);
+                  } else if (item && typeof item === 'object') {
+                    const obj = item as Record<string, unknown>;
+                    recordCapturedFigure(obj.data ?? obj.base64, obj.width, obj.height, obj.title);
+                  }
+                }
+              }
+              if (rawFigs && typeof (rawFigs as { destroy?: () => void }).destroy === 'function') {
+                (rawFigs as { destroy: () => void }).destroy();
+              }
+            } catch (err) {
+              void err;
+            }
           }
         }
       } else {
@@ -2799,7 +3045,8 @@ finally:
       peakMemoryBytes,
       durationMs,
       testResults,
-      vfsChanges
+      vfsChanges,
+      figures: capturedFigures.length > 0 ? capturedFigures : undefined
     };
   }
 }
