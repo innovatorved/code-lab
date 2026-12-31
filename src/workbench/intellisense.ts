@@ -1449,6 +1449,96 @@ class AtaFetchLimiter {
   }
 }
 
+const ESM_SH_ORIGIN = 'https://esm.sh';
+const JSDELIVR_ORIGIN = 'https://cdn.jsdelivr.net';
+
+function resolveEsmShTypesUrl(rawHeader: string | null | undefined): string | null {
+  const trimmed = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, `${ESM_SH_ORIGIN}/`);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.origin !== ESM_SH_ORIGIN ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    return null;
+  }
+  return parsed.toString();
+}
+
+function resolveJsDelivrTypesUrl(
+  targetPkg: string,
+  metaObj: Record<string, unknown>
+): string | null {
+  const rawField =
+    metaObj.types !== undefined && metaObj.types !== null
+      ? metaObj.types
+      : metaObj.typings !== undefined && metaObj.typings !== null
+        ? metaObj.typings
+        : 'index.d.ts';
+  if (typeof rawField !== 'string') return null;
+
+  const trimmed = rawField.trim();
+  if (
+    !trimmed ||
+    /[\\?#]/.test(trimmed) ||
+    trimmed.startsWith('//') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ||
+    /%(?:2e|2f|5c)/i.test(trimmed)
+  ) {
+    return null;
+  }
+
+  const typesRel = trimmed.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+  if (!typesRel) return null;
+
+  for (const segment of typesRel.split('/')) {
+    if (segment === '..') return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (
+      decoded === '..' ||
+      decoded.includes('/') ||
+      decoded.includes('\\') ||
+      /%(?:2e|2f|5c)/i.test(decoded)
+    ) {
+      return null;
+    }
+  }
+
+  const packageRootPath = `/npm/${targetPkg}/`;
+  const packageRootUrl = `${JSDELIVR_ORIGIN}${packageRootPath}`;
+  let resolved: URL;
+  try {
+    resolved = new URL(typesRel, packageRootUrl);
+  } catch {
+    return null;
+  }
+
+  if (
+    resolved.protocol !== 'https:' ||
+    resolved.origin !== JSDELIVR_ORIGIN ||
+    !resolved.pathname.startsWith(packageRootPath) ||
+    resolved.pathname === packageRootPath ||
+    resolved.search !== '' ||
+    resolved.hash !== ''
+  ) {
+    return null;
+  }
+
+  return resolved.toString();
+}
+
 async function fetchPackageDtsFromCdn(
   pkgName: string,
   parentSignal?: AbortSignal,
@@ -1509,14 +1599,12 @@ async function fetchPackageDtsFromCdn(
 
   // Strategy 1: esm.sh X-TypeScript-Types header
   const probeEsmSh = async (): Promise<string | null> => {
-    const esmHead = await fetchWithTimeout(`https://esm.sh/${pkgName}`, 'HEAD');
+    const esmHead = await fetchWithTimeout(`${ESM_SH_ORIGIN}/${pkgName}`, 'HEAD');
     if (!esmHead || activeSignal?.aborted) return null;
     const typesUrl =
       esmHead.headers?.get?.('x-typescript-types') || esmHead.headers?.get?.('X-TypeScript-Types');
-    if (!typesUrl) return null;
-    const resolvedUrl = typesUrl.startsWith('http')
-      ? typesUrl
-      : `https://esm.sh${typesUrl.startsWith('/') ? '' : '/'}${typesUrl}`;
+    const resolvedUrl = resolveEsmShTypesUrl(typesUrl);
+    if (!resolvedUrl) return null;
     const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
     if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
@@ -1527,20 +1615,16 @@ async function fetchPackageDtsFromCdn(
   // Strategy 2 & 3: jsDelivr package.json -> types / typings or @types/<pkg>
   const probeJsDelivr = async (targetPkg: string): Promise<string | null> => {
     const pkgJsonRes = await fetchWithTimeout(
-      `https://cdn.jsdelivr.net/npm/${targetPkg}/package.json`,
+      `${JSDELIVR_ORIGIN}/npm/${targetPkg}/package.json`,
       'GET'
     );
     if (!pkgJsonRes || !pkgJsonRes.ok || activeSignal?.aborted) return null;
     const meta = await pkgJsonRes.json().catch(() => null);
     if (!meta || typeof meta !== 'object' || activeSignal?.aborted) return null;
     const metaObj = meta as Record<string, unknown>;
-    const typesRel = String(metaObj.types || metaObj.typings || 'index.d.ts')
-      .replace(/^\.\//, '')
-      .replace(/^\/+/, '');
-    const dtsRes = await fetchWithTimeout(
-      `https://cdn.jsdelivr.net/npm/${targetPkg}/${typesRel}`,
-      'GET'
-    );
+    const resolvedUrl = resolveJsDelivrTypesUrl(targetPkg, metaObj);
+    if (!resolvedUrl) return null;
+    const dtsRes = await fetchWithTimeout(resolvedUrl, 'GET');
     if (!dtsRes || !dtsRes.ok || activeSignal?.aborted) return null;
     const text = await dtsRes.text().catch(() => '');
     if (text && text.length < ATA_MAX_DTS_CHARS) return text;

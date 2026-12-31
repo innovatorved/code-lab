@@ -646,6 +646,182 @@ function withGlobals(overrides, fn) {
     );
   });
 
+  await test('rejects cross-origin/non-HTTPS esm.sh type headers and jsDelivr traversal/malformed types paths', async () => {
+    const idb = createMockIndexedDB();
+    const fetchedUrls = [];
+
+    const badEsmHeaders = {
+      '@valid-scope/redirect-test': 'http://example.invalid/marker.d.ts',
+      'proto-rel-pkg': '//example.invalid/marker.d.ts',
+      'https-cross-origin-pkg': 'https://example.invalid/marker.d.ts',
+      'http-downgrade-pkg': 'http://esm.sh/http-downgrade-pkg/index.d.ts'
+    };
+
+    const badJsDelivrMeta = {
+      'traversal-pkg': { name: 'traversal-pkg', types: '../../other-pkg/marker.d.ts' },
+      'encoded-traversal-pkg': {
+        name: 'encoded-traversal-pkg',
+        types: '%2e%2e/%2e%2e/other-pkg/marker.d.ts'
+      },
+      'backslash-pkg': { name: 'backslash-pkg', types: 'dist\\..\\..\\other-pkg\\marker.d.ts' },
+      'query-pkg': { name: 'query-pkg', types: 'index.d.ts?token=leak' },
+      'fragment-pkg': { name: 'fragment-pkg', types: 'index.d.ts#frag' },
+      'nonstring-types-pkg': { name: 'nonstring-types-pkg', types: ['../other-pkg/marker.d.ts'] }
+    };
+
+    await withGlobals(
+      {
+        indexedDB: idb.mockIdb,
+        fetch: async (url, init) => {
+          const urlStr = String(url);
+          const method = init?.method || 'GET';
+          fetchedUrls.push(urlStr);
+
+          if (method === 'HEAD' && urlStr.startsWith('https://esm.sh/')) {
+            const pkg = urlStr.slice('https://esm.sh/'.length);
+            if (Object.prototype.hasOwnProperty.call(badEsmHeaders, pkg)) {
+              return makeResponse(true, '', { 'X-TypeScript-Types': badEsmHeaders[pkg] });
+            }
+          }
+
+          if (method === 'GET' && urlStr.startsWith('https://cdn.jsdelivr.net/npm/')) {
+            const match = /^https:\/\/cdn\.jsdelivr\.net\/npm\/([^/]+)\/package\.json$/.exec(
+              urlStr
+            );
+            if (match && Object.prototype.hasOwnProperty.call(badJsDelivrMeta, match[1])) {
+              return makeResponse(true, badJsDelivrMeta[match[1]], {
+                'content-type': 'application/json'
+              });
+            }
+          }
+
+          return makeResponse(false, '');
+        }
+      },
+      async () => {
+        const monaco = createMockMonaco();
+        const controller = new WorkspaceAtaController(monaco);
+        const allPkgs = [...Object.keys(badEsmHeaders), ...Object.keys(badJsDelivrMeta)];
+        const deps = Object.fromEntries(allPkgs.map((p) => [p, '^1.0.0']));
+
+        await controller.scanNow({ 'package.json': JSON.stringify({ dependencies: deps }) });
+        await waitFor(() => allPkgs.every((pkg) => idb.storeData.has(pkg)), 4000);
+
+        assert.equal(monaco.tsLibs.length, 0, 'no malicious or invalid type payloads should load');
+        for (const forbidden of [
+          'http://example.invalid/marker.d.ts',
+          'https://example.invalid/marker.d.ts',
+          'http://esm.sh/http-downgrade-pkg/index.d.ts',
+          'https://cdn.jsdelivr.net/other-pkg/marker.d.ts',
+          'https://cdn.jsdelivr.net/npm/other-pkg/marker.d.ts',
+          'https://cdn.jsdelivr.net/npm/query-pkg/index.d.ts?token=leak',
+          'https://cdn.jsdelivr.net/npm/fragment-pkg/index.d.ts#frag'
+        ]) {
+          assert.ok(
+            !fetchedUrls.includes(forbidden),
+            `must not fetch disallowed URL ${forbidden}, saw: ${JSON.stringify(fetchedUrls)}`
+          );
+        }
+        assert.ok(
+          !fetchedUrls.some((u) => u.includes('other-pkg') || u.includes('example.invalid')),
+          `no cross-origin or escaped-package URLs should be fetched: ${JSON.stringify(fetchedUrls)}`
+        );
+
+        controller.dispose();
+        assert.equal(idb.openConnections, 0);
+      }
+    );
+  });
+
+  await test('preserves valid same-origin esm.sh headers and in-package jsDelivr types/typings/default paths', async () => {
+    const idb = createMockIndexedDB();
+
+    await withGlobals(
+      {
+        indexedDB: idb.mockIdb,
+        fetch: async (url, init) => {
+          const urlStr = String(url);
+          const method = init?.method || 'GET';
+
+          if (method === 'HEAD' && urlStr === 'https://esm.sh/valid-esm-abs') {
+            return makeResponse(true, '', {
+              'X-TypeScript-Types': 'https://esm.sh/v135/valid-esm-abs@1.0.0/index.d.ts'
+            });
+          }
+          if (method === 'GET' && urlStr === 'https://esm.sh/v135/valid-esm-abs@1.0.0/index.d.ts') {
+            return makeResponse(true, 'export declare const esmAbs: 1;');
+          }
+
+          if (method === 'HEAD' && urlStr === 'https://esm.sh/valid-esm-rel') {
+            return makeResponse(true, '', {
+              'X-TypeScript-Types': '/v135/valid-esm-rel@1.0.0/types/index.d.ts'
+            });
+          }
+          if (
+            method === 'GET' &&
+            urlStr === 'https://esm.sh/v135/valid-esm-rel@1.0.0/types/index.d.ts'
+          ) {
+            return makeResponse(true, 'export declare const esmRel: 2;');
+          }
+
+          if (
+            method === 'GET' &&
+            urlStr === 'https://cdn.jsdelivr.net/npm/valid-jsdelivr-types/package.json'
+          ) {
+            return makeResponse(true, { name: 'valid-jsdelivr-types', types: './dist/index.d.ts' });
+          }
+          if (
+            method === 'GET' &&
+            urlStr === 'https://cdn.jsdelivr.net/npm/valid-jsdelivr-types/dist/index.d.ts'
+          ) {
+            return makeResponse(true, 'export declare const jsdTypes: 3;');
+          }
+
+          if (
+            method === 'GET' &&
+            urlStr === 'https://cdn.jsdelivr.net/npm/valid-jsdelivr-default/package.json'
+          ) {
+            return makeResponse(true, { name: 'valid-jsdelivr-default' });
+          }
+          if (
+            method === 'GET' &&
+            urlStr === 'https://cdn.jsdelivr.net/npm/valid-jsdelivr-default/index.d.ts'
+          ) {
+            return makeResponse(true, 'export declare const jsdDefault: 4;');
+          }
+
+          return makeResponse(false, '');
+        }
+      },
+      async () => {
+        const monaco = createMockMonaco();
+        const controller = new WorkspaceAtaController(monaco);
+        await controller.scanNow({
+          'package.json': JSON.stringify({
+            dependencies: {
+              'valid-esm-abs': '^1.0.0',
+              'valid-esm-rel': '^1.0.0',
+              'valid-jsdelivr-types': '^1.0.0',
+              'valid-jsdelivr-default': '^1.0.0'
+            }
+          })
+        });
+        await waitFor(() => monaco.tsLibs.length === 4, 4000);
+
+        const contents = monaco.tsLibs.map((l) => l.content).sort();
+        assert.deepEqual(contents, [
+          'export declare const esmAbs: 1;',
+          'export declare const esmRel: 2;',
+          'export declare const jsdDefault: 4;',
+          'export declare const jsdTypes: 3;'
+        ]);
+
+        controller.dispose();
+        assert.equal(idb.openConnections, 0);
+      }
+    );
+  });
+
   console.log('\n════════════════════════════════════════════════════════════════════════════');
   console.log(`ATA Controller Suite Complete: ${passed} passed, ${failures.length} failed`);
   console.log('════════════════════════════════════════════════════════════════════════════\n');
