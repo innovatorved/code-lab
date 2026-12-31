@@ -16911,7 +16911,13 @@ class CodeLabWorkbench {
     }
   }
 
+  _isPreviewReplEntry(entry) {
+    const kind = entry && entry.kind ? String(entry.kind) : '';
+    return kind === 'repl-in' || kind === 'repl-out' || kind === 'repl-error';
+  }
+
   _matchesPreviewConsoleFilter(entry, filter, searchLower) {
+    if (this._isPreviewReplEntry(entry)) return true;
     const level = entry && entry.level ? String(entry.level) : 'log';
     if (filter === 'info' && level !== 'info' && level !== 'log') return false;
     if (filter === 'warn' && level !== 'warn') return false;
