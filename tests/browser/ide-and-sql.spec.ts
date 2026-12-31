@@ -486,4 +486,69 @@ test.describe('Cloud IDE deferred boot and on-demand SQL styles', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('SQL Studio multi-statement results switch across Result 1..3 tabs and export CSV, JSON, and Markdown', async ({
+    page
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/tests/browser/fixtures/');
+
+    await page.evaluate(async () => {
+      (window as any).__codelabTest.unmount();
+      const wb = (window as any).CodeLab.mount('#app', {
+        id: 'sql-multi-export-e2e',
+        mode: 'sandbox',
+        language: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        entry: 'query.sql',
+        files: {
+          'query.sql': [
+            'CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, price INTEGER);',
+            "INSERT INTO products VALUES (1, 'Widget, Pro', 25), (2, 'Pipe | Item', NULL);",
+            'SELECT id, name FROM products WHERE id = 1;',
+            'SELECT id, name, price FROM products ORDER BY id;',
+            'SELECT COUNT(*) AS total_products FROM products;'
+          ].join('\n')
+        }
+      });
+      await wb.runSql();
+    });
+
+    const tabs = page.locator('[role="tab"][data-result-index]');
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toHaveText('Result 1');
+    await expect(tabs.nth(1)).toHaveText('Result 2');
+    await expect(tabs.nth(2)).toHaveText('Result 3');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Widget, Pro');
+
+    // Switch to Result 2 and verify NULL rendering + rows
+    await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('Pipe | Item');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('NULL');
+
+    // Open export menu and verify all 5 actions
+    const exportBtn = page.locator('[data-action="toggle-export"]');
+    await exportBtn.click();
+    const menu = page.locator('.cl-sql-export-menu');
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('[role="menuitem"]')).toHaveCount(5);
+
+    // Click Copy as Markdown and verify clipboard/live announcement
+    await menu.locator('[data-export-action="copy-markdown"]').click();
+    await expect(page.locator('[data-role="results-status"]')).toContainText(
+      'Copied Result 2 as Markdown'
+    );
+
+    // Switch to Result 3 via keyboard ArrowRight
+    await tabs.nth(1).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('.cl-sql-results-table')).toContainText('total_products');
+
+    expect(pageErrors).toEqual([]);
+  });
 });

@@ -61,17 +61,49 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@innovatorved/code-lab@0.10.0/dist/code-lab-sql.umd.js"></script>
     <script>
+      let resultsViewer = null;
       const editor = window.CodeLabSql.createSqlEditor(document.getElementById('sql-editor'), {
         mode: 'playground',
         dialect: 'postgres',
         value:
-          'SELECT id, email, plan\nFROM users\nWHERE active = true\nORDER BY id DESC\nLIMIT 10;\n',
-        async onRun({ effectiveSql, dialect }) {
-          if (!editor.slots.results) return;
-          const pre = document.createElement('pre');
-          pre.className = 'sql-result-pre';
-          pre.textContent = `[${dialect}] Executed:\n${effectiveSql}`;
-          editor.slots.results.replaceChildren(pre);
+          'SELECT id, email, plan\nFROM users\nWHERE active = true\nORDER BY id DESC\nLIMIT 10;\n\nSELECT plan, COUNT(*) AS accounts\nFROM users\nGROUP BY plan;\n',
+        async onRun({ effectiveSql }) {
+          if (!editor.slots || !editor.slots.results) return;
+          if (!resultsViewer) {
+            resultsViewer = window.CodeLabSql.createSqlResultsViewer(editor.slots.results);
+          }
+          resultsViewer.setResult({
+            execMs: 2.4,
+            columns: ['plan', 'accounts'],
+            rows: [
+              ['pro', 142],
+              ['starter', 518]
+            ],
+            rowCount: 2,
+            resultSets: [
+              {
+                label: 'Result 1',
+                statement: effectiveSql.split(';')[0]?.trim(),
+                columns: ['id', 'email', 'plan'],
+                rows: [
+                  [101, 'ada@example.org', 'pro'],
+                  [102, 'grace@example.org', 'starter']
+                ],
+                rowCount: 2,
+                execMs: 1.3
+              },
+              {
+                label: 'Result 2',
+                columns: ['plan', 'accounts'],
+                rows: [
+                  ['pro', 142],
+                  ['starter', 518]
+                ],
+                rowCount: 2,
+                execMs: 1.1
+              }
+            ]
+          });
         }
       });
     </script>

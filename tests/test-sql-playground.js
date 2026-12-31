@@ -1480,6 +1480,250 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[S14b] Pure CSV (RFC 4180 + formula sanitization), JSON, and Markdown serializers handle NULL, objects, quotes, newlines, and pipes',
+    () => {
+      const sampleSet = {
+        columns: ['id', 'note', 'score', 'meta', 'formula'],
+        rows: [
+          [1, 'Hello, "world"\nline 2', -42, { ok: true }, '=SUM(A1:A2)'],
+          [2, 'a | b', null, undefined, '+cmd']
+        ],
+        rowCount: 2
+      };
+
+      const csv = CodeLabSql.serializeSqlResultToCsv(sampleSet);
+      const csvLines = csv.split('\r\n');
+      assert.equal(csvLines[0], 'id,note,score,meta,formula');
+      assert.ok(
+        csv.includes('"Hello, ""world""\nline 2"'),
+        'RFC 4180 quotes commas, quotes, and newlines'
+      );
+      assert.ok(csv.includes(',-42,'), 'numeric negative values are not formula-prefixed');
+      assert.ok(csv.includes('"{""ok"":true}"'), 'objects are JSON-serialized and quoted in CSV');
+      assert.ok(csv.includes("'=SUM(A1:A2)"), 'formula-leading string cells are sanitized in CSV');
+      assert.ok(csv.includes("'+cmd"), 'plus-leading string cells are sanitized in CSV');
+      assert.ok(csv.includes('2,a | b,,,'), 'NULL and undefined serialize as empty CSV fields');
+
+      const jsonText = CodeLabSql.serializeSqlResultToJson(sampleSet);
+      const parsed = JSON.parse(jsonText);
+      assert.equal(parsed.length, 2);
+      assert.equal(parsed[0].note, 'Hello, "world"\nline 2');
+      assert.equal(parsed[0].score, -42);
+      assert.deepEqual(parsed[0].meta, { ok: true });
+      assert.equal(parsed[1].score, null);
+      assert.equal(parsed[1].meta, null);
+
+      const md = CodeLabSql.serializeSqlResultToMarkdown(sampleSet);
+      assert.ok(
+        md.startsWith('| id | note | score | meta | formula |\n| --- | --- | --- | --- | --- |\n')
+      );
+      assert.ok(md.includes('Hello, "world"<br>line 2'), 'Markdown escapes newlines with <br>');
+      assert.ok(md.includes('a \\| b'), 'Markdown escapes pipe characters');
+      assert.ok(md.includes('| NULL | NULL |'), 'Markdown displays NULL for nullish cells');
+    }
+  );
+
+  await runTest(
+    '[S15] Multi-statement SQLite script preserves all SELECT/WITH/PRAGMA result sets, renders Result 1..3 tabs, and keeps top-level backward compatibility',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'sqlite',
+        persistState: false,
+        code: `
+          CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER);
+          INSERT INTO widgets (id, name, qty) VALUES (1, 'Alpha', 10), (2, 'Beta', 25);
+          SELECT id, name FROM widgets WHERE id = 1;
+          PRAGMA table_info(widgets);
+          SELECT id, name, qty FROM widgets ORDER BY id;
+        `
+      });
+
+      try {
+        const res = await wb.runSql('run');
+        assert.ok(Array.isArray(res.resultSets), 'runSql populates resultSets array');
+        assert.equal(res.resultSets.length, 3, 'all 3 query statements are preserved');
+        assert.equal(res.resultSets[0].label, 'Result 1');
+        assert.equal(res.resultSets[1].label, 'Result 2');
+        assert.equal(res.resultSets[2].label, 'Result 3');
+        assert.deepEqual(res.resultSets[0].columns, ['id', 'name']);
+        assert.equal(res.resultSets[0].rowCount, 1);
+        assert.ok(res.resultSets[1].columns.includes('name'), 'PRAGMA result set preserved');
+        assert.equal(res.resultSets[1].rowCount, 3);
+        assert.deepEqual(res.resultSets[2].columns, ['id', 'name', 'qty']);
+        assert.equal(res.resultSets[2].rowCount, 2);
+
+        // Top-level fields stay populated from the final result set for backward compatibility
+        assert.deepEqual(res.columns, ['id', 'name', 'qty']);
+        assert.equal(res.rowCount, 2);
+
+        // UI renders Result 1, Result 2, Result 3 tabs and execMs duration
+        const tabs = mountEl.querySelectorAll('[role="tab"][data-result-index]');
+        assert.equal(tabs.length, 3, 'renders 3 result-set tabs');
+        assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+        assert.ok(mountEl.innerHTML.includes('Alpha'), 'shows Result 1 rows initially');
+        assert.ok(mountEl.innerHTML.includes(' ms'), 'displays execMs duration');
+
+        // Switching to Result 2 updates table and active tab state
+        tabs[1].dispatchEvent(new DOMEvent('click', { bubbles: true }));
+        const tabsAfter = mountEl.querySelectorAll('[role="tab"][data-result-index]');
+        assert.equal(tabsAfter[1].getAttribute('aria-selected'), 'true');
+        assert.ok(mountEl.innerHTML.includes('cid') && mountEl.innerHTML.includes('INTEGER'));
+
+        // Keyboard ArrowRight advances from Result 2 to Result 3
+        fireKey(tabsAfter[1], { key: 'ArrowRight' });
+        const tabsFinal = mountEl.querySelectorAll('[role="tab"][data-result-index]');
+        assert.equal(tabsFinal[2].getAttribute('aria-selected'), 'true');
+        assert.ok(mountEl.innerHTML.includes('Beta') && mountEl.innerHTML.includes('25'));
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
+
+  await runTest(
+    '[S16] Legacy custom sqlRunner returning only { columns, rows } without resultSets renders and exports cleanly, and error/empty results disable export',
+    async () => {
+      localStorageStore.clear();
+      const mountEl = doc.createElement('div');
+      doc.body.appendChild(mountEl);
+
+      const wb = new CodeLabWorkbench(mountEl, {
+        lang: 'sql',
+        sqlDialect: 'postgres',
+        persistState: false,
+        code: 'SELECT 1;',
+        sqlRunner: async () => ({
+          columns: ['user', 'bio'],
+          rows: [['ada', '<script>alert(1)</script>']],
+          rowCount: 1,
+          execMs: 4.5
+        })
+      });
+
+      try {
+        await wb.runSql('run');
+        assert.equal(
+          mountEl.querySelectorAll('[role="tab"][data-result-index]').length,
+          0,
+          'single result set does not render multi-result switcher tabs'
+        );
+        assert.ok(mountEl.innerHTML.includes('4.5 ms'), 'displays execMs in toolbar/caption');
+        assert.equal(
+          mountEl.querySelectorAll('script').length,
+          0,
+          'HTML cell values are safely escaped and never parsed as DOM elements'
+        );
+        const exportTrigger = mountEl.querySelector('[data-action="toggle-export"]');
+        assert.ok(exportTrigger, 'export trigger rendered');
+        assert.equal(
+          exportTrigger.getAttribute('disabled'),
+          null,
+          'export enabled for valid result'
+        );
+
+        const exportedMd = await wb._sqlResultsViewer.exportActive('copy-markdown');
+        assert.ok(exportedMd.includes('| user | bio |'));
+        assert.ok(exportedMd.includes('<script>alert(1)</script>'));
+      } finally {
+        wb.destroy();
+      }
+
+      // Disabled export on error and zero-column result
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const viewer = CodeLabSql.createSqlResultsViewer(host, {
+        result: { columns: [], rows: [], rowCount: 0, error: 'syntax error at or near "FROM"' }
+      });
+      const disabledBtn = host.querySelector('[data-action="toggle-export"]');
+      assert.notEqual(disabledBtn.getAttribute('disabled'), null, 'export disabled on error');
+      assert.equal(
+        await viewer.exportActive('copy-csv'),
+        null,
+        'exportActive returns null on error'
+      );
+
+      viewer.setResult({ columns: [], rows: [], rowCount: 0, execMs: 1.2 });
+      const zeroColBtn = host.querySelector('[data-action="toggle-export"]');
+      assert.notEqual(zeroColBtn.getAttribute('disabled'), null, 'export disabled on 0 columns');
+      viewer.destroy();
+    }
+  );
+
+  await runTest(
+    '[S17] Standalone createSqlEditor (playground) mounts createSqlResultsViewer into editor.slots.results with clipboard fallback and download hooks',
+    async () => {
+      const host = doc.createElement('div');
+      doc.body.appendChild(host);
+      const editor = CodeLabSql.createSqlEditor(host, {
+        mode: 'playground',
+        dialect: 'postgres',
+        value: 'SELECT 1; SELECT 2;'
+      });
+      assert.ok(editor.slots && editor.slots.results, 'playground exposes results slot');
+
+      const downloads = [];
+      const notifications = [];
+      const viewer = CodeLabSql.createSqlResultsViewer(editor.slots.results, {
+        filenamePrefix: 'pg-demo',
+        onDownload: (content, filename, mimeType, format) => {
+          downloads.push({ content, filename, mimeType, format });
+        },
+        onNotify: (msg, level) => {
+          notifications.push({ msg, level });
+        }
+      });
+
+      viewer.setResult({
+        execMs: 3.2,
+        resultSets: [
+          { label: 'Result 1', columns: ['id', 'label'], rows: [[1, 'first, item']], rowCount: 1 },
+          { label: 'Result 2', columns: ['total'], rows: [[99]], rowCount: 1 }
+        ]
+      });
+
+      // Switch to Result 2 and export JSON + CSV
+      viewer.setActiveIndex(1);
+      assert.equal(viewer.getActiveIndex(), 1);
+
+      const jsonOut = await viewer.exportActive('download-json');
+      assert.equal(downloads.length, 1);
+      assert.equal(downloads[0].filename, 'pg-demo-2.json');
+      assert.equal(downloads[0].mimeType, 'application/json;charset=utf-8');
+      assert.deepEqual(JSON.parse(jsonOut), [{ total: 99 }]);
+
+      // Verify clipboard fallback path when navigator.clipboard is unavailable
+      const origExecCommand = doc.execCommand;
+      let execCopyCalls = 0;
+      doc.execCommand = (cmd) => {
+        if (cmd === 'copy') execCopyCalls++;
+        return true;
+      };
+      try {
+        const csvOut = await viewer.exportActive('copy-csv');
+        assert.equal(csvOut, 'total\r\n99');
+        assert.ok(
+          execCopyCalls >= 1 || notifications.some((n) => n.msg.includes('Copied Result 2 as CSV'))
+        );
+        const statusEl = editor.slots.results.querySelector('[data-role="results-status"]');
+        assert.ok(
+          statusEl && statusEl.textContent.includes('Copied Result 2 as CSV'),
+          'aria-live status announces copy confirmation'
+        );
+      } finally {
+        doc.execCommand = origExecCommand;
+      }
+
+      viewer.destroy();
+      editor.destroy();
+    }
+  );
+
   console.log('\n' + '─'.repeat(78));
   if (failures.length > 0) {
     console.error(`SQL Playground Suite FAILED: ${passed} passed, ${failures.length} failed`);

@@ -231,6 +231,12 @@ const LAZY_BRIDGES_SNIPPET = esbuild
     extractTableAliases: _makeLazySqlMethod('extractTableAliases'),
     completeSql: _makeLazySqlMethod('completeSql'),
     parseSqlEngineError: _makeLazySqlMethod('parseSqlEngineError'),
+    normalizeSqlResultSet: _makeLazySqlMethod('normalizeSqlResultSet'),
+    normalizeSqlResultSets: _makeLazySqlMethod('normalizeSqlResultSets'),
+    serializeSqlResultToCsv: _makeLazySqlMethod('serializeSqlResultToCsv'),
+    serializeSqlResultToJson: _makeLazySqlMethod('serializeSqlResultToJson'),
+    serializeSqlResultToMarkdown: _makeLazySqlMethod('serializeSqlResultToMarkdown'),
+    createSqlResultsViewer: _makeLazySqlMethod('createSqlResultsViewer'),
     ensureSqlStylesInjected: _makeLazySqlMethod('ensureSqlStylesInjected'),
     ensureSqlPack: CodeLabModular.ensureSqlPack
   };
@@ -1989,6 +1995,12 @@ export declare function highlightSql(sql: string, dialect?: 'postgres' | 'sqlite
 export declare function completeSql(sql: string, cursorOffset: number, schema?: any, dialect?: 'postgres' | 'sqlite', maxItems?: number): any[];
 export declare function extractTableAliases(sql: string, dialect?: 'postgres' | 'sqlite'): any;
 export declare function parseSqlEngineError(error: unknown, sql: string, dialect?: 'postgres' | 'sqlite'): any;
+export declare function normalizeSqlResultSet(raw: any, index?: number): any;
+export declare function normalizeSqlResultSets(result: any): any[];
+export declare function serializeSqlResultToCsv(resultSet: any, options?: Record<string, any>): string;
+export declare function serializeSqlResultToJson(resultSet: any, options?: Record<string, any>): string;
+export declare function serializeSqlResultToMarkdown(resultSet: any, options?: Record<string, any>): string;
+export declare function createSqlResultsViewer(containerEl: HTMLElement, options?: Record<string, any>): any;
 export declare const CodeLabSql: {
   createSqlEditor: typeof createSqlEditor;
   formatSql: typeof formatSql;
@@ -1997,6 +2009,12 @@ export declare const CodeLabSql: {
   completeSql: typeof completeSql;
   extractTableAliases: typeof extractTableAliases;
   parseSqlEngineError: typeof parseSqlEngineError;
+  normalizeSqlResultSet: typeof normalizeSqlResultSet;
+  normalizeSqlResultSets: typeof normalizeSqlResultSets;
+  serializeSqlResultToCsv: typeof serializeSqlResultToCsv;
+  serializeSqlResultToJson: typeof serializeSqlResultToJson;
+  serializeSqlResultToMarkdown: typeof serializeSqlResultToMarkdown;
+  createSqlResultsViewer: typeof createSqlResultsViewer;
   SQL_EDITOR_CSS: string;
   ensureSqlStylesInjected: (doc?: Document) => void;
 };
@@ -2066,6 +2084,12 @@ const getSqlBuiltinFunctions = CodeLabSqlCore.getSqlBuiltinFunctions;
 const extractTableAliases = CodeLabSqlCore.extractTableAliases;
 const completeSql = CodeLabSqlCore.completeSql;
 const parseSqlEngineError = CodeLabSqlCore.parseSqlEngineError;
+const normalizeSqlResultSet = CodeLabSqlCore.normalizeSqlResultSet;
+const normalizeSqlResultSets = CodeLabSqlCore.normalizeSqlResultSets;
+const serializeSqlResultToCsv = CodeLabSqlCore.serializeSqlResultToCsv;
+const serializeSqlResultToJson = CodeLabSqlCore.serializeSqlResultToJson;
+const serializeSqlResultToMarkdown = CodeLabSqlCore.serializeSqlResultToMarkdown;
+const createSqlResultsViewer = CodeLabSqlCore.createSqlResultsViewer;
 const SQL_EDITOR_CSS = CodeLabSqlCore.SQL_EDITOR_CSS;
 const ensureSqlStylesInjected = CodeLabSqlCore.ensureSqlStylesInjected;
 if (typeof globalThis !== 'undefined') {
@@ -2087,6 +2111,12 @@ export {
   extractTableAliases,
   completeSql,
   parseSqlEngineError,
+  normalizeSqlResultSet,
+  normalizeSqlResultSets,
+  serializeSqlResultToCsv,
+  serializeSqlResultToJson,
+  serializeSqlResultToMarkdown,
+  createSqlResultsViewer,
   SQL_EDITOR_CSS,
   ensureSqlStylesInjected
 };
@@ -2107,6 +2137,12 @@ const SQL_DTS_CONTENT = [
   `export declare function extractTableAliases(sql: string, dialect?: SqlDialect): ParsedSqlContext;`,
   `export declare function completeSql(sql: string, cursorOffset: number, schema?: SqlSchema | null, dialectOverride?: SqlDialect, maxItems?: number): SqlCompletionItem[];`,
   `export declare function parseSqlEngineError(error: unknown, sql: string, dialect?: SqlDialect): SqlDiagnostic;`,
+  `export declare function normalizeSqlResultSet(raw: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount' | 'statement' | 'label' | 'execMs'>, index?: number): SqlNormalizedResultSet;`,
+  `export declare function normalizeSqlResultSets(result: SqlRunnerResult | null | undefined): SqlNormalizedResultSet[];`,
+  `export declare function serializeSqlResultToCsv(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlCsvSerializeOptions): string;`,
+  `export declare function serializeSqlResultToJson(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlJsonSerializeOptions): string;`,
+  `export declare function serializeSqlResultToMarkdown(resultSet: Pick<SqlResultSet, 'columns' | 'rows' | 'rowCount'>, options?: SqlMarkdownSerializeOptions): string;`,
+  `export declare function createSqlResultsViewer(containerEl: HTMLElement, options?: SqlResultsViewerOptions): SqlResultsViewerInstance;`,
   `export declare const SQL_EDITOR_CSS: string;`,
   `export declare function ensureSqlStylesInjected(doc?: Document): void;`,
   `export declare function createSqlEditor(containerEl: HTMLElement, options?: SqlEditorOptions): SqlEditorInstance;`,
@@ -2121,6 +2157,12 @@ const SQL_DTS_CONTENT = [
   `  extractTableAliases: typeof extractTableAliases;`,
   `  completeSql: typeof completeSql;`,
   `  parseSqlEngineError: typeof parseSqlEngineError;`,
+  `  normalizeSqlResultSet: typeof normalizeSqlResultSet;`,
+  `  normalizeSqlResultSets: typeof normalizeSqlResultSets;`,
+  `  serializeSqlResultToCsv: typeof serializeSqlResultToCsv;`,
+  `  serializeSqlResultToJson: typeof serializeSqlResultToJson;`,
+  `  serializeSqlResultToMarkdown: typeof serializeSqlResultToMarkdown;`,
+  `  createSqlResultsViewer: typeof createSqlResultsViewer;`,
   `  SQL_EDITOR_CSS: string;`,
   `  ensureSqlStylesInjected: typeof ensureSqlStylesInjected;`,
   `};`,
