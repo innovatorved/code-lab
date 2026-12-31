@@ -339,6 +339,142 @@ async function runSuite() {
     wb.destroy();
   });
 
+  await test('8. Interactive REPL entries stay visible across error, warn, info, and text search filters', async () => {
+    const wb = await setupPreviewWorkbench();
+
+    // Seed info, warn, and error page logs before opening console from the error badge
+    wb._previewViolationHandler({
+      data: { type: 'codelab:preview-console', level: 'log', args: ['page-info-log'] }
+    });
+    wb._previewViolationHandler({
+      data: { type: 'codelab:preview-console', level: 'warn', args: ['page-warn-log'] }
+    });
+    wb._previewViolationHandler({
+      data: {
+        type: 'codelab:preview-error',
+        message: 'page-runtime-error',
+        file: 'src/app.js',
+        line: 3,
+        col: 1
+      }
+    });
+
+    // Opening via error-badge flow activates the error filter
+    wb._togglePreviewConsole({ filterErrors: true });
+    assert.equal(wb.previewState.consoleOpen, true);
+    assert.equal(wb.previewState.consoleFilter, 'error');
+
+    const iframe = wb.container.querySelector('#cl-preview-iframe');
+    const mockWin = { postMessage() {} };
+    iframe.contentWindow = mockWin;
+
+    const body = wb.container.querySelector('#cl-preview-console-body');
+    const pill = wb.container.querySelector('#cl-preview-console-pill');
+    const warnCountEl = wb.container.querySelector(
+      '[data-cl-action="preview-console-filter"][data-level="warn"] .codelab-preview-console__filter-count'
+    );
+    const errorCountEl = wb.container.querySelector(
+      '[data-cl-action="preview-console-filter"][data-level="error"] .codelab-preview-console__filter-count'
+    );
+
+    // Evaluate a successful REPL expression while Error filter is active
+    body.scrollHeight = 420;
+    body.scrollTop = 0;
+    const reqId = wb._evalPreviewExpression('20 + 22');
+    assert.equal(wb.previewState.consoleFilter, 'error', 'REPL submit must preserve active filter');
+    assert.match(body.innerHTML, /codelab-preview-console__row--repl-in/);
+    assert.match(body.innerHTML, /20 \+ 22/);
+    assert.equal(body.scrollTop, 420, 'console body must auto-scroll on REPL input');
+
+    body.scrollHeight = 480;
+    body.scrollTop = 0;
+    wb._previewViolationHandler({
+      source: mockWin,
+      data: { type: 'codelab:preview-eval-result', reqId, ok: true, value: '42' }
+    });
+    assert.equal(wb.previewState.consoleFilter, 'error');
+    assert.match(body.innerHTML, /page-runtime-error/);
+    assert.doesNotMatch(body.innerHTML, /page-info-log/);
+    assert.doesNotMatch(body.innerHTML, /page-warn-log/);
+    assert.match(body.innerHTML, /codelab-preview-console__row--repl-in/);
+    assert.match(body.innerHTML, /codelab-preview-console__row--repl-out/);
+    assert.match(body.innerHTML, />42</);
+    assert.doesNotMatch(body.innerHTML, /No matching console entries/);
+    assert.equal(body.scrollTop, 480, 'console body must auto-scroll on REPL output');
+
+    // Successful REPL entries must not distort warning or error counts
+    assert.equal(warnCountEl.textContent, '1');
+    assert.equal(errorCountEl.textContent, '1');
+    assert.match(pill.innerHTML, /✕ 1/);
+    assert.match(pill.innerHTML, /⚠ 1/);
+
+    // Evaluate a throwing REPL expression -> repl-error row renders & stays visible across filters
+    const reqIdErr = wb._evalPreviewExpression('missingFn()');
+    wb._previewViolationHandler({
+      source: mockWin,
+      data: {
+        type: 'codelab:preview-eval-result',
+        reqId: reqIdErr,
+        ok: false,
+        error: 'ReferenceError: missingFn is not defined',
+        stack: null
+      }
+    });
+    assert.match(body.innerHTML, /codelab-preview-console__row--repl-error/);
+    assert.match(body.innerHTML, /ReferenceError: missingFn is not defined/);
+
+    // Switching to Warn filter hides page info/error logs while keeping all REPL rows visible
+    wb._setPreviewConsoleFilter('warn');
+    assert.match(body.innerHTML, /page-warn-log/);
+    assert.doesNotMatch(body.innerHTML, /page-info-log/);
+    assert.doesNotMatch(body.innerHTML, /page-runtime-error/);
+    assert.match(body.innerHTML, /20 \+ 22/);
+    assert.match(body.innerHTML, />42</);
+    assert.match(body.innerHTML, /ReferenceError: missingFn is not defined/);
+
+    // Switching to Info filter hides page warn/error logs while keeping all REPL rows visible
+    wb._setPreviewConsoleFilter('info');
+    assert.match(body.innerHTML, /page-info-log/);
+    assert.doesNotMatch(body.innerHTML, /page-warn-log/);
+    assert.doesNotMatch(body.innerHTML, /page-runtime-error/);
+    assert.match(body.innerHTML, /20 \+ 22/);
+    assert.match(body.innerHTML, />42</);
+    assert.match(body.innerHTML, /ReferenceError: missingFn is not defined/);
+
+    // Non-matching search query hides page logs while keeping REPL rows visible and avoiding empty state
+    wb._setPreviewConsoleFilter('all');
+    wb.previewState.consoleSearch = 'zzzz-unmatched-query';
+    wb._updatePreviewConsoleUI();
+    assert.doesNotMatch(body.innerHTML, /page-info-log/);
+    assert.doesNotMatch(body.innerHTML, /page-warn-log/);
+    assert.doesNotMatch(body.innerHTML, /page-runtime-error/);
+    assert.doesNotMatch(body.innerHTML, /No matching console entries/);
+    assert.match(body.innerHTML, /20 \+ 22/);
+    assert.match(body.innerHTML, />42</);
+    assert.match(body.innerHTML, /ReferenceError: missingFn is not defined/);
+
+    // Submitting a new REPL command preserves the search query and renders immediately
+    const reqIdSearch = wb._evalPreviewExpression('"still-visible"');
+    wb._previewViolationHandler({
+      source: mockWin,
+      data: {
+        type: 'codelab:preview-eval-result',
+        reqId: reqIdSearch,
+        ok: true,
+        value: '"still-visible"'
+      }
+    });
+    assert.equal(wb.previewState.consoleSearch, 'zzzz-unmatched-query');
+    assert.match(body.innerHTML, /still-visible/);
+
+    // Clearing the console removes both page logs and REPL entries while preserving active filter
+    wb._clearPreviewConsole();
+    assert.equal(wb.previewState.consoleLogs.length, 0);
+    assert.equal(wb.previewState.consoleFilter, 'all');
+    assert.match(body.innerHTML, /No console output from preview frame yet/);
+    wb.destroy();
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) {
     process.exit(1);

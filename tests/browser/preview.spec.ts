@@ -507,3 +507,92 @@ test('preview console JS REPL evaluates sync, async, circular, and throwing expr
   await repl.press('ArrowDown');
   await expect(repl).toHaveValue('');
 });
+
+test('preview console keeps REPL entries visible across error, warn, and search filters', async ({
+  page
+}) => {
+  await mountPreview(
+    page,
+    `<!doctype html><html><body><h1>Filter REPL</h1><script>
+      window.__debugState = { count: 7 };
+      console.log('filter-page-info');
+      console.warn('filter-page-warn');
+      setTimeout(() => {
+        const err = new Error('filter-page-error');
+        window.dispatchEvent(new ErrorEvent('error', {
+          message: 'Uncaught Error: filter-page-error',
+          filename: location.origin + '/__preview/3000/src/demo.js',
+          lineno: 1,
+          colno: 1,
+          error: err
+        }));
+      }, 30);
+    </script></body></html>`,
+    {
+      files: {
+        'index.js': '',
+        'src/demo.js': 'throw new Error("filter-page-error");\n'
+      }
+    }
+  );
+
+  const pill = page.locator('#cl-preview-console-pill');
+  const consoleDrawer = page.locator('#cl-preview-console');
+  const body = page.locator('#cl-preview-console-body');
+  const repl = page.locator('#cl-preview-console-repl');
+  const errorFilterBtn = page.locator(
+    '[data-cl-action="preview-console-filter"][data-level="error"]'
+  );
+
+  // Open console via red error pill -> activates Error filter
+  await expect(pill).toHaveClass(/has-errors/, { timeout: 5000 });
+  await pill.click();
+  await expect(consoleDrawer).toBeVisible();
+  await expect(errorFilterBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(body).toContainText('filter-page-error');
+  await expect(body).not.toContainText('filter-page-info');
+  await expect(body).not.toContainText('filter-page-warn');
+
+  // Evaluate a REPL expression while Error filter is active -> command and result appear immediately
+  await repl.fill('window.__debugState.count * 6');
+  await repl.press('Enter');
+  await expect(body.locator('.codelab-preview-console__row--repl-in')).toContainText(
+    'window.__debugState.count * 6'
+  );
+  await expect(body.locator('.codelab-preview-console__row--repl-out')).toContainText('42', {
+    timeout: 5000
+  });
+  await expect(errorFilterBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(body).not.toContainText('filter-page-info');
+  await expect(body).not.toContainText('filter-page-warn');
+  await expect(pill.locator('.codelab-preview-console-badge--error')).toContainText('1');
+  await expect(pill.locator('.codelab-preview-console-badge--warn')).toContainText('1');
+
+  // Switch to Warn filter -> page errors hide, page warns show, REPL rows remain visible
+  await page.locator('[data-cl-action="preview-console-filter"][data-level="warn"]').click();
+  await expect(body).toContainText('filter-page-warn');
+  await expect(body).not.toContainText('filter-page-error');
+  await expect(body.locator('.codelab-preview-console__row--repl-in')).toContainText(
+    'window.__debugState.count * 6'
+  );
+  await expect(body.locator('.codelab-preview-console__row--repl-out')).toContainText('42');
+
+  // Type a non-matching search query -> page logs hide, REPL rows stay visible (no empty-state message)
+  await page.locator('[data-cl-action="preview-console-filter"][data-level="all"]').click();
+  const searchInput = page.locator('#cl-preview-console-search');
+  await searchInput.fill('non-matching-filter-token');
+  await expect(body).not.toContainText('filter-page-info');
+  await expect(body).not.toContainText('filter-page-warn');
+  await expect(body).not.toContainText('filter-page-error');
+  await expect(body).not.toContainText('No matching console entries.');
+  await expect(body.locator('.codelab-preview-console__row--repl-out')).toContainText('42');
+
+  // Evaluating a throwing expression renders repl-error under the active search filter
+  await repl.fill('doesNotExistVar.x');
+  await repl.press('Enter');
+  await expect(body.locator('.codelab-preview-console__row--repl-error')).toContainText(
+    /ReferenceError/i,
+    { timeout: 5000 }
+  );
+  await expect(searchInput).toHaveValue('non-matching-filter-token');
+});
