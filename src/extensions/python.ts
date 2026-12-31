@@ -109,11 +109,13 @@ export interface PyodideMicropipMockLike {
 export interface PyodideInstanceLike {
   FS: PyodideFsLike;
   runPythonAsync: (code: string) => Promise<unknown>;
-  loadPackage?: (pkg: string) => Promise<unknown>;
+  loadPackage?: (pkg: string | string[]) => Promise<unknown>;
   setStdout?: (options: { batched: (msg: string) => void }) => void;
   setStderr?: (options: { batched: (msg: string) => void }) => void;
   setStdin?: (options: { stdin: () => number | null }) => void;
   globals?: { get?: (name: string) => unknown };
+  lockfile_packages?: Record<string, unknown>;
+  _api?: { lockfile_packages?: Record<string, unknown> };
   _mockMicropip?: PyodideMicropipMockLike;
 }
 
@@ -1884,24 +1886,36 @@ export class PythonToolchainManager {
                 return (mode & 0o170000) === 0o040000;
               }
             },
-            loadPackage: async (pkg: string) => {
-              const norm = normalizePkgName(pkg);
-              const prebuilt = prebuiltPackages[norm];
-              if (!prebuilt) {
-                throw new Error(`No known package with name '${pkg}'`);
+            loadPackage: async (pkg: string | string[]) => {
+              const names = Array.isArray(pkg) ? pkg : [pkg];
+              const resolved: Array<{
+                name: string;
+                norm: string;
+                prebuilt: { version: string; summary: string };
+              }> = [];
+              for (const name of names) {
+                const norm = normalizePkgName(name);
+                const prebuilt = prebuiltPackages[norm];
+                if (!prebuilt) {
+                  throw new Error(`No known package with name '${name}'`);
+                }
+                resolved.push({ name, norm, prebuilt });
               }
-              registerMockPackage({
-                name: pkg,
-                version: prebuilt.version,
-                source: 'pyodide',
-                summary: prebuilt.summary,
-                homePage: `https://pypi.org/project/${norm}/`,
-                author: 'Pyodide',
-                license: 'BSD',
-                location: '/lib/python3.12/site-packages',
-                requires: []
-              });
+              for (const { name, norm, prebuilt } of resolved) {
+                registerMockPackage({
+                  name,
+                  version: prebuilt.version,
+                  source: 'pyodide',
+                  summary: prebuilt.summary,
+                  homePage: `https://pypi.org/project/${norm}/`,
+                  author: 'Pyodide',
+                  license: 'BSD',
+                  location: '/lib/python3.12/site-packages',
+                  requires: []
+                });
+              }
             },
+            lockfile_packages: prebuiltPackages,
             _mockMicropip: mockMicropip,
             runPythonAsync: async (code: string) => {
               return `Execution mock: ${code.slice(0, 30)}`;
@@ -1963,9 +1977,42 @@ export class PythonToolchainManager {
     return base || trimmed;
   }
 
-  private _formatInstallError(spec: string, err: unknown): string {
+  private _normalizePackageName(raw: string): string {
+    return raw
+      .trim()
+      .toLowerCase()
+      .replace(/[-_.]+/g, '-');
+  }
+
+  private _getLockfilePackageSet(pyodide: PyodideInstanceLike): Set<string> | null {
+    const rawLockfile = pyodide.lockfile_packages ?? pyodide._api?.lockfile_packages;
+    if (!rawLockfile || typeof rawLockfile !== 'object') {
+      return null;
+    }
+    const normalized = new Set<string>();
+    for (const key of Object.keys(rawLockfile)) {
+      normalized.add(this._normalizePackageName(key));
+    }
+    return normalized;
+  }
+
+  private _extractFailingPackageName(raw: string, spec: string | string[]): string {
+    const matched =
+      /wheel\s+for:?\s*['"`]([^'"`]+)['"`]/i.exec(raw) ||
+      /package\s+['"`]([^'"`]+)['"`]/i.exec(raw);
+    if (matched && matched[1]) {
+      return this._extractPackageName(matched[1]);
+    }
+    if (Array.isArray(spec)) {
+      const names = spec.map((s) => this._extractPackageName(s)).filter(Boolean);
+      return names.join(', ');
+    }
+    return this._extractPackageName(spec);
+  }
+
+  private _formatInstallError(spec: string | string[], err: unknown): string {
     const raw = getPythonErrorMessage(err);
-    const pkgName = this._extractPackageName(spec);
+    const pkgName = this._extractFailingPackageName(raw, spec);
     if (
       /pure\s+python/i.test(raw) ||
       /can't find a.*wheel/i.test(raw) ||
@@ -1988,44 +2035,64 @@ export class PythonToolchainManager {
       return { ok: true, installed: [] };
     }
 
-    const installed: string[] = [];
     const useMicropipDirectly = Boolean(options.noDeps || options.upgrade);
+    const hasLoadPackage = typeof pyodide.loadPackage === 'function';
+    const builtinIndices = new Set<number>();
+    const builtinSpecs: string[] = [];
 
-    for (const spec of specs) {
-      const canTryLoadPackage =
-        !useMicropipDirectly &&
-        this._isBarePackageName(spec) &&
-        typeof pyodide.loadPackage === 'function';
-
-      if (canTryLoadPackage) {
-        try {
-          await pyodide.loadPackage!(spec);
-          installed.push(spec);
-          continue;
-        } catch (loadErr: unknown) {
-          void loadErr;
+    if (!useMicropipDirectly && hasLoadPackage) {
+      const lockfileSet = this._getLockfilePackageSet(pyodide);
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i];
+        if (!this._isBarePackageName(spec)) continue;
+        if (lockfileSet === null || lockfileSet.has(this._normalizePackageName(spec))) {
+          builtinIndices.add(i);
+          builtinSpecs.push(spec);
         }
       }
+    }
 
+    const loadedBuiltins: string[] = [];
+    const loadedIndices = new Set<number>();
+
+    if (builtinSpecs.length > 0 && typeof pyodide.loadPackage === 'function') {
+      const loadArg: string | string[] = builtinSpecs.length === 1 ? builtinSpecs[0] : builtinSpecs;
+      try {
+        await pyodide.loadPackage(loadArg);
+        for (const idx of builtinIndices) {
+          loadedIndices.add(idx);
+          loadedBuiltins.push(specs[idx]);
+        }
+      } catch (loadErr: unknown) {
+        void loadErr;
+      }
+    }
+
+    const micropipSpecs = specs.filter((_, idx) => !loadedIndices.has(idx));
+
+    if (micropipSpecs.length > 0) {
       try {
         await this._ensureMicropip(pyodide);
         if (pyodide._mockMicropip) {
-          await pyodide._mockMicropip.install([spec], options);
+          await pyodide._mockMicropip.install(micropipSpecs, options);
         } else {
           const depsFlag = options.noDeps ? 'False' : 'True';
           const pyCode = [
             'import micropip, json',
-            `await micropip.install(${JSON.stringify([spec])}, deps=${depsFlag})`
+            `await micropip.install(${JSON.stringify(micropipSpecs)}, deps=${depsFlag})`
           ].join('\n');
           await pyodide.runPythonAsync(pyCode);
         }
-        installed.push(spec);
       } catch (err: unknown) {
-        return { ok: false, installed, error: this._formatInstallError(spec, err) };
+        return {
+          ok: false,
+          installed: loadedBuiltins,
+          error: this._formatInstallError(micropipSpecs, err)
+        };
       }
     }
 
-    return { ok: true, installed };
+    return { ok: true, installed: specs };
   }
 
   public async listPackages(): Promise<{
