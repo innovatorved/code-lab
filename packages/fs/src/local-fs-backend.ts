@@ -129,21 +129,14 @@ function isNotFoundError(err: unknown): boolean {
 }
 
 function normalizeRelativePath(rawPath: string): string {
-  const trimmed = String(rawPath || '')
-    .replace(/\\/g, '/')
-    .trim();
+  const raw = String(rawPath ?? '');
+  if (raw.includes('\0')) {
+    throw new CodeLabError('ERR_INVALID_ARGUMENT', `Invalid NUL byte in local path "${rawPath}"`);
+  }
+  const trimmed = raw.replace(/\\/g, '/').trim();
   if (!trimmed) return '';
-  const prefixed = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  const norm = PosixPath.normalize(prefixed);
-  const withoutWorkspace =
-    norm === '/workspace'
-      ? ''
-      : norm.startsWith('/workspace/')
-        ? norm.slice('/workspace/'.length)
-        : norm.replace(/^\/+/, '');
-  if (!withoutWorkspace || withoutWorkspace === '.') return '';
-  const segments = withoutWorkspace.split('/').filter(Boolean);
-  for (const seg of segments) {
+  const rawSegments = trimmed.split('/').filter(Boolean);
+  for (const seg of rawSegments) {
     if (seg === '.' || seg === '..') {
       throw new CodeLabError(
         'ERR_INVALID_ARGUMENT',
@@ -151,7 +144,18 @@ function normalizeRelativePath(rawPath: string): string {
       );
     }
   }
-  return segments.join('/');
+  if (trimmed.startsWith('/')) {
+    const norm = PosixPath.normalize(trimmed);
+    if (norm === '/workspace') return '';
+    if (norm.startsWith('/workspace/')) {
+      return norm.slice('/workspace/'.length);
+    }
+    throw new CodeLabError(
+      'ERR_INVALID_ARGUMENT',
+      `Absolute local path must be within "/workspace": "${rawPath}"`
+    );
+  }
+  return rawSegments.join('/');
 }
 
 function splitParentAndName(relPath: string): { parentSegments: string[]; name: string } {
@@ -298,7 +302,7 @@ export class LocalDirectoryBackend implements IFsBackend {
 
   public async scanWorkspace(): Promise<LocalWorkspaceScanResult> {
     const files = new Map<string, Uint8Array>();
-    const textFiles: Record<string, string> = {};
+    const textFiles: Record<string, string> = Object.create(null) as Record<string, string>;
     const folders = new Set<string>();
     const metadata = new Map<string, LocalFileMeta>();
     let skippedIgnored = 0;

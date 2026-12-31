@@ -25261,7 +25261,7 @@ class CodeLabWorkbench {
   }
 
   _applyLocalWorkspaceScan(scan) {
-    const nextFiles = { ...(scan.textFiles || {}) };
+    const nextFiles = Object.assign(Object.create(null), scan.textFiles || {});
     const nextFolders = new Set(scan.folders || []);
     for (const rel of Object.keys(nextFiles)) {
       const parts = rel.split('/');
@@ -25273,7 +25273,7 @@ class CodeLabWorkbench {
     // Dispose models for removed files
     if (this.models) {
       for (const [f, model] of Array.from(this.models.entries()) as [string, any][]) {
-        if (nextFiles[f] === undefined) {
+        if (!Object.prototype.hasOwnProperty.call(nextFiles, f)) {
           try {
             model.dispose();
           } catch (err) {
@@ -25287,12 +25287,12 @@ class CodeLabWorkbench {
     this._isBlankBase = false;
     this.files = nextFiles;
     this.folders = nextFolders;
-    this._savedSnapshot = { ...nextFiles };
+    this._savedSnapshot = Object.assign(Object.create(null), nextFiles);
     if (this._dirtyFiles) this._dirtyFiles.clear();
 
     const fileList = Object.keys(nextFiles).sort();
     const keepActive =
-      this.activeFile && nextFiles[this.activeFile] !== undefined
+      this.activeFile && Object.prototype.hasOwnProperty.call(nextFiles, this.activeFile)
         ? this.activeFile
         : fileList.length > 0 && typeof this._pickPrimaryCloneFile === 'function'
           ? this._pickPrimaryCloneFile(fileList) || fileList[0]

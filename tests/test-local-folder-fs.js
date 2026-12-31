@@ -774,6 +774,104 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[L12] LocalDirectoryBackend rejects traversal segments, NUL bytes, and out-of-workspace absolute paths',
+    async () => {
+      const mock = createMockFs('traversal-guard', { 'src/app.ts': 'export const ok = 1;\n' });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+      const enc = new TextEncoder();
+
+      const invalidPaths = [
+        '/workspace/../traversal-canary.txt',
+        '../entry-canary.txt',
+        '..\\win-canary.txt',
+        'src/../escape.txt',
+        'src/..\\escape.txt',
+        './dot-canary.txt',
+        '/workspace/./dot-canary.txt',
+        '.',
+        'src/nul\0byte.txt',
+        '\0',
+        '/etc/passwd',
+        '/',
+        '/workspace-other/escape.txt',
+        '\\etc\\passwd'
+      ];
+
+      for (const badPath of invalidPaths) {
+        await assert.rejects(
+          () => backend.writeTextFile(badPath, 'canary-text'),
+          (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+          `writeTextFile must reject "${badPath}" with ERR_INVALID_ARGUMENT`
+        );
+        await assert.rejects(
+          () => backend.writeEntry(badPath, enc.encode('canary-entry')),
+          (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+          `writeEntry must reject "${badPath}" with ERR_INVALID_ARGUMENT`
+        );
+      }
+
+      // Ensure no canary files were created in rootHandle
+      assert.equal(mock.existsOnDisk('traversal-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('entry-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('win-canary.txt'), false);
+      assert.equal(mock.existsOnDisk('etc/passwd'), false);
+
+      // Valid relative paths and valid /workspace paths continue to work
+      await backend.writeTextFile('/workspace/src/valid.ts', 'valid-abs');
+      assert.equal(mock.readDiskText('src/valid.ts'), 'valid-abs');
+      await backend.writeEntry('src\\win-valid.ts', enc.encode('valid-rel'));
+      assert.equal(mock.readDiskText('src/win-valid.ts'), 'valid-rel');
+      assert.equal(backend.getTrackedMeta(''), undefined);
+      assert.equal(backend.getTrackedMeta('/workspace'), undefined);
+    }
+  );
+
+  await runTest(
+    '[L13] scanWorkspace returns null-prototype textFiles without prototype key collisions',
+    async () => {
+      const initial = Object.create(null);
+      initial['__proto__'] = 'proto-file-content';
+      initial['index.js'] = 'console.log(1);\n';
+      const mock = createMockFs('proto-safe', initial);
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+
+      const scan = await backend.scanWorkspace();
+      assert.equal(
+        Object.getPrototypeOf(scan.textFiles),
+        null,
+        'scan.textFiles must have a null prototype'
+      );
+      assert.equal(
+        typeof scan.textFiles['constructor'],
+        'undefined',
+        'Object.prototype keys like constructor must not be exposed'
+      );
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(scan.textFiles, '__proto__'),
+        true,
+        '__proto__ filename must be stored as an own property'
+      );
+      assert.equal(scan.textFiles['__proto__'], 'proto-file-content');
+      assert.equal(scan.textFiles['index.js'], 'console.log(1);\n');
+
+      // Workbench _applyLocalWorkspaceScan must preserve null-prototype isolation
+      const { wb, cleanup } = mountWorkbench({ labId: 'local-proto-lab' });
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        assert.equal(
+          Object.getPrototypeOf(wb.files),
+          null,
+          'wb.files must have a null prototype after local workspace scan'
+        );
+        assert.equal(typeof wb.files['constructor'], 'undefined');
+        assert.equal(wb.files['__proto__'], 'proto-file-content');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log(`\nLocal Folder FS API Suite: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 }
