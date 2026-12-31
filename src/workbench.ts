@@ -2026,6 +2026,12 @@ class CodeLabWorkbench {
     this.creatingItem = null; // { type: 'file' | 'folder', parentFolder: string } | null
     this.renamingItem = null;
     this._draggedFile = null;
+    this._draggedPaths = [];
+    this._pendingExplorerFocusPath = null;
+    this._explorerTree =
+      _wbComponents && typeof _wbComponents.ExplorerTreeController === 'function'
+        ? new _wbComponents.ExplorerTreeController()
+        : null;
     this.guideTab = 'steps'; // 'steps' | 'readme'
     const savedDrawerTab =
       typeof this.savedState?.drawerTab === 'string' ? this.savedState.drawerTab : '';
@@ -9577,7 +9583,7 @@ class CodeLabWorkbench {
                   </div>
                   <span id="cl-explorer-lang" style="display:none">${this.lang.toUpperCase()}</span>
                 </div>
-                <div class="codelab-explorer__list" id="cl-explorer-list" role="tree" aria-label="Workspace files"></div>
+                <div class="codelab-explorer__list" id="cl-explorer-list" role="tree" aria-multiselectable="true" aria-label="Workspace files"></div>
                 <div class="codelab-explorer__sections" id="cl-explorer-sections">
                   <details class="codelab-explorer-section" id="cl-explorer-outline">
                     <summary class="codelab-explorer-section__summary"><span>Outline</span></summary>
@@ -11123,6 +11129,89 @@ class CodeLabWorkbench {
     const rootParent = scope;
     let treeHtml = '';
 
+    // Capture keyboard focus inside Explorer before replacing innerHTML so focus survives re-renders
+    let restoreFocusPath = this._pendingExplorerFocusPath || null;
+    this._pendingExplorerFocusPath = null;
+    if (
+      !restoreFocusPath &&
+      !this.creatingItem &&
+      !this.renamingItem &&
+      typeof document !== 'undefined' &&
+      document.activeElement &&
+      typeof explorerEl.contains === 'function' &&
+      explorerEl.contains(document.activeElement)
+    ) {
+      const ae = document.activeElement as any;
+      const aeTag = ae && ae.tagName ? String(ae.tagName).toUpperCase() : '';
+      if (aeTag !== 'INPUT' && aeTag !== 'TEXTAREA') {
+        const focusedFileEl =
+          typeof ae.closest === 'function' ? ae.closest('.codelab-file-item[data-cl-file]') : null;
+        const focusedFolderEl =
+          typeof ae.closest === 'function'
+            ? ae.closest('.codelab-folder-item[data-cl-folder]')
+            : null;
+        if (focusedFileEl && focusedFileEl.dataset.clFile) {
+          restoreFocusPath = focusedFileEl.dataset.clFile;
+        } else if (focusedFolderEl && focusedFolderEl.dataset.clFolder) {
+          restoreFocusPath = focusedFolderEl.dataset.clFolder;
+        }
+      }
+    }
+
+    const explorerTree = this._getExplorerTree();
+    const visibleRows = [];
+    const collectVisibleRows = (node, depth, parentPath) => {
+      if (!node) return;
+      const sortedFolders = (Array.from(node.folders.values()) as any[]).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      for (const fNode of sortedFolders) {
+        const isCollapsed = this.collapsedFolders.has(fNode.fullPath);
+        visibleRows.push({
+          path: fNode.fullPath,
+          kind: 'folder',
+          depth,
+          parentPath,
+          expanded: !isCollapsed
+        });
+        if (!isCollapsed) {
+          collectVisibleRows(fNode, depth + 1, fNode.fullPath);
+        }
+      }
+      const sortedFiles = (Array.from(node.files.entries()) as [string, string][]).sort((a, b) =>
+        a[0].localeCompare(b[0])
+      );
+      for (const [, fullPath] of sortedFiles) {
+        visibleRows.push({
+          path: fullPath,
+          kind: 'file',
+          depth,
+          parentPath
+        });
+      }
+    };
+    if (renderRoot) {
+      collectVisibleRows(renderRoot, 0, scope);
+    }
+    if (explorerTree) {
+      explorerTree.setVisibleRows(visibleRows);
+      const allValidPaths = [
+        ...Object.keys(this.files || {}),
+        ...(this._listWorkspaceFolders() || [])
+      ];
+      explorerTree.pruneMissingPaths(allValidPaths);
+      if (restoreFocusPath) {
+        explorerTree.setFocusedPath(restoreFocusPath);
+      }
+    }
+    const hasExplicitSelection = Boolean(
+      explorerTree && explorerTree.getSelectedPaths().length > 0
+    );
+    const rovingTabTarget = explorerTree
+      ? explorerTree.getRovingTabTarget(this.activeFile || null)
+      : this.activeFile || (visibleRows[0] ? visibleRows[0].path : null);
+    const focusedPath = explorerTree ? explorerTree.getFocusedPath() : null;
+
     const renderNode = (node, depth, gitStatusMap) => {
       const sortedFolders = (Array.from(node.folders.values()) as any[]).sort((a, b) =>
         a.name.localeCompare(b.name)
@@ -11146,9 +11235,22 @@ class CodeLabWorkbench {
               </div>
             `;
         } else {
+          const isFolderSelected = Boolean(explorerTree && explorerTree.isSelected(fNode.fullPath));
+          const isFolderCut = Boolean(explorerTree && explorerTree.isCutPath(fNode.fullPath));
+          const isFolderFocused = focusedPath === fNode.fullPath;
+          const folderTabIndex = rovingTabTarget === fNode.fullPath ? '0' : '-1';
+          const folderRowClasses = [
+            'codelab-folder-item',
+            isCollapsed ? 'collapsed' : 'expanded',
+            isFolderSelected ? 'is-selected' : '',
+            isFolderCut ? 'is-cut' : '',
+            isFolderFocused ? 'is-focused' : ''
+          ]
+            .filter(Boolean)
+            .join(' ');
           treeHtml += `
-              <div role="none" class="codelab-folder-item ${isCollapsed ? 'collapsed' : 'expanded'}" data-cl-folder="${escapeHtml(fNode.fullPath)}" data-folder="${escapeHtml(fNode.fullPath)}" data-cl-drop-folder="${escapeHtml(fNode.fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
-                <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-level="${depth + 1}" class="codelab-folder-toggle" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${escapeHtml(fNode.name)}">
+              <div role="none" class="${folderRowClasses}" draggable="true" data-cl-folder="${escapeHtml(fNode.fullPath)}" data-folder="${escapeHtml(fNode.fullPath)}" data-cl-drop-folder="${escapeHtml(fNode.fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
+                <button type="button" role="treeitem" aria-expanded="${!isCollapsed}" aria-selected="${isFolderSelected}" aria-level="${depth + 1}" tabindex="${folderTabIndex}" class="codelab-folder-toggle" data-cl-action="toggle-folder" data-cl-folder="${escapeHtml(fNode.fullPath)}" title="${isCollapsed ? 'Expand' : 'Collapse'} ${escapeHtml(fNode.name)}">
                   <span class="codelab-chevron" aria-hidden="true">${isCollapsed ? CL_ICONS.chevronRight : CL_ICONS.chevronDown}</span>
                   <span class="codelab-folder-icon" aria-hidden="true">${CL_ICONS.folder}</span>
                   <span class="codelab-folder-name" title="${escapeHtml(fNode.name)}">${escapeHtml(fNode.name)}</span>
@@ -11245,8 +11347,23 @@ class CodeLabWorkbench {
             `;
         } else {
           const isFileDirty = Boolean(this._dirtyFiles && this._dirtyFiles.has(fullPath));
+          const isFileSelected = hasExplicitSelection
+            ? Boolean(explorerTree && explorerTree.isSelected(fullPath))
+            : isActive;
+          const isFileCut = Boolean(explorerTree && explorerTree.isCutPath(fullPath));
+          const isFileFocused = focusedPath === fullPath;
+          const fileTabIndex = rovingTabTarget === fullPath ? '0' : '-1';
+          const fileClasses = [
+            'codelab-file-item',
+            isActive ? 'active' : '',
+            isFileSelected ? 'is-selected' : '',
+            isFileCut ? 'is-cut' : '',
+            isFileFocused ? 'is-focused' : ''
+          ]
+            .filter(Boolean)
+            .join(' ');
           treeHtml += `
-              <button type="button" role="treeitem" aria-level="${depth + 1}" aria-selected="${isActive}" class="codelab-file-item ${isActive ? 'active' : ''}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
+              <button type="button" role="treeitem" aria-level="${depth + 1}" aria-selected="${isFileSelected}" tabindex="${fileTabIndex}" class="${fileClasses}"${isFileDirty ? ' data-dirty="true"' : ''}${gitBadgeCode ? ` data-git-status="${gitBadgeCode}"` : ''} draggable="true" data-cl-file="${escapeHtml(fullPath)}" data-file="${escapeHtml(fullPath)}" data-depth="${depth}" style="padding-left: ${indent}px;">
                 <span class="codelab-file-icon" aria-hidden="true">${fileIcon}</span>
                 <span class="codelab-file-name" title="${escapeHtml(baseName)}">${escapeHtml(baseName)}</span>
                 ${isFileDirty ? '<span class="codelab-file-dirty" title="Unsaved changes" aria-hidden="true"></span>' : ''}
@@ -11326,21 +11443,95 @@ class CodeLabWorkbench {
     }
 
     explorerEl.setAttribute('role', isEmptyExplorerState ? 'region' : 'tree');
+    if (isEmptyExplorerState) {
+      explorerEl.removeAttribute('aria-multiselectable');
+    } else {
+      explorerEl.setAttribute('aria-multiselectable', 'true');
+    }
     explorerEl.setAttribute('aria-label', 'Workspace files');
     explorerEl.innerHTML = treeHtml;
 
-    // Attach file drag events
-    explorerEl.querySelectorAll('.codelab-file-item').forEach((el) => {
+    if (restoreFocusPath && !this.creatingItem && !this.renamingItem) {
+      this._focusExplorerTreeItem(restoreFocusPath);
+    }
+
+    const isProtected = (p) =>
+      _wbComponents && typeof _wbComponents.isProtectedExplorerPath === 'function'
+        ? _wbComponents.isProtectedExplorerPath(p)
+        : p === '.git' || String(p || '').startsWith('.git/');
+    const canDrop = (paths, targetFolder) =>
+      _wbComponents && typeof _wbComponents.canDropPathsIntoTarget === 'function'
+        ? _wbComponents.canDropPathsIntoTarget(paths, targetFolder)
+        : paths.length > 0;
+
+    const readDraggedPathsFromEvent = (ev) => {
+      if (Array.isArray(this._draggedPaths) && this._draggedPaths.length > 0) {
+        return this._draggedPaths.slice();
+      }
+      const dt = ev && ev.dataTransfer;
+      if (dt && typeof dt.getData === 'function') {
+        const rawJson = dt.getData('application/x-codelab-paths');
+        if (rawJson) {
+          try {
+            const parsed = JSON.parse(rawJson);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          } catch (_e) {
+            void _e;
+          }
+        }
+        const plain = dt.getData('text/plain');
+        if (plain) return [plain];
+      }
+      if (this._draggedFile) return [this._draggedFile];
+      return [];
+    };
+
+    const bindRowDragEvents = (el, initiatedPath) => {
       el.addEventListener('dragstart', (ev) => {
-        this._draggedFile = el.dataset.clFile;
+        if (!initiatedPath || isProtected(initiatedPath)) {
+          ev.preventDefault();
+          return;
+        }
+        const treeCtrl = this._getExplorerTree();
+        const dragPaths = treeCtrl ? treeCtrl.getDragPaths(initiatedPath) : [initiatedPath];
+        if (!dragPaths.length) {
+          ev.preventDefault();
+          return;
+        }
+        this._draggedPaths = dragPaths;
+        this._draggedFile = dragPaths[0] || null;
+        el.classList.add('is-dragging');
+        if (dragPaths.length > 1) {
+          el.setAttribute('data-drag-count', String(dragPaths.length));
+        }
         if (ev.dataTransfer) {
-          ev.dataTransfer.setData('text/plain', el.dataset.clFile || '');
+          try {
+            ev.dataTransfer.setData('application/x-codelab-paths', JSON.stringify(dragPaths));
+          } catch (_e) {
+            void _e;
+          }
+          ev.dataTransfer.setData('text/plain', dragPaths[0] || '');
           ev.dataTransfer.effectAllowed = 'move';
         }
       });
       el.addEventListener('dragend', () => {
+        this._draggedPaths = [];
         this._draggedFile = null;
+        el.classList.remove('is-dragging');
+        el.removeAttribute('data-drag-count');
+        explorerEl
+          .querySelectorAll('.drag-over, .drag-invalid')
+          .forEach((n) => n.classList.remove('drag-over', 'drag-invalid'));
+        explorerEl.classList.remove('drag-over', 'drag-invalid');
       });
+    };
+
+    // Attach file and folder drag events
+    explorerEl.querySelectorAll('.codelab-file-item').forEach((el) => {
+      bindRowDragEvents(el, el.dataset.clFile || '');
+    });
+    explorerEl.querySelectorAll('.codelab-folder-item').forEach((el) => {
+      bindRowDragEvents(el, el.dataset.clFolder || '');
     });
 
     const isExternalFilesDrag = (ev) =>
@@ -11354,19 +11545,29 @@ class CodeLabWorkbench {
     explorerEl.querySelectorAll('.codelab-folder-item').forEach((el) => {
       el.addEventListener('dragover', (ev) => {
         ev.preventDefault();
-        if (ev.dataTransfer) {
-          ev.dataTransfer.dropEffect = isExternalFilesDrag(ev) ? 'copy' : 'move';
+        const folder = el.dataset.clFolder || '';
+        if (isExternalFilesDrag(ev)) {
+          if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+          el.classList.remove('drag-invalid');
+          el.classList.add('drag-over');
+          return;
         }
-        el.classList.add('drag-over');
+        const dragPaths = readDraggedPathsFromEvent(ev);
+        const valid = dragPaths.length === 0 ? true : canDrop(dragPaths, folder);
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = valid ? 'move' : 'none';
+        }
+        el.classList.toggle('drag-over', valid);
+        el.classList.toggle('drag-invalid', !valid);
       });
       el.addEventListener('dragleave', () => {
-        el.classList.remove('drag-over');
+        el.classList.remove('drag-over', 'drag-invalid');
       });
       el.addEventListener('drop', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        el.classList.remove('drag-over');
-        explorerEl.classList.remove('drag-over');
+        el.classList.remove('drag-over', 'drag-invalid');
+        explorerEl.classList.remove('drag-over', 'drag-invalid');
         const folder = el.dataset.clFolder || '';
         const dt = ev.dataTransfer;
         const hasExternalDrop = Boolean(
@@ -11380,9 +11581,11 @@ class CodeLabWorkbench {
           this.importDroppedDataTransfer(dt, folder);
           return;
         }
-        const fileToMove = this._draggedFile || (dt && dt.getData('text/plain'));
-        if (fileToMove && el.dataset.clFolder !== undefined) {
-          this.moveFile(fileToMove, folder);
+        const pathsToMove = readDraggedPathsFromEvent(ev);
+        this._draggedPaths = [];
+        this._draggedFile = null;
+        if (pathsToMove.length > 0 && el.dataset.clFolder !== undefined) {
+          this._moveExplorerPaths(pathsToMove, folder);
         }
       });
     });
@@ -11395,15 +11598,25 @@ class CodeLabWorkbench {
         if (ev.dataTransfer && isExternalFilesDrag(ev)) {
           ev.dataTransfer.dropEffect = 'copy';
           explorerEl.classList.add('drag-over');
+          return;
         }
+        if (ev.target && ev.target.closest && ev.target.closest('.codelab-folder-item')) return;
+        const rootTarget = this.explorerFolder || '';
+        const dragPaths = readDraggedPathsFromEvent(ev);
+        const valid = dragPaths.length === 0 ? true : canDrop(dragPaths, rootTarget);
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = valid ? 'move' : 'none';
+        }
+        explorerEl.classList.toggle('drag-over', valid);
+        explorerEl.classList.toggle('drag-invalid', !valid);
       });
       explorerEl.addEventListener('dragleave', (ev) => {
         if (!ev.relatedTarget || !explorerEl.contains(ev.relatedTarget)) {
-          explorerEl.classList.remove('drag-over');
+          explorerEl.classList.remove('drag-over', 'drag-invalid');
         }
       });
       explorerEl.addEventListener('drop', (ev) => {
-        explorerEl.classList.remove('drag-over');
+        explorerEl.classList.remove('drag-over', 'drag-invalid');
         if (ev.target.closest && ev.target.closest('.codelab-folder-item')) return;
         ev.preventDefault();
         const dt = ev.dataTransfer;
@@ -11415,12 +11628,14 @@ class CodeLabWorkbench {
             (dt.files && dt.files.length > 0))
         );
         if (hasExternalDrop) {
-          this.importDroppedDataTransfer(dt, '');
+          this.importDroppedDataTransfer(dt, this.explorerFolder || '');
           return;
         }
-        const fileToMove = this._draggedFile || (dt && dt.getData('text/plain'));
-        if (fileToMove) {
-          this.moveFile(fileToMove, '');
+        const pathsToMove = readDraggedPathsFromEvent(ev);
+        this._draggedPaths = [];
+        this._draggedFile = null;
+        if (pathsToMove.length > 0) {
+          this._moveExplorerPaths(pathsToMove, this.explorerFolder || '');
         }
       });
     }
@@ -12204,14 +12419,103 @@ class CodeLabWorkbench {
     return ok;
   }
 
+  _getExplorerTree() {
+    if (
+      !this._explorerTree &&
+      _wbComponents &&
+      typeof _wbComponents.ExplorerTreeController === 'function'
+    ) {
+      this._explorerTree = new _wbComponents.ExplorerTreeController();
+    }
+    return this._explorerTree || null;
+  }
+
+  _focusExplorerTreeItem(targetPath) {
+    const explorerEl = this.container ? this.container.querySelector('#cl-explorer-list') : null;
+    if (!explorerEl || !targetPath) return false;
+    const clean = this._normalizeWorkspaceRelPath(targetPath) || String(targetPath);
+    const items = Array.from(explorerEl.querySelectorAll('[role="treeitem"]')) as any[];
+    let match = null;
+    for (const item of items) {
+      const p =
+        item.dataset.clFile ||
+        item.dataset.clFolder ||
+        (item.closest && item.closest('.codelab-folder-item')?.dataset.clFolder) ||
+        '';
+      if (p === clean) {
+        match = item;
+        break;
+      }
+    }
+    if (!match) return false;
+    for (const item of items) {
+      item.setAttribute('tabindex', item === match ? '0' : '-1');
+      const rowWrap =
+        item.classList && item.classList.contains('codelab-folder-toggle') && item.closest
+          ? item.closest('.codelab-folder-item')
+          : item;
+      if (rowWrap && rowWrap.classList) {
+        rowWrap.classList.toggle('is-focused', item === match);
+      }
+    }
+    const ctrl = this._getExplorerTree();
+    if (ctrl) ctrl.setFocusedPath(clean);
+    if (typeof match.focus === 'function') {
+      match.focus();
+    }
+    return true;
+  }
+
+  _moveExplorerPaths(rawPaths, targetFolder = '') {
+    const prune =
+      _wbComponents && typeof _wbComponents.pruneDescendantPaths === 'function'
+        ? _wbComponents.pruneDescendantPaths
+        : (arr) => Array.from(new Set(arr));
+    const canDrop =
+      _wbComponents && typeof _wbComponents.canDropPathsIntoTarget === 'function'
+        ? _wbComponents.canDropPathsIntoTarget
+        : () => true;
+    const pruned = prune(Array.isArray(rawPaths) ? rawPaths : [rawPaths]);
+    if (pruned.length === 0) return false;
+    const cleanDest = targetFolder ? this._normalizeWorkspaceRelPath(targetFolder) || '' : '';
+    if (!canDrop(pruned, cleanDest)) return false;
+
+    const ctrl = this._getExplorerTree();
+    let movedAny = false;
+    const movedTargets = [];
+    for (const src of pruned) {
+      const baseName = src.split('/').pop();
+      const expectedTarget = cleanDest ? `${cleanDest}/${baseName}` : baseName;
+      if (this.movePath(src, cleanDest)) {
+        movedAny = true;
+        movedTargets.push(expectedTarget);
+        if (ctrl) ctrl.remapPath(src, expectedTarget);
+      }
+    }
+    if (movedAny && ctrl) {
+      if (movedTargets.length === 1) {
+        ctrl.selectSingle(movedTargets[0]);
+      } else {
+        ctrl.clearSelection();
+        for (const t of movedTargets) {
+          ctrl.toggleSelect(t);
+        }
+      }
+      this._renderFileLists();
+    }
+    return movedAny;
+  }
+
   movePath(sourcePath, targetFolder = '') {
     const cleanSrc = this._normalizeWorkspaceRelPath(sourcePath);
     if (!cleanSrc) return false;
+    if (cleanSrc === '.git' || cleanSrc.startsWith('.git/')) return false;
     const rawDest = String(targetFolder ?? '').trim();
     let cleanDest = '';
     if (rawDest !== '' && rawDest !== '/') {
       const normDest = this._normalizeWorkspaceRelPath(rawDest);
       if (!normDest) return false;
+      if (normDest === '.git' || normDest.startsWith('.git/')) return false;
       cleanDest = normDest;
     }
     const allFolders = this._listWorkspaceFolders();
@@ -12447,14 +12751,25 @@ class CodeLabWorkbench {
   }
 
   _confirmDeletePath(kind, rawTarget) {
+    if (Array.isArray(kind)) {
+      return this._confirmDeletePaths(kind);
+    }
+    if (Array.isArray(rawTarget)) {
+      return this._confirmDeletePaths(rawTarget);
+    }
     const cleanTarget = this._normalizeWorkspaceRelPath(rawTarget);
     if (!cleanTarget) return Promise.resolve(false);
+    if (cleanTarget === '.git' || cleanTarget.startsWith('.git/')) return Promise.resolve(false);
     const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
     if (!slot) {
       const ok =
         kind === 'folder'
           ? this.deleteFolder(cleanTarget, { force: true })
           : this.deleteFile(cleanTarget, { force: true });
+      if (ok) {
+        const ctrl = this._getExplorerTree();
+        if (ctrl) ctrl.removePaths([cleanTarget]);
+      }
       return Promise.resolve(Boolean(ok));
     }
     this._captureModalReturnFocus();
@@ -12482,6 +12797,8 @@ class CodeLabWorkbench {
           } else {
             this.deleteFile(cleanTarget, { force: true });
           }
+          const ctrl = this._getExplorerTree();
+          if (ctrl) ctrl.removePaths([cleanTarget]);
         }
         resolve(Boolean(confirmed));
       };
@@ -12504,6 +12821,102 @@ class CodeLabWorkbench {
                 <div class="codelab-confirm-modal__actions">
                   <button type="button" class="codelab-btn" data-cl-action="cancel-delete" data-cl-confirm="cancel" autofocus>Cancel</button>
                   <button type="button" class="codelab-btn codelab-btn--danger" data-cl-action="confirm-delete" data-cl-confirm="delete">Delete</button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        `;
+      this._openModalDialog(slot, { initialFocus: '[data-cl-action="cancel-delete"]' });
+      const cancelBtn = slot.querySelector('[data-cl-action="cancel-delete"]');
+      const confirmBtn = slot.querySelector('[data-cl-action="confirm-delete"]');
+      const closeBtn = slot.querySelector('[data-cl-action="close-modal"]');
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', () => finish(false));
+        if (typeof cancelBtn.focus === 'function') cancelBtn.focus();
+      }
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => finish(false));
+      }
+      if (confirmBtn) {
+        confirmBtn.addEventListener('click', () => finish(true));
+      }
+    });
+  }
+
+  _confirmDeletePaths(rawPaths) {
+    const prune =
+      _wbComponents && typeof _wbComponents.pruneDescendantPaths === 'function'
+        ? _wbComponents.pruneDescendantPaths
+        : (arr) => Array.from(new Set(arr));
+    const knownFolders = this._getAllKnownFolders();
+    const pruned = prune(Array.isArray(rawPaths) ? rawPaths : [rawPaths]).filter((p) => {
+      if (!p || p === '.git' || p.startsWith('.git/')) return false;
+      return knownFolders.has(p) || (this.files && this.files[p] !== undefined);
+    });
+    if (pruned.length === 0) return Promise.resolve(false);
+    if (pruned.length === 1) {
+      const only = pruned[0];
+      const kind = knownFolders.has(only) && this.files[only] === undefined ? 'folder' : 'file';
+      return this._confirmDeletePath(kind, only);
+    }
+
+    const executeBatchDelete = () => {
+      for (const p of pruned) {
+        if (knownFolders.has(p) && this.files[p] === undefined) {
+          this.deleteFolder(p, { force: true });
+        } else if (this.files && this.files[p] !== undefined) {
+          this.deleteFile(p, { force: true });
+        }
+      }
+      const ctrl = this._getExplorerTree();
+      if (ctrl) ctrl.removePaths(pruned);
+      this._renderFileLists();
+    };
+
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) {
+      executeBatchDelete();
+      return Promise.resolve(true);
+    }
+
+    this._captureModalReturnFocus();
+    const count = pruned.length;
+    const previewNames = pruned.slice(0, 3).join(', ');
+    const moreSuffix = count > 3 ? `, and ${count - 3} more` : '';
+    const titleText = `Delete ${count} Items?`;
+    const descText = `Are you sure you want to permanently delete ${count} selected items (${previewNames}${moreSuffix}) from the workspace?`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (confirmed) => {
+        if (settled) return;
+        settled = true;
+        this._onModalClosedCallback = null;
+        this.closeModal();
+        if (confirmed) {
+          executeBatchDelete();
+        }
+        resolve(Boolean(confirmed));
+      };
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
+      };
+
+      slot.innerHTML = `
+          <dialog class="codelab-dialog" id="delete-confirm-modal" data-cl-modal="delete-confirm" data-cl-backdrop="delete-confirm" role="dialog" aria-modal="true" closedby="any" aria-labelledby="cl-delete-modal-title" aria-describedby="cl-delete-modal-desc" style="max-width:440px;">
+            <div class="codelab-modal codelab-confirm-modal" role="document">
+              <div class="codelab-modal__header">
+                <h3 id="cl-delete-modal-title" class="codelab-modal__title">${escapeHtml(titleText)}</h3>
+                ${this._renderModalCloseButton()}
+              </div>
+              <div class="codelab-modal__body">
+                <p id="cl-delete-modal-desc" class="codelab-confirm-modal__desc">${escapeHtml(descText)}</p>
+                <div class="codelab-confirm-modal__actions">
+                  <button type="button" class="codelab-btn" data-cl-action="cancel-delete" data-cl-confirm="cancel" autofocus>Cancel</button>
+                  <button type="button" class="codelab-btn codelab-btn--danger" data-cl-action="confirm-delete" data-cl-confirm="delete">Delete ${count} Items</button>
                 </div>
               </div>
             </div>
@@ -12715,17 +13128,260 @@ class CodeLabWorkbench {
 
   duplicateFile(filename) {
     if (!filename || this.files[filename] === undefined) return null;
-    const dotIdx = filename.lastIndexOf('.');
-    const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
-    const ext = dotIdx > 0 ? filename.slice(dotIdx) : '';
-    let candidate = `${base}.copy${ext}`;
-    let counter = 2;
-    while (this._hasPathConflict(candidate, { kind: 'file' })) {
-      candidate = `${base}.copy${counter}${ext}`;
-      counter++;
-    }
+    const candidate = this._resolveUniqueCopyPath(filename, 'file');
     this.createFile(candidate, this.files[filename]);
     return candidate;
+  }
+
+  _resolveUniqueCopyPath(desiredPath, kind = 'file') {
+    const clean = this._normalizeWorkspaceRelPath(desiredPath);
+    if (!clean) return '';
+    if (!this._hasPathConflict(clean, { kind })) {
+      return clean;
+    }
+    const slashIdx = clean.lastIndexOf('/');
+    const dir = slashIdx > 0 ? clean.slice(0, slashIdx) : '';
+    const leaf = slashIdx > 0 ? clean.slice(slashIdx + 1) : clean;
+    let base = leaf;
+    let ext = '';
+    if (kind === 'file') {
+      const dotIdx = leaf.lastIndexOf('.');
+      if (dotIdx > 0) {
+        base = leaf.slice(0, dotIdx);
+        ext = leaf.slice(dotIdx);
+      }
+    }
+    let candidate = dir ? `${dir}/${base}.copy${ext}` : `${base}.copy${ext}`;
+    let counter = 2;
+    while (this._hasPathConflict(candidate, { kind })) {
+      candidate = dir ? `${dir}/${base}.copy${counter}${ext}` : `${base}.copy${counter}${ext}`;
+      counter++;
+    }
+    return candidate;
+  }
+
+  _writeFileCopy(targetPath, content) {
+    const clean = this._normalizeWorkspaceRelPath(targetPath);
+    if (!clean || clean === '.git' || clean.startsWith('.git/')) return null;
+    if (this._hasPathConflict(clean, { kind: 'file' })) return null;
+    this._userEditSeq = (this._userEditSeq || 0) + 1;
+    const parts = clean.split('/');
+    let cur = '';
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur ? `${cur}/${parts[i]}` : parts[i];
+      this.folders.add(cur);
+      this.collapsedFolders.delete(cur);
+    }
+    this.files[clean] = typeof content === 'string' ? content : '';
+    if (!this._savedSnapshot) this._savedSnapshot = {};
+    this._savedSnapshot[clean] = this.files[clean];
+    this._vfsWriteFile(clean, this.files[clean]);
+    this._mirrorLocalFileCreate(clean, this.files[clean]);
+    this._getOrCreateModel(clean);
+    this._lintFile(clean);
+    this._emitEvent('codelab:file-create', {
+      labId: this.labId,
+      filename: clean,
+      content: this.files[clean]
+    });
+    this._notifyCodeChange(clean, this.files[clean]);
+    return clean;
+  }
+
+  _copyFolderTo(srcFolder, destFolder) {
+    const cleanSrc = this._normalizeWorkspaceRelPath(srcFolder);
+    const cleanDest = this._normalizeWorkspaceRelPath(destFolder);
+    if (!cleanSrc || !cleanDest) return null;
+    if (
+      cleanSrc === '.git' ||
+      cleanSrc.startsWith('.git/') ||
+      cleanDest === '.git' ||
+      cleanDest.startsWith('.git/')
+    ) {
+      return null;
+    }
+    const knownFolders = this._getAllKnownFolders();
+    if (!knownFolders.has(cleanSrc)) return null;
+    if (this._hasPathConflict(cleanDest, { kind: 'folder' })) return null;
+
+    // Snapshot source subfolders and files upfront so copying into a descendant never recurses infinitely
+    const subFolders = (Array.from(knownFolders) as string[])
+      .filter((f) => f === cleanSrc || f.startsWith(`${cleanSrc}/`))
+      .sort((a, b) => a.length - b.length);
+    const srcFiles = Object.keys(this.files || {})
+      .filter((f) => f.startsWith(`${cleanSrc}/`))
+      .map((f) => ({ rel: f.slice(cleanSrc.length), content: this.files[f] }));
+
+    this._userEditSeq = (this._userEditSeq || 0) + 1;
+    const destParts = cleanDest.split('/');
+    let cur = '';
+    for (const p of destParts) {
+      cur = cur ? `${cur}/${p}` : p;
+      this.folders.add(cur);
+      this.collapsedFolders.delete(cur);
+    }
+    this._vfsEnsureFolder(cleanDest);
+    this._mirrorLocalFolderCreate(cleanDest);
+
+    for (const sf of subFolders) {
+      const mappedFolder = cleanDest + sf.slice(cleanSrc.length);
+      this.folders.add(mappedFolder);
+      this._vfsEnsureFolder(mappedFolder);
+      this._mirrorLocalFolderCreate(mappedFolder);
+    }
+
+    for (const entry of srcFiles) {
+      const nextFile = cleanDest + entry.rel;
+      this._writeFileCopy(nextFile, entry.content);
+    }
+
+    this._saveState({ flushSnapshotOnly: true });
+    this._renderFileLists();
+    return cleanDest;
+  }
+
+  duplicateFolder(folderPath) {
+    const cleanSrc = this._normalizeWorkspaceRelPath(folderPath);
+    if (!cleanSrc || cleanSrc === '.git' || cleanSrc.startsWith('.git/')) return null;
+    const knownFolders = this._getAllKnownFolders();
+    if (!knownFolders.has(cleanSrc)) return null;
+    const candidate = this._resolveUniqueCopyPath(cleanSrc, 'folder');
+    return this._copyFolderTo(cleanSrc, candidate);
+  }
+
+  copyPath(sourcePath, targetFolder = '') {
+    const cleanSrc = this._normalizeWorkspaceRelPath(sourcePath);
+    if (!cleanSrc || cleanSrc === '.git' || cleanSrc.startsWith('.git/')) return null;
+    const rawDest = String(targetFolder ?? '').trim();
+    let cleanDest = '';
+    if (rawDest !== '' && rawDest !== '/') {
+      const normDest = this._normalizeWorkspaceRelPath(rawDest);
+      if (!normDest || normDest === '.git' || normDest.startsWith('.git/')) return null;
+      cleanDest = normDest;
+    }
+    const baseName = cleanSrc.split('/').pop();
+    const desiredTarget = cleanDest ? `${cleanDest}/${baseName}` : baseName;
+    const knownFolders = this._getAllKnownFolders();
+    if (knownFolders.has(cleanSrc) && this.files[cleanSrc] === undefined) {
+      const uniqueFolder = this._resolveUniqueCopyPath(desiredTarget, 'folder');
+      return this._copyFolderTo(cleanSrc, uniqueFolder);
+    }
+    if (this.files[cleanSrc] === undefined) return null;
+    const uniqueFile = this._resolveUniqueCopyPath(desiredTarget, 'file');
+    const created = this._writeFileCopy(uniqueFile, this.files[cleanSrc]);
+    if (created) {
+      this._saveState({ flushSnapshotOnly: true });
+      this._renderFileLists();
+    }
+    return created;
+  }
+
+  cutExplorerPaths(paths = null) {
+    const ctrl = this._getExplorerTree();
+    if (!ctrl) return null;
+    const source =
+      Array.isArray(paths) && paths.length > 0
+        ? paths
+        : ctrl.getPrunedSelection().length > 0
+          ? ctrl.getPrunedSelection()
+          : ctrl.getFocusedPath()
+            ? [ctrl.getFocusedPath()]
+            : [];
+    const state = ctrl.cut(source);
+    if (state) {
+      this._renderFileLists();
+    }
+    return state;
+  }
+
+  copyExplorerPaths(paths = null) {
+    const ctrl = this._getExplorerTree();
+    if (!ctrl) return null;
+    const source =
+      Array.isArray(paths) && paths.length > 0
+        ? paths
+        : ctrl.getPrunedSelection().length > 0
+          ? ctrl.getPrunedSelection()
+          : ctrl.getFocusedPath()
+            ? [ctrl.getFocusedPath()]
+            : [];
+    const state = ctrl.copy(source);
+    if (state) {
+      this._renderFileLists();
+    }
+    return state;
+  }
+
+  pasteExplorerClipboard(targetPathOrFolder = '') {
+    const ctrl = this._getExplorerTree();
+    if (!ctrl) return [];
+    const clip = ctrl.getClipboard();
+    if (!clip || clip.paths.length === 0) return [];
+
+    let destFolder = '';
+    const rawTarget = String(targetPathOrFolder ?? '').trim();
+    if (rawTarget) {
+      const normTarget = this._normalizeWorkspaceRelPath(rawTarget) || '';
+      const knownFolders = this._getAllKnownFolders();
+      if (normTarget && knownFolders.has(normTarget) && this.files[normTarget] === undefined) {
+        destFolder = normTarget;
+      } else if (normTarget) {
+        const idx = normTarget.lastIndexOf('/');
+        destFolder = idx > 0 ? normTarget.slice(0, idx) : '';
+      }
+    } else if (this.explorerFolder) {
+      destFolder = this.explorerFolder;
+    }
+
+    if (destFolder === '.git' || destFolder.startsWith('.git/')) return [];
+
+    const results = [];
+    const knownFolders = this._getAllKnownFolders();
+    if (clip.mode === 'cut') {
+      const parentOf = (p) => {
+        const idx = p.lastIndexOf('/');
+        return idx > 0 ? p.slice(0, idx) : '';
+      };
+      for (const src of clip.paths) {
+        if (src === '.git' || src.startsWith('.git/')) continue;
+        if (destFolder === src || destFolder.startsWith(`${src}/`)) continue;
+        if (parentOf(src) === destFolder) continue;
+        const baseName = src.split('/').pop();
+        const desired = destFolder ? `${destFolder}/${baseName}` : baseName;
+        const isFolder = knownFolders.has(src) && this.files[src] === undefined;
+        let ok = false;
+        let finalTarget = desired;
+        if (isFolder) {
+          finalTarget = this._resolveUniqueCopyPath(desired, 'folder');
+          ok = this.renameFolder(src, finalTarget);
+        } else if (this.files[src] !== undefined) {
+          finalTarget = this._resolveUniqueCopyPath(desired, 'file');
+          ok = this.moveFile(src, finalTarget, { destIsExactFilePath: true });
+        }
+        if (ok) {
+          results.push(finalTarget);
+          ctrl.remapPath(src, finalTarget);
+        }
+      }
+      ctrl.clearClipboard();
+      if (results.length > 0) {
+        ctrl.clearSelection();
+        for (const p of results) ctrl.toggleSelect(p);
+      }
+      this._renderFileLists();
+      return results;
+    }
+
+    for (const src of clip.paths) {
+      const copied = this.copyPath(src, destFolder);
+      if (copied) results.push(copied);
+    }
+    if (results.length > 0) {
+      ctrl.clearSelection();
+      for (const p of results) ctrl.toggleSelect(p);
+      this._renderFileLists();
+    }
+    return results;
   }
 
   closeTab(filename, groupId = null) {
@@ -22633,13 +23289,154 @@ class CodeLabWorkbench {
         this.openCommandPalette('commands');
         return;
       }
+      const activeTag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+      const inMonaco =
+        e.target &&
+        typeof e.target.closest === 'function' &&
+        Boolean(e.target.closest('.monaco-editor'));
+      const inExplorer =
+        e.target &&
+        typeof e.target.closest === 'function' &&
+        Boolean(e.target.closest('#cl-explorer-list'));
+      const inContextMenu =
+        e.target &&
+        typeof e.target.closest === 'function' &&
+        Boolean(e.target.closest('.codelab-context-menu'));
+
+      if (
+        inExplorer &&
+        !inMonaco &&
+        !inContextMenu &&
+        activeTag !== 'INPUT' &&
+        activeTag !== 'TEXTAREA'
+      ) {
+        const treeCtrl = this._getExplorerTree();
+        if (treeCtrl) {
+          const targetFileEl = e.target.closest('.codelab-file-item[data-cl-file]');
+          const targetFolderEl = e.target.closest('.codelab-folder-item[data-cl-folder]');
+          const domFocusedPath =
+            (targetFileEl && targetFileEl.dataset.clFile) ||
+            (targetFolderEl && targetFolderEl.dataset.clFolder) ||
+            '';
+          if (domFocusedPath) {
+            treeCtrl.setFocusedPath(domFocusedPath);
+          }
+          const transition = treeCtrl.handleKeyDown({
+            key: e.key,
+            shiftKey: e.shiftKey,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            altKey: e.altKey
+          });
+          if (transition.handled) {
+            if (transition.preventDefault) e.preventDefault();
+            if (transition.action === 'clear-clipboard') {
+              this._pendingExplorerFocusPath = treeCtrl.getFocusedPath();
+              this._renderFileLists();
+              return;
+            }
+            if (transition.action === 'cut') {
+              const paths =
+                treeCtrl.getPrunedSelection().length > 0
+                  ? treeCtrl.getPrunedSelection()
+                  : domFocusedPath
+                    ? [domFocusedPath]
+                    : [];
+              this._pendingExplorerFocusPath = domFocusedPath || treeCtrl.getFocusedPath();
+              this.cutExplorerPaths(paths);
+              return;
+            }
+            if (transition.action === 'copy') {
+              const paths =
+                treeCtrl.getPrunedSelection().length > 0
+                  ? treeCtrl.getPrunedSelection()
+                  : domFocusedPath
+                    ? [domFocusedPath]
+                    : [];
+              this._pendingExplorerFocusPath = domFocusedPath || treeCtrl.getFocusedPath();
+              this.copyExplorerPaths(paths);
+              return;
+            }
+            if (transition.action === 'paste') {
+              this._pendingExplorerFocusPath = domFocusedPath || treeCtrl.getFocusedPath();
+              this.pasteExplorerClipboard(
+                transition.targetPath || domFocusedPath || this.explorerFolder || ''
+              );
+              return;
+            }
+            if (transition.action === 'focus' && transition.targetPath) {
+              if (transition.selectionChanged) {
+                this._pendingExplorerFocusPath = transition.targetPath;
+                this._renderFileLists();
+              } else {
+                this._focusExplorerTreeItem(transition.targetPath);
+              }
+              return;
+            }
+            if (transition.action === 'expand' && transition.targetPath) {
+              if (this.collapsedFolders.has(transition.targetPath)) {
+                this.collapsedFolders.delete(transition.targetPath);
+                this._saveState({ uiOnly: true });
+                this._pendingExplorerFocusPath = transition.targetPath;
+                this._renderFileLists();
+              }
+              return;
+            }
+            if (transition.action === 'collapse' && transition.targetPath) {
+              if (!this.collapsedFolders.has(transition.targetPath)) {
+                this.collapsedFolders.add(transition.targetPath);
+                this._saveState({ uiOnly: true });
+                this._pendingExplorerFocusPath = transition.targetPath;
+                this._renderFileLists();
+              }
+              return;
+            }
+            if (transition.action === 'activate' && transition.targetPath) {
+              if (transition.targetKind === 'folder') {
+                this._pendingExplorerFocusPath = transition.targetPath;
+                this.toggleFolder(transition.targetPath);
+              } else {
+                treeCtrl.selectSingle(transition.targetPath);
+                this._pendingExplorerFocusPath = transition.targetPath;
+                this.openFile(transition.targetPath);
+              }
+              return;
+            }
+            if (transition.action === 'toggle-select' && transition.targetPath) {
+              this._pendingExplorerFocusPath = transition.targetPath;
+              this._renderFileLists();
+              return;
+            }
+            if (transition.action === 'rename' && transition.targetPath) {
+              this.startInlineRename(
+                transition.targetKind === 'folder' ? 'folder' : 'file',
+                transition.targetPath
+              );
+              return;
+            }
+            if (transition.action === 'delete') {
+              const selected = treeCtrl.getPrunedSelection();
+              if (selected.length > 1) {
+                this._confirmDeletePaths(selected);
+                return;
+              }
+              const target = transition.targetPath || domFocusedPath;
+              if (target) {
+                const kind =
+                  transition.targetKind === 'folder' ||
+                  (this._getAllKnownFolders().has(target) && this.files[target] === undefined)
+                    ? 'folder'
+                    : 'file';
+                this._confirmDeletePath(kind, target);
+                return;
+              }
+            }
+            return;
+          }
+        }
+      }
+
       if (e.key === 'F2' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const activeTag =
-          e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-        const inMonaco =
-          e.target &&
-          typeof e.target.closest === 'function' &&
-          Boolean(e.target.closest('.monaco-editor'));
         if (!inMonaco && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
           const focusedFolderEl =
             e.target && typeof e.target.closest === 'function'
@@ -22667,12 +23464,6 @@ class CodeLabWorkbench {
         }
       }
       if ((e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey)) && !e.altKey) {
-        const activeTag =
-          e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-        const inExplorer =
-          e.target &&
-          typeof e.target.closest === 'function' &&
-          Boolean(e.target.closest('#cl-explorer-list'));
         if (inExplorer && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
           const focusedFolderEl = e.target.closest('.codelab-folder-item[data-cl-folder]');
           if (focusedFolderEl && focusedFolderEl.dataset.clFolder) {
@@ -22915,7 +23706,42 @@ class CodeLabWorkbench {
         if (act === 'open-file' && target) this.openFile(target);
         else if (act === 'rename-file' && target) this.startInlineRename('file', target);
         else if (act === 'duplicate-file' && target) this.duplicateFile(target);
-        else if (act === 'select-for-compare' && target) {
+        else if (act === 'duplicate-folder' && target) this.duplicateFolder(target);
+        else if (act === 'explorer-cut') {
+          const ctrl = this._getExplorerTree();
+          const paths = target
+            ? ctrl
+              ? ctrl.getContextTargetPaths(target)
+              : [target]
+            : ctrl
+              ? ctrl.getPrunedSelection()
+              : [];
+          this.cutExplorerPaths(paths);
+        } else if (act === 'explorer-copy') {
+          const ctrl = this._getExplorerTree();
+          const paths = target
+            ? ctrl
+              ? ctrl.getContextTargetPaths(target)
+              : [target]
+            : ctrl
+              ? ctrl.getPrunedSelection()
+              : [];
+          this.copyExplorerPaths(paths);
+        } else if (act === 'explorer-paste') {
+          this.pasteExplorerClipboard(target);
+        } else if (act === 'explorer-delete-selected') {
+          const ctrl = this._getExplorerTree();
+          const paths = ctrl ? ctrl.getPrunedSelection() : [];
+          if (paths.length > 0) this._confirmDeletePaths(paths);
+        } else if (act === 'explorer-compare-selected') {
+          const ctrl = this._getExplorerTree();
+          const selectedFiles = (ctrl ? ctrl.getSelectedPaths() : []).filter(
+            (p) => this.files && this.files[p] !== undefined
+          );
+          if (selectedFiles.length === 2) {
+            this.compareFiles(selectedFiles[0], selectedFiles[1]);
+          }
+        } else if (act === 'select-for-compare' && target) {
           this._compareSelectedFile = target;
           this._showToast(`Selected "${target}" for compare.`, 'info');
         } else if (act === 'compare-with-selected' && target) {
@@ -23250,6 +24076,22 @@ class CodeLabWorkbench {
       const fileBtn = e.target.closest('[data-cl-file]');
       if (fileBtn) {
         const fromExplorer = Boolean(fileBtn.closest('#cl-explorer-list'));
+        const clickedFile = fileBtn.dataset.clFile;
+        if (fromExplorer && clickedFile) {
+          const treeCtrl = this._getExplorerTree();
+          if (treeCtrl) {
+            const selRes = treeCtrl.handlePointerSelect(clickedFile, {
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              shiftKey: e.shiftKey
+            });
+            if (selRes.isMultiModifier) {
+              this._pendingExplorerFocusPath = clickedFile;
+              this._renderFileLists();
+              return;
+            }
+          }
+        }
         this._activeScmDiffFile = null;
         const tabGroupId =
           fileBtn.classList && fileBtn.classList.contains('codelab-tab')
@@ -23257,7 +24099,7 @@ class CodeLabWorkbench {
               fileBtn.closest('[data-editor-group]')?.dataset.editorGroup ||
               'primary'
             : null;
-        this.openFile(fileBtn.dataset.clFile, '', tabGroupId ? { groupId: tabGroupId } : null);
+        this.openFile(clickedFile, '', tabGroupId ? { groupId: tabGroupId } : null);
         if (this._isNarrowLayout && fromExplorer) {
           this._closeMobileDrawers();
         }
@@ -23566,7 +24408,23 @@ class CodeLabWorkbench {
         } else if (action === 'toggle-folder') {
           const folder =
             actionBtn.dataset.clFolder || actionBtn.closest('[data-cl-folder]')?.dataset.clFolder;
-          if (folder) this.toggleFolder(folder);
+          if (folder) {
+            const treeCtrl = this._getExplorerTree();
+            if (treeCtrl) {
+              const selRes = treeCtrl.handlePointerSelect(folder, {
+                ctrlKey: e.ctrlKey,
+                metaKey: e.metaKey,
+                shiftKey: e.shiftKey
+              });
+              if (selRes.isMultiModifier) {
+                this._pendingExplorerFocusPath = folder;
+                this._renderFileLists();
+                return;
+              }
+            }
+            this._pendingExplorerFocusPath = folder;
+            this.toggleFolder(folder);
+          }
         } else if (action === 'toggle-app-menu') {
           this._setAppMenuOpen(!this._isAppMenuOpen());
         } else if (action === 'toggle-guide') {
@@ -24767,9 +25625,50 @@ class CodeLabWorkbench {
       return true;
     }
 
+    const treeCtrl = this._getExplorerTree();
+    const hasExplorerClipboard = Boolean(treeCtrl && treeCtrl.hasClipboard());
+
+    const openMultiSelectMenu = (anchorEl, clickedPath) => {
+      if (!treeCtrl) return false;
+      const selected = treeCtrl.getSelectedPaths();
+      if (selected.length <= 1 || !treeCtrl.isSelected(clickedPath)) return false;
+      const pruned = treeCtrl.getPrunedSelection();
+      const selectedFiles = selected.filter((p) => this.files && this.files[p] !== undefined);
+      const canCompareTwo = selected.length === 2 && selectedFiles.length === 2;
+      const pos = resolveCoords(anchorEl, 120, 120);
+      const menuItems: any[] = [
+        { label: 'Cut', shortcut: 'Ctrl+X', action: 'explorer-cut', target: clickedPath },
+        { label: 'Copy', shortcut: 'Ctrl+C', action: 'explorer-copy', target: clickedPath }
+      ];
+      if (canCompareTwo) {
+        menuItems.push({ divider: true });
+        menuItems.push({
+          label: 'Compare Selected',
+          action: 'explorer-compare-selected',
+          target: clickedPath
+        });
+      }
+      menuItems.push({ divider: true });
+      menuItems.push({
+        label: `Delete ${pruned.length} Items`,
+        action: 'explorer-delete-selected',
+        ctx: 'delete',
+        target: clickedPath,
+        danger: true
+      });
+      this.openContextMenu(pos.x, pos.y, menuItems, {
+        returnFocusEl:
+          anchorEl.querySelector && anchorEl.querySelector('.codelab-folder-toggle')
+            ? anchorEl.querySelector('.codelab-folder-toggle')
+            : anchorEl
+      });
+      return true;
+    };
+
     const fileEl = targetEl.closest('.codelab-file-item');
     if (fileEl && (fileEl.dataset.clFile || fileEl.dataset.file)) {
       const fname = fileEl.dataset.clFile || fileEl.dataset.file;
+      if (openMultiSelectMenu(fileEl, fname)) return true;
       const pos = resolveCoords(fileEl, 120, 120);
       const diffItems = getDiffMenuItems(fname);
       this.openContextMenu(
@@ -24785,6 +25684,16 @@ class CodeLabWorkbench {
             target: fname
           },
           { label: 'Duplicate File', action: 'duplicate-file', target: fname },
+          { divider: true },
+          { label: 'Cut', shortcut: 'Ctrl+X', action: 'explorer-cut', target: fname },
+          { label: 'Copy', shortcut: 'Ctrl+C', action: 'explorer-copy', target: fname },
+          {
+            label: 'Paste',
+            shortcut: 'Ctrl+V',
+            action: 'explorer-paste',
+            target: fname,
+            disabled: !hasExplorerClipboard
+          },
           { divider: true },
           { label: 'Copy Path', action: 'copy-path', target: fname },
           { label: 'Copy Relative Path', action: 'copy-relative-path', target: fname },
@@ -24809,6 +25718,7 @@ class CodeLabWorkbench {
     const folderEl = targetEl.closest('.codelab-folder-item');
     if (folderEl && (folderEl.dataset.clFolder || folderEl.dataset.folder)) {
       const folder = folderEl.dataset.clFolder || folderEl.dataset.folder;
+      if (openMultiSelectMenu(folderEl, folder)) return true;
       const pos = resolveCoords(folderEl, 120, 120);
       this.openContextMenu(
         pos.x,
@@ -24816,6 +25726,17 @@ class CodeLabWorkbench {
         [
           { label: 'New File in Folder...', action: 'new-file-in-folder', target: folder },
           { label: 'New Subfolder...', action: 'new-subfolder', target: folder },
+          { divider: true },
+          { label: 'Cut', shortcut: 'Ctrl+X', action: 'explorer-cut', target: folder },
+          { label: 'Copy', shortcut: 'Ctrl+C', action: 'explorer-copy', target: folder },
+          {
+            label: 'Paste',
+            shortcut: 'Ctrl+V',
+            action: 'explorer-paste',
+            target: folder,
+            disabled: !hasExplorerClipboard
+          },
+          { label: 'Duplicate Folder', action: 'duplicate-folder', target: folder },
           { divider: true },
           { label: 'Find in Folder...', action: 'find-in-folder', target: folder },
           { label: 'Copy Path', action: 'copy-path', target: folder },
@@ -24837,6 +25758,30 @@ class CodeLabWorkbench {
           }
         ],
         { returnFocusEl: folderEl }
+      );
+      return true;
+    }
+
+    const explorerListEl = targetEl.closest('#cl-explorer-list');
+    if (explorerListEl) {
+      const rootTarget = this.explorerFolder || '';
+      const pos = resolveCoords(explorerListEl, 120, 120);
+      this.openContextMenu(
+        pos.x,
+        pos.y,
+        [
+          { label: 'New File...', action: 'new-file-in-folder', target: rootTarget },
+          { label: 'New Folder...', action: 'new-subfolder', target: rootTarget },
+          { divider: true },
+          {
+            label: 'Paste',
+            shortcut: 'Ctrl+V',
+            action: 'explorer-paste',
+            target: rootTarget,
+            disabled: !hasExplorerClipboard
+          }
+        ],
+        { returnFocusEl: explorerListEl }
       );
       return true;
     }
