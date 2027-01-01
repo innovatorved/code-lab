@@ -11216,7 +11216,17 @@ const COREUTILS = {
         ? ctx.shell.options.onPythonRunStart
         : undefined);
 
-    const runPy = async (extraReq: Record<string, unknown>, resetPlots: boolean) => {
+    const runPy = async (
+      pyCompiler: (
+        req: Record<string, unknown>
+      ) =>
+        | Promise<{ ok?: boolean; exitCode?: number; figures?: unknown[] } | null | undefined>
+        | { ok?: boolean; exitCode?: number; figures?: unknown[] }
+        | null
+        | undefined,
+      extraReq: Record<string, unknown>,
+      resetPlots: boolean
+    ) => {
       const figs: unknown[] = [];
       if (resetPlots && onPythonRunStart) onPythonRunStart();
       const res = await pyCompiler({
@@ -11256,6 +11266,7 @@ const COREUTILS = {
         let outText = '';
         let errText = '';
         const { res, figs } = await runPy(
+          pyCompiler,
           {
             source: ctx.stdin,
             stdin: '',
@@ -11289,6 +11300,7 @@ const COREUTILS = {
         if (trimmed === 'exit()' || trimmed === 'quit()') break;
         if (!trimmed) continue;
         await runPy(
+          pyCompiler,
           {
             source: String(line),
             repl: true,
@@ -11331,6 +11343,7 @@ const COREUTILS = {
     let outText = '';
     let errText = '';
     const { res, figs } = await runPy(
+      pyCompiler,
       {
         entry: entryFile,
         source: codeToRun,
