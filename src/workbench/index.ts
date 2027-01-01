@@ -17,6 +17,7 @@ export * from './intellisense-meta';
 export * from './templates';
 export * from './explorer-tree';
 export * from './a11y-controls';
+export * from './sql-studio-host';
 
 export type * from './diff-editor';
 export type { XtermAdapterOptions } from './xterm-adapter';
@@ -37,6 +38,7 @@ import * as intellisenseMeta from './intellisense-meta';
 import * as templates from './templates';
 import * as explorerTree from './explorer-tree';
 import * as a11yControls from './a11y-controls';
+import * as sqlStudioHost from './sql-studio-host';
 
 export const CodeLabWorkbenchComponents = {
   ...icons,
@@ -48,5 +50,6 @@ export const CodeLabWorkbenchComponents = {
   ...intellisenseMeta,
   ...templates,
   ...explorerTree,
-  ...a11yControls
+  ...a11yControls,
+  ...sqlStudioHost
 };

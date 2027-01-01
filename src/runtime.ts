@@ -11894,8 +11894,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
       if (s.length >= 2) {
         const first = s[0];
         const last = s[s.length - 1];
+        if (first === '"' && last === '"') {
+          return s.slice(1, -1).replace(/""/g, '"');
+        }
         if (
-          (first === '"' && last === '"') ||
           (first === "'" && last === "'") ||
           (first === '`' && last === '`') ||
           (first === '[' && last === ']')
@@ -11904,6 +11906,29 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
       }
       return s;
+    }
+
+    const SQL_IDENT_SRC = '(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\\[[^\\]]+\\]|[a-zA-Z0-9_]+)';
+    const SQL_QUAL_IDENT_SRC = `${SQL_IDENT_SRC}(?:\\.${SQL_IDENT_SRC})?`;
+
+    function resolveRowCol(row, rawCol) {
+      const clean = rawCol
+        .split('.')
+        .map((part) => stripSqlIdentifierQuotes(part))
+        .join('.');
+      if (Object.hasOwn(row, clean)) return row[clean];
+      const lower = clean.toLowerCase();
+      if (
+        (lower === 'rowid' || lower === '_rowid_' || lower === 'oid') &&
+        row.__cl_rowid__ !== undefined
+      ) {
+        return row.__cl_rowid__;
+      }
+      if (clean.includes('.')) {
+        const shortName = clean.split('.').pop();
+        if (shortName && Object.hasOwn(row, shortName)) return row[shortName];
+      }
+      return row[clean];
     }
 
     function matchSqlLike(value, pattern) {
@@ -11982,6 +12007,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         this.indexes = new Map();
         this._persistBatchDepth = 0;
         this._persistDirty = false;
+        this._txSnapshot = null;
         this._loadFromVfs();
       }
 
@@ -12093,13 +12119,64 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
       }
 
+      _captureSnapshot() {
+        const tableSnapshot = new Map();
+        for (const [tblName, tbl] of this.tables.entries()) {
+          tableSnapshot.set(tblName, {
+            columns: tbl.columns.map((c) => Object.assign({}, c)),
+            rows: tbl.rows.map((r) => Object.assign({}, r)),
+            autoInc: tbl.autoInc,
+            ...(tbl.sql !== undefined ? { sql: tbl.sql } : {})
+          });
+        }
+        const indexSnapshot = new Map();
+        for (const [idxName, idx] of this.indexes.entries()) {
+          indexSnapshot.set(idxName, {
+            ...idx,
+            columns: Array.isArray(idx.columns) ? [...idx.columns] : idx.columns
+          });
+        }
+        return { tables: tableSnapshot, indexes: indexSnapshot, wasDirty: this._persistDirty };
+      }
+
       run(sql, params = []) {
         const stmt = stripSqlComments(sql).replace(/;$/, '').trim();
         if (!stmt) return { changes: 0, lastInsertRowid: 0 };
 
+        if (/^BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (!this._txSnapshot) {
+            this._txSnapshot = this._captureSnapshot();
+            this._persistBatchDepth++;
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+        if (/^(?:COMMIT|END)(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (this._txSnapshot) {
+            this._txSnapshot = null;
+            this._persistBatchDepth = Math.max(0, this._persistBatchDepth - 1);
+            if (this._persistBatchDepth === 0 && this._persistDirty) {
+              this._persistToVfs();
+            }
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+        if (/^ROLLBACK(?:\s+TRANSACTION)?$/i.test(stmt)) {
+          if (this._txSnapshot) {
+            this.tables = this._txSnapshot.tables;
+            this.indexes = this._txSnapshot.indexes;
+            this._persistDirty = this._txSnapshot.wasDirty;
+            this._txSnapshot = null;
+            this._persistBatchDepth = Math.max(0, this._persistBatchDepth - 1);
+          }
+          return { changes: 0, lastInsertRowid: 0 };
+        }
+
         if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE/i.test(stmt)) {
           const match = stmt.match(
-            /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(["`[]?[a-zA-Z0-9_]+["`\]]?)\s*\(([\s\S]*)\)/i
+            new RegExp(
+              `^CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(${SQL_IDENT_SRC})\\s*\\(([\\s\\S]*)\\)`,
+              'i'
+            )
           );
           if (match) {
             const tableName = stripSqlIdentifierQuotes(match[1]);
@@ -12119,7 +12196,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                 continue;
               }
               const fkTableMatch = c.match(
-                /^(?:CONSTRAINT\s+\S+\s+)?FOREIGN\s+KEY\s*\(([^)]+)\)\s+REFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+                new RegExp(
+                  `^(?:CONSTRAINT\\s+\\S+\\s+)?FOREIGN\\s+KEY\\s*\\(([^)]+)\\)\\s+REFERENCES\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?`,
+                  'i'
+                )
               );
               if (fkTableMatch) {
                 const fromCol = stripSqlIdentifierQuotes(
@@ -12138,14 +12218,19 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                 continue;
               }
               if (/^(PRIMARY\s+KEY|FOREIGN\s+KEY|CONSTRAINT|UNIQUE|CHECK)\b/i.test(c)) continue;
-              const parts = c.split(/\s+/);
-              const colName = stripSqlIdentifierQuotes(parts[0]);
+              const colStartMatch = c.match(new RegExp(`^(${SQL_IDENT_SRC})(?:\\s+([\\s\\S]*))?$`));
+              const colName = stripSqlIdentifierQuotes(
+                colStartMatch ? colStartMatch[1] : c.split(/\s+/)[0]
+              );
+              const colRest = colStartMatch && colStartMatch[2] ? colStartMatch[2].trim() : '';
+              const colType = colRest ? colRest.split(/\s+/)[0] : 'TEXT';
               const isPk = /\bPRIMARY\s+KEY\b/i.test(c);
               const isAuto =
-                /\bAUTOINCREMENT\b/i.test(c) || (/INTEGER/i.test(parts[1] || '') && isPk);
+                /\bAUTOINCREMENT\b/i.test(c) || (/INTEGER/i.test(colType || '') && isPk);
               const notNull = isPk || /\bNOT\s+NULL\b/i.test(c);
+              const hasDefault = /\bDEFAULT\b/i.test(c);
               const inlineRef = c.match(
-                /\bREFERENCES\s+(["`[]?[a-zA-Z0-9_]+["`\]]?)(?:\s*\(([^)]+)\))?/i
+                new RegExp(`\\bREFERENCES\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?`, 'i')
               );
               let fk = '';
               if (inlineRef) {
@@ -12157,10 +12242,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
               }
               cols.push({
                 name: colName,
-                type: parts[1] || 'TEXT',
+                type: colType || 'TEXT',
                 isPk,
                 isAuto,
                 notNull,
+                hasDefault,
                 fk: fk || undefined,
                 raw: c
               });
@@ -12186,9 +12272,11 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
 
         if (/^DROP\s+TABLE/i.test(stmt)) {
-          const match = stmt.match(/^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-zA-Z0-9_]+)/i);
+          const match = stmt.match(
+            new RegExp(`^DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(${SQL_IDENT_SRC})`, 'i')
+          );
           if (match) {
-            this.tables.delete(match[1]);
+            this.tables.delete(stripSqlIdentifierQuotes(match[1]));
             this._persistToVfs();
           }
           return { changes: 0, lastInsertRowid: 0 };
@@ -12249,14 +12337,19 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
 
         if (/^INSERT\s+(?:OR\s+(?:REPLACE|IGNORE)\s+)?INTO/i.test(stmt)) {
           const match = stmt.match(
-            /^INSERT\s+(?:OR\s+(REPLACE|IGNORE)\s+)?INTO\s+([a-zA-Z0-9_]+)(?:\s*\(([^)]+)\))?\s*VALUES\s*([\s\S]*)$/i
+            new RegExp(
+              `^INSERT\\s+(?:OR\\s+(REPLACE|IGNORE)\\s+)?INTO\\s+(${SQL_IDENT_SRC})(?:\\s*\\(([^)]+)\\))?\\s*VALUES\\s*([\\s\\S]*)$`,
+              'i'
+            )
           );
           if (match) {
             const conflictMode = (match[1] || '').toUpperCase();
-            const tableName = match[2];
+            const tableName = stripSqlIdentifierQuotes(match[2]);
             const table = this.tables.get(tableName);
             if (!table) throw new Error(`no such table: ${tableName}`);
-            const explicitCols = match[3] ? match[3].split(',').map((s) => s.trim()) : null;
+            const explicitCols = match[3]
+              ? splitCsvRespectingQuotes(match[3]).map((s) => stripSqlIdentifierQuotes(s))
+              : null;
             const tuples = splitValueTuples(match[4]);
             const pList = Array.isArray(params) ? [...params] : [params];
             const pkCol = table.columns.find((c) => c.isPk);
@@ -12272,7 +12365,9 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                 : valExprs.length === table.columns.length
                   ? table.columns.map((c) => c.name)
                   : table.columns.filter((c) => !c.isPk).map((c) => c.name);
-              const row = {};
+              const row: Record<string, any> = {};
+              const pkCols = table.columns.filter((c) => c.isPk);
+              const singlePkCol = pkCols.length === 1 ? pkCols[0] : null;
 
               for (let i = 0; i < colNames.length; i++) {
                 const cName = colNames[i];
@@ -12283,6 +12378,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                   row[cName] = expr.slice(1, -1).replace(/''/g, "'");
                 } else if (/^null$/i.test(expr)) {
                   row[cName] = null;
+                } else if (/^true$/i.test(expr)) {
+                  row[cName] = 1;
+                } else if (/^false$/i.test(expr)) {
+                  row[cName] = 0;
                 } else if (!isNaN(Number(expr))) {
                   row[cName] = Number(expr);
                 } else {
@@ -12290,27 +12389,58 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                 }
               }
 
-              if (pkCol) {
-                if (row[pkCol.name] === undefined || row[pkCol.name] === null) {
-                  table.autoInc++;
-                  row[pkCol.name] = table.autoInc;
-                } else if (typeof row[pkCol.name] === 'number' && row[pkCol.name] > table.autoInc) {
-                  table.autoInc = row[pkCol.name];
+              if (singlePkCol) {
+                if (row[singlePkCol.name] === undefined || row[singlePkCol.name] === null) {
+                  if (singlePkCol.isAuto || /INT/i.test(singlePkCol.type || '')) {
+                    table.autoInc++;
+                    row[singlePkCol.name] = table.autoInc;
+                  }
+                } else if (
+                  typeof row[singlePkCol.name] === 'number' &&
+                  row[singlePkCol.name] > table.autoInc
+                ) {
+                  table.autoInc = row[singlePkCol.name];
                 }
-                const pkKey = String(row[pkCol.name]);
-                const existingIdx = pkIndex.get(pkKey);
-                if (existingIdx !== undefined) {
+              }
+
+              for (const colDef of table.columns) {
+                if (colDef.notNull && !colDef.hasDefault) {
+                  const val = row[colDef.name];
+                  if (val === null || val === undefined) {
+                    throw new Error(`NOT NULL constraint failed: ${tableName}.${colDef.name}`);
+                  }
+                }
+              }
+
+              if (pkCols.length > 0) {
+                const singlePkKey = singlePkCol ? String(row[singlePkCol.name]) : null;
+                const existingIdx =
+                  singlePkCol && singlePkKey !== null
+                    ? (pkIndex.get(singlePkKey) ?? -1)
+                    : table.rows.findIndex((r) =>
+                        pkCols.every((pk) => String(r[pk.name]) === String(row[pk.name]))
+                      );
+                if (existingIdx !== -1) {
                   if (conflictMode === 'IGNORE') continue;
                   if (conflictMode === 'REPLACE') {
+                    row.__cl_rowid__ = table.rows[existingIdx].__cl_rowid__ ?? ++table.autoInc;
                     table.rows[existingIdx] = row;
                     insertedCount++;
                     continue;
                   }
-                } else {
-                  pkIndex.set(pkKey, table.rows.length);
+                  throw new Error(
+                    `UNIQUE constraint failed: ${pkCols.map((pk) => `${tableName}.${pk.name}`).join(', ')}`
+                  );
+                } else if (singlePkCol && singlePkKey !== null) {
+                  pkIndex.set(singlePkKey, table.rows.length);
                 }
+              }
+
+              if (singlePkCol && typeof row[singlePkCol.name] === 'number') {
+                row.__cl_rowid__ = row[singlePkCol.name];
               } else {
                 table.autoInc++;
+                row.__cl_rowid__ = table.autoInc;
               }
 
               table.rows.push(row);
@@ -12322,10 +12452,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
 
         if (/^DELETE\s+FROM/i.test(stmt)) {
-          const match = stmt.match(/^DELETE\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+([\s\S]*))?$/i);
+          const match = stmt.match(
+            new RegExp(`^DELETE\\s+FROM\\s+(${SQL_IDENT_SRC})(?:\\s+WHERE\\s+([\\s\\S]*))?$`, 'i')
+          );
           if (match) {
-            const table = this.tables.get(match[1]);
-            if (!table) throw new Error(`no such table: ${match[1]}`);
+            const tableName = stripSqlIdentifierQuotes(match[1]);
+            const table = this.tables.get(tableName);
+            if (!table) throw new Error(`no such table: ${tableName}`);
             const whereClause = match[2] ? match[2].trim() : null;
             const pList = Array.isArray(params) ? [...params] : [params];
             const beforeLen = table.rows.length;
@@ -12345,15 +12478,20 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
 
         if (/^UPDATE\s+/i.test(stmt)) {
           const match = stmt.match(
-            /^UPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+([\s\S]*?)(?:\s+WHERE\s+([\s\S]*))?$/i
+            new RegExp(
+              `^UPDATE\\s+(${SQL_IDENT_SRC})\\s+SET\\s+([\\s\\S]*?)(?:\\s+WHERE\\s+([\\s\\S]*))?$`,
+              'i'
+            )
           );
           if (match) {
-            const table = this.tables.get(match[1]);
-            if (!table) throw new Error(`no such table: ${match[1]}`);
+            const tableName = stripSqlIdentifierQuotes(match[1]);
+            const table = this.tables.get(tableName);
+            if (!table) throw new Error(`no such table: ${tableName}`);
             const setParts = splitCsvRespectingQuotes(match[2]);
             const whereClause = match[3] ? match[3].trim() : null;
             const pList = Array.isArray(params) ? [...params] : [params];
-            const pkCol = table.columns.find((c) => c.isPk);
+            const pkCols = table.columns.filter((c) => c.isPk);
+            const pkCol = pkCols.length === 1 ? pkCols[0] : null;
             let pkUpdated = false;
             let changes = 0;
             for (const row of table.rows) {
@@ -12361,19 +12499,43 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
               const setUpdates = [];
               for (const sp of setParts) {
                 const eqIdx = sp.indexOf('=');
-                const col = sp.slice(0, eqIdx).trim();
+                const col = stripSqlIdentifierQuotes(sp.slice(0, eqIdx).trim());
                 const valExpr = sp.slice(eqIdx + 1).trim();
                 const val =
                   valExpr === '?'
                     ? rowParams.shift()
-                    : /^['"][\s\S]*['"]$/.test(valExpr)
-                      ? valExpr.slice(1, -1)
-                      : !isNaN(Number(valExpr))
-                        ? Number(valExpr)
-                        : valExpr;
+                    : /^null$/i.test(valExpr)
+                      ? null
+                      : /^['"][\s\S]*['"]$/.test(valExpr)
+                        ? valExpr.slice(1, -1).replace(/''/g, "'")
+                        : !isNaN(Number(valExpr))
+                          ? Number(valExpr)
+                          : valExpr;
                 setUpdates.push([col, val]);
               }
               if (!whereClause || this._matchWhere(row, whereClause, rowParams)) {
+                const candidate = Object.assign({}, row);
+                for (const [col, val] of setUpdates) candidate[col] = val;
+                for (const colDef of table.columns) {
+                  if (
+                    colDef.notNull &&
+                    (candidate[colDef.name] === null || candidate[colDef.name] === undefined)
+                  ) {
+                    throw new Error(`NOT NULL constraint failed: ${tableName}.${colDef.name}`);
+                  }
+                }
+                if (pkCols.length > 0) {
+                  const dup = table.rows.find(
+                    (other) =>
+                      other !== row &&
+                      pkCols.every((pk) => String(other[pk.name]) === String(candidate[pk.name]))
+                  );
+                  if (dup) {
+                    throw new Error(
+                      `UNIQUE constraint failed: ${pkCols.map((pk) => `${tableName}.${pk.name}`).join(', ')}`
+                    );
+                  }
+                }
                 for (const [col, val] of setUpdates) {
                   row[col] = val;
                   if (pkCol && col === pkCol.name) pkUpdated = true;
@@ -12397,36 +12559,49 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         const andParts = whereClause.split(/\s+AND\s+/i);
         for (const part of andParts) {
           const trimmed = part.trim();
-          const isNullMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s+IS\s+(NOT\s+)?NULL$/i);
+          const isNullMatch = trimmed.match(
+            new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s+IS\\s+(NOT\\s+)?NULL$`, 'i')
+          );
           if (isNullMatch) {
-            const col = isNullMatch[1];
+            const val = resolveRowCol(row, isNullMatch[1]);
             const isNot = Boolean(isNullMatch[2]);
-            const isNull = row[col] === null || row[col] === undefined;
+            const isNull = val === null || val === undefined;
             if (isNot ? isNull : !isNull) return false;
             continue;
           }
-          const likeMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s+LIKE\s+(.+)$/i);
+          const castLikeMatch = trimmed.match(
+            new RegExp(
+              `^CAST\\s*\\(\\s*(${SQL_QUAL_IDENT_SRC})\\s+AS\\s+TEXT\\s*\\)\\s+LIKE\\s+(.+)$`,
+              'i'
+            )
+          );
+          const likeMatch =
+            castLikeMatch ||
+            trimmed.match(new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s+LIKE\\s+(.+)$`, 'i'));
           if (likeMatch) {
-            const col = likeMatch[1];
+            const val = resolveRowCol(row, likeMatch[1]);
             let pat = likeMatch[2].trim();
             if (pat === '?') pat = String(pList.shift() || '');
             else if (/^['"].*['"]$/.test(pat)) pat = pat.slice(1, -1);
-            if (!matchSqlLike(String(row[col] ?? ''), pat)) return false;
+            if (!matchSqlLike(String(val ?? ''), pat)) return false;
             continue;
           }
-          const eqMatch = trimmed.match(/^([a-zA-Z0-9_.]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.*)$/);
+          const eqMatch = trimmed.match(
+            new RegExp(`^(${SQL_QUAL_IDENT_SRC})\\s*(=|!=|<>|>=|<=|>|<)\\s*(.*)$`)
+          );
           if (eqMatch) {
-            const col = eqMatch[1].trim();
             const op = eqMatch[2];
             let expected = eqMatch[3].trim();
             if (expected === '?') {
               expected = pList.shift();
+            } else if (/^null$/i.test(expected)) {
+              expected = null;
             } else if (/^['"].*['"]$/.test(expected)) {
-              expected = expected.slice(1, -1);
+              expected = expected.slice(1, -1).replace(/''/g, "'");
             } else if (!isNaN(Number(expected))) {
               expected = Number(expected);
             }
-            const actual = row[col];
+            const actual = resolveRowCol(row, eqMatch[1].trim());
             let ok = true;
             if (op === '=') ok = String(actual) === String(expected);
             else if (op === '!=' || op === '<>') ok = String(actual) !== String(expected);
@@ -12684,11 +12859,14 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
 
         const pragmaMatch = s.match(
-          /^PRAGMA\s+(table_info|foreign_key_list|index_list|index_info)\s*\(\s*["'`[]?([a-zA-Z0-9_]+)["'`\]]?\s*\)/i
+          new RegExp(
+            `^PRAGMA\\s+(table_info|foreign_key_list|index_list|index_info)\\s*\\(\\s*(${SQL_IDENT_SRC})\\s*\\)`,
+            'i'
+          )
         );
         if (pragmaMatch) {
           const pKind = pragmaMatch[1].toLowerCase();
-          const pName = pragmaMatch[2];
+          const pName = stripSqlIdentifierQuotes(pragmaMatch[2]);
           if (pKind === 'table_info') {
             const tbl = this.tables.get(pName);
             return tbl
@@ -12738,7 +12916,10 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
 
         const match = s.match(
-          /^SELECT\s+(DISTINCT\s+)?([\s\S]*?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+(?:AS\s+)?(?!WHERE\b|JOIN\b|INNER\b|LEFT\b|RIGHT\b|FULL\b|CROSS\b|GROUP\b|ORDER\b|LIMIT\b)([a-zA-Z0-9_]+))?((?:\s+(?:(?:INNER|LEFT(?:\s+OUTER)?)\s+)?JOIN\s+[a-zA-Z0-9_]+(?:\s+(?:AS\s+)?(?!ON\b)[a-zA-Z0-9_]+)?\s+ON\s+[a-zA-Z0-9_.]+\s*=\s*[a-zA-Z0-9_.]+)*)(?:\s+WHERE\s+([\s\S]*?))?(?:\s+GROUP\s+BY\s+([\s\S]*?))?(?:\s+ORDER\s+BY\s+([\s\S]*?))?(?:\s+LIMIT\s+(\d+|\?)(?:\s+OFFSET\s+(\d+|\?))?)?$/i
+          new RegExp(
+            `^SELECT\\s+(DISTINCT\\s+)?([\\s\\S]*?)\\s+FROM\\s+(${SQL_IDENT_SRC})(?:\\s+(?:AS\\s+)?(?!WHERE\\b|JOIN\\b|INNER\\b|LEFT\\b|RIGHT\\b|FULL\\b|CROSS\\b|GROUP\\b|ORDER\\b|LIMIT\\b)([a-zA-Z0-9_]+))?((?:\\s+(?:(?:INNER|LEFT(?:\\s+OUTER)?)\\s+)?JOIN\\s+[a-zA-Z0-9_]+(?:\\s+(?:AS\\s+)?(?!ON\\b)[a-zA-Z0-9_]+)?\\s+ON\\s+[a-zA-Z0-9_.]+\\s*=\\s*[a-zA-Z0-9_.]+)*)(?:\\s+WHERE\\s+([\\s\\S]*?))?(?:\\s+GROUP\\s+BY\\s+([\\s\\S]*?))?(?:\\s+ORDER\\s+BY\\s+([\\s\\S]*?))?(?:\\s+LIMIT\\s+(\\d+|\\?)(?:\\s+OFFSET\\s+(\\d+|\\?))?)?$`,
+            'i'
+          )
         );
         if (!match) {
           const noFromMatch = s.match(/^SELECT\s+([\s\S]+)$/i);
@@ -12760,7 +12941,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         }
         const isDistinct = Boolean(match[1]);
         const selectColsRaw = match[2].trim();
-        const tableName = match[3].trim();
+        const tableName = stripSqlIdentifierQuotes(match[3].trim());
         const tableAlias = (match[4] || tableName).trim();
         const joinsRaw = (match[5] || '').trim();
         const whereClause = match[6] ? match[6].trim() : null;
@@ -12772,9 +12953,16 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         const table = this.tables.get(tableName);
         if (!table) return [];
 
+        for (let rIdx = 0; rIdx < table.rows.length; rIdx++) {
+          if (table.rows[rIdx].__cl_rowid__ === undefined) {
+            table.rows[rIdx].__cl_rowid__ = rIdx + 1;
+          }
+        }
+
         const qualifyRow = (rawRow, tblName, aliasName) => {
           const out = Object.assign({}, rawRow);
           for (const [k, v] of Object.entries(rawRow)) {
+            if (k === '__cl_rowid__') continue;
             out[`${tblName}.${k}`] = v;
             if (aliasName && aliasName !== tblName) out[`${aliasName}.${k}`] = v;
           }
@@ -12909,15 +13097,24 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
         if (selectColsRaw !== '*') {
           const parts = splitCsvRespectingQuotes(selectColsRaw);
           for (const p of parts) {
+            if (p.trim() === '*') {
+              for (const colDef of table.columns) {
+                colSpecs.push({ expr: colDef.name, alias: colDef.name });
+              }
+              continue;
+            }
             const asMatch =
               p.match(/^([\s\S]*?)\s+AS\s+([a-zA-Z0-9_]+)$/i) ||
               (!/\)/.test(p.trim()) ? p.match(/^([a-zA-Z0-9_.]+)\s+([a-zA-Z0-9_]+)$/) : null);
             const rawExpr = (asMatch ? asMatch[1] : p).trim();
+            const unquotedExpr = stripSqlIdentifierQuotes(rawExpr);
             const defaultAlias =
-              rawExpr.includes('.') && !/[()\s]/.test(rawExpr) ? rawExpr.split('.').pop() : rawExpr;
+              unquotedExpr.includes('.') && !/[()\s]/.test(unquotedExpr)
+                ? unquotedExpr.split('.').pop()
+                : unquotedExpr;
             const spec = {
-              expr: rawExpr,
-              alias: asMatch ? asMatch[2].trim() : defaultAlias
+              expr: unquotedExpr,
+              alias: asMatch ? stripSqlIdentifierQuotes(asMatch[2].trim()) : defaultAlias
             };
             if (/\b(AVG|SUM|COUNT|MIN|MAX)\s*\(/i.test(spec.expr)) {
               hasAggregate = true;
@@ -12960,13 +13157,21 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
             if (selectColsRaw === '*') {
               const clean = {};
               for (const [k, v] of Object.entries(row)) {
-                if (!k.includes('.')) clean[k] = v;
+                if (!k.includes('.') && k !== '__cl_rowid__') clean[k] = v;
               }
               outputEntries.push({ outRow: clean, sourceRow: row });
             } else {
               const outRow = {};
               for (const col of colSpecs) {
-                outRow[col.alias] = this._evalSelectExpr(col.expr, [row], row);
+                const lowerExpr = col.expr.toLowerCase();
+                if (
+                  (lowerExpr === 'rowid' || lowerExpr === '_rowid_' || lowerExpr === 'oid') &&
+                  !Object.hasOwn(row, col.expr)
+                ) {
+                  outRow[col.alias] = row.__cl_rowid__;
+                } else {
+                  outRow[col.alias] = this._evalSelectExpr(col.expr, [row], row);
+                }
               }
               outputEntries.push({ outRow, sourceRow: row });
             }
@@ -13004,13 +13209,18 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspaceP
                 desc = dirMatch[1].toUpperCase() === 'DESC';
                 expr = expr.slice(0, dirMatch.index).trim();
               }
+              const unquotedExpr = stripSqlIdentifierQuotes(expr);
               const bare =
-                expr.includes('.') && !/[()\s]/.test(expr) ? expr.split('.').pop() : null;
+                expr.includes('.') && !/[()\s]/.test(expr)
+                  ? stripSqlIdentifierQuotes(expr.split('.').pop() || '')
+                  : unquotedExpr !== expr
+                    ? unquotedExpr
+                    : null;
               const matchingSpec = colSpecs.find(
                 (spec) => spec.expr.toLowerCase() === expr.toLowerCase()
               );
               const ordinal = /^\d+$/.test(expr) ? Number(expr) - 1 : -1;
-              return { expr, bare, desc, nullsOrder, matchingSpec, ordinal };
+              return { expr: unquotedExpr, bare, desc, nullsOrder, matchingSpec, ordinal };
             })
             .filter((t) => t.expr);
 

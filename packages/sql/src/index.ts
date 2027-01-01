@@ -27,8 +27,27 @@ export {
   type SqlMarkdownSerializeOptions,
   type SqlResultsViewerOptions,
   type SqlResultsViewerInstance,
+  type SqlParameterizedStatement,
+  type SqlTableRowKey,
+  type SqlTableSortState,
+  type SqlTableQueryState,
+  type SqlDmlBatch,
+  type SqlTableEditorConfig,
   type SqlRunnerFn
 } from './types';
+
+export {
+  type SqlCellValidationResult,
+  type BuildTableDmlBatchOptions,
+  quoteSqlIdentifier,
+  resolveTableRowKey,
+  isIntegerSqlType,
+  isNumericSqlType,
+  isBooleanSqlType,
+  validateCellValue,
+  buildTableSelectQuery,
+  buildTableDmlBatch
+} from './table-editor';
 
 export {
   type SqlTokenType,
@@ -67,7 +86,6 @@ export {
   type SqlVerificationSnapshot,
   type SqlResultSnapshot,
   type SqlSchemaRenderOptions,
-  type SqlDrawerRenderOptions,
   type SqliteDatabaseLike,
   type SqliteDatabaseCtor,
   type IntrospectSqliteSchemaOptions,
@@ -80,9 +98,5 @@ export {
   appendSqlHistoryEntry,
   serializeSqlHistoryForStorage,
   hydrateSqlHistoryFromStorage,
-  renderSqlResultsDrawerHtml,
-  handleSqlSchemaTreeKeydown,
-  type SqlStudioHost,
-  dispatchSqlStudioClick,
-  dispatchSqlStudioAction
+  handleSqlSchemaTreeKeydown
 } from './studio';
