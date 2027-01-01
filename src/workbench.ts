@@ -4294,6 +4294,18 @@ class CodeLabWorkbench {
           handler: () => this.saveWorkspace()
         });
         this.commands.registerCommand({
+          id: 'workbench.action.forkWorkspace',
+          title: 'Fork Workspace',
+          category: 'Workspace',
+          handler: () => this.forkWorkspace()
+        });
+        this.commands.registerCommand({
+          id: 'workbench.action.renameWorkspace',
+          title: 'Rename Workspace...',
+          category: 'Workspace',
+          handler: () => this.promptRenameWorkspace()
+        });
+        this.commands.registerCommand({
           id: 'workbench.action.toggleSidebarVisibility',
           title: 'View: Toggle Primary Side Bar Visibility',
           category: 'View',
@@ -24029,9 +24041,17 @@ class CodeLabWorkbench {
                 <span>${escapeHtml(wsLabel)}</span>
                 <span class="codelab-welcome__link-meta">${escapeHtml(ws.repo || ws.labId)}</span>
               </button>
-              <button type="button" class="codelab-welcome__recent-delete" data-cl-action="welcome-delete-recent" data-workspace-id="${escapeHtml(ws.labId)}" data-workspace-title="${escapeHtml(wsLabel)}" aria-label="Delete workspace ${escapeHtml(wsLabel)}" title="Delete workspace ${escapeHtml(wsLabel)}">
-                ${CL_ICONS.trash || '✕'}
-              </button>
+              <div class="codelab-welcome__recent-actions">
+                <button type="button" class="codelab-welcome__recent-action" data-cl-action="welcome-fork-recent" data-workspace-id="${escapeHtml(ws.labId)}" data-workspace-title="${escapeHtml(wsLabel)}" aria-label="Fork workspace ${escapeHtml(wsLabel)}" title="Fork workspace ${escapeHtml(wsLabel)}">
+                  ${CL_ICONS.gitBranch || '⑂'}
+                </button>
+                <button type="button" class="codelab-welcome__recent-action" data-cl-action="welcome-rename-recent" data-workspace-id="${escapeHtml(ws.labId)}" data-workspace-title="${escapeHtml(wsLabel)}" aria-label="Rename workspace ${escapeHtml(wsLabel)}" title="Rename workspace ${escapeHtml(wsLabel)}">
+                  ${CL_ICONS.edit || '✎'}
+                </button>
+                <button type="button" class="codelab-welcome__recent-delete" data-cl-action="welcome-delete-recent" data-workspace-id="${escapeHtml(ws.labId)}" data-workspace-title="${escapeHtml(wsLabel)}" aria-label="Delete workspace ${escapeHtml(wsLabel)}" title="Delete workspace ${escapeHtml(wsLabel)}">
+                  ${CL_ICONS.trash || '✕'}
+                </button>
+              </div>
             </div>
           `;
             })
@@ -27332,6 +27352,17 @@ class CodeLabWorkbench {
           if (wid) {
             this.closeWelcomeTab();
             this.switchWorkspace(wid);
+          }
+        } else if (action === 'welcome-fork-recent') {
+          const wid = actionBtn.dataset.workspaceId;
+          if (wid) {
+            this.closeWelcomeTab();
+            void this.forkWorkspace(wid);
+          }
+        } else if (action === 'welcome-rename-recent') {
+          const wid = actionBtn.dataset.workspaceId;
+          if (wid) {
+            void this.promptRenameWorkspace(wid, { refreshWelcome: true });
           }
         } else if (action === 'welcome-delete-recent') {
           const wid = actionBtn.dataset.workspaceId;
@@ -44212,6 +44243,8 @@ class CodeLabWorkbench {
         { label: 'New Blank Workspace...', cmd: 'file:new-blank-workspace' },
         { label: 'Clone Repository...', cmd: 'file:clone-repo' },
         { label: 'Open Recent Workspace...', submenu: recentSubmenu },
+        { label: 'Fork Workspace', cmd: 'file:fork-workspace' },
+        { label: 'Rename Workspace...', cmd: 'file:rename-workspace' },
         { divider: true },
         {
           label: 'Save',
@@ -44592,6 +44625,10 @@ class CodeLabWorkbench {
       this.openCloneDialog();
     } else if (cmd === 'file:open-recent-picker') {
       this.showOpenRecentWorkspaceModal();
+    } else if (cmd === 'file:fork-workspace') {
+      void this.forkWorkspace();
+    } else if (cmd === 'file:rename-workspace') {
+      void this.promptRenameWorkspace();
     } else if (cmd === 'file:save') {
       this.saveActiveFile({ manual: true });
     } else if (cmd === 'file:save-all') {
@@ -44906,6 +44943,12 @@ class CodeLabWorkbench {
                 </span>
                 <code class="cl-ui-chip">${escapeHtml(ws.labId)}</code>
               </button>
+              <button type="button" class="codelab-recent-ws-action" data-cl-fork-workspace="${escapeHtml(ws.labId)}" data-cl-workspace-title="${escapeHtml(wsLabel)}" aria-label="Fork workspace ${escapeHtml(wsLabel)}" title="Fork workspace ${escapeHtml(wsLabel)}">
+                ${CL_ICONS.gitBranch || '⑂'}
+              </button>
+              <button type="button" class="codelab-recent-ws-action" data-cl-rename-workspace="${escapeHtml(ws.labId)}" data-cl-workspace-title="${escapeHtml(wsLabel)}" aria-label="Rename workspace ${escapeHtml(wsLabel)}" title="Rename workspace ${escapeHtml(wsLabel)}">
+                ${CL_ICONS.edit || '✎'}
+              </button>
               <button type="button" class="codelab-recent-ws-delete" data-cl-delete-workspace="${escapeHtml(ws.labId)}" data-cl-workspace-title="${escapeHtml(wsLabel)}" aria-label="Delete workspace ${escapeHtml(wsLabel)}" title="Delete workspace ${escapeHtml(wsLabel)}">
                 ${CL_ICONS.trash || '✕'}
               </button>
@@ -44935,6 +44978,27 @@ class CodeLabWorkbench {
         const targetId = btn.getAttribute('data-cl-workspace');
         this.closeModal({ restoreFocus: false });
         if (targetId) this.switchWorkspace(targetId);
+      });
+    });
+    slot.querySelectorAll('[data-cl-fork-workspace]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const targetId = btn.getAttribute('data-cl-fork-workspace');
+        this.closeModal({ restoreFocus: false });
+        if (targetId) {
+          void this.forkWorkspace(targetId);
+        }
+      });
+    });
+    slot.querySelectorAll('[data-cl-rename-workspace]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const targetId = btn.getAttribute('data-cl-rename-workspace');
+        if (targetId) {
+          void this.promptRenameWorkspace(targetId, { reopenRecentModal: true });
+        }
       });
     });
     slot.querySelectorAll('[data-cl-delete-workspace]').forEach((btn) => {
@@ -45098,6 +45162,397 @@ class CodeLabWorkbench {
     }
 
     return true;
+  }
+
+  _normalizeWorkspaceTitleValue(rawTitle) {
+    const wsMod = this._getWorkspaceStorageMod();
+    if (wsMod && typeof wsMod.normalizeWorkspaceTitle === 'function') {
+      return wsMod.normalizeWorkspaceTitle(rawTitle);
+    }
+    if (typeof rawTitle !== 'string') return null;
+    const trimmed = rawTitle.trim();
+    if (!trimmed) return null;
+    const capped = trimmed.slice(0, 80).trim();
+    return capped || null;
+  }
+
+  _ensureWorkspaceStorageInstance() {
+    const wsMod = this._getWorkspaceStorageMod();
+    if (!wsMod || typeof wsMod.createWorkspaceStorage !== 'function') return null;
+    if (!this._idbStorage) {
+      this._idbStorage = wsMod.createWorkspaceStorage();
+    }
+    return this._idbStorage;
+  }
+
+  async forkWorkspace(sourceLabIdOrOpts?, opts: any = {}) {
+    let sourceLabId = this.labId;
+    let options: any = opts || {};
+    if (sourceLabIdOrOpts && typeof sourceLabIdOrOpts === 'object') {
+      options = sourceLabIdOrOpts;
+    } else if (typeof sourceLabIdOrOpts === 'string' && sourceLabIdOrOpts.trim()) {
+      sourceLabId = sourceLabIdOrOpts.trim();
+    }
+    const cleanSourceId = String(sourceLabId || '').trim();
+    if (!cleanSourceId) {
+      return { ok: false, sourceLabId: cleanSourceId, reason: 'Invalid source workspace id' };
+    }
+
+    const isActiveSource = cleanSourceId === this.labId;
+    let projectSnapshot = undefined;
+
+    if (isActiveSource) {
+      // Flush all pending dirty files and state before cloning
+      this._saveState({ flushFiles: true });
+      if (this._idbSaveChain) {
+        try {
+          await Promise.resolve(this._idbSaveChain);
+        } catch (_err) {
+          void _err;
+        }
+      }
+      if (this._destroyed) {
+        return { ok: false, sourceLabId: cleanSourceId, reason: 'Workbench destroyed' };
+      }
+
+      const filesSnap = { ...(this._savedSnapshot || this.files || {}) };
+      const binSnap =
+        this._cachedBinaryFilesSnapshot &&
+        typeof this._cachedBinaryFilesSnapshot === 'object' &&
+        Object.keys(this._cachedBinaryFilesSnapshot).length > 0
+          ? this._cachedBinaryFilesSnapshot
+          : undefined;
+      const gitSnap =
+        this._cachedGitFilesSnapshot &&
+        typeof this._cachedGitFilesSnapshot === 'object' &&
+        Object.keys(this._cachedGitFilesSnapshot).length > 0
+          ? this._cachedGitFilesSnapshot
+          : undefined;
+      let gitMetaSnap = undefined;
+      try {
+        const built = this._buildSavedStateSnapshot({ flushSnapshotOnly: true });
+        if (built && built.state && built.state.gitState) {
+          gitMetaSnap = built.state.gitState;
+        }
+      } catch (_err) {
+        void _err;
+      }
+
+      projectSnapshot = {
+        id: cleanSourceId,
+        name: this.title || cleanSourceId,
+        files: filesSnap,
+        ...(binSnap ? { binaryFiles: binSnap } : {}),
+        ...(gitSnap ? { gitFiles: gitSnap } : {}),
+        ...(gitMetaSnap ? { gitMeta: gitMetaSnap } : {}),
+        ...(this.explicitEntry ? { entry: this.explicitEntry } : {})
+      };
+    }
+
+    const storage = this._ensureWorkspaceStorageInstance();
+    if (!storage || typeof storage.forkWorkspace !== 'function') {
+      const reason = 'Workspace storage is unavailable';
+      this._showToast(`Failed to fork workspace: ${reason}`, 'error');
+      return { ok: false, sourceLabId: cleanSourceId, reason };
+    }
+
+    const wsMod = this._getWorkspaceStorageMod();
+    const existingMeta =
+      wsMod && typeof wsMod.getWorkspaceMeta === 'function'
+        ? wsMod.getWorkspaceMeta(cleanSourceId)
+        : null;
+    const forkKind =
+      options.kind ||
+      (existingMeta && existingMeta.kind) ||
+      (isActiveSource ? (this.repo ? 'repo' : this._isBlankBase ? 'blank' : 'custom') : 'custom');
+    const forkRepo =
+      options.repo !== undefined
+        ? options.repo
+        : existingMeta && existingMeta.repo
+          ? existingMeta.repo
+          : isActiveSource && this.repo
+            ? this.repo
+            : undefined;
+
+    let res;
+    try {
+      res = await storage.forkWorkspace(cleanSourceId, {
+        ...(options.targetLabId ? { targetLabId: options.targetLabId } : {}),
+        ...(options.title !== undefined ? { title: options.title } : {}),
+        ...(projectSnapshot ? { projectSnapshot } : {}),
+        kind: forkKind,
+        ...(forkRepo ? { repo: forkRepo } : {})
+      });
+    } catch (err) {
+      res = {
+        ok: false,
+        sourceLabId: cleanSourceId,
+        reason: err && err.message ? err.message : 'Storage quota exceeded while forking workspace'
+      };
+    }
+
+    if (!res || !res.ok || !res.labId) {
+      const reason = (res && res.reason) || 'Unable to fork workspace';
+      this._showToast(`Failed to fork workspace: ${reason}`, 'error');
+      return { ok: false, sourceLabId: cleanSourceId, reason };
+    }
+
+    const newLabId = res.labId;
+    const newTitle = res.title || newLabId;
+    const shouldPromoteInPlace = Boolean(isActiveSource && options.promoteInPlace);
+    const shouldSwitch = options.switchToFork !== false;
+
+    if (shouldPromoteInPlace) {
+      // Promote active workspace to the forked ID without disturbing open editor models/cursor
+      this.labId = newLabId;
+      this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
+      this.title = newTitle;
+      if (this._localFolderBackend) {
+        this._localFolderBackend = null;
+      }
+      this._updateWorkspaceUrlParam(newLabId);
+      this._updateTopbarBrandTitle();
+      this._registerWorkspaceMetaInStorage({
+        title: newTitle,
+        kind: (res.meta && res.meta.kind) || forkKind,
+        ...(forkRepo ? { repo: forkRepo } : {}),
+        fileCount: Object.keys(this.files || {}).length
+      });
+      this._saveState({ flushFiles: true });
+      this._emitEvent('workspace:forked', {
+        sourceLabId: cleanSourceId,
+        labId: newLabId,
+        title: newTitle,
+        kind: (res.meta && res.meta.kind) || forkKind,
+        repo: forkRepo || null,
+        switched: true,
+        promoted: true
+      });
+      if (!options.silent) {
+        this._showToast(`Forked workspace as "${newTitle}"`, 'info');
+      }
+    } else if (shouldSwitch) {
+      await this.switchWorkspace(newLabId, { forceReload: true, skipToast: true });
+      this._emitEvent('workspace:forked', {
+        sourceLabId: cleanSourceId,
+        labId: newLabId,
+        title: newTitle,
+        kind: (res.meta && res.meta.kind) || forkKind,
+        repo: forkRepo || null,
+        switched: true
+      });
+      if (!options.silent) {
+        this._showToast(`Forked workspace as "${newTitle}"`, 'info');
+      }
+    } else {
+      this._emitEvent('workspace:forked', {
+        sourceLabId: cleanSourceId,
+        labId: newLabId,
+        title: newTitle,
+        kind: (res.meta && res.meta.kind) || forkKind,
+        repo: forkRepo || null,
+        switched: false
+      });
+      if (!options.silent) {
+        this._showToast(`Forked workspace as "${newTitle}"`, 'info');
+      }
+    }
+
+    if (this.welcomeTabOpen && this.container) {
+      const welcomeHost = this.container.querySelector('#cl-welcome-host');
+      if (welcomeHost) this._renderWelcomeHost(welcomeHost);
+    }
+
+    return res;
+  }
+
+  async renameWorkspace(targetLabIdOrTitle, newTitleMaybe?, opts: any = {}) {
+    let targetLabId = this.labId;
+    let rawTitle = targetLabIdOrTitle;
+    let options: any = opts || {};
+
+    if (typeof newTitleMaybe === 'string') {
+      targetLabId = String(targetLabIdOrTitle || '').trim();
+      rawTitle = newTitleMaybe;
+    } else if (newTitleMaybe && typeof newTitleMaybe === 'object') {
+      options = newTitleMaybe;
+    }
+
+    const cleanId = String(targetLabId || '').trim();
+    if (!cleanId) {
+      return { ok: false, labId: cleanId, reason: 'Invalid workspace id' };
+    }
+
+    const normalizedTitle = this._normalizeWorkspaceTitleValue(rawTitle);
+    if (!normalizedTitle) {
+      return { ok: false, labId: cleanId, reason: 'Workspace title must not be empty' };
+    }
+
+    const isActive = cleanId === this.labId;
+    const storage = this._ensureWorkspaceStorageInstance();
+    let res;
+    if (storage && typeof storage.renameWorkspace === 'function') {
+      res = await storage.renameWorkspace(cleanId, normalizedTitle);
+    } else {
+      const wsMod = this._getWorkspaceStorageMod();
+      const prevMeta =
+        wsMod && typeof wsMod.getWorkspaceMeta === 'function'
+          ? wsMod.getWorkspaceMeta(cleanId)
+          : null;
+      const previousTitle = (prevMeta && prevMeta.title) || (isActive && this.title) || cleanId;
+      const nextMeta = {
+        labId: cleanId,
+        title: normalizedTitle,
+        kind: (prevMeta && prevMeta.kind) || 'custom',
+        ...(prevMeta && prevMeta.repo ? { repo: prevMeta.repo } : {}),
+        updatedAt: Date.now(),
+        ...(prevMeta && typeof prevMeta.fileCount === 'number'
+          ? { fileCount: prevMeta.fileCount }
+          : isActive
+            ? { fileCount: Object.keys(this.files || {}).length }
+            : {})
+      };
+      if (wsMod && typeof wsMod.upsertWorkspaceMeta === 'function') {
+        wsMod.upsertWorkspaceMeta(nextMeta);
+      }
+      res = {
+        ok: true,
+        labId: cleanId,
+        title: normalizedTitle,
+        previousTitle,
+        meta: nextMeta
+      };
+    }
+
+    if (!res || !res.ok) {
+      return res || { ok: false, labId: cleanId, reason: 'Failed to rename workspace' };
+    }
+
+    if (isActive) {
+      this.title = res.title;
+      this._updateTopbarBrandTitle();
+    }
+
+    if (this.welcomeTabOpen && this.container) {
+      const welcomeHost = this.container.querySelector('#cl-welcome-host');
+      if (welcomeHost) this._renderWelcomeHost(welcomeHost);
+    }
+
+    this._emitEvent('workspace:renamed', {
+      labId: cleanId,
+      title: res.title,
+      previousTitle: res.previousTitle,
+      isActive
+    });
+
+    if (!options.silent) {
+      this._showToast(`Renamed workspace to "${res.title}"`, 'info');
+    }
+
+    return res;
+  }
+
+  promptRenameWorkspace(targetLabId?, opts: any = {}) {
+    const cleanId = String(targetLabId || this.labId || '').trim();
+    if (!cleanId) return Promise.resolve(null);
+    const slot = this.container ? this.container.querySelector('#cl-modal-slot') : null;
+    if (!slot) return Promise.resolve(null);
+
+    const wsMod = this._getWorkspaceStorageMod();
+    const meta =
+      wsMod && typeof wsMod.getWorkspaceMeta === 'function'
+        ? wsMod.getWorkspaceMeta(cleanId)
+        : null;
+    const currentTitle = (meta && meta.title) || (cleanId === this.labId && this.title) || cleanId;
+
+    if (!opts.reopenRecentModal) {
+      this._captureModalReturnFocus();
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = async (submittedValue) => {
+        if (settled) return;
+        settled = true;
+        this._onModalClosedCallback = null;
+        let result = null;
+        const normalized =
+          submittedValue !== null ? this._normalizeWorkspaceTitleValue(submittedValue) : null;
+        if (normalized) {
+          this.closeModal({ restoreFocus: false });
+          result = await this.renameWorkspace(cleanId, normalized);
+          if (opts && opts.reopenRecentModal) {
+            this.showOpenRecentWorkspaceModal();
+          } else if (opts && opts.refreshWelcome && this.welcomeTabOpen && this.container) {
+            const welcomeHost = this.container.querySelector('#cl-welcome-host');
+            if (welcomeHost) this._renderWelcomeHost(welcomeHost);
+          }
+        } else if (opts && opts.reopenRecentModal) {
+          this.showOpenRecentWorkspaceModal();
+        } else {
+          this.closeModal({ restoreFocus: true });
+        }
+        resolve(result);
+      };
+
+      this._onModalClosedCallback = () => {
+        if (!settled) {
+          settled = true;
+          if (opts && opts.reopenRecentModal) {
+            this.showOpenRecentWorkspaceModal();
+          }
+          resolve(null);
+        }
+      };
+
+      slot.innerHTML = `
+        <dialog class="codelab-dialog" data-cl-modal="rename-workspace" closedby="any" aria-labelledby="cl-rename-ws-title" style="max-width:440px;">
+          <div class="codelab-modal" role="document">
+            <div class="codelab-modal__header">
+              <span id="cl-rename-ws-title">Rename Workspace</span>
+              ${this._renderModalCloseButton()}
+            </div>
+            <form class="codelab-modal__body" data-cl-rename-ws-form style="display:flex;flex-direction:column;gap:12px;">
+              <label for="cl-rename-ws-input" style="font-size:12px;color:var(--cl-fg-muted);">Workspace name (max 80 characters)</label>
+              <input id="cl-rename-ws-input" type="text" class="codelab-input" maxlength="80" value="${escapeHtml(currentTitle)}" aria-label="Workspace name" autocomplete="off" spellcheck="false" />
+              <div class="codelab-confirm-modal__actions">
+                <button type="button" class="codelab-btn" data-cl-action="cancel-rename-workspace">Cancel</button>
+                <button type="submit" class="codelab-btn codelab-btn--primary" data-cl-action="confirm-rename-workspace">Rename</button>
+              </div>
+            </form>
+          </div>
+        </dialog>
+      `;
+
+      this._openModalDialog(slot);
+      const form = slot.querySelector('[data-cl-rename-ws-form]');
+      const input = slot.querySelector('#cl-rename-ws-input') as HTMLInputElement | null;
+      const cancelBtn = slot.querySelector('[data-cl-action="cancel-rename-workspace"]');
+      if (input) {
+        if (typeof input.focus === 'function') input.focus();
+        if (typeof input.select === 'function') input.select();
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            void finish(null);
+          }
+        });
+      }
+      if (cancelBtn) {
+        cancelBtn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          void finish(null);
+        });
+      }
+      if (form) {
+        form.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const val = input ? input.value : '';
+          void finish(val);
+        });
+      }
+    });
   }
 
   _updateWorkspaceUrlParam(workspaceId) {
@@ -45327,6 +45782,9 @@ class CodeLabWorkbench {
     this.storageKey = `${STORAGE_PREFIX}${this.labId}`;
     this.title = meta && meta.title ? meta.title : cleanId;
     this.repo = meta && meta.repo ? meta.repo : null;
+    if (this._localFolderBackend) {
+      this._localFolderBackend = null;
+    }
     this.settingsTabOpen = false;
     this.activeTab = null;
     this._resetVfsSnapshotCaches();
@@ -45450,6 +45908,7 @@ class CodeLabWorkbench {
 
     let loadedFromIdb = false;
     let idbLoadFailed = false;
+    let loadedIdbProject = null;
     if (wsMod && typeof wsMod.createWorkspaceStorage === 'function') {
       try {
         if (!this._idbStorage) {
@@ -45458,6 +45917,7 @@ class CodeLabWorkbench {
         if (this._idbStorage && typeof this._idbStorage.loadProject === 'function') {
           const proj = await this._idbStorage.loadProject(cleanId);
           if (this._destroyed || this.labId !== cleanId) return false;
+          loadedIdbProject = proj;
           const projFiles =
             proj && proj.files && typeof proj.files === 'object' ? proj.files : null;
           const projUpdatedAt =
@@ -45489,6 +45949,51 @@ class CodeLabWorkbench {
       skipSave: true,
       folders: snap && Array.isArray(snap.folders) ? snap.folders : undefined
     });
+    if (
+      loadedIdbProject &&
+      this.shell &&
+      this.shell.vfs &&
+      typeof this.shell.vfs.writeFileSync === 'function'
+    ) {
+      if (loadedIdbProject.binaryFiles && typeof loadedIdbProject.binaryFiles === 'object') {
+        for (const [relBin, bytes] of Object.entries(loadedIdbProject.binaryFiles)) {
+          if (!relBin || !(bytes instanceof Uint8Array)) continue;
+          try {
+            const cleanBin = String(relBin).replace(/^\/+/, '');
+            const absBin = '/workspace/' + cleanBin;
+            const parentBin = absBin.split('/').slice(0, -1).join('/');
+            if (parentBin && typeof this.shell.vfs.mkdirSync === 'function') {
+              this.shell.vfs.mkdirSync(parentBin, { recursive: true });
+            }
+            this.shell.vfs.writeFileSync(absBin, new Uint8Array(bytes));
+          } catch (_err) {
+            void _err;
+          }
+        }
+        this._cachedBinaryFilesSnapshot = { ...loadedIdbProject.binaryFiles };
+        this._binaryVfsDirty = false;
+      }
+      if (loadedIdbProject.gitFiles && typeof loadedIdbProject.gitFiles === 'object') {
+        for (const [relGit, bytes] of Object.entries(loadedIdbProject.gitFiles)) {
+          if (!relGit) continue;
+          try {
+            const absGit = '/workspace/.git/' + String(relGit).replace(/^(?:\.git\/|\/)+/, '');
+            const parentGit = absGit.split('/').slice(0, -1).join('/');
+            if (parentGit && typeof this.shell.vfs.mkdirSync === 'function') {
+              this.shell.vfs.mkdirSync(parentGit, { recursive: true });
+            }
+            this.shell.vfs.writeFileSync(
+              absGit,
+              bytes instanceof Uint8Array ? new Uint8Array(bytes) : String(bytes)
+            );
+          } catch (_err) {
+            void _err;
+          }
+        }
+        this._cachedGitFilesSnapshot = { ...loadedIdbProject.gitFiles };
+        this._gitVfsDirty = false;
+      }
+    }
     if (snap && Array.isArray(snap.openTabs)) {
       const validSavedTabs = snap.openTabs.filter((f) => this.files[f] !== undefined);
       if (validSavedTabs.length > 0 || Object.keys(this.files).length === 0) {
@@ -45503,7 +46008,11 @@ class CodeLabWorkbench {
       this.activeTab = null;
     }
 
-    this._restoreSavedGitState(snap ? snap.gitState : null);
+    const savedGitMeta =
+      (loadedIdbProject && loadedIdbProject.gitMeta && typeof loadedIdbProject.gitMeta === 'object'
+        ? loadedIdbProject.gitMeta
+        : null) || (snap ? snap.gitState : null);
+    this._restoreSavedGitState(savedGitMeta);
     if (typeof this._refreshToolbarAndTabs === 'function') {
       this._refreshToolbarAndTabs();
     } else if (typeof this._refreshLanguageSwitcher === 'function') {
@@ -45587,7 +46096,9 @@ class CodeLabWorkbench {
       repo: this.repo || (meta && meta.repo) || null,
       title: this.title || cleanId
     });
-    this._showToast(`Switched workspace to ${this.title || cleanId}`, 'info');
+    if (!(opts && opts.skipToast)) {
+      this._showToast(`Switched workspace to ${this.title || cleanId}`, 'info');
+    }
     return true;
   }
 
@@ -49176,6 +49687,16 @@ if (typeof HTMLElement !== 'undefined') {
     }
     switchWorkspace(id, opts) {
       return this._instance ? this._instance.switchWorkspace(id, opts) : Promise.resolve(false);
+    }
+    forkWorkspace(idOrOpts, opts) {
+      return this._instance
+        ? this._instance.forkWorkspace(idOrOpts, opts)
+        : Promise.resolve({ ok: false, sourceLabId: '', reason: 'Workbench not initialized' });
+    }
+    renameWorkspace(idOrTitle, newTitle, opts) {
+      return this._instance
+        ? this._instance.renameWorkspace(idOrTitle, newTitle, opts)
+        : Promise.resolve({ ok: false, labId: '', reason: 'Workbench not initialized' });
     }
     deleteWorkspace(id, opts) {
       return this._instance ? this._instance.deleteWorkspace(id, opts) : Promise.resolve(false);
