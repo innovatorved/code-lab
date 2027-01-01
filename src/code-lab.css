@@ -9266,6 +9266,37 @@ dialog.cl-settings-dialog {
   white-space: nowrap;
 }
 
+.codelab-scm-commit-secondary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.codelab-scm-commit-secondary-actions .codelab-btn {
+  flex: 1;
+  justify-content: center;
+  font-size: 11px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.codelab-scm-history-search {
+  padding: 0 0 6px;
+}
+
+.codelab-scm-history-filter {
+  width: 100%;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+.codelab-scm-load-more-btn {
+  width: 100%;
+  margin-top: 6px;
+  justify-content: center;
+}
+
 .codelab-scm-commit-textarea {
   width: 100%;
   min-height: 54px;
@@ -10212,6 +10243,19 @@ dialog.cl-settings-dialog {
 .codelab-git-gutter-deleted {
   box-shadow: inset 2px 0 0 var(--cl-git-deleted, #f87171) !important;
   margin-left: 3px;
+}
+
+.codelab-git-blame-inline {
+  color: var(--cl-fg-muted, #8b949e) !important;
+  opacity: 0.72;
+  font-style: italic;
+  font-size: 0.92em;
+  pointer-events: none;
+}
+
+.codelab-statusbar__blame.is-active {
+  color: var(--cl-fg-active, var(--cl-fg));
+  font-weight: 500;
 }
 
 /* Native <dialog> Modals (Clone Repo, Confirmations) */

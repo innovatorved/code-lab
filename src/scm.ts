@@ -1316,14 +1316,21 @@ export function unstageAll(gitState: GitState): void {
 export function commitChanges(
   gitState: GitState,
   message: string,
-  author = 'CodeLab Developer <dev@codelab.internal>'
+  author = 'CodeLab Developer <dev@codelab.internal>',
+  options?: { amend?: boolean }
 ): string {
+  const isAmend = Boolean(options && options.amend);
   const trimmed = typeof message === 'string' ? message.trim() : '';
   if (!trimmed) {
     throw new Error('Commit message cannot be empty');
   }
   if (!gitState) {
     throw new Error('Nothing to commit (staging area is empty)');
+  }
+
+  const existingCommits = Array.isArray(gitState.commits) ? gitState.commits : [];
+  if (isAmend && existingCommits.length === 0) {
+    throw new Error('Nothing to amend (no commits yet)');
   }
 
   const repoRoot = gitState.repoRoot || '/workspace';
@@ -1334,7 +1341,7 @@ export function commitChanges(
   const stagedMap = ensureStagedMap(gitState);
   pruneStagedMapInPlace(gitState, stagedMap, newHeadFiles);
 
-  if (stagedMap.size === 0) {
+  if (!isAmend && stagedMap.size === 0) {
     throw new Error('Nothing to commit (staging area is empty)');
   }
   const diffSummaryParts: string[] = [];
@@ -1350,11 +1357,21 @@ export function commitChanges(
   }
 
   const timestamp = Date.now();
-  const commitSeq = Array.isArray(gitState.commits) ? gitState.commits.length : 0;
-  const parentHashes = gitState.headCommit ? [gitState.headCommit] : [];
-  const hash = computeShortCommitHash(
-    `${gitState.headCommit}:${trimmed}:${timestamp}:${commitSeq}:${diffSummaryParts.join('|')}`
-  );
+  const commitSeq = existingCommits.length;
+  const prevCommit = isAmend ? existingCommits[0] : null;
+  const parentHashes = isAmend
+    ? Array.isArray(prevCommit?.parents)
+      ? [...prevCommit.parents]
+      : existingCommits.length > 1
+        ? [existingCommits[1].hash]
+        : []
+    : gitState.headCommit
+      ? [gitState.headCommit]
+      : [];
+  const hashSeed = isAmend
+    ? `${prevCommit?.hash || ''}:amend:${trimmed}:${timestamp}:${commitSeq}:${diffSummaryParts.join('|')}`
+    : `${gitState.headCommit}:${trimmed}:${timestamp}:${commitSeq}:${diffSummaryParts.join('|')}`;
+  const hash = computeShortCommitHash(hashSeed);
   const syncedHead = syncGitHead(gitState, newHeadFiles);
   const commit: GitCommitRecord = {
     hash,
@@ -1369,7 +1386,11 @@ export function commitChanges(
   if (!Array.isArray(gitState.commits)) {
     gitState.commits = [];
   }
-  gitState.commits.unshift(commit);
+  if (isAmend) {
+    gitState.commits[0] = commit;
+  } else {
+    gitState.commits.unshift(commit);
+  }
   gitState.initialized = true;
   gitState.headCommit = hash;
   stagedMap.clear();

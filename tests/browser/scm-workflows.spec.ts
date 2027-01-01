@@ -339,4 +339,94 @@ test.describe('Source Control commit diffs, stashes, branch actions, and merge c
     });
     expect(pulledContent).toContain('from remote');
   });
+
+  test('supports Commit (Amend), Undo Last Commit, inline & Status Bar Git Blame, and paginated searchable history', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.goto('/workbench?theme=dark&persist=0');
+    await page.waitForFunction(() =>
+      Boolean((window as unknown as { __codelabIde?: unknown }).__codelabIde)
+    );
+
+    await page.evaluate(() => {
+      const wb = (
+        window as unknown as { __codelabIde: Record<string, (...args: unknown[]) => unknown> }
+      ).__codelabIde;
+      wb.openScmView();
+    });
+
+    await page.click('#cl-scm-init-btn');
+    await expect(page.locator('#cl-scm-amend-btn')).toBeVisible();
+    await expect(page.locator('#cl-scm-undo-commit-btn')).toBeVisible();
+
+    // Seed 12 commits so history pagination (Load More) and blame are exercised
+    await page.evaluate(() => {
+      const wb = (
+        window as unknown as { __codelabIde: Record<string, (...args: unknown[]) => unknown> }
+      ).__codelabIde;
+      wb.setFile(
+        'main.js',
+        'const version = 1;\nconst status = "ready";\nconsole.log(version, status);\n'
+      );
+      wb.stageAllGitFiles();
+      wb.commitGitChanges('Initial scaffold');
+      for (let i = 2; i <= 12; i++) {
+        wb.setFile(
+          'main.js',
+          `const version = ${i};\nconst status = "ready";\nconsole.log(version, status);\n`
+        );
+        wb.stageAllGitFiles();
+        wb.commitGitChanges(`Release step #${i}`);
+      }
+      wb.openFile('main.js');
+      wb.openScmView();
+    });
+
+    // Verify paginated history (10 visible + Load More button)
+    await expect(page.locator('.codelab-scm-commit-item')).toHaveCount(10);
+    await expect(page.locator('#cl-scm-history-load-more')).toBeVisible();
+
+    // Toggle Git Blame via Status Bar button
+    const blameBtn = page.locator('#cl-status-git-blame');
+    await expect(blameBtn).toBeVisible();
+    await expect(blameBtn).toContainText('Blame: Off');
+    await blameBtn.click();
+    await expect(blameBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(blameBtn).toContainText('CodeLab Developer');
+    await expect(page.locator('.codelab-git-blame-inline')).toBeVisible();
+    await expect(page.locator('.codelab-git-blame-inline')).toContainText('CodeLab Developer');
+    await page.screenshot({ path: '/tmp/scm-blame-and-history.png' });
+
+    // Click Load More to expand beyond 10 commits
+    await page.click('#cl-scm-history-load-more');
+    await expect(page.locator('.codelab-scm-commit-item')).toHaveCount(12);
+    await expect(page.locator('#cl-scm-history-load-more')).toBeHidden();
+
+    // Filter Commit History by message
+    await page.fill('#cl-scm-history-filter', 'Initial scaffold');
+    await expect(page.locator('.codelab-scm-commit-item')).toHaveCount(1);
+    await expect(page.locator('.codelab-scm-commit-msg').first()).toContainText('Initial scaffold');
+    await page.fill('#cl-scm-history-filter', '');
+    await expect(page.locator('.codelab-scm-commit-item')).toHaveCount(10);
+
+    // Commit (Amend) with a new message updates HEAD without growing commit count
+    await page.fill('#cl-scm-commit-input', 'Release step #12 (amended)');
+    await page.click('#cl-scm-amend-btn');
+    await expect(page.locator('.codelab-scm-commit-msg').first()).toContainText(
+      'Release step #12 (amended)'
+    );
+    const countAfterAmend = await page.evaluate(() => {
+      const wb = (window as unknown as { __codelabIde: { getGitLog: (n: number) => unknown[] } })
+        .__codelabIde;
+      return wb.getGitLog(50).length;
+    });
+    expect(countAfterAmend).toBe(12);
+
+    // Undo Last Commit resets softly, keeps edits staged, and restores commit message
+    await page.click('#cl-scm-undo-commit-btn');
+    await expect(page.locator('#cl-scm-commit-input')).toHaveValue('Release step #12 (amended)');
+    await expect(page.locator('#cl-scm-staged-list')).toContainText('main.js');
+    await page.screenshot({ path: '/tmp/scm-undo-last-commit.png' });
+  });
 });
