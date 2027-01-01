@@ -12,29 +12,53 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <script is:inline>
     (function () {
-      var pathname = window.location.pathname || '/';
-      var ghMatch = pathname.match(/^(.*?)\/(?:github|github\.com)(?:\/(.*))?$/i);
-      if (ghMatch) {
-        var basePrefix = ghMatch[1] || '';
-        var rootUrl = (basePrefix ? basePrefix + '/' : '/');
-        var stored = false;
+      function resolveSameOriginUrl(candidate) {
         try {
-          sessionStorage.setItem('codelab:gh-route-fallback', pathname);
-          stored = true;
+          var resolved = new URL(candidate, window.location.origin);
+          if (resolved.origin !== window.location.origin) {
+            return null;
+          }
+          return resolved.href;
         } catch (err) {
           void err;
+          return null;
         }
-        if (stored) {
+      }
+
+      var pathname = window.location.pathname || '/';
+      var hasUnsafePrefix = /^\/[\/\\]/.test(pathname) || pathname.indexOf('\\') !== -1;
+      var ghMatch = !hasUnsafePrefix
+        ? pathname.match(/^(\/cloud-ide)?\/(?:github|github\.com)(?:\/(.*))?$/i)
+        : null;
+      if (ghMatch) {
+        var basePrefix = ghMatch[1] ? '/cloud-ide' : '';
+        var rootCandidate = basePrefix ? basePrefix + '/' : '/';
+        var rootUrl = resolveSameOriginUrl(rootCandidate);
+        if (rootUrl) {
+          var stored = false;
+          try {
+            sessionStorage.setItem('codelab:gh-route-fallback', pathname);
+            stored = true;
+          } catch (err) {
+            void err;
+          }
+          if (stored) {
+            window.location.replace(rootUrl);
+            return;
+          }
+          var rawTail = (ghMatch[2] || '').replace(/^\/+|\/+$/g, '');
+          if (rawTail) {
+            var fallbackUrl = resolveSameOriginUrl(
+              rootCandidate + '?repo=' + encodeURIComponent('https://github.com/' + rawTail)
+            );
+            if (fallbackUrl) {
+              window.location.replace(fallbackUrl);
+              return;
+            }
+          }
           window.location.replace(rootUrl);
           return;
         }
-        var rawTail = (ghMatch[2] || '').replace(/^\/+|\/+$/g, '');
-        if (rawTail) {
-          window.location.replace(rootUrl + '?repo=' + encodeURIComponent('https://github.com/' + rawTail));
-          return;
-        }
-        window.location.replace(rootUrl);
-        return;
       }
       try {
         var saved = localStorage.getItem('codelab:cloud-ide:theme');
