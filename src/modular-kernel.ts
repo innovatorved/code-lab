@@ -65,6 +65,14 @@ export {
   syncTablistAria,
   TablistController
 } from '../packages/ui/src/tablist-controller';
+export {
+  type SplitterOrientation,
+  type SplitterBounds,
+  type SplitterAriaOptions,
+  type SplitterControllerOptions,
+  syncSplitterAria,
+  SplitterController
+} from '../packages/ui/src/splitter-controller';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 

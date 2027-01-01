@@ -79,3 +79,12 @@ export {
   syncTablistAria,
   TablistController
 } from './tablist-controller';
+
+export {
+  type SplitterOrientation,
+  type SplitterBounds,
+  type SplitterAriaOptions,
+  type SplitterControllerOptions,
+  syncSplitterAria,
+  SplitterController
+} from './splitter-controller';
