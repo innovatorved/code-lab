@@ -430,6 +430,12 @@ async function runTests() {
         files: {
           'index.js': `
           console.log('printf: %s=%d %j %%', 'answer', 42, { ok: true });
+          console.log('all-specs: %s %d %i %f %j %o %O %%', 'str', '42', '12.9px', '3.5rem', { k: 1 }, { a: 2 }, { b: 3 });
+          const circular = { name: 'loop' };
+          circular.self = circular;
+          console.log('circ: %j', circular);
+          console.log('trailing: %s', 'head', { extra: true }, new Error('tail-boom'));
+          console.log('single-pct: 100%%');
           console.dir({ nested: { a: [1, 2] } }, { depth: 2 });
           console.table([
             { service: 'auth', rps: 1200 },
@@ -463,6 +469,10 @@ async function runTests() {
       assert.equal(res.ok, true, res.stderr);
       assert.equal(cleared, true);
       assert.match(res.stdout, /printf: answer=42 \{"ok":true\} %/);
+      assert.match(res.stdout, /all-specs: str 42 12 3\.5 \{"k":1\} \{ a: 2 \} \{ b: 3 \} %/);
+      assert.match(res.stdout, /circ: \[Circular\]/);
+      assert.match(res.stdout, /trailing: head \{"extra":true\} Error: tail-boom/);
+      assert.match(res.stdout, /single-pct: 100%%/);
       assert.match(res.stdout, /nested: \{ a: \[ 1, 2 \] \}/);
       assert.match(res.stdout, /\(index\)/);
       assert.match(res.stdout, /'auth'/);

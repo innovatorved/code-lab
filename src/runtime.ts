@@ -4850,14 +4850,8 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     return fmt(val, 0);
   }
 
-  function utilFormat(...args) {
-    if (args.length === 0) return '';
+  function formatPrintfArgs(args, formatTrailingArg) {
     const first = args[0];
-    if (typeof first !== 'string') {
-      return args
-        .map((a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a)))
-        .join(' ');
-    }
     let idx = 1;
     let out = '';
     for (let i = 0; i < first.length; i++) {
@@ -4915,10 +4909,18 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       out += first[i];
     }
     while (idx < args.length) {
-      const a = args[idx++];
-      out += ' ' + (typeof a === 'object' && a !== null ? utilInspect(a) : String(a));
+      out += ' ' + formatTrailingArg(args[idx++]);
     }
     return out;
+  }
+
+  function utilFormat(...args) {
+    if (args.length === 0) return '';
+    const formatValue = (a) => (typeof a === 'object' && a !== null ? utilInspect(a) : String(a));
+    if (typeof args[0] !== 'string') {
+      return args.map(formatValue).join(' ');
+    }
+    return formatPrintfArgs(args, formatValue);
   }
 
   function utilPromisify(original) {
@@ -8572,67 +8574,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     function formatConsoleArgs(args) {
       if (args.length === 0) return '';
       if (args.length > 1 && typeof args[0] === 'string' && /%[sdifjoO%]/.test(args[0])) {
-        const first = args[0];
-        let idx = 1;
-        let out = '';
-        for (let i = 0; i < first.length; i++) {
-          if (first[i] === '%' && i + 1 < first.length) {
-            const next = first[i + 1];
-            if (next === '%') {
-              out += '%';
-              i++;
-              continue;
-            }
-            if (idx < args.length) {
-              const arg = args[idx];
-              if (next === 's') {
-                out += String(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'd') {
-                out += Number(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'i') {
-                out += parseInt(arg, 10);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'f') {
-                out += parseFloat(arg);
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'j') {
-                try {
-                  out += JSON.stringify(arg);
-                } catch (_) {
-                  out += '[Circular]';
-                }
-                idx++;
-                i++;
-                continue;
-              }
-              if (next === 'o' || next === 'O') {
-                out += utilInspect(arg);
-                idx++;
-                i++;
-                continue;
-              }
-            }
-          }
-          out += first[i];
-        }
-        while (idx < args.length) {
-          out += ' ' + formatConsoleArg(args[idx++]);
-        }
-        return out;
+        return formatPrintfArgs(args, formatConsoleArg);
       }
       return args.map(formatConsoleArg).join(' ');
     }

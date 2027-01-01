@@ -343,9 +343,18 @@ if (implPath && fs.existsSync(implPath)) {
         (async () => {
           // util.format & inspect
           assert.strictEqual(util.format('Hello %s #%d (%j)', 'world', 42, { ok: true }), 'Hello world #42 ({"ok":true})');
+          assert.strictEqual(
+            util.format('%s %d %i %f %j %o %O %%', 'str', '42', '12.9px', '3.5rem', { k: 1 }, { a: 2 }, { b: 3 }),
+            'str 42 12 3.5 {"k":1} { a: 2 } { b: 3 } %'
+          );
+          assert.strictEqual(util.format('100%%'), '100%');
           const circular = { a: 1 };
           circular.self = circular;
+          assert.strictEqual(util.format('circ=%j', circular), 'circ=[Circular]');
           assert.ok(util.inspect(circular).includes('[Circular]'));
+          const utilTrailing = util.format('head %s', 'ok', { extra: 1 }, new Error('util-boom'));
+          assert.ok(utilTrailing.startsWith('head ok { extra: 1 } '));
+          assert.ok(utilTrailing.includes('util-boom'));
 
           // util.promisify & callbackify
           const asyncAdd = (a, b, cb) => setTimeout(() => cb(null, a + b), 2);
