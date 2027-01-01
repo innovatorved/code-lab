@@ -13312,7 +13312,7 @@ function __workerMessageLoop(workerScope) {
       delete execPayload.hasSignal;
 
       let workerAbortController = null;
-      if (payload.hasSignal && typeof AbortController === 'function') {
+      if (payload.hasSignal) {
         workerAbortController = new AbortController();
         activeAbortControllers.set(requestId, workerAbortController);
       }

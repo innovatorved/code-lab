@@ -14417,7 +14417,7 @@ class PosixShell {
     const ctx = runContext || {};
     const pid = this.nextPid++;
     const jobId = this.nextJobId++;
-    const jobAbortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const jobAbortCtrl = new AbortController();
     const job: any = {
       id: jobId,
       pid,
@@ -14425,7 +14425,7 @@ class PosixShell {
       status: 'Running',
       startTime: Date.now(),
       abort: () => {
-        if (jobAbortCtrl) jobAbortCtrl.abort();
+        jobAbortCtrl.abort();
       }
     };
     this.jobs.set(jobId, job);
@@ -14434,7 +14434,7 @@ class PosixShell {
     // Run in background promise with its own independent AbortSignal
     this._executeAstNode(node, {
       ...ctx,
-      signal: jobAbortCtrl ? jobAbortCtrl.signal : undefined,
+      signal: jobAbortCtrl.signal,
       env: Object.assign({}, this.env, ctx.env || {}),
       cwd: this.cwd,
       pid,

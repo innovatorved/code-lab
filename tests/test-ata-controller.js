@@ -617,11 +617,10 @@ function withGlobals(overrides, fn) {
     );
   });
 
-  await test('degrades gracefully when indexedDB and AbortController are unavailable', async () => {
+  await test('degrades gracefully when indexedDB is unavailable', async () => {
     await withGlobals(
       {
         indexedDB: undefined,
-        AbortController: undefined,
         fetch: async (url, init) => {
           const urlStr = String(url);
           if (urlStr === 'https://esm.sh/no-idb-pkg' && init?.method === 'HEAD') {
