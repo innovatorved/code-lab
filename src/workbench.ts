@@ -39996,16 +39996,26 @@ class CodeLabWorkbench {
     return opts;
   }
 
-  _computeSidebarReplacementPreview(matchText: string, state: any): string {
+  _computeSidebarReplacementPreview(
+    matchText: string,
+    state: any,
+    context?: { lineText: string; matchIndex: number }
+  ): string {
     const repStr = String(state.replaceText || '');
     const searchMod = root.CodeLabSearch;
     if (searchMod && typeof searchMod.computeMatchReplacement === 'function') {
-      return searchMod.computeMatchReplacement(matchText, String(state.query || ''), repStr, {
-        regex: Boolean(state.regex),
-        caseSensitive: Boolean(state.caseSensitive),
-        wholeWord: Boolean(state.wholeWord),
-        preserveCase: Boolean(state.preserveCase)
-      });
+      return searchMod.computeMatchReplacement(
+        matchText,
+        String(state.query || ''),
+        repStr,
+        {
+          regex: Boolean(state.regex),
+          caseSensitive: Boolean(state.caseSensitive),
+          wholeWord: Boolean(state.wholeWord),
+          preserveCase: Boolean(state.preserveCase)
+        },
+        context
+      );
     }
     return repStr;
   }
@@ -40335,7 +40345,10 @@ class CodeLabWorkbench {
               const mid = lineStr.slice(col - 1, col - 1 + matchLen);
               const after = lineStr.slice(col - 1 + matchLen).trimEnd();
               if (hasReplacePreview) {
-                const previewRep = this._computeSidebarReplacementPreview(mid, state);
+                const previewRep = this._computeSidebarReplacementPreview(mid, state, {
+                  lineText: lineStr,
+                  matchIndex: col - 1
+                });
                 snippetHtml = `${escapeHtml(before)}<del class="codelab-search-replace-old">${escapeHtml(mid)}</del><ins class="codelab-search-replace-new">${escapeHtml(previewRep)}</ins>${escapeHtml(after)}`;
               } else {
                 snippetHtml = `${escapeHtml(before)}<mark class="codelab-search-highlight">${escapeHtml(mid)}</mark>${escapeHtml(after)}`;
@@ -40575,7 +40588,10 @@ class CodeLabWorkbench {
     const sliceLen = Math.max(0, Number(matchLen || 0));
     if (startColIdx > lineStr.length) return false;
     const matchedSlice = lineStr.slice(startColIdx, startColIdx + sliceLen);
-    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state, {
+      lineText: lineStr,
+      matchIndex: startColIdx
+    });
     lines[lineIdx] =
       lineStr.slice(0, startColIdx) + computedRep + lineStr.slice(startColIdx + sliceLen);
     const nextContent = lines.join('\n');
@@ -40640,7 +40656,10 @@ class CodeLabWorkbench {
     }
     const target = flat[targetIdx];
     const matchedSlice = target.lineText.slice(target.col - 1, target.col - 1 + target.length);
-    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state);
+    const computedRep = this._computeSidebarReplacementPreview(matchedSlice, state, {
+      lineText: target.lineText,
+      matchIndex: target.col - 1
+    });
     const deltaCol = computedRep.length - target.length;
 
     let nextActive: { file: string; line: number; col: number } | null = null;
