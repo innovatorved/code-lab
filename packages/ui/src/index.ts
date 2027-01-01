@@ -28,9 +28,25 @@ export {
   type ModalDialogOptions,
   type ModalDialogOpenOptions,
   type ModalDialogCloseOptions,
+  type InertScopeHandle,
+  type ApplyInertOptions,
+  type OverlayFocusCloseReason,
+  type OverlayFocusOptions,
+  type OverlayFocusActivateOptions,
+  type OverlayFocusDeactivateOptions,
   getFocusableElements,
-  ModalDialogController
+  applyInertToBackground,
+  ModalDialogController,
+  OverlayFocusController
 } from './modal-dialog';
+
+export {
+  type MenuOverlayControllerOptions,
+  type MenuOverlayOpenOptions,
+  type MenuOverlayCloseOptions,
+  getEnabledMenuItems,
+  MenuOverlayController
+} from './menu-overlay';
 
 export {
   type SettingsScope,

@@ -88,6 +88,7 @@ const SUITES = [
   'tests/test-keybindings-editor.js',
   'tests/test-when-regex-security.js',
   'tests/test-modal-dialog-controller.js',
+  'tests/test-overlay-controllers.js',
   'tests/test-vscode-platform.js',
   'tests/test-sql-playground.js',
   'tests/test-tab-escape.js',
