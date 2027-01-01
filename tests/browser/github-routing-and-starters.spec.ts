@@ -91,11 +91,15 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     expect(currentUrl.pathname).toBe('/github/mdn/todo-react');
     expect(currentUrl.searchParams.get('repo')).toBeNull();
 
-    const badgeBtn = page.locator('#copy-badge-btn');
-    await expect(badgeBtn).toBeVisible();
-    const badgeMarkdown = await badgeBtn.getAttribute('data-badge-markdown');
+    const shareBtn = page.locator('#share-embed-btn');
+    await expect(shareBtn).toBeVisible();
+    await shareBtn.click();
+    const badgeInput = page.locator('#cl-share-badge-input');
+    await expect(badgeInput).toBeVisible();
+    const badgeMarkdown = await badgeInput.inputValue();
     expect(badgeMarkdown).toContain('[![Open in CodeLab]');
     expect(badgeMarkdown).toContain('/github/mdn/todo-react)');
+    await page.keyboard.press('Escape');
 
     await page.screenshot({ path: '/tmp/cloud-ide-github-badge.png' });
   });
@@ -175,11 +179,15 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
       .toBe(isolatedLabId);
     expect(githubApiRequests).toBe(0);
 
-    // Topbar label, copy-badge URL, preserved URL params, and isolated files
+    // Topbar label, Share dialog badge URL, preserved URL params, and isolated files
     await expect(page.locator('#cloud-topbar-workspace')).toHaveText('acme/demo');
-    const badgeBtn = page.locator('#copy-badge-btn');
-    await expect(badgeBtn).toBeVisible();
-    expect(await badgeBtn.getAttribute('data-badge-url')).toContain('/github/acme/demo');
+    const shareBtn = page.locator('#share-embed-btn');
+    await expect(shareBtn).toBeVisible();
+    await shareBtn.click();
+    const badgeInput = page.locator('#cl-share-badge-input');
+    await expect(badgeInput).toBeVisible();
+    expect(await badgeInput.inputValue()).toContain('/github/acme/demo)');
+    await page.keyboard.press('Escape');
 
     const currentUrl = new URL(page.url());
     expect(currentUrl.pathname).toBe('/github/acme/demo');
@@ -249,11 +257,13 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     expect(finalUrl.hash).toBe('#L10');
 
     await expect(page.locator('#cloud-topbar-workspace')).toHaveText('acme/subpath');
-    const badgeBtn = page.locator('#copy-badge-btn');
-    await expect(badgeBtn).toBeVisible();
-    expect(await badgeBtn.getAttribute('data-badge-url')).toContain(
-      '/code-lab/github/acme/subpath'
-    );
+    const shareBtn = page.locator('#share-embed-btn');
+    await expect(shareBtn).toBeVisible();
+    await shareBtn.click();
+    const badgeInput = page.locator('#cl-share-badge-input');
+    await expect(badgeInput).toBeVisible();
+    expect(await badgeInput.inputValue()).toContain('/code-lab/github/acme/subpath)');
+    await page.keyboard.press('Escape');
 
     await page.screenshot({ path: '/tmp/cloud-ide-subpath-404-restore.png' });
   });
@@ -269,7 +279,9 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
 
     await page.goto('/cloud-ide?demo=react');
     await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
-    await expect(page.locator('#copy-badge-btn')).toBeHidden();
+    await page.locator('#share-embed-btn').click();
+    await expect(page.locator('#cl-share-badge-input')).toHaveCount(0);
+    await page.keyboard.press('Escape');
   });
 
   test('Cloud IDE landing screen filters 12+ starters by search, category chip, and empty-state reset', async ({

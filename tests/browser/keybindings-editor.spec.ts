@@ -63,14 +63,28 @@ test.describe('Interactive Keyboard Shortcuts Editor', () => {
 
     // 1. Open via Command Palette and verify live rules + unbound commands
     await openShortcutsViaPalette(page);
-    const totalCommands = await page.evaluate(
-      () => (window as unknown as TestWindow).__codelabTest.ide.commands.getCommands().length
-    );
+    const { totalCommands, expectedRows } = await page.evaluate(() => {
+      const ide = (window as unknown as TestWindow).__codelabTest.ide as any;
+      const commands: Array<{ id: string }> = ide.commands.getCommands();
+      const effectiveRules: Array<{ command: string }> =
+        typeof ide.keybindings?.getEffectiveRules === 'function'
+          ? ide.keybindings.getEffectiveRules()
+          : [];
+      const countsByCommand = new Map<string, number>();
+      for (const rule of effectiveRules) {
+        countsByCommand.set(rule.command, (countsByCommand.get(rule.command) || 0) + 1);
+      }
+      let rowsCount = 0;
+      for (const cmd of commands) {
+        rowsCount += Math.max(1, countsByCommand.get(cmd.id) || 0);
+      }
+      return { totalCommands: commands.length, expectedRows: rowsCount };
+    });
     expect(totalCommands).toBeGreaterThan(15);
 
-    // workbench.action.showCommands has 2 default rules (F1 and Mod+Shift+p), so rows >= totalCommands
+    // Commands with multiple default rules (e.g. showCommands, navigateBack, navigateForward) get one row per rule
     const rows = page.locator('tr[data-cl-kb-row-id]');
-    await expect(rows).toHaveCount(totalCommands + 1);
+    await expect(rows).toHaveCount(expectedRows);
 
     // Source filter chips display plain-language labels while preserving @source:* filter values
     await expect(page.locator('.cl-kb-chip[data-cl-kb-filter=""]')).toHaveText('All');

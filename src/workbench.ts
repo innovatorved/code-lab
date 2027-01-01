@@ -34960,7 +34960,21 @@ class CodeLabWorkbench {
       window.location.origin !== 'null'
         ? window.location.origin
         : 'https://code-lab.vedgupta.in';
-    const badgeUrl = repoSlug ? `${origin}/github/${repoSlug}` : '';
+    let badgeBasePath = '';
+    try {
+      const parsedCanonical = canonicalUrl ? new URL(canonicalUrl) : null;
+      const pathname =
+        (parsedCanonical && parsedCanonical.pathname) ||
+        (typeof window !== 'undefined' && window.location && window.location.pathname) ||
+        '';
+      const ghIdx = pathname.toLowerCase().indexOf('/github/');
+      if (ghIdx > 0) {
+        badgeBasePath = pathname.slice(0, ghIdx).replace(/\/+$/, '');
+      }
+    } catch (_) {
+      badgeBasePath = '';
+    }
+    const badgeUrl = repoSlug ? `${origin}${badgeBasePath}/github/${repoSlug}` : '';
     const badgeMarkdown = repoSlug
       ? `[![Open in CodeLab](https://img.shields.io/badge/Open%20in-CodeLab-2f6feb?logo=github)](${badgeUrl})`
       : '';
@@ -46222,14 +46236,13 @@ for (const _mName of _WEB_PREVIEW_DELEGATE_METHODS) {
           ? this.container.querySelector('#cl-drawer-body') ||
             this.container.querySelector('#cl-preview-split')
           : null;
-    void this._ensureWebPreviewChunk().then((mod) => {
-      if (this._destroyed) return;
+    const loadPromise = this._ensureWebPreviewChunk().then((mod) => {
+      if (this._destroyed) return undefined;
       if (mod && mod.WEB_PREVIEW_METHODS && typeof mod.WEB_PREVIEW_METHODS[_mName] === 'function') {
         if (typeof mod.ensureWebPreviewStylesInjected === 'function') {
           mod.ensureWebPreviewStylesInjected();
         }
-        mod.WEB_PREVIEW_METHODS[_mName].apply(this, args);
-        return;
+        return mod.WEB_PREVIEW_METHODS[_mName].apply(this, args);
       }
       if (this.logger && typeof this.logger.debug === 'function') {
         this.logger.debug(`web-preview chunk load failed while invoking ${_mName}.`);
@@ -46245,7 +46258,17 @@ for (const _mName of _WEB_PREVIEW_DELEGATE_METHODS) {
           (this as any)[_mName](...args);
         });
       }
+      return undefined;
     });
+    if (
+      _mName === '_openWebPreview' ||
+      _mName === 'previewApp' ||
+      _mName === 'toggleWebPreview' ||
+      _mName === '_togglePreviewDock'
+    ) {
+      return loadPromise;
+    }
+    void loadPromise;
     return undefined;
   };
 }
@@ -46390,11 +46413,10 @@ for (const _mName of _SCM_DELEGATE_METHODS) {
         ? this.container.querySelector('#cl-scm-panel') ||
           this.container.querySelector('#cl-sidebar-body')
         : null;
-    void this._ensureScmPanelChunk().then((mod) => {
-      if (this._destroyed) return;
+    const loadPromise = this._ensureScmPanelChunk().then((mod) => {
+      if (this._destroyed) return undefined;
       if (mod && mod.SCM_PANEL_METHODS && typeof mod.SCM_PANEL_METHODS[_mName] === 'function') {
-        mod.SCM_PANEL_METHODS[_mName].apply(this, args);
-        return;
+        return mod.SCM_PANEL_METHODS[_mName].apply(this, args);
       }
       if (this.logger && typeof this.logger.debug === 'function') {
         this.logger.debug(`scm-panel chunk load failed while invoking ${_mName}.`);
@@ -46404,7 +46426,18 @@ for (const _mName of _SCM_DELEGATE_METHODS) {
           (this as any)[_mName](...args);
         });
       }
+      return undefined;
     });
+    if (
+      _mName === '_confirmDiscardGitFile' ||
+      _mName === 'showCloneRepoModal' ||
+      _mName === 'showScmModal' ||
+      _mName === '_confirmDropGitStash' ||
+      _mName === '_confirmDeleteGitBranch'
+    ) {
+      return loadPromise;
+    }
+    void loadPromise;
     return undefined;
   };
 }

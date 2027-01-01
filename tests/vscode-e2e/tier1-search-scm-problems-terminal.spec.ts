@@ -426,9 +426,7 @@ test.describe('Tier 1 — Search & Replace, Source Control, Problems Diagnostics
 
     // Stage app.js
     const stageBtn = scmView
-      .locator(
-        '[data-cl-action="scm-stage"], button[title*="Stage" i]:not([title*="Unstage" i]):not([title*="All" i])'
-      )
+      .locator('[data-cl-action="scm-stage"], button[title^="Stage" i]:not([title*="All" i])')
       .first();
     await expect(stageBtn).toBeVisible();
     await stageBtn.click();

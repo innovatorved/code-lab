@@ -1980,7 +1980,7 @@ test.describe('M2.3 — Search, Source Control, Problems, Multi-Session Terminal
         open: () => {
           const ide = (window as any).__codelabTest.ide;
           ide.setFile('untracked.js', 'console.log("x");\n');
-          ide._confirmDiscardGitFile('untracked.js');
+          return ide._confirmDiscardGitFile('untracked.js');
         }
       },
       {
