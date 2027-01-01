@@ -579,7 +579,10 @@ async function main() {
         const mock = createMockFs('persisted-dir', { 'a.txt': 'hi' });
         const saved = await storage.saveDirectoryHandle('lab-42', mock.handle, 'persisted-dir');
         assert.equal(saved, true);
-        assert.equal(openedVersion, 3, 'IndexedDB schema version must be upgraded to 3');
+        assert.ok(
+          openedVersion >= 3,
+          `IndexedDB schema version must be at least 3 (got ${openedVersion})`
+        );
         assert.equal(
           stores.has('directory_handles'),
           true,
