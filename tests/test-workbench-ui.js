@@ -5287,6 +5287,148 @@ async function runTier4() {
       }
     }
   );
+
+  await registerTest(
+    'tier4',
+    'T4.27',
+    'Workspace fork & rename: File menu, Command Palette, Recent modal, Welcome tab, events, dirty flush & quota guard',
+    async () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const wb = new CodeLabWorkbench(container, {
+        labId: 'ws-fork-rename-src',
+        title: 'Starter Project',
+        blank: true,
+        persistState: true,
+        files: {
+          'index.js': 'console.log("v1");\n',
+          'notes.md': '# Notes\n'
+        }
+      });
+
+      const forkedEvents = [];
+      const renamedEvents = [];
+      wb.on('workspace:forked', (d) => forkedEvents.push(d));
+      wb.on('workspace:renamed', (d) => renamedEvents.push(d));
+
+      try {
+        // 1. File menu includes Fork Workspace & Rename Workspace
+        const menus = wb._getTopbarMenuDefinitions();
+        const fileCmds = (menus.file || []).map((item) => item.cmd);
+        assert.ok(
+          fileCmds.includes('file:fork-workspace'),
+          'File menu must include Fork Workspace'
+        );
+        assert.ok(
+          fileCmds.includes('file:rename-workspace'),
+          'File menu must include Rename Workspace'
+        );
+
+        // 2. Command Palette exposes Fork Workspace & Rename Workspace without duplicates
+        const paletteCmds = wb._getPaletteCommands();
+        const forkPalette = paletteCmds.filter((c) => c.id === 'workbench.action.forkWorkspace');
+        const renamePalette = paletteCmds.filter(
+          (c) => c.id === 'workbench.action.renameWorkspace'
+        );
+        assert.equal(forkPalette.length, 1, 'Command Palette must include Fork Workspace once');
+        assert.equal(renamePalette.length, 1, 'Command Palette must include Rename Workspace once');
+
+        // 3. Rename preserves open tabs and active file, emits workspace:renamed, trims & caps at 80 chars
+        wb.openFile('index.js');
+        wb.openFile('notes.md');
+        const tabsBefore = [...wb.openTabs];
+        const activeBefore = wb.activeFile;
+
+        const emptyRename = await wb.renameWorkspace('   ');
+        assert.equal(emptyRename.ok, false, 'Empty rename must be rejected');
+        assert.equal(wb.title, 'Starter Project');
+
+        const renameRes = await wb.renameWorkspace('  Renamed Workspace  ');
+        assert.equal(renameRes.ok, true);
+        assert.equal(wb.title, 'Renamed Workspace');
+        assert.deepEqual(wb.openTabs, tabsBefore, 'Renaming must not reset open tabs');
+        assert.equal(wb.activeFile, activeBefore, 'Renaming must not reset activeFile');
+        assert.equal(renamedEvents.length, 1);
+        assert.equal(renamedEvents[0].title, 'Renamed Workspace');
+        assert.equal(renamedEvents[0].isActive, true);
+
+        // 4. Fork flushes dirty edits, clones into a new isolated workspace, emits workspace:forked
+        wb.files['index.js'] = 'console.log("dirty-before-fork");\n';
+        wb._dirtyFiles.add('index.js');
+        const forkRes = await wb.forkWorkspace();
+        assert.equal(forkRes.ok, true, 'forkWorkspace should succeed');
+        assert.notEqual(forkRes.labId, 'ws-fork-rename-src');
+        assert.equal(forkRes.title, 'Renamed Workspace (Copy)');
+        assert.equal(wb.labId, forkRes.labId, 'forkWorkspace should switch to forked workspace');
+        assert.equal(
+          wb.files['index.js'],
+          'console.log("dirty-before-fork");\n',
+          'Dirty edits must be flushed into forked workspace'
+        );
+        assert.equal(forkedEvents.length, 1);
+        assert.equal(forkedEvents[0].sourceLabId, 'ws-fork-rename-src');
+        assert.equal(forkedEvents[0].labId, forkRes.labId);
+
+        // 5. Recent Workspaces modal renders Fork & Rename row buttons with accessible aria-labels
+        wb.showOpenRecentWorkspaceModal();
+        const modalSlot = container.querySelector('#cl-modal-slot');
+        const forkBtns = modalSlot.querySelectorAll('[data-cl-fork-workspace]');
+        const renameBtns = modalSlot.querySelectorAll('[data-cl-rename-workspace]');
+        assert.ok(
+          forkBtns.length >= 2,
+          'Recent modal must render Fork buttons for saved workspaces'
+        );
+        assert.ok(
+          renameBtns.length >= 2,
+          'Recent modal must render Rename buttons for saved workspaces'
+        );
+        assert.ok(
+          forkBtns[0].getAttribute('aria-label').includes('Fork workspace'),
+          'Recent modal Fork button must have accessible aria-label'
+        );
+        assert.ok(
+          renameBtns[0].getAttribute('aria-label').includes('Rename workspace'),
+          'Recent modal Rename button must have accessible aria-label'
+        );
+        wb.closeModal({ restoreFocus: false });
+
+        // 6. Welcome tab Recent list renders Fork & Rename row buttons with accessible aria-labels
+        wb.openWelcomeTab();
+        const welcomeHost = container.querySelector('#cl-welcome-host');
+        const welcomeForkBtns = welcomeHost.querySelectorAll(
+          '[data-cl-action="welcome-fork-recent"]'
+        );
+        const welcomeRenameBtns = welcomeHost.querySelectorAll(
+          '[data-cl-action="welcome-rename-recent"]'
+        );
+        assert.ok(welcomeForkBtns.length >= 2, 'Welcome tab Recent list must render Fork buttons');
+        assert.ok(
+          welcomeRenameBtns.length >= 2,
+          'Welcome tab Recent list must render Rename buttons'
+        );
+        assert.ok(
+          welcomeForkBtns[0].getAttribute('aria-label').includes('Fork workspace'),
+          'Welcome tab Fork button must have accessible aria-label'
+        );
+        assert.ok(
+          welcomeRenameBtns[0].getAttribute('aria-label').includes('Rename workspace'),
+          'Welcome tab Rename button must have accessible aria-label'
+        );
+
+        // 7. Public CodeLabWorkbench wrapper exposes forkWorkspace and renameWorkspace
+        const wrapper = new CodeLabWorkbench(document.createElement('div'), {
+          labId: 'wrapper-fork-test',
+          blank: true,
+          persistState: false
+        });
+        assert.equal(typeof wrapper.forkWorkspace, 'function');
+        assert.equal(typeof wrapper.renameWorkspace, 'function');
+        wrapper.destroy();
+      } finally {
+        wb.destroy();
+      }
+    }
+  );
 }
 
 // ── Main Test Runner Execution & Reporting ───────────────────────────────────

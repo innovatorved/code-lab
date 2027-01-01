@@ -378,7 +378,16 @@
       color: var(--fg);
     }
 
+    .cloud-topbar__workspace-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
     .cloud-topbar__workspace {
+      display: inline-flex;
+      align-items: center;
       font-family: var(--font-mono);
       font-size: var(--text-2xs);
       color: var(--fg-muted);
@@ -386,10 +395,38 @@
       border: 1px solid var(--border-subtle);
       border-radius: var(--r-full);
       padding: 2px 9px;
+      height: 24px;
       max-width: 260px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      cursor: pointer;
+      transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+    }
+
+    .cloud-topbar__workspace:hover,
+    .cloud-topbar__workspace:focus-visible {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--fg);
+    }
+
+    .cloud-topbar__workspace[hidden],
+    .cloud-topbar__workspace-input[hidden] {
+      display: none !important;
+    }
+
+    .cloud-topbar__workspace-input {
+      font-family: var(--font-mono);
+      font-size: var(--text-2xs);
+      color: var(--fg);
+      background: var(--surface);
+      border: 1px solid var(--accent, #3b82f6);
+      border-radius: var(--r-full);
+      padding: 2px 9px;
+      height: 24px;
+      width: 200px;
+      max-width: 260px;
     }
 
     /* ═══════════════════════════════════════════════════════════════
@@ -1258,7 +1295,14 @@
         <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>Projects</span>
       </button>
-      <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
+      <div class="cloud-topbar__workspace-group">
+        <button type="button" class="cloud-topbar__workspace" id="cloud-topbar-workspace" aria-label="Rename active workspace" title="Click to rename workspace">cloud-ide</button>
+        <input type="text" class="cloud-topbar__workspace-input" id="cloud-topbar-workspace-input" maxlength="80" hidden aria-label="Workspace name" autocomplete="off" spellcheck="false" />
+        <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="fork-workspace-btn" aria-label="Fork active workspace" title="Fork active workspace">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9"/><line x1="12" y1="15" x2="12" y2="15"/></svg>
+          <span>Fork</span>
+        </button>
+      </div>
     </div>
     <div class="cloud-topbar__right">
       <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="copy-badge-btn" hidden aria-label="Copy Open in CodeLab Markdown badge" title="Copy Open in CodeLab Markdown badge">
@@ -1441,6 +1485,8 @@
       const starterCategoriesEl = document.getElementById('landing-starter-categories');
       const starterGridEl = document.getElementById('landing-starter-grid');
       const topbarWorkspaceLabel = document.getElementById('cloud-topbar-workspace');
+      const topbarWorkspaceInput = document.getElementById('cloud-topbar-workspace-input');
+      const forkWorkspaceBtn = document.getElementById('fork-workspace-btn');
       const chipItems = document.querySelectorAll('.chip-item');
       const versionStatusLabel = document.getElementById('version-status-label');
       function syncVersionStatusLabel() {
@@ -1678,12 +1724,76 @@
       let rateLimitTimerId = null;
       let lastAttemptedRepo = '';
       let lastAttemptedIsolate = false;
+      let activeSharedSnapshotLabId = null;
+      let snapshotForkPromise = null;
+      let topbarRenameEditing = false;
 
       function updateTopbarWorkspaceLabel(label) {
         if (!topbarWorkspaceLabel) return;
         const text = String(label || 'cloud-ide').trim() || 'cloud-ide';
         topbarWorkspaceLabel.textContent = text;
-        topbarWorkspaceLabel.setAttribute('title', `Active workspace: ${text}`);
+        topbarWorkspaceLabel.setAttribute('title', `Active workspace: ${text} — Click to rename`);
+        topbarWorkspaceLabel.setAttribute('aria-label', `Rename workspace ${text}`);
+        if (topbarWorkspaceInput && !topbarRenameEditing) {
+          topbarWorkspaceInput.value = text;
+        }
+      }
+
+      function updateUrlToWorkspace(workspaceId) {
+        const cleanId = String(workspaceId || '').trim();
+        if (!cleanId || typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function') {
+          return;
+        }
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('demo');
+          url.searchParams.delete('repo');
+          url.searchParams.delete('blank');
+          url.searchParams.delete('empty');
+          url.searchParams.delete('labId');
+          url.searchParams.set('workspace', cleanId);
+          if (/^#?(?:codelab|snapshot)=/.test(url.hash || '')) {
+            url.hash = '';
+          }
+          window.history.replaceState(null, '', url.toString());
+        } catch (err) {
+          void err;
+        }
+      }
+
+      function maybeAutoForkSharedSnapshot() {
+        if (!activeSharedSnapshotLabId || snapshotForkPromise || !ideInstance) return;
+        if (ideInstance.labId !== activeSharedSnapshotLabId) {
+          activeSharedSnapshotLabId = null;
+          return;
+        }
+        if (typeof ideInstance.forkWorkspace !== 'function') return;
+        const snapshotId = activeSharedSnapshotLabId;
+        activeSharedSnapshotLabId = null;
+        snapshotForkPromise = Promise.resolve(
+          ideInstance.forkWorkspace(snapshotId, {
+            title: 'Shared Snapshot (Copy)',
+            promoteInPlace: true
+          })
+        )
+          .then((res) => {
+            if (!res || !res.ok) {
+              // Restore guard target if fork failed so user can retry on next edit
+              if (ideInstance && ideInstance.labId === snapshotId) {
+                activeSharedSnapshotLabId = snapshotId;
+              }
+            }
+            return res;
+          })
+          .catch((err) => {
+            console.warn('[code-lab] Automatic shared snapshot fork failed:', err);
+            if (ideInstance && ideInstance.labId === snapshotId) {
+              activeSharedSnapshotLabId = snapshotId;
+            }
+          })
+          .finally(() => {
+            snapshotForkPromise = null;
+          });
       }
 
       function openLandingOverlay(fromTrigger = false) {
@@ -2232,25 +2342,77 @@
 
             ideInstance.on('workspace:switched', (detail) => {
               const switchedId = (detail && detail.labId) || (ideInstance && ideInstance.labId) || targetLabId;
+              if (activeSharedSnapshotLabId && switchedId !== activeSharedSnapshotLabId) {
+                activeSharedSnapshotLabId = null;
+              }
               const demoDesc = getDemoDescriptorByLabId(switchedId);
               const switchedRepo = (detail && detail.repo) || (ideInstance && ideInstance.repo) || null;
               const switchedKind = (detail && detail.kind) || (demoDesc ? demoDesc.kind : (switchedRepo ? 'repo' : ((switchedId.startsWith('workspace-') || switchedId.startsWith('blank-')) ? 'blank' : 'lab')));
               const switchedTitle = (detail && detail.title) || (demoDesc && demoDesc.title) || switchedRepo || (ideInstance && ideInstance.title) || switchedId;
               updateTopbarWorkspaceLabel(switchedTitle);
               if (demoDesc) {
-                saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId });
+                saveSessionMeta({ mode: 'demo', demo: demoDesc.demo, kind: demoDesc.kind, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(null);
               } else if (switchedKind === 'repo' || switchedRepo) {
-                saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId });
+                saveSessionMeta({ mode: 'repo', kind: 'repo', repo: switchedRepo, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(switchedRepo);
               } else if (switchedKind === 'blank') {
-                saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId });
+                saveSessionMeta({ mode: 'blank', kind: 'blank', labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(null);
               } else {
-                saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId });
+                saveSessionMeta({ mode: 'workspace', kind: switchedKind, repo: switchedRepo, labId: switchedId, title: switchedTitle });
                 updateCopyBadgeButton(switchedRepo);
               }
             });
+
+            ideInstance.on('workspace:forked', (detail) => {
+              if (!detail || !detail.labId) return;
+              const forkedId = String(detail.labId);
+              const forkedTitle = String(detail.title || forkedId);
+              const forkedRepo = detail.repo || null;
+              const forkedKind = detail.kind || (forkedRepo ? 'repo' : 'custom');
+              if (detail.switched !== false) {
+                activeSharedSnapshotLabId = null;
+                updateTopbarWorkspaceLabel(forkedTitle);
+                updateUrlToWorkspace(forkedId);
+                saveSessionMeta({
+                  mode: forkedKind === 'repo' || forkedRepo ? 'repo' : forkedKind === 'blank' ? 'blank' : 'workspace',
+                  kind: forkedKind,
+                  ...(forkedRepo ? { repo: forkedRepo } : {}),
+                  labId: forkedId,
+                  title: forkedTitle
+                });
+                updateCopyBadgeButton(forkedRepo);
+              }
+            });
+
+            ideInstance.on('workspace:renamed', (detail) => {
+              if (!detail || !detail.labId || !detail.title) return;
+              const isActive = Boolean(detail.isActive) || (ideInstance && ideInstance.labId === detail.labId);
+              if (!isActive) return;
+              const nextTitle = String(detail.title);
+              updateTopbarWorkspaceLabel(nextTitle);
+              const curSession = loadSessionMeta();
+              if (curSession && curSession.labId === detail.labId) {
+                saveSessionMeta({ ...curSession, title: nextTitle });
+              } else {
+                saveSessionMeta({
+                  mode: ideInstance && ideInstance.repo ? 'repo' : 'workspace',
+                  kind: ideInstance && ideInstance.repo ? 'repo' : 'custom',
+                  ...(ideInstance && ideInstance.repo ? { repo: ideInstance.repo } : {}),
+                  labId: detail.labId,
+                  title: nextTitle
+                });
+              }
+            });
+
+            const onSnapshotUserEdit = () => {
+              maybeAutoForkSharedSnapshot();
+            };
+            ideInstance.on('codelab:change', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-create', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-delete', onSnapshotUserEdit);
+            ideInstance.on('codelab:file-rename', onSnapshotUserEdit);
 
             ideInstance.on('repo:cloned', (detail) => {
               const owner = detail && detail.owner ? String(detail.owner).trim() : '';
@@ -2956,6 +3118,94 @@
         });
       }
 
+      if (topbarWorkspaceLabel && topbarWorkspaceInput) {
+        let renameOriginalTitle = '';
+        let renameCommitted = false;
+
+        const exitInlineRename = (restoreFocus) => {
+          topbarRenameEditing = false;
+          topbarWorkspaceInput.hidden = true;
+          topbarWorkspaceLabel.hidden = false;
+          if (restoreFocus && typeof topbarWorkspaceLabel.focus === 'function') {
+            topbarWorkspaceLabel.focus();
+          }
+        };
+
+        const commitInlineRename = async (restoreFocus) => {
+          if (!topbarRenameEditing || renameCommitted) return;
+          renameCommitted = true;
+          const rawVal = String(topbarWorkspaceInput.value || '');
+          const trimmed = rawVal.trim().slice(0, 80).trim();
+          exitInlineRename(restoreFocus);
+          if (!trimmed || trimmed === renameOriginalTitle) {
+            updateTopbarWorkspaceLabel(renameOriginalTitle);
+            return;
+          }
+          if (ideInstance && typeof ideInstance.renameWorkspace === 'function') {
+            const res = await ideInstance.renameWorkspace(trimmed);
+            if (!res || !res.ok) {
+              updateTopbarWorkspaceLabel(renameOriginalTitle);
+            }
+          } else {
+            updateTopbarWorkspaceLabel(trimmed);
+          }
+        };
+
+        const cancelInlineRename = (restoreFocus) => {
+          if (!topbarRenameEditing) return;
+          renameCommitted = true;
+          updateTopbarWorkspaceLabel(renameOriginalTitle);
+          exitInlineRename(restoreFocus);
+        };
+
+        topbarWorkspaceLabel.addEventListener('click', () => {
+          if (topbarRenameEditing) return;
+          topbarRenameEditing = true;
+          renameCommitted = false;
+          renameOriginalTitle =
+            (ideInstance && ideInstance.title) ||
+            (topbarWorkspaceLabel.textContent || '').trim() ||
+            'cloud-ide';
+          topbarWorkspaceInput.value = renameOriginalTitle;
+          topbarWorkspaceLabel.hidden = true;
+          topbarWorkspaceInput.hidden = false;
+          topbarWorkspaceInput.focus();
+          topbarWorkspaceInput.select();
+        });
+
+        topbarWorkspaceInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            void commitInlineRename(true);
+          } else if (ev.key === 'Escape') {
+            ev.preventDefault();
+            cancelInlineRename(true);
+          }
+        });
+
+        topbarWorkspaceInput.addEventListener('blur', () => {
+          void commitInlineRename(false);
+        });
+      }
+
+      if (forkWorkspaceBtn) {
+        forkWorkspaceBtn.addEventListener('click', () => {
+          if (forkWorkspaceBtn.disabled) return;
+          forkWorkspaceBtn.disabled = true;
+          runWhenCodeLabReady(() => {
+            const ide = ensureIde();
+            closeLandingOverlay(false);
+            if (ide && typeof ide.forkWorkspace === 'function') {
+              Promise.resolve(ide.forkWorkspace()).finally(() => {
+                forkWorkspaceBtn.disabled = false;
+              });
+            } else {
+              forkWorkspaceBtn.disabled = false;
+            }
+          });
+        });
+      }
+
       const landingCloseBtn = document.getElementById('landing-close-btn');
       if (landingCloseBtn) {
         landingCloseBtn.addEventListener('click', () => {
@@ -3020,52 +3270,53 @@
           targetWorkspaceId.startsWith('blank-') ||
           targetWorkspaceId.startsWith('snapshot-');
         const isRepo = targetWorkspaceId.startsWith('repo-');
-        let recoveredRepo = null;
-        let recoveredTitle = null;
-        if (isRepo) {
-          let savedMeta = null;
-          try {
-            const wsStorage =
-              (window.CodeLab && window.CodeLab.WorkspaceStorage)
-              || (window.CodeLab && window.CodeLab.storage)
-              || window.CodeLabWorkspaceStorage
-              || null;
-            if (wsStorage && typeof wsStorage.getWorkspaceMeta === 'function') {
-              savedMeta = wsStorage.getWorkspaceMeta(targetWorkspaceId);
-            }
-          } catch (err) {
-            void err;
-          }
-          const sessionMeta = loadSessionMeta();
-          const matchingSession = sessionMeta && sessionMeta.labId === targetWorkspaceId ? sessionMeta : null;
-          recoveredRepo =
-            (savedMeta && typeof savedMeta.repo === 'string' && savedMeta.repo.trim())
-            || (matchingSession && typeof matchingSession.repo === 'string' && matchingSession.repo.trim())
+        let savedMeta = null;
+        try {
+          const wsStorage =
+            (window.CodeLab && window.CodeLab.WorkspaceStorage)
+            || (window.CodeLab && window.CodeLab.storage)
+            || window.CodeLabWorkspaceStorage
             || null;
-          const metaTitle = savedMeta && typeof savedMeta.title === 'string' ? savedMeta.title.trim() : '';
-          recoveredTitle =
-            (metaTitle && metaTitle !== targetWorkspaceId)
-              ? metaTitle
-              : (recoveredRepo || metaTitle || targetWorkspaceId);
+          if (wsStorage && typeof wsStorage.getWorkspaceMeta === 'function') {
+            savedMeta = wsStorage.getWorkspaceMeta(targetWorkspaceId);
+          }
+        } catch (err) {
+          void err;
         }
+        const sessionMeta = loadSessionMeta();
+        const matchingSession = sessionMeta && sessionMeta.labId === targetWorkspaceId ? sessionMeta : null;
+        const recoveredRepo =
+          (savedMeta && typeof savedMeta.repo === 'string' && savedMeta.repo.trim())
+          || (matchingSession && typeof matchingSession.repo === 'string' && matchingSession.repo.trim())
+          || null;
+        const metaTitle = savedMeta && typeof savedMeta.title === 'string' ? savedMeta.title.trim() : '';
+        const sessionTitle = matchingSession && typeof matchingSession.title === 'string' ? matchingSession.title.trim() : '';
+        const recoveredTitle =
+          (metaTitle && metaTitle !== targetWorkspaceId)
+            ? metaTitle
+            : (sessionTitle && sessionTitle !== targetWorkspaceId)
+              ? sessionTitle
+              : (isRepo ? (recoveredRepo || metaTitle || targetWorkspaceId) : (metaTitle || targetWorkspaceId));
+        const isRepoWorkspace = Boolean(isRepo || recoveredRepo || (savedMeta && savedMeta.kind === 'repo'));
+        const isBlankWorkspace = Boolean(isBlank || (savedMeta && savedMeta.kind === 'blank'));
         const ide = ensureIde(
-          isRepo
+          isRepoWorkspace
             ? {
                 labId: targetWorkspaceId,
                 blank: false,
                 files: {},
                 title: recoveredTitle
               }
-            : { labId: targetWorkspaceId, blank: isBlank, files: {} }
+            : { labId: targetWorkspaceId, blank: isBlankWorkspace, files: {}, title: recoveredTitle }
         );
-        if (isRepo && ide) {
+        if (ide) {
           if (recoveredRepo) {
             ide.repo = recoveredRepo;
           }
           if (recoveredTitle) {
             ide.title = recoveredTitle;
           }
-          if (recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
+          if (isRepoWorkspace && recoveredRepo && typeof ide._registerWorkspaceMetaInStorage === 'function') {
             ide._registerWorkspaceMetaInStorage({
               repo: recoveredRepo,
               title: recoveredTitle,
@@ -3075,22 +3326,22 @@
         }
         hideLandingOverlay({ restoreFocus: false });
         saveSessionMeta(
-          isRepo
+          isRepoWorkspace
             ? {
                 mode: 'repo',
                 kind: 'repo',
                 ...(recoveredRepo ? { repo: recoveredRepo } : {}),
-                labId: targetWorkspaceId
+                labId: targetWorkspaceId,
+                title: recoveredTitle
               }
             : {
-                mode: isBlank ? 'blank' : 'workspace',
-                kind: isBlank ? 'blank' : 'lab',
-                labId: targetWorkspaceId
+                mode: isBlankWorkspace ? 'blank' : 'workspace',
+                kind: isBlankWorkspace ? 'blank' : ((savedMeta && savedMeta.kind) || 'lab'),
+                labId: targetWorkspaceId,
+                title: recoveredTitle
               }
         );
-        if (isRepo) {
-          updateTopbarWorkspaceLabel(recoveredTitle);
-        }
+        updateTopbarWorkspaceLabel(recoveredTitle);
         if (ide) {
           setTimeout(() => {
             const ed = ide._editor || ide.editor;
@@ -3138,6 +3389,8 @@
             title: 'Shared Snapshot',
             files: {}
           });
+          activeSharedSnapshotLabId = snapshotLabId;
+          snapshotForkPromise = null;
           hideLandingOverlay({ restoreFocus: false });
           if (ide) {
             setTimeout(() => {

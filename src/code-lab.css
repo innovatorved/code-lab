@@ -9930,6 +9930,14 @@ dialog.cl-settings-dialog {
   color: var(--cl-fg-muted);
 }
 
+.codelab-welcome__recent-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.codelab-welcome__recent-action,
 .codelab-welcome__recent-delete {
   display: inline-flex;
   align-items: center;
@@ -9947,6 +9955,13 @@ dialog.cl-settings-dialog {
     color 120ms ease,
     background 120ms ease,
     border-color 120ms ease;
+}
+
+.codelab-welcome__recent-action:hover,
+.codelab-welcome__recent-action:focus-visible {
+  color: var(--cl-fg);
+  background: var(--cl-bg-hover);
+  border-color: var(--cl-border);
 }
 
 .codelab-welcome__recent-delete:hover,
@@ -11726,6 +11741,7 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
   border-color: var(--cl-border-strong);
 }
 
+.codelab-recent-ws-action,
 .codelab-recent-ws-delete {
   display: inline-flex;
   align-items: center;
@@ -11742,6 +11758,13 @@ dialog.codelab-dialog ::-webkit-scrollbar-thumb:hover {
     color 120ms ease,
     background 120ms ease,
     border-color 120ms ease;
+}
+
+.codelab-recent-ws-action:hover,
+.codelab-recent-ws-action:focus-visible {
+  color: var(--cl-fg);
+  background: var(--cl-bg-hover);
+  border-color: var(--cl-border-strong);
 }
 
 .codelab-recent-ws-delete:hover,
