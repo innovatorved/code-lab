@@ -2412,15 +2412,6 @@ function createFallbackVfs() {
       const f = files.get(np);
       return f && f.rawBytes instanceof Uint8Array ? f.rawBytes : null;
     },
-    _getAllRawFiles() {
-      const out = {};
-      for (const [k, f] of files.entries()) {
-        if (f && f.rawBytes instanceof Uint8Array) {
-          out[k] = f.rawBytes;
-        }
-      }
-      return out;
-    },
     writeFileSync(p, data) {
       const np = norm(p);
       const parent = PosixPath.dirname(np);
@@ -6010,7 +6001,7 @@ function writeInstallManifests(ctx, directSpecs, installed, isDev) {
     ctx.vfs.writeFileSync(lockPath, JSON.stringify(lockData, null, 2) + '\n');
     if (typeof ctx.emitMutation === 'function') ctx.emitMutation('modify', lockPath);
   } catch (err) {
-    _shellLogger.debug('Could not write package-lock.json during installPackage.', err);
+    _shellLogger.debug('Could not write package-lock.json during installPackageBatch.', err);
   }
 }
 
@@ -6141,33 +6132,6 @@ async function installPackageBatch(pkgSpecs, ctx, opts) {
     installed,
     failed,
     warning
-  };
-}
-
-async function installPackage(pkgSpec, ctx, onLine, opts) {
-  const options = onLine && typeof onLine === 'object' ? onLine : opts || {};
-  const lineCb =
-    typeof onLine === 'function'
-      ? onLine
-      : typeof options.onLine === 'function'
-        ? options.onLine
-        : null;
-  const isDev = Boolean(options.dev);
-  const { name: pkgName } = parsePackageSpec(pkgSpec);
-  if (!pkgName) return { name: null, ok: false, installed: [], warning: null };
-
-  const batch = await installPackageBatch([pkgSpec], ctx, {
-    onLine: lineCb,
-    dev: isDev,
-    deferManifestWrite: Boolean(options.deferManifestWrite)
-  });
-  const direct = batch.directSpecs[0];
-  return {
-    name: pkgName,
-    ok: batch.ok,
-    version: direct ? direct.version : null,
-    installed: batch.installed,
-    warning: batch.warning
   };
 }
 
@@ -7319,7 +7283,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Navigation & Inspection: pwd, cd, ls, stat
   // -----------------------------------------------------------------------
-  async pwd(args, ctx) {
+  async pwd(_args, ctx) {
     const dir = ctx.shell ? ctx.shell.cwd : ctx.cwd;
     return { code: 0, stdout: dir + '\n', stderr: '' };
   },
@@ -7759,7 +7723,7 @@ const COREUTILS = {
     return { code, stdout, stderr };
   },
 
-  async echo(args, ctx) {
+  async echo(args, _ctx) {
     let omitNewline = false;
     let interpretEscapes = false;
     let startIdx = 0;
@@ -7789,7 +7753,7 @@ const COREUTILS = {
     return { code: 0, stdout: out + (omitNewline ? '' : '\n'), stderr: '' };
   },
 
-  async printf(args, ctx) {
+  async printf(args, _ctx) {
     if (args.length === 0) return { code: 0, stdout: '', stderr: '' };
     let fmt = args[0]
       .replace(/\\n/g, '\n')
@@ -7851,7 +7815,6 @@ const COREUTILS = {
     let countOnly = false;
     let filesOnly = false;
     let recursive = false;
-    let extendedRegex = false;
     let pattern = null;
     const fileArgs = [];
 
@@ -7866,7 +7829,7 @@ const COREUTILS = {
           else if (flag === 'c') countOnly = true;
           else if (flag === 'l') filesOnly = true;
           else if (flag === 'r' || flag === 'R') recursive = true;
-          else if (flag === 'E') extendedRegex = true;
+          else if (flag === 'E') continue;
         }
       } else if (pattern === null) {
         pattern = arg;
@@ -8708,12 +8671,11 @@ const COREUTILS = {
   },
 
   async diff(args, ctx) {
-    let unified = false;
     const files = [];
 
     for (const a of args) {
-      if (a === '-u') unified = true;
-      else files.push(a);
+      if (a === '-u') continue;
+      files.push(a);
     }
 
     if (files.length < 2) {
@@ -9070,7 +9032,7 @@ const COREUTILS = {
   // System, Environment & Process Control: env, export, unset, which,
   // whoami, uname, date, sleep, true, false, clear, history, ps, jobs, kill
   // -----------------------------------------------------------------------
-  async env(args, ctx) {
+  async env(_args, ctx) {
     const keys = Object.keys(ctx.env).sort();
     let stdout = '';
     for (const k of keys) {
@@ -9120,7 +9082,7 @@ const COREUTILS = {
     return { code: 0, stdout: '', stderr: '' };
   },
 
-  async which(args, ctx) {
+  async which(args, _ctx) {
     if (args.length === 0) return { code: 1, stdout: '', stderr: '' };
     let stdout = '';
     let code = 0;
@@ -9136,11 +9098,11 @@ const COREUTILS = {
     return { code, stdout, stderr: '' };
   },
 
-  async whoami(args, ctx) {
+  async whoami(_args, ctx) {
     return { code: 0, stdout: `${ctx.env.USER || 'codelab'}\n`, stderr: '' };
   },
 
-  async uname(args, ctx) {
+  async uname(args, _ctx) {
     const a = args.includes('-a');
     if (a) {
       return {
@@ -9152,7 +9114,7 @@ const COREUTILS = {
     return { code: 0, stdout: 'Linux\n', stderr: '' };
   },
 
-  async date(args, ctx) {
+  async date(args, _ctx) {
     const now = new Date();
     if (args.length > 0 && args[0].startsWith('+')) {
       const fmt = args[0].slice(1);
@@ -9233,10 +9195,10 @@ const COREUTILS = {
     return { code: 0, stdout, stderr: '' };
   },
 
-  async ps(args, ctx) {
+  async ps(_args, ctx) {
     let stdout = '  PID TTY          TIME CMD\n';
     stdout += '    1 ?        00:00:00 sh\n';
-    for (const [jobId, job] of ctx.shell.jobs.entries()) {
+    for (const job of ctx.shell.jobs.values()) {
       if (job.status === 'Running') {
         stdout += `${String(job.pid).padStart(5, ' ')} ?        00:00:00 ${job.command}\n`;
       }
@@ -9244,7 +9206,7 @@ const COREUTILS = {
     return { code: 0, stdout, stderr: '' };
   },
 
-  async jobs(args, ctx) {
+  async jobs(_args, ctx) {
     let stdout = '';
     for (const [id, job] of ctx.shell.jobs.entries()) {
       const cleanCmd = String(job.command || '').replace(/\s*&\s*$/, '');
@@ -10800,7 +10762,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Interactive Help: help
   // -----------------------------------------------------------------------
-  async help(args, ctx) {
+  async help(_args, _ctx) {
     let stdout = 'CodeLab POSIX Shell & UNIX Coreutils (Pure-JS Engine)\n\n';
     stdout += 'Filesystem:\n';
     stdout += '  ls [-l -a -la -lh]     List directory contents\n';
@@ -12131,7 +12093,7 @@ const COREUTILS = {
   // -----------------------------------------------------------------------
   // Port Table & HTTP Inspection: ports, curl
   // -----------------------------------------------------------------------
-  async ports(args, ctx) {
+  async ports(_args, ctx) {
     const portTable = ctx.shell && ctx.shell.portTable;
     if (!portTable || typeof portTable.listServers !== 'function') {
       return { code: 0, stdout: 'PORT     PID     NAME\n', stderr: '' };
