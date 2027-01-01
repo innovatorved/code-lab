@@ -527,6 +527,258 @@ async function main() {
     }
   );
 
+  await runTest(
+    '7. Shared a11y-controls helpers enforce ARIA labels, aria-hidden SVGs, Label-in-Name, and aria-pressed sync',
+    () => {
+      const comps = globalThis.CodeLabWorkbenchComponents || {};
+      assert.equal(typeof comps.renderIconButton, 'function');
+      assert.equal(typeof comps.renderToggleButton, 'function');
+      assert.equal(typeof comps.syncToggleButtonState, 'function');
+      assert.equal(typeof comps.renderLabeledButton, 'function');
+      assert.equal(typeof comps.formatPreviewConsoleAriaLabel, 'function');
+
+      assert.throws(
+        () => comps.renderIconButton({ ariaLabel: '   ', iconHtml: '<svg></svg>' }),
+        /ariaLabel/,
+        'renderIconButton must reject empty ariaLabel'
+      );
+
+      const iconHtml = comps.renderIconButton({
+        variant: 'preview',
+        action: 'preview-reload',
+        ariaLabel: 'Reload preview',
+        iconHtml: '<svg width="14" height="14"></svg>'
+      });
+      assert.ok(iconHtml.includes('class="codelab-preview-btn"'));
+      assert.ok(iconHtml.includes('aria-label="Reload preview"'));
+      assert.ok(iconHtml.includes('<svg aria-hidden="true"'));
+
+      const labeledHtml = comps.renderLabeledButton({
+        variant: 'custom',
+        className: 'codelab-guide__expand-btn',
+        label: 'Guide',
+        ariaLabel: 'Expand sidebar',
+        iconHtml: '<svg width="13" height="13"></svg>'
+      });
+      assert.ok(
+        labeledHtml.includes('aria-label="Guide, Expand sidebar"'),
+        'renderLabeledButton must keep visible label inside accessible name'
+      );
+      assert.ok(labeledHtml.includes('<svg aria-hidden="true"'));
+
+      const toggleHtml = comps.renderToggleButton({
+        variant: 'custom',
+        className: 'codelab-segmented__btn',
+        id: 'cl-test-toggle',
+        label: 'Starter',
+        pressed: true
+      });
+      assert.ok(toggleHtml.includes('class="codelab-segmented__btn active"'));
+      assert.ok(toggleHtml.includes('aria-pressed="true"'));
+
+      const el = doc.createElement('button');
+      comps.syncToggleButtonState(el, true, { ariaLabel: 'Preview Console (2 logs)' });
+      assert.equal(el.classList.contains('active'), true);
+      assert.equal(el.getAttribute('aria-pressed'), 'true');
+      assert.equal(el.getAttribute('aria-label'), 'Preview Console (2 logs)');
+      comps.syncToggleButtonState(el, false);
+      assert.equal(el.classList.contains('active'), false);
+      assert.equal(el.getAttribute('aria-pressed'), 'false');
+
+      assert.equal(
+        comps.formatPreviewConsoleAriaLabel({ total: 0, errors: 0, warnings: 0 }),
+        'Preview Console (0 logs)'
+      );
+      assert.equal(
+        comps.formatPreviewConsoleAriaLabel({ total: 3, errors: 1, warnings: 2 }),
+        'Preview Console (3 logs, 1 error, 2 warnings)'
+      );
+    }
+  );
+
+  await runTest(
+    '8. Breadcrumbs render as semantic <nav> landmarks and Guide expand button satisfies Label-in-Name',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'index.js': 'console.log("hello");\n',
+          'utils.js': 'export const x = 1;\n'
+        },
+        steps: [
+          {
+            id: 'step-1',
+            title: 'Step 1',
+            description: 'First guided step'
+          }
+        ]
+      });
+      try {
+        wb._renderBreadcrumbs();
+        const primaryBc = host.querySelector('#cl-breadcrumbs');
+        assert.ok(primaryBc, 'Expected #cl-breadcrumbs to exist');
+        assert.equal(
+          String(primaryBc.tagName || '').toLowerCase(),
+          'nav',
+          '#cl-breadcrumbs must be a semantic <nav> element'
+        );
+        assert.equal(primaryBc.getAttribute('aria-label'), 'Editor Breadcrumbs');
+
+        const expandBtn = host.querySelector('.codelab-guide__expand-btn');
+        assert.ok(expandBtn, 'Expected .codelab-guide__expand-btn in guided lab breadcrumbs');
+        const expandAria = expandBtn.getAttribute('aria-label') || '';
+        assert.ok(
+          expandAria.toLowerCase().startsWith('guide'),
+          `Expected .codelab-guide__expand-btn aria-label to start with "Guide", got "${expandAria}"`
+        );
+        const expandSvg = expandBtn.querySelector('svg');
+        assert.ok(expandSvg, 'Expected decorative SVG in .codelab-guide__expand-btn');
+        assert.equal(
+          expandSvg.getAttribute('aria-hidden'),
+          'true',
+          'Decorative SVG in .codelab-guide__expand-btn must have aria-hidden="true"'
+        );
+
+        wb.splitEditor('horizontal', 'utils.js');
+        const secondaryBc = host.querySelector('#cl-breadcrumbs-secondary');
+        assert.ok(secondaryBc, 'Expected #cl-breadcrumbs-secondary to exist when split');
+        assert.equal(
+          String(secondaryBc.tagName || '').toLowerCase(),
+          'nav',
+          '#cl-breadcrumbs-secondary must be a semantic <nav> element'
+        );
+        assert.equal(secondaryBc.getAttribute('aria-label'), 'Editor Breadcrumbs (Group 2)');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '9. Web Preview toolbar icon buttons have aria-label and toggle buttons sync aria-pressed',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench({
+        files: {
+          'index.html': '<h1>Hello</h1>\n'
+        }
+      });
+      try {
+        wb.switchDrawerTab('preview');
+
+        for (const action of [
+          'preview-back',
+          'preview-forward',
+          'preview-reload',
+          'preview-more-toggle'
+        ]) {
+          const btn = host.querySelector(`[data-cl-action="${action}"]`);
+          assert.ok(btn, `Expected Web Preview button [data-cl-action="${action}"]`);
+          assert.ok(
+            (btn.getAttribute('aria-label') || '').trim().length > 0,
+            `Web Preview button "${action}" must have a non-empty aria-label`
+          );
+        }
+
+        const consoleBtn = host.querySelector('[data-cl-action="preview-console-toggle"]');
+        assert.ok(consoleBtn, 'Expected preview-console-toggle button');
+        assert.equal(consoleBtn.getAttribute('aria-pressed'), 'false');
+        assert.ok(
+          (consoleBtn.getAttribute('aria-label') || '').includes('Preview Console') &&
+            (consoleBtn.getAttribute('aria-label') || '').includes('0 logs'),
+          `Expected preview-console-toggle aria-label to announce Preview Console and count, got "${consoleBtn.getAttribute('aria-label')}"`
+        );
+
+        wb.previewState.consoleLogs = [
+          { level: 'log', text: 'ready', timestamp: Date.now() },
+          { level: 'error', text: 'boom', timestamp: Date.now() }
+        ];
+        wb.previewState.consoleOpen = true;
+        wb._updatePreviewConsoleUI();
+        assert.equal(consoleBtn.getAttribute('aria-pressed'), 'true');
+        assert.equal(consoleBtn.classList.contains('active'), true);
+        assert.ok(
+          (consoleBtn.getAttribute('aria-label') || '').includes('Preview Console') &&
+            (consoleBtn.getAttribute('aria-label') || '').includes('2 logs') &&
+            (consoleBtn.getAttribute('aria-label') || '').includes('1 error'),
+          `Expected updated preview-console-toggle aria-label, got "${consoleBtn.getAttribute('aria-label')}"`
+        );
+
+        const maxBtn = host.querySelector('[data-cl-action="preview-maximize"]');
+        assert.ok(maxBtn, 'Expected preview-maximize button');
+        assert.equal(maxBtn.getAttribute('aria-pressed'), 'false');
+        assert.ok((maxBtn.getAttribute('aria-label') || '').includes('Maximize Preview'));
+        wb._togglePreviewMaximize();
+        assert.equal(maxBtn.getAttribute('aria-pressed'), 'true');
+        assert.equal(maxBtn.classList.contains('active'), true);
+        assert.ok((maxBtn.getAttribute('aria-label') || '').includes('Restore Preview'));
+
+        const dockBtn = host.querySelector('[data-cl-action="preview-dock-toggle"]');
+        assert.ok(dockBtn, 'Expected preview-dock-toggle button');
+        assert.equal(dockBtn.getAttribute('aria-pressed'), 'false');
+
+        const modeBtns = Array.from(host.querySelectorAll('[data-cl-action="preview-mode"]'));
+        assert.equal(modeBtns.length, 3);
+        for (const btn of modeBtns) {
+          assert.ok(
+            (btn.getAttribute('aria-label') || '').trim().length > 0,
+            'preview-mode button must have non-empty aria-label'
+          );
+          assert.equal(
+            btn.getAttribute('aria-pressed'),
+            btn.dataset.mode === 'desktop' ? 'true' : 'false'
+          );
+        }
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '10. Diff editor Starter and Solution toggles expose accurate aria-pressed state',
+    () => {
+      const diffMod = require('../dist/chunks/diff-editor.js');
+      const DiffManager = diffMod && diffMod.CodeLabDiffEditorManager;
+      assert.equal(typeof DiffManager, 'function', 'Expected CodeLabDiffEditorManager from chunk');
+
+      const { host, wb, cleanup } = mountWorkbench({
+        files: { 'index.js': 'const a = 2;\n' }
+      });
+      try {
+        wb.starterFiles = { 'index.js': 'const a = 1;\n' };
+        wb.solutionFiles = { 'index.js': 'const a = 3;\n' };
+        wb.monaco = {
+          editor: {
+            createDiffEditor: () => ({
+              setModel() {},
+              dispose() {}
+            }),
+            createModel: (val) => ({
+              getValue: () => val,
+              onDidChangeContent() {},
+              dispose() {}
+            })
+          }
+        };
+
+        const mgr = new DiffManager(wb);
+        assert.equal(mgr.openInlineDiff('index.js', 'starter'), true);
+        const starterBtn = host.querySelector('#cl-diff-toggle-starter');
+        const solutionBtn = host.querySelector('#cl-diff-toggle-solution');
+        assert.ok(starterBtn && solutionBtn, 'Expected Starter and Solution diff toggle buttons');
+        assert.equal(starterBtn.getAttribute('aria-pressed'), 'true');
+        assert.equal(solutionBtn.getAttribute('aria-pressed'), 'false');
+
+        assert.equal(mgr.openInlineDiff('index.js', 'solution'), true);
+        const starterBtn2 = host.querySelector('#cl-diff-toggle-starter');
+        const solutionBtn2 = host.querySelector('#cl-diff-toggle-solution');
+        assert.equal(starterBtn2.getAttribute('aria-pressed'), 'false');
+        assert.equal(solutionBtn2.getAttribute('aria-pressed'), 'true');
+        mgr.closeInlineDiff();
+      } finally {
+        cleanup();
+      }
+    }
+  );
   console.log(`\nAccessibility Regression Suite Complete: ${passed} passed, ${failed} failed\n`);
   if (failed > 0) process.exit(1);
 }

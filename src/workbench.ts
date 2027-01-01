@@ -1593,6 +1593,13 @@ const _wbComponents =
   {};
 
 const CL_ICONS = Object.assign({}, (_wbComponents && _wbComponents.CL_ICONS) || {});
+const {
+  renderIconButton,
+  renderToggleButton,
+  syncToggleButtonState,
+  renderLabeledButton,
+  formatPreviewConsoleAriaLabel
+} = _wbComponents;
 
 let _workbenchInstanceCounter = 0;
 const _fallbackStorage = new Map();
@@ -3104,7 +3111,7 @@ class CodeLabWorkbench {
             <div class="codelab-tabs codelab-file-tabs" id="cl-tabs-secondary" data-editor-group="secondary"></div>
             <div class="codelab-tabs-actions" id="cl-file-tabs-actions-secondary"></div>
           </div>
-          <div class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></div>
+          <nav class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></nav>
           <div class="codelab-editor-wrap" id="cl-editor-panel-secondary" role="tabpanel">
             <span class="codelab-sr-only" id="cl-monaco-editor-secondary-hint">${escapeHtml(this._getTabEscapeHintText('escape'))}</span>
             <div class="codelab-monaco-host" id="cl-monaco-host-secondary"></div>
@@ -10464,7 +10471,7 @@ class CodeLabWorkbench {
                       </div>
                     </div>
                   </div>
-                  <div class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></div>
+                  <nav class="codelab-breadcrumbs" id="cl-breadcrumbs" aria-label="Editor Breadcrumbs"></nav>
                   <div class="codelab-conflict-banner" id="cl-conflict-banner" role="region" aria-label="Merge Conflict Actions" hidden style="display:none"></div>
                   <div class="codelab-editor-wrap" id="cl-editor-panel" role="tabpanel">
                     <span class="codelab-sr-only" id="cl-monaco-editor-hint">${escapeHtml(this._getTabEscapeHintText('escape'))}</span>
@@ -10936,14 +10943,16 @@ class CodeLabWorkbench {
     if (host.style) host.style.display = '';
 
     const expandBtnHtml = this.hasGuidedLab
-      ? `
-        <button type="button" class="codelab-guide__expand-btn" data-cl-action="toggle-guide" title="Expand sidebar" aria-label="Expand sidebar">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
-          </svg>
-          <span>Guide</span>
-        </button>
-      `
+      ? renderLabeledButton({
+          variant: 'custom',
+          className: 'codelab-guide__expand-btn',
+          action: 'toggle-guide',
+          label: 'Guide',
+          ariaLabel: 'Guide, expand sidebar',
+          title: 'Expand sidebar',
+          iconHtml:
+            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>'
+        })
       : '';
 
     const switcherHtml = showFolderSwitcher
@@ -20052,11 +20061,13 @@ class CodeLabWorkbench {
       ? this.container.querySelector('[data-cl-action="preview-maximize"]')
       : null;
     if (maxBtn) {
-      maxBtn.classList.toggle('active', Boolean(this.previewState.maximized));
-      maxBtn.setAttribute('aria-pressed', this.previewState.maximized ? 'true' : 'false');
+      const maxLabel = this.previewState.maximized ? 'Restore Preview' : 'Maximize Preview';
+      syncToggleButtonState(maxBtn, Boolean(this.previewState.maximized), {
+        ariaLabel: maxLabel
+      });
       const labelEl = maxBtn.querySelector('.codelab-toolbar-overflow__label');
       if (labelEl) {
-        labelEl.textContent = this.previewState.maximized ? 'Restore Preview' : 'Maximize Preview';
+        labelEl.textContent = maxLabel;
       }
     }
     if (this.previewState.consoleOpen) {
@@ -20812,7 +20823,13 @@ class CodeLabWorkbench {
       }
     }
     if (consoleBtn) {
-      consoleBtn.classList.toggle('active', Boolean(this.previewState.consoleOpen));
+      syncToggleButtonState(consoleBtn, Boolean(this.previewState.consoleOpen), {
+        ariaLabel: formatPreviewConsoleAriaLabel({
+          total: logs.length,
+          errors: errorCount,
+          warnings: warnCount
+        })
+      });
       consoleBtn.classList.toggle('has-errors', errorCount > 0);
       consoleBtn.classList.toggle('has-warnings', errorCount === 0 && warnCount > 0);
       consoleBtn.setAttribute('aria-expanded', this.previewState.consoleOpen ? 'true' : 'false');
@@ -20970,8 +20987,7 @@ class CodeLabWorkbench {
     const modeBtns = this.container.querySelectorAll('[data-cl-action="preview-mode"]');
     for (const btn of modeBtns) {
       const isActive = btn.dataset && btn.dataset.mode === this.previewState.frameMode;
-      btn.classList.toggle('active', isActive);
-      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      syncToggleButtonState(btn, Boolean(isActive));
     }
     const isDesktop = this.previewState.frameMode === 'desktop';
     const widthInput = this.container.querySelector('#cl-preview-width-input');
@@ -20992,8 +21008,7 @@ class CodeLabWorkbench {
     if (rotateBtn) {
       rotateBtn.disabled = isDesktop;
       const isLandscape = !isDesktop && this.previewState.orientation === 'landscape';
-      rotateBtn.classList.toggle('active', isLandscape);
-      rotateBtn.setAttribute('aria-pressed', isLandscape ? 'true' : 'false');
+      syncToggleButtonState(rotateBtn, isLandscape);
     }
     const zoomSelect = this.container.querySelector('#cl-preview-zoom-select');
     if (zoomSelect) {
@@ -21146,14 +21161,14 @@ class CodeLabWorkbench {
     let initialErrorCount = 0;
     let initialWarnCount = 0;
     for (const entry of logs) {
-      if (entry.level === 'error') initialErrorCount += 1;
-      else if (entry.level === 'warn') initialWarnCount += 1;
+      if (entry && entry.level === 'error') initialErrorCount += 1;
+      else if (entry && entry.level === 'warn') initialWarnCount += 1;
     }
-    const consoleToggleLabel = this._formatPreviewConsoleToggleLabel(
-      logsCount,
-      initialErrorCount,
-      initialWarnCount
-    );
+    const consoleToggleAriaLabel = formatPreviewConsoleAriaLabel({
+      total: logsCount,
+      errors: initialErrorCount,
+      warnings: initialWarnCount
+    });
     const isSplit = this.previewState.dockMode === 'split';
     const autoReloadEnabled = this._isPreviewAutoReloadEnabled();
     const isStale = Boolean(this.previewState.stale);
@@ -21163,27 +21178,67 @@ class CodeLabWorkbench {
     const popoutTitle = swReady
       ? 'Open in a new browser tab'
       : 'Pop Out unavailable: requires the preview service worker (preview-sw.js) to serve /__preview/ URLs.';
+    const maximizeLabel = this.previewState.maximized ? 'Restore Preview' : 'Maximize Preview';
 
     targetHost.innerHTML = `
         <div class="codelab-preview ${this.previewState.maximized ? 'is-maximized' : ''} ${this.previewState.consoleOpen ? 'has-console-open' : ''}">
           <div class="codelab-preview-chrome">
             <div class="codelab-preview-nav">
-              <button type="button" class="codelab-preview-btn" data-cl-action="preview-back" title="Back" aria-label="Back" ${this.previewHistoryIdx <= 0 ? 'disabled' : ''}>${CL_ICONS.arrowLeft || '←'}</button>
-              <button type="button" class="codelab-preview-btn" data-cl-action="preview-forward" title="Forward" aria-label="Forward" ${this.previewHistoryIdx >= this.previewHistory.length - 1 ? 'disabled' : ''}>${CL_ICONS.arrowRight || '→'}</button>
-              <button type="button" class="codelab-preview-btn codelab-preview-reload-btn ${isStale ? 'has-pending-changes' : ''}" data-cl-action="preview-reload" title="${isStale ? 'Reload preview (pending changes)' : 'Reload'}" aria-label="${isStale ? 'Reload preview, pending changes' : 'Reload preview'}">${CL_ICONS.refresh || '⟳'}<span class="codelab-preview-reload-badge" id="cl-preview-reload-badge" aria-hidden="true" ${isStale ? '' : 'hidden'}></span></button>
+              ${renderIconButton({
+                variant: 'preview',
+                action: 'preview-back',
+                ariaLabel: 'Back',
+                title: 'Back',
+                disabled: this.previewHistoryIdx <= 0,
+                iconHtml: CL_ICONS.arrowLeft || '←'
+              })}
+              ${renderIconButton({
+                variant: 'preview',
+                action: 'preview-forward',
+                ariaLabel: 'Forward',
+                title: 'Forward',
+                disabled: this.previewHistoryIdx >= this.previewHistory.length - 1,
+                iconHtml: CL_ICONS.arrowRight || '→'
+              })}
+              ${renderIconButton({
+                variant: 'preview',
+                className: `codelab-preview-reload-btn ${isStale ? 'has-pending-changes' : ''}`,
+                action: 'preview-reload',
+                ariaLabel: isStale ? 'Reload preview, pending changes' : 'Reload preview',
+                title: isStale ? 'Reload preview (pending changes)' : 'Reload',
+                iconHtml: CL_ICONS.refresh || '⟳',
+                suffixHtml: `<span class="codelab-preview-reload-badge" id="cl-preview-reload-badge" aria-hidden="true" ${isStale ? '' : 'hidden'}></span>`
+              })}
             </div>
             <div class="codelab-preview-url-wrap">
               <input type="text" class="codelab-preview-url-input" id="cl-preview-url-input" value="${escapeHtml(this.previewState.url)}" placeholder="127.0.0.1:3000/ or https://example.com" aria-label="Preview URL" title="Localhost/virtual ports load in-frame; public URLs open in a new tab" />
               <span class="codelab-preview-port-badge" id="cl-preview-port-badge" title="Active preview port" ${activePort ? '' : 'hidden'}>${activePort ? `:${activePort}` : ''}</span>
             </div>
             <span class="codelab-preview-csp codelab-preview-csp--blocked" id="cl-preview-csp-status" role="status" hidden></span>
-            <button type="button" class="codelab-preview-btn ${this.previewState.consoleOpen ? 'active' : ''}" id="cl-preview-console-toggle" data-cl-action="preview-console-toggle" title="Toggle Preview Console" aria-label="${escapeHtml(consoleToggleLabel)}" aria-expanded="${this.previewState.consoleOpen ? 'true' : 'false'}" aria-controls="cl-preview-console">
-              ${CL_ICONS.terminal || '>_'} <span class="codelab-preview-console-pill" id="cl-preview-console-pill" aria-hidden="true">${logsCount}</span>
-            </button>
+            ${renderToggleButton({
+              variant: 'preview',
+              id: 'cl-preview-console-toggle',
+              action: 'preview-console-toggle',
+              pressed: Boolean(this.previewState.consoleOpen),
+              ariaLabel: consoleToggleAriaLabel,
+              ariaExpanded: Boolean(this.previewState.consoleOpen),
+              ariaControls: 'cl-preview-console',
+              title: 'Toggle Preview Console',
+              contentHtml: `${CL_ICONS.terminal || '&gt;_'} <span class="codelab-preview-console-pill" id="cl-preview-console-pill" aria-hidden="true">${logsCount}</span>`
+            })}
             <div class="codelab-preview-more" id="cl-preview-more">
-              <button type="button" class="codelab-preview-btn codelab-preview-more__btn" id="cl-preview-more-btn" data-cl-action="preview-more-toggle" aria-haspopup="dialog" aria-expanded="${moreOpen ? 'true' : 'false'}" aria-controls="cl-preview-more-popover" title="Preview settings &amp; more actions" aria-label="More preview options">
-                ${CL_ICONS.moreVertical || CL_ICONS.more || '⋮'}
-              </button>
+              ${renderIconButton({
+                variant: 'preview',
+                className: 'codelab-preview-more__btn',
+                id: 'cl-preview-more-btn',
+                action: 'preview-more-toggle',
+                ariaHaspopup: 'dialog',
+                ariaExpanded: moreOpen,
+                ariaControls: 'cl-preview-more-popover',
+                title: 'Preview settings & more actions',
+                ariaLabel: 'More preview options',
+                iconHtml: CL_ICONS.moreVertical || CL_ICONS.more || '⋮'
+              })}
               <div class="codelab-toolbar-overflow__menu codelab-preview-more__popover ${moreOpen ? 'open' : ''}" id="cl-preview-more-popover" role="dialog" aria-label="Preview settings" ${moreOpen ? '' : 'hidden'}>
                 <div class="codelab-toolbar-overflow__section">
                   <label class="codelab-toolbar-overflow__heading" for="cl-preview-port-select">Port</label>
@@ -21197,17 +21252,36 @@ class CodeLabWorkbench {
                       ['tablet', 'Tablet', CL_ICONS.tablet],
                       ['mobile', 'Mobile', CL_ICONS.smartphone]
                     ]
-                      .map(([m, lbl, ic]) => {
-                        const act = this.previewState.frameMode === m;
-                        return `<button type="button" class="codelab-toolbar-overflow__pill ${act ? 'active' : ''}" data-cl-action="preview-mode" data-mode="${m}" aria-pressed="${act}" title="${lbl}">${ic}<span>${lbl}</span></button>`;
-                      })
+                      .map(([m, lbl, ic]) =>
+                        renderToggleButton({
+                          variant: 'custom',
+                          className: 'codelab-toolbar-overflow__pill',
+                          action: 'preview-mode',
+                          dataset: { mode: m },
+                          pressed: this.previewState.frameMode === m,
+                          title: lbl,
+                          ariaLabel: lbl,
+                          iconHtml: ic,
+                          label: lbl
+                        })
+                      )
                       .join('')}
                   </div>
                   <div class="codelab-preview-viewport-controls">
                     <input type="number" class="codelab-preview-dim-input" id="cl-preview-width-input" data-cl-action="preview-width-change" min="240" max="2560" step="1" value="${this.previewState.frameMode !== 'desktop' && this.previewState.viewportWidth ? this.previewState.viewportWidth : ''}" placeholder="W" aria-label="Viewport width (px)" title="Viewport width (240–2560px)" />
                     <span class="codelab-preview-dim-sep" aria-hidden="true">×</span>
                     <input type="number" class="codelab-preview-dim-input" id="cl-preview-height-input" data-cl-action="preview-height-change" min="240" max="2560" step="1" value="${this.previewState.frameMode !== 'desktop' && this.previewState.viewportHeight ? this.previewState.viewportHeight : ''}" placeholder="H" aria-label="Viewport height (px)" title="Viewport height (240–2560px)" />
-                    <button type="button" class="codelab-preview-btn ${this.previewState.frameMode !== 'desktop' && this.previewState.orientation === 'landscape' ? 'active' : ''}" data-cl-action="preview-rotate" aria-label="Rotate viewport" aria-pressed="${this.previewState.frameMode !== 'desktop' && this.previewState.orientation === 'landscape' ? 'true' : 'false'}" title="Rotate viewport" ${this.previewState.frameMode === 'desktop' ? 'disabled' : ''}>${CL_ICONS.rotate || '↻'}</button>
+                    ${renderToggleButton({
+                      variant: 'preview',
+                      action: 'preview-rotate',
+                      pressed:
+                        this.previewState.frameMode !== 'desktop' &&
+                        this.previewState.orientation === 'landscape',
+                      ariaLabel: 'Rotate viewport',
+                      title: 'Rotate viewport',
+                      disabled: this.previewState.frameMode === 'desktop',
+                      iconHtml: CL_ICONS.rotate || '↻'
+                    })}
                     <select class="codelab-preview-zoom-select" id="cl-preview-zoom-select" data-cl-action="preview-zoom-change" aria-label="Viewport zoom" title="Viewport zoom">
                       <option value="auto" ${this.previewState.zoomMode === 'auto' ? 'selected' : ''}>Auto</option>
                       <option value="0.5" ${Number(this.previewState.zoomMode) === 0.5 ? 'selected' : ''}>50%</option>
@@ -21219,18 +21293,35 @@ class CodeLabWorkbench {
                 </div>
                 <div class="codelab-toolbar-overflow__divider"></div>
                 <div class="codelab-toolbar-overflow__actions">
-                  <button type="button" class="codelab-toolbar-overflow__item ${autoReloadEnabled ? 'active' : ''}" data-cl-action="preview-auto-reload-toggle" aria-pressed="${autoReloadEnabled ? 'true' : 'false'}" title="${autoReloadEnabled ? 'Auto-Reload is ON — click to pause live reloads while editing' : 'Auto-Reload is paused — click to resume live reloads'}">
-                    <span class="codelab-preview-auto-dot" aria-hidden="true"></span>
-                    <span class="codelab-toolbar-overflow__label codelab-preview-auto-label">${autoReloadEnabled ? 'Auto-Reload' : 'Auto-Reload: Off'}</span>
-                  </button>
-                  <button type="button" class="codelab-toolbar-overflow__item ${isSplit ? 'active' : ''}" data-cl-action="preview-dock-toggle" title="${isSplit ? 'Dock Preview to Bottom Drawer' : 'Dock Preview to Right Split Pane'}">
-                    <span class="codelab-toolbar-overflow__icon">${CL_ICONS.layout || '◫'}</span>
-                    <span class="codelab-toolbar-overflow__label">${isSplit ? 'Dock Bottom' : 'Dock Right'}</span>
-                  </button>
-                  <button type="button" class="codelab-toolbar-overflow__item ${this.previewState.maximized ? 'active' : ''}" data-cl-action="preview-maximize" aria-pressed="${this.previewState.maximized ? 'true' : 'false'}" title="Maximize / Restore Preview">
-                    <span class="codelab-toolbar-overflow__icon">${CL_ICONS.maximize || '⛶'}</span>
-                    <span class="codelab-toolbar-overflow__label">${this.previewState.maximized ? 'Restore Preview' : 'Maximize Preview'}</span>
-                  </button>
+                  ${renderToggleButton({
+                    variant: 'custom',
+                    className: 'codelab-toolbar-overflow__item',
+                    action: 'preview-auto-reload-toggle',
+                    pressed: autoReloadEnabled,
+                    title: autoReloadEnabled
+                      ? 'Auto-Reload is ON — click to pause live reloads while editing'
+                      : 'Auto-Reload is paused — click to resume live reloads',
+                    contentHtml: `<span class="codelab-preview-auto-dot" aria-hidden="true"></span><span class="codelab-toolbar-overflow__label codelab-preview-auto-label">${autoReloadEnabled ? 'Auto-Reload' : 'Auto-Reload: Off'}</span>`
+                  })}
+                  ${renderToggleButton({
+                    variant: 'custom',
+                    className: 'codelab-toolbar-overflow__item',
+                    action: 'preview-dock-toggle',
+                    pressed: isSplit,
+                    title: isSplit
+                      ? 'Dock Preview to Bottom Drawer'
+                      : 'Dock Preview to Right Split Pane',
+                    contentHtml: `<span class="codelab-toolbar-overflow__icon">${CL_ICONS.layout || '◫'}</span><span class="codelab-toolbar-overflow__label">${isSplit ? 'Dock Bottom' : 'Dock Right'}</span>`
+                  })}
+                  ${renderToggleButton({
+                    variant: 'custom',
+                    className: 'codelab-toolbar-overflow__item',
+                    action: 'preview-maximize',
+                    pressed: Boolean(this.previewState.maximized),
+                    ariaLabel: maximizeLabel,
+                    title: 'Maximize / Restore Preview',
+                    contentHtml: `<span class="codelab-toolbar-overflow__icon">${CL_ICONS.maximize || '⛶'}</span><span class="codelab-toolbar-overflow__label">${maximizeLabel}</span>`
+                  })}
                   <button type="button" class="codelab-toolbar-overflow__item" data-cl-action="preview-popout" title="${escapeHtml(popoutTitle)}" ${swReady ? '' : 'disabled aria-disabled="true"'}>
                     <span class="codelab-toolbar-overflow__icon">${CL_ICONS.externalLink || '↗'}</span>
                     <span class="codelab-toolbar-overflow__label">Pop Out</span>
