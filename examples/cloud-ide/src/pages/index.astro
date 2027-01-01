@@ -14,9 +14,20 @@
   <script is:inline>
     (function () {
       try {
-        var saved = localStorage.getItem('codelab:cloud-ide:theme');
-        if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
-          document.documentElement.setAttribute('data-theme', saved);
+        var params = new URLSearchParams(window.location.search || '');
+        var embedRaw = (params.get('embed') || '').trim().toLowerCase();
+        if (embedRaw === '1' || embedRaw === 'true') {
+          document.documentElement.classList.add('is-embed');
+          document.documentElement.setAttribute('data-embed', '1');
+        }
+        var urlTheme = (params.get('theme') || '').trim().toLowerCase();
+        if (urlTheme === 'light' || urlTheme === 'dark' || urlTheme === 'high-contrast') {
+          document.documentElement.setAttribute('data-theme', urlTheme);
+        } else {
+          var saved = localStorage.getItem('codelab:cloud-ide:theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'high-contrast') {
+            document.documentElement.setAttribute('data-theme', saved);
+          }
         }
       } catch (_err) {
         void _err;
@@ -1240,6 +1251,130 @@
       inset: 0;
       z-index: 900;
     }
+
+    html.is-embed .cloud-topbar {
+      display: none !important;
+    }
+
+    html.is-embed .app-main {
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    .embed-open-link {
+      position: fixed;
+      right: 14px;
+      bottom: 34px;
+      z-index: 750;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border, #686870);
+      background: var(--surface, #18181a);
+      color: var(--fg, #f4f4f5);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      text-decoration: none;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+
+    .embed-open-link:hover {
+      transform: translateY(-1px);
+      border-color: var(--border-strong, #82828c);
+    }
+
+    .embed-open-link[hidden] {
+      display: none !important;
+    }
+
+    .embed-ctl-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg, #0f0f10);
+      color: var(--fg, #f4f4f5);
+    }
+
+    .embed-ctl-overlay[hidden] {
+      display: none !important;
+    }
+
+    .embed-ctl-card {
+      width: 100%;
+      max-width: 440px;
+      padding: 28px 24px;
+      border-radius: 14px;
+      border: 1px solid var(--border, #686870);
+      background: var(--surface, #18181a);
+      text-align: center;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+    }
+
+    .embed-ctl-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border, #686870);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--fg-muted, #a1a1aa);
+      margin-bottom: 12px;
+    }
+
+    .embed-ctl-title {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--fg, #f4f4f5);
+    }
+
+    .embed-ctl-desc {
+      margin: 0 0 20px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--fg-muted, #a1a1aa);
+    }
+
+    .embed-ctl-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .embed-ctl-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 1px solid #2f6feb;
+      background: #2f6feb;
+      color: #ffffff;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .embed-ctl-btn:hover {
+      background: #388bfd;
+      border-color: #388bfd;
+    }
   </style>
 </head>
 <body>
@@ -1261,9 +1396,9 @@
       <span class="cloud-topbar__workspace" id="cloud-topbar-workspace" title="Active workspace">cloud-ide</span>
     </div>
     <div class="cloud-topbar__right">
-      <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="copy-badge-btn" hidden aria-label="Copy Open in CodeLab Markdown badge" title="Copy Open in CodeLab Markdown badge">
-        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <span id="copy-badge-label">Copy Badge</span>
+      <button type="button" class="cloud-topbar__btn" id="share-embed-btn" aria-label="Share or Embed workspace" title="Share link or generate iframe embed">
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        <span id="share-embed-label">Share</span>
       </button>
       <button type="button" class="cloud-topbar__btn cloud-topbar__btn--subtle" id="open-welcome-btn" aria-label="Open Welcome Tab" title="Open Welcome Tab">
         <span>Welcome</span>
@@ -1405,8 +1540,29 @@
       <button type="button" class="truncation-banner-dismiss" id="truncation-banner-dismiss" aria-label="Dismiss truncation warning">Dismiss</button>
     </div>
 
+    <!-- Click-to-Load Gate for ?ctl=1 Embeds -->
+    <div class="embed-ctl-overlay" id="embed-ctl-overlay" hidden role="region" aria-label="Click to load CodeLab sandbox">
+      <div class="embed-ctl-card">
+        <div class="embed-ctl-badge">CodeLab Sandbox</div>
+        <h2 class="embed-ctl-title" id="embed-ctl-title">Interactive Sandbox Ready</h2>
+        <p class="embed-ctl-desc" id="embed-ctl-desc">Click below to boot the browser IDE and hydrate this workspace.</p>
+        <div class="embed-ctl-actions">
+          <button type="button" class="embed-ctl-btn" id="embed-ctl-launch-btn">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Run in CodeLab</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Fullscreen CodeLab Workbench Mount -->
     <div id="codelab-mount"></div>
+
+    <!-- Compact Open in CodeLab Link for ?embed=1 -->
+    <a class="embed-open-link" id="embed-open-codelab-link" href="/" target="_blank" rel="noopener noreferrer" hidden aria-label="Open full workspace in CodeLab">
+      <span>Open in CodeLab</span>
+      <span aria-hidden="true">&nearr;</span>
+    </a>
   </main>
 
   <script is:inline>
@@ -1435,8 +1591,13 @@
       const openEmptyBtn = document.getElementById('open-empty-btn');
       const openLauncherBtn = document.getElementById('open-launcher-btn');
       const openWelcomeBtn = document.getElementById('open-welcome-btn');
-      const copyBadgeBtn = document.getElementById('copy-badge-btn');
-      const copyBadgeLabel = document.getElementById('copy-badge-label');
+      const cloudTopbar = document.getElementById('cloud-topbar');
+      const shareEmbedBtn = document.getElementById('share-embed-btn');
+      const embedOpenLink = document.getElementById('embed-open-codelab-link');
+      const embedCtlOverlay = document.getElementById('embed-ctl-overlay');
+      const embedCtlTitle = document.getElementById('embed-ctl-title');
+      const embedCtlDesc = document.getElementById('embed-ctl-desc');
+      const embedCtlLaunchBtn = document.getElementById('embed-ctl-launch-btn');
       const starterSearchInput = document.getElementById('landing-starter-search');
       const starterCategoriesEl = document.getElementById('landing-starter-categories');
       const starterGridEl = document.getElementById('landing-starter-grid');
@@ -1778,73 +1939,112 @@
         };
       }
 
-      let copyBadgeResetTimer = null;
+      let activeShareRepo = '';
+
+      function parseEmbedBoolParam(raw) {
+        if (raw === null || raw === undefined) return undefined;
+        const norm = String(raw).trim().toLowerCase();
+        if (norm === '1' || norm === 'true') return true;
+        if (norm === '0' || norm === 'false') return false;
+        return undefined;
+      }
+
+      function sanitizeEmbedFileParam(raw) {
+        if (typeof raw !== 'string') return null;
+        const trimmed = raw.trim().replace(/^(\.\/|\/)+/, '');
+        if (!trimmed || trimmed.length > 512) return null;
+        if (/[\x00-\x1f\x7f<>"'\\]/.test(trimmed)) return null;
+        const parts = trimmed.split('/');
+        if (parts.some((p) => p === '..' || p === '.')) return null;
+        return trimmed;
+      }
+
+      function parseCloudEmbedParams(searchStr) {
+        const params = new URLSearchParams(searchStr || '');
+        const viewRaw = (params.get('view') || '').trim().toLowerCase();
+        const themeRaw = (params.get('theme') || '').trim().toLowerCase();
+        return {
+          embed: parseEmbedBoolParam(params.get('embed')) === true,
+          file: sanitizeEmbedFileParam(params.get('file')),
+          view: viewRaw === 'editor' || viewRaw === 'preview' || viewRaw === 'both' ? viewRaw : null,
+          theme:
+            themeRaw === 'dark' ||
+            themeRaw === 'light' ||
+            themeRaw === 'high-contrast' ||
+            themeRaw === 'auto'
+              ? themeRaw
+              : null,
+          hideExplorer: parseEmbedBoolParam(params.get('hideExplorer')),
+          hideTerminal: parseEmbedBoolParam(params.get('hideTerminal')),
+          ctl: parseEmbedBoolParam(params.get('ctl')) === true
+        };
+      }
+
+      const embedConfig = parseCloudEmbedParams(window.location.search);
+
+      function buildOpenInCodeLabUrl() {
+        try {
+          const u = new URL(window.location.href);
+          u.searchParams.delete('embed');
+          u.searchParams.delete('ctl');
+          for (const k of ['token', 'access_token', 'github_token', 'gh_token', 'auth', 'secret']) {
+            u.searchParams.delete(k);
+          }
+          return u.toString();
+        } catch (_err) {
+          void _err;
+          return '/';
+        }
+      }
+
+      function syncEmbedChrome() {
+        if (embedConfig.embed) {
+          document.documentElement.classList.add('is-embed');
+          document.documentElement.setAttribute('data-embed', '1');
+          if (cloudTopbar) cloudTopbar.hidden = true;
+          if (embedOpenLink) {
+            embedOpenLink.href = buildOpenInCodeLabUrl();
+            embedOpenLink.hidden = false;
+          }
+        } else {
+          document.documentElement.classList.remove('is-embed');
+          document.documentElement.removeAttribute('data-embed');
+          if (cloudTopbar) cloudTopbar.hidden = false;
+          if (embedOpenLink) embedOpenLink.hidden = true;
+        }
+      }
+
+      syncEmbedChrome();
 
       function updateCopyBadgeButton(repoSpec) {
-        if (!copyBadgeBtn) return;
         const parsed = repoSpec ? parseGitHubRepoSpecFallback(String(repoSpec)) : null;
         if (!parsed || !parsed.owner || !parsed.repo) {
-          copyBadgeBtn.hidden = true;
-          delete copyBadgeBtn.dataset.badgeMarkdown;
-          delete copyBadgeBtn.dataset.badgeUrl;
+          activeShareRepo = '';
           return;
         }
         const rawTail = String(repoSpec).replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^\/+|\/+$/g, '');
-        const canonicalTail = buildGitHubCanonicalTail(parsed, rawTail);
-        const origin = window.location.origin && window.location.origin !== 'null'
-          ? window.location.origin
-          : 'https://code-lab.vedgupta.in';
-        const badgeUrl = `${origin}/github/${canonicalTail}`;
-        const badgeMarkdown = `[![Open in CodeLab](https://img.shields.io/badge/Open%20in-CodeLab-2f6feb?logo=github)](${badgeUrl})`;
-        copyBadgeBtn.hidden = false;
-        copyBadgeBtn.dataset.badgeUrl = badgeUrl;
-        copyBadgeBtn.dataset.badgeMarkdown = badgeMarkdown;
-        copyBadgeBtn.setAttribute('title', `Copy Open in CodeLab Markdown badge for ${parsed.owner}/${parsed.repo}`);
+        activeShareRepo = buildGitHubCanonicalTail(parsed, rawTail);
       }
 
-      if (copyBadgeBtn) {
-        copyBadgeBtn.addEventListener('click', () => {
-          const snippet = copyBadgeBtn.dataset.badgeMarkdown || '';
-          if (!snippet) return;
-          const finishCopy = () => {
-            if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copied!';
-            if (copyBadgeResetTimer) clearTimeout(copyBadgeResetTimer);
-            copyBadgeResetTimer = setTimeout(() => {
-              if (copyBadgeLabel) copyBadgeLabel.textContent = 'Copy Badge';
-            }, 1800);
-          };
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(snippet).then(finishCopy).catch(() => {
-              try {
-                const ta = document.createElement('textarea');
-                ta.value = snippet;
-                ta.setAttribute('readonly', '');
-                ta.style.position = 'fixed';
-                ta.style.opacity = '0';
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand('copy');
-                document.body.removeChild(ta);
-                finishCopy();
-              } catch (err) {
-                void err;
-              }
-            });
-          } else {
-            try {
-              const ta = document.createElement('textarea');
-              ta.value = snippet;
-              ta.setAttribute('readonly', '');
-              ta.style.position = 'fixed';
-              ta.style.opacity = '0';
-              document.body.appendChild(ta);
-              ta.select();
-              document.execCommand('copy');
-              document.body.removeChild(ta);
-              finishCopy();
-            } catch (err) {
-              void err;
+      if (shareEmbedBtn) {
+        shareEmbedBtn.addEventListener('click', () => {
+          const openModal = () => {
+            const ide = ideInstance || ensureIde();
+            if (!ide) return;
+            const opts = {
+              canonicalUrl: buildOpenInCodeLabUrl(),
+              repo: activeShareRepo || (ide && ide.repo) || ''
+            };
+            if (typeof ide.openShareDialog === 'function') {
+              ide.openShareDialog(opts);
+            } else if (typeof ide.shareSnapshot === 'function') {
+              ide.shareSnapshot();
             }
+          };
+          if (window.CodeLab) {
+            openModal();
+          } else {
+            runWhenCodeLabReady(openModal);
           }
         });
       }
@@ -1888,6 +2088,9 @@
             }
           }
           window.history.replaceState({}, '', url.toString());
+          if (embedConfig.embed && embedOpenLink) {
+            embedOpenLink.href = buildOpenInCodeLabUrl();
+          }
         } catch (err) {
           void err;
         }
@@ -2211,7 +2414,12 @@
             // Omit `previewDock` so desktop viewports (>= 1024px) inherit the
             // responsive right-split default while honoring saved preferences
             // and explicit `options.previewDock` overrides.
-            theme: document.documentElement.getAttribute('data-theme') || 'dark',
+            theme: embedConfig.theme || document.documentElement.getAttribute('data-theme') || 'dark',
+            embed: embedConfig.embed || undefined,
+            view: embedConfig.view || undefined,
+            hideExplorer: typeof embedConfig.hideExplorer === 'boolean' ? embedConfig.hideExplorer : undefined,
+            hideTerminal: typeof embedConfig.hideTerminal === 'boolean' ? embedConfig.hideTerminal : undefined,
+            file: embedConfig.file || undefined,
             extensions: options.extensions || defaultExtensions,
             welcomeTemplates: options.welcomeTemplates !== undefined ? options.welcomeTemplates : undefined,
             onSelectWelcomeTemplate: options.onSelectWelcomeTemplate || ((demoId) => {
@@ -2318,6 +2526,7 @@
             setTimeout(() => {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
             }, 60);
           }
           return;
@@ -2451,6 +2660,7 @@
             if (ide) {
               const ed = ide._editor || ide.editor;
               if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
             }
           }, 350);
 
@@ -2518,7 +2728,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (tpl.entry && ide && typeof ide.openFile === 'function') ide.openFile(tpl.entry);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : tpl.entry;
+          if (targetFile && ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 120);
       }
 
@@ -2570,7 +2784,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.openFile === 'function') ide.openFile(entryFile);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : entryFile;
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
           if (ide && typeof ide.runProject === 'function') ide.runProject();
         }, 150);
       }
@@ -2605,7 +2823,10 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.previewApp === 'function') ide.previewApp();
+          if (embedConfig.view !== 'editor' && ide && typeof ide.previewApp === 'function') {
+            ide.previewApp();
+          }
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 150);
       }
 
@@ -2640,7 +2861,11 @@
         setTimeout(() => {
           const ed = ide && (ide._editor || ide.editor);
           if (ed && typeof ed.layout === 'function') ed.layout();
-          if (ide && typeof ide.openFile === 'function') ide.openFile(entryFile);
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : entryFile;
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
           if (ide && typeof ide.runProject === 'function') ide.runProject();
         }, 150);
       }
@@ -2801,7 +3026,11 @@
         saveSessionMeta({ mode: 'demo', demo: 'sql', kind: 'sql', labId });
         updateCopyBadgeButton(null);
         setTimeout(() => {
-          if (ide && typeof ide.openFile === 'function') ide.openFile('query.sql');
+          const targetFile = embedConfig.file && ide && ide.files && Object.hasOwn(ide.files, embedConfig.file)
+            ? embedConfig.file
+            : 'query.sql';
+          if (ide && typeof ide.openFile === 'function') ide.openFile(targetFile);
+          if (ide && typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
         }, 120);
       }
 
@@ -3106,7 +3335,17 @@
       const initialHash = typeof window.location.hash === 'string' ? window.location.hash : '';
       const hasUrlSnapshotHash = /#(?:codelab|snapshot)=/.test(initialHash);
       const urlRepo = initialParams.get('repo');
-      const urlDemo = initialParams.get('demo');
+      const DEMO_ALIASES = {
+        js: 'vanilla-web',
+        javascript: 'vanilla-web',
+        ts: 'typescript',
+        py: 'python',
+        node: 'node-api',
+        nodejs: 'node-api',
+        html: 'vanilla-web'
+      };
+      const rawUrlDemo = (initialParams.get('demo') || '').trim();
+      const urlDemo = DEMO_ALIASES[rawUrlDemo.toLowerCase()] || rawUrlDemo || null;
       const urlBlank = initialParams.get('blank') === '1' || initialParams.get('blank') === 'true' || initialParams.get('empty') === '1';
       const urlWorkspace = initialParams.get('workspace') || initialParams.get('labId');
       const savedSession = loadSessionMeta();
@@ -3115,6 +3354,7 @@
       const isKnownDemo = (id) => Boolean(id && knownStarterIds.has(id));
 
       const hasAutoHydrationTarget = Boolean(
+        embedConfig.embed ||
         hasUrlSnapshotHash ||
         githubRoute.isGitHubRoute ||
         urlBlank ||
@@ -3127,6 +3367,10 @@
         (savedSession && savedSession.mode === 'workspace' && savedSession.labId) ||
         (savedSession && savedSession.mode === 'blank' && (savedSession.labId || hasSavedFilesForLab(savedSession.labId || 'blank-workspace')))
       );
+
+      if (embedConfig.theme && embedConfig.theme !== 'auto') {
+        applyHostTheme(embedConfig.theme, false);
+      }
 
       function runInitialHydration() {
         if (hasUrlSnapshotHash) {
@@ -3203,12 +3447,22 @@
               if (ed && typeof ed.layout === 'function') ed.layout();
             }, 50);
           }
+        } else if (embedConfig.embed) {
+          const ide = ensureIde({ labId: 'embed-workspace', title: 'CodeLab Sandbox' });
+          hideLandingOverlay({ restoreFocus: false });
+          if (ide) {
+            setTimeout(() => {
+              const ed = ide._editor || ide.editor;
+              if (ed && typeof ed.layout === 'function') ed.layout();
+              if (typeof ide._applyEmbedState === 'function') ide._applyEmbedState();
+            }, 60);
+          }
         } else {
           showLandingOverlay();
         }
       }
 
-      if (hasAutoHydrationTarget) {
+      function startHydrationFlow() {
         if (window.CodeLab) {
           runInitialHydration();
         } else {
@@ -3218,9 +3472,37 @@
             })
             .catch((err) => {
               console.error('[code-lab] Auto-hydration failed:', err);
-              showLandingOverlay();
+              if (!embedConfig.embed) showLandingOverlay();
             });
         }
+      }
+
+      if (embedConfig.ctl && embedCtlOverlay) {
+        hideLandingOverlay({ restoreFocus: false });
+        const targetLabel =
+          (githubRoute.isGitHubRoute && githubRoute.valid && githubRoute.targetRepo) ||
+          urlRepo ||
+          (urlDemo ? `Starter: ${urlDemo}` : '') ||
+          (hasUrlSnapshotHash ? 'Shared CodeLab Snapshot' : 'CodeLab Sandbox');
+        if (embedCtlTitle) embedCtlTitle.textContent = targetLabel;
+        if (embedCtlDesc) {
+          const details = [];
+          if (embedConfig.file) details.push(`File: ${embedConfig.file}`);
+          if (embedConfig.view) details.push(`View: ${embedConfig.view}`);
+          if (embedConfig.theme) details.push(`Theme: ${embedConfig.theme}`);
+          embedCtlDesc.textContent = details.length > 0
+            ? `Click to load this interactive sandbox (${details.join(' · ')}).`
+            : 'Click below to boot the browser IDE and hydrate this workspace.';
+        }
+        embedCtlOverlay.hidden = false;
+        if (embedCtlLaunchBtn) {
+          embedCtlLaunchBtn.addEventListener('click', () => {
+            embedCtlOverlay.hidden = true;
+            startHydrationFlow();
+          }, { once: true });
+        }
+      } else if (hasAutoHydrationTarget) {
+        startHydrationFlow();
       } else {
         showLandingOverlay();
       }
