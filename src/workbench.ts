@@ -40457,8 +40457,52 @@ const CodeLabSDK = {
 CodeLabWorkbench.prototype.renderMarkdown = renderSimpleMarkdown;
 CodeLabWorkbench.prototype.renderSimpleMarkdown = renderSimpleMarkdown;
 
+(CodeLabWorkbench.prototype as any)._confirmDiscardGitFile = function (
+  relPath: string,
+  triggerEl?: any
+) {
+  if (!relPath || !this.container) return;
+  const slot = this.container.querySelector('#cl-modal-slot');
+  if (!slot) {
+    this.discardGitFile(relPath);
+    return;
+  }
+  const cleanRel = String(relPath).replace(/^\/+/, '');
+  const gs = this._getGitState();
+  const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
+  const isUntracked = !Object.hasOwn(headMap, cleanRel);
+  const desc = isUntracked
+    ? `Are you sure you want to delete untracked file "${cleanRel}"? This action cannot be undone.`
+    : `Are you sure you want to discard all working-tree changes in "${cleanRel}" and restore HEAD?`;
+  this._openConfirmDialog({
+    title: 'Discard Changes',
+    description: desc,
+    confirmLabel: 'Discard Changes',
+    idPrefix: 'cl-discard',
+    triggerEl,
+    restoreFocusOnConfirm: false,
+    onConfirm: () => {
+      this.discardGitFile(cleanRel);
+    },
+    focusAfterConfirm: () => {
+      const scmRoot = this.container
+        ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm')
+        : null;
+      if (scmRoot && typeof scmRoot.focus === 'function') {
+        scmRoot.focus();
+      }
+    }
+  });
+};
+
 // ── Lazy prototype delegation for `dist/chunks/web-preview.js` ──
-const _WEB_PREVIEW_ASYNC_METHODS = new Set(['_dispatchPreviewRequest']);
+const _WEB_PREVIEW_ASYNC_METHODS = new Set([
+  '_dispatchPreviewRequest',
+  '_openWebPreview',
+  'previewApp',
+  '_previewPolicy',
+  '_previewNetworkHosts'
+]);
 const _WEB_PREVIEW_PASSIVE_METHODS = new Set([
   '_updatePreviewPopoutUI',
   '_updatePreviewAutoReloadUI',
@@ -40517,22 +40561,47 @@ for (const _mName of _WEB_PREVIEW_DELEGATE_METHODS) {
     }
     if (_WEB_PREVIEW_ASYNC_METHODS.has(_mName)) {
       return this._ensureWebPreviewChunk().then((mod) => {
+        if (this._destroyed) return undefined;
         if (
           mod &&
           mod.WEB_PREVIEW_METHODS &&
           typeof mod.WEB_PREVIEW_METHODS[_mName] === 'function'
         ) {
+          if (typeof mod.ensureWebPreviewStylesInjected === 'function') {
+            mod.ensureWebPreviewStylesInjected();
+          }
           return mod.WEB_PREVIEW_METHODS[_mName].apply(this, args);
         }
         if (this.logger && typeof this.logger.debug === 'function') {
           this.logger.debug(`web-preview chunk unavailable for ${_mName}.`);
         }
-        return {
-          status: 503,
-          statusText: 'Preview Unavailable',
-          headers: { 'Content-Type': 'text/plain' },
-          body: 'Failed to load web-preview chunk.'
-        };
+        if (_mName === '_dispatchPreviewRequest') {
+          return {
+            status: 503,
+            statusText: 'Preview Unavailable',
+            headers: { 'Content-Type': 'text/plain' },
+            body: 'Failed to load web-preview chunk.'
+          };
+        }
+        if (_mName === '_previewNetworkHosts') {
+          return [];
+        }
+        if (_mName === '_previewPolicy') {
+          return '';
+        }
+        if (_mName === '_openWebPreview' || _mName === 'previewApp') {
+          const fallbackEl =
+            this.container && typeof this.container.querySelector === 'function'
+              ? this.container.querySelector('#cl-drawer-body') ||
+                this.container.querySelector('#cl-preview-split')
+              : null;
+          if (fallbackEl) {
+            this._renderLazyChunkErrorPanel(fallbackEl, 'Web Preview', () => {
+              (this as any)[_mName](...args);
+            });
+          }
+        }
+        return undefined;
       });
     }
     const targetEl =
@@ -40573,6 +40642,7 @@ for (const _mName of _WEB_PREVIEW_DELEGATE_METHODS) {
 // ── Lazy prototype delegation for `dist/chunks/scm-panel.js` ──
 const _SCM_ASYNC_METHODS = new Set([
   'cloneRepo',
+  'showCloneRepoModal',
   'fetchGitHubChanges',
   'pullGitHubChanges',
   'stashAndPullGitHubChanges',
@@ -40587,7 +40657,7 @@ const _SCM_CONFLICT_METHODS = new Set([
   '_renderConflictBanner'
 ]);
 const _SCM_DELEGATE_METHODS =
-  '_getGitState _hasActiveGitRepository getGitStatus stageGitFile unstageGitFile stageAllGitFiles unstageAllGitFiles discardGitFile _confirmDiscardGitFile commitGitChanges listGitBranches _submitNewGitBranch createGitBranch checkoutGitBranch _syncWorkspaceAfterGitMutation listGitStashes stashGitChanges applyGitStash dropGitStash _confirmDropGitStash mergeGitBranch deleteGitBranch _confirmDeleteGitBranch openCommitFileDiff _listConflictedFiles _openConflictCompareDiff resolveConflictInFile resolveAllConflictsInFile _registerMergeConflictCodeLens _updateEditorConflictDecorations _renderConflictBanner getGitLog openScmDiff closeScmDiff _renderInlineScmDiff _initGitRepoInScm setGitHubToken getGitHubToken clearGitHubToken hasGitHubToken _isGitHubRemoteConfigured _runScmRemoteAction fetchGitHubChanges pullGitHubChanges stashAndPullGitHubChanges pushGitHubChanges commitAndPushGitChanges openGitHubPullRequest _renderScmSidebar openScmView showScmModal cancelClone _parseSafeGitHubRepo showCloneRepoModal cloneRepo _serializeGitState _restoreSavedGitState _updateEditorGitGutter'.split(
+  '_getGitState _hasActiveGitRepository getGitStatus stageGitFile unstageGitFile stageAllGitFiles unstageAllGitFiles discardGitFile commitGitChanges listGitBranches _submitNewGitBranch createGitBranch checkoutGitBranch _syncWorkspaceAfterGitMutation listGitStashes stashGitChanges applyGitStash dropGitStash _confirmDropGitStash mergeGitBranch deleteGitBranch _confirmDeleteGitBranch openCommitFileDiff _listConflictedFiles _openConflictCompareDiff resolveConflictInFile resolveAllConflictsInFile _registerMergeConflictCodeLens _updateEditorConflictDecorations _renderConflictBanner getGitLog openScmDiff closeScmDiff _renderInlineScmDiff _initGitRepoInScm setGitHubToken getGitHubToken clearGitHubToken hasGitHubToken _isGitHubRemoteConfigured _runScmRemoteAction fetchGitHubChanges pullGitHubChanges stashAndPullGitHubChanges pushGitHubChanges commitAndPushGitChanges openGitHubPullRequest _renderScmSidebar openScmView showScmModal cancelClone _parseSafeGitHubRepo showCloneRepoModal cloneRepo _serializeGitState _restoreSavedGitState _updateEditorGitGutter'.split(
     ' '
   );
 

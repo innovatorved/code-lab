@@ -238,7 +238,12 @@ export function resolveChunkUrl(relativePath: string, opts: ChunkUrlOptions = {}
   }
   if (opts.capturedScriptSrc) {
     try {
-      return new URL(relativePath, opts.capturedScriptSrc).href;
+      const parsed = new URL(opts.capturedScriptSrc);
+      const base =
+        relativePath.startsWith('./chunks/') && /\/chunks\/[^/]+$/.test(parsed.pathname)
+          ? new URL('../', parsed).href
+          : opts.capturedScriptSrc;
+      return new URL(relativePath, base).href;
     } catch (_err) {
       void _err;
     }

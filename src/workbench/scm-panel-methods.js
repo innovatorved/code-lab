@@ -229,40 +229,6 @@ const SCM_PANEL_METHODS = {
     }
     return ok;
   },
-  _confirmDiscardGitFile(relPath, triggerEl) {
-    if (!relPath || !this.container) return;
-    const slot = this.container.querySelector('#cl-modal-slot');
-    if (!slot) {
-      this.discardGitFile(relPath);
-      return;
-    }
-    const cleanRel = String(relPath).replace(/^\/+/, '');
-    const gs = this._getGitState();
-    const headMap = (gs && (gs.headFiles || gs.headSnapshot)) || {};
-    const isUntracked = !Object.hasOwn(headMap, cleanRel);
-    const desc = isUntracked
-      ? `Are you sure you want to delete untracked file "${cleanRel}"? This action cannot be undone.`
-      : `Are you sure you want to discard all working-tree changes in "${cleanRel}" and restore HEAD?`;
-    this._openConfirmDialog({
-      title: 'Discard Changes',
-      description: desc,
-      confirmLabel: 'Discard Changes',
-      idPrefix: 'cl-discard',
-      triggerEl,
-      restoreFocusOnConfirm: false,
-      onConfirm: () => {
-        this.discardGitFile(cleanRel);
-      },
-      focusAfterConfirm: () => {
-        const scmRoot = this.container
-          ? this.container.querySelector('#cl-sidebar-scm #cl-scm-commit-input, #cl-sidebar-scm')
-          : null;
-        if (scmRoot && typeof scmRoot.focus === 'function') {
-          scmRoot.focus();
-        }
-      }
-    });
-  },
   commitGitChanges(message) {
     const msg = typeof message === 'string' ? message.trim() : '';
     if (!msg) return null;
