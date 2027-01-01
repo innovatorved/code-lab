@@ -10290,7 +10290,12 @@ const COREUTILS = {
 
       pruneShellStagedMap(gitState, stagedMap, headFiles);
 
-      if (stagedMap.size === 0) {
+      const pendingMergeHead =
+        typeof gitState.mergeHead === 'string' && gitState.mergeHead.trim()
+          ? gitState.mergeHead.trim()
+          : null;
+
+      if (stagedMap.size === 0 && !pendingMergeHead) {
         return {
           code: 1,
           stdout: `On branch ${gitState.branch}\nnothing to commit, working tree clean\n`,
@@ -10298,7 +10303,9 @@ const COREUTILS = {
         };
       }
 
-      let msg = 'Commit changes';
+      let msg = pendingMergeHead
+        ? `Merge branch '${gitState.mergeSource || pendingMergeHead}' into ${gitState.branch}`
+        : 'Commit changes';
       const mIdx = args.findIndex((a) => a === '-m' || a === '-am' || a === '-ma');
       if (mIdx !== -1 && mIdx + 1 < args.length) msg = args[mIdx + 1];
 
@@ -10314,8 +10321,12 @@ const COREUTILS = {
       }
 
       const commitTs = Date.now();
+      const parentHashes = gitState.headCommit ? [gitState.headCommit] : [];
+      if (pendingMergeHead && !parentHashes.includes(pendingMergeHead)) {
+        parentHashes.push(pendingMergeHead);
+      }
       const hash = computeGitShortHash(
-        `${gitState.headCommit || ''}:${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
+        `${gitState.headCommit || ''}:${pendingMergeHead || ''}:${msg}:${commitTs}:${gitState.commits.length}:${summaryParts.join('|')}`
       );
       const count = stagedMap.size;
       gitState.headSnapshot = nextHead;
@@ -10326,9 +10337,21 @@ const COREUTILS = {
         date: new Date(commitTs).toUTCString(),
         timestamp: commitTs,
         message: msg,
-        files: Object.freeze(Object.assign({}, nextHead))
+        files: Object.freeze(Object.assign({}, nextHead)),
+        parents: parentHashes
       });
       gitState.headCommit = hash;
+      gitState.mergeHead = null;
+      gitState.mergeSource = null;
+      gitState.mergePreState = null;
+      try {
+        const mergeHeadPath = `${repoRoot === '/' ? '' : repoRoot}/.git/MERGE_HEAD`;
+        if (ctx.vfs.existsSync(mergeHeadPath)) {
+          ctx.vfs.unlinkSync(mergeHeadPath);
+        }
+      } catch (_err) {
+        void _err;
+      }
       stagedMap.clear();
       saveCurrentBranchTip();
       return {
@@ -10874,6 +10897,18 @@ const COREUTILS = {
         const idx = idxMatch ? parseInt(idxMatch[1], 10) : 0;
         if (scmMod && typeof scmMod.stashApply === 'function') {
           const res = scmMod.stashApply(ctx.shell, idx, action === 'pop');
+          if (res.conflicts && res.conflicts.length > 0) {
+            return {
+              code: 1,
+              stdout:
+                (res.message ||
+                  res.error ||
+                  res.conflicts
+                    .map((f) => `CONFLICT (content): Merge conflict in ${f}`)
+                    .join('\n') + '\nThe stash entry is kept in case you need it again.') + '\n',
+              stderr: ''
+            };
+          }
           if (!res.ok)
             return { code: 1, stdout: '', stderr: (res.error || 'No stash entries found.') + '\n' };
           return {
@@ -10902,6 +10937,23 @@ const COREUTILS = {
     }
 
     if (subcmd === 'merge') {
+      if (args.includes('--abort')) {
+        if (scmMod && typeof scmMod.abortMerge === 'function') {
+          const res = scmMod.abortMerge(ctx.shell);
+          if (!res.ok) {
+            return {
+              code: 1,
+              stdout: '',
+              stderr:
+                (res.error ||
+                  res.message ||
+                  'fatal: There is no merge to abort (MERGE_HEAD missing).') + '\n'
+            };
+          }
+          return { code: 0, stdout: (res.message || 'Merge aborted.') + '\n', stderr: '' };
+        }
+        return { code: 1, stdout: '', stderr: 'git merge --abort: SCM module unavailable\n' };
+      }
       const noFf = args.includes('--no-ff');
       const sourceBranch = args.slice(1).find((a) => !a.startsWith('-'));
       if (!sourceBranch) {
