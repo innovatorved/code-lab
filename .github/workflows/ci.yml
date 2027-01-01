@@ -71,7 +71,7 @@ jobs:
         run: bun run build
 
       - name: Verify Cloud IDE example build
-        run: cd examples/cloud-ide && bun install --frozen-lockfile && bun run build
+        run: cd examples/cloud-ide && bun install --frozen-lockfile && bun audit && bun run build
 
       - name: Verify bundle size budgets (@innovatorved/code-lab/sql < 35 KB gzip)
         run: bun run check:size

@@ -34,7 +34,7 @@ bun audit
 
 # 3. Build bundles, verify Cloud IDE example build, bundle size budgets & WCAG theme contrast
 bun run build
-(cd examples/cloud-ide && bun install --frozen-lockfile && bun run build)
+(cd examples/cloud-ide && bun install --frozen-lockfile && bun audit && bun run build)
 bun run check:size
 node tests/test-theme-contrast.js
 
@@ -64,4 +64,4 @@ CI also verifies that a clean rebuild is byte-for-byte reproducible across `dist
 - **Build before running tests**: Test suites load compiled bundles from `dist/`. Always run `bun run build` after editing `src/` or `packages/` before running tests.
 - **Dual-runtime tests**: Suites in `tests/` must pass under both `bun` and plain `node` (Node 20/22/24).
 - **Zero empty `catch` blocks & strict ratchet**: `bun run lint` enforces zero empty catch blocks, `@ts-nocheck` allowlist, no explicit `any` in strict modules/packages, and package DAG boundaries.
-- **Minimal dependencies**: Do not introduce unnecessary third-party dependencies; `bun audit` must pass with 0 vulnerabilities.
+- **Minimal dependencies**: Do not introduce unnecessary third-party dependencies; both the root workspace and `examples/cloud-ide` must pass `bun audit` with 0 vulnerabilities.
