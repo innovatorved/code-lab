@@ -1,3 +1,4 @@
+import { normalizeWorkspacePath } from '@code-lab/core';
 import {
   type PythonExtensionOptions,
   type PythonToolchainProgress,
@@ -1426,13 +1427,11 @@ function createSyncedFileSnapshot(bytes: Uint8Array): SyncedFileSnapshot {
 }
 
 function isWorkspaceFilePath(filePath: string): boolean {
-  return typeof filePath === 'string' && filePath.startsWith('/workspace/');
+  return normalizeWorkspacePath(filePath) !== null;
 }
 
 function isWorkspaceDirPath(dirPath: string): boolean {
-  return (
-    dirPath === '/workspace' || (typeof dirPath === 'string' && dirPath.startsWith('/workspace/'))
-  );
+  return normalizeWorkspacePath(dirPath, { allowRoot: true }) !== null;
 }
 
 function applyPyodideVfsSync(
@@ -2547,8 +2546,18 @@ export class PythonToolchainManager {
     rawChanges: PythonVfsChanges,
     syncState: PythonPyodideSyncState = this._workerSyncState
   ): PythonVfsChanges {
-    const applied: PythonVfsChanges = { createdDirs: [], modifiedFiles: {}, deletedFiles: [] };
-    for (const dirPath of rawChanges.createdDirs || []) {
+    const applied: PythonVfsChanges = {
+      createdDirs: [],
+      modifiedFiles: Object.create(null) as Record<string, Uint8Array>,
+      deletedFiles: []
+    };
+    if (!rawChanges || typeof rawChanges !== 'object') {
+      return applied;
+    }
+    const rawCreatedDirs = Array.isArray(rawChanges.createdDirs) ? rawChanges.createdDirs : [];
+    for (const rawDirPath of rawCreatedDirs) {
+      const dirPath = normalizeWorkspacePath(rawDirPath);
+      if (!dirPath) continue;
       const existed = typeof vfs.existsSync === 'function' ? vfs.existsSync(dirPath) : false;
       if (!existed) {
         applied.createdDirs.push(dirPath);
@@ -2561,25 +2570,36 @@ export class PythonToolchainManager {
         }
       }
     }
-    for (const [filePath, rawBytes] of Object.entries(rawChanges.modifiedFiles || {})) {
-      const bytes = toPythonBytes(rawBytes);
-      const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
-      if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
+    const rawModifiedFiles =
+      rawChanges.modifiedFiles && typeof rawChanges.modifiedFiles === 'object'
+        ? rawChanges.modifiedFiles
+        : null;
+    if (rawModifiedFiles) {
+      for (const [rawFilePath, rawBytes] of Object.entries(rawModifiedFiles)) {
+        const filePath = normalizeWorkspacePath(rawFilePath);
+        if (!filePath) continue;
+        const bytes = toPythonBytes(rawBytes);
+        const parentDir = filePath.slice(0, filePath.lastIndexOf('/')) || '/workspace';
+        if (typeof vfs.mkdirSync === 'function' && !vfs.existsSync(parentDir)) {
+          try {
+            vfs.mkdirSync(parentDir, { recursive: true });
+          } catch (err) {
+            void err;
+          }
+        }
         try {
-          vfs.mkdirSync(parentDir, { recursive: true });
+          vfs.writeFileSync(filePath, bytes);
+          syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
+          applied.modifiedFiles[filePath] = bytes;
         } catch (err) {
           void err;
         }
       }
-      try {
-        vfs.writeFileSync(filePath, bytes);
-        syncState.syncedFiles.set(filePath, createSyncedFileSnapshot(bytes));
-        applied.modifiedFiles[filePath] = bytes;
-      } catch (err) {
-        void err;
-      }
     }
-    for (const delPath of rawChanges.deletedFiles || []) {
+    const rawDeletedFiles = Array.isArray(rawChanges.deletedFiles) ? rawChanges.deletedFiles : [];
+    for (const rawDelPath of rawDeletedFiles) {
+      const delPath = normalizeWorkspacePath(rawDelPath);
+      if (!delPath) continue;
       if (typeof vfs.unlinkSync === 'function') {
         try {
           vfs.unlinkSync(delPath);

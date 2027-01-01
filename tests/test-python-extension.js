@@ -2819,6 +2819,120 @@ ZeroDivisionError: division by zero
       if (typeof window !== 'undefined' && origWindowCompiler !== undefined) {
         window.__codelabPythonCompiler = origWindowCompiler;
       }
+  });
+
+  await test('PythonToolchainManager._applyWorkerVfsChanges enforces /workspace containment and null-prototype modifiedFiles', () => {
+    const vfs = CodeLab.CodeLabRuntime.createVirtualFs({
+      'main.py': 'print("ok")\n',
+      'delete_me.py': 'old\n'
+    });
+    pyExtMod.seedPythonModulesIntoVfs(vfs);
+    assert.equal(
+      vfs.existsSync('/usr/lib/python/codelab_test.py'),
+      true,
+      'precondition: seeded python test lib exists'
+    );
+
+    const mgr = new pyExtMod.PythonToolchainManager();
+    const craftedModified = Object.create(null);
+    craftedModified['/etc/py-canary.txt'] = new TextEncoder().encode('py-outside-marker');
+    craftedModified['/workspace/../home/codelab/py-canary.txt'] = new TextEncoder().encode(
+      'py-traversal-marker'
+    );
+    craftedModified['/workspace/__proto__'] = new TextEncoder().encode('proto-marker');
+    craftedModified['/workspace/constructor/evil.py'] = new TextEncoder().encode('ctor-marker');
+    craftedModified['/workspace/prototype/evil.py'] = new TextEncoder().encode('prototype-marker');
+    craftedModified['/workspace/nul\0byte.py'] = new TextEncoder().encode('nul-marker');
+    craftedModified['/workspace/safe_out.py'] = new TextEncoder().encode('x = 42\n');
+
+    const applied = mgr._applyWorkerVfsChanges(vfs, {
+      createdDirs: [
+        '/etc/py-canary-dir',
+        '/workspace/../etc/py-trav-dir',
+        '/workspace/__proto__',
+        '/workspace/safe_dir'
+      ],
+      modifiedFiles: craftedModified,
+      deletedFiles: ['/usr/lib/python/codelab_test.py', '/workspace/delete_me.py']
+    });
+
+    assert.equal(
+      Object.getPrototypeOf(applied.modifiedFiles),
+      null,
+      'applied.modifiedFiles must be a null-prototype object'
+    );
+    assert.equal(vfs.existsSync('/etc/py-canary-dir'), false);
+    assert.equal(vfs.existsSync('/etc/py-canary.txt'), false);
+    assert.equal(vfs.existsSync('/home/codelab/py-canary.txt'), false);
+    assert.equal(vfs.existsSync('/workspace/__proto__'), false);
+    assert.equal(vfs.existsSync('/workspace/constructor/evil.py'), false);
+    assert.equal(vfs.existsSync('/workspace/prototype/evil.py'), false);
+    assert.equal(
+      vfs.existsSync('/usr/lib/python/codelab_test.py'),
+      true,
+      'seeded /usr/lib/python/codelab_test.py must not be deleted by worker diff'
+    );
+    assert.equal(vfs.existsSync('/workspace/safe_dir'), true, 'valid workspace dir must sync');
+    assert.equal(
+      vfs.readFileSync('/workspace/safe_out.py', 'utf8'),
+      'x = 42\n',
+      'valid workspace file must sync'
+    );
+    assert.equal(
+      vfs.existsSync('/workspace/delete_me.py'),
+      false,
+      'valid workspace deletion must sync'
+    );
+    assert.deepEqual(applied.createdDirs, ['/workspace/safe_dir']);
+    assert.deepEqual(Object.keys(applied.modifiedFiles), ['/workspace/safe_out.py']);
+    assert.deepEqual(applied.deletedFiles, ['/workspace/delete_me.py']);
+    mgr.dispose();
+  });
+
+  await test('Workbench._applyWorkerVfsDiffToWorkspace blocks prototype pollution and traversal paths', () => {
+    const wb = new CodeLab.CodeLabWorkbench(makeContainer(), {
+      labId: 'vfs-diff-containment-test',
+      files: { 'main.py': 'print(1)\n' }
+    });
+    try {
+      pyExtMod.seedPythonModulesIntoVfs(wb.shell.vfs);
+      const craftedModified = Object.create(null);
+      craftedModified['/workspace/__proto__'] = 'polluted';
+      craftedModified['/workspace/constructor'] = 'polluted';
+      craftedModified['/workspace/prototype'] = 'polluted';
+      craftedModified['/workspace/../a.txt'] = 'escaped';
+      craftedModified['/etc/wb-canary.txt'] = 'outside';
+      craftedModified['/workspace/valid.py'] = 'print(2)\n';
+
+      wb._applyWorkerVfsDiffToWorkspace({
+        createdDirs: [
+          '/etc/wb-canary-dir',
+          '/workspace/__proto__',
+          '/workspace/../escape-dir',
+          '/workspace/ok-dir'
+        ],
+        modifiedFiles: craftedModified,
+        deletedFiles: [
+          '/usr/lib/python/codelab_test.py',
+          '/workspace/../a.txt',
+          '/workspace/__proto__'
+        ]
+      });
+
+      assert.equal(wb.shell.vfs.existsSync('/etc/wb-canary-dir'), false);
+      assert.equal(wb.shell.vfs.existsSync('/etc/wb-canary.txt'), false);
+      assert.equal(wb.shell.vfs.existsSync('/a.txt'), false);
+      assert.equal(wb.shell.vfs.existsSync('/workspace/__proto__'), false);
+      assert.equal(wb.shell.vfs.existsSync('/usr/lib/python/codelab_test.py'), true);
+      assert.equal(Object.hasOwn(wb.files, '__proto__'), false);
+      assert.equal(Object.hasOwn(wb.files, 'constructor'), false);
+      assert.equal(Object.hasOwn(wb.files, 'prototype'), false);
+      assert.equal(Object.hasOwn(wb.files, '../a.txt'), false);
+      assert.equal(wb.files['valid.py'], 'print(2)\n');
+      assert.equal(wb.folders.has('ok-dir'), true);
+      assert.equal(wb.folders.has('__proto__'), false);
+    } finally {
+      wb.destroy();
     }
   });
 

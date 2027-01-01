@@ -1,3 +1,4 @@
+import { normalizeWorkspacePath } from '@code-lab/core';
 import { createLogger } from './logger';
 
 declare function importScripts(...urls: string[]): void;
@@ -21,7 +22,27 @@ if (typeof (globalThis as any).Bun === 'undefined') {
  *   - Structured Test Harness & Console/Process interceptor
  */
 
-function __initVirtualRuntime(rootScope, npmSpecHelpers) {
+function __initVirtualRuntime(rootScope, npmSpecHelpers, hostNormalizeWorkspacePath = null) {
+  function normalizeWorkspaceSyncPath(rawPath, options = undefined) {
+    if (typeof hostNormalizeWorkspacePath === 'function') {
+      return hostNormalizeWorkspacePath(rawPath, options);
+    }
+    if (typeof rawPath !== 'string' || rawPath.length === 0) return null;
+    if (rawPath.includes('\0') || !rawPath.startsWith('/')) return null;
+    const rawSegments = rawPath.split('/');
+    for (let i = 0; i < rawSegments.length; i++) {
+      const seg = rawSegments[i];
+      if (seg === '..' || seg === '__proto__' || seg === 'constructor' || seg === 'prototype') {
+        return null;
+      }
+    }
+    const normalized = VirtualPath.normalize(rawPath);
+    if (normalized === '/workspace') {
+      return options && options.allowRoot ? '/workspace' : null;
+    }
+    if (!normalized.startsWith('/workspace/')) return null;
+    return normalized;
+  }
   function getNpmSpec() {
     return (
       npmSpecHelpers ||
@@ -2484,20 +2505,25 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       options: {
         trackDirty?: boolean;
         batchLog?: Array<{ kind: string; path: string }> | null;
+        resolvePath?: (p: string) => string | null;
       } = {}
     ) {
       if (!Array.isArray(createdDirs)) return;
-      const { trackDirty = false, batchLog = null } = options;
-      for (const d of createdDirs) {
-        if (typeof d === 'string' && d) {
-          ensureParentDirs(d, false);
-          if (!trackDirty && !batchLog) {
-            addDir(d);
-          } else if (!dirs.has(d)) {
-            if (trackDirty) markDirDirty(d);
-            addDir(d);
-            if (batchLog) batchLog.push({ kind: 'dir', path: d });
-          }
+      const { trackDirty = false, batchLog = null, resolvePath = null } = options;
+      for (const rawDir of createdDirs) {
+        const d = resolvePath
+          ? resolvePath(rawDir)
+          : typeof rawDir === 'string' && rawDir
+            ? rawDir
+            : null;
+        if (!d) continue;
+        ensureParentDirs(d, false);
+        if (!trackDirty && !batchLog) {
+          addDir(d);
+        } else if (!dirs.has(d)) {
+          if (trackDirty) markDirDirty(d);
+          addDir(d);
+          if (batchLog) batchLog.push({ kind: 'dir', path: d });
         }
       }
     }
@@ -2507,11 +2533,13 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       options: {
         trackDirty?: boolean;
         batchLog?: Array<{ kind: string; path: string }> | null;
+        resolvePath?: (p: string) => string | null;
       } = {}
     ) {
-      const { trackDirty = false, batchLog = null } = options;
+      const { trackDirty = false, batchLog = null, resolvePath = null } = options;
       for (const [fPath, rawBytes] of modifiedEntries) {
-        const np = normPath(fPath);
+        const np = resolvePath ? resolvePath(fPath) : normPath(fPath);
+        if (!np) continue;
         ensureParentDirs(np, false);
         if (trackDirty) markFileDirty(np);
         upsertFileInode(np, coerceRawBytes(rawBytes));
@@ -2527,17 +2555,20 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
         recordDeleted?: boolean;
         batchLog?: Array<{ kind: string; path: string }> | null;
         deleteDirs?: boolean;
+        resolvePath?: (p: string) => string | null;
       } = {}
     ) {
       const {
         trackDirty = false,
         recordDeleted = false,
         batchLog = null,
-        deleteDirs = false
+        deleteDirs = false,
+        resolvePath = null
       } = options;
       if (Array.isArray(deletedFiles)) {
         for (const fPath of deletedFiles) {
-          const np = normPath(fPath);
+          const np = resolvePath ? resolvePath(fPath) : normPath(fPath);
+          if (!np) continue;
           if (recordDeleted || trackDirty || batchLog) {
             if (files.has(np)) {
               const inode = files.get(np);
@@ -2593,17 +2624,27 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       suppressRevision = true;
       const batchLog = [];
       try {
-        applyCreatedDirs(createdDirs, { trackDirty: true, batchLog });
-        applyModifiedFiles(modifiedEntries, { trackDirty: true, batchLog });
+        applyCreatedDirs(createdDirs, {
+          trackDirty: true,
+          batchLog,
+          resolvePath: normalizeWorkspaceSyncPath
+        });
+        applyModifiedFiles(modifiedEntries, {
+          trackDirty: true,
+          batchLog,
+          resolvePath: normalizeWorkspaceSyncPath
+        });
         applyBatchDeletions(deletedFiles, null, {
           trackDirty: true,
           recordDeleted: true,
           batchLog,
-          deleteDirs: false
+          deleteDirs: false,
+          resolvePath: normalizeWorkspaceSyncPath
         });
       } finally {
         suppressRevision = prevRev;
       }
+      if (batchLog.length === 0) return revision;
       revision++;
       for (const item of batchLog) {
         mutationLog.push({ rev: revision, kind: item.kind, path: item.path });
@@ -2622,25 +2663,28 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
     fsShim._endDirtyTracking = () => {
       const tracker = dirtyTracker;
       dirtyTracker = null;
-      const modifiedFiles = {};
+      const modifiedFiles = Object.create(null);
       const deletedFiles = [];
       const createdDirs = [];
       if (!tracker) return { modifiedFiles, deletedFiles, createdDirs };
       const isNodeModulesPath = (p) =>
         p === '/workspace/node_modules' || p.startsWith('/workspace/node_modules/');
       for (const [dPath, info] of tracker.dirs.entries()) {
-        if (!isNodeModulesPath(dPath) && !info.existedBefore && dirs.has(dPath)) {
-          createdDirs.push(dPath);
+        const safeDir = normalizeWorkspaceSyncPath(dPath);
+        if (!safeDir) continue;
+        if (!isNodeModulesPath(safeDir) && !info.existedBefore && dirs.has(safeDir)) {
+          createdDirs.push(safeDir);
         }
       }
       for (const [fPath, info] of tracker.files.entries()) {
-        if (isNodeModulesPath(fPath)) continue;
-        const inode = files.get(fPath);
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
+        const inode = files.get(safeFile);
         if (inode) {
-          modifiedFiles[fPath] =
+          modifiedFiles[safeFile] =
             inode.data instanceof Uint8Array ? inode.data.slice() : new Uint8Array(inode.data || 0);
         } else if (info.existedBefore) {
-          deletedFiles.push(fPath);
+          deletedFiles.push(safeFile);
         }
       }
       return { modifiedFiles, deletedFiles, createdDirs };
@@ -11525,7 +11569,7 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       vfsChanges = vfs._endDirtyTracking();
     } else if (initialVfsState && typeof vfs._exportRawState === 'function') {
       const finalVfsState = vfs._exportRawState();
-      const modifiedFiles = {};
+      const modifiedFiles = Object.create(null);
       const deletedFiles = [];
       const createdDirs = [];
       const isNodeModulesPath = (p) =>
@@ -11539,21 +11583,24 @@ function __initVirtualRuntime(rootScope, npmSpecHelpers) {
       };
 
       for (const d of finalVfsState.dirs) {
-        if (!initialVfsState.dirs.has(d) && !isNodeModulesPath(d)) {
-          createdDirs.push(d);
+        const safeDir = normalizeWorkspaceSyncPath(d);
+        if (safeDir && !initialVfsState.dirs.has(d) && !isNodeModulesPath(safeDir)) {
+          createdDirs.push(safeDir);
         }
       }
       for (const [fPath, data] of finalVfsState.files.entries()) {
-        if (isNodeModulesPath(fPath)) continue;
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
         const prev = initialVfsState.files.get(fPath);
         if (!prev || !bytesEqual(prev, data)) {
-          modifiedFiles[fPath] = data;
+          modifiedFiles[safeFile] = data;
         }
       }
       for (const fPath of initialVfsState.files.keys()) {
-        if (isNodeModulesPath(fPath)) continue;
+        const safeFile = normalizeWorkspaceSyncPath(fPath);
+        if (!safeFile || isNodeModulesPath(safeFile)) continue;
         if (!finalVfsState.files.has(fPath)) {
-          deletedFiles.push(fPath);
+          deletedFiles.push(safeFile);
         }
       }
       vfsChanges = { modifiedFiles, deletedFiles, createdDirs };
@@ -13443,7 +13490,7 @@ function createWorkerRuntimeSource() {
 
 const _hostScope: any = globalThis;
 const _hostLogger = createLogger();
-const _baseRuntime = __initVirtualRuntime(_hostScope, null);
+const _baseRuntime = __initVirtualRuntime(_hostScope, null, normalizeWorkspacePath);
 const _hostRuntime: any = _baseRuntime;
 _hostRuntime.createWorkerRuntimeSource = createWorkerRuntimeSource;
 
@@ -13630,17 +13677,46 @@ function _extractWorkerBootstrapFromVfs(vfs) {
 
 function _applyWorkerVfsChanges(vfs, vfsChanges) {
   if (!vfs || !vfsChanges || typeof vfsChanges !== 'object') return;
+  const rawCreatedDirs = Array.isArray(vfsChanges.createdDirs) ? vfsChanges.createdDirs : [];
+  const rawModifiedFiles =
+    vfsChanges.modifiedFiles && typeof vfsChanges.modifiedFiles === 'object'
+      ? vfsChanges.modifiedFiles
+      : null;
+  const rawDeletedFiles = Array.isArray(vfsChanges.deletedFiles) ? vfsChanges.deletedFiles : [];
+
+  const createdDirs = [];
+  for (const rawDir of rawCreatedDirs) {
+    const dir = normalizeWorkspacePath(rawDir);
+    if (dir) createdDirs.push(dir);
+  }
+  const modifiedFiles: Record<string, any> = Object.create(null);
+  let hasModifiedFiles = false;
+  if (rawModifiedFiles) {
+    for (const [rawPath, rawBytes] of Object.entries(rawModifiedFiles)) {
+      const absPath = normalizeWorkspacePath(rawPath);
+      if (!absPath) continue;
+      modifiedFiles[absPath] = rawBytes;
+      hasModifiedFiles = true;
+    }
+  }
+  const deletedFiles = [];
+  for (const rawDel of rawDeletedFiles) {
+    const absPath = normalizeWorkspacePath(rawDel);
+    if (absPath) deletedFiles.push(absPath);
+  }
+  if (createdDirs.length === 0 && !hasModifiedFiles && deletedFiles.length === 0) return;
+
+  const sanitizedChanges = { createdDirs, modifiedFiles, deletedFiles };
   if (typeof vfs._applySyncedChanges === 'function') {
     try {
-      vfs._applySyncedChanges(vfsChanges);
+      vfs._applySyncedChanges(sanitizedChanges);
       return;
     } catch (err) {
       _hostLogger.debug('_applyWorkerVfsChanges: _applySyncedChanges failed', err);
     }
   }
-  const { createdDirs = [], modifiedFiles = {}, deletedFiles = [] } = vfsChanges;
   try {
-    if (Array.isArray(createdDirs) && typeof vfs.mkdirSync === 'function') {
+    if (createdDirs.length > 0 && typeof vfs.mkdirSync === 'function') {
       for (const dir of createdDirs) {
         try {
           vfs.mkdirSync(dir, { recursive: true });
@@ -13649,7 +13725,7 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
         }
       }
     }
-    if (modifiedFiles && typeof modifiedFiles === 'object') {
+    if (hasModifiedFiles) {
       for (const [absPath, rawBytes] of Object.entries(modifiedFiles)) {
         const slashIdx = absPath.lastIndexOf('/');
         if (slashIdx > 0 && typeof vfs.mkdirSync === 'function') {
@@ -13672,7 +13748,7 @@ function _applyWorkerVfsChanges(vfs, vfsChanges) {
         }
       }
     }
-    if (Array.isArray(deletedFiles)) {
+    if (deletedFiles.length > 0) {
       for (const absPath of deletedFiles) {
         try {
           if (typeof vfs.unlinkSync === 'function') vfs.unlinkSync(absPath);
