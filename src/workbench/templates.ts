@@ -33,8 +33,42 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'js',
     entry: 'cluster.js',
     files: {
-      'cluster.js':
-        'const http=require("node:http");\nconst ports=[3001,3002,3003];\nports.forEach(p=>http.createServer((_,r)=>{r.writeHead(200);r.end(JSON.stringify({worker:p}));}).listen(p));\nlet i=0;http.createServer((_,r)=>{const t=ports[i++%ports.length];http.get(`http://localhost:${t}/`,u=>{let b="";u.on("data",c=>b+=c);u.on("end",()=>{r.writeHead(200);r.end(b);});});}).listen(3000,()=>console.log("LB :3000 ->",ports));\n'
+      'cluster.js': [
+        'const http = require("node:http");',
+        '',
+        'const workerPorts = [3001, 3002, 3003];',
+        '',
+        'for (const port of workerPorts) {',
+        '  http',
+        '    .createServer((_req, res) => {',
+        '      res.writeHead(200, { "Content-Type": "application/json" });',
+        '      res.end(JSON.stringify({ worker: port }));',
+        '    })',
+        '    .listen(port);',
+        '}',
+        '',
+        'let nextWorkerIndex = 0;',
+        '',
+        'http',
+        '  .createServer((_req, res) => {',
+        '    const targetPort = workerPorts[nextWorkerIndex % workerPorts.length];',
+        '    nextWorkerIndex += 1;',
+        '    http.get(`http://localhost:${targetPort}/`, (upstream) => {',
+        '      let body = "";',
+        '      upstream.on("data", (chunk) => {',
+        '        body += chunk;',
+        '      });',
+        '      upstream.on("end", () => {',
+        '        res.writeHead(200, { "Content-Type": "application/json" });',
+        '        res.end(body);',
+        '      });',
+        '    });',
+        '  })',
+        '  .listen(3000, () => {',
+        '    console.log("Load balancer listening on :3000 ->", workerPorts);',
+        '  });',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -46,8 +80,37 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'js',
     entry: 'server.js',
     files: {
-      'server.js':
-        'const http=require("node:http");\nconst db=new Map([["codelab","https://code-lab.vedgupta.in/"]]);\nconst cache=new Map();\nhttp.createServer((req,res)=>{\n  const c=(req.url||"").replace(/^\\/r\\//,"");\n  const hit=cache.has(c);const url=hit?cache.get(c):db.get(c);\n  if(url)cache.set(c,url);\n  res.writeHead(url?200:404,{"Content-Type":"application/json"});\n  res.end(JSON.stringify(url?{code:c,url,hit}:{error:"Not found"}));\n}).listen(3000,()=>console.log("Shortener :3000"));\n'
+      'server.js': [
+        'const http = require("node:http");',
+        '',
+        'const urlStore = new Map([',
+        '  ["codelab", "https://code-lab.vedgupta.in/"]',
+        ']);',
+        'const urlCache = new Map();',
+        '',
+        'http',
+        '  .createServer((req, res) => {',
+        '    const code = (req.url || "").replace(/^\\/r\\//, "");',
+        '    const cacheHit = urlCache.has(code);',
+        '    const targetUrl = cacheHit ? urlCache.get(code) : urlStore.get(code);',
+        '',
+        '    if (targetUrl) {',
+        '      urlCache.set(code, targetUrl);',
+        '    }',
+        '',
+        '    res.writeHead(targetUrl ? 200 : 404, {',
+        '      "Content-Type": "application/json"',
+        '    });',
+        '    const payload = targetUrl',
+        '      ? { code, url: targetUrl, cacheHit }',
+        '      : { error: "Not found" };',
+        '    res.end(JSON.stringify(payload));',
+        '  })',
+        '  .listen(3000, () => {',
+        '    console.log("URL shortener listening on :3000");',
+        '  });',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -59,12 +122,42 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'sql',
     entry: 'query.sql',
     files: {
-      'schema.sql':
-        'CREATE TABLE customers(id INTEGER PRIMARY KEY,name TEXT,tier TEXT);\nCREATE TABLE orders(id INTEGER PRIMARY KEY,customer_id INTEGER,total_cents INTEGER,status TEXT);\n',
-      'seed.sql':
-        "INSERT INTO customers VALUES(1,'Ada','enterprise'),(2,'Grace','pro');\nINSERT INTO orders VALUES(101,1,24000,'paid'),(102,2,9900,'paid');\n",
-      'query.sql':
-        "SELECT c.name,SUM(o.total_cents)/100.0 AS usd FROM customers c JOIN orders o ON o.customer_id=c.id WHERE o.status='paid' GROUP BY c.id ORDER BY usd DESC;\n"
+      'schema.sql': [
+        'CREATE TABLE customers (',
+        '  id INTEGER PRIMARY KEY,',
+        '  name TEXT NOT NULL,',
+        '  tier TEXT NOT NULL',
+        ');',
+        '',
+        'CREATE TABLE orders (',
+        '  id INTEGER PRIMARY KEY,',
+        '  customer_id INTEGER NOT NULL,',
+        '  total_cents INTEGER NOT NULL,',
+        '  status TEXT NOT NULL',
+        ');',
+        ''
+      ].join('\n'),
+      'seed.sql': [
+        'INSERT INTO customers (id, name, tier) VALUES',
+        "  (1, 'Ada', 'enterprise'),",
+        "  (2, 'Grace', 'pro');",
+        '',
+        'INSERT INTO orders (id, customer_id, total_cents, status) VALUES',
+        "  (101, 1, 24000, 'paid'),",
+        "  (102, 2, 9900, 'paid');",
+        ''
+      ].join('\n'),
+      'query.sql': [
+        'SELECT',
+        '  c.name,',
+        '  SUM(o.total_cents) / 100.0 AS revenue_usd',
+        'FROM customers c',
+        'JOIN orders o ON o.customer_id = c.id',
+        "WHERE o.status = 'paid'",
+        'GROUP BY c.id, c.name',
+        'ORDER BY revenue_usd DESC;',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -76,11 +169,51 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'js',
     entry: 'index.html',
     files: {
-      'index.html':
-        '<!doctype html><html><head><meta charset="utf-8"><title>Vanilla</title><link rel="stylesheet" href="./styles.css"></head><body><main><h1 id="out">Clicks: 0</h1><button id="btn">Click</button></main><script type="module" src="./app.js"></script></body></html>\n',
-      'styles.css': 'body{font-family:system-ui;padding:24px;background:#0b0e14;color:#e6e6e6}\n',
-      'app.js':
-        'let n=0;const o=document.getElementById("out");document.getElementById("btn")?.addEventListener("click",()=>{if(o)o.textContent=`Clicks: ${++n}`;});\n'
+      'index.html': [
+        '<!doctype html>',
+        '<html lang="en">',
+        '  <head>',
+        '    <meta charset="utf-8" />',
+        '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
+        '    <title>Vanilla Web Starter</title>',
+        '    <link rel="stylesheet" href="./styles.css" />',
+        '  </head>',
+        '  <body>',
+        '    <main class="card">',
+        '      <h1 id="click-output">Clicks: 0</h1>',
+        '      <button id="increment-btn" type="button">Click me</button>',
+        '    </main>',
+        '    <script type="module" src="./app.js"></script>',
+        '  </body>',
+        '</html>',
+        ''
+      ].join('\n'),
+      'styles.css': [
+        'body {',
+        '  font-family: system-ui, sans-serif;',
+        '  padding: 24px;',
+        '  background: #0b0e14;',
+        '  color: #e6e6e6;',
+        '}',
+        '',
+        '.card {',
+        '  max-width: 420px;',
+        '}',
+        ''
+      ].join('\n'),
+      'app.js': [
+        'let clickCount = 0;',
+        'const outputEl = document.getElementById("click-output");',
+        'const buttonEl = document.getElementById("increment-btn");',
+        '',
+        'buttonEl?.addEventListener("click", () => {',
+        '  clickCount += 1;',
+        '  if (outputEl) {',
+        '    outputEl.textContent = `Clicks: ${clickCount}`;',
+        '  }',
+        '});',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -92,11 +225,51 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'ts',
     entry: 'main.tsx',
     files: {
-      'index.html':
-        '<!doctype html><html><head><meta charset="utf-8"><title>React</title></head><body><div id="root"></div><script type="module" src="/main.tsx"></script></body></html>\n',
-      'main.tsx':
-        'import React,{useState} from "react";\nimport {createRoot} from "react-dom/client";\nfunction App(){const[n,setN]=useState(0);return <main><h1>React 19 + TS</h1><p>Count: {n}</p><button onClick={()=>setN(n+1)}>+1</button></main>;}\ncreateRoot(document.getElementById("root")!).render(<App/>);\n',
-      'package.json': '{"name":"react-ts","dependencies":{"react":"19.3.1","react-dom":"19.3.1"}}\n'
+      'index.html': [
+        '<!doctype html>',
+        '<html lang="en">',
+        '  <head>',
+        '    <meta charset="utf-8" />',
+        '    <title>React 19 + TypeScript</title>',
+        '  </head>',
+        '  <body>',
+        '    <div id="root"></div>',
+        '    <script type="module" src="/main.tsx"></script>',
+        '  </body>',
+        '</html>',
+        ''
+      ].join('\n'),
+      'main.tsx': [
+        'import React, { useState } from "react";',
+        'import { createRoot } from "react-dom/client";',
+        '',
+        'function App() {',
+        '  const [count, setCount] = useState(0);',
+        '',
+        '  return (',
+        '    <main>',
+        '      <h1>React 19 + TypeScript</h1>',
+        '      <p>Count: {count}</p>',
+        '      <button type="button" onClick={() => setCount(count + 1)}>',
+        '        Increment',
+        '      </button>',
+        '    </main>',
+        '  );',
+        '}',
+        '',
+        'createRoot(document.getElementById("root")!).render(<App />);',
+        ''
+      ].join('\n'),
+      'package.json': [
+        '{',
+        '  "name": "react-ts",',
+        '  "dependencies": {',
+        '    "react": "19.3.1",',
+        '    "react-dom": "19.3.1"',
+        '  }',
+        '}',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -108,9 +281,31 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'ts',
     entry: 'index.ts',
     files: {
-      'index.ts':
-        'interface Task{id:number;title:string;done:boolean}\nconst tasks:Task[]=[{id:1,title:"Setup TS",done:true},{id:2,title:"Ship",done:false}];\nconsole.log(`${tasks.filter(t=>t.done).length}/${tasks.length} done`);\n',
-      'tsconfig.json': '{"compilerOptions":{"target":"ES2022","strict":true}}\n'
+      'index.ts': [
+        'interface Task {',
+        '  id: number;',
+        '  title: string;',
+        '  done: boolean;',
+        '}',
+        '',
+        'const tasks: Task[] = [',
+        '  { id: 1, title: "Setup TypeScript", done: true },',
+        '  { id: 2, title: "Ship feature", done: false }',
+        '];',
+        '',
+        'const completedCount = tasks.filter((task) => task.done).length;',
+        'console.log(`${completedCount}/${tasks.length} tasks done`);',
+        ''
+      ].join('\n'),
+      'tsconfig.json': [
+        '{',
+        '  "compilerOptions": {',
+        '    "target": "ES2022",',
+        '    "strict": true',
+        '  }',
+        '}',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -122,12 +317,49 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'js',
     entry: 'src/main.js',
     files: {
-      'index.html':
-        '<!doctype html><html><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
-      'src/store.js': 'export const inc = (n = 0) => n + 1;\n',
-      'src/main.js':
-        'import {inc} from "./store.js";\nconst v=inc(1);const el=document.getElementById("app");if(el)el.textContent=`Vite ESM: ${v}`;console.log("ESM",v);\n',
-      'package.json': '{"name":"vite-esm","type":"module","scripts":{"dev":"vite"}}\n'
+      'index.html': [
+        '<!doctype html>',
+        '<html lang="en">',
+        '  <head>',
+        '    <meta charset="utf-8" />',
+        '    <title>Vite ESM App</title>',
+        '  </head>',
+        '  <body>',
+        '    <div id="app"></div>',
+        '    <script type="module" src="/src/main.js"></script>',
+        '  </body>',
+        '</html>',
+        ''
+      ].join('\n'),
+      'src/store.js': [
+        'export function increment(value = 0) {',
+        '  return value + 1;',
+        '}',
+        ''
+      ].join('\n'),
+      'src/main.js': [
+        'import { increment } from "./store.js";',
+        '',
+        'const nextValue = increment(1);',
+        'const appRoot = document.getElementById("app");',
+        '',
+        'if (appRoot) {',
+        '  appRoot.textContent = `Vite ESM: ${nextValue}`;',
+        '}',
+        '',
+        'console.log("ESM counter:", nextValue);',
+        ''
+      ].join('\n'),
+      'package.json': [
+        '{',
+        '  "name": "vite-esm",',
+        '  "type": "module",',
+        '  "scripts": {',
+        '    "dev": "vite"',
+        '  }',
+        '}',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -139,9 +371,41 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'js',
     entry: 'server.js',
     files: {
-      'server.js':
-        'const http=require("node:http");\nconst items=[{id:1,name:"Keyboard"},{id:2,name:"Monitor"}];\nhttp.createServer((req,res)=>{\n  res.writeHead(req.url==="/api/items"||req.url==="/health"?200:404,{"Content-Type":"application/json"});\n  res.end(JSON.stringify(req.url==="/health"?{ok:true}:req.url==="/api/items"?{items}:{error:"Not found"}));\n}).listen(3000,()=>console.log("REST API on :3000"));\n',
-      'package.json': '{"name":"node-api","scripts":{"start":"node server.js"}}\n'
+      'server.js': [
+        'const http = require("node:http");',
+        '',
+        'const items = [',
+        '  { id: 1, name: "Keyboard" },',
+        '  { id: 2, name: "Monitor" }',
+        '];',
+        '',
+        'const server = http.createServer((req, res) => {',
+        '  if (req.url === "/health") {',
+        '    res.writeHead(200, { "Content-Type": "application/json" });',
+        '    return res.end(JSON.stringify({ ok: true }));',
+        '  }',
+        '  if (req.url === "/api/items") {',
+        '    res.writeHead(200, { "Content-Type": "application/json" });',
+        '    return res.end(JSON.stringify({ items }));',
+        '  }',
+        '  res.writeHead(404, { "Content-Type": "application/json" });',
+        '  res.end(JSON.stringify({ error: "Not found" }));',
+        '});',
+        '',
+        'server.listen(3000, () => {',
+        '  console.log("REST API listening on :3000");',
+        '});',
+        ''
+      ].join('\n'),
+      'package.json': [
+        '{',
+        '  "name": "node-api",',
+        '  "scripts": {',
+        '    "start": "node server.js"',
+        '  }',
+        '}',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -153,8 +417,24 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'sql',
     entry: 'analytics.sql',
     files: {
-      'analytics.sql':
-        "WITH s(day,region,amt) AS (VALUES('2026-01-01','us',120),('2026-01-02','us',180),('2026-01-01','eu',95))\nSELECT day,region,amt,SUM(amt) OVER (PARTITION BY region ORDER BY day) AS running_total FROM s;\n"
+      'analytics.sql': [
+        'WITH daily_sales(day, region, amount) AS (',
+        '  VALUES',
+        "    ('2026-01-01', 'us', 120),",
+        "    ('2026-01-02', 'us', 180),",
+        "    ('2026-01-01', 'eu', 95)",
+        ')',
+        'SELECT',
+        '  day,',
+        '  region,',
+        '  amount,',
+        '  SUM(amount) OVER (',
+        '    PARTITION BY region',
+        '    ORDER BY day',
+        '  ) AS running_total',
+        'FROM daily_sales;',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -166,8 +446,21 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'py',
     entry: 'main.py',
     files: {
-      'main.py':
-        'import json,sys\nrep={"python":sys.version.split()[0],"burst":[True,True,False]}\nopen("report.json","w").write(json.dumps(rep,indent=2))\nprint(json.dumps(rep))\n'
+      'main.py': [
+        'import json',
+        'import sys',
+        '',
+        'report = {',
+        '    "python": sys.version.split()[0],',
+        '    "burst": [True, True, False],',
+        '}',
+        '',
+        'with open("report.json", "w", encoding="utf-8") as handle:',
+        '    json.dump(report, handle, indent=2)',
+        '',
+        'print(json.dumps(report, indent=2))',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -179,9 +472,24 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'py',
     entry: 'pipeline.py',
     files: {
-      'metrics.csv': 'svc,ms\nauth,24\nbilling,68\nauth,31\n',
-      'pipeline.py':
-        'import csv\nfrom collections import defaultdict\ng=defaultdict(list)\nfor r in csv.DictReader(open("metrics.csv")): g[r["svc"]].append(int(r["ms"]))\nfor k,v in sorted(g.items()): print(k,round(sum(v)/len(v),1),max(v))\n'
+      'metrics.csv': ['service,latency_ms', 'auth,24', 'billing,68', 'auth,31', ''].join('\n'),
+      'pipeline.py': [
+        'import csv',
+        'from collections import defaultdict',
+        '',
+        'latencies_by_service = defaultdict(list)',
+        '',
+        'with open("metrics.csv", encoding="utf-8") as handle:',
+        '    for row in csv.DictReader(handle):',
+        '        latencies_by_service[row["service"]].append(',
+        '            int(row["latency_ms"])',
+        '        )',
+        '',
+        'for service, values in sorted(latencies_by_service.items()):',
+        '    avg_ms = round(sum(values) / len(values), 1)',
+        '    print(service, avg_ms, max(values))',
+        ''
+      ].join('\n')
     }
   },
   {
@@ -193,8 +501,21 @@ export const DEFAULT_WELCOME_TEMPLATES: readonly WelcomeTemplate[] = [
     language: 'cpp',
     entry: 'main.cpp',
     files: {
-      'main.cpp':
-        '#include <iostream>\n#include <vector>\nint main(){std::vector<const char*> n={"alpha","beta","gamma"};for(size_t i=0;i<n.size();++i)std::cout<<i<<":"<<n[i]<<"\\n";return 0;}\n'
+      'main.cpp': [
+        '#include <iostream>',
+        '#include <vector>',
+        '',
+        'int main() {',
+        '  std::vector<const char*> nodes = {"alpha", "beta", "gamma"};',
+        '',
+        '  for (size_t index = 0; index < nodes.size(); ++index) {',
+        '    std::cout << index << ":" << nodes[index] << "\\n";',
+        '  }',
+        '',
+        '  return 0;',
+        '}',
+        ''
+      ].join('\n')
     }
   }
 ];
