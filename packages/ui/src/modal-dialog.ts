@@ -63,10 +63,165 @@ const FOCUSABLE_SELECTOR = [
   '[contenteditable]:not([contenteditable="false"])'
 ].join(',');
 
+export interface InertScopeHandle {
+  restore(): void;
+}
+
+export interface ApplyInertOptions {
+  /** Ancestor boundary when marking background sibling roots `inert`. Defaults to `ownerDocument.body`. */
+  scopeRoot?: HTMLElement | null;
+  /** Optional predicate returning `true` for sibling elements that should NOT be marked `inert`. */
+  exclude?: (element: HTMLElement) => boolean;
+}
+
+export type OverlayFocusCloseReason = 'escape' | 'programmatic';
+
+export interface OverlayFocusOptions {
+  /** Whether to trap `Tab` and `Shift+Tab` inside the overlay while active. Defaults to `true`. */
+  trapFocus?: boolean;
+  /** Whether to mark background sibling roots `inert` while active. Defaults to `false`. */
+  inertBackground?: boolean;
+  /** Ancestor boundary when marking background sibling roots `inert`. Defaults to `ownerDocument.body`. */
+  inertScopeRoot?: HTMLElement | null;
+  /** Optional predicate returning `true` for sibling elements that should NOT be marked `inert`. */
+  inertExclude?: (element: HTMLElement) => boolean;
+  /** Whether pressing Escape requests closing the overlay. Defaults to `true`. */
+  closeOnEscape?: boolean;
+  /**
+   * Optional guard/handler invoked when Escape is pressed. Return `false` to prevent
+   * the controller from calling `deactivate({ restoreFocus: true })` directly.
+   */
+  onRequestClose?: (reason: OverlayFocusCloseReason) => boolean | void;
+  /**
+   * Optional custom focus restoration handler invoked when deactivating with `restoreFocus !== false`.
+   * Return `true` if focus was handled.
+   */
+  onRestoreFocus?: (previousFocus: HTMLElement | null) => boolean | void;
+  /** Optional callback invoked after deactivation finishes. */
+  onAfterClose?: () => void;
+  /**
+   * Optional predicate determining whether `document.activeElement` should be
+   * captured as the return-focus target before activating.
+   */
+  shouldCaptureFocus?: (el: Element) => boolean;
+}
+
+export interface OverlayFocusActivateOptions {
+  /** Explicit return-focus element overriding `document.activeElement` capture. */
+  returnFocusEl?: HTMLElement | null;
+  /** Element or CSS selector inside the overlay to focus after activating. */
+  initialFocus?: HTMLElement | string | null;
+}
+
+export interface OverlayFocusDeactivateOptions {
+  /** Whether to restore focus to the captured element on deactivate. Defaults to `true`. */
+  restoreFocus?: boolean;
+}
+
 interface InertSnapshot {
   element: HTMLElement;
   hadInertAttr: boolean;
   prevInertProp: boolean;
+}
+
+/**
+ * Marks all sibling subtrees between `overlay` and `options.scopeRoot` (defaulting to
+ * `overlay.ownerDocument.body`) as `inert` and returns a handle that restores prior state.
+ */
+export function applyInertToBackground(
+  overlay: HTMLElement,
+  options: ApplyInertOptions = {}
+): InertScopeHandle {
+  const snapshots: InertSnapshot[] = [];
+  const doc = overlay.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const scopeRoot = options.scopeRoot ?? doc?.body ?? null;
+
+  if (scopeRoot) {
+    let current: HTMLElement | null = overlay;
+    while (current && current !== scopeRoot) {
+      const parent: HTMLElement | null = current.parentElement;
+      if (!parent) break;
+      const children = parent.children ? Array.from(parent.children) : [];
+      for (const child of children) {
+        if (child === current) continue;
+        const sibling = child as HTMLElement;
+        if (!sibling || typeof sibling.setAttribute !== 'function') continue;
+        if (options.exclude && options.exclude(sibling)) continue;
+        const hadInertAttr = sibling.hasAttribute('inert');
+        const prevInertProp = Boolean((sibling as HTMLElement & { inert?: boolean }).inert);
+        if (hadInertAttr && prevInertProp) continue;
+        snapshots.push({ element: sibling, hadInertAttr, prevInertProp });
+        try {
+          (sibling as HTMLElement & { inert?: boolean }).inert = true;
+        } catch (err) {
+          void err;
+        }
+        sibling.setAttribute('inert', '');
+      }
+      if (parent === scopeRoot) break;
+      current = parent;
+    }
+  }
+
+  let restored = false;
+  return {
+    restore(): void {
+      if (restored) return;
+      restored = true;
+      for (const snap of snapshots) {
+        try {
+          (snap.element as HTMLElement & { inert?: boolean }).inert = snap.prevInertProp;
+        } catch (err) {
+          void err;
+        }
+        if (!snap.hadInertAttr) {
+          snap.element.removeAttribute('inert');
+        }
+      }
+      snapshots.length = 0;
+    }
+  };
+}
+
+function handleTabFocusTrap(
+  keyEv: KeyboardEvent,
+  container: HTMLElement,
+  doc: Document | null,
+  onAddedTabIndex: () => void
+): void {
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    keyEv.preventDefault();
+    if (!container.hasAttribute('tabindex')) {
+      container.setAttribute('tabindex', '-1');
+      onAddedTabIndex();
+    }
+    focusElementSafely(container);
+    return;
+  }
+
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const activeEl = doc?.activeElement as HTMLElement | null;
+  const insideContainer = Boolean(
+    activeEl && typeof container.contains === 'function' && container.contains(activeEl)
+  );
+
+  if (focusables.length === 1) {
+    keyEv.preventDefault();
+    focusElementSafely(first);
+    return;
+  }
+
+  if (keyEv.shiftKey) {
+    if (!insideContainer || activeEl === first || activeEl === container) {
+      keyEv.preventDefault();
+      focusElementSafely(last);
+    }
+  } else if (!insideContainer || activeEl === last) {
+    keyEv.preventDefault();
+    focusElementSafely(first);
+  }
 }
 
 function isElementVisibleForFocus(el: HTMLElement): boolean {
@@ -187,7 +342,7 @@ export class ModalDialogController implements IDisposable {
   private pendingRestoreFocus = true;
   private lastPointerDownTarget: EventTarget | null = null;
   private pointerDownWasBackdrop = false;
-  private inertSnapshots: InertSnapshot[] = [];
+  private inertHandle: InertScopeHandle | null = null;
   private fallbackAddedRole = false;
   private fallbackHadAriaModal = false;
   private fallbackPrevAriaModal: string | null = null;
@@ -348,48 +503,17 @@ export class ModalDialogController implements IDisposable {
   }
 
   private applyBackgroundInert(): void {
-    this.inertSnapshots = [];
-    const doc = this.getOwnerDocument();
-    const scopeRoot = this.options.inertScopeRoot ?? doc?.body ?? null;
-    if (!scopeRoot) return;
-
-    let current: HTMLElement | null = this.dialog;
-    while (current && current !== scopeRoot) {
-      const parent: HTMLElement | null = current.parentElement;
-      if (!parent) break;
-      const children = parent.children ? Array.from(parent.children) : [];
-      for (const child of children) {
-        if (child === current) continue;
-        const sibling = child as HTMLElement;
-        if (!sibling || typeof sibling.setAttribute !== 'function') continue;
-        const hadInertAttr = sibling.hasAttribute('inert');
-        const prevInertProp = Boolean((sibling as HTMLElement & { inert?: boolean }).inert);
-        if (hadInertAttr && prevInertProp) continue;
-        this.inertSnapshots.push({ element: sibling, hadInertAttr, prevInertProp });
-        try {
-          (sibling as HTMLElement & { inert?: boolean }).inert = true;
-        } catch (err) {
-          void err;
-        }
-        sibling.setAttribute('inert', '');
-      }
-      if (parent === scopeRoot) break;
-      current = parent;
-    }
+    this.restoreBackgroundInert();
+    this.inertHandle = applyInertToBackground(this.dialog, {
+      scopeRoot: this.options.inertScopeRoot
+    });
   }
 
   private restoreBackgroundInert(): void {
-    for (const snap of this.inertSnapshots) {
-      try {
-        (snap.element as HTMLElement & { inert?: boolean }).inert = snap.prevInertProp;
-      } catch (err) {
-        void err;
-      }
-      if (!snap.hadInertAttr) {
-        snap.element.removeAttribute('inert');
-      }
+    if (this.inertHandle) {
+      this.inertHandle.restore();
+      this.inertHandle = null;
     }
-    this.inertSnapshots = [];
   }
 
   private isEventOutsideDialogBox(event: MouseEvent): boolean {
@@ -488,39 +612,9 @@ export class ModalDialogController implements IDisposable {
 
       if (keyEv.key !== 'Tab') return;
 
-      const focusables = getFocusableElements(this.dialog);
-      if (focusables.length === 0) {
-        keyEv.preventDefault();
-        if (!this.dialog.hasAttribute('tabindex')) {
-          this.dialog.setAttribute('tabindex', '-1');
-          this.fallbackAddedTabIndex = true;
-        }
-        focusElementSafely(this.dialog);
-        return;
-      }
-
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const activeEl = doc?.activeElement as HTMLElement | null;
-      const insideDialog = Boolean(
-        activeEl && typeof this.dialog.contains === 'function' && this.dialog.contains(activeEl)
-      );
-
-      if (focusables.length === 1) {
-        keyEv.preventDefault();
-        focusElementSafely(first);
-        return;
-      }
-
-      if (keyEv.shiftKey) {
-        if (!insideDialog || activeEl === first || activeEl === this.dialog) {
-          keyEv.preventDefault();
-          focusElementSafely(last);
-        }
-      } else if (!insideDialog || activeEl === last) {
-        keyEv.preventDefault();
-        focusElementSafely(first);
-      }
+      handleTabFocusTrap(keyEv, this.dialog, doc, () => {
+        this.fallbackAddedTabIndex = true;
+      });
     };
 
     const keyTarget: EventTarget = doc ?? this.dialog;
@@ -587,5 +681,189 @@ export class ModalDialogController implements IDisposable {
     if (this.options.onAfterClose) {
       this.options.onAfterClose();
     }
+  }
+}
+
+/**
+ * Shared overlay focus controller for non-`<dialog>` modal and non-modal surfaces
+ * (such as mobile slide-over drawers and popover dialogs).
+ *
+ * Reuses the same `getFocusableElements`, `applyInertToBackground`, and `Tab`/`Shift+Tab`
+ * trapping primitives as `ModalDialogController`.
+ */
+export class OverlayFocusController implements IDisposable {
+  private readonly overlay: HTMLElement;
+  private readonly options: OverlayFocusOptions;
+  private readonly activeDisposables = new DisposableStore();
+  private returnFocusEl: HTMLElement | null = null;
+  private active = false;
+  private inertHandle: InertScopeHandle | null = null;
+  private addedTabIndex = false;
+  private disposed = false;
+
+  constructor(overlay: HTMLElement, options: OverlayFocusOptions = {}) {
+    this.overlay = overlay;
+    this.options = options;
+  }
+
+  public get isActive(): boolean {
+    return this.active;
+  }
+
+  public getOverlayElement(): HTMLElement {
+    return this.overlay;
+  }
+
+  public getReturnFocusElement(): HTMLElement | null {
+    return this.returnFocusEl;
+  }
+
+  public activate(options?: OverlayFocusActivateOptions): void {
+    if (this.disposed) return;
+
+    if (!this.active) {
+      this.returnFocusEl = this.resolveReturnFocus(options?.returnFocusEl);
+      this.active = true;
+
+      if (this.options.inertBackground) {
+        this.inertHandle = applyInertToBackground(this.overlay, {
+          scopeRoot: this.options.inertScopeRoot,
+          exclude: this.options.inertExclude
+        });
+      }
+
+      this.attachActiveListeners();
+    } else if (options && options.returnFocusEl !== undefined) {
+      this.returnFocusEl = options.returnFocusEl;
+    }
+
+    this.applyInitialFocus(options?.initialFocus);
+  }
+
+  public deactivate(options?: OverlayFocusDeactivateOptions): void {
+    if (this.disposed || !this.active) return;
+    const restoreFocus = options?.restoreFocus !== false;
+
+    this.active = false;
+    this.activeDisposables.clear();
+
+    if (this.inertHandle) {
+      this.inertHandle.restore();
+      this.inertHandle = null;
+    }
+
+    if (this.addedTabIndex) {
+      this.overlay.removeAttribute('tabindex');
+      this.addedTabIndex = false;
+    }
+
+    const prevFocus = this.returnFocusEl;
+    this.returnFocusEl = null;
+
+    if (restoreFocus) {
+      let handled = false;
+      if (this.options.onRestoreFocus) {
+        handled = this.options.onRestoreFocus(prevFocus) === true;
+      }
+      if (!handled) {
+        focusElementSafely(prevFocus);
+      }
+    }
+
+    if (this.options.onAfterClose) {
+      this.options.onAfterClose();
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.deactivate({ restoreFocus: false });
+    this.disposed = true;
+    this.activeDisposables.dispose();
+  }
+
+  private getOwnerDocument(): Document | null {
+    return this.overlay.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  }
+
+  private resolveReturnFocus(explicit?: HTMLElement | null): HTMLElement | null {
+    if (explicit !== undefined) return explicit;
+    const doc = this.getOwnerDocument();
+    const active = doc?.activeElement ?? null;
+    if (!active) return null;
+    if (active === doc?.body || active === doc?.documentElement) return null;
+    if (typeof this.overlay.contains === 'function' && this.overlay.contains(active)) return null;
+    if (this.options.shouldCaptureFocus && !this.options.shouldCaptureFocus(active)) return null;
+    const htmlEl = active as HTMLElement;
+    return typeof htmlEl.focus === 'function' ? htmlEl : null;
+  }
+
+  private attachActiveListeners(): void {
+    this.activeDisposables.clear();
+    const trapFocus = this.options.trapFocus !== false;
+    const closeOnEscape = this.options.closeOnEscape !== false;
+    if (!trapFocus && !closeOnEscape) return;
+
+    const doc = this.getOwnerDocument();
+    const onKeyDown = (ev: Event): void => {
+      if (!this.active) return;
+      const keyEv = ev as KeyboardEvent;
+
+      if (keyEv.key === 'Escape' && closeOnEscape) {
+        keyEv.preventDefault();
+        keyEv.stopPropagation();
+        if (this.options.onRequestClose) {
+          const allowed = this.options.onRequestClose('escape');
+          if (allowed === false) return;
+        }
+        this.deactivate({ restoreFocus: true });
+        return;
+      }
+
+      if (keyEv.key === 'Tab' && trapFocus) {
+        handleTabFocusTrap(keyEv, this.overlay, doc, () => {
+          this.addedTabIndex = true;
+        });
+      }
+    };
+
+    const keyTarget: EventTarget = doc ?? this.overlay;
+    keyTarget.addEventListener('keydown', onKeyDown, true);
+    this.activeDisposables.addFn(() => keyTarget.removeEventListener('keydown', onKeyDown, true));
+  }
+
+  private applyInitialFocus(initialFocus?: HTMLElement | string | null): void {
+    let target: HTMLElement | null = null;
+    if (typeof initialFocus === 'string') {
+      target = this.overlay.querySelector(initialFocus) as HTMLElement | null;
+    } else if (initialFocus) {
+      target = initialFocus;
+    }
+
+    if (target && focusElementSafely(target)) {
+      return;
+    }
+
+    const doc = this.getOwnerDocument();
+    const active = doc?.activeElement ?? null;
+    if (active && typeof this.overlay.contains === 'function' && this.overlay.contains(active)) {
+      return;
+    }
+
+    const autoFocusEl = this.overlay.querySelector('[autofocus]') as HTMLElement | null;
+    if (autoFocusEl && focusElementSafely(autoFocusEl)) {
+      return;
+    }
+
+    const focusables = getFocusableElements(this.overlay);
+    if (focusables.length > 0 && focusElementSafely(focusables[0])) {
+      return;
+    }
+
+    if (!this.overlay.hasAttribute('tabindex')) {
+      this.overlay.setAttribute('tabindex', '-1');
+      this.addedTabIndex = true;
+    }
+    focusElementSafely(this.overlay);
   }
 }
