@@ -2793,6 +2793,7 @@ class CodeLabWorkbench {
         'aria-orientation',
         orient === 'vertical' ? 'horizontal' : 'vertical'
       );
+      splitterEl.setAttribute('aria-controls', 'cl-editor-group-secondary');
     }
     const primaryCol = this.container.querySelector(
       '.codelab-editor-col[data-editor-group="primary"]'
@@ -2811,7 +2812,14 @@ class CodeLabWorkbench {
       secondaryCol.classList.toggle('is-unfocused', !secFocused);
     }
     if (splitterEl) {
-      this._syncSplitterAria();
+      if (
+        this._editorSplitterController &&
+        typeof this._editorSplitterController.sync === 'function'
+      ) {
+        this._editorSplitterController.sync();
+      } else {
+        this._syncSplitterAria();
+      }
     }
   }
 
@@ -2827,6 +2835,7 @@ class CodeLabWorkbench {
       splitter.setAttribute('role', 'separator');
       splitter.setAttribute('tabindex', '0');
       splitter.setAttribute('aria-label', 'Resize editor panes');
+      splitter.setAttribute('aria-controls', 'cl-editor-group-secondary');
       splitter.setAttribute(
         'aria-orientation',
         this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
@@ -2843,7 +2852,7 @@ class CodeLabWorkbench {
             <div class="codelab-tabs-actions" id="cl-file-tabs-actions-secondary"></div>
           </div>
           <div class="codelab-breadcrumbs" id="cl-breadcrumbs-secondary" aria-label="Editor Breadcrumbs (Group 2)"></div>
-          <div class="codelab-editor-wrap" id="cl-editor-panel-secondary">
+          <div class="codelab-editor-wrap" id="cl-editor-panel-secondary" role="tabpanel">
             <div class="codelab-monaco-host" id="cl-monaco-host-secondary"></div>
             <div class="codelab-fallback-wrap" id="cl-fallback-wrap-secondary" style="display:none">
               <div class="codelab-fallback-gutter" id="cl-fallback-gutter-secondary" aria-hidden="true">1</div>
@@ -2864,11 +2873,61 @@ class CodeLabWorkbench {
     return secCol;
   }
 
+  _disposeEditorSplitterController() {
+    if (
+      this._editorSplitterController &&
+      typeof this._editorSplitterController.dispose === 'function'
+    ) {
+      try {
+        this._editorSplitterController.dispose();
+      } catch (_err) {
+        void _err;
+      }
+    }
+    this._editorSplitterController = null;
+  }
+
+  _resizeEditorSplitBy(deltaPct) {
+    if (!this._isSplitOpen()) return;
+    if (
+      this._editorSplitterController &&
+      typeof this._editorSplitterController.stepBy === 'function'
+    ) {
+      this._editorSplitterController.stepBy(deltaPct);
+      return;
+    }
+    const curPct = Math.round(
+      (typeof this.splitRatio === 'number' ? Math.max(0.2, Math.min(0.8, this.splitRatio)) : 0.5) *
+        100
+    );
+    const nextPct = Math.max(20, Math.min(80, curPct + deltaPct));
+    this.splitRatio = nextPct / 100;
+    this._applySplitLayoutCss();
+    this._layoutAllEditors();
+    this._saveState();
+  }
+
+  _resetEditorSplitRatio() {
+    if (!this._isSplitOpen()) return;
+    if (
+      this._editorSplitterController &&
+      typeof this._editorSplitterController.reset === 'function'
+    ) {
+      this._editorSplitterController.reset();
+      return;
+    }
+    this.splitRatio = 0.5;
+    this._applySplitLayoutCss();
+    this._layoutAllEditors();
+    this._saveState();
+  }
+
   _unmountSecondaryGroupDom() {
     this._hideImagePreview(null, 'secondary');
     if (this._imagePreviewStates && this._imagePreviewStates.secondary) {
       this._imagePreviewStates.secondary = this._createDefaultImagePreviewState(true);
     }
+    this._disposeEditorSplitterController();
     this._disposeSecondaryTablistController();
     this._disposeSecondaryMonacoEditor();
     if (this.container) {
@@ -2883,37 +2942,94 @@ class CodeLabWorkbench {
 
   _bindEditorSplitDivider(splitterEl) {
     if (!splitterEl) return;
+    this._disposeEditorSplitterController();
+
+    const onDragMove = (ev) => {
+      const groupsEl = this.container ? this.container.querySelector('#cl-editor-groups') : null;
+      if (!groupsEl || typeof groupsEl.getBoundingClientRect !== 'function') return;
+      const rect = groupsEl.getBoundingClientRect();
+      if (this.splitOrientation === 'vertical') {
+        if (!rect.height || rect.height <= 0) return;
+        const minPx = 100;
+        const rawPx = ev.clientY - rect.top;
+        const clampedPx = Math.max(minPx, Math.min(rect.height - minPx, rawPx));
+        this.splitRatio = Math.max(0.2, Math.min(0.8, clampedPx / rect.height));
+      } else {
+        if (!rect.width || rect.width <= 0) return;
+        const minPx = 180;
+        const rawPx = ev.clientX - rect.left;
+        const clampedPx = Math.max(minPx, Math.min(rect.width - minPx, rawPx));
+        this.splitRatio = Math.max(0.2, Math.min(0.8, clampedPx / rect.width));
+      }
+      this._applySplitLayoutCss();
+      this._layoutAllEditors();
+    };
+
+    const getRatioPct = () =>
+      Math.round(
+        (typeof this.splitRatio === 'number'
+          ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+          : 0.5) * 100
+      );
+
+    const setRatioPct = (pct) => {
+      this.splitRatio = Math.max(0.2, Math.min(0.8, pct / 100));
+      this._applySplitLayoutCss();
+      this._layoutAllEditors();
+    };
+
+    const resetRatio = () => {
+      this.splitRatio = 0.5;
+      this._applySplitLayoutCss();
+      this._layoutAllEditors();
+    };
+
+    const mod = getModular();
+    const ControllerCtor =
+      mod && typeof mod.SplitterController === 'function' ? mod.SplitterController : null;
+
+    if (ControllerCtor) {
+      this._editorSplitterController = new ControllerCtor({
+        element: splitterEl,
+        orientation: () => (this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'),
+        invertDirection: () => this.splitOrientation === 'vertical',
+        label: 'Resize editor panes',
+        controls: 'cl-editor-group-secondary',
+        isVisible: () => this._isSplitOpen(),
+        getBounds: () => ({ min: 20, max: 80 }),
+        getValue: getRatioPct,
+        setValue: setRatioPct,
+        resetValue: resetRatio,
+        unit: '%',
+        step: 2,
+        largeStep: 10,
+        resizeClass: 'is-resizing',
+        resizeContainer: () => (this.container ? this.container.querySelector('.codelab') : null),
+        onDragMove,
+        onDragEnd: () => {
+          this._saveState();
+        },
+        onCommit: () => {
+          this._layoutAllEditors();
+          const xt = this._getActiveXtermEngine();
+          if (xt && typeof xt.fit === 'function') xt.fit();
+          this._saveState();
+        },
+        enableDoubleClickReset: true
+      });
+      return;
+    }
+
     if (!splitterEl._clDblBound) {
       splitterEl._clDblBound = true;
       splitterEl.addEventListener('dblclick', () => {
-        this.splitRatio = 0.5;
-        this._applySplitLayoutCss();
-        this._layoutAllEditors();
+        resetRatio();
         this._saveState();
       });
     }
     this._attachSplitterDrag(splitterEl, {
       resizeClass: 'is-resizing',
-      onMove: (ev) => {
-        const groupsEl = this.container ? this.container.querySelector('#cl-editor-groups') : null;
-        if (!groupsEl || typeof groupsEl.getBoundingClientRect !== 'function') return;
-        const rect = groupsEl.getBoundingClientRect();
-        if (this.splitOrientation === 'vertical') {
-          if (!rect.height || rect.height <= 0) return;
-          const minPx = 100;
-          const rawPx = ev.clientY - rect.top;
-          const clampedPx = Math.max(minPx, Math.min(rect.height - minPx, rawPx));
-          this.splitRatio = Math.max(0.2, Math.min(0.8, clampedPx / rect.height));
-        } else {
-          if (!rect.width || rect.width <= 0) return;
-          const minPx = 180;
-          const rawPx = ev.clientX - rect.left;
-          const clampedPx = Math.max(minPx, Math.min(rect.width - minPx, rawPx));
-          this.splitRatio = Math.max(0.2, Math.min(0.8, clampedPx / rect.width));
-        }
-        this._applySplitLayoutCss();
-        this._layoutAllEditors();
-      },
+      onMove: onDragMove,
       onEnd: () => {
         this._saveState();
       }
@@ -2922,22 +3038,9 @@ class CodeLabWorkbench {
       orientation: () => (this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'),
       invertDirection: () => this.splitOrientation === 'vertical',
       getBounds: () => ({ min: 20, max: 80 }),
-      getValue: () =>
-        Math.round(
-          (typeof this.splitRatio === 'number'
-            ? Math.max(0.2, Math.min(0.8, this.splitRatio))
-            : 0.5) * 100
-        ),
-      setValue: (pct) => {
-        this.splitRatio = Math.max(0.2, Math.min(0.8, pct / 100));
-        this._applySplitLayoutCss();
-        this._layoutAllEditors();
-      },
-      resetValue: () => {
-        this.splitRatio = 0.5;
-        this._applySplitLayoutCss();
-        this._layoutAllEditors();
-      },
+      getValue: getRatioPct,
+      setValue: setRatioPct,
+      resetValue: resetRatio,
       step: 2,
       largeStep: 10
     });
@@ -3228,8 +3331,13 @@ class CodeLabWorkbench {
         this.splitOrientation === 'vertical'
           ? 'Switch to Side-by-Side Split'
           : 'Switch to Stacked Split';
+      const resetSplitIcon =
+        '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="3" y1="6" x2="13" y2="6"/><line x1="3" y1="10" x2="13" y2="10"/></svg>';
       actionsEl.innerHTML = `
           ${secSvgToggleHtml}
+          <button type="button" class="codelab-tab-action" data-cl-action="split-resize-decrease" title="Shrink Primary Pane (-10%)" aria-label="Shrink primary editor pane">${CL_ICONS.minus || '−'}</button>
+          <button type="button" class="codelab-tab-action" data-cl-action="split-resize-reset" title="Reset Split to 50%" aria-label="Reset editor split to 50%">${resetSplitIcon}</button>
+          <button type="button" class="codelab-tab-action" data-cl-action="split-resize-increase" title="Expand Primary Pane (+10%)" aria-label="Expand primary editor pane">${CL_ICONS.plus || '+'}</button>
           <button type="button" class="codelab-tab-action" data-cl-action="toggle-split-orientation" title="${toggleOrientTitle}" aria-label="${toggleOrientTitle}">${toggleOrientIcon}</button>
           <button type="button" class="codelab-tab-action" data-cl-action="close-editor-group" data-editor-group="secondary" title="Close Editor Group" aria-label="Close Editor Group">${CL_ICONS.close || '×'}</button>
         `;
@@ -25745,6 +25853,12 @@ class CodeLabWorkbench {
           const nextOrient = this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical';
           const sec = this._getSecondaryGroup();
           this.splitEditor(nextOrient, sec ? sec.activeFile : this.activeFile);
+        } else if (action === 'split-resize-decrease') {
+          this._resizeEditorSplitBy(-10);
+        } else if (action === 'split-resize-reset') {
+          this._resetEditorSplitRatio();
+        } else if (action === 'split-resize-increase') {
+          this._resizeEditorSplitBy(10);
         } else if (action === 'close-editor-group') {
           this.closeEditorGroup(actionBtn.dataset.editorGroup || null);
         } else if (action === 'open-clone-modal') this.openCloneDialog();
@@ -29949,19 +30063,27 @@ class CodeLabWorkbench {
 
     const eSplitter = this.container.querySelector('#cl-splitter-editor');
     if (eSplitter) {
-      const ratioPct = Math.round(
-        (typeof this.splitRatio === 'number'
-          ? Math.max(0.2, Math.min(0.8, this.splitRatio))
-          : 0.5) * 100
-      );
-      eSplitter.setAttribute(
-        'aria-orientation',
-        this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
-      );
-      if (!eSplitter.getAttribute('aria-label')) {
-        eSplitter.setAttribute('aria-label', 'Resize editor panes');
+      if (
+        this._editorSplitterController &&
+        typeof this._editorSplitterController.sync === 'function'
+      ) {
+        this._editorSplitterController.sync();
+      } else {
+        const ratioPct = Math.round(
+          (typeof this.splitRatio === 'number'
+            ? Math.max(0.2, Math.min(0.8, this.splitRatio))
+            : 0.5) * 100
+        );
+        eSplitter.setAttribute(
+          'aria-orientation',
+          this.splitOrientation === 'vertical' ? 'horizontal' : 'vertical'
+        );
+        if (!eSplitter.getAttribute('aria-label')) {
+          eSplitter.setAttribute('aria-label', 'Resize editor panes');
+        }
+        eSplitter.setAttribute('aria-controls', 'cl-editor-group-secondary');
+        setRange(eSplitter, 20, 80, ratioPct, this._isSplitOpen(), '%');
       }
-      setRange(eSplitter, 20, 80, ratioPct, this._isSplitOpen(), '%');
     }
 
     this._syncPreviewConsoleSplitterAria();
@@ -46720,6 +46842,7 @@ class CodeLabWorkbench {
     this._revokeImagePreviewUrl('primary');
     this._revokeImagePreviewUrl('secondary');
     this._clearPlots({ render: false });
+    this._disposeEditorSplitterController();
     this._disposeTablistControllers();
     if (typeof this._activeSplitterCleanup === 'function') {
       try {

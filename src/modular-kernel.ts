@@ -74,6 +74,14 @@ export {
   DEFAULT_INLINE_TOOLBAR_SELECTOR,
   InlineFocusLifecycleController
 } from '../packages/ui/src/inline-focus-lifecycle';
+export {
+  type SplitterOrientation,
+  type SplitterBounds,
+  type SplitterAriaOptions,
+  type SplitterControllerOptions,
+  syncSplitterAria,
+  SplitterController
+} from '../packages/ui/src/splitter-controller';
 
 const _capturedModularScriptSrc = captureCurrentScriptSrc();
 

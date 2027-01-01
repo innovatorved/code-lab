@@ -1256,7 +1256,8 @@ code-lab {
 .codelab-splitter-v:focus-visible,
 .codelab-splitter-files:focus-visible,
 .codelab-splitter-preview:focus-visible,
-.codelab-splitter-h:focus-visible {
+.codelab-splitter-h:focus-visible,
+.codelab-splitter-editor:focus-visible {
   background: var(--cl-accent);
   outline: 2px solid var(--cl-accent);
   outline-offset: 1px;
@@ -1741,32 +1742,53 @@ code-lab {
 }
 
 .codelab-splitter-editor {
-  background: var(--cl-border);
-  transition: background 120ms ease;
-  z-index: 5;
+  background: transparent;
+  z-index: 6;
   position: relative;
 }
 
 .codelab-editor-groups.is-split-horizontal > .codelab-splitter-editor {
-  width: 5px;
+  width: var(--cl-target-min, 24px);
+  justify-self: center;
   cursor: col-resize;
-  background: transparent;
-  border-left: 1px solid var(--cl-border);
 }
 
 .codelab-editor-groups.is-split-vertical > .codelab-splitter-editor {
-  height: 5px;
+  height: var(--cl-target-min, 24px);
+  width: 100%;
+  align-self: center;
   cursor: row-resize;
+}
+
+.codelab-splitter-editor::before {
+  content: '';
+  position: absolute;
   background: transparent;
+  transition: background 120ms ease;
+  pointer-events: none;
+}
+
+.codelab-editor-groups.is-split-horizontal > .codelab-splitter-editor::before {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 5px;
+  transform: translateX(-50%);
+  border-left: 1px solid var(--cl-border);
+}
+
+.codelab-editor-groups.is-split-vertical > .codelab-splitter-editor::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
   border-top: 1px solid var(--cl-border);
 }
 
-.codelab-splitter-editor:hover,
-.codelab-splitter-editor.is-dragging,
-.codelab-splitter-editor:focus-visible {
-  background: var(--cl-accent, var(--cl-border-strong)) !important;
-  outline: 2px solid var(--cl-focus-border, var(--cl-accent, #3b82f6));
-  outline-offset: -1px;
+.codelab-splitter-editor:hover::before,
+.codelab-splitter-editor.is-dragging::before {
+  background: var(--cl-accent, var(--cl-border-strong));
 }
 
 /* Editor Column */

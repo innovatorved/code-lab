@@ -1645,6 +1645,201 @@ async function main() {
     }
   );
 
+  await runTest(
+    '[SplitterController] standalone ARIA sync, keyboard/pointer/dblclick resize, stepBy/reset, and clean disposal',
+    () => {
+      const mod = CodeLab.modular || globalThis.CodeLabModular;
+      assert.ok(
+        mod && typeof mod.SplitterController === 'function',
+        'SplitterController must be exported'
+      );
+      const SplitterController = mod.SplitterController;
+
+      const el = doc.createElement('div');
+      const shell = doc.createElement('div');
+      let value = 50;
+      let orient = 'vertical';
+      let inverted = false;
+      let commits = 0;
+      let dragMoves = 0;
+      let dragEnds = 0;
+
+      const ctrl = new SplitterController({
+        element: el,
+        orientation: () => orient,
+        invertDirection: () => inverted,
+        label: 'Resize panes',
+        controls: 'pane-2',
+        getBounds: () => ({ min: 20, max: 80 }),
+        getValue: () => value,
+        setValue: (v) => {
+          value = v;
+        },
+        resetValue: () => {
+          value = 50;
+        },
+        unit: '%',
+        step: 2,
+        largeStep: 10,
+        resizeClass: 'is-resizing',
+        resizeContainer: shell,
+        onDragMove: () => {
+          dragMoves++;
+          value = 64;
+        },
+        onDragEnd: () => {
+          dragEnds++;
+        },
+        onCommit: () => {
+          commits++;
+        }
+      });
+
+      // Initial ARIA sync
+      assert.equal(el.getAttribute('role'), 'separator');
+      assert.equal(el.getAttribute('tabindex'), '0');
+      assert.equal(el.getAttribute('aria-label'), 'Resize panes');
+      assert.equal(el.getAttribute('aria-controls'), 'pane-2');
+      assert.equal(el.getAttribute('aria-orientation'), 'vertical');
+      assert.equal(el.getAttribute('aria-valuemin'), '20');
+      assert.equal(el.getAttribute('aria-valuemax'), '80');
+      assert.equal(el.getAttribute('aria-valuenow'), '50');
+      assert.equal(el.getAttribute('aria-valuetext'), '50%');
+
+      // Keyboard arrows, Shift largeStep, Home, End, Enter
+      el.dispatchEvent(
+        new DOMEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      );
+      assert.equal(value, 52);
+      assert.equal(el.getAttribute('aria-valuenow'), '52');
+      el.dispatchEvent(
+        new DOMEvent('keydown', {
+          key: 'ArrowRight',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true
+        })
+      );
+      assert.equal(value, 62);
+      el.dispatchEvent(new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+      assert.equal(value, 20);
+      el.dispatchEvent(new DOMEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+      assert.equal(value, 80);
+      el.dispatchEvent(new DOMEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      assert.equal(value, 50);
+
+      // Horizontal + invertDirection
+      orient = 'horizontal';
+      inverted = true;
+      ctrl.sync();
+      assert.equal(el.getAttribute('aria-orientation'), 'horizontal');
+      el.dispatchEvent(
+        new DOMEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      );
+      assert.equal(value, 52);
+      el.dispatchEvent(
+        new DOMEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })
+      );
+      assert.equal(value, 50);
+
+      // Programmatic stepBy & reset
+      assert.equal(ctrl.stepBy(-10), 40);
+      assert.equal(el.getAttribute('aria-valuetext'), '40%');
+      ctrl.reset();
+      assert.equal(value, 50);
+      assert.ok(commits >= 9);
+
+      // Double-click reset
+      value = 34;
+      el.dispatchEvent(new DOMEvent('dblclick', { bubbles: true, cancelable: true }));
+      assert.equal(value, 50);
+
+      // Pointer drag lifecycle
+      el.dispatchEvent(
+        new DOMEvent('pointerdown', { pointerId: 1, bubbles: true, cancelable: true })
+      );
+      assert.equal(el.classList.contains('is-dragging'), true);
+      assert.equal(shell.classList.contains('is-resizing'), true);
+      el.dispatchEvent(new DOMEvent('pointermove', { pointerId: 1, clientX: 200, bubbles: true }));
+      assert.equal(dragMoves, 1);
+      assert.equal(el.getAttribute('aria-valuenow'), '64');
+      el.dispatchEvent(new DOMEvent('pointerup', { pointerId: 1, bubbles: true }));
+      assert.equal(dragEnds, 1);
+      assert.equal(el.classList.contains('is-dragging'), false);
+      assert.equal(shell.classList.contains('is-resizing'), false);
+
+      // Dispose removes all listeners without leaks
+      ctrl.dispose();
+      const beforeDisposeVal = value;
+      el.dispatchEvent(new DOMEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+      el.dispatchEvent(new DOMEvent('dblclick', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(
+        new DOMEvent('pointerdown', { pointerId: 2, bubbles: true, cancelable: true })
+      );
+      assert.equal(value, beforeDisposeVal, 'disposed controller must ignore subsequent events');
+      assert.equal(el.classList.contains('is-dragging'), false);
+    }
+  );
+
+  await runTest(
+    '[SplitterController] workbench wires #cl-splitter-editor, aria-controls, single-pointer resize buttons, and disposes on close',
+    () => {
+      const { host, wb, cleanup } = mountWorkbench();
+      try {
+        wb.splitEditor('horizontal', 'utils.js');
+        assert.ok(wb._editorSplitterController, '_editorSplitterController must be mounted');
+
+        const splitter = host.querySelector('#cl-splitter-editor');
+        assert.ok(splitter);
+        assert.equal(splitter.getAttribute('aria-controls'), 'cl-editor-group-secondary');
+
+        const secPanel = host.querySelector('#cl-editor-panel-secondary');
+        assert.ok(secPanel);
+        assert.equal(secPanel.getAttribute('role'), 'tabpanel');
+
+        const actionsEl = host.querySelector('#cl-file-tabs-actions-secondary');
+        assert.ok(actionsEl);
+        const shrinkBtn = actionsEl.querySelector('[data-cl-action="split-resize-decrease"]');
+        const resetBtn = actionsEl.querySelector('[data-cl-action="split-resize-reset"]');
+        const expandBtn = actionsEl.querySelector('[data-cl-action="split-resize-increase"]');
+        assert.ok(
+          shrinkBtn && shrinkBtn.getAttribute('aria-label'),
+          'shrink button must have aria-label'
+        );
+        assert.ok(
+          resetBtn && resetBtn.getAttribute('aria-label'),
+          'reset button must have aria-label'
+        );
+        assert.ok(
+          expandBtn && expandBtn.getAttribute('aria-label'),
+          'expand button must have aria-label'
+        );
+
+        // Single-pointer clicks adjust and reset split ratio
+        shrinkBtn.click();
+        assert.equal(Math.round(wb.splitRatio * 100), 40);
+        assert.equal(splitter.getAttribute('aria-valuenow'), '40');
+        assert.equal(splitter.getAttribute('aria-valuetext'), '40%');
+
+        expandBtn.click();
+        expandBtn.click();
+        assert.equal(Math.round(wb.splitRatio * 100), 60);
+        assert.equal(splitter.getAttribute('aria-valuenow'), '60');
+
+        resetBtn.click();
+        assert.equal(Math.round(wb.splitRatio * 100), 50);
+        assert.equal(splitter.getAttribute('aria-valuenow'), '50');
+
+        // Closing split disposes both secondary controllers
+        wb.closeEditorGroup('secondary');
+        assert.equal(wb._editorSplitterController, null);
+        assert.equal(wb._secondaryTablistController, null);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
   console.log('\n────────────────────────────────────────────────────────────────────────────');
   console.log(`  Results: ${passed} passed, ${failed} failed`);
   console.log('────────────────────────────────────────────────────────────────────────────\n');

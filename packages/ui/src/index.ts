@@ -89,3 +89,12 @@ export {
   DEFAULT_INLINE_TOOLBAR_SELECTOR,
   InlineFocusLifecycleController
 } from './inline-focus-lifecycle';
+
+export {
+  type SplitterOrientation,
+  type SplitterBounds,
+  type SplitterAriaOptions,
+  type SplitterControllerOptions,
+  syncSplitterAria,
+  SplitterController
+} from './splitter-controller';
