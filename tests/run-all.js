@@ -63,6 +63,7 @@ const SUITES = [
   'tests/test-stress-runtime.js',
   'tests/test-web-preview.js',
   'tests/test-preview-console.js',
+  'tests/test-preview-css-hotswap.js',
   'tests/test-preview-sw.js',
   'tests/test-preview-csp.js',
   'tests/test-preview-security.js',
