@@ -120,6 +120,141 @@ test.describe('Static /github/ Routing & Built-In Starter Catalog', () => {
     await expect(page.locator('#landing-repo-input')).toBeVisible();
   });
 
+  test('reloading /github/owner/repo?workspace=<isolatedId> hydrates saved isolated workspace instead of shared repo workspace', async ({
+    page
+  }) => {
+    const isolatedLabId = 'repo-acme-demo-m1abc';
+    let githubApiRequests = 0;
+    await page.route('https://api.github.com/**', (route) => {
+      githubApiRequests += 1;
+      return route.abort();
+    });
+
+    // Seed both a shared repo workspace and an isolated workspace with distinct edits
+    await page.goto('/cloud-ide?blank=1');
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await page.evaluate((labId) => {
+      localStorage.setItem(
+        'sd-codelab-v1:repo-acme-demo',
+        JSON.stringify({
+          mode: 'sandbox',
+          lang: 'js',
+          hasSnapshot: { 'sandbox:js': true },
+          customFiles: {
+            'sandbox:js': {
+              'README.md': '# Shared Workspace\n'
+            }
+          },
+          updatedAt: Date.now()
+        })
+      );
+      localStorage.setItem(
+        `sd-codelab-v1:${labId}`,
+        JSON.stringify({
+          mode: 'sandbox',
+          lang: 'js',
+          hasSnapshot: { 'sandbox:js': true },
+          customFiles: {
+            'sandbox:js': {
+              'README.md': '# Isolated Edits Preserved\n',
+              'notes.txt': 'isolated-only-file\n'
+            }
+          },
+          updatedAt: Date.now()
+        })
+      );
+    }, isolatedLabId);
+
+    await page.goto(`/github/acme/demo?workspace=${isolatedLabId}`);
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect
+      .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+      .toBe(isolatedLabId);
+    expect(githubApiRequests).toBe(0);
+
+    // Topbar label, copy-badge URL, preserved URL params, and isolated files
+    await expect(page.locator('#cloud-topbar-workspace')).toHaveText('acme/demo');
+    const badgeBtn = page.locator('#copy-badge-btn');
+    await expect(badgeBtn).toBeVisible();
+    expect(await badgeBtn.getAttribute('data-badge-url')).toContain('/github/acme/demo');
+
+    const currentUrl = new URL(page.url());
+    expect(currentUrl.pathname).toBe('/github/acme/demo');
+    expect(currentUrl.searchParams.get('workspace')).toBe(isolatedLabId);
+
+    const files = await page.evaluate(() => (window as any).__codelabIde?.files || {});
+    expect(files['README.md']).toContain('Isolated Edits Preserved');
+    expect(files['notes.txt']).toContain('isolated-only-file');
+
+    await page.screenshot({ path: '/tmp/cloud-ide-isolated-workspace-reload.png' });
+  });
+
+  test('reloading /github/owner/repo?workspace=<missing> falls back to cloning owner/repo', async ({
+    page
+  }) => {
+    await mockGitHubApi(page, {
+      'README.md': '# Freshly Cloned Repo\n'
+    });
+
+    await page.goto('/github/acme/fresh-repo?workspace=repo-acme-fresh-repo-missing');
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('#cloud-topbar-workspace')).toContainText('acme/fresh-repo');
+
+    const activeLabId = await page.evaluate(() => (window as any).__codelabIde?.labId);
+    expect(activeLabId).toBe('repo-acme-fresh-repo');
+
+    const currentUrl = new URL(page.url());
+    expect(currentUrl.pathname).toBe('/github/acme/fresh-repo');
+    expect(currentUrl.searchParams.get('workspace')).toBe('repo-acme-fresh-repo');
+  });
+
+  test('404.astro fallback on /code-lab/github/owner/repo?workspace=...#L10 restores full path, query, hash, and isolated workspace', async ({
+    page
+  }) => {
+    const isolatedLabId = 'repo-acme-subpath-m1abc';
+
+    await page.goto('/code-lab/?blank=1');
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await page.evaluate((labId) => {
+      localStorage.setItem(
+        `sd-codelab-v1:${labId}`,
+        JSON.stringify({
+          mode: 'sandbox',
+          lang: 'js',
+          hasSnapshot: { 'sandbox:js': true },
+          customFiles: {
+            'sandbox:js': {
+              'README.md': '# Subpath Isolated Workspace\n'
+            }
+          },
+          updatedAt: Date.now()
+        })
+      );
+    }, isolatedLabId);
+
+    // /code-lab/github/... serves 404.astro, which stores pathname+search+hash,
+    // redirects to /code-lab/, and index.astro restores the full URL before hydration.
+    await page.goto(`/code-lab/github/acme/subpath?workspace=${isolatedLabId}#L10`);
+    await expect(page.locator('#landing-overlay')).toBeHidden({ timeout: 15_000 });
+    await expect
+      .poll(async () => page.evaluate(() => (window as any).__codelabIde?.labId))
+      .toBe(isolatedLabId);
+
+    const finalUrl = new URL(page.url());
+    expect(finalUrl.pathname).toBe('/code-lab/github/acme/subpath');
+    expect(finalUrl.searchParams.get('workspace')).toBe(isolatedLabId);
+    expect(finalUrl.hash).toBe('#L10');
+
+    await expect(page.locator('#cloud-topbar-workspace')).toHaveText('acme/subpath');
+    const badgeBtn = page.locator('#copy-badge-btn');
+    await expect(badgeBtn).toBeVisible();
+    expect(await badgeBtn.getAttribute('data-badge-url')).toContain(
+      '/code-lab/github/acme/subpath'
+    );
+
+    await page.screenshot({ path: '/tmp/cloud-ide-subpath-404-restore.png' });
+  });
+
   test('backward-compatible ?repo= and ?demo=react hydrate properly', async ({ page }) => {
     await mockGitHubApi(page, {
       'README.md': '# Legacy Query Param Repo\n'

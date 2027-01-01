@@ -28,7 +28,10 @@ const CLOUD_IDE_DIR = path.join(ROOT, 'examples', 'cloud-ide');
 const CLOUD_IDE_DIST = path.join(CLOUD_IDE_DIR, 'dist');
 const CLOUD_IDE_PUBLIC = path.join(CLOUD_IDE_DIR, 'public');
 const CLOUD_IDE_DIST_INDEX = path.join(CLOUD_IDE_DIST, 'index.html');
+const CLOUD_IDE_DIST_404 = path.join(CLOUD_IDE_DIST, '404.html');
 const CLOUD_IDE_ASTRO_INDEX = path.join(CLOUD_IDE_DIR, 'src', 'pages', 'index.astro');
+const CLOUD_IDE_ASTRO_404 = path.join(CLOUD_IDE_DIR, 'src', 'pages', '404.astro');
+const CLOUD_IDE_GITHUB_ROUTING = path.join(CLOUD_IDE_DIR, 'src', 'lib', 'github-routing.js');
 
 const HOST = process.env.HOST || process.env.VSCODE_E2E_HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || process.env.VSCODE_E2E_PORT || 4173);
@@ -220,36 +223,51 @@ const WORKBENCH_HTML = `<!doctype html>
 
 function extractHtmlFromAstro(astroSource) {
   const withoutFrontmatter = astroSource.replace(/^\uFEFF?\s*---[\s\S]*?---\r?\n?/, '');
-  return withoutFrontmatter.replace(/\s+is:(?:inline|global)(?:=(?:"[^"]*"|'[^']*'))?/g, '');
+  const withInlinedRouting = withoutFrontmatter.replace(
+    /<script(?:\s+is:inline)?\s+set:html=\{githubRoutingScript\}\s*><\/script>/g,
+    () => {
+      const routingCode = fs.readFileSync(CLOUD_IDE_GITHUB_ROUTING, 'utf8');
+      return `<script>${routingCode}</script>`;
+    }
+  );
+  return withInlinedRouting.replace(/\s+is:(?:inline|global)(?:=(?:"[^"]*"|'[^']*'))?/g, '');
 }
 
-function serveCloudIdeIndex(reqUrl, res) {
+function serveCloudIdePage(reqUrl, res, { distPath, astroPath, statusCode = 200 }) {
   const parsed = new URL(reqUrl, `http://${HOST}:${PORT}`);
   const forceAstroFallback = parsed.searchParams.get('_source') === 'astro';
 
   let distStat = null;
   let astroStat = null;
+  let routingStat = null;
   try {
-    distStat = fs.statSync(CLOUD_IDE_DIST_INDEX);
+    distStat = fs.statSync(distPath);
   } catch (_) {
     distStat = null;
   }
   try {
-    astroStat = fs.statSync(CLOUD_IDE_ASTRO_INDEX);
+    astroStat = fs.statSync(astroPath);
   } catch (_) {
     astroStat = null;
   }
+  try {
+    routingStat = fs.statSync(CLOUD_IDE_GITHUB_ROUTING);
+  } catch (_) {
+    routingStat = null;
+  }
+
+  const latestSourceMtime = Math.max(
+    astroStat ? astroStat.mtimeMs : 0,
+    routingStat ? routingStat.mtimeMs : 0
+  );
 
   const useBuiltDist = Boolean(
-    !forceAstroFallback &&
-    distStat &&
-    distStat.isFile() &&
-    (!astroStat || distStat.mtimeMs >= astroStat.mtimeMs)
+    !forceAstroFallback && distStat && distStat.isFile() && distStat.mtimeMs >= latestSourceMtime
   );
 
   if (useBuiltDist) {
-    const html = fs.readFileSync(CLOUD_IDE_DIST_INDEX, 'utf8');
-    res.writeHead(200, {
+    const html = fs.readFileSync(distPath, 'utf8');
+    res.writeHead(statusCode, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
@@ -260,9 +278,9 @@ function serveCloudIdeIndex(reqUrl, res) {
   }
 
   if (astroStat && astroStat.isFile()) {
-    const rawAstro = fs.readFileSync(CLOUD_IDE_ASTRO_INDEX, 'utf8');
+    const rawAstro = fs.readFileSync(astroPath, 'utf8');
     const html = extractHtmlFromAstro(rawAstro);
-    res.writeHead(200, {
+    res.writeHead(statusCode, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
@@ -273,7 +291,23 @@ function serveCloudIdeIndex(reqUrl, res) {
   }
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('Cloud IDE index not found in dist/ or src/pages/index.astro');
+  res.end('Cloud IDE page not found in dist/ or src/pages/');
+}
+
+function serveCloudIdeIndex(reqUrl, res) {
+  serveCloudIdePage(reqUrl, res, {
+    distPath: CLOUD_IDE_DIST_INDEX,
+    astroPath: CLOUD_IDE_ASTRO_INDEX,
+    statusCode: 200
+  });
+}
+
+function serveCloudIde404(reqUrl, res) {
+  serveCloudIdePage(reqUrl, res, {
+    distPath: CLOUD_IDE_DIST_404,
+    astroPath: CLOUD_IDE_ASTRO_404,
+    statusCode: 404
+  });
 }
 
 function safeJoin(baseDir, relPathname) {
@@ -341,6 +375,9 @@ const server = http.createServer((req, res) => {
     pathname === '/cloud-ide' ||
     pathname === '/cloud-ide/' ||
     pathname === '/cloud-ide/index.html' ||
+    pathname === '/code-lab' ||
+    pathname === '/code-lab/' ||
+    pathname === '/code-lab/index.html' ||
     pathname === '/github' ||
     pathname.startsWith('/github/') ||
     pathname === '/github.com' ||
@@ -354,9 +391,21 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (
+    pathname === '/code-lab/github' ||
+    pathname.startsWith('/code-lab/github/') ||
+    pathname === '/code-lab/github.com' ||
+    pathname.startsWith('/code-lab/github.com/')
+  ) {
+    serveCloudIde404(rawUrl, res);
+    return;
+  }
+
   let normalizedPath = pathname === '/' ? '/tests/browser/fixtures/index.html' : pathname;
   if (normalizedPath.startsWith('/cloud-ide/')) {
     normalizedPath = normalizedPath.slice('/cloud-ide'.length);
+  } else if (normalizedPath.startsWith('/code-lab/')) {
+    normalizedPath = normalizedPath.slice('/code-lab'.length);
   }
 
   const candidates = resolveStaticCandidates(normalizedPath);

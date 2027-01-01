@@ -1,4 +1,5 @@
 ---
+import githubRoutingScript from '../lib/github-routing.js?raw';
 // Static 404 fallback for GitHub Pages and static hosts without _redirects support.
 // Rewrites /github/* and /github.com/* paths back into Cloud IDE without server rendering.
 ---
@@ -10,30 +11,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>code-lab — Opening Repository...</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script is:inline set:html={githubRoutingScript}></script>
   <script is:inline>
     (function () {
-      var pathname = window.location.pathname || '/';
-      var ghMatch = pathname.match(/^(.*?)\/(?:github|github\.com)(?:\/(.*))?$/i);
-      if (ghMatch) {
-        var basePrefix = ghMatch[1] || '';
-        var rootUrl = (basePrefix ? basePrefix + '/' : '/');
+      var routing = window.__codelabGitHubRouting;
+      // Shared matcher handles arbitrary subpath prefixes before /github/ and /github\.com/
+      var plan = routing && typeof routing.build404FallbackPlan === 'function'
+        ? routing.build404FallbackPlan(window.location)
+        : null;
+      if (plan && plan.matched) {
         var stored = false;
         try {
-          sessionStorage.setItem('codelab:gh-route-fallback', pathname);
+          sessionStorage.setItem(
+            (routing && routing.FALLBACK_STORAGE_KEY) || 'codelab:gh-route-fallback',
+            plan.fallbackValue
+          );
           stored = true;
         } catch (err) {
           void err;
         }
         if (stored) {
-          window.location.replace(rootUrl);
+          window.location.replace(plan.rootUrl);
           return;
         }
-        var rawTail = (ghMatch[2] || '').replace(/^\/+|\/+$/g, '');
-        if (rawTail) {
-          window.location.replace(rootUrl + '?repo=' + encodeURIComponent('https://github.com/' + rawTail));
-          return;
-        }
-        window.location.replace(rootUrl);
+        window.location.replace(plan.noStorageRedirectUrl);
         return;
       }
       try {
