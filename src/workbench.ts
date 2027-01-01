@@ -4945,6 +4945,23 @@ class CodeLabWorkbench {
   _vfsWriteFile(relFile, content) {
     const clean = this._normalizeWorkspaceRelPath(relFile);
     if (!clean) return;
+    if (content instanceof Uint8Array) {
+      this._vfsWriteBinaryFile(clean, content);
+      return;
+    }
+    if (this._isBinaryAssetFile(clean)) {
+      const existingBytes = this._resolveBinaryAssetBytes(clean);
+      if (existingBytes && existingBytes.byteLength > 0) {
+        this.logger.debug(
+          `Skipped text VFS write for binary asset "${clean}" to preserve ${existingBytes.byteLength} bytes.`
+        );
+      } else {
+        this.logger.warn(
+          `Skipped text VFS write for binary asset "${clean}": binary bytes unavailable; preserving existing file.`
+        );
+      }
+      return;
+    }
     const text = String(content ?? '');
     if (this.shell && this.shell.vfs) {
       const vfs = this.shell.vfs;
@@ -5376,7 +5393,14 @@ class CodeLabWorkbench {
                 vfs.writeFileSync(absPath, new Uint8Array(existingBytes));
                 continue;
               }
-              vfs.writeFileSync(absPath, String(content ?? ''));
+              const fallbackText = String(content ?? '');
+              if (fallbackText.length === 0) {
+                this.logger.debug(
+                  `Skipped empty text VFS sync for allowlisted raster image "${clean}": binary bytes unavailable.`
+                );
+                continue;
+              }
+              vfs.writeFileSync(absPath, fallbackText);
             } else {
               vfs.writeFileSync(absPath, String(content ?? ''));
             }
@@ -7323,10 +7347,21 @@ class CodeLabWorkbench {
       const hasLocalBackend = Boolean(this._localFolderBackend);
       if (targetFile && this.files[targetFile] !== undefined) {
         this._syncDotCodelabConfig();
-        this._vfsWriteFile(targetFile, this.files[targetFile]);
-        if (hasLocalBackend) {
-          this._markFileDirty(targetFile);
-          void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
+        const cleanTarget = this._normalizeWorkspaceRelPath(targetFile);
+        if (cleanTarget && this._isBinaryAssetFile(cleanTarget)) {
+          const isDirtyBinary = Boolean(
+            this._dirtyFiles &&
+            (this._dirtyFiles.has(targetFile) || this._dirtyFiles.has(cleanTarget))
+          );
+          if (hasLocalBackend && isDirtyBinary) {
+            void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
+          }
+        } else {
+          this._vfsWriteFile(targetFile, this.files[targetFile]);
+          if (hasLocalBackend) {
+            this._markFileDirty(targetFile);
+            void this._syncFileToLocalDisk(targetFile, this.files[targetFile]);
+          }
         }
       } else {
         this._syncFilesToShellVfs();
@@ -7377,10 +7412,17 @@ class CodeLabWorkbench {
     if (!clean) return this.saveActiveFile({ manual: true });
     const hasLocalBackend = Boolean(this._localFolderBackend);
     if (this.files[clean] !== undefined) {
-      this._vfsWriteFile(clean, this.files[clean]);
-      if (hasLocalBackend) {
-        this._markFileDirty(clean);
-        void this._syncFileToLocalDisk(clean, this.files[clean]);
+      if (this._isBinaryAssetFile(clean)) {
+        const isDirtyBinary = Boolean(this._dirtyFiles && this._dirtyFiles.has(clean));
+        if (hasLocalBackend && isDirtyBinary) {
+          void this._syncFileToLocalDisk(clean, this.files[clean]);
+        }
+      } else {
+        this._vfsWriteFile(clean, this.files[clean]);
+        if (hasLocalBackend) {
+          this._markFileDirty(clean);
+          void this._syncFileToLocalDisk(clean, this.files[clean]);
+        }
       }
       if (!this._savedSnapshot) this._savedSnapshot = {};
       this._savedSnapshot[clean] = this.files[clean];
@@ -33979,6 +34021,8 @@ class CodeLabWorkbench {
       this._pendingLocalSyncPromises = new Set();
     }
 
+    const isBinary = content instanceof Uint8Array || this._isBinaryAssetFile(clean);
+
     const run = (async () => {
       try {
         this._setLocalFolderSyncState('syncing', null);
@@ -33990,18 +34034,26 @@ class CodeLabWorkbench {
                 ? await opts.onConflict(clean, conflict)
                 : await this._promptLocalFileConflict(clean, conflict);
             if (decision === 'reload') {
-              const { content: diskContent } = await backend.readTextFile(clean);
-              this.files[clean] = diskContent;
-              if (!this._savedSnapshot) this._savedSnapshot = {};
-              this._savedSnapshot[clean] = diskContent;
-              this._vfsWriteFile(clean, diskContent);
-              const model = this.models ? this.models.get(clean) : null;
-              if (
-                model &&
-                typeof model.setValue === 'function' &&
-                model.getValue() !== diskContent
-              ) {
-                model.setValue(diskContent);
+              if (isBinary && typeof backend.readFileBytes === 'function') {
+                const { bytes: diskBytes } = await backend.readFileBytes(clean);
+                this.files[clean] = '';
+                if (!this._savedSnapshot) this._savedSnapshot = {};
+                this._savedSnapshot[clean] = '';
+                this._vfsWriteBinaryFile(clean, diskBytes);
+              } else {
+                const { content: diskContent } = await backend.readTextFile(clean);
+                this.files[clean] = diskContent;
+                if (!this._savedSnapshot) this._savedSnapshot = {};
+                this._savedSnapshot[clean] = diskContent;
+                this._vfsWriteFile(clean, diskContent);
+                const model = this.models ? this.models.get(clean) : null;
+                if (
+                  model &&
+                  typeof model.setValue === 'function' &&
+                  model.getValue() !== diskContent
+                ) {
+                  model.setValue(diskContent);
+                }
               }
               if (this.activeFile === clean && typeof this._syncActiveFileToView === 'function') {
                 this._syncActiveFileToView();
@@ -34025,6 +34077,48 @@ class CodeLabWorkbench {
               return false;
             }
           }
+        }
+
+        if (isBinary) {
+          const binaryBytes =
+            content instanceof Uint8Array ? content : this._resolveBinaryAssetBytes(clean);
+          if (!binaryBytes || binaryBytes.byteLength === 0) {
+            this.logger.warn(
+              `Skipped local disk write for binary asset "${clean}": binary bytes unavailable; preserving existing file on disk.`
+            );
+            if (!this._destroyed) {
+              this._clearFileDirty(clean);
+              this.saveStatusState =
+                this._dirtyFiles && this._dirtyFiles.size > 0 ? 'dirty' : 'saved';
+              this._updateStatusBar({ deferScmBadge: true });
+              if (this._localFolderSyncState !== 'permission-required') {
+                this._setLocalFolderSyncState('synced', null);
+              }
+            }
+            return true;
+          }
+          if (typeof backend.writeBinaryFile === 'function') {
+            await backend.writeBinaryFile(clean, binaryBytes);
+          } else if (typeof backend.writeEntry === 'function') {
+            await backend.writeEntry(clean, binaryBytes);
+          } else {
+            this.logger.warn(
+              `Local folder backend does not support binary writes; skipped "${clean}" to avoid corruption.`
+            );
+            return false;
+          }
+          if (!this._destroyed) {
+            if (!this._savedSnapshot) this._savedSnapshot = {};
+            this._savedSnapshot[clean] = this.files[clean] ?? '';
+            this._clearFileDirty(clean);
+            this.saveStatusState =
+              this._dirtyFiles && this._dirtyFiles.size > 0 ? 'dirty' : 'saved';
+            this._updateStatusBar({ deferScmBadge: true });
+            if (this._localFolderSyncState !== 'permission-required') {
+              this._setLocalFolderSyncState('synced', null);
+            }
+          }
+          return true;
         }
 
         const expectedContent = String(content ?? '');
@@ -34061,9 +34155,17 @@ class CodeLabWorkbench {
 
   _syncAllDirtyFilesToLocalDisk(includeAll = false) {
     if (!this._localFolderBackend) return Promise.resolve(false);
+    const dirtySet = this._dirtyFiles;
     const targets: string[] = includeAll
-      ? Object.keys(this.files || {})
-      : (Array.from(this._dirtyFiles || []) as string[]);
+      ? Object.keys(this.files || {}).filter((rel) => {
+          const clean = this._normalizeWorkspaceRelPath(rel);
+          if (!clean) return false;
+          if (this._isBinaryAssetFile(clean)) {
+            return Boolean(dirtySet && (dirtySet.has(rel) || dirtySet.has(clean)));
+          }
+          return true;
+        })
+      : (Array.from(dirtySet || []) as string[]);
     if (targets.length === 0) return Promise.resolve(true);
     if (!this._pendingLocalSyncPromises) {
       this._pendingLocalSyncPromises = new Set();
@@ -34402,6 +34504,9 @@ class CodeLabWorkbench {
         this.folders.add(parts.slice(0, i).join('/'));
       }
       this._vfsWriteBinaryFile(relPath, bytes);
+      if (this._localFolderBackend) {
+        this._markFileDirty(relPath);
+      }
       imported.push(relPath);
     };
 
@@ -34555,7 +34660,10 @@ class CodeLabWorkbench {
           ? this._pickPrimaryCloneFile(imported) || imported[0]
           : imported[0];
       this.openFile(primary);
-      this._saveState({ flushFiles: true });
+      this._saveState({
+        flushFiles: true,
+        preserveDirtyForLocalDisk: Boolean(this._localFolderBackend)
+      });
       this._lintAllWorkspaceFiles();
       this._updateStatusBar();
       if (typeof this._showToast === 'function') {
@@ -40747,7 +40855,26 @@ class CodeLabWorkbench {
     if (!zipMod || typeof zipMod.createZip !== 'function') {
       throw new Error('CodeLabZip engine is not loaded');
     }
-    const bytes = zipMod.createZip(this.files || {});
+    const zipPayload: Record<string, string | Uint8Array> = Object.create(null);
+    for (const [relPath, content] of Object.entries(this.files || {})) {
+      const clean = this._normalizeWorkspaceRelPath(relPath);
+      if (!clean) continue;
+      if (content instanceof Uint8Array) {
+        zipPayload[relPath] = content;
+      } else if (this._isBinaryAssetFile(clean)) {
+        const binaryBytes = this._resolveBinaryAssetBytes(clean);
+        if (binaryBytes && binaryBytes.byteLength > 0) {
+          zipPayload[relPath] = binaryBytes;
+        } else {
+          this.logger.warn(
+            `Skipped empty binary placeholder for "${clean}" during ZIP export: binary bytes unavailable.`
+          );
+        }
+      } else {
+        zipPayload[relPath] = String(content ?? '');
+      }
+    }
+    const bytes = zipMod.createZip(zipPayload);
     if (options && options.download) {
       try {
         if (
@@ -48109,6 +48236,37 @@ class CodeLabWorkbench {
     }
   }
 
+  _isBinaryAssetFile(filename) {
+    const clean = this._normalizeWorkspaceRelPath(filename);
+    if (!clean) return false;
+    if (isAllowlistedRasterImage(clean)) return true;
+    if (
+      this._cachedBinaryFilesSnapshot &&
+      Object.hasOwn(this._cachedBinaryFilesSnapshot, clean) &&
+      this._cachedBinaryFilesSnapshot[clean] instanceof Uint8Array
+    ) {
+      return true;
+    }
+    const rawFile = this.files ? (this.files[clean] ?? this.files[filename]) : undefined;
+    return rawFile instanceof Uint8Array;
+  }
+
+  _resolveBinaryAssetBytes(filename) {
+    const clean = this._normalizeWorkspaceRelPath(filename);
+    if (!clean || !this._isBinaryAssetFile(clean)) return null;
+    const resolved = this._readBinaryFileBytes(clean);
+    if (resolved instanceof Uint8Array && resolved.byteLength > 0) {
+      return resolved;
+    }
+    if (this._cachedBinaryFilesSnapshot && Object.hasOwn(this._cachedBinaryFilesSnapshot, clean)) {
+      const cached = this._cachedBinaryFilesSnapshot[clean];
+      if (cached instanceof Uint8Array && cached.byteLength > 0) {
+        return cached;
+      }
+    }
+    return null;
+  }
+
   _readBinaryFileBytes(filename) {
     const cleanRel = String(filename || '').replace(/^\/+/, '');
     if (!cleanRel) return null;
@@ -48606,8 +48764,11 @@ class CodeLabWorkbench {
     this._cachedBinaryFilesSnapshot[rel] = bytes;
     this._binaryVfsDirty = false;
     this.files[rel] = '';
+    if (this._localFolderBackend) {
+      this._markFileDirty(rel);
+    }
     this._renderFileLists();
-    this._saveState();
+    this._saveState({ preserveDirtyForLocalDisk: Boolean(this._localFolderBackend) });
     this.openFile?.(rel);
     this._showToast?.(`Saved ${rel} to /workspace`, 'success');
     return rel;

@@ -102,7 +102,7 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
     setInitialFile(k, v);
   }
 
-  function readDiskText(relPath) {
+  function readDiskBytes(relPath) {
     const parts = relPath.split('/').filter(Boolean);
     let cur = rootNode;
     for (const seg of parts) {
@@ -110,7 +110,13 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
       cur = cur.children.get(seg);
     }
     if (!cur || cur.kind !== 'file') return undefined;
-    return decoder.decode(cur.bytes);
+    return new Uint8Array(cur.bytes);
+  }
+
+  function readDiskText(relPath) {
+    const bytes = readDiskBytes(relPath);
+    if (!bytes) return undefined;
+    return decoder.decode(bytes);
   }
 
   function existsOnDisk(relPath) {
@@ -123,7 +129,7 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
     return Boolean(cur);
   }
 
-  function externalModify(relPath, newText) {
+  function externalModify(relPath, newContent) {
     const parts = relPath.split('/').filter(Boolean);
     let cur = rootNode;
     for (const seg of parts) {
@@ -131,7 +137,10 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
       if (!cur) throw new Error(`Missing mock file: ${relPath}`);
     }
     clock += 5000;
-    cur.bytes = encoder.encode(String(newText));
+    cur.bytes =
+      newContent instanceof Uint8Array
+        ? new Uint8Array(newContent)
+        : encoder.encode(String(newContent));
     cur.lastModified = clock;
   }
 
@@ -341,6 +350,7 @@ function createMockFs(rootName = 'my-project', initialFiles = {}, opts = {}) {
 
   return {
     handle: wrapDirHandle(rootNode),
+    readDiskBytes,
     readDiskText,
     existsOnDisk,
     externalModify,
@@ -1363,6 +1373,316 @@ async function main() {
         assert.equal(wb._dirtyFiles.size, 0);
         assert.equal(wb.getLocalFolderState().syncState, 'synced');
         assert.equal(banner.style.display, 'none');
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  const VALID_PNG_67 = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82
+  ]);
+
+  const UPDATED_PNG_71 = new Uint8Array([...VALID_PNG_67, 0xde, 0xad, 0xbe, 0xef]);
+
+  await runTest(
+    '[L22] LocalDirectoryBackend.writeBinaryFile writes raw Uint8Array bytes, updates fileMeta, and validates arguments',
+    async () => {
+      const mock = createMockFs('binary-write-project', {}, { writeDelayMs: 5 });
+      const backend = new Modular.LocalDirectoryBackend(mock.handle);
+
+      const input = new Uint8Array(VALID_PNG_67);
+      const writePromise = backend.writeBinaryFile('assets/logo.png', input);
+      // Mutate caller buffer immediately after enqueueing to confirm defensive copy
+      input[0] = 0x00;
+      const meta = await writePromise;
+
+      assert.equal(meta.size, VALID_PNG_67.byteLength);
+      assert.ok(meta.lastModified > 0);
+      assert.deepEqual(mock.readDiskBytes('assets/logo.png'), VALID_PNG_67);
+      assert.deepEqual(backend.getTrackedMeta('assets/logo.png'), meta);
+
+      const conflictCheck = await backend.checkConflict('assets/logo.png');
+      assert.equal(conflictCheck.conflict, false);
+
+      await assert.rejects(() => backend.writeBinaryFile('', VALID_PNG_67), /must not be empty/i);
+      await assert.rejects(() => backend.writeBinaryFile('bad.png', 'not-bytes'), /Uint8Array/i);
+    }
+  );
+
+  await runTest(
+    '[L23] Save All on mounted folder preserves 67-byte PNG on disk while saving edited text files',
+    async () => {
+      const mock = createMockFs('save-all-png-project', {
+        'index.html': '<h1>Hello</h1>',
+        'logo.png': VALID_PNG_67
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-save-all-png',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        assert.deepEqual(mock.readDiskBytes('logo.png'), VALID_PNG_67);
+
+        wb.files['index.html'] = '<h1>Updated</h1>';
+        wb._markFileDirty('index.html');
+        mock.opLog.length = 0;
+
+        wb.saveAllFiles();
+        await wb.flushLocalFolderWrites();
+
+        assert.equal(mock.readDiskText('index.html'), '<h1>Updated</h1>');
+        assert.deepEqual(
+          mock.readDiskBytes('logo.png'),
+          VALID_PNG_67,
+          'Save All must preserve exact 67-byte PNG on disk'
+        );
+        assert.equal(
+          mock.opLog.some((entry) => entry.includes('logo.png')),
+          false,
+          'Save All must skip unmodified binary placeholder without rewriting disk'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L24] Single-file Save on focused raster image tab and _vfsWriteFile guard keep VFS and disk PNG intact',
+    async () => {
+      const mock = createMockFs('single-save-png-project', {
+        'index.html': '<img src="logo.png" />',
+        'logo.png': VALID_PNG_67
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-single-save-png',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        wb.openFile('logo.png');
+        assert.equal(wb.activeFile, 'logo.png');
+        mock.opLog.length = 0;
+
+        wb.saveActiveFile({ manual: true });
+        await wb.flushLocalFolderWrites();
+        wb.saveFile('logo.png');
+        await wb.flushLocalFolderWrites();
+        wb._vfsWriteFile('logo.png', '');
+
+        const vfsBytes = wb.shell.vfs.readFileSync('/workspace/logo.png');
+        assert.ok(vfsBytes instanceof Uint8Array, 'VFS copy must remain Uint8Array');
+        assert.deepEqual(vfsBytes, VALID_PNG_67, 'VFS PNG bytes must remain intact');
+        assert.deepEqual(
+          mock.readDiskBytes('logo.png'),
+          VALID_PNG_67,
+          'Local disk PNG bytes must remain intact'
+        );
+        assert.equal(
+          mock.opLog.some((entry) => entry.includes('logo.png')),
+          false,
+          'Single-file Save on unmodified binary image must not write to disk'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L25] exportProjectZip synchronously embeds real Uint8Array raster bytes alongside text files',
+    async () => {
+      const mock = createMockFs('zip-export-png-project', {
+        'index.html': '<h1>Site</h1><img src="assets/logo.png">',
+        'styles.css': 'body { margin: 0; }',
+        'assets/logo.png': VALID_PNG_67
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-zip-export-png',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        const zipBytes = wb.exportProjectZip();
+        assert.ok(
+          zipBytes instanceof Uint8Array && zipBytes.byteLength > 0,
+          'exportProjectZip must remain synchronous and return Uint8Array'
+        );
+
+        const extracted = await CodeLab.CodeLabZip.extractZipDetailed(zipBytes, {
+          allowRasterImages: true,
+          skipBinary: true
+        });
+        assert.equal(extracted.files['index.html'], '<h1>Site</h1><img src="assets/logo.png">');
+        assert.equal(extracted.files['styles.css'], 'body { margin: 0; }');
+        assert.ok(
+          extracted.binaryFiles['assets/logo.png'] instanceof Uint8Array,
+          'extracted raster image must be Uint8Array'
+        );
+        assert.deepEqual(
+          extracted.binaryFiles['assets/logo.png'],
+          VALID_PNG_67,
+          'exported ZIP PNG must match original 67 bytes byte-for-byte'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L26] Importing a new PNG or saving a plot PNG in a mounted folder syncs full bytes via writeBinaryFile',
+    async () => {
+      const mock = createMockFs('import-png-project', {
+        'index.html': '<h1>Empty</h1>'
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-import-png',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        const imported = await wb.importDroppedFiles([
+          {
+            name: 'badge.png',
+            type: 'image/png',
+            size: VALID_PNG_67.byteLength,
+            arrayBuffer: async () => VALID_PNG_67.buffer.slice(0)
+          }
+        ]);
+        assert.deepEqual(imported, ['badge.png']);
+        assert.equal(wb._dirtyFiles.has('badge.png'), true, 'imported PNG must be marked dirty');
+
+        wb.saveAllFiles();
+        await wb.flushLocalFolderWrites();
+
+        assert.deepEqual(
+          mock.readDiskBytes('badge.png'),
+          VALID_PNG_67,
+          'imported PNG must be written to local disk with full bytes'
+        );
+        assert.equal(wb._dirtyFiles.has('badge.png'), false, 'dirty flag must clear after sync');
+
+        // Also test generated plot PNG saved to workspace
+        wb.lastPlots = [{ data: UPDATED_PNG_71 }];
+        const plotRel = wb._savePlotFigureToWorkspace(0);
+        assert.equal(plotRel, 'plot-1.png');
+        assert.equal(wb._dirtyFiles.has('plot-1.png'), true);
+
+        await wb._syncAllDirtyFilesToLocalDisk(false);
+        assert.deepEqual(
+          mock.readDiskBytes('plot-1.png'),
+          UPDATED_PNG_71,
+          'generated plot PNG must sync full bytes to local disk'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L27] Conflict reload on binary image reloads raw bytes via readFileBytes without UTF-8 corruption',
+    async () => {
+      const mock = createMockFs('conflict-binary-reload', {
+        'logo.png': VALID_PNG_67
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-conflict-binary-reload',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+        wb.openFile('logo.png');
+
+        // External process replaces logo.png on disk with UPDATED_PNG_71
+        mock.externalModify('logo.png', UPDATED_PNG_71);
+
+        let syncViewCalled = 0;
+        const origSyncView = wb._syncActiveFileToView.bind(wb);
+        wb._syncActiveFileToView = () => {
+          syncViewCalled++;
+          return origSyncView();
+        };
+
+        const ok = await wb._syncFileToLocalDisk('logo.png', '', {
+          onConflict: async () => 'reload'
+        });
+        assert.equal(ok, true);
+        assert.equal(wb.files['logo.png'], '', 'files placeholder must stay empty string');
+        assert.deepEqual(
+          wb.shell.vfs.readFileSync('/workspace/logo.png'),
+          UPDATED_PNG_71,
+          'VFS must receive exact reloaded binary bytes'
+        );
+        assert.deepEqual(
+          wb._cachedBinaryFilesSnapshot['logo.png'],
+          UPDATED_PNG_71,
+          'binary snapshot cache must update with reloaded bytes'
+        );
+        assert.ok(syncViewCalled >= 1, 'active image preview view must refresh on reload');
+        assert.equal(wb._dirtyFiles.has('logo.png'), false);
+      } finally {
+        cleanup();
+      }
+    }
+  );
+
+  await runTest(
+    '[L28] Missing binary bytes for allowlisted raster image logs warning and preserves disk file',
+    async () => {
+      const mock = createMockFs('missing-binary-guard', {
+        'logo.png': VALID_PNG_67
+      });
+      const { wb, cleanup } = mountWorkbench({
+        labId: 'local-missing-binary-guard',
+        settings: { 'files.autoSave': 'off' }
+      });
+
+      try {
+        await wb.openLocalFolder({ handle: mock.handle, persist: false });
+
+        // Simulate missing binary bytes in both VFS and snapshot cache
+        try {
+          wb.shell.vfs.unlinkSync('/workspace/logo.png');
+        } catch (_err) {
+          void _err;
+        }
+        if (wb._cachedBinaryFilesSnapshot) {
+          delete wb._cachedBinaryFilesSnapshot['logo.png'];
+        }
+
+        const warnings = [];
+        const origWarn = wb.logger.warn.bind(wb.logger);
+        wb.logger.warn = (...args) => {
+          warnings.push(args.join(' '));
+          return origWarn(...args);
+        };
+
+        const ok = await wb._syncFileToLocalDisk('logo.png', '');
+        assert.equal(ok, true);
+        assert.deepEqual(
+          mock.readDiskBytes('logo.png'),
+          VALID_PNG_67,
+          'existing disk PNG must be preserved when binary bytes cannot be resolved'
+        );
+        assert.ok(
+          warnings.some((w) => w.includes('logo.png')),
+          'must log a warning when skipping write due to unavailable binary bytes'
+        );
       } finally {
         cleanup();
       }
